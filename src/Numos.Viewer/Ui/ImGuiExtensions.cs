@@ -116,6 +116,7 @@ internal static class ImGuiExtensions
         const float horizontalPadding = 4f;
 
         var previousItemHeight = ImGui.GetItemRectSize().Y;
+        float previousItemMinY = ImGui.GetItemRectMin().Y;
 
         ImGui.SameLine();
         ImGui.PushID(tooltip);
@@ -137,7 +138,10 @@ internal static class ImGuiExtensions
 
         var buttonSize = new Vector2(glyphSize.X + horizontalPadding * 2f, buttonHeight);
 
-        var origin = ImGui.GetCursorScreenPos();
+        var cursor = ImGui.GetCursorScreenPos();
+        float centeredY = previousItemMinY + (previousItemHeight - buttonSize.Y) * 0.5f;
+        var origin = cursor with { Y = MathF.Max(cursor.Y, centeredY) };
+        ImGui.SetCursorScreenPos(origin);
         ImGui.InvisibleButton("##question-tooltip", buttonSize);
 
         ImGui.GetWindowDrawList().AddText(
