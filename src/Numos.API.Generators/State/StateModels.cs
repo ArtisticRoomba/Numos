@@ -123,11 +123,13 @@ internal sealed record SchemaEntry(int Id, string WireName, string Description);
 /// <param name="ChainHasFields">Whether the class or a base class has a state field.</param>
 /// <param name="ChainHasBulk">Whether the class or a base class has a field that is not host-editable.</param>
 /// <param name="EmitsSchemaFields">
-///     Whether the class publishes its schema entries as a <c>protected</c> constant, for a derived class in another
-///     assembly. Only a class restored in place that isn't sealed does.
+///     Whether the class publishes its schema entries as a <c>protected</c> constant, and the fingerprints of their
+///     nested types through a <c>protected</c> fold method, for a derived class in another assembly. Only a class
+///     restored in place that isn't sealed does.
 /// </param>
-/// <param name="HidesSchemaFields">Whether a base class already has that constant, so this one hides it.</param>
-/// <param name="Fingerprint">The schema fingerprint over every state field of the class and its base classes.</param>
+/// <param name="HidesSchemaFields">
+///     Whether a base class already has that constant and the fold method, so this class hides them.
+/// </param>
 /// <param name="SchemaFields">The constant's text: wire name and description of every entry, each ended by a zero.</param>
 internal sealed record StateHooksModel(
     StateHookKind Kind,
@@ -137,8 +139,34 @@ internal sealed record StateHooksModel(
     bool ChainHasBulk,
     bool EmitsSchemaFields,
     bool HidesSchemaFields,
-    ulong Fingerprint = 0,
     string SchemaFields = "");
+
+/// <summary>
+///     The schema fingerprint a generated type reports, and how it reads the part only known at run time.
+/// </summary>
+/// <param name="Fingerprint">
+///     The value of the generated constant. It is the whole fingerprint when <paramref name="Expression" /> is null.
+///     Otherwise it covers the field entries alone, and the expression folds in the nested types.
+/// </param>
+/// <param name="Expression">
+///     C# that computes the whole fingerprint from the constant at run time, or null when the generator knows it.
+/// </param>
+/// <param name="FoldFields">
+///     For a class restored in place with the fold method: each field of the chain in this compilation that holds
+///     nested state types, in ascending id order, with the C# of each fingerprint it folds in.
+/// </param>
+/// <param name="FoldBase">
+///     The base class in another assembly whose fold method covers the fields this compilation can't see, or null.
+/// </param>
+internal sealed record SchemaModel(
+    ulong Fingerprint,
+    string? Expression,
+    EquatableArray<SchemaFoldField> FoldFields = default,
+    string? FoldBase = null);
+
+/// <param name="Id">The field's wire id.</param>
+/// <param name="Terms">The C# of each nested fingerprint the field folds in, in order.</param>
+internal sealed record SchemaFoldField(int Id, EquatableArray<string> Terms);
 
 /// <param name="Type">The type to reopen.</param>
 /// <param name="TypeName">The fully qualified type, used as the interface's type argument.</param>
@@ -159,6 +187,9 @@ internal sealed record StateHooksModel(
 ///     The state hooks, or null when the type has none and its interface members do the work inline: a sealed type
 ///     whose base classes hold no state.
 /// </param>
+/// <param name="Schema">
+///     The schema fingerprint, or null for a base class that only gets hooks. Resolving the declaration fills it in.
+/// </param>
 internal sealed record StateTypeModel(
     PartialTypeModel Type,
     string TypeName,
@@ -170,7 +201,8 @@ internal sealed record StateTypeModel(
     EquatableArray<StateFieldModel> Fields,
     StateReadPlan Read,
     string? ComponentKey = null,
-    StateHooksModel? Hooks = null)
+    StateHooksModel? Hooks = null,
+    SchemaModel? Schema = null)
 {
     /// <summary>
     ///     Gets whether Numos reads state back into an existing instance, so the type gets
@@ -235,6 +267,10 @@ internal sealed record StateFieldDeclaration(StateFieldModel Field, string Displ
 ///     The fully qualified simulation component to add to the catalog, or null when the type is not one.
 /// </param>
 /// <param name="Chain">What the type's base classes add, or null when it derives from object.</param>
+/// <param name="Nested">
+///     The nested state types in this compilation that the type's fields and its base classes' fields reach, for the
+///     fingerprint.
+/// </param>
 internal sealed record StateTypeDeclaration(
     StateTypeModel Prototype,
     string DisplayName,
@@ -247,7 +283,8 @@ internal sealed record StateTypeDeclaration(
     ScratchTypeModel? Scratch,
     EquatableArray<DiagnosticInfo> Diagnostics,
     string? ComponentRegistration = null,
-    StateChainDeclaration? Chain = null);
+    StateChainDeclaration? Chain = null,
+    EquatableArray<NestedSchema> Nested = default);
 
 /// <summary>
 ///     A base class that is neither a class solver nor a simulation component, analyzed by the class restored in place
@@ -285,12 +322,17 @@ internal sealed record StateLevelDeclaration(
 ///     Every state field of every base class in this compilation, before alias resolution, for the fingerprint.
 /// </param>
 /// <param name="MetadataSchema">The schema entries a base class in another assembly published.</param>
+/// <param name="FoldBase">
+///     The base class in another assembly, fully qualified, whose fold method folds in the nested types of the fields
+///     it published, or null when there is none.
+/// </param>
 internal sealed record StateChainDeclaration(
     EquatableArray<StateLevelDeclaration> Levels,
     EquatableArray<DiagnosticInfo> LevelDiagnostics,
     EquatableArray<string> PlainBaseNames,
     EquatableArray<StateFieldDeclaration> ChainFields,
-    EquatableArray<SchemaEntry> MetadataSchema);
+    EquatableArray<SchemaEntry> MetadataSchema,
+    string? FoldBase = null);
 
 /// <param name="Model">The base's hooks to emit, or null when the base has errors or no state fields of its own.</param>
 /// <param name="Scratch">The base's scratch hook to emit, or null.</param>

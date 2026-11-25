@@ -55,7 +55,7 @@ lacks. It recreates a missing simulation with its recorded identifier.
 
 Custom world solver names, kinds, and neighbor-selection keys are part of checkpoint compatibility. The whole stage list
 is part of the world state hash. So is any `[NumosSerialize]` state a class solver holds (see "Solver state is
-checkpointed and recorded" below). Numos creates a missing `[AtmosSolver]` class from the solver catalog by its name.
+checkpointed and recorded" below). Numos adds a missing `[AtmosSolver]` stage from the solver catalog by its name.
 Register matching delegates and host instances before you restore or replay a checkpoint that uses them, because Numos
 cannot create those.
 
@@ -389,7 +389,7 @@ public sealed partial class FireSolver : IAtmosWorldSolver
 The marked members behave as follows:
 
 - `CaptureCheckpoint` writes each stateful solver's marked members into `AtmosWorldCheckpoint.SolverStates`. Restore
-  writes them back into the registered instance, or into the instance it just created from the catalog, before any
+  writes them back into the registered instance, or into the catalog instance it just added, before any
   other host code in the restore runs. `OnRestored` therefore sees the restored values. Restore resets
   `[NumosScratch]` members before `OnRestored` and leaves other unmarked fields alone. `OnRestored` resets those.
 - The world state hash and the `.numos` checkpoint section include the entries.
@@ -399,9 +399,10 @@ The marked members behave as follows:
   so Numos never records it.
 
 The generated reader skips field ids it does not know. It leaves members missing from the payload at their current
-value. The reader writes into the existing instance. It clears and refills a `List<T>`, `HashSet<T>`, or
-`Dictionary<TKey, TValue>` that the solver already holds, and it assigns every other member. A marked member must be
-assignable unless it is a non-nullable collection of one of those three types. Any other `readonly` field, get-only
+value. The reader writes into the existing instance. It clears and refills a `List<T>`, `HashSet<T>`, `SortedSet<T>`,
+`Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` that the solver already holds, and it assigns every
+other member. A sorted collection keeps its comparer, so its order survives the refill. A marked member must be
+assignable unless it is a non-nullable collection of one of those types. Any other `readonly` field, get-only
 property, or `init` property gives `NUMOSSTATE020`.
 
 Restore is strict about which solvers have state. The checkpoint must hold an entry for exactly the stateful class
@@ -416,12 +417,19 @@ A mod that renames a marked field or changes its type still restores its old che
 unknown fields. The restored solver then lacks state it used to have, and replay can drift with no error. To make that
 visible, each solver state and component entry stores the schema fingerprint of the type that wrote it.
 
-The generator computes the fingerprint at build time from the wire name and codec shape of every marked member
+The generator computes the fingerprint from the wire name and codec shape of every marked member
 (`INumosStateSchema` has the exact rule). A C# rename that keeps the wire name with `[NumosSerialize("OldName")]` keeps
-the fingerprint, and so does a new member order. A nested `[NumosSerialize]` type adds only the word `State` to the
-fingerprint of its parent. A change inside the nested type therefore does not reach the parent's fingerprint. A base
-class is different: it shares the derived class's wire object, so a change in a base class's members changes the
-derived class's fingerprint.
+the fingerprint, and so does a new member order. A base class shares the derived class's wire object, so a change in a
+base class's members changes the derived class's fingerprint.
+
+A nested `[NumosSerialize]` type is part of its parent's schema too, because the parent's payload holds the nested
+type's fields. The parent's fingerprint folds in the fingerprint of each nested type it holds, at any depth and through
+any list, set, dictionary, or nullable wrapper. A new field on a reading type inside a solver's `List<Reading>`
+therefore flags the solver's saved entries. The nested type's name stays out, so renaming the type keeps the value. A
+type that holds itself, such as a tree node with a list of child nodes, folds a fixed value where it repeats.
+
+The generator folds the nested types of its own project at build time. It reads a nested type from another assembly
+each time Numos asks for the fingerprint, because a mod can update that assembly without rebuilding the parent.
 
 Restore compares each stored fingerprint with the fingerprint of the receiving type. A difference does not fail the
 restore by default. The overload that takes an `AtmosSchemaCheck` returns the names that differ:
@@ -536,10 +544,10 @@ and intervals). A legacy archive therefore restores into a world that starts on 
 the legacy stages afterwards. The custom stages are checked by name. Their order may differ:
 
 - A custom stage that both have keeps its existing instance. Its neighbor-selection key must match.
-- A custom stage that only the checkpoint has must be in `AtmosSolverCatalog`. Numos creates it, and its catalog entry
-  must declare the checkpoint's neighbor-selection key. The message of a missing name lists every name the catalog
-  lacks.
-- A catalog stage that only the world has is removed, and its instance is disposed.
+- A custom stage that only the checkpoint has must be in `AtmosSolverCatalog`. Numos adds it, and its catalog entry
+  must declare the checkpoint's neighbor-selection key. The stage gets the world's kept instance when the world had the
+  stage before, and a new instance otherwise. The message of a missing name lists every name the catalog lacks.
+- A catalog stage that only the world has is removed. The world keeps its instance.
 - A stage registered with `Register` that only the world has fails the restore. Only `Unregister` removes such a stage.
 
 Each failure is an `ArgumentException`. Numos validates everything it can before it changes anything, including the
@@ -548,13 +556,13 @@ framing of each solver state payload. The restore then runs in two phases, so a 
 
 The first phase does all the work that can fail. Numos materializes the replacement chunk storage of every simulation
 and the new mixture pool pages. It builds the simulations that the checkpoint adds, but does not register them yet. It
-then adopts the checkpoint's tick rate and solver layout, which creates and removes catalog stages. It writes solver
+then adopts the checkpoint's tick rate and solver layout, which adds and removes catalog stages. It writes solver
 state back and compiles the explicit topology. These steps run host code (catalog solver constructors,
 `[NumosSerialize]` setters, and neighbor selection predicates). The setters write into the live solver objects, and
 the selectors must see the restored solver state, so neither can run on a copy. If anything in this phase throws,
-Numos puts the previous rate, layout, stage instances, and solver state back. It then disposes the instances it
-created, releases the new storage, disposes the new simulations, and rethrows. A removed catalog instance is disposed
-only once the restore succeeds, so the rollback can put the same object back.
+Numos puts the previous rate, layout, stage instances, and solver state back. It then releases the new storage,
+disposes the new simulations, and rethrows. The world keeps every catalog instance it created, so the rollback puts the
+same objects back.
 
 The second phase runs no host code. Numos disposes the simulations that the checkpoint lacks and registers the new
 ones. It applies the checkpoint's configuration once and swaps the prepared storage and topology in. Restore keeps
@@ -589,12 +597,12 @@ After validation, replay follows this order:
 4. Repeat until the target sequence is incorporated, then run ticks up to the target tick.
 
 If an operation, a solver, or dependency injection throws, Numos restores the world state from before the `ReplayTo`
-call (calling `OnRestored()` again) and propagates the exception. A catalog stage the replay removed comes back as the
-same instance, and the world disposes the ones the replay created. Numos cannot undo side effects in host code.
+call (calling `OnRestored()` again) and propagates the exception. Each catalog stage comes back with the same
+instance. Numos cannot undo side effects in host code.
 
-A successful replay can leave a different instance in a catalog stage than the one the world had before. The restore
-of the starting checkpoint removes a stage that the checkpoint lacks, and a recorded layout operation creates a new
-one. Call `world.Solvers.Get<T>()` again after a replay.
+A replay keeps each catalog stage's instance, so a reference from `Add<T>` stays valid. The restore of the starting
+checkpoint removes a stage that the checkpoint lacks, and the world keeps its instance. A recorded layout operation that
+adds the stage again puts that instance back with its constructor state, as `Add<T>` does after a removal.
 
 A custom solver that drives damage, audio, spawning, telemetry, or similar host effects emits events through
 `context.Emit` (see "Tell the host about something" in `using.md`). Replayed ticks deliver only to `Always`
@@ -616,7 +624,7 @@ For an effect that does not fit an event, read `world.IsReplaying` (or `simulati
 flag) and skip the effect while it is set.
 
 A catalog solver (an `[AtmosSolver]` class) can be added and removed while recording. Numos records the change as a
-solver layout operation, and replay creates or removes the stage from the catalog by name. Numos rejects registering,
+solver layout operation, and replay adds or removes the stage from the catalog by name. Numos rejects registering,
 removing, or resetting a stage that `Register` added while recording or replaying. Numos cannot recreate a host
 delegate or instance from a name, so a replay could not reproduce the change. See
 [Change the solver layout while recording](#change-the-solver-layout-while-recording).
@@ -965,8 +973,9 @@ world.Solvers.Get<FireSolver>().Ignite(cell, 900f); // between ticks: applied, t
 ```
 
 `Apply{Name}` takes the command's parameters, optionally after an `AtmosWorld`. The world is not part of the
-recording. A restore or `AtmosWorldReplayTimeline.Import` creates a catalog stage from its constructor, so the new
-instance has no field that points at a simulation. The world parameter is how its replayed commands reach the grid.
+recording. `AtmosWorldReplayTimeline.Import`, or a restore into a world that never had the stage, creates a catalog
+stage from its constructor. That instance has no field that points at a simulation. The world parameter is how its
+replayed commands reach the grid.
 
 A call between ticks follows these steps:
 
@@ -975,11 +984,22 @@ A call between ticks follows these steps:
    between two of the command's changes.
 3. `Apply{Name}` runs. The grid, chunk-data, world, and mixture calls it makes apply without recording. A Dangerous view
    handed out here does not count as unrecorded access.
-4. When a recording is live, Numos records one `InvokeAtmosSolverCommandOperation` (world opcode 14). It then takes
-   fresh solver-state baselines, so the command's field writes do not come back as a state edit.
+4. When a recording is live, Numos records one `InvokeAtmosSolverCommandOperation` (world opcode 14). If
+   `Apply{Name}` threw, Numos records an `InvokeAtmosSolverCommandThrownOperation` (world opcode 17) instead.
+5. Numos takes fresh solver-state and component baselines, so the command's field writes do not come back as a state
+   edit. It then releases the gates, and rethrows when `Apply{Name}` threw.
 
-If `Apply{Name}` throws, Numos records nothing and the exception propagates. The calls made before the throw stay
-applied and unrecorded, so validate every argument before the first change.
+A throw does not undo the calls that `Apply{Name}` made before it, and Numos cannot roll them back. Once the body has
+started, the call is therefore in the recording with its outcome. Replay runs the body again, which repeats the partial
+changes, and discards the exception that the thrown form expects. The host still gets the original exception object
+with its stack trace. A throw before the body starts, from an unregistered instance or from encoding the arguments,
+records nothing. Validate before the first change, so a rejected call changes nothing.
+
+Replay compares the outcome with the recorded one. A body that returns where the recorded call threw, or throws where
+it returned, read something the recording does not hold, such as a static field or host state. Replay then throws
+`AtmosReplayCommandDivergedException` and restores the state from before `ReplayTo`, as for any other replay failure.
+The exception names the stage, the wire name, the recorded outcome, and the operation's timeline position. Its inner
+exception is the one the replayed body threw, if there is one.
 
 A command called from a solver during a tick runs and records nothing, because replay reruns the solver. A command
 called during a replay, from inside another command, or with no recording live also records nothing. A command cannot
@@ -994,10 +1014,13 @@ parameter name. Replay skips an argument no parameter names and passes `default`
 Gases travel by name and resolve against the world's registry. A hand-written codec pair writes the payload, like
 `SetAtmosWorldSolverStateOperation`.
 
-Replay finds the stage by name and calls the generated `IAtmosSolverCommands.InvokeCommand`. A missing stage, a stage
-without commands, or an unknown id throws `InvalidOperationException` with the stage and the command name. The
-instance must be a stage of a world when the host calls a command, or the call throws. An instance with commands can be
-in only one live world, because the command records into the world that holds it. Commands work on catalog stages and
+Replay finds the stage by name and calls the generated `IAtmosSolverCommands.InvokeCommand`. The dispatch decodes the
+arguments before the body runs. It hands back only an exception that `Apply{Name}` threw, so replay can tell that
+exception from a failure to run the command at all. A missing stage, a stage without commands, or an unknown id throws
+`InvalidOperationException` with the stage and the command name. A payload that does not decode throws
+`InvalidDataException`. Each of these stops the replay, also for a call recorded as thrown, because the body never ran.
+The instance must be a stage of a world when the host calls a command, or the call throws. An instance with commands can
+be in only one live world, because the command records into the world that holds it. Commands work on catalog stages and
 on instances passed to `Register`.
 
 A stage class can derive from a class that has commands of its own. The derived dispatch falls back to the base's for
@@ -1023,8 +1046,9 @@ list, with no `vacuum-cleanup` and, for a legacy world, no `derived-refresh`. Re
 the original run. The format version did not change. A sleeping chunk saved before the change has a positive sleep
 timer, so a `vacuum-cleanup` stage covers it once after loading (technical documentation §9).
 
-A catalog stage is the same kind of named code. A layout that names a catalog entry the world lacks creates the stage,
-and a layout that omits a catalog stage removes it. A replay that needs a name the catalog lacks fails with an
+A catalog stage is the same kind of named code. A layout that names a catalog entry the world lacks adds the stage,
+and a layout that omits a catalog stage removes it. The world keeps one instance per catalog name, so a stage that
+comes back holds the same instance. A replay that needs a name the catalog lacks fails with an
 `ArgumentException` that names it.
 
 Stages added with `Register` are different. The checkpoint stores such a stage's name but not its delegate, so a replay

@@ -44,7 +44,7 @@ public sealed class AtmosSolverRestoreTests
     }
 
     [Test]
-    public void Restore_RemovesAndDisposesAnExtraCatalogStage()
+    public void Restore_RemovesAnExtraCatalogStageAndKeepsItsInstance()
     {
         using var source = CreateWorld();
         var checkpoint = source.CaptureCheckpoint();
@@ -56,8 +56,9 @@ public sealed class AtmosSolverRestoreTests
         Assert.Multiple(() =>
         {
             Assert.That(target.Solvers.TryGet(out PipelineFireSolver? _), Is.False);
-            Assert.That(fire.DisposeCount, Is.EqualTo(1));
+            Assert.That(fire.DisposeCount, Is.Zero);
             Assert.That(target.ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
+            Assert.That(target.Solvers.Add<PipelineFireSolver>(), Is.SameAs(fire));
         });
     }
 
@@ -113,7 +114,7 @@ public sealed class AtmosSolverRestoreTests
     }
 
     [Test]
-    public void FailedRestore_PutsTheRemovedStageBackAndDisposesTheCreatedOne()
+    public void FailedRestore_PutsTheRemovedStageBackAndKeepsTheCreatedOne()
     {
         // A stateless host stage under the name and key of a stateful catalog solver. The restore only finds out
         // that the checkpoint has no state for it after the layout created the catalog instance.
@@ -139,12 +140,13 @@ public sealed class AtmosSolverRestoreTests
             Assert.That(target.Solvers.Steps, Is.EqualTo(steps));
             Assert.That(target.ComputeStateHash(), Is.EqualTo(hash));
             Assert.That(RestoreProbeSolver.Created, Has.Count.EqualTo(1));
-            Assert.That(RestoreProbeSolver.Created[0].DisposeCount, Is.EqualTo(1));
+            Assert.That(RestoreProbeSolver.Created[0].DisposeCount, Is.Zero, "the world keeps the instance it created");
+            Assert.That(target.Solvers.Add<RestoreProbeSolver>(), Is.SameAs(RestoreProbeSolver.Created[0]));
         });
     }
 
     [Test]
-    public void ReplayTo_OnTheSameWorldAfterARecordedAdd_RecreatesTheStage()
+    public void ReplayTo_OnTheSameWorldAfterARecordedAdd_KeepsTheInstances()
     {
         using var world = CreateWorld(out var simulation, out var chunk);
         var start = world.CaptureCheckpoint();
@@ -160,19 +162,18 @@ public sealed class AtmosSolverRestoreTests
 
         world.ReplayTo(start, recording);
 
-        var replayed = world.Solvers.Get<PipelineCounterSolver>();
         Assert.Multiple(() =>
         {
             Assert.That(world.ComputeStateHash(), Is.EqualTo(expected));
-            Assert.That(replayed, Is.Not.SameAs(counter));
-            Assert.That(replayed.Ticks, Is.EqualTo(2));
-            Assert.That(fire.DisposeCount, Is.EqualTo(1), "the restore removed the original instance");
-            Assert.That(world.Solvers.Get<PipelineFireSolver>().DisposeCount, Is.Zero);
+            Assert.That(world.Solvers.Get<PipelineCounterSolver>(), Is.SameAs(counter));
+            Assert.That(world.Solvers.Get<PipelineFireSolver>(), Is.SameAs(fire));
+            Assert.That(counter.Ticks, Is.EqualTo(2));
+            Assert.That(fire.DisposeCount, Is.Zero);
         });
     }
 
     [Test]
-    public void FailedReplay_PutsBackTheStagesItRemovedAndDisposesTheOnesItCreated()
+    public void FailedReplay_PutsBackTheStagesItRemovedAndKeepsTheOnesItCreated()
     {
         using var world = CreateWorld();
         var start = world.CaptureCheckpoint();
@@ -209,14 +210,14 @@ public sealed class AtmosSolverRestoreTests
             Assert.That(world.Solvers.Steps, Is.EqualTo(steps));
             Assert.That(world.ComputeStateHash(), Is.EqualTo(hash));
             Assert.That(RestoreProbeSolver.Created, Has.Count.EqualTo(1));
-            Assert.That(RestoreProbeSolver.Created[0].DisposeCount, Is.EqualTo(1));
+            Assert.That(RestoreProbeSolver.Created[0].DisposeCount, Is.Zero, "the world keeps the instance it created");
         });
     }
 
     [Test]
-    public void CatalogStageRemovedDuringATick_IsDisposedWhenTheTickEnds()
+    public void CatalogStageRemovedDuringATick_IsKeptUntilTheWorldIsDisposed()
     {
-        using var world = CreateWorld();
+        var world = CreateWorld();
         world.Solvers.Add<TickRemoverSolver>(before: AtmosBuiltInSolvers.EulerFlow);
         var victim = world.Solvers.Add<TickVictimSolver>();
 
@@ -225,9 +226,15 @@ public sealed class AtmosSolverRestoreTests
         Assert.Multiple(() =>
         {
             Assert.That(victim.Solves, Is.EqualTo(1), "the running tick still calls the removed stage");
-            Assert.That(victim.SolvedAfterDispose, Is.False);
-            Assert.That(victim.DisposeCount, Is.EqualTo(1));
+            Assert.That(victim.DisposeCount, Is.Zero);
             Assert.That(world.Solvers.TryGet(out TickVictimSolver? _), Is.False);
+        });
+
+        world.Dispose();
+        Assert.Multiple(() =>
+        {
+            Assert.That(victim.DisposeCount, Is.EqualTo(1));
+            Assert.That(victim.SolvedAfterDispose, Is.False);
         });
     }
 

@@ -3,6 +3,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Numos.API.Generators.Authoring;
+using Numos.API.Generators.Solver;
+using Numos.API.Generators.SolverDependency;
+using Numos.API.Generators.State;
 
 namespace Numos.API.Generators.Tests;
 
@@ -36,6 +39,40 @@ internal static class AnalyzerHarness
         return Run(analyzer, extraReferences, [], sources);
     }
 
+    /// <summary>
+    ///     Runs the state, command, dependency, and solver generators, then <see cref="StateOrderAnalyzer"/> over the
+    ///     result, so generated code is in the compilation as it is in a real build. The test fails if a generator
+    ///     reports anything or the result does not compile.
+    /// </summary>
+    public static ImmutableArray<Diagnostic> RunStateOrder(
+        IEnumerable<MetadataReference> extraReferences, params string[] sources)
+    {
+        Compilation output = Generate(extraReferences, sources);
+        return Analyze(output, new StateOrderAnalyzer());
+    }
+
+    /// <summary>
+    ///     Runs the generators <see cref="RunStateOrder"/> runs and returns the compilation with their output.
+    /// </summary>
+    public static Compilation Generate(IEnumerable<MetadataReference> extraReferences, params string[] sources)
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, extraReferences, sources);
+        CSharpGeneratorDriver.Create(
+                [
+                    new SolverCommandGenerator().AsSourceGenerator(),
+                    new StateGenerator().AsSourceGenerator(),
+                    new SolverDependencyGenerator().AsSourceGenerator(),
+                    new AtmosSolverGenerator().AsSourceGenerator(),
+                ],
+                parseOptions: parseOptions)
+            .RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics);
+
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        return output;
+    }
+
     private static ImmutableArray<Diagnostic> Run(
         DiagnosticAnalyzer analyzer,
         IEnumerable<MetadataReference> extraReferences, IReadOnlyCollection<string> excludedAssemblies,
@@ -44,7 +81,11 @@ internal static class AnalyzerHarness
         CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
             GeneratorHarness.ParseOptions(), extraReferences, excludedAssemblies, sources);
         Assert.That(GeneratorHarness.Errors(compilation), Is.Empty);
+        return Analyze(compilation, analyzer);
+    }
 
+    private static ImmutableArray<Diagnostic> Analyze(Compilation compilation, DiagnosticAnalyzer analyzer)
+    {
         CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers([analyzer]);
         return [..withAnalyzers.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
             .OrderBy(static diagnostic => diagnostic.Location.SourceSpan.Start)];

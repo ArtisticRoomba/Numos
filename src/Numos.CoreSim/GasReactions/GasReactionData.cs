@@ -22,7 +22,8 @@ internal sealed class GasReactionData(int gasId, string gasName, int reactionCou
     internal float?[] StandardExponents { get; } = new float?[reactionCount];
 
     internal void SetChanges(
-        int reactionId, IReadOnlyDictionary<GasProperties, Mole> input, IReadOnlyDictionary<GasProperties, Mole> output)
+        int reactionId, IEnumerable<KeyValuePair<GasProperties, Mole>> input,
+        IEnumerable<KeyValuePair<GasProperties, Mole>> output)
     {
         Mole consumed = 0f;
         Mole produced = 0f;
@@ -47,6 +48,25 @@ internal sealed class GasReactionData(int gasId, string gasName, int reactionCou
         Changes[reactionId] = produced - consumed;
         if (isInput)
             ConsumingReactions.Add((reactionId, -consumed));
+    }
+
+    internal static void ValidateNames<TValue>(
+        IEnumerable<KeyValuePair<GasProperties, TValue>> entries, IGasRegistry registry)
+    {
+        ValidateNames(entries.Select(static entry => entry.Key), registry);
+    }
+
+    /// <summary>
+    ///     Copies <paramref name="entries" /> sorted by gas name, ordinally.
+    /// </summary>
+    /// <remarks>
+    ///     A reaction sorts its constructor arguments with this and walks the copy. Its frozen collections can
+    ///     enumerate in another order after a restore, so it never walks them.
+    /// </remarks>
+    internal static KeyValuePair<GasProperties, TValue>[] SortByName<TValue>(
+        IEnumerable<KeyValuePair<GasProperties, TValue>> entries)
+    {
+        return [..entries.OrderBy(static entry => entry.Key.Name, StringComparer.Ordinal)];
     }
 
     internal static void ValidateNames(IEnumerable<GasProperties> gases, IGasRegistry registry, bool unique = true)

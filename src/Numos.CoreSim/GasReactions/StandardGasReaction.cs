@@ -44,6 +44,9 @@ public readonly partial record struct StandardGasReaction
         ActivationEnergy = activationEnergy;
         SpeedFactors = speedFactors.ToFrozenDictionary();
         RequiresIgnition = requiresIgnition;
+        InputByName = GasReactionData.SortByName(input);
+        OutputByName = GasReactionData.SortByName(output);
+        SpeedFactorsByName = GasReactionData.SortByName(speedFactors);
     }
 
     /// <summary>
@@ -91,6 +94,22 @@ public readonly partial record struct StandardGasReaction
     private FrozenDictionary<GasProperties, float> SpeedFactors { get; }
 
     /// <summary>
+    ///     <see cref="Input" /> sorted by gas name. The constructor builds it, so a restored reaction walks its gases
+    ///     in the same order as the live one.
+    /// </summary>
+    private KeyValuePair<GasProperties, float>[] InputByName { get; }
+
+    /// <summary>
+    ///     <see cref="Output" /> sorted by gas name, like <see cref="InputByName" />.
+    /// </summary>
+    private KeyValuePair<GasProperties, float>[] OutputByName { get; }
+
+    /// <summary>
+    ///     <see cref="SpeedFactors" /> sorted by gas name, like <see cref="InputByName" />.
+    /// </summary>
+    private KeyValuePair<GasProperties, float>[] SpeedFactorsByName { get; }
+
+    /// <summary>
     ///     Whether the reaction should use the ignition system.
     /// </summary>
     [NumosSerialize]
@@ -130,9 +149,7 @@ public readonly partial record struct StandardGasReaction
 
         // Uses the solver's per-factor math, so passing the solver's concentrations reproduces its rate exactly.
         ConcentrationPerSecond64 result = rateConstant;
-        foreach (KeyValuePair<GasProperties, float> factor in SpeedFactors.OrderBy(
-                     static factor => factor.Key.Name,
-                     StringComparer.Ordinal))
+        foreach (KeyValuePair<GasProperties, float> factor in SpeedFactorsByName)
         {
             if (!gasMolarities.TryGetValue(factor.Key, out float molar)) molar = 0;
 

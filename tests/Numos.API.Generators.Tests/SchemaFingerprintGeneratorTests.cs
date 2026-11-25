@@ -136,9 +136,16 @@ public sealed class SchemaFingerprintGeneratorTests
         var (alias, _) = Fingerprints(
             "[NumosSerialize] public Kelvin Ignition;", "temperature | Kelvin | global::System.Single | temperature=1");
 
+        var (hashSet, _) = Fingerprints("[NumosSerialize] public HashSet<string> Fuels { get; } = [];");
+        var (sortedSet, _) = Fingerprints("[NumosSerialize] public SortedSet<string> Fuels { get; } = new(System.StringComparer.Ordinal);");
+        var (dictionary, _) = Fingerprints("[NumosSerialize] public Dictionary<int, float> Heat { get; } = new();");
+        var (sortedDictionary, _) = Fingerprints("[NumosSerialize] public SortedDictionary<int, float> Heat { get; } = new();");
+
         Assert.Multiple(() =>
         {
             Assert.That(list, Is.EqualTo(array));
+            Assert.That(sortedSet, Is.EqualTo(hashSet), "every set writes its elements in canonical order");
+            Assert.That(sortedDictionary, Is.EqualTo(dictionary), "every dictionary writes its keys in canonical order");
             Assert.That(otherMode, Is.EqualTo(mode), "an enum contributes its underlying type");
             Assert.That(alias, Is.EqualTo(plain), "a quantity alias contributes its storage type");
         });

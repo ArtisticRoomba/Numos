@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.Solver;
@@ -345,6 +346,37 @@ public sealed class SolverCommandGeneratorTests
     }
 
     [Test]
+    public void ThrowFromApply_IsRecordedAsThrownLiveAndHandedBackOnReplay()
+    {
+        string source = Solver("[SolverCommand] public partial void Go(int amount); private void ApplyGo(int amount) { }");
+        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        string generated = Regex.Replace(CommandSource(results), @"\s+", " ");
+        int id = FieldIds.Compute("Go");
+        string field = "field" + FieldIds.Compute("amount");
+        Assert.Multiple(() =>
+        {
+            Assert.That(diagnostics, Is.Empty);
+            Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+
+            // Only Apply sits in the try. A throw from Enter or the encoding records nothing.
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "__numosPayload = __numosSink.WrittenSpan.ToArray(); } try { this.ApplyGo(amount); } catch { " +
+                    "__numosScope.CompleteThrown(" + id + ", __numosPayload); throw; } " +
+                    "__numosScope.Complete(" + id + ", __numosPayload); }"));
+
+            // The dispatch throws a decode failure itself and hands back only what Apply threw.
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "has trailing data.\"); thrown = null; try { this.ApplyGo(" + field + "); } " +
+                    "catch (global::System.Exception exception) { thrown = exception; } return true; }"));
+            Assert.That(generated, Does.Contain("default: thrown = null; return false;"));
+        });
+    }
+
+    [Test]
     public void ApplyWithALeadingWorld_GetsTheScopeWorldLiveAndOnReplay()
     {
         string source = Solver(
@@ -482,7 +514,7 @@ public sealed class SolverCommandGeneratorTests
             Assert.That(generated, Does.Not.Contain("IAtmosSolverCommands"));
             Assert.That(generated, Does.Contain("protected override bool InvokeSolverCommand("));
             Assert.That(generated, Does.Contain("case " + FieldIds.Compute("Cool") + ":"));
-            Assert.That(generated, Does.Contain("return base.InvokeSolverCommand(command, payload, gases);"));
+            Assert.That(generated, Does.Contain("return base.InvokeSolverCommand(command, payload, gases, out thrown);"));
         });
     }
 

@@ -133,4 +133,13 @@ internal static class ChunkComponentDiagnostics
         Category,
         DiagnosticSeverity.Warning,
         true);
+
+    public static readonly DiagnosticDescriptor PresenceKeyTaken = new(
+        "NUMOSCOMPONENT016",
+        "Chunk component presence key is already declared",
+        "Chunk component '{0}' has only [NumosScratch] fields, so it saves its presence under the key '{1}', which " +
+        "is also declared on {2}; change one of the keys",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
 }

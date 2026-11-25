@@ -68,6 +68,16 @@ public interface INumosState<TSelf> : INumosState where TSelf : INumosState<TSel
     ///     The data references a gas and <paramref name="gases" /> is <see langword="null" />.
     /// </exception>
     static abstract TSelf ReadState(ref StateReader reader, IGasRegistry? gases);
+
+    /// <summary>
+    ///     Gets the fingerprint of the type's state schema, including every nested state type it reaches. It is never 0.
+    /// </summary>
+    /// <remarks>
+    ///     It is the value <see cref="INumosStateSchema.SchemaFingerprint" /> returns, without an instance. A parent type
+    ///     reads it for each nested type from another assembly, so the parent's value follows the assembly that is
+    ///     loaded.
+    /// </remarks>
+    static abstract ulong SchemaFingerprint { get; }
 }
 
 /// <summary>
@@ -221,6 +231,43 @@ public static class NumosState
         T.WriteState(ref sink, value);
         return sink.Value;
     }
+
+    /// <summary>
+    ///     Gets the schema fingerprint of <typeparamref name="T" />, including every nested state type it reaches.
+    /// </summary>
+    /// <typeparam name="T">A type with <see cref="NumosSerializeAttribute" /> members.</typeparam>
+    /// <returns>The fingerprint. It is never 0.</returns>
+    /// <remarks>
+    ///     <see cref="INumosStateSchema" /> has the rule. Generated code calls this for each nested state type from
+    ///     another assembly.
+    /// </remarks>
+    public static ulong SchemaFingerprint<T>() where T : INumosState<T>
+    {
+        return T.SchemaFingerprint;
+    }
+
+    /// <summary>
+    ///     Folds the fingerprint of one nested state type into a schema fingerprint.
+    /// </summary>
+    /// <param name="fingerprint">The fingerprint so far.</param>
+    /// <param name="nested">The nested type's fingerprint, or 0 where a type reaches itself.</param>
+    /// <returns>The new fingerprint. It is never 0.</returns>
+    /// <remarks>
+    ///     FNV-1a (64-bit) continues from <paramref name="fingerprint" /> over the 8 little-endian bytes of
+    ///     <paramref name="nested" />, and a result of 0 maps to 1. The generator folds the nested types of its own
+    ///     compilation the same way at build time. Generated code calls this for the rest at run time.
+    /// </remarks>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public static ulong CombineSchemaFingerprint(ulong fingerprint, ulong nested)
+    {
+        for (int shift = 0; shift < 64; shift += 8)
+        {
+            fingerprint ^= (byte)(nested >> shift);
+            fingerprint *= 1099511628211;
+        }
+
+        return fingerprint == 0 ? 1 : fingerprint;
+    }
 }
 
 /// <summary>
@@ -235,12 +282,13 @@ public static class NumosState
 ///         missing ones (see <see cref="INumosStateTarget.ReadStateInto" />).
 ///     </para>
 ///     <para>
-///         The generator computes the value at build time. It is FNV-1a (64-bit) over the fields in ascending id
-///         order. Each field adds its wire name and a description of what its codec writes, such as <c>Single</c>,
-///         <c>List(Int32)</c>, or <c>Nullable(String)</c>. A C# rename that keeps the wire name with
+///         The fingerprint starts as FNV-1a (64-bit) over the fields in ascending id order. Each field adds its wire
+///         name and a description of what its codec writes, such as <c>Single</c>, <c>List(Int32)</c>, or
+///         <c>Nullable(String)</c>. A C# rename that keeps the wire name with
 ///         <see cref="NumosSerializeAttribute(string)" /> keeps the fingerprint, and so does reordering members in
 ///         source. A new, removed, or renamed wire name changes it, and so does a new member type that writes
-///         different bytes.
+///         different bytes. An enum contributes its underlying type and a quantity alias its storage type, so swapping
+///         one enum or alias for another with the same storage keeps it.
 ///     </para>
 ///     <para>
 ///         A class solver or simulation component that keeps part of its state in a base class writes one wire object
@@ -248,9 +296,16 @@ public static class NumosState
 ///         with all of them, so a change in a base class changes it.
 ///     </para>
 ///     <para>
-///         The description of a nested state type is the word <c>State</c>, so a change inside a nested type does not
-///         change the fingerprint of the type that holds it. An enum contributes its underlying type and a quantity
-///         alias its storage type, so swapping one enum or alias for another with the same storage keeps it.
+///         A nested state type adds the word <c>State</c> to its field's description. The fingerprint then folds in
+///         the nested type's own fingerprint with <see cref="NumosState.CombineSchemaFingerprint" />, once for each
+///         place a field holds it, in ascending field id order. A change inside a nested type, at any depth, therefore
+///         changes the fingerprint of every type that holds it. The nested type's name stays out. Where a type reaches
+///         itself, the fold takes 0 instead of the type's fingerprint.
+///     </para>
+///     <para>
+///         The generator folds the nested types of its own compilation at build time. It reads a nested type from
+///         another assembly through <see cref="INumosState{TSelf}.SchemaFingerprint" /> each time this property is
+///         read, because that assembly can change after the build.
 ///     </para>
 ///     <para>
 ///         Do not implement it by hand. A hand-written type without it is never reported as changed.

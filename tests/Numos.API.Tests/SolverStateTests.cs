@@ -434,9 +434,8 @@ public sealed class SolverStateTests
         solver.Heat["east"] = 2f;
         var checkpoint = world.CaptureCheckpoint();
 
+        // NUMOSSTATE042 rejects a local copy of Seen or Heat. Both are get-only, so the restore can only refill them.
         List<int> log = solver.Log;
-        HashSet<int> seen = solver.Seen;
-        Dictionary<string, float> heat = solver.Heat;
         float[] weights = solver.Weights;
         List<IgnitionEvent> events = solver.Events;
         world.Tick();
@@ -448,14 +447,14 @@ public sealed class SolverStateTests
         Assert.Multiple(() =>
         {
             Assert.That(solver.Log, Is.SameAs(log));
-            Assert.That(solver.Seen, Is.SameAs(seen));
-            Assert.That(solver.Heat, Is.SameAs(heat));
             Assert.That(solver.Weights, Is.SameAs(weights));
             Assert.That(solver.Events, Is.SameAs(events));
 
             Assert.That(solver.Log, Is.EqualTo(new[] { 0, 1 }));
-            Assert.That(solver.Seen, Is.EquivalentTo(new[] { 0, 1, 7 }));
-            Assert.That(solver.Heat, Is.EquivalentTo(new Dictionary<string, float> { ["east"] = 2f }));
+            Assert.That(solver.Seen.Order(), Is.EqualTo(new[] { 0, 1, 7 }));
+            Assert.That(
+                solver.Heat.OrderBy(static entry => entry.Key, StringComparer.Ordinal),
+                Is.EqualTo(new[] { KeyValuePair.Create("east", 2f) }));
             Assert.That(solver.Weights, Is.EqualTo(new[] { 2f, 0f, 0f }));
             Assert.That(solver.Events, Is.EqualTo(new[] { new IgnitionEvent(0, 300f), new IgnitionEvent(1, 301f) }));
         });
@@ -492,6 +491,65 @@ public sealed class SolverStateTests
         second.Seen.Add(3);
 
         Assert.That(forward.ComputeStateHash(), Is.EqualTo(backward.ComputeStateHash()));
+    }
+
+    [Test]
+    public void Restore_KeepsTheOrderOfSortedCollections()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        world.CreateSimulation(1, 1, 1);
+        var solver = new SortedCollectionSolver();
+        world.Solvers.Register(CollectionsName, solver);
+        foreach (int value in new[] { 5, 1, 9 })
+            solver.Queue.Add(value);
+
+        solver.Rates["b"] = 2f;
+        solver.Rates["C"] = 3f;
+        solver.Rates["a"] = 1f;
+        var checkpoint = world.CaptureCheckpoint();
+
+        solver.Queue.Clear();
+        solver.Queue.Add(4);
+        solver.Rates.Remove("C");
+        world.RestoreCheckpoint(checkpoint);
+
+        // The data is in canonical order. The solver's own comparers put it back in the order the live run saw.
+        Assert.Multiple(() =>
+        {
+            Assert.That(solver.Queue, Is.EqualTo(new[] { 9, 5, 1 }));
+            Assert.That(solver.Queue.Comparer, Is.SameAs(SortedCollectionSolver.Descending));
+            Assert.That(solver.Rates.Keys, Is.EqualTo(new[] { "C", "a", "b" }));
+            Assert.That(solver.Rates.Comparer, Is.SameAs(StringComparer.Ordinal));
+        });
+    }
+
+    [Test]
+    public void SortedCollections_WriteTheBytesOfHashCollections()
+    {
+        using var sorted = new AtmosWorld(new TestAtmosConfig());
+        sorted.CreateSimulation(1, 1, 1);
+        var sortedSolver = new SortedCollectionSolver();
+        sorted.Solvers.Register(CollectionsName, sortedSolver);
+
+        using var hashed = new AtmosWorld(new TestAtmosConfig());
+        hashed.CreateSimulation(1, 1, 1);
+        var hashedSolver = new HashCollectionSolver();
+        hashed.Solvers.Register(CollectionsName, hashedSolver);
+
+        foreach (int value in new[] { 5, 1, 9 })
+        {
+            sortedSolver.Queue.Add(value);
+            hashedSolver.Queue.Add(value);
+        }
+
+        sortedSolver.Rates["b"] = 2f;
+        sortedSolver.Rates["a"] = 1f;
+        hashedSolver.Rates["a"] = 1f;
+        hashedSolver.Rates["b"] = 2f;
+
+        Assert.That(
+            sorted.CaptureCheckpoint().SolverStates.Single().State.ToArray(),
+            Is.EqualTo(hashed.CaptureCheckpoint().SolverStates.Single().State.ToArray()));
     }
 
     [Test]
@@ -623,13 +681,13 @@ public sealed partial class CounterSolver : IAtmosWorldSolver
 /// </summary>
 public sealed partial class CollectionSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] private readonly Dictionary<string, float> _heat = new();
-    [NumosSerialize] public List<int> Log { get; } = [];
+    [NumosSerialize] private readonly List<int> _log = [];
+    [NumosSerialize] public Dictionary<string, float> Heat { get; } = new();
     [NumosSerialize] public HashSet<int> Seen { get; } = [];
     [NumosSerialize] public float[] Weights = new float[3];
     [NumosSerialize] public List<IgnitionEvent> Events = [];
 
-    public Dictionary<string, float> Heat => _heat;
+    public List<int> Log => _log;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -638,6 +696,35 @@ public sealed partial class CollectionSolver : IAtmosWorldSolver
         Seen.Add(tick);
         Weights[0]++;
         Events.Add(new IgnitionEvent(tick, 300f + tick));
+    }
+}
+
+/// <summary>
+///     Keeps a set with a descending comparer and an ordinal dictionary. A restore must keep both comparers.
+/// </summary>
+public sealed partial class SortedCollectionSolver : IAtmosWorldSolver
+{
+    public static readonly IComparer<int> Descending =
+        Comparer<int>.Create(static (left, right) => right.CompareTo(left));
+
+    [NumosSerialize] public SortedSet<int> Queue { get; } = new(Descending);
+    [NumosSerialize] public SortedDictionary<string, float> Rates { get; } = new(StringComparer.Ordinal);
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     Has the members of <see cref="SortedCollectionSolver" /> as a hash set and dictionary.
+/// </summary>
+public sealed partial class HashCollectionSolver : IAtmosWorldSolver
+{
+    [NumosSerialize] public HashSet<int> Queue { get; } = [];
+    [NumosSerialize] public Dictionary<string, float> Rates { get; } = new(StringComparer.Ordinal);
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
     }
 }
 

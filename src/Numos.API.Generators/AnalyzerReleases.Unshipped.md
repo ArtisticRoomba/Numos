@@ -42,6 +42,7 @@
  NUMOSCOMPONENT013 | Numos.API.ChunkComponent   | Error    | Chunk component has no fields
  NUMOSCOMPONENT014 | Numos.API.ChunkComponent   | Error    | Chunk component member uses a generated name
  NUMOSCOMPONENT015 | Numos.API.ChunkComponent   | Warning  | Chunk component field initializer is not used
+ NUMOSCOMPONENT016 | Numos.API.ChunkComponent   | Error    | Chunk component presence key is already declared
  NUMOSDEP001   | Numos.API.SolverDependency | Error    | Type containing solver dependencies must be partial             
  NUMOSDEP002   | Numos.API.SolverDependency | Error    | Solver dependencies must be declared in a class                 
  NUMOSDEP003   | Numos.API.SolverDependency | Error    | Solver dependency must be an unimplemented partial property     
@@ -106,3 +107,6 @@
  NUMOSSTATE039 | Numos.State                | Error    | Simulation component has the wrong shape
  NUMOSSTATE040 | Numos.State                | Error    | Simulation component key is blank
  NUMOSSTATE041 | Numos.State                | Warning  | HostEditable has no effect here
+ NUMOSSTATE042 | Numos.State                | Error    | Code depends on the order of a restored set or dictionary
+ NUMOSSTATE043 | Numos.State                | Warning  | String state is ordered by the current culture
+ NUMOSSTATE044 | Numos.State                | Error    | Set or dictionary can't keep its order here

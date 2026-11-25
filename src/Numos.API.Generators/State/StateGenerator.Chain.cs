@@ -74,7 +74,8 @@ public sealed partial class StateGenerator
     ///     </para>
     ///     <para>
     ///         A base class in another assembly ends the walk. Its private members aren't visible, so it must carry the
-    ///         generated hooks and publish its schema entries in <see cref="SchemaFieldsName" />.
+    ///         generated hooks, publish its schema entries in <see cref="SchemaFieldsName" />, and fold its nested
+    ///         types through the static method named by <see cref="SchemaFingerprints.FoldMethodName" />.
     ///     </para>
     /// </remarks>
     private static ChainAnalysis AnalyzeChain(
@@ -151,9 +152,13 @@ public sealed partial class StateGenerator
 
         if (target)
         {
-            if (!HasOverridableHook(foreign, WriteHookName) || ReadSchemaFields(foreign) is not { } entries)
+            if (!HasOverridableHook(foreign, WriteHookName) || !HasFoldMethod(foreign) ||
+                ReadSchemaFields(foreign) is not { } entries)
+            {
                 return StateDiagnostics.OldBaseReason;
+            }
 
+            analysis.FoldBase = foreign.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             above.StateHooks = true;
             above.Target = true;
             above.SchemaFields = true;
@@ -192,6 +197,28 @@ public sealed partial class StateGenerator
             {
                 if (member is IMethodSymbol { IsStatic: false, IsSealed: false } method &&
                     (method.IsVirtual || method.IsOverride || method.IsAbstract) &&
+                    method.DeclaredAccessibility is Accessibility.Protected or Accessibility.ProtectedOrInternal
+                        or Accessibility.Public)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="type" /> or a base class of it declares the static fold method a derived class in
+    ///     another assembly calls for the nested types of the fields it can't see.
+    /// </summary>
+    private static bool HasFoldMethod(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? current = type; current is not null; current = current.BaseType)
+        {
+            foreach (ISymbol member in current.GetMembers(SchemaFingerprints.FoldMethodName))
+            {
+                if (member is IMethodSymbol { IsStatic: true, Parameters.Length: 3 } method &&
                     method.DeclaredAccessibility is Accessibility.Protected or Accessibility.ProtectedOrInternal
                         or Accessibility.Public)
                 {
@@ -546,6 +573,11 @@ public sealed partial class StateGenerator
         public List<SchemaEntry> MetadataSchema { get; } = [];
 
         /// <summary>
+        ///     Gets or sets the base class in another assembly whose fold method covers those entries, or null.
+        /// </summary>
+        public string? FoldBase { get; set; }
+
+        /// <summary>
         ///     Gets the declaration-time form of the chain.
         /// </summary>
         public StateChainDeclaration ToDeclaration()
@@ -555,7 +587,8 @@ public sealed partial class StateGenerator
                 LevelDiagnostics.ToEquatableArray(),
                 PlainBaseNames.ToEquatableArray(),
                 ChainFields.ToEquatableArray(),
-                MetadataSchema.ToEquatableArray());
+                MetadataSchema.ToEquatableArray(),
+                FoldBase);
         }
     }
 

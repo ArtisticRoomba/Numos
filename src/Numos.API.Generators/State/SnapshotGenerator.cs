@@ -277,7 +277,8 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             members.ToEquatableArray(),
             handWritten.OrderBy(static field => field.Field.Id).ToEquatableArray(),
             diagnostics.ToEquatableArray(),
-            location);
+            location,
+            NestedSchemas.Collect(compilation, [live, snapshot], cancellationToken));
     }
 
     private static SnapshotDeclaration Skipped(
@@ -563,7 +564,8 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             }
         }
 
-        var models = new List<SnapshotModel>();
+        var states = new List<(
+            SnapshotDeclaration Declaration, StateTypeModel State, string? CaptureOnlyReason, List<SnapshotMemberModel> Members)>();
         foreach (var plan in plans.Values.OrderBy(static plan => plan.Declaration.TypeName, StringComparer.Ordinal))
         {
             SnapshotDeclaration declaration = plan.Declaration;
@@ -605,13 +607,42 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                 ? null
                 : CaptureOnlyReason(plan.Members, plan.DisplayNames, restorableTypes, byLive);
 
+            states.Add((declaration, state, captureOnlyReason, plan.Members));
+        }
+
+        // A snapshot can hold another snapshot or a serializable type of this project, so each fingerprint folds in
+        // the ones the project defines once all of them are known.
+        var graph = new SchemaGraph();
+        foreach (var entry in states)
+            graph.Add(entry.State.TypeName, entry.State.Fields.Select(static field => (field.Id, field.WireName, field.Shape)));
+
+        foreach (SnapshotDeclaration declaration in
+                 byLive.Values.OrderBy(static declaration => declaration.TypeName, StringComparer.Ordinal))
+        {
+            foreach (NestedSchema nested in declaration.Nested)
+            {
+                graph.Add(
+                    nested.TypeName,
+                    nested.Fields.Select(field => (field.Id, field.WireName, field.Shape.Resolve(aliases))));
+            }
+        }
+
+        var models = new List<SnapshotModel>();
+        foreach (var entry in states)
+        {
+            StateTypeModel state = entry.State;
+            SchemaModel schema = graph.Model(
+                state.Fields.Select(SchemaFingerprints.Entry),
+                state.Fields.Select(static field => (field.Id, field.Shape)),
+                state.TypeName);
+
             models.Add(
                 new SnapshotModel(
-                    declaration.LiveTypeName,
-                    declaration.EmitConstructor,
-                    captureOnlyReason,
-                    plan.Members.ToEquatableArray(),
-                    state));
+                    entry.Declaration.LiveTypeName,
+                    entry.Declaration.EmitConstructor,
+                    entry.CaptureOnlyReason,
+                    entry.Members.ToEquatableArray(),
+                    state with { Schema = schema }));
         }
 
         return new GeneratorOutput<SnapshotModel>(diagnostics.ToEquatableArray(), models.ToEquatableArray());

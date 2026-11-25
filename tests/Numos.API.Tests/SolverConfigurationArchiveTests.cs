@@ -97,7 +97,7 @@ public sealed partial class SolverConfigurationArchiveTests
         {
             Assert.That(fire.IgnitionTemperature, Is.EqualTo(600f));
             Assert.That(fire.Mode, Is.EqualTo(Mode.Smoulder));
-            Assert.That(fire.Fuels, Is.EquivalentTo(new[] { "a", "b" }));
+            Assert.That(fire.Fuels.Order(StringComparer.Ordinal), Is.EqualTo(new[] { "a", "b" }));
             Assert.That(restored.HeadStateHash, Is.EqualTo(archive.HeadStateHash));
         });
     }

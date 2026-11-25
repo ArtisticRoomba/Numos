@@ -37,13 +37,19 @@ public enum AtmosReplayCheckKind
 /// <param name="Check">The check that failed.</param>
 /// <param name="Position">
 ///     The first compared position whose state differs. The divergence happened at this position or after the previous
-///     compared position.
+///     compared position. For a solver command whose replayed outcome differs, it is the position of the recorded
+///     command.
 /// </param>
 /// <param name="Differences">
 ///     The fields that differ at <paramref name="Position" />, from <see cref="AtmosWorldCheckpoint.Diff" />. The left
-///     side is the expected state. Empty when the check could not capture both states.
+///     side is the expected state. Empty when the check could not capture both states, which includes a solver command
+///     whose outcome differs.
 /// </param>
-/// <param name="Message">A sentence that says what the check compared.</param>
+/// <param name="Message">
+///     A sentence that says what the check compared. For a solver command whose outcome differs, it also holds the
+///     <see cref="AtmosReplayCommandDivergedException" /> message, which names the stage, the command, and both
+///     outcomes.
+/// </param>
 public sealed record AtmosReplayCheckFailure(
     AtmosReplayCheckKind Check,
     AtmosTimelinePosition Position,

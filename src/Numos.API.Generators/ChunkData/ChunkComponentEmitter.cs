@@ -18,6 +18,14 @@ internal static class ChunkComponentEmitter
     ///     The nested view type.
     /// </summary>
     internal const string ViewName = "View";
+
+    /// <summary>
+    ///     The end of the accessor class name, after the names of the struct and the types around it.
+    /// </summary>
+    internal const string AccessorClassSuffix = "ComponentAccessors";
+
+    private const string PresenceClassSuffix = "ComponentPresence";
+    private const string PresenceMemberName = "Marker";
     private const string SolverChunkType = "global::Numos.API.AtmosSolverChunk";
     private const string SolverChunksType = "global::Numos.API.AtmosSolverChunks";
     private const string GasMixturePageType = "global::Numos.API.AtmosSolverGasMixturePage";
@@ -39,6 +47,12 @@ internal static class ChunkComponentEmitter
         {
             writer.Line();
             WriteAccessorClass(writer, component);
+        }
+
+        if (component.PresenceKey is not null)
+        {
+            writer.Line();
+            WritePresenceClass(writer, component, component.PresenceKey);
         }
 
         writer.CloseNamespace(component.Type);
@@ -80,12 +94,62 @@ internal static class ChunkComponentEmitter
                 (field.Scratch ? "false" : "true") +
                 ", length: " +
                 length +
-                (component.ClearOnSleep ? ", clearOnSleep: true" : "") +
-                (component.ClearOnVacuum ? ", clearOnVacuum: true" : "") +
+                ClearArguments(component) +
                 ");");
         }
 
+        if (component.PresenceKey is not null)
+        {
+            // The module initializer runs this class constructor, and the presence marker must be registered by then
+            // too, so a file that holds it can load. The marker's own class is file-local, so the initializer can't
+            // name it.
+            writer.Line();
+            writer.Line("static " + HolderName + "()");
+            writer.Open();
+            writer.Line(
+                "global::System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(" +
+                PresenceClassReference(component) +
+                ").TypeHandle);");
+
+            writer.Close();
+        }
+
         writer.Close();
+    }
+
+    private static void WritePresenceClass(CodeWriter writer, ChunkComponentModel component, string key)
+    {
+        // A file-local class keeps the marker out of Fields and out of reach of user code, so no recorded host call
+        // can target it and no user member name can collide with it.
+        writer.Line("/// <summary>");
+        writer.Line("///     Holds the hidden saved field that records which chunks and mixture pages have the");
+        writer.Line("///     <see cref=\"" + component.TypeDisplay + "\" /> component.");
+        writer.Line("/// </summary>");
+        writer.Line("/// <remarks>");
+        writer.Line("///     Every field of the component is scratch, and a restore drops scratch storage. The marker's storage");
+        writer.Line("///     survives a restore, so the component stays present. The marker's value is never read.");
+        writer.Line("/// </remarks>");
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line("file static class " + PresenceClassName(component));
+        writer.Open();
+        writer.Line("/// <summary>");
+        writer.Line("///     Gets the marker field. Its storage exists exactly where the component is present.");
+        writer.Line("/// </summary>");
+        writer.Line("internal static global::Numos.API.ChunkField<byte> " + PresenceMemberName + " { get; } =");
+        writer.Line(
+            "    global::Numos.API.ChunkField<byte>.Register(" +
+            SymbolDisplay.FormatLiteral(key, true) +
+            ", rollback: true, length: 1" +
+            ClearArguments(component) +
+            ");");
+
+        writer.Close();
+    }
+
+    private static string ClearArguments(ChunkComponentModel component)
+    {
+        return (component.ClearOnSleep ? ", clearOnSleep: true" : "") +
+               (component.ClearOnVacuum ? ", clearOnVacuum: true" : "");
     }
 
     private static void WriteView(CodeWriter writer, ChunkComponentModel component)
@@ -128,6 +192,11 @@ internal static class ChunkComponentEmitter
     {
         writer.Line("internal " + ViewName + "(" + sourceType + " " + sourceName + ")");
         writer.Open();
+
+        // Every way to get a view goes through here, so a view always comes with presence.
+        if (component.PresenceKey is not null)
+            writer.Line(sourceName + ".Get(" + PresenceReference(component) + ");");
+
         foreach (ChunkComponentFieldModel field in component.Fields)
         {
             string name = CodeWriter.Escape(field.Name);
@@ -143,12 +212,14 @@ internal static class ChunkComponentEmitter
         string name = component.AccessorName;
         string view = component.TypeDisplay + "." + ViewName;
 
-        // A restore keeps saved storage and drops scratch storage, so only a saved field gives Has a stable answer. A
-        // scratch field would hide every chunk with saved state until something calls Get.
-        ChunkComponentFieldModel anchor =
-            component.Fields.FirstOrDefault(static field => !field.Scratch) ?? component.Fields[0];
-        string first = FieldReference(component, anchor);
-        string firstCref = FieldCref(component, anchor);
+        // A restore keeps saved storage and drops scratch storage, so only saved storage gives Has a stable answer. A
+        // component without a saved field reads the presence marker instead.
+        ChunkComponentFieldModel? anchor = component.PresenceKey is null
+            ? component.Fields.First(static field => !field.Scratch)
+            : null;
+
+        string first = anchor is null ? PresenceReference(component) : FieldReference(component, anchor);
+        string? firstCref = anchor is null ? null : FieldCref(component, anchor);
         string enumerable = CodeWriter.Escape(name + "Chunks");
         string item = CodeWriter.Escape(name + "Chunk");
         string access = component.IsPublic ? "public" : "internal";
@@ -160,19 +231,33 @@ internal static class ChunkComponentEmitter
         writer.Line(access + " static partial class " + component.AccessorClassName);
         writer.Open();
 
-        WriteSourceAccessors(writer, SolverChunkType, "chunk", "chunk", name, view, first, firstCref);
+        WriteSourceAccessors(writer, component, SolverChunkType, "chunk", "chunk", name, view, first, firstCref);
         writer.Line();
-        WriteSourceAccessors(writer, GasMixturePageType, "page", "mixture page", name, view, first, firstCref);
+        WriteSourceAccessors(writer, component, GasMixturePageType, "page", "mixture page", name, view, first, firstCref);
         writer.Line();
 
         writer.Line("extension(" + SolverChunksType + " chunks)");
         writer.Open();
         writer.Line("/// <summary>");
-        writer.Line("///     Enumerates the chunks that have storage for <see cref=\"" + firstCref + "\" />, in grid order, with their views.");
-        writer.Line("/// </summary>");
-        writer.Line("/// <remarks>");
-        writer.Line("///     A chunk without that storage is skipped and gains nothing. Each yielded view creates the storage of any other");
-        writer.Line("///     field that the chunk lacks, as <c>Get" + name + "()</c> does.");
+        if (firstCref is not null)
+        {
+            writer.Line("///     Enumerates the chunks that have storage for <see cref=\"" + firstCref + "\" />, in grid order, with their views.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <remarks>");
+            writer.Line("///     A chunk without that storage is skipped and gains nothing. Each yielded view creates the storage of any other");
+            writer.Line("///     field that the chunk lacks, as <c>Get" + name + "()</c> does.");
+        }
+        else
+        {
+            writer.Line("///     Enumerates the chunks that have the <see cref=\"" + component.TypeDisplay + "\" /> component, in grid order, with");
+            writer.Line("///     their views.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <remarks>");
+            writer.Line("///     A chunk without the component is skipped and gains nothing. Each yielded view creates the storage of any");
+            writer.Line("///     field that the chunk lacks, as <c>Get" + name + "()</c> does. Every field is scratch, so the fields start at");
+            writer.Line("///     zero again after a restore.");
+        }
+
         writer.Line("/// </remarks>");
         writer.Line("public " + enumerable + " With" + name + "() => new(chunks);");
         writer.Close();
@@ -186,8 +271,9 @@ internal static class ChunkComponentEmitter
     }
 
     private static void WriteSourceAccessors(
-        CodeWriter writer, string sourceType, string sourceName,
-        string noun, string name, string view, string first, string firstCref)
+        CodeWriter writer, ChunkComponentModel component, string sourceType,
+        string sourceName, string noun, string name,
+        string view, string first, string? firstCref)
     {
         writer.Line("extension(" + sourceType + " " + sourceName + ")");
         writer.Open();
@@ -195,17 +281,40 @@ internal static class ChunkComponentEmitter
         writer.Line("/// <summary>");
         writer.Line("///     Gets the " + noun + "'s storage for every field of the component, creating the storage of each field the " + noun + " lacks.");
         writer.Line("/// </summary>");
+        if (firstCref is null)
+        {
+            writer.Line("/// <remarks>");
+            writer.Line("///     It also marks the " + noun + " as having the component. The mark is saved, so the " + noun + " keeps the component");
+            writer.Line("///     through a restore.");
+            writer.Line("/// </remarks>");
+        }
+
         writer.Line("public " + view + " Get" + name + "() => new(" + sourceName + ");");
         writer.Line();
 
         writer.Line("/// <summary>");
-        writer.Line("///     Gets the " + noun + "'s storage for every field of the component if the " + noun + " has storage for");
-        writer.Line("///     <see cref=\"" + firstCref + "\" />.");
-        writer.Line("/// </summary>");
-        writer.Line("/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
-        writer.Line("/// <returns><see langword=\"false\" /> when the " + noun + " has no storage for that field. Nothing is created then.</returns>");
-        writer.Line("/// <remarks>");
-        writer.Line("///     When it returns <see langword=\"true\" />, it creates the storage of any other field that the " + noun + " lacks.");
+        if (firstCref is not null)
+        {
+            writer.Line("///     Gets the " + noun + "'s storage for every field of the component if the " + noun + " has storage for");
+            writer.Line("///     <see cref=\"" + firstCref + "\" />.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
+            writer.Line("/// <returns><see langword=\"false\" /> when the " + noun + " has no storage for that field. Nothing is created then.</returns>");
+            writer.Line("/// <remarks>");
+            writer.Line("///     When it returns <see langword=\"true\" />, it creates the storage of any other field that the " + noun + " lacks.");
+        }
+        else
+        {
+            writer.Line("///     Gets the " + noun + "'s storage for every field of the component if the " + noun + " has the");
+            writer.Line("///     <see cref=\"" + component.TypeDisplay + "\" /> component.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
+            writer.Line("/// <returns><see langword=\"false\" /> when the " + noun + " does not have the component. Nothing is created then.</returns>");
+            writer.Line("/// <remarks>");
+            writer.Line("///     When it returns <see langword=\"true\" />, it creates the storage of any field that the " + noun + " lacks, so it");
+            writer.Line("///     can allocate. Every field is scratch, so after a restore the fields start at zero.");
+        }
+
         writer.Line("/// </remarks>");
         writer.Line("public bool TryGet" + name + "(out " + view + " view)");
         writer.Open();
@@ -221,7 +330,10 @@ internal static class ChunkComponentEmitter
         writer.Line();
 
         writer.Line("/// <summary>");
-        writer.Line("///     Gets whether the " + noun + " has storage for <see cref=\"" + firstCref + "\" />. Never creates storage.");
+        writer.Line(
+            firstCref is not null
+                ? "///     Gets whether the " + noun + " has storage for <see cref=\"" + firstCref + "\" />. Never creates storage."
+                : "///     Gets whether the " + noun + " has the <see cref=\"" + component.TypeDisplay + "\" /> component. Never creates storage.");
         writer.Line("/// </summary>");
         writer.Line("public bool Has" + name + " => " + sourceName + ".Has(" + first + ");");
 
@@ -340,5 +452,32 @@ internal static class ChunkComponentEmitter
     private static string FieldCref(ChunkComponentModel component, ChunkComponentFieldModel field)
     {
         return component.TypeDisplay + "." + CodeWriter.Escape(field.Name);
+    }
+
+    /// <summary>
+    ///     Names the file-local presence class.
+    /// </summary>
+    /// <remarks>
+    ///     The name is longer than the outermost type of the struct's chain and differs from the accessor class, so it
+    ///     is unique in the file. A file-local class can't collide with a type in another file.
+    /// </remarks>
+    private static string PresenceClassName(ChunkComponentModel component)
+    {
+        string accessors = component.AccessorClassName;
+        return accessors.Substring(0, accessors.Length - AccessorClassSuffix.Length) + PresenceClassSuffix;
+    }
+
+    /// <summary>
+    ///     Qualifies the presence class, so a struct member with the same name can't hide it inside the struct.
+    /// </summary>
+    private static string PresenceClassReference(ChunkComponentModel component)
+    {
+        string @namespace = component.Type.Namespace;
+        return "global::" + (@namespace.Length > 0 ? @namespace + "." : "") + PresenceClassName(component);
+    }
+
+    private static string PresenceReference(ChunkComponentModel component)
+    {
+        return PresenceClassReference(component) + "." + PresenceMemberName;
     }
 }

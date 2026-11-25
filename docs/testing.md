@@ -75,8 +75,9 @@ Two wire-format pins live in source instead of a baseline file, so `NUMOS_UPDATE
 - `ReplayWireFormatGoldenTests` pins the bytes of replay files as base64 constants. Its `[Explicit]`
   `PrintGoldenBytes` test prints new ones.
 - `SchemaFingerprintTests.BuiltInSchemas_MatchThePinnedFingerprint` pins
-  `AtmosWorldCheckpoint.BuiltInSchemaFingerprint`, one value over the shape of every built-in state type. The
-  generator computes it at build time, so it has no per-architecture value. The failure message gives the new value.
+  `AtmosWorldCheckpoint.BuiltInSchemaFingerprint`, one value over the shape of every built-in state type. Each
+  type's fingerprint comes from its source alone, so the pin has no per-architecture value. The failure message gives
+  the new value.
   [Checkpoints store continuation state](deterministic_replay.md#checkpoints-store-continuation-state) says what to
   decide before you update it.
 

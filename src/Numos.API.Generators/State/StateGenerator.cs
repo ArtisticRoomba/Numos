@@ -520,7 +520,26 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             scratch,
             diagnostics.ToEquatableArray(),
             isComponent ? prototype.TypeName : null,
-            chainDeclaration);
+            chainDeclaration,
+            NestedSchemas.Collect(context.SemanticModel.Compilation, WithLocalBases(type, chain is not null), cancellationToken));
+    }
+
+    /// <summary>
+    ///     Gets <paramref name="type" />, then its base classes in this compilation when <paramref name="chain" /> is
+    ///     true, because those share its wire object.
+    /// </summary>
+    private static IEnumerable<INamedTypeSymbol> WithLocalBases(INamedTypeSymbol type, bool chain)
+    {
+        yield return type;
+        if (!chain)
+            yield break;
+
+        for (INamedTypeSymbol? current = type.BaseType;
+             current is { SpecialType: not SpecialType.System_Object } && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty;
+             current = current.BaseType)
+        {
+            yield return current;
+        }
     }
 
     /// <summary>
@@ -698,8 +717,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Whether a restore in place can fill a member it can't assign: a non-nullable <c>List&lt;T&gt;</c>,
-    ///     <c>HashSet&lt;T&gt;</c>, or <c>Dictionary&lt;TKey, TValue&gt;</c>, which it clears and refills.
+    ///     Whether a restore in place can fill a member it can't assign: a non-nullable <c>List&lt;T&gt;</c>, set, or
+    ///     dictionary that <see cref="StateShape.Refill" /> accepts, which it clears and refills.
     /// </summary>
     /// <remarks>
     ///     A nullable one is left out, because the data can hold null and only an assignment can write that. An array
@@ -1006,6 +1025,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         // The base classes' own diagnostics go out once through the levels, so a base field that fails here only
         // stops this type from generating.
         var chainEntries = new List<SchemaEntry>();
+        var chainFields = new List<StateFieldModel>();
         EquatableArray<StateLevelOutput> levels = EquatableArray<StateLevelOutput>.Empty;
         EquatableArray<DiagnosticInfo> levelDiagnostics = EquatableArray<DiagnosticInfo>.Empty;
         bool chainResolved = true;
@@ -1017,7 +1037,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             foreach (StateFieldDeclaration field in chain.ChainFields)
             {
                 if (field.Resolve(aliases, ignored, true) is { } resolved)
-                    chainEntries.Add(SchemaFingerprints.Entry(resolved));
+                    chainFields.Add(resolved);
                 else
                     chainResolved = false;
             }
@@ -1048,17 +1068,31 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         }
 
         StateTypeModel model = declaration.Prototype with { Fields = fields.ToEquatableArray(), Read = plan };
+        var graph = SchemaGraph.From(declaration.Nested, aliases);
         if (model.Hooks is { } hooks)
         {
             // The base classes' fields share the wire object, so the fingerprint covers them too.
-            chainEntries.AddRange(fields.Select(SchemaFingerprints.Entry));
+            chainFields.AddRange(fields);
+            chainEntries.AddRange(chainFields.Select(SchemaFingerprints.Entry));
+            IEnumerable<(int Id, StateShape Shape)> shapes = chainFields.Select(static field => (field.Id, field.Shape));
+            string? foldBase = declaration.Chain?.FoldBase;
             model = model with
             {
-                Hooks = hooks with
-                {
-                    Fingerprint = SchemaFingerprints.Compute(chainEntries),
-                    SchemaFields = hooks.EmitsSchemaFields ? SchemaFingerprints.Format(chainEntries) : "",
-                },
+                Hooks = hooks with { SchemaFields = hooks.EmitsSchemaFields ? SchemaFingerprints.Format(chainEntries) : "" },
+                Schema = hooks.EmitsSchemaFields || foldBase is not null
+                    ? graph.FoldModel(chainEntries, shapes, foldBase)
+                    : graph.Model(chainEntries, shapes, null),
+            };
+        }
+        else
+        {
+            // A type built from data can hold itself, through a list or a nullable member.
+            model = model with
+            {
+                Schema = graph.Model(
+                    fields.Select(SchemaFingerprints.Entry),
+                    fields.Select(static field => (field.Id, field.Shape)),
+                    model.RestoresInPlace ? null : model.TypeName),
             };
         }
 

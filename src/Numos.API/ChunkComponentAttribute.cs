@@ -51,10 +51,11 @@ namespace Numos.API;
 ///         <item>
 ///             <description>
 ///                 <c>chunk.TryGetFire(out Fire.View view)</c> returns <see langword="false" /> when the chunk has no
-///                 storage for the first declared <c>[NumosSerialize]</c> field, or for the first field when none is
-///                 saved. It creates nothing in that case. A restore drops scratch storage, so a saved field gives the
-///                 same answer before and after one. A component whose fields are all scratch therefore reads as absent
-///                 after every restore, until a call such as <c>chunk.GetFire()</c> creates the storage again.
+///                 storage for the first declared <c>[NumosSerialize]</c> field. It creates nothing in that case. A
+///                 restore keeps saved storage, so the answer after a restore matches the live run. A component with
+///                 only scratch fields gets a hidden saved marker instead, keyed <c>{key}#present</c>, which
+///                 <c>chunk.GetFire()</c> creates. The component then stays present through a restore. When
+///                 <c>TryGetFire</c> finds the marker, it creates any missing scratch storage, so it can allocate.
 ///             </description>
 ///         </item>
 ///         <item>

@@ -165,6 +165,10 @@ internal sealed record LiveMemberDeclaration(
 /// <param name="HandWritten">The snapshot's own marked members, part of the schema but filled by hooks.</param>
 /// <param name="Diagnostics">Diagnostics found so far.</param>
 /// <param name="Location">Where type-level diagnostics point.</param>
+/// <param name="Nested">
+///     The nested state types in this compilation, other than snapshots, that the marked members reach, for the
+///     fingerprint.
+/// </param>
 internal sealed record SnapshotDeclaration(
     PartialTypeModel Type,
     string TypeName,
@@ -176,7 +180,8 @@ internal sealed record SnapshotDeclaration(
     EquatableArray<LiveMemberDeclaration> Members,
     EquatableArray<StateFieldDeclaration> HandWritten,
     EquatableArray<DiagnosticInfo> Diagnostics,
-    LocationInfo? Location);
+    LocationInfo? Location,
+    EquatableArray<NestedSchema> Nested = default);
 
 /// <summary>
 ///     One generated snapshot member, ready to emit.

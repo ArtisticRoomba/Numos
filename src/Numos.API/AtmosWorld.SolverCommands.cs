@@ -1,3 +1,4 @@
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
@@ -83,13 +84,19 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Records a command whose <c>Apply{Name}</c> returned, then takes fresh solver-state baselines.
+    ///     Records a command whose <c>Apply{Name}</c> returned or threw, then takes fresh solver-state and component
+    ///     baselines.
     /// </summary>
+    /// <param name="frame">What <see cref="BeginSolverCommand" /> took.</param>
+    /// <param name="command">The command id.</param>
+    /// <param name="payload">The encoded arguments, or <see langword="null" /> when the frame does not record.</param>
+    /// <param name="threw">Whether <c>Apply{Name}</c> threw, which selects the operation to record.</param>
     /// <remarks>
-    ///     The baselines absorb the command's writes to <c>[NumosSerialize]</c> members. Replay makes the same writes
-    ///     when it runs the command, so recording them again as a state edit would apply them twice.
+    ///     The baselines absorb the command's writes to <c>[NumosSerialize]</c> members, also the writes made before a
+    ///     throw. Replay makes the same writes when it runs the command, so recording them again as a state edit would
+    ///     apply them twice.
     /// </remarks>
-    internal void CompleteSolverCommand(in SolverCommandFrame frame, int command, byte[]? payload)
+    internal void CompleteSolverCommand(in SolverCommandFrame frame, int command, byte[]? payload, bool threw)
     {
         if (frame.Nested)
             return;
@@ -97,14 +104,19 @@ public sealed partial class AtmosWorld
         _isApplyingWorldOperation = false;
         _isRunningSolverCommand = false;
         if (frame.Records && payload is not null)
-            RecordWorldOperation(new InvokeAtmosSolverCommandOperation(frame.Stage, command, payload));
+        {
+            RecordWorldOperation(threw
+                ? new InvokeAtmosSolverCommandThrownOperation(frame.Stage, command, payload)
+                : new InvokeAtmosSolverCommandOperation(frame.Stage, command, payload));
+        }
 
         if (_isWorldRecording)
             RefreshSolverStateHashes();
     }
 
     /// <summary>
-    ///     Ends a command call, also when <c>Apply{Name}</c> threw, and releases the gates in reverse order.
+    ///     Ends a command call and releases the gates in reverse order. It also runs when a step after
+    ///     <see cref="BeginSolverCommand" /> threw, before or inside <c>Apply{Name}</c>.
     /// </summary>
     internal void EndSolverCommand(in SolverCommandFrame frame)
     {
@@ -123,39 +135,64 @@ public sealed partial class AtmosWorld
         }
     }
 
-    /// <summary>
-    ///     Runs a recorded command on the stage it names.
-    /// </summary>
-    /// <remarks>
-    ///     Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" /> and has set
-    ///     <see cref="_isApplyingWorldOperation" />, so the command's host calls record nothing.
-    /// </remarks>
     internal void Apply(InvokeAtmosSolverCommandOperation invoke)
     {
-        var registration = Solvers.Find(invoke.Solver);
-        string command = NumosState.GetFieldName(invoke.Command);
+        ApplySolverCommand(invoke.Solver, invoke.Command, invoke.Payload.Span, false);
+    }
+
+    internal void Apply(InvokeAtmosSolverCommandThrownOperation invoke)
+    {
+        ApplySolverCommand(invoke.Solver, invoke.Command, invoke.Payload.Span, true);
+    }
+
+    /// <summary>
+    ///     Runs a recorded command on the stage it names and checks that it has the recorded outcome.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" /> and has set
+    ///         <see cref="_isApplyingWorldOperation" />, so the command's host calls record nothing.
+    ///     </para>
+    ///     <para>
+    ///         Only an exception the generated dispatch hands back came from inside <c>Apply{Name}</c>. A missing stage,
+    ///         an unknown id, or a payload that does not decode throws from here or from the dispatch itself, so it
+    ///         always fails the replay.
+    ///     </para>
+    /// </remarks>
+    private void ApplySolverCommand(string stage, int id, ReadOnlySpan<byte> payload, bool recordedThrow)
+    {
+        var registration = Solvers.Find(stage);
+        string command = NumosState.GetFieldName(id);
         if (registration?.CustomSolver is not IAtmosSolverCommands commands)
         {
             string reason = registration is null ? "no stage has that name" : "the stage has no solver commands";
             throw new InvalidOperationException(
-                $"The recorded solver command '{command}' targets stage '{invoke.Solver}', but {reason}.");
+                $"The recorded solver command '{command}' targets stage '{stage}', but {reason}.");
         }
 
         bool running = _isRunningSolverCommand;
         _isRunningSolverCommand = true;
+        Exception? thrown;
         try
         {
-            if (!commands.InvokeCommand(invoke.Command, invoke.Payload.Span, _config.GasRegistry))
+            if (!commands.InvokeCommand(id, payload, _config.GasRegistry, out thrown))
             {
                 throw new InvalidOperationException(
-                    $"The recorded solver command '{command}' targets stage '{invoke.Solver}', but " +
-                    $"{registration.CustomSolver.GetType().FullName} has no command with id {invoke.Command}.");
+                    $"The recorded solver command '{command}' targets stage '{stage}', but " +
+                    $"{registration.CustomSolver.GetType().FullName} has no command with id {id}.");
             }
         }
         finally
         {
             _isRunningSolverCommand = running;
         }
+
+        if (recordedThrow == (thrown is not null))
+            return;
+
+        // Replay validated the history as an unbroken sequence, so this operation holds the sequence after the last one.
+        var position = new AtmosTimelinePosition(checked((ulong)TickCount), checked(_lastWorldOperationSequence + 1));
+        throw new AtmosReplayCommandDivergedException(stage, command, recordedThrow, position, thrown);
     }
 
     /// <summary>

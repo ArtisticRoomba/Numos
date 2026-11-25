@@ -72,7 +72,10 @@ public static class AtmosReplayCheck
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         Each check stops at its first divergence and reports that position. The other checks still run.
+    ///         Each check stops at its first divergence and reports that position. The other checks still run. A replayed
+    ///         solver command that returns where the recorded call threw, or throws where it returned, is a divergence
+    ///         too. <see cref="AtmosReplayCheckKind.RecordReplay" /> and <see cref="AtmosReplayCheckKind.SaveLoad" />
+    ///         report it at the command's position, with its stage, its command, and both outcomes in the message.
     ///         <see cref="AtmosReplayCheck" /> skips the save and load check when the replay file cannot hold the
     ///         world's state, for example a solver configuration without <see cref="NumosSerializeAttribute" />
     ///         members. Custom solvers do not cause a skip, because the fresh world from
@@ -168,7 +171,36 @@ public static class AtmosReplayCheck
     /// <summary>
     ///     A divergence that <see cref="CheckRun.Locate" /> found.
     /// </summary>
-    private readonly record struct Divergence(AtmosTimelinePosition Position, IReadOnlyList<AtmosStateDifference> Differences);
+    /// <param name="Position">The first differing trail position, the head, or the position of the diverged command.</param>
+    /// <param name="Differences">The differing fields, or empty for a command whose outcome changed.</param>
+    /// <param name="Command">
+    ///     The replay's report when a solver command had another outcome than the recorded call, otherwise
+    ///     <see langword="null" />.
+    /// </param>
+    private readonly record struct Divergence(
+        AtmosTimelinePosition Position,
+        IReadOnlyList<AtmosStateDifference> Differences,
+        AtmosReplayCommandDivergedException? Command = null)
+    {
+        /// <summary>
+        ///     Says what went wrong when <paramref name="replay" /> ran, for a failure message.
+        /// </summary>
+        /// <remarks>
+        ///     The command's own message names its stage, its wire name, both outcomes, and its position.
+        /// </remarks>
+        public string Describe(string replay)
+        {
+            return Command is null
+                ? replay + " gives a different state than the recorded run."
+                : replay + " runs a solver command with another outcome than the recorded run. " + Command.Message;
+        }
+
+        public static Divergence Of(AtmosReplayCommandDivergedException command)
+        {
+            // No checkpoint of the recorded run sits at an operation, so there is no state to compare.
+            return new Divergence(command.Position, [], command);
+        }
+    }
 
     private sealed class CheckRun(
         Func<AtmosWorld> createWorld,
@@ -218,7 +250,7 @@ public static class AtmosReplayCheck
                 AtmosReplayCheckKind.RecordReplay,
                 divergence.Position,
                 divergence.Differences,
-                "Replaying the recording from its start checkpoint gives a different state than the recorded run.");
+                divergence.Describe("Replaying the recording from its start checkpoint"));
         }
 
         public AtmosReplayCheckFailure? CheckSync()
@@ -329,13 +361,20 @@ public static class AtmosReplayCheck
                 _ = AtmosWorldReplayTimeline.Restore(world, loaded);
                 return null;
             }
-            catch (InvalidDataException exception)
+            catch (Exception exception) when (exception is InvalidDataException or AtmosReplayCommandDivergedException)
             {
-                var divergence = Locate(world, loaded.InitialCheckpoint, loaded.Recording, recorded);
+                // A replay with the hash trail finds the first divergence. When it finds none, the restore's error is
+                // the only report.
+                var divergence = Locate(world, loaded.InitialCheckpoint, loaded.Recording, recorded) ??
+                                 (exception is AtmosReplayCommandDivergedException command
+                                     ? Divergence.Of(command)
+                                     : new Divergence(recorded.Head.Position, []));
+
+                string message = divergence.Describe("Replaying the saved file in a fresh world");
                 return SaveLoadFailure(
-                    divergence?.Position ?? recorded.Head.Position,
-                    divergence?.Differences ?? [],
-                    $"Replaying the saved file in a fresh world gives a different state than the recorded run. {exception.Message}");
+                    divergence.Position,
+                    divergence.Differences,
+                    divergence.Command is null ? message + " " + exception.Message : message);
             }
         }
 
@@ -392,7 +431,10 @@ public static class AtmosReplayCheck
         ///     Replays <paramref name="recording" /> in <paramref name="world" /> with its hash trail and finds the first
         ///     position that differs from the recorded run.
         /// </summary>
-        /// <returns>The first differing trail position, or the head, or <see langword="null" /> when the replay matches.</returns>
+        /// <returns>
+        ///     The first differing trail position, a solver command whose outcome changed, or the head. It is
+        ///     <see langword="null" /> when the replay matches.
+        /// </returns>
         private Divergence? Locate(
             AtmosWorld world,
             AtmosWorldCheckpoint start,
@@ -403,10 +445,23 @@ public static class AtmosReplayCheck
             {
                 world.ReplayTo(start, recording);
             }
+            catch (AtmosReplayCommandDivergedException exception)
+            {
+                return Divergence.Of(exception);
+            }
             catch (AtmosReplayDivergedException exception)
             {
                 // The failed replay put the pre-call state back. The overload without a trail stops at the position.
-                world.ReplayTo(start, recording.Operations, exception.Position);
+                // A command whose outcome reads unrecorded state can change it on this second run.
+                try
+                {
+                    world.ReplayTo(start, recording.Operations, exception.Position);
+                }
+                catch (AtmosReplayCommandDivergedException command)
+                {
+                    return Divergence.Of(command);
+                }
+
                 var replayed = world.CaptureCheckpoint();
                 var expected = recorded.Trail.FirstOrDefault(checkpoint => checkpoint.Position == exception.Position);
                 return new Divergence(

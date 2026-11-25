@@ -776,7 +776,15 @@ public static class StateCodecs
     /// <typeparam name="TSet">The declared set type.</typeparam>
     /// <typeparam name="T">The element type.</typeparam>
     /// <typeparam name="TCodec">The element codec.</typeparam>
-    /// <remarks>Sorting allocates, which is fine for configuration but keeps this off per-tick paths.</remarks>
+    /// <remarks>
+    ///     <para>Sorting allocates, which is fine for configuration but keeps this off per-tick paths.</para>
+    ///     <para>
+    ///         A <see cref="SortedSet{T}" /> writes the same bytes as any other set. The data does not hold its
+    ///         comparer, so Numos supports one only as a non-nullable member restored in place. The restore copies the
+    ///         elements into the member's own set, which keeps its comparer. The set that <see cref="Read" /> builds
+    ///         orders by <typeparamref name="TCodec" /> and only carries the elements to that copy.
+    ///     </para>
+    /// </remarks>
     public readonly struct Set<TSet, T, TCodec> : IStateCodec<TSet>
         where TSet : IReadOnlyCollection<T>
         where TCodec : IStateCodec<T>
@@ -842,7 +850,17 @@ public static class StateCodecs
             if (typeof(TSet) == typeof(FrozenSet<T>))
                 return (TSet)(object)elements.ToFrozenSet();
 
+            if (typeof(TSet) == typeof(SortedSet<T>))
+                return (TSet)(object)new SortedSet<T>(elements, CanonicalComparer.Instance);
+
             return (TSet)(object)elements;
+        }
+
+        private sealed class CanonicalComparer : IComparer<T>
+        {
+            public static readonly CanonicalComparer Instance = new();
+
+            public int Compare(T? x, T? y) => TCodec.Compare(x!, y!);
         }
     }
 
@@ -856,8 +874,17 @@ public static class StateCodecs
     /// <typeparam name="TValue">The value type.</typeparam>
     /// <typeparam name="TValueCodec">The value codec.</typeparam>
     /// <remarks>
-    ///     Two keys the dictionary treats as distinct but <typeparamref name="TKeyCodec" /> treats as equal (two gases
-    ///     with the same name) have no canonical order between them. Validate that away before hashing.
+    ///     <para>
+    ///         Two keys the dictionary treats as distinct but <typeparamref name="TKeyCodec" /> treats as equal (two
+    ///         gases with the same name) have no canonical order between them. Validate that away before hashing.
+    ///     </para>
+    ///     <para>
+    ///         A <see cref="SortedDictionary{TKey, TValue}" /> writes the same bytes as any other dictionary. The data
+    ///         does not hold its comparer, so Numos supports one only as a non-nullable member restored in place. The
+    ///         restore copies the entries into the member's own dictionary, which keeps its comparer. The dictionary
+    ///         that <see cref="Read" /> builds orders by <typeparamref name="TKeyCodec" /> and only carries the
+    ///         entries to that copy.
+    ///     </para>
     /// </remarks>
     public readonly struct Dictionary<TDictionary, TKey, TKeyCodec, TValue, TValueCodec> : IStateCodec<TDictionary>
         where TDictionary : IReadOnlyDictionary<TKey, TValue>
@@ -934,8 +961,18 @@ public static class StateCodecs
             if (typeof(TDictionary) == typeof(FrozenDictionary<TKey, TValue>))
                 return (TDictionary)(object)entries.ToFrozenDictionary();
 
+            if (typeof(TDictionary) == typeof(SortedDictionary<TKey, TValue>))
+                return (TDictionary)(object)new SortedDictionary<TKey, TValue>(entries, CanonicalComparer.Instance);
+
             // Dictionary<TKey, TValue> and IReadOnlyDictionary<TKey, TValue>.
             return (TDictionary)(object)entries;
+        }
+
+        private sealed class CanonicalComparer : IComparer<TKey>
+        {
+            public static readonly CanonicalComparer Instance = new();
+
+            public int Compare(TKey? x, TKey? y) => TKeyCodec.Compare(x!, y!);
         }
     }
 }

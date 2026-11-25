@@ -188,12 +188,39 @@ internal static partial class AtmosWorldReplayCodec
 
     private static void WriteInvokeAtmosSolverCommandOperation(BinaryWriter writer, InvokeAtmosSolverCommandOperation operation)
     {
-        AtmosReplayCodec.WriteString(writer, operation.Solver);
-        writer.Write(operation.Command);
-        AtmosReplayCodec.WritePayload(writer, operation.Payload.Span);
+        WriteSolverCommand(writer, operation.Solver, operation.Command, operation.Payload.Span);
     }
 
     private static InvokeAtmosSolverCommandOperation ReadInvokeAtmosSolverCommandOperation(BinaryReader reader, int maxStringBytes)
+    {
+        var (solver, command, payload) = ReadSolverCommand(reader, maxStringBytes);
+        return new InvokeAtmosSolverCommandOperation(solver, command, payload);
+    }
+
+    // The thrown form has the same fields, so only the opcode tells the two apart.
+    private static void WriteInvokeAtmosSolverCommandThrownOperation(
+        BinaryWriter writer,
+        InvokeAtmosSolverCommandThrownOperation operation)
+    {
+        WriteSolverCommand(writer, operation.Solver, operation.Command, operation.Payload.Span);
+    }
+
+    private static InvokeAtmosSolverCommandThrownOperation ReadInvokeAtmosSolverCommandThrownOperation(
+        BinaryReader reader,
+        int maxStringBytes)
+    {
+        var (solver, command, payload) = ReadSolverCommand(reader, maxStringBytes);
+        return new InvokeAtmosSolverCommandThrownOperation(solver, command, payload);
+    }
+
+    private static void WriteSolverCommand(BinaryWriter writer, string solver, int command, ReadOnlySpan<byte> payload)
+    {
+        AtmosReplayCodec.WriteString(writer, solver);
+        writer.Write(command);
+        AtmosReplayCodec.WritePayload(writer, payload);
+    }
+
+    private static (string Solver, int Command, byte[] Payload) ReadSolverCommand(BinaryReader reader, int maxStringBytes)
     {
         string solver = AtmosReplayCodec.ReadString(reader, maxStringBytes);
         if (string.IsNullOrWhiteSpace(solver))
@@ -201,7 +228,7 @@ internal static partial class AtmosWorldReplayCodec
 
         int command = reader.ReadInt32();
         byte[] payload = AtmosReplayCodec.ReadPayload(reader, AtmosReplayCodec.ReadCount(reader, int.MaxValue, "solver command byte"));
-        return new InvokeAtmosSolverCommandOperation(solver, command, payload);
+        return (solver, command, payload);
     }
 
     private static void WriteSetAtmosWorldConfigOperation(BinaryWriter writer, SetAtmosWorldConfigOperation operation)

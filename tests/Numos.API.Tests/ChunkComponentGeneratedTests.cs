@@ -1,3 +1,4 @@
+using System.Reflection;
 using Numos.API.Dangerous;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -12,6 +13,14 @@ internal partial struct GeneratedFire
     [NumosSerialize] public float Exposure;
     [NumosSerialize("burn-count"), PerChunk(Length = 2)] public int BurnCount;
     [NumosScratch] public float Heat;
+}
+
+// Every field is scratch, so a hidden saved marker records which chunks have the component.
+[ChunkComponent("tests/chunk-component-generated/spark", AccessorName = "TestSpark", ClearOnSleep = true, ClearOnVacuum = true)]
+internal partial struct GeneratedSpark
+{
+    [NumosScratch] public float Flicker;
+    [NumosScratch, PerChunk] public int Count;
 }
 
 [TestFixture]
@@ -195,9 +204,9 @@ public sealed class ChunkComponentGeneratedTests
         simulation.Tick();
 
         var keys = checkpoint.Simulations.Single().Checkpoint.Chunks.Single().SolverArrays.Select(static array => array.Key).ToList();
-        Assert.That(keys, Does.Contain(GeneratedFire.Fields.Exposure.Key));
-        Assert.That(keys, Does.Contain(GeneratedFire.Fields.BurnCount.Key));
-        Assert.That(keys, Does.Not.Contain(GeneratedFire.Fields.Heat.Key));
+        Assert.That(
+            keys,
+            Is.EquivalentTo(new[] { GeneratedFire.Fields.Exposure.Key, GeneratedFire.Fields.BurnCount.Key }));
 
         simulation.World.RestoreCheckpoint(checkpoint);
         restored = true;
@@ -274,6 +283,144 @@ public sealed class ChunkComponentGeneratedTests
         });
     }
 
+    [Test]
+    public void AllScratchComponent_StaysPresentAfterARestoreWithZeroedFields()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        var simulation = world.CreateSimulation(2, 1, 1);
+        simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
+        simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
+        var spark = new SparkProbe(simulation);
+        world.Solvers.Register("tests/chunk-component-generated/spark-restore", spark.Solve);
+
+        world.Tick();
+        world.Tick();
+        var checkpoint = world.CaptureCheckpoint();
+        world.Tick();
+        world.RestoreCheckpoint(checkpoint);
+        spark.Seen.Clear();
+        world.Tick();
+
+        var chunks = checkpoint.Simulations.Single().Checkpoint.Chunks
+            .ToDictionary(static chunk => chunk.Position, static chunk => chunk.SolverArrays.Select(static array => array.Key).ToArray());
+
+        Assert.Multiple(() =>
+        {
+            // Before this tick's write, the restored chunk reads zero in both scratch fields.
+            Assert.That(spark.Seen, Is.EqualTo(new[] { (new Int3(0, 0, 0), 0f, 0) }));
+            Assert.That(spark.Present, Is.EqualTo(new[] { true, false }));
+            Assert.That(chunks[new Int3(0, 0, 0)], Is.EqualTo(new[] { "tests/chunk-component-generated/spark#present" }));
+            Assert.That(chunks[new Int3(1, 0, 0)], Is.Empty);
+        });
+    }
+
+    [Test]
+    public void AllScratchComponent_StaysPresentThroughReplayTo()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        var simulation = world.CreateSimulation(2, 1, 1);
+        simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
+        simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
+        var spark = new SparkProbe(simulation);
+        world.Solvers.Register("tests/chunk-component-generated/spark-replay", spark.Solve);
+
+        world.Tick();
+        var checkpoint = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick();
+        world.Tick();
+        var recording = world.StopRecording();
+        var live = world.ComputeStateHash();
+        spark.Seen.Clear();
+
+        // The spark is created on the first tick only, so the replayed ticks find it through the checkpoint.
+        world.ReplayTo(checkpoint, recording.Operations, recording.Head);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(spark.Seen, Is.EqualTo(new[] { (new Int3(0, 0, 0), 0f, 0), (new Int3(0, 0, 0), 1f, 1) }));
+            Assert.That(spark.Present, Is.EqualTo(new[] { true, false }));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
+        });
+    }
+
+    [Test]
+    public void AllScratchComponent_MarkerFollowsTheClearOptionsAndIsNotAField()
+    {
+        // Registration throws for a different definition, so this succeeds only when the marker matches it.
+        ChunkField<byte> marker = ChunkField<byte>.Register(
+            "tests/chunk-component-generated/spark#present",
+            rollback: true,
+            length: 1,
+            clearOnSleep: true,
+            clearOnVacuum: true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(marker.Rollback, Is.True);
+            Assert.That(
+                typeof(GeneratedSpark.Fields)
+                    .GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    .Select(static property => property.Name),
+                Is.EquivalentTo(new[] { nameof(GeneratedSpark.Fields.Flicker), nameof(GeneratedSpark.Fields.Count) }));
+        });
+    }
+
+    [Test]
+    public void AllScratchComponent_StaysPresentWhenTheChunkSleeps()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        var simulation = world.CreateSimulation(2, 1, 1);
+        var handle = simulation.CreateAndRegisterChunk(default);
+        world.Solvers.Register(
+            "tests/chunk-component-generated/spark-sleep",
+            context => context.Chunks(simulation)[0].GetTestSpark().Count[0] = 4);
+
+        world.Tick();
+        simulation.SleepChunk(handle);
+
+        var keys = world.CaptureCheckpoint().Simulations.Single().Checkpoint.Chunks.Single().SolverArrays
+            .Select(static array => array.Key);
+
+        Assert.That(keys, Is.EqualTo(new[] { "tests/chunk-component-generated/spark#present" }));
+    }
+
+    [Test]
+    public void AllScratchComponent_StaysPresentOnAMixturePageAfterARestore()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        using var canister = world.CreateGasMixture(1f, 300f);
+        bool create = true;
+        var seen = new List<(bool Has, float Flicker)>();
+
+        world.Solvers.Register(
+            "tests/chunk-component-generated/spark-page",
+            context =>
+            {
+                if (!context.GasMixtures.TryGetPage(canister.CellRef, out var page))
+                    return;
+
+                if (create)
+                {
+                    seen.Add((page.HasTestSpark, 0f));
+                    page.GetTestSpark().Flicker[canister.CellRef.LocalVoxelIndex] = 2f;
+                    return;
+                }
+
+                bool has = page.TryGetTestSpark(out GeneratedSpark.View spark);
+                seen.Add((has, has ? spark.Flicker[canister.CellRef.LocalVoxelIndex] : -1f));
+            });
+
+        world.Tick();
+        var checkpoint = world.CaptureCheckpoint();
+        create = false;
+        world.Tick();
+        world.RestoreCheckpoint(checkpoint);
+        world.Tick();
+
+        Assert.That(seen, Is.EqualTo(new[] { (false, 0f), (true, 2f), (true, 0f) }));
+    }
+
     private static AtmosWorld CreateWorld(
         string solverName, Action<AtmosSolverChunk> probe,
         out AtmosSimulation simulation, out AtmosChunkHandle handle)
@@ -284,5 +431,35 @@ public sealed class ChunkComponentGeneratedTests
         world.Solvers.Register(solverName, context => probe(context.Chunks(created)[0]));
         simulation = created;
         return world;
+    }
+
+    /// <summary>
+    ///     Creates a spark in the first chunk on tick 1 only, then counts every tick in each chunk that has one.
+    /// </summary>
+    private sealed class SparkProbe(AtmosSimulation simulation)
+    {
+        public List<(Int3 Position, float Flicker, int Count)> Seen { get; } = [];
+
+        public bool[] Present { get; private set; } = [];
+
+        public void Solve(AtmosWorldSolverContext context)
+        {
+            AtmosSolverChunks chunks = context.Chunks(simulation);
+            if (context.TickCount == 1)
+                chunks[0].GetTestSpark();
+
+            foreach (var (chunk, spark) in chunks.WithTestSpark())
+            {
+                Seen.Add((chunk.Position, spark.Flicker[0], spark.Count[0]));
+                spark.Flicker[0]++;
+                spark.Count[0]++;
+            }
+
+            var present = new bool[chunks.Count];
+            for (int i = 0; i < chunks.Count; i++)
+                present[i] = chunks[i].HasTestSpark;
+
+            Present = present;
+        }
     }
 }

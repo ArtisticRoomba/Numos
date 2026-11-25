@@ -168,6 +168,8 @@ public sealed class StateDiagnosticTests
     [TestCase("System.Func<int>")]
     [TestCase("System.Collections.Generic.List<int>")]
     [TestCase("System.Collections.Generic.HashSet<int>")]
+    [TestCase("System.Collections.Generic.SortedSet<int>")]
+    [TestCase("System.Collections.Generic.SortedDictionary<int, float>")]
     [TestCase("System.Collections.Generic.IReadOnlyList<object>")]
     [TestCase("System.Collections.Generic.Dictionary<float[], int>")]
     [TestCase("int[,]")]
@@ -320,6 +322,8 @@ public sealed class StateDiagnosticTests
     [TestCase("private readonly System.Collections.Generic.List<int> _cells = [];")]
     [TestCase("public System.Collections.Generic.HashSet<int> Cells { get; } = [];")]
     [TestCase("public System.Collections.Generic.Dictionary<int, float> Cells { get; init; } = new();")]
+    [TestCase("private readonly System.Collections.Generic.SortedSet<int> _cells = [];")]
+    [TestCase("public System.Collections.Generic.SortedDictionary<int, float> Cells { get; } = new();")]
     public void UnassignableRefillableSolverMember_IsAllowed(string member)
     {
         Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver("[NumosSerialize] " + member, PartialSolver));
@@ -328,6 +332,7 @@ public sealed class StateDiagnosticTests
     }
 
     [TestCase("private readonly System.Collections.Generic.List<int>? _cells = [];")]
+    [TestCase("private readonly System.Collections.Generic.SortedSet<int>? _cells = [];")]
     [TestCase("private readonly int[] _cells = [];")]
     [TestCase("public System.Collections.Generic.IReadOnlyList<int> Cells { get; } = [];")]
     [TestCase("public System.Collections.Generic.IReadOnlyDictionary<int, float> Cells { get; } = new System.Collections.Generic.Dictionary<int, float>();")]

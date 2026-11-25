@@ -192,10 +192,10 @@ public sealed class ChunkComponentGeneratorTests
     }
 
     [Test]
-    public void AllFieldsScratch_HasChecksTheFirstFieldAndTurnsFalseAfterARestore()
+    public void AllFieldsScratch_HasReadsASavedMarkerThatSurvivesARestore()
     {
-        // With no saved field, the first scratch field stands in. A restore drops its storage, so the component reads
-        // as absent until something creates it again.
+        // A restore drops scratch storage, so a component with no saved field records its presence in a hidden saved
+        // marker. The static member has the presence class's name, so the generated code must qualify that class.
         const string source = """
                               using System.Collections.Generic;
                               using Numos.API;
@@ -203,20 +203,22 @@ public sealed class ChunkComponentGeneratorTests
 
                               namespace MyMod;
 
-                              [ChunkComponent("generator-tests/all-scratch")]
+                              [ChunkComponent("generator-tests/all-scratch", ClearOnSleep = true, ClearOnVacuum = true)]
                               public partial struct Spark
                               {
+                                  public static int SparkComponentPresence;
+
                                   [NumosScratch] public float Flicker;
-                                  [NumosScratch] public float Glow;
+                                  [NumosScratch, PerChunk] public int Glow;
                               }
 
                               public static class Probe
                               {
-                                  public static bool[] Run()
+                                  public static float[] Run()
                                   {
                                       using var simulation = new AtmosSimulation(2, 1, 1);
                                       simulation.CreateAndRegisterChunk(default);
-                                      var seen = new List<bool>();
+                                      var seen = new List<float>();
                                       bool create = true;
                                       simulation.World.Solvers.Register(
                                           "generator-tests/all-scratch/probe",
@@ -224,9 +226,10 @@ public sealed class ChunkComponentGeneratorTests
                                           {
                                               AtmosSolverChunk chunk = context.Chunks(simulation)[0];
                                               if (create)
-                                                  chunk.GetSpark();
+                                                  chunk.GetSpark().Flicker[1] = 3f;
 
-                                              seen.Add(chunk.HasSpark);
+                                              seen.Add(chunk.HasSpark ? 1f : 0f);
+                                              seen.Add(chunk.TryGetSpark(out Spark.View spark) ? spark.Flicker[1] : -1f);
                                           });
 
                                       simulation.Tick();
@@ -243,11 +246,28 @@ public sealed class ChunkComponentGeneratorTests
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
+        Assert.That(output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Warning), Is.Empty);
         string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.Spark.ChunkComponent.g.cs");
+        TestContext.Out.WriteLine(generated);
         Assert.Multiple(() =>
         {
-            Assert.That(generated, Does.Contain("public bool HasSpark => chunk.Has(global::MyMod.Spark.Fields.Flicker);"));
-            Assert.That(generated, Does.Not.Contain("Has(global::MyMod.Spark.Fields.Glow)"));
+            Assert.That(generated, Does.Contain("file static class SparkComponentPresence"));
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "global::Numos.API.ChunkField<byte>.Register(\"generator-tests/all-scratch#present\", rollback: true, length: 1, clearOnSleep: true, clearOnVacuum: true);"));
+
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "RunClassConstructor(typeof(global::MyMod.SparkComponentPresence).TypeHandle);"));
+
+            Assert.That(generated, Does.Contain("chunk.Get(global::MyMod.SparkComponentPresence.Marker);"));
+            Assert.That(generated, Does.Contain("page.Get(global::MyMod.SparkComponentPresence.Marker);"));
+            Assert.That(generated, Does.Contain("public bool HasSpark => chunk.Has(global::MyMod.SparkComponentPresence.Marker);"));
+            Assert.That(generated, Does.Contain("public bool HasSpark => page.Has(global::MyMod.SparkComponentPresence.Marker);"));
+            Assert.That(generated, Does.Contain("if (chunk.Has(global::MyMod.SparkComponentPresence.Marker))"));
+            Assert.That(generated, Does.Not.Contain("Has(global::MyMod.Spark.Fields."));
         });
 
         using var stream = new MemoryStream();
@@ -259,10 +279,19 @@ public sealed class ChunkComponentGeneratorTests
         {
             stream.Position = 0;
             Assembly assembly = context.LoadFromStream(stream);
-            var seen = (bool[])assembly.GetType("MyMod.Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, null)!;
+            var seen = (float[])assembly.GetType("MyMod.Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, null)!;
+            Type fields = assembly.GetType("MyMod.Spark+Fields", throwOnError: true)!;
 
-            // Created on the first tick, still there on the second, gone after the restore.
-            Assert.That(seen, Is.EqualTo(new[] { true, true, false }));
+            Assert.Multiple(() =>
+            {
+                // Created on the first tick, still there on the second, and still there after the restore with the
+                // scratch values back at zero.
+                Assert.That(seen, Is.EqualTo(new[] { 1f, 3f, 1f, 3f, 1f, 0f }));
+                Assert.That(
+                    fields.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                        .Select(static property => property.Name),
+                    Is.EquivalentTo(new[] { "Flicker", "Glow" }));
+            });
         }
         finally
         {
@@ -501,6 +530,12 @@ public sealed class ChunkComponentGeneratorTests
                                   [NumosScratch, PerChunk(Length = 2)] public int Scratch;
                               }
 
+                              [ChunkComponent("generator-tests/component-smoke-soot")]
+                              public partial struct Soot
+                              {
+                                  [NumosScratch] public float Grain;
+                              }
+
                               public static class Other
                               {
                                   public static void Touch()
@@ -526,6 +561,11 @@ public sealed class ChunkComponentGeneratorTests
             // The module initializer registered the fields, so a different definition under the key conflicts.
             Assert.That(
                 () => ChunkField<float>.Register("generator-tests/component-smoke/Density", rollback: true, length: 4),
+                Throws.InvalidOperationException.With.Message.Contains("already registered"));
+
+            // The presence marker of an all-scratch component registers at load too, so a file that holds it loads.
+            Assert.That(
+                () => ChunkField<byte>.Register("generator-tests/component-smoke-soot#present"),
                 Throws.InvalidOperationException.With.Message.Contains("already registered"));
 
             Type fields = assembly.GetType("Smoke.Smoke+Fields", throwOnError: true)!;

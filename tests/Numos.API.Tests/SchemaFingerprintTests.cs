@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -40,6 +41,58 @@ public sealed partial class SchemaSolverV2 : IAtmosWorldSolver
 {
     [NumosSerialize] public float Heat;
     [NumosSerialize] public double Spread;
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     The first version of a nested state type.
+/// </summary>
+public readonly partial record struct SchemaReadingV1([property: NumosSerialize] float Heat);
+
+/// <summary>
+///     <see cref="SchemaReadingV1" /> under another name, with the same fields.
+/// </summary>
+public readonly partial record struct SchemaReadingRenamed([property: NumosSerialize] float Heat);
+
+/// <summary>
+///     <see cref="SchemaReadingV1" /> with a new <c>Samples</c> field.
+/// </summary>
+public readonly partial record struct SchemaReadingV2([property: NumosSerialize] float Heat, [property: NumosSerialize] int Samples);
+
+/// <summary>
+///     A solver whose state holds <see cref="SchemaReadingV1" />.
+/// </summary>
+public sealed partial class SchemaNestedSolverV1 : IAtmosWorldSolver
+{
+    [NumosSerialize] public List<SchemaReadingV1> Readings = [];
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     <see cref="SchemaNestedSolverV1" /> over <see cref="SchemaReadingRenamed" />, so the schema is the same.
+/// </summary>
+public sealed partial class SchemaNestedSolverRenamed : IAtmosWorldSolver
+{
+    [NumosSerialize] public List<SchemaReadingRenamed> Readings = [];
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     <see cref="SchemaNestedSolverV1" /> over <see cref="SchemaReadingV2" />. Its own fields keep their wire names and
+///     shapes, and only the nested type differs.
+/// </summary>
+public sealed partial class SchemaNestedSolverV2 : IAtmosWorldSolver
+{
+    [NumosSerialize] public List<SchemaReadingV2> Readings = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -159,6 +212,43 @@ public sealed class SchemaFingerprintTests
     }
 
     [Test]
+    public void Restore_WithAChangedNestedType_ReportsTheParentAndThrowsWhenStrict()
+    {
+        using var source = CreateWorld(new SchemaNestedSolverV1 { Readings = [new SchemaReadingV1(4f)] });
+        var checkpoint = source.CaptureCheckpoint();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(FingerprintOf(new SchemaNestedSolverRenamed()), Is.EqualTo(FingerprintOf(new SchemaNestedSolverV1())));
+            Assert.That(FingerprintOf(new SchemaNestedSolverV2()), Is.Not.EqualTo(FingerprintOf(new SchemaNestedSolverV1())));
+        });
+
+        var renamed = new SchemaNestedSolverRenamed();
+        using var same = CreateWorld(renamed);
+        Assert.That(same.RestoreCheckpoint(checkpoint, AtmosSchemaCheck.Strict), Is.Empty);
+        Assert.That(renamed.Readings, Is.EqualTo(new[] { new SchemaReadingRenamed(4f) }));
+
+        var changed = new SchemaNestedSolverV2();
+        using var target = CreateWorld(changed);
+        var result = target.ReplayTo(checkpoint, [], checkpoint.Position);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ChangedSchemas, Is.EqualTo(new[] { Name }));
+            Assert.That(changed.Readings, Is.EqualTo(new[] { new SchemaReadingV2(4f, 0) }), "the restore stays tolerant");
+        });
+
+        changed.Readings = [new SchemaReadingV2(7f, 2)];
+        var before = target.ComputeStateHash();
+        Assert.That(
+            () => target.RestoreCheckpoint(checkpoint, AtmosSchemaCheck.Strict),
+            Throws.InvalidOperationException
+                .With.Message.Contains(typeof(SchemaNestedSolverV2).FullName)
+                .And.Message.Contains("another shape"));
+
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(before));
+    }
+
+    [Test]
     public void Restore_OfAnEntryWithoutAFingerprint_ReportsNothing()
     {
         using var source = CreateWorld(new SchemaSolverV1());
@@ -220,11 +310,29 @@ public sealed class SchemaFingerprintTests
             "fingerprint.");
     }
 
+    /// <summary>
+    ///     Reads a type's whole fingerprint without running a constructor. It folds in the nested types from the other
+    ///     assembly, which the generated constant leaves out.
+    /// </summary>
     private static ulong GeneratedFingerprint(Type type)
     {
         var field = type.GetField("__numosSchemaFingerprint", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.That(field, Is.Not.Null, $"{type.FullName} implements INumosStateSchema without the generated constant.");
-        return (ulong)field!.GetRawConstantValue()!;
+
+        ulong fingerprint = ((INumosStateSchema)RuntimeHelpers.GetUninitializedObject(type)).SchemaFingerprint;
+        if (type.GetInterfaces().Any(candidate =>
+                candidate.IsGenericType &&
+                candidate.GetGenericTypeDefinition() == typeof(INumosState<>) &&
+                candidate.GetGenericArguments()[0] == type))
+        {
+            ulong fromType = (ulong)typeof(NumosState).GetMethod(nameof(NumosState.SchemaFingerprint))!
+                .MakeGenericMethod(type)
+                .Invoke(null, null)!;
+
+            Assert.That(fromType, Is.EqualTo(fingerprint), $"{type.FullName}: the static and instance fingerprints differ.");
+        }
+
+        return fingerprint;
     }
 
     /// <summary>

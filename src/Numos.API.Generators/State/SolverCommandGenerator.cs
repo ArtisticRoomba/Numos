@@ -12,9 +12,10 @@ namespace Numos.API.Generators.State;
 /// <remarks>
 ///     <para>
 ///         Output is one file per class. Each command method encodes its arguments with the state codecs, runs the
-///         author's <c>Apply{Name}</c> inside an <c>AtmosSolverCommandScope</c>, and hands the payload to the scope.
-///         <c>InvokeCommand</c> switches on the command id, decodes the payload the same way, and calls
-///         <c>Apply{Name}</c>. A module initializer registers the wire names, so a replay error can print them.
+///         author's <c>Apply{Name}</c> inside an <c>AtmosSolverCommandScope</c>, and hands the payload to the scope
+///         with the outcome. <c>InvokeCommand</c> switches on the command id, decodes the payload the same way, and
+///         calls <c>Apply{Name}</c>. It hands back what <c>Apply{Name}</c> threw, so replay can compare the outcome
+///         with the recorded one. A module initializer registers the wire names, so a replay error can print them.
 ///     </para>
 ///     <para>
 ///         <c>Apply{Name}</c> may take a leading <c>AtmosWorld</c>. Both calls then pass the world from the scope, so a
@@ -284,9 +285,10 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                     IsStatic: false,
                     IsSealed: false,
                     IsGenericMethod: false,
-                    Parameters.Length: 3,
+                    Parameters.Length: 4,
                     ReturnType.SpecialType: SpecialType.System_Boolean,
                 } method ||
+                method.Parameters[3].RefKind != RefKind.Out ||
                 !(method.IsVirtual || method.IsOverride || method.IsAbstract))
             {
                 continue;

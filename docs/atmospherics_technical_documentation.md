@@ -1639,7 +1639,7 @@ what replay and restore need. `world.Solvers.Add<T>()` and `Remove<T>()` work wh
 them as a solver layout operation and replay creates or removes the stage the same way. A restore creates each
 catalog stage the checkpoint names and the world lacks, and removes each one the checkpoint lacks. A portable archive
 can use catalog solvers, and `AtmosWorldReplayTimeline.Import` creates them in the receiving world. The world owns a
-catalog stage's instance, one per world.
+catalog stage's instance, one per stage name for the world's life.
 
 A stage registered with `Register` stays host-owned. Numos cannot create it from a name, so registering or removing
 one is rejected while recording or replaying, and a restore needs it registered already. Use it for delegates and
@@ -1679,7 +1679,7 @@ public sealed partial class PipeNetwork
 ```
 
 The state generator treats the class like a class solver. It writes `INumosStateTarget`, so a restore writes the marked
-members into the existing instance and refills a `List<T>`, `HashSet<T>`, or `Dictionary<TKey, TValue>` in place. It
+members into the existing instance and refills each list, set, and dictionary in place. It
 writes `ISimulationComponentDefinition<TSelf>`, whose static `ComponentKey` and `CreateComponent` let the generic
 accessors work without reflection. `[NumosScratch]` members get a `ResetScratch`, which a world restore calls. A module
 initializer adds every component class to the process-wide `SimulationComponentCatalog`. A key held by two classes
@@ -1750,10 +1750,14 @@ can turn off any warning in this section.
 
 #### Authoring diagnostics
 
-The analyzer that ships with `Numos.API` warns about solver mistakes that compile but break replay or a tick. A solver
+The analyzer that ships with `Numos.API` reports solver mistakes that compile but break replay or a tick. A solver
 lambda is a lambda or anonymous method passed directly as the `solver` argument of `Register`. Solver code is a solver
 lambda, the lambdas nested in it, and every member of a type that implements `IAtmosWorldSolver`. The analyzer does not
 follow calls into other types, so a helper that reads the clock is not reported.
+
+`NUMOSSTATE042` and `NUMOSSTATE043` check each use of a marked member wherever it appears, in host code too, because a
+value the host reads can flow back in through an edit or a command. They also check members from referenced
+assemblies. `NUMOSSTATE044` checks declarations, and covers what the use check can't follow.
 
 | ID               | Severity | Raised when                                                                                                                                                                                                                                                                                                                                                |
 |------------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1762,6 +1766,9 @@ follow calls into other types, so a helper that reads the clock is not reported.
 | `NUMOSSOLVER003` | Warning  | Solver code uses `new Random(...)`, `Random.Shared`, `Guid.NewGuid()`, `DateTime.Now`, `UtcNow`, or `Today`, `DateTimeOffset.Now` or `UtcNow`, `Environment.TickCount` or `TickCount64`, a `HashCode` member, or `string.GetHashCode()`. Each one differs between a run and its replay, or keeps state outside the checkpoint. Draw random numbers from `context.Random(stream)` instead. `Stopwatch` isn't reported. |
 | `NUMOSSOLVER004` | Warning  | A field or auto-property has type `AtmosWorldSolverContext`, `AtmosSolverChunk`, `AtmosSolverChunks`, `AtmosSolverGasMixtures`, or `AtmosSolverGasMixturePage`. These views are valid only during the tick that handed them out. A field of a `ref struct` isn't reported.                                                                                 |
 | `NUMOSSOLVER005` | Warning  | Host code calls `GetChunk` or `GetChunkField` on `simulation.Dangerous()`. Writes through the view bypass recording, so a replay reaches a different state. Write with `SetChunkData` or `WriteChunkData`, or send a solver command. Solver code and the `Apply{Name}` method of a `[SolverCommand]` aren't reported.                                      |
+| `NUMOSSTATE042`  | Error    | Code can see the order of a `[NumosSerialize]` member with no `Codec` whose type is `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or `FrozenDictionary<TKey, TValue>`, or of a parameter of those types on a `[SolverCommand]` method or its `Apply{Name}`. A restore or replay fills it in canonical order, not in the live order. These uses are allowed: `Count`, `Comparer`, the indexer, `Contains`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Add`, `TryAdd`, `Remove`, `Clear`, `EnsureCapacity`, `TrimExcess`, the set operations and set predicates called on it (`UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `RemoveWhere`, `IsSubsetOf`, `IsSupersetOf`, `IsProperSubsetOf`, `IsProperSupersetOf`, `Overlaps`, `SetEquals`), `CollectionsMarshal.GetValueRefOrNullRef` and `GetValueRefOrAddDefault`, passing it to a set predicate on another set or to `new SortedSet<T>` or `new SortedDictionary<TKey, TValue>`, the LINQ methods `Count`, `LongCount`, `Any`, `All`, `Contains`, `Min`, and `Max`, a sort with no ties, assigning to it, `nameof`, and a null check. A sort with no ties is `Order` or `OrderDescending`, or `OrderBy` or `OrderByDescending` whose key selector returns the element (`x => x`) of a set or the `Key` of a dictionary entry, with no comparer, `Comparer<T>.Default`, or `StringComparer.Ordinal`. The check ends there, so `set.Order().OrderBy(...)` and `dictionary.OrderBy(entry => entry.Key).ThenBy(...)` are fine. Every other use reports, including `foreach`, `GetEnumerator`, `Keys`, `Values`, `CopyTo`, other sorts, other LINQ, `string.Join`, and storing, returning, or passing it on. |
+| `NUMOSSTATE043`  | Warning  | A `[NumosSerialize]` member's initializer or an assignment gives it a `SortedSet<string>` or `SortedDictionary<string, TValue>` without a comparer. A sort that `NUMOSSTATE042` allows gets the same warning when it orders string elements or keys with no comparer or with `Comparer<string>.Default`. The default string comparer follows the current culture, which can differ on the machine that replays. Pass `StringComparer.Ordinal`. |
+| `NUMOSSTATE044`  | Error    | A `[NumosSerialize]` member with no `Codec`, or a `[SolverCommand]` parameter, holds a set or dictionary (any of the kinds above, or `SortedSet<T>` or `SortedDictionary<TKey, TValue>`) as a list or array element, a set element, or a dictionary value, at any depth. A restore rebuilds the inner collection in canonical order, and `NUMOSSTATE042` can't follow it. Use a `List<T>`, or a nested state type whose own member holds the inner collection. A nullable `SortedSet<T>` or `SortedDictionary<TKey, TValue>` member gets the same error, because a restore that finds it null builds one with the canonical comparer. |
 
 #### Solver declaration diagnostics
 
@@ -1788,12 +1795,14 @@ in `AtmosSolverCatalog` from the assembly's module initializer. It reports these
 A `[SolverCommand]` method is a recorded input of a class solver (see
 [Recorded input from a mod](deterministic_replay.md#recorded-input-from-a-mod)). The generator implements the declared
 partial method and `IAtmosSolverCommands` on the class. Each command method encodes its arguments, runs the author's
-`Apply{Name}` inside an `AtmosSolverCommandScope`, and records one `InvokeAtmosSolverCommandOperation`.
-`InvokeCommand` decodes a recorded payload and calls `Apply{Name}` for replay. An `Apply{Name}` whose first parameter is
-an `AtmosWorld` gets the world that holds the solver in both calls. The world is not part of the payload. The switch lives in an
-`InvokeSolverCommand` hook. A class whose base classes have commands overrides the hook and passes an unknown id to the
-base, so a base command still replays through a derived instance. A module initializer registers the wire names, so a
-replay error prints the command name instead of its id. The generator reports these diagnostics.
+`Apply{Name}` inside an `AtmosSolverCommandScope`, and records one `InvokeAtmosSolverCommandOperation`. When
+`Apply{Name}` throws, the method records an `InvokeAtmosSolverCommandThrownOperation` and rethrows. `InvokeCommand`
+decodes a recorded payload and calls `Apply{Name}` for replay. It hands back what `Apply{Name}` threw through an `out`
+parameter, so replay can compare the outcome with the recorded one. An `Apply{Name}` whose first parameter is an
+`AtmosWorld` gets the world that holds the solver in both calls. The world is not part of the payload. The switch lives
+in an `InvokeSolverCommand` hook. A class whose base classes have commands overrides the hook and passes an unknown id
+to the base, so a base command still replays through a derived instance. A module initializer registers the wire names,
+so a replay error prints the command name instead of its id. The generator reports these diagnostics.
 
 | ID                | Severity | Raised when                                                                                                                                         |
 |-------------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1862,10 +1871,16 @@ Membership is opt-in. `[NumosIgnore]` marks a member as deliberately not state. 
 component, `[NumosScratch]` marks a member that Numos resets after a restore, through a generated
 `INumosScratchTarget.ResetScratch`.
 
-Every type the generator writes state code for also implements `INumosStateSchema`. Its `SchemaFingerprint` is a
-constant that the generator computes as FNV-1a 64 over each member's wire name and codec shape, in id order. A world
-checkpoint stores it in each solver state and component entry. A restore can then report each entry that a type with
-another schema wrote (`deterministic_replay.md`, "Schema fingerprints flag state saved with another shape").
+Every type the generator writes state code for also implements `INumosStateSchema`. Its `SchemaFingerprint` starts as
+FNV-1a 64 over each member's wire name and codec shape, in id order. It then folds in the fingerprint of each nested
+state type the members hold, in field id order, with `NumosState.CombineSchemaFingerprint`. A world checkpoint stores
+the result in each solver state and component entry. A restore can then report each entry that a type with another
+schema wrote (`deterministic_replay.md`, "Schema fingerprints flag state saved with another shape").
+
+The generator folds the nested types of its own compilation at build time. When those are all of them, the whole value
+is the generated constant `__numosSchemaFingerprint`. A nested type from another assembly folds in at run time,
+through the static `INumosState<T>.SchemaFingerprint`, because that assembly can change after the build. The constant
+then covers the member entries alone. Where a type reaches itself, the fold takes 0 instead of recursing.
 
 A class solver or simulation component can keep part of its state in a base class. The base class and every class
 derived from it write one wire object, with the bytes that one class holding all of their fields would write. The
@@ -1889,7 +1904,10 @@ and they reach a derived class through the virtual hooks. A sealed class with no
 
 A class restored in place that is not sealed also gets a `protected const string __numosSchemaFields`, which lists the
 wire name and codec shape of every field in its chain. A derived class in another assembly can't see the base's private
-fields, so its generator reads this constant for the fingerprint and for the id collision check.
+fields, so its generator reads this constant for the fingerprint and for the id collision check. The class also gets a
+`protected static` method, `FoldNumosSchema`, which folds in the nested types of the chain's fields in an id range. The
+derived class calls it for the ranges between its own fields, like `WriteNumosState`. Its fingerprint then matches one
+class that holds every field, even when a nested type in the base is `internal` to the base's assembly.
 
 The generator reports:
 
@@ -1898,7 +1916,7 @@ The generator reports:
 | `NUMOSSTATE001` | Error    | The type, or a type it's nested in, isn't `partial`. This includes a class solver with only `[NumosScratch]` members. |
 | `NUMOSSTATE002` | Error    | The type is generic or nested in a generic type.                                                              |
 | `NUMOSSTATE005` | Error    | Two members' wire names hash to the same id, in one class or across a class and its base classes. The message names both. |
-| `NUMOSSTATE007` | Error    | A member's type isn't supported (delegates, `object`, `List<T>` or `HashSet<T>` outside a class solver or simulation component, unknown quantity aliases, ...). |
+| `NUMOSSTATE007` | Error    | A member's type isn't supported (delegates, `object`, `List<T>`, `HashSet<T>`, `SortedSet<T>`, or `SortedDictionary<TKey, TValue>` outside a class solver or simulation component, unknown quantity aliases, ...). |
 | `NUMOSSTATE008` | Error    | A solver configuration hand-writes `SemanticallyEquals`/`ComputeStateHash`, a snapshot `Capture`/`RestoreInto`, a class solver `ResetScratch`, or a class declares one of the state hooks it would get. |
 | `NUMOSSTATE009` | Error    | `[NumosSerialize]` is on a struct that implements `IAtmosWorldSolver`. Stateful solvers must be classes.       |
 | `NUMOSSTATE011` | Error    | A member has both `[NumosSerialize]` and `[NumosIgnore]`.                                                     |
@@ -1910,7 +1928,7 @@ The generator reports:
 | `NUMOSSTATE017` | Error    | `[NumosSerialize("...")]` passes a blank wire name.                                                           |
 | `NUMOSSTATE018` | Error    | A solver configuration's `Key` doesn't return a compile-time constant.                                        |
 | `NUMOSSTATE019` | Warning  | A solver configuration is private or protected (or nested in one), so the module initializer can't name it.   |
-| `NUMOSSTATE020` | Error    | A marked member of a solver or simulation component is `readonly`, get-only, or `init`, so a restore can't assign it in place. A non-nullable `List<T>`, `HashSet<T>`, or `Dictionary<TKey, TValue>` is exempt, because the restore refills it. |
+| `NUMOSSTATE020` | Error    | A marked member of a solver or simulation component is `readonly`, get-only, or `init`, so a restore can't assign it in place. A non-nullable `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` is exempt, because the restore refills it. |
 | `NUMOSSTATE021` | Error    | A `[NumosSnapshotOf]` snapshot, or a type it's nested in, isn't `partial`.                                      |
 | `NUMOSSTATE022` | Error    | The snapshot is a struct, record, generic, abstract, or static, or derives from a class other than `object`.    |
 | `NUMOSSTATE023` | Error    | The live type isn't a non-generic class in the same project, or it is `file`-local or nested in a `file` type.  |
@@ -1936,10 +1954,9 @@ The generator reports:
 A solver can cache anything derived from the settings or the gas registry under a `SolverDataKey<T>`. Numos drops
 that value whenever the configuration changes.
 
-The world owns the instance of a catalog solver. It disposes an `IDisposable` one when the stage is removed or the
-world is disposed. A stage removed during a tick, restore, or replay is disposed when that call ends, so a tick can
-still call it and a failed restore or replay can put it back. An instance passed to `Register` stays caller-owned,
-and the caller disposes it.
+The world owns the instance of a catalog solver. Removing the stage keeps the instance, and adding the stage again
+puts the same instance back with its constructor state. The world disposes an `IDisposable` instance when the world is
+disposed. An instance passed to `Register` stays caller-owned, and the caller disposes it.
 
 ### 12.3 Per-chunk solver state with `ChunkField<T>`
 
@@ -2219,19 +2236,32 @@ The generator adds two nested types to the struct and one accessor class next to
 - `FireComponentAccessors` holds C# 14 extension members on `AtmosSolverChunk`, `AtmosSolverGasMixturePage`, and
   `AtmosSolverChunks`. `AccessorName` replaces `Fire` in their names.
 
-| Member                      | On                       | Does                                                                      |
-|-----------------------------|--------------------------|---------------------------------------------------------------------------|
-| `GetFire()`                 | chunk view, mixture page | Returns the view and creates the storage of every missing field.          |
-| `TryGetFire(out Fire.View)` | chunk view, mixture page | Returns `false` and creates nothing when the first saved field is absent. |
-| `HasFire`                   | chunk view, mixture page | Tells whether the first saved field has storage. Never creates storage.   |
-| `WithFire()`                | `AtmosSolverChunks`      | Enumerates the chunks that have the first saved field, with their views.  |
+| Member                      | On                       | Does                                                              |
+|-----------------------------|--------------------------|-------------------------------------------------------------------|
+| `GetFire()`                 | chunk view, mixture page | Returns the view and creates the storage of every missing field.  |
+| `TryGetFire(out Fire.View)` | chunk view, mixture page | Returns `false` and creates nothing when the component is absent. |
+| `HasFire`                   | chunk view, mixture page | Tells whether the chunk has the component. Never creates storage. |
+| `WithFire()`                | `AtmosSolverChunks`      | Enumerates the chunks that have the component, with their views.  |
 
-The first declared `[NumosSerialize]` field stands for the whole component, or the first field when none is saved. A
-restore drops scratch storage and keeps saved storage, so a saved field answers the same in a live run and after a
-restore. `GetFire()` creates every field at once, so one `Has` check is enough, and it costs one lookup instead of one
-per field. A host can still create one field alone with `SetChunkData`. A `TryGetFire` that then succeeds creates the
-other fields, as `GetFire()` does. So does each view that `WithFire()` yields. Each item from `WithFire()` has `Chunk`
-and `Fire` and deconstructs into both:
+The storage of the first declared `[NumosSerialize]` field records whether a chunk has the component. A restore drops
+scratch storage and keeps saved storage, so a saved field answers the same in a live run and after a restore.
+
+A component with only scratch fields gets a hidden saved field instead, the presence marker. Its key is
+`{component key}#present`, and it holds one `byte` per chunk with the component's `ClearOnSleep` and `ClearOnVacuum`.
+A clear zeroes the byte but keeps its storage, and only the storage counts. So presence lasts exactly as long as it
+does for a component with a saved field. The marker sits in a file-local class next to the accessors. It is not in
+`Fire.Fields`, so no recorded host call can target it. The view constructor creates the marker, so every view comes
+with presence. A `TryGetFire` that finds the marker after a restore creates zeroed scratch storage, so it can allocate.
+
+A field key has a slash after the component key, so no field of a component with the same key can produce the marker
+key. A shorter component key or a `[ChunkData]` key still can. Sharing the marker's storage would make the component
+present wherever the other field has storage, so any other declaration of the key is an error (`NUMOSCOMPONENT016`),
+even an identical one.
+
+`GetFire()` creates every field at once, so one `Has` check is enough, and it costs one lookup instead of one per field.
+A host can still create one field alone with `SetChunkData`. A `TryGetFire` that then succeeds creates the other fields,
+as `GetFire()` does. So does each view that `WithFire()` yields. Each item from `WithFire()` has `Chunk` and `Fire` and
+deconstructs into both:
 
 ```csharp
 foreach (var (chunk, fire) in context.Chunks(simulation).WithFire())
@@ -2263,6 +2293,7 @@ namespace. The component diagnostics are:
 | `NUMOSCOMPONENT013` | Error    | The struct has no marked instance field.                                                            |
 | `NUMOSCOMPONENT014` | Error    | A member of the struct is named `Fields` or `View`, which the generated nested types use.           |
 | `NUMOSCOMPONENT015` | Warning  | A marked field has an initializer. Storage starts at the default value and never runs it.           |
+| `NUMOSCOMPONENT016` | Error    | Every field is scratch, and another declaration uses the presence key `{component key}#present`.    |
 
 An invalid mark under `NUMOSCOMPONENT005` is both marks on one field, a blank wire name, a `Codec` or `Count` setting,
 a `ref` field, or a fixed-size buffer.

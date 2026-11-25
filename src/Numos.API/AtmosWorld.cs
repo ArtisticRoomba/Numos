@@ -385,8 +385,9 @@ public sealed partial class AtmosWorld : IDisposable
     ///     Disposes every registered simulation and every catalog solver the world owns, and releases topology storage.
     /// </summary>
     /// <remarks>
-    ///     Numos disposes the instances that <see cref="AtmosWorldSolverPipeline.Add{T}" /> created, when they are
-    ///     <see cref="IDisposable" />, after the simulations. Instances passed to <c>Register</c> stay caller-owned.
+    ///     Numos disposes every catalog instance the world created, once each, when it is <see cref="IDisposable" />.
+    ///     That includes the instance of a catalog stage that was removed. Disposal comes after the simulations.
+    ///     Instances passed to <c>Register</c> stay caller-owned.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     Called while a world tick is executing, from an event handler, or from a solver command.
@@ -896,17 +897,18 @@ public sealed partial class AtmosWorld : IDisposable
     ///     </para>
     ///     <para>
     ///         The world adopts the checkpoint's solver layout, so a legacy checkpoint restores into an Euler world.
-    ///         Numos creates each catalog stage (<see cref="AtmosSolverCatalog" />) that the checkpoint names and the
-    ///         world lacks, and restores its saved state into the new instance. It removes and disposes each catalog
-    ///         stage that the checkpoint lacks. The host-registered stages must match the checkpoint exactly, in any
+    ///         Numos adds each catalog stage (<see cref="AtmosSolverCatalog" />) that the checkpoint names and the
+    ///         world lacks, and restores its saved state into the instance. That is the world's kept instance when the
+    ///         stage was removed earlier, and a new one otherwise. Numos removes each catalog stage that the checkpoint
+    ///         lacks and keeps its instance. The host-registered stages must match the checkpoint exactly, in any
     ///         order, because Numos cannot recreate a host delegate or instance.
     ///     </para>
     ///     <para>
     ///         A failure before the state is installed leaves the world as it was. That covers an unknown solver name, a
-    ///         rejected solver state setter, a neighbor selection that throws, and a failed allocation. The world then
-    ///         disposes the instances the restore created, and keeps the ones it would have removed. Once the state is
-    ///         in place, every custom <see cref="IAtmosWorldSolver" /> gets <see cref="IAtmosWorldSolver.OnRestored" />.
-    ///         An exception from it propagates to this call with the restored state already installed.
+    ///         rejected solver state setter, a neighbor selection that throws, and a failed allocation. The stages then
+    ///         hold the same instances as before the call. Once the state is in place, every custom
+    ///         <see cref="IAtmosWorldSolver" /> gets <see cref="IAtmosWorldSolver.OnRestored" />. An exception from it
+    ///         propagates to this call with the restored state already installed.
     ///     </para>
     ///     <para>
     ///         A class solver or component saved with another state schema restores without a report. Call
@@ -982,34 +984,21 @@ public sealed partial class AtmosWorld : IDisposable
 
             ValidateCheckpoint(checkpoint);
 
-            // A catalog stage the restore removes stays undisposed until the restore commits, so a failure can put it
-            // back. The hooks run inside the deferral too, so one that removes a stage cannot dispose it under a later
-            // hook.
-            Solvers.BeginDeferredDisposal();
-            try
+            // No mixture transaction may interleave with the restore.
+            lock (_mixtureGate)
             {
-                // No mixture transaction may interleave with the restore.
-                lock (_mixtureGate)
-                {
-                    RestoreCheckpointCore(checkpoint, schemas);
-                }
-
-                // Only a handler that restores during delivery can find events here. The rest of its tick is gone.
-                Events.ClearPending();
-
-                // Before the solver hooks, so OnRestored sees each component's scratch as a new instance holds it.
-                ResetComponentScratch();
-
-                // Last, so every hook sees the world's time, configuration, and topology already restored.
-                Solvers.NotifyRestored();
-            }
-            catch (Exception exception)
-            {
-                Solvers.EndDeferredDisposal(exception);
-                throw;
+                RestoreCheckpointCore(checkpoint, schemas);
             }
 
-            Solvers.EndDeferredDisposal();
+            // Only a handler that restores during delivery can find events here. The rest of its tick is gone.
+            Events.ClearPending();
+
+            // Before the solver hooks, so OnRestored sees each component's scratch as a new instance holds it.
+            ResetComponentScratch();
+
+            // Last, so every hook sees the world's time, configuration, and topology already restored. This also
+            // reaches each kept catalog instance the layout put back.
+            Solvers.NotifyRestored();
         }
 
         return schemas.ToList();
@@ -1299,9 +1288,9 @@ public sealed partial class AtmosWorld : IDisposable
     ///         previous one, so the rollback reads the previous state with its gas registry.
     ///     </para>
     ///     <para>
-    ///         The layout creates the catalog stages the checkpoint names and the world lacks, and removes the catalog
-    ///         stages the checkpoint lacks. The caller's disposal deferral keeps a removed instance alive, so the
-    ///         rollback can put it back. The rollback releases the created ones.
+    ///         The layout adds the catalog stages the checkpoint names and the world lacks, and removes the catalog
+    ///         stages the checkpoint lacks. The world keeps every catalog instance, so the rollback can put the
+    ///         previous stages back with their instances.
     ///     </para>
     /// </remarks>
     private CompiledTopology RestoreSolvers(
@@ -1317,9 +1306,13 @@ public sealed partial class AtmosWorld : IDisposable
         {
             // Before the layout, because a stage the layout creates takes its default interval from the rate.
             TickRate = checkpoint.TickRate;
-            Solvers.SetLayoutCore(checkpoint.Solvers
-                .Select(static solver => new AtmosWorldSolverLayoutEntry(solver.Name, solver.Enabled, solver.Interval))
-                .ToArray());
+
+            // The restore notifies every stage once its state is in place, the kept instances this puts back too.
+            Solvers.SetLayoutCore(
+                checkpoint.Solvers
+                    .Select(static solver => new AtmosWorldSolverLayoutEntry(solver.Name, solver.Enabled, solver.Interval))
+                    .ToArray(),
+                notifyReused: false);
             Solvers.RestoreSchedules(checkpoint.Solvers);
 
             // Validation checked the stages the world kept. The stages the layout just created from the catalog are
@@ -1714,21 +1707,16 @@ public sealed partial class AtmosWorld : IDisposable
     /// </param>
     private void TickCore(bool recordEdits = true, bool refreshHashes = true)
     {
-        // A stage removed during the tick may still be in the stage list the tick runs, so its disposal waits.
-        Solvers.BeginDeferredDisposal();
         try
         {
             RunTick(recordEdits, refreshHashes);
         }
-        catch (Exception exception)
+        catch
         {
             // A failed tick delivers nothing, also for the events its stages emitted before the throw.
             Events.ClearPending();
-            Solvers.EndDeferredDisposal(exception);
             throw;
         }
-
-        Solvers.EndDeferredDisposal();
     }
 
     /// <summary>

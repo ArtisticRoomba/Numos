@@ -236,7 +236,7 @@ world.RestoreCheckpoint(checkpoint);
 
 Restore keeps matching simulations in place. It disposes simulations that the checkpoint lacks and recreates missing
 ones with their saved identifiers. A retained simulation must have compatible chunk dimensions. The world adopts the
-checkpoint's solver layout. Restore creates a missing [catalog solver](#class-solvers) and removes one that the
+checkpoint's solver layout. Restore adds a missing [catalog solver](#class-solvers) and removes one that the
 checkpoint lacks. A stage passed to `Register` must already be registered, because the checkpoint does not store its
 host delegate. Restore also rebuilds sparse indexes and resets the elapsed-time accumulator.
 
@@ -478,9 +478,12 @@ the whole chunk becomes vacuum.
 checkpoint and changes the state hash.
 
 To look without creating anything, call `chunk.TryGetFire(out Fire.View fire)`. It returns `false` when the chunk has
-no storage for the first declared saved field, here `Exposure`. A scratch field stands in only when no field is saved,
-because a restore drops scratch storage. A component whose fields are all scratch therefore reads as absent after every
-restore, until a call such as `chunk.GetFire()` creates the storage again. `chunk.HasFire` gives the same answer as
+no storage for the first declared saved field, here `Exposure`. A restore keeps saved storage, so the answer after a
+restore matches the live run. A component with only scratch fields has no saved field. The generator gives it a hidden
+saved marker instead, one byte per chunk under the key `{component key}#present`. `GetFire()` creates the marker, and
+the presence checks read it. The component therefore stays present through a restore, and its scratch fields start at
+zero again. When `TryGetFire` finds the marker, it creates any missing scratch storage, so for such a component it can
+allocate. The marker is not in `Fire.Fields`, so no host call can write it. `chunk.HasFire` gives the same answer as
 `TryGetFire` without the view. To visit only the chunks that have the component, enumerate `WithFire()`:
 
 ```csharp
@@ -685,8 +688,8 @@ bool removed = shuttle.RemoveComponent<PipeNetwork>();
 The key is part of the save format, like a solver name, so prefix it with your mod. The class must be `partial`, and
 it needs a public or internal parameterless constructor. Numos calls that constructor the first time a stage or the
 host asks for the component, and during a restore or replay that needs one. The marked members follow the rules of a
-class solver (see [Class solvers](#class-solvers)): a restore writes into the existing instance, refills a `List<T>`,
-`HashSet<T>`, or `Dictionary<TKey, TValue>` in place, and resets `[NumosScratch]` members. An unmarked mutable member
+class solver (see [Class solvers](#class-solvers)): a restore writes into the existing instance, refills each list, set,
+and dictionary in place, and resets `[NumosScratch]` members. An unmarked mutable member
 gives `NUMOSSTATE016`. A component can keep part of its state in a base class, as a class solver can (see
 [Keep shared state in a base class](#keep-shared-state-in-a-base-class)).
 
@@ -933,11 +936,19 @@ names the stage, for a replay that adds it, and for a restore into a world that 
 setup to load a checkpoint or replay file that uses catalog solvers. A host that loads a file before running any code
 from the solver's assembly calls that assembly's `NumosModule.EnsureRegistered()` first.
 
-A catalog stage belongs to its world. The world creates one instance and disposes it, if it is `IDisposable`, when the
-stage is removed or the world is disposed. A stage removed during a tick is disposed when the tick ends. `Add<T>`,
-`Remove<T>`, and `Unregister` of a catalog stage work while recording, because replay can create and remove the stage
-the same way. A restore or replay can replace the instance. Look it up with `world.Solvers.Get<T>()` after one instead
-of keeping the reference that `Add<T>` returned.
+A catalog stage belongs to its world. The world creates one instance per stage name and keeps it until the world is
+disposed, so the reference that `Add<T>` returns stays valid. Removing the stage takes the instance out of the
+pipeline, and `world.Solvers.Get<T>()` stops finding it. A later `Add<T>`, a layout that names the stage, a restore, or
+a replay puts the same instance back. It then starts over like a new instance:
+
+- The `[NumosSerialize]` members get the values they had right after the constructor ran. A restore then writes the
+  checkpoint's state over them.
+- The `[NumosScratch]` members are reset, and `OnRestored` runs once.
+- The `[NumosIgnore]` members keep their values.
+
+The world disposes the instance, if it is `IDisposable`, when the world is disposed. Removing the stage does not dispose
+it. `Add<T>`, `Remove<T>`, and `Unregister` of a catalog stage work while recording, because replay can add and remove
+the stage the same way.
 
 The manual form registers an instance you create:
 
@@ -964,8 +975,9 @@ A class solver's fields come in three kinds:
   scratch that the reset rules cannot reach. `OnRestored` resets that scratch by hand.
 
 Numos calls `OnRestored` on every class solver, enabled or not, after a checkpoint restore and before the first
-replayed tick. By then the marked members are restored and the scratch members are reset. One host call can trigger
-it more than once (a failed `ReplayTo` restores twice), so make it idempotent.
+replayed tick. It also calls it when a removed catalog stage comes back with its kept instance. By then the marked
+members are restored and the scratch members are reset. One host call can trigger it more than once (a failed
+`ReplayTo` restores twice), so make it idempotent.
 
 The examples on this page declare temperatures as `float`. A unit alias such as `Kelvin` works too, but only in a
 project that adds the `Magnitudo` and `Magnitudo.Analyzers` packages and its own `.magnitudo` catalog (see
@@ -974,22 +986,46 @@ project that adds the `Magnitudo` and `Magnitudo.Analyzers` packages and its own
 The class must be `partial`. It can derive from a class that holds part of its state (see
 [Keep shared state in a base class](#keep-shared-state-in-a-base-class)). The member types that solver configurations
 support work here.
-A class solver also takes `List<T>`, `HashSet<T>`, and `Dictionary<TKey, TValue>`, so it can keep a list that grows
-every tick. Capture writes them like their read-only forms. A `List<T>` gives the bytes of an `IReadOnlyList<T>` with
-the same elements, and a set or dictionary goes in canonical order, so insertion order does not change the hash.
-Solver configurations still reject `List<T>` and `HashSet<T>` (`NUMOSSTATE007`), because their snapshots must be
+A class solver also takes `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, and
+`SortedDictionary<TKey, TValue>`, so it can keep a list that grows every tick. Capture writes them like their read-only
+forms. A `List<T>` gives the bytes of an `IReadOnlyList<T>` with the same elements. Every set and dictionary goes in
+canonical order, so insertion order does not change the hash. A `SortedSet<T>` writes the same bytes as a `HashSet<T>`
+with the same elements, and the two dictionary types match the same way. Switching between them keeps the schema
+fingerprint. Solver configurations still reject these mutable types (`NUMOSSTATE007`), because their snapshots must be
 immutable.
 
-A restore refills a set or dictionary in that canonical order. After a restore or a replay, it can enumerate in a
-different order than the live instance did. Keep the solver's results independent of that order. Look entries up, or
-sort them before a loop whose outcome depends on order. A loop that draws random numbers or stops early depends on
-order. Use a `List<T>` when the order matters.
+A restore refills a hash set or dictionary in that canonical order. The live instance enumerates in an order that
+depends on its history of adds and removes, and a restore can't reproduce that history. So code that can see the order
+is a build error (`NUMOSSTATE042`). The rule covers a `foreach`, `Keys`, `Values`, most LINQ, and handing the collection
+to another method or variable. It applies to every `[NumosSerialize]` member of type `HashSet<T>`,
+`Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or
+`FrozenDictionary<TKey, TValue>`, on any type. Lookups, `Count`, edits, set operations, and LINQ that ignores order
+(`Any`, `Min`, `Max`) are fine. A sort is fine when it has no ties: `Order()`, `OrderBy(x => x)` on a set, or
+`OrderBy(entry => entry.Key)` on a dictionary. Its comparer must be the default, `Comparer<T>.Default`, or
+`StringComparer.Ordinal`, because each one ranks distinct elements apart. Another key or comparer can rank two entries
+equal. A stable sort keeps those in the order the collection gave them, which a restore changes. To sort by your own
+key, sort by the element or key first, then by your own key: `set.Order().OrderBy(Score)`. Sort strings with
+`StringComparer.Ordinal`. The default string comparer follows the current culture, so a replay on another machine can
+sort differently (`NUMOSSTATE043`). The
+[authoring diagnostics](atmospherics_technical_documentation.md#authoring-diagnostics) list every allowed use.
+
+The check follows the member itself, not a set or dictionary inside it. So a set or dictionary held as a list or array
+element, a set element, or a dictionary value is a build error too (`NUMOSSTATE044`). Use a `List<T>` there, or move the
+inner collection into a `[NumosSerialize]` member of a nested state type, where the check reaches it.
+
+When the order matters, use a `SortedSet<T>` or `SortedDictionary<TKey, TValue>`. Its order depends only on its
+contents and its comparer. The data does not hold the comparer. A restore refills the instance the solver holds and
+keeps that comparer, so the order survives. That only works for a non-nullable member that is not inside another
+collection. A nullable sorted member is a build error (`NUMOSSTATE044`), because a restore that finds it null has to
+build one with the canonical comparer. Pass `StringComparer.Ordinal` for string elements or keys. The default string
+comparer follows the current culture, which can differ on the machine that replays (`NUMOSSTATE043`). A `List<T>`
+keeps insertion order instead.
 
 A restore writes into the existing instance instead of building a new one. It clears and refills each list, set, and
 dictionary the solver holds, so other references to them stay valid. It copies into an array of the same length and
 assigns every other value. Each marked member must therefore be assignable. A `readonly` field or a get-only or
-`init` property gives `NUMOSSTATE020`. The exception is a non-nullable `List<T>`, `HashSet<T>`, or
-`Dictionary<TKey, TValue>`, which the restore can refill without assigning. An unmarked mutable field gives
+`init` property gives `NUMOSSTATE020`. The exception is a non-nullable list, set, or dictionary of the mutable types
+above, which the restore can refill without assigning. An unmarked mutable field gives
 the usual `NUMOSSTATE016` warning on any class solver, including one that marks nothing and is not `partial`. On a
 class solver the warning also covers a `readonly` field or get-only auto-property that holds an array or a mutable
 `System.Collections.Generic` collection, because its contents survive a restore. The build also warns about solver code
@@ -1124,19 +1160,25 @@ the command runs and records nothing, because replay reruns the solver. While a 
 `InvalidOperationException` instead, because a worker that waited for the tick's lock would deadlock.
 
 An optional first parameter of type `AtmosWorld` receives the world that holds the solver. The world is not recorded.
-Use it to reach simulations, because a restore or `AtmosWorldReplayTimeline.Import` can replace a catalog stage with a
-new instance that holds no reference of its own.
+Use it to reach simulations. `AtmosWorldReplayTimeline.Import`, or a restore into a world that never had the stage,
+creates a catalog stage from its constructor, so that instance holds no reference of its own.
 
-Write the body to validate, then change state. A body that throws records nothing, but the calls it made before the
-throw stay applied. The body cannot tick, update, replay, restore, or dispose the world, change the solver layout, or
-start, stop, or resume recording. A checkpoint captured in the body has the body's changes but the position before the
-command, so a replay from it applies the command twice.
+Numos cannot undo the calls a body made before it threw. It records the call as thrown instead, then rethrows the same
+exception to the caller. Replay runs the body again, which repeats those calls, and expects the same throw. The throw
+must therefore depend only on the arguments and recorded state. If the replayed body returns where the recorded call
+threw, or throws where it returned, the replay fails with `AtmosReplayCommandDivergedException`. Validate before the
+first change, so a rejected call leaves the world as it was.
+
+The body cannot tick, update, replay, restore, or dispose the world, change the solver layout, or start, stop, or
+resume recording. A checkpoint captured in the body has the body's changes but the position before the command, so a
+replay from it applies the command twice.
 
 Parameters take the types a `[NumosSerialize]` member can have, including `AtmosCellRef`, `AtmosChunkHandle`, gases,
-and the supported collections. They cannot be `ref`, `out`, `in`, or `params`. The recording stores the stage name,
-a command id hashed from the method name, and each argument under its parameter name. After a rename, keep the old
-name with `[SolverCommand("Ignite")]` so old recordings still replay. The instance has to be a stage of a world before
-you call a command, through `Add<T>` or `Register`.
+and the supported collections. They cannot be `ref`, `out`, `in`, or `params`. Replay decodes a set or dictionary
+argument in canonical order, so `ApplyIgnite` must not depend on its order (`NUMOSSTATE042`). The recording stores the
+stage name, a command id hashed from the method name, and each argument under its parameter name. After a rename, keep
+the old name with `[SolverCommand("Ignite")]` so old recordings still replay. The instance has to be a stage of a world
+before you call a command, through `Add<T>` or `Register`.
 
 [Solver command diagnostics](atmospherics_technical_documentation.md#solver-command-diagnostics) lists the build
 errors. [Recorded input from a mod](deterministic_replay.md#recorded-input-from-a-mod) explains how replay runs a
@@ -1215,8 +1257,8 @@ result.ThrowIfFailed();
 `createWorld` must build the same world on every call, because the check builds several and compares them. The script
 runs before each tick with the one-based tick number. Put every host edit there. Its edits must depend only on the
 world and the tick, because the checks run the same tick more than once. The script looks the solver up with
-`world.Solvers.Get<T>()` on every call. Each check has its own world, and a restore can replace a catalog stage with a
-new instance, so a reference kept from `Add<T>` can point at the wrong solver.
+`world.Solvers.Get<T>()` on every call. Each check has its own world, so a reference kept from one world's `Add<T>`
+points at the wrong solver in the next.
 
 The check runs four comparisons. Each one stops at its first divergence and names the tick:
 
@@ -1232,6 +1274,10 @@ A failure lists the differing fields from `AtmosWorldCheckpoint.Diff`, such as
 exception message. A world whose replay file cannot hold its state, for example a hand-written solver configuration,
 lists `SaveLoad` in `result.Skipped` instead. A custom solver does not cause a skip, because the check restores the file
 into a world that `createWorld` built.
+
+A replayed solver command that returns where the recorded call threw, or throws where it returned, fails `RecordReplay`
+and `SaveLoad` at the command's position. The outcome read state that the recording does not hold. That failure lists
+no fields. Its message names the stage, the command, and both outcomes.
 
 > [!WARNING]
 > `SyncTest` only catches state that is non-default while one of its windows is open. By default a window covers 10

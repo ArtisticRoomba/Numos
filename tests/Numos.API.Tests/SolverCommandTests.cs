@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Numos.API.Dangerous;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
@@ -84,26 +85,180 @@ public sealed partial class SolverCommandTests
     }
 
     [Test]
-    public void ThrowingCommand_ChangesAndRecordsNothing()
+    public void CommandThatThrowsBeforeAnyChange_IsRecordedAsThrown()
     {
         using var world = CreateWorld(out var fire, out var simulation, out var chunk);
+        var start = world.CaptureCheckpoint();
         world.StartRecording();
-        var before = world.ComputeStateHash();
 
         Assert.That(
             () => fire.Ignite(simulation.GetCellRef(chunk, 0), -1f, 600f),
             Throws.TypeOf<ArgumentOutOfRangeException>());
 
+        // The scope released every gate, so the world still works.
+        fire.Ignite(simulation.GetCellRef(chunk, 0), 1f, 600f);
+        world.Tick();
+        var recording = world.StopRecording();
+        var live = world.ComputeStateHash();
+
+        Assert.That(
+            recording.Operations.Select(static op => op.Code),
+            Is.EqualTo(new[] { AtmosWorldOperationCode.InvokeSolverCommandThrown, AtmosWorldOperationCode.InvokeSolverCommand }));
+
+        world.ReplayTo(start, recording);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
+    }
+
+    [Test]
+    public void CommandThatThrowsAfterChanges_IsRecordedAsThrownAndReplays()
+    {
+        using var world = CreateWorld(out var fire, out var simulation, out var chunk);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick();
+
+        var caught = Record.Exception(() => fire.ScorchThenFail(simulation.GetCellRef(chunk, 2), 4f));
+        world.Tick();
+        var recording = world.StopRecording();
+        var live = world.ComputeStateHash();
+
         Assert.Multiple(() =>
         {
-            Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
-            Assert.That(world.StopRecording().Operations, Is.Empty);
+            // The host gets the exception the body threw, and its stack still starts at the body.
+            Assert.That(caught, Is.SameAs(fire.LastFailure));
+            Assert.That(caught!.StackTrace, Does.Contain("ApplyScorchThenFail"));
+
+            // The command's writes are in the baselines, so the tick after it records no state edit.
+            Assert.That(
+                recording.Operations.Select(static op => op.Code),
+                Is.EqualTo(new[] { AtmosWorldOperationCode.InvokeSolverCommandThrown }));
+            Assert.That(fire.Marks, Is.EqualTo(1));
+            Assert.That(simulation.GetComponent<ScorchLog>().Count, Is.EqualTo(1));
+            Assert.That(ReadBurn(simulation, chunk)[2], Is.EqualTo(4f));
         });
 
-        // The scope released every gate, so the world still works.
+        world.ReplayTo(start, recording);
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
+            Assert.That(fire.Marks, Is.EqualTo(1));
+            Assert.That(simulation.GetComponent<ScorchLog>().Count, Is.EqualTo(1));
+            Assert.That(ReadBurn(simulation, chunk)[2], Is.EqualTo(4f));
+        });
+    }
+
+    [Test]
+    public void CommandRecordedAsThrown_FailsReplayWhenItReturns()
+    {
+        using var world = CreateWorld(out var fire, out var simulation, out var chunk);
+        var start = world.CaptureCheckpoint();
         world.StartRecording();
-        fire.Ignite(simulation.GetCellRef(chunk, 0), 1f, 600f);
-        Assert.That(world.StopRecording().Operations, Has.Count.EqualTo(1));
+        world.Tick();
+        Assert.That(() => fire.ScorchThenFail(simulation.GetCellRef(chunk, 0), 1f), Throws.InvalidOperationException);
+        world.Tick();
+        var recording = world.StopRecording();
+        var before = world.ComputeStateHash();
+
+        // The outcome depends on a field the recording does not hold.
+        fire.ScorchFails = false;
+        var diverged = Record.Exception(() => world.ReplayTo(start, recording)) as AtmosReplayCommandDivergedException;
+
+        Assert.That(diverged, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diverged!.Stage, Is.EqualTo(Name));
+            Assert.That(diverged.Command, Is.EqualTo(nameof(FireSolver.ScorchThenFail)));
+            Assert.That(diverged.RecordedThrow, Is.True);
+            Assert.That(diverged.Position, Is.EqualTo(recording.Operations.Single().Position));
+            Assert.That(diverged.InnerException, Is.Null);
+            Assert.That(diverged.Message, Does.Contain(Name).And.Contain(nameof(FireSolver.ScorchThenFail)));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
+        });
+    }
+
+    [Test]
+    public void CommandRecordedAsReturned_FailsReplayWhenItThrows()
+    {
+        using var world = CreateWorld(out var fire, out var simulation, out var chunk);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        fire.ScorchFails = false;
+        fire.ScorchThenFail(simulation.GetCellRef(chunk, 0), 1f);
+        world.Tick();
+        var recording = world.StopRecording();
+        var before = world.ComputeStateHash();
+
+        fire.ScorchFails = true;
+        var diverged = Record.Exception(() => world.ReplayTo(start, recording)) as AtmosReplayCommandDivergedException;
+
+        Assert.That(diverged, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(diverged!.Stage, Is.EqualTo(Name));
+            Assert.That(diverged.Command, Is.EqualTo(nameof(FireSolver.ScorchThenFail)));
+            Assert.That(diverged.RecordedThrow, Is.False);
+            Assert.That(diverged.Position, Is.EqualTo(recording.Operations.Single().Position));
+            Assert.That(diverged.InnerException, Is.SameAs(fire.LastFailure));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
+        });
+    }
+
+    [Test]
+    public void ThrownFormThatCannotRun_FailsReplayInsteadOfCountingAsTheThrow()
+    {
+        using var world = CreateWorld(out _, out _, out _);
+        var start = world.CaptureCheckpoint();
+        var position = new AtmosTimelinePosition(start.Position.Tick, start.Position.OperationSequence + 1);
+
+        // An empty object with a byte after it. The generated reader rejects it before Apply runs.
+        var sink = new StateBinarySink();
+        sink.BeginObject();
+        sink.EndObject();
+        byte[] trailing = [.. sink.WrittenSpan, 0];
+        var thrown = new InvokeAtmosSolverCommandThrownOperation(Name, NumosState.FieldId(nameof(FireSolver.ScorchThenFail)), trailing);
+
+        AtmosWorldRecordedOperation[] History(InvokeAtmosSolverCommandThrownOperation operation)
+        {
+            return [new AtmosWorldRecordedOperation(position, operation)];
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => world.ReplayTo(start, History(thrown), position), Throws.TypeOf<InvalidDataException>());
+            Assert.That(
+                () => world.ReplayTo(start, History(thrown with { Command = NumosState.FieldId("NoSuchCommand") }), position),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains(typeof(FireSolver).FullName!));
+            Assert.That(
+                () => world.ReplayTo(start, History(thrown with { Solver = "tests/commands/missing" }), position),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("tests/commands/missing"));
+        });
+    }
+
+    [Test]
+    public void NestedCommandThatThrows_RecordsOnlyTheOuterOutcome()
+    {
+        using var world = CreateWorld(out var fire, out var simulation, out var chunk);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        var cell = simulation.GetCellRef(chunk, 1);
+
+        fire.ScorchNested(cell, 1f, true);
+        Assert.That(() => fire.ScorchNested(cell, 2f, false), Throws.InvalidOperationException);
+        world.Tick();
+        var recording = world.StopRecording();
+        var live = world.ComputeStateHash();
+
+        Assert.That(
+            recording.Operations.Select(static op => op.Code),
+            Is.EqualTo(new[] { AtmosWorldOperationCode.InvokeSolverCommand, AtmosWorldOperationCode.InvokeSolverCommandThrown }));
+
+        world.ReplayTo(start, recording);
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
+            Assert.That(fire.Marks, Is.EqualTo(2));
+            Assert.That(ReadBurn(simulation, chunk)[1], Is.EqualTo(3f));
+        });
     }
 
     [Test]
@@ -221,7 +376,9 @@ public sealed partial class SolverCommandTests
         Assert.Multiple(() =>
         {
             Assert.That(world.TickCount, Is.EqualTo(1));
-            Assert.That(world.StopRecording().Operations, Is.Empty);
+            Assert.That(
+                world.StopRecording().Operations.Select(static op => op.Code),
+                Is.EqualTo(new[] { AtmosWorldOperationCode.InvokeSolverCommandThrown }));
         });
     }
 
@@ -259,7 +416,15 @@ public sealed partial class SolverCommandTests
         world.ReplayTo(start, recording);
         Assert.Multiple(() =>
         {
-            Assert.That(recording.Operations, Has.Count.EqualTo(2));
+            // The command that tried to stop the recording threw inside its body, so it is recorded as thrown.
+            Assert.That(
+                recording.Operations.Select(static op => op.Code),
+                Is.EqualTo(new[]
+                {
+                    AtmosWorldOperationCode.InvokeSolverCommand,
+                    AtmosWorldOperationCode.InvokeSolverCommandThrown,
+                    AtmosWorldOperationCode.InvokeSolverCommand,
+                }));
             Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
         });
     }
@@ -530,6 +695,46 @@ public sealed partial class SolverCommandTests
     }
 
     [Test]
+    public void SavedReplay_RoundTripsAThrownCommandThroughTheSerializer()
+    {
+        using var source = CreateWorld(out var fire, out var simulation, out var chunk);
+        var timeline = new AtmosWorldReplayTimeline(source, 0.1);
+        source.Tick();
+        Assert.That(() => fire.ScorchThenFail(simulation.GetCellRef(chunk, 3), 2f), Throws.InvalidOperationException);
+        source.Tick();
+        timeline.ObserveLiveState();
+        var archive = timeline.CaptureReplay();
+
+        using var stream = new MemoryStream();
+        NumosWorldReplaySerializer.Serialize(
+            stream,
+            new NumosWorldReplayDocument(
+                new NumosReplayMetadata("Thrown solver command", DateTimeOffset.UnixEpoch, "tests", "1.0.0", "1.0.0"),
+                archive));
+
+        stream.Position = 0;
+        var loaded = NumosWorldReplaySerializer.Deserialize(stream).Replay;
+        var written = archive.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandThrownOperation>().Single();
+        var read = loaded.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandThrownOperation>().Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(read.Solver, Is.EqualTo(written.Solver));
+            Assert.That(read.Command, Is.EqualTo(written.Command));
+            Assert.That(read.Payload.ToArray(), Is.EqualTo(written.Payload.ToArray()));
+        });
+
+        using var target = CreateWorld(out var replayed, out var replayedSimulation, out var replayedChunk);
+        var restored = AtmosWorldReplayTimeline.Restore(target, loaded, 0.1);
+        restored.ReturnToHead();
+        Assert.Multiple(() =>
+        {
+            Assert.That(target.ComputeStateHash(), Is.EqualTo(archive.HeadStateHash));
+            Assert.That(replayed.Marks, Is.EqualTo(1));
+            Assert.That(ReadBurn(replayedSimulation, replayedChunk)[3], Is.EqualTo(2f));
+        });
+    }
+
+    [Test]
     public void EveryParameterKind_RoundTripsThroughReplay()
     {
         using var world = CreateWorld(out var fire, out var simulation, out var chunk);
@@ -641,8 +846,18 @@ public sealed partial class SolverCommandTests
         [NumosIgnore] public AtmosWorldCheckpoint? Saved;
         [NumosIgnore] public Action? Inside;
 
+        // Outside the recording on purpose, so a test can make a replay disagree with the recorded outcome.
+        [NumosIgnore] public bool ScorchFails = true;
+        [NumosIgnore] public Exception? LastFailure;
+
         [SolverCommand]
         public partial void Ignite(AtmosCellRef cell, float moles, float temperature);
+
+        [SolverCommand]
+        public partial void ScorchThenFail(AtmosCellRef cell, float amount);
+
+        [SolverCommand]
+        public partial void ScorchNested(AtmosCellRef cell, float amount, bool swallow);
 
         [SolverCommand]
         public partial void Mark(AtmosCellRef cell, float amount);
@@ -708,6 +923,33 @@ public sealed partial class SolverCommandTests
         {
             AddBurn(SimulationOf(cell), cell, amount);
             Marks++;
+        }
+
+        // Chunk data, a marked field, and a component change before the throw. No inlining keeps this frame on the
+        // stack trace the test checks.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void ApplyScorchThenFail(AtmosCellRef cell, float amount)
+        {
+            var simulation = SimulationOf(cell);
+            AddBurn(simulation, cell, amount);
+            Marks++;
+            simulation.GetComponent<ScorchLog>().Count++;
+            if (!ScorchFails)
+                return;
+
+            LastFailure = new InvalidOperationException("The scorch failed after it changed the world.");
+            throw LastFailure;
+        }
+
+        private void ApplyScorchNested(AtmosCellRef cell, float amount, bool swallow)
+        {
+            try
+            {
+                ScorchThenFail(cell, amount);
+            }
+            catch (InvalidOperationException) when (swallow)
+            {
+            }
         }
 
         private void ApplyMarkTwice(AtmosCellRef cell, float amount)
@@ -831,6 +1073,17 @@ public sealed partial class SolverCommandTests
             Marks++;
         }
     }
+}
+
+/// <summary>
+///     Counts scorches per simulation, so a command's component write is part of the replayed state.
+/// </summary>
+[SimulationComponent(Key)]
+public sealed partial class ScorchLog
+{
+    public const string Key = "tests/commands/scorch-log";
+
+    [NumosSerialize] public int Count;
 }
 
 /// <summary>

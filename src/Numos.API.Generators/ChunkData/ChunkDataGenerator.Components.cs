@@ -14,6 +14,10 @@ public sealed partial class ChunkDataGenerator
     private const string ComponentAttributeMetadataName = "Numos.API.ChunkComponentAttribute";
     private const string PerChunkAttributeMetadataName = "Numos.API.PerChunkAttribute";
 
+    // A field key is the component key, a slash, and a wire name, so no field of any component with the same key can
+    // produce this one. A shorter key or a [ChunkData] key still can, and the key checks report that as an error.
+    private const string PresenceKeySuffix = "#present";
+
     private static ChunkComponentDeclaration? CreateComponentModel(
         GeneratorAttributeSyntaxContext context,
         CancellationToken cancellationToken)
@@ -150,16 +154,23 @@ public sealed partial class ChunkDataGenerator
                 diagnostic.Descriptor == ChunkComponentDiagnostics.ReservedMemberName))
             diagnostics.Add(DiagnosticInfo.Create(ChunkComponentDiagnostics.NoFields, location, displayName));
 
+        // Storage of a saved field survives a restore and storage of a scratch field does not. Without a saved field,
+        // the component gets a hidden saved marker, so it keeps the presence it had before the restore.
+        string? presenceKey = key is not null && fields.Count > 0 && fields.All(static field => field.Field.Scratch)
+            ? key + PresenceKeySuffix
+            : null;
+
         var model = new ChunkComponentModel(
             PartialTypeModel.From(type),
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             displayName,
-            string.Concat(chain.Select(static link => link.Type.Name)) + "ComponentAccessors",
+            string.Concat(chain.Select(static link => link.Type.Name)) + ChunkComponentEmitter.AccessorClassSuffix,
             accessorName ?? type.Name,
             chain.All(static link => link.Type.DeclaredAccessibility == Accessibility.Public),
             clearOnSleep,
             clearOnVacuum,
             fields.Select(static field => field.Field).ToEquatableArray(),
+            presenceKey,
             false);
 
         return new ChunkComponentDeclaration(

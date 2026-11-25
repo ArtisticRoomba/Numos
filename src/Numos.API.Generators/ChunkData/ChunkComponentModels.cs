@@ -26,7 +26,9 @@ internal sealed record ChunkComponentFieldModel(
 ///     the struct's name qualified by its containing types, for messages. <c>AccessorName</c> is the name in
 ///     <c>Get{Name}</c> and the other accessors. <c>IsPublic</c> says whether the struct and every type around it are
 ///     public. <c>HasAccessors</c> says whether the extension members survived the language and name checks.
-///     <c>Fields</c> are the valid fields in declaration order.
+///     <c>Fields</c> are the valid fields in declaration order. <c>PresenceKey</c> is the key of the hidden saved
+///     marker that records which chunks have a component with only scratch fields. It is null when the component has a
+///     saved field, because that field's storage already records presence.
 /// </remarks>
 internal sealed record ChunkComponentModel(
     PartialTypeModel Type,
@@ -38,6 +40,7 @@ internal sealed record ChunkComponentModel(
     bool ClearOnSleep,
     bool ClearOnVacuum,
     EquatableArray<ChunkComponentFieldModel> Fields,
+    string? PresenceKey,
     bool HasAccessors);
 
 /// <summary>

@@ -82,12 +82,14 @@ internal enum StateRefill
     List,
 
     /// <summary>
-    ///     A <c>HashSet&lt;T&gt;</c>, cleared and refilled.
+    ///     A <c>HashSet&lt;T&gt;</c> or <c>SortedSet&lt;T&gt;</c>, cleared and refilled. The instance keeps its
+    ///     comparer.
     /// </summary>
     Set,
 
     /// <summary>
-    ///     A <c>Dictionary&lt;TKey, TValue&gt;</c>, cleared and refilled.
+    ///     A <c>Dictionary&lt;TKey, TValue&gt;</c> or <c>SortedDictionary&lt;TKey, TValue&gt;</c>, cleared and
+    ///     refilled. The instance keeps its comparer.
     /// </summary>
     Dictionary,
 
@@ -129,10 +131,14 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
     // Only a type that is restored in place takes these. A value built from data would hand them out mutable.
     private const string MutableListType = "System.Collections.Generic.List`1";
     private const string MutableSetType = "System.Collections.Generic.HashSet`1";
+    private const string SortedSetType = "System.Collections.Generic.SortedSet`1";
+    private const string SortedDictionaryType = "System.Collections.Generic.SortedDictionary`2";
 
     private const string ListName = "global::System.Collections.Generic.List";
     private const string HashSetName = "global::System.Collections.Generic.HashSet";
+    private const string SortedSetName = "global::System.Collections.Generic.SortedSet";
     private const string DictionaryName = "global::System.Collections.Generic.Dictionary";
+    private const string SortedDictionaryName = "global::System.Collections.Generic.SortedDictionary";
 
     private static readonly HashSet<string> ParameterContainerTypes = new(StringComparer.Ordinal)
     {
@@ -157,8 +163,10 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
     /// </summary>
     /// <param name="type">The member type.</param>
     /// <param name="mutableCollections">
-    ///     Whether <c>List&lt;T&gt;</c> and <c>HashSet&lt;T&gt;</c> are supported, here and inside other collections.
-    ///     Only a type that is restored in place passes true.
+    ///     Whether <c>List&lt;T&gt;</c>, <c>HashSet&lt;T&gt;</c>, <c>SortedSet&lt;T&gt;</c>, and
+    ///     <c>SortedDictionary&lt;TKey, TValue&gt;</c> are supported, here and inside other collections. Only a type
+    ///     that is restored in place passes true. A sorted type inside another collection or behind <c>?</c> passes
+    ///     here, and <see cref="StateOrderAnalyzer" /> rejects it (<c>NUMOSSTATE044</c>).
     /// </param>
     public static StateShape From(ITypeSymbol type, bool mutableCollections = false)
     {
@@ -221,13 +229,14 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
                 StateShapeKind.List, named.ToDisplayString(UnboundFormat), From(named.TypeArguments[0], mutableCollections));
         }
 
-        if (SetTypes.Contains(metadataName) || (mutableCollections && metadataName == MutableSetType))
+        if (SetTypes.Contains(metadataName) ||
+            (mutableCollections && metadataName is MutableSetType or SortedSetType))
         {
             return Of(
                 StateShapeKind.Set, named.ToDisplayString(UnboundFormat), From(named.TypeArguments[0], mutableCollections));
         }
 
-        if (DictionaryTypes.Contains(metadataName))
+        if (DictionaryTypes.Contains(metadataName) || (mutableCollections && metadataName == SortedDictionaryType))
         {
             StateShape key = From(named.TypeArguments[0], mutableCollections);
             return key.Kind is StateShapeKind.Primitive or StateShapeKind.String or StateShapeKind.Gas
@@ -311,8 +320,9 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
             {
                 { Kind: StateShapeKind.Array } => StateRefill.Array,
                 { Kind: StateShapeKind.List, Name: ListName } => StateRefill.List,
-                { Kind: StateShapeKind.Set, Name: HashSetName } => StateRefill.Set,
-                { Kind: StateShapeKind.Dictionary, Name: DictionaryName } => StateRefill.Dictionary,
+                { Kind: StateShapeKind.Set, Name: HashSetName or SortedSetName } => StateRefill.Set,
+                { Kind: StateShapeKind.Dictionary, Name: DictionaryName or SortedDictionaryName } =>
+                    StateRefill.Dictionary,
                 _ => StateRefill.None,
             };
         }

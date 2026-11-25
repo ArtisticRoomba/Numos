@@ -634,8 +634,22 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
                 field.Location,
                 component)));
 
+        IEnumerable<KeyEntry> presence = components
+            .Where(component => !invalid.Contains(component) && component.Component.PresenceKey is not null)
+            .Select(static component => new KeyEntry(
+                component.Component.PresenceKey!,
+                "byte",
+                false,
+                1,
+                component.Component.ClearOnSleep,
+                component.Component.ClearOnVacuum,
+                component.Component.DisplayName,
+                component.Location,
+                component,
+                Presence: true));
+
         // The sort is stable, so properties keep their order among themselves.
-        return properties.Concat(fields).OrderBySource(static entry => entry.Location);
+        return properties.Concat(fields).Concat(presence).OrderBySource(static entry => entry.Location);
     }
 
     private static void CheckKeys(
@@ -647,6 +661,28 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
             KeyEntry[] declarations = group.ToArray();
             if (declarations.Length < 2)
                 continue;
+
+            // Any other declaration under a presence key is an error, even an identical one. Shared storage would make
+            // the component present wherever the other declaration has storage.
+            if (declarations.Any(static declaration => declaration.Presence))
+            {
+                foreach (KeyEntry marker in declarations.Where(static declaration => declaration.Presence))
+                {
+                    diagnostics.Add(
+                        DiagnosticInfo.Create(
+                            ChunkComponentDiagnostics.PresenceKeyTaken,
+                            marker.Location,
+                            marker.DisplayName,
+                            group.Key,
+                            Others(declarations, marker)));
+
+                    invalid.Add(marker.Owner);
+                }
+
+                declarations = declarations.Where(static declaration => !declaration.Presence).ToArray();
+                if (declarations.Length < 2)
+                    continue;
+            }
 
             KeyEntry first = declarations[0];
             bool identical = declarations.All(declaration =>
@@ -674,23 +710,26 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
 
             foreach (KeyEntry declaration in declarations)
             {
-                string others = string.Join(
-                    ", ",
-                    declarations
-                        .Where(other => !ReferenceEquals(other, declaration))
-                        .Select(static other => "'" + other.DisplayName + "'"));
-
                 diagnostics.Add(
                     DiagnosticInfo.Create(
                         ChunkDataDiagnostics.ConflictingKey,
                         declaration.Location,
                         group.Key,
                         declaration.DisplayName,
-                        others));
+                        Others(declarations, declaration)));
 
                 invalid.Add(declaration.Owner);
             }
         }
+    }
+
+    private static string Others(KeyEntry[] declarations, KeyEntry declaration)
+    {
+        return string.Join(
+            ", ",
+            declarations
+                .Where(other => !ReferenceEquals(other, declaration))
+                .Select(static other => "'" + other.DisplayName + "'"));
     }
 
     private static DiagnosticInfo Collision(ChunkDataDeclaration declaration, string memberName, string collidesWith)
@@ -712,8 +751,9 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
         EquatableArray<string> Chunks);
 
     /// <summary>
-    ///     One key that a <c>[ChunkData]</c> property or a component field registers. <c>Owner</c> is the declaration
-    ///     to drop when the key conflicts.
+    ///     One key that a <c>[ChunkData]</c> property, a component field, or a component's presence marker registers.
+    ///     <c>Owner</c> is the declaration to drop when the key conflicts. <c>Presence</c> marks the presence marker
+    ///     of a component with only scratch fields, which must not share its key with anything.
     /// </summary>
     private sealed record KeyEntry(
         string Key,
@@ -724,7 +764,8 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
         bool ClearOnVacuum,
         string DisplayName,
         LocationInfo? Location,
-        object Owner);
+        object Owner,
+        bool Presence = false);
 
     /// <summary>
     ///     The result of the cross-declaration pass. Every diagnostic travels with <see cref="Data" />.

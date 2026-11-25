@@ -150,6 +150,40 @@ internal sealed partial class RandomHeatingSolver : IAtmosWorldSolver
     }
 }
 
+/// <summary>
+///     A solver that heats the voxels in a sorted queue, each by half as much as the one before, so its result depends
+///     on the queue's order.
+/// </summary>
+internal sealed partial class SortedQueueSolver : IAtmosWorldSolver
+{
+    [NumosSerialize]
+    private readonly SortedSet<int> _queue = new(Comparer<int>.Create(static (left, right) => right.CompareTo(left)));
+
+    [NumosSerialize] private int _calls;
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+        _calls++;
+        _queue.Add(_calls * 7 % 16);
+        if (_queue.Count > 5)
+            _queue.Remove(_queue.Max);
+
+        foreach (var simulation in context.Simulations)
+        foreach (var chunk in context.Chunks(simulation))
+        {
+            float heat = 1f;
+            foreach (int cell in _queue)
+            {
+                var voxel = (ushort)(cell % chunk.VoxelCount);
+                if (chunk.Pressure[voxel] > 0f)
+                    chunk.Edit().Temperature[voxel] += heat;
+
+                heat *= 0.5f;
+            }
+        }
+    }
+}
+
 [TestFixture]
 public sealed class AtmosReplayCheckTests
 {
@@ -208,6 +242,26 @@ public sealed class AtmosReplayCheckTests
                 if (tick == 55)
                     world.Services.Get<ExposureSolver>().Rate = 0.5f;
             },
+            Ticks);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Passed, Is.True, () => Report(result));
+            Assert.That(result.Skipped, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void SolverThatWalksASortedSetInOrder_PassesEveryCheck()
+    {
+        var result = AtmosReplayCheck.Run(
+            () =>
+            {
+                var world = CreateWorld();
+                world.Solvers.Register("tests/replay-check/sorted-queue", new SortedQueueSolver());
+                return world;
+            },
+            EditGasAndTemperature,
             Ticks);
 
         Assert.Multiple(() =>

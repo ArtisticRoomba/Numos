@@ -150,8 +150,8 @@ internal static class StateDiagnostics
         "NUMOSSTATE020",
         "Solver state member can't be restored in place",
         "'{0}' is readonly, get-only, or init-only, but solver and component state is restored by assigning to the " +
-        "existing instance; make it writable, or make it a non-nullable List<T>, HashSet<T>, or " +
-        "Dictionary<TKey, TValue>, which a restore clears and refills",
+        "existing instance; make it writable, or make it a non-nullable List<T>, HashSet<T>, SortedSet<T>, " +
+        "Dictionary<TKey, TValue>, or SortedDictionary<TKey, TValue>, which a restore clears and refills",
         Category,
         DiagnosticSeverity.Error,
         true);
@@ -348,5 +348,31 @@ internal static class StateDiagnostics
         "[SimulationComponent] class; remove it",
         Category,
         DiagnosticSeverity.Warning,
+        true);
+
+    public static readonly DiagnosticDescriptor RestoredOrderObserved = new(
+        "NUMOSSTATE042",
+        "Code depends on the order of a restored set or dictionary",
+        "This use of '{0}' can see its order, but {1} in canonical order instead of the order the live run built; " +
+        "{2}",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor CultureStringOrder = new(
+        "NUMOSSTATE043",
+        "String state is ordered by the current culture",
+        "'{0}' {1}, so it orders strings by the current culture, which can differ on the machine that replays it; " +
+        "pass StringComparer.Ordinal",
+        Category,
+        DiagnosticSeverity.Warning,
+        true);
+
+    public static readonly DiagnosticDescriptor OrderLostInCollection = new(
+        "NUMOSSTATE044",
+        "Set or dictionary can't keep its order here",
+        "'{0}' {1}; {2}",
+        Category,
+        DiagnosticSeverity.Error,
         true);
 }

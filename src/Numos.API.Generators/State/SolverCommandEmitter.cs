@@ -39,8 +39,17 @@ internal static class SolverCommandEmitter
     ///     Writes the implementation of one declared command method.
     /// </summary>
     /// <remarks>
-    ///     The arguments are encoded before <c>Apply{Name}</c> runs, so a body that mutates an argument cannot change
-    ///     what the recording replays. Fields go in ascending id order, which the reader requires.
+    ///     <para>
+    ///         The arguments are encoded before <c>Apply{Name}</c> runs, so a body that mutates an argument cannot change
+    ///         what the recording replays. Fields go in ascending id order, which the reader requires.
+    ///     </para>
+    ///     <para>
+    ///         A throw from <c>Enter</c> or the encoding leaves the call unrecorded, because <c>Apply{Name}</c> has not
+    ///         changed anything yet. Only the <c>Apply{Name}</c> call sits in the <see langword="try" />. When it throws,
+    ///         the catch records the call as thrown and rethrows with a bare <see langword="throw" />, so the host gets
+    ///         the same exception object and stack trace. A catch rather than an exception filter records after the
+    ///         body's own <see langword="finally" /> blocks ran, so the baselines see the body's last writes.
+    ///     </para>
     /// </remarks>
     private static void EmitCommand(CodeWriter writer, SolverCommandModel command)
     {
@@ -68,7 +77,16 @@ internal static class SolverCommandEmitter
         writer.Line("__numosPayload = __numosSink.WrittenSpan.ToArray();");
         writer.Close();
         writer.Line();
+        writer.Line("try");
+        writer.Open();
         writer.Line(ApplyCall(command, static parameter => parameter.Name));
+        writer.Close();
+        writer.Line("catch");
+        writer.Open();
+        writer.Line("__numosScope.CompleteThrown(" + command.Id + ", __numosPayload);");
+        writer.Line("throw;");
+        writer.Close();
+        writer.Line();
         writer.Line("__numosScope.Complete(" + command.Id + ", __numosPayload);");
         writer.Close();
     }
@@ -78,12 +96,20 @@ internal static class SolverCommandEmitter
     ///     payload throws before the command changes anything.
     /// </summary>
     /// <remarks>
-    ///     A class whose base has commands overrides the base's hook and hands it every id it doesn't know.
+    ///     <para>
+    ///         A class whose base has commands overrides the base's hook and hands it every id it doesn't know.
+    ///     </para>
+    ///     <para>
+    ///         The dispatch catches only what <c>Apply{Name}</c> throws and hands it back through the <c>thrown</c>
+    ///         parameter. Replay of a call recorded as thrown expects that exception. A decode failure, or a failure to
+    ///         find the world, throws from the dispatch itself, so replay never mistakes it for the recorded throw.
+    ///     </para>
     /// </remarks>
     private static void EmitInvokeCommand(CodeWriter writer, SolverCommandTypeModel model)
     {
         const string parameters =
-            "(int command, global::System.ReadOnlySpan<byte> payload, global::Numos.CoreSim.IGasRegistry gases)";
+            "(int command, global::System.ReadOnlySpan<byte> payload, global::Numos.CoreSim.IGasRegistry gases, " +
+            "out global::System.Exception? thrown)";
 
         SolverCommandHookModel hook = model.Hook;
         if (!hook.IsOverride)
@@ -91,7 +117,7 @@ internal static class SolverCommandEmitter
             writer.Line(CodeWriter.GeneratedCodeAttribute);
             writer.Line("bool " + CommandsInterface + ".InvokeCommand" + parameters);
             writer.Open();
-            writer.Line("return " + HookName + "(command, payload, gases);");
+            writer.Line("return " + HookName + "(command, payload, gases, out thrown);");
             writer.Close();
             writer.Line();
 
@@ -101,6 +127,9 @@ internal static class SolverCommandEmitter
             writer.Line("/// <param name=\"command\">The command id.</param>");
             writer.Line("/// <param name=\"payload\">The arguments as the command method recorded them.</param>");
             writer.Line("/// <param name=\"gases\">Resolves gas arguments by name.</param>");
+            writer.Line(
+                "/// <param name=\"thrown\">The exception that <c>Apply{Name}</c> threw, or <see langword=\"null\" /> " +
+                "when it returned or did not run.</param>");
             writer.Line("/// <returns><see langword=\"false\" /> when no command has the id.</returns>");
             writer.Line(CodeWriter.GeneratedCodeAttribute);
             writer.Line(
@@ -121,24 +150,53 @@ internal static class SolverCommandEmitter
             writer.Line("case " + command.Id + ":");
             writer.Open();
             EmitReadArguments(writer, command);
+            writer.Line("thrown = null;");
             if (command.PassesWorld)
             {
                 // Replay already holds the world's gate, so this scope is nested and only finds the world.
                 writer.Line("using (" + Scope + " __numosScope = " + Scope + ".Enter(this))");
-                writer.Line("    " + ApplyCall(command, static parameter => "field" + parameter.Id));
+                writer.Open();
+                EmitCatchingApplyCall(writer, command);
+                writer.Close();
             }
             else
             {
-                writer.Line(ApplyCall(command, static parameter => "field" + parameter.Id));
+                EmitCatchingApplyCall(writer, command);
             }
 
+            writer.Line();
             writer.Line("return true;");
             writer.Close();
         }
 
         writer.Line("default:");
-        writer.Line(hook.IsOverride ? "    return base." + HookName + "(command, payload, gases);" : "    return false;");
+        if (hook.IsOverride)
+        {
+            writer.Line("    return base." + HookName + "(command, payload, gases, out thrown);");
+        }
+        else
+        {
+            writer.Line("    thrown = null;");
+            writer.Line("    return false;");
+        }
+
         writer.Close();
+        writer.Close();
+    }
+
+    /// <summary>
+    ///     Writes the replayed <c>Apply{Name}</c> call in a <see langword="try" /> that stores its exception in
+    ///     <c>thrown</c>.
+    /// </summary>
+    private static void EmitCatchingApplyCall(CodeWriter writer, SolverCommandModel command)
+    {
+        writer.Line("try");
+        writer.Open();
+        writer.Line(ApplyCall(command, static parameter => "field" + parameter.Id));
+        writer.Close();
+        writer.Line("catch (global::System.Exception exception)");
+        writer.Open();
+        writer.Line("thrown = exception;");
         writer.Close();
     }
 

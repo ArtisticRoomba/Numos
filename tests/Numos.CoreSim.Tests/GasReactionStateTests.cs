@@ -285,6 +285,9 @@ public sealed class GasReactionStateTests
             FrozenDictionary<GasProperties, float> amounts =>
                 amounts.ToFrozenDictionary(static entry => entry.Key, static entry => entry.Value + 1f),
             FrozenSet<LinearSpeedFactor> factors => factors.Append(Factor(GasC)).ToFrozenSet(),
+            KeyValuePair<GasProperties, float>[] entries =>
+                entries.Select(static entry => KeyValuePair.Create(entry.Key, entry.Value + 1f)).ToArray(),
+            LinearSpeedFactor[] factors => factors.Append(Factor(GasC)).ToArray(),
             IReadOnlyList<LinearGasReaction> reactions => reactions.Take(reactions.Count - 1).ToArray(),
             IReadOnlyList<StandardGasReaction> reactions => reactions.Take(reactions.Count - 1).ToArray(),
             _ => throw new NotSupportedException(

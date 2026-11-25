@@ -49,7 +49,7 @@ public sealed partial class AtmosWorldCheckpoint
     ///     A test recomputes it and fails when a built-in checkpoint, configuration, or solver type changes shape.
     ///     Whoever updates it decides whether the change also moves <see cref="CurrentFormatVersion" />.
     /// </remarks>
-    internal const ulong BuiltInSchemaFingerprint = 0x071A73493ABC4121UL;
+    internal const ulong BuiltInSchemaFingerprint = 0x60B05F3F777C7910UL;
 
     // Immutable once captured or read, so the digest is computed once. See AtmosSimulationCheckpoint.
     [NumosIgnore]

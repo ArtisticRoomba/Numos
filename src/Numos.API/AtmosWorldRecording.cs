@@ -88,7 +88,12 @@ public enum AtmosWorldOperationCode : ushort
     /// <summary>
     ///     Drops one simulation component.
     /// </summary>
-    RemoveSimulationComponent = 16
+    RemoveSimulationComponent = 16,
+
+    /// <summary>
+    ///     Runs one <c>[SolverCommand]</c> method of a class solver whose <c>Apply{Name}</c> threw when it was recorded.
+    /// </summary>
+    InvokeSolverCommandThrown = 17
 }
 
 /// <summary>
@@ -295,7 +300,9 @@ public sealed record SetAtmosWorldSolverStateOperation(string Name, ReadOnlyMemo
 ///     </para>
 ///     <para>
 ///         Replay throws <see cref="InvalidOperationException" /> when no stage has the name, when the stage has no
-///         commands, or when it has no command with the id.
+///         commands, or when it has no command with the id. It throws <see cref="InvalidDataException" /> when the
+///         payload does not decode. When the replayed <c>Apply{Name}</c> throws, replay throws
+///         <see cref="AtmosReplayCommandDivergedException" />, because the recorded call returned.
 ///     </para>
 /// </remarks>
 public sealed record InvokeAtmosSolverCommandOperation(string Solver, int Command, ReadOnlyMemory<byte> Payload)
@@ -303,6 +310,35 @@ public sealed record InvokeAtmosSolverCommandOperation(string Solver, int Comman
 {
     /// <inheritdoc />
     public override AtmosWorldOperationCode Code => AtmosWorldOperationCode.InvokeSolverCommand;
+
+    internal override void Apply(AtmosWorld world) => world.Apply(this);
+}
+
+/// <summary>
+///     Records one call of a <see cref="SolverCommandAttribute" /> method that the host made between ticks, whose
+///     <c>Apply{Name}</c> threw.
+/// </summary>
+/// <param name="Solver">The stage name of the solver that ran the command.</param>
+/// <param name="Command">The command id, which hashes the command's wire name.</param>
+/// <param name="Payload">The command's arguments, each a field named by its parameter, in the solver state encoding.</param>
+/// <remarks>
+///     <para>
+///         The host calls that <c>Apply{Name}</c> made before the throw stay applied. Numos records the call so that
+///         replay repeats them. The fields match <see cref="InvokeAtmosSolverCommandOperation" />, and so does the wire
+///         encoding after the opcode.
+///     </para>
+///     <para>
+///         Replay runs <c>Apply{Name}</c> again and discards the exception it throws. When <c>Apply{Name}</c> returns
+///         instead, replay throws <see cref="AtmosReplayCommandDivergedException" />. A missing stage, a stage without
+///         commands, an unknown id, or a payload that does not decode fails the replay the same way as for
+///         <see cref="InvokeAtmosSolverCommandOperation" />.
+///     </para>
+/// </remarks>
+public sealed record InvokeAtmosSolverCommandThrownOperation(string Solver, int Command, ReadOnlyMemory<byte> Payload)
+    : AtmosWorldOperation
+{
+    /// <inheritdoc />
+    public override AtmosWorldOperationCode Code => AtmosWorldOperationCode.InvokeSolverCommandThrown;
 
     internal override void Apply(AtmosWorld world) => world.Apply(this);
 }

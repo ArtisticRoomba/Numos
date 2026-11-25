@@ -33,10 +33,17 @@ namespace Numos.API;
 ///         that calls a command gets an <see cref="InvalidOperationException" /> rather than blocking.
 ///     </para>
 ///     <para>
-///         Check the arguments before the first change. When <c>Apply{Name}</c> throws, Numos does not record the
-///         command. The host calls it made before the throw stay applied but are missing from the recording, so replay
-///         diverges. A command cannot tick, update, replay, restore, or dispose the world, change the solver layout, or
-///         start, stop, or resume recording.
+///         When <c>Apply{Name}</c> throws, the host calls it made before the throw stay applied. Numos records the call
+///         as one <see cref="InvokeAtmosSolverCommandThrownOperation" /> and then rethrows the same exception. Replay
+///         runs the command again, which repeats those host calls, and expects the same throw. A replayed command that
+///         returns instead, or that throws where the recorded call returned, fails the replay with
+///         <see cref="AtmosReplayCommandDivergedException" />. The outcome must therefore depend only on recorded state
+///         and the arguments. A throw before <c>Apply{Name}</c> runs, such as a call on an unregistered solver,
+///         records nothing.
+///     </para>
+///     <para>
+///         A command cannot tick, update, replay, restore, or dispose the world, change the solver layout, or start,
+///         stop, or resume recording.
 ///     </para>
 ///     <para>
 ///         The recording stores the stage name, the command id, and the arguments. The id hashes the wire name, which

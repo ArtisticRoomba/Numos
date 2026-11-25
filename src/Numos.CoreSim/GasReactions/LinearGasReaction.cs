@@ -61,6 +61,13 @@ public readonly partial record struct LinearGasReaction
         RequiresIgnition = requiresIgnition;
         BoundaryRange = HighTemperatureBound - LowTemperatureBound;
         SpeedRange = HighTempSpeed - LowTempSpeed;
+        InputByName = GasReactionData.SortByName(input);
+        OutputByName = GasReactionData.SortByName(output);
+        OrderedSpeedFactors =
+        [
+            ..speedFactors.OrderBy(static factor => factor.Gas.Name, StringComparer.Ordinal)
+                .ThenBy(static factor => factor.OrderKey),
+        ];
     }
 
     /// <summary>
@@ -98,6 +105,23 @@ public readonly partial record struct LinearGasReaction
     private Kelvin BoundaryRange { get; }
 
     private ConcentrationPerSecond SpeedRange { get; }
+
+    /// <summary>
+    ///     <see cref="Input" /> sorted by gas name. The constructor builds it, so a restored reaction walks its gases
+    ///     in the same order as the live one.
+    /// </summary>
+    private KeyValuePair<GasProperties, float>[] InputByName { get; }
+
+    /// <summary>
+    ///     <see cref="Output" /> sorted by gas name, like <see cref="InputByName" />.
+    /// </summary>
+    private KeyValuePair<GasProperties, float>[] OutputByName { get; }
+
+    /// <summary>
+    ///     <see cref="SpeedFactors" /> sorted by gas name, then by <see cref="LinearSpeedFactor.OrderKey" />, like
+    ///     <see cref="InputByName" />.
+    /// </summary>
+    private LinearSpeedFactor[] OrderedSpeedFactors { get; }
 
     /// <summary>
     ///     Whether the rate is zero below <see cref="LowTemperatureBound" /> instead of extrapolated.
@@ -182,8 +206,7 @@ public readonly partial record struct LinearGasReaction
 
         // Uses the solver's per-factor math, so passing the solver's concentrations reproduces its rate exactly.
         ConcentrationPerSecond64 result = rateConstant;
-        foreach (var factor in SpeedFactors.OrderBy(static factor => factor.Gas.Name, StringComparer.Ordinal)
-                     .ThenBy(static factor => factor.OrderKey))
+        foreach (var factor in OrderedSpeedFactors)
         {
             gasMolarities.TryGetValue(factor.Gas, out float molarity);
             result = ApplyFactor(result, factor.GetFactor(molarity));

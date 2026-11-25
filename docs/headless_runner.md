@@ -480,7 +480,7 @@ replay reproduces it.
 | Operation | Request data | Effect |
 | --- | --- | --- |
 | `listSolverCatalog` | None | Lists the catalog solvers with `name`, `added`, and any declared `before`, `after`, `runsPerSecond`, or `interval`. |
-| `addSolver` | `name`, optional `before`, `after`, and `interval` | Creates the world's instance of a catalog solver and adds its stage. |
+| `addSolver` | `name`, optional `before`, `after`, and `interval` | Adds a catalog solver's stage. The world creates the instance the first time and reuses it after `removeSolver`. |
 | `removeSolver` | `name` | Removes a catalog solver's stage. |
 | `getSolverState` | `solver` | Lists the state members of the class solver that a stage holds. |
 | `setSolverState` | `solver`, `member`, `value` | Writes one state member. |

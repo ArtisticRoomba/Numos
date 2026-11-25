@@ -665,6 +665,51 @@ public sealed class StateGeneratorTests
     }
 
     [Test]
+    public void WorldSolver_SortedCollections_AreWrittenLikeSetsAndRefilledInPlace()
+    {
+        const string source = """
+                              using System;
+                              using System.Collections.Generic;
+                              using Numos.API;
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              public sealed partial class FireSolver : IAtmosWorldSolver
+                              {
+                                  [NumosSerialize] public SortedSet<string> Fuels { get; } = new(StringComparer.Ordinal);
+                                  [NumosSerialize] private readonly SortedDictionary<int, List<float>> _history = new();
+
+                                  public void Solve(AtmosWorldSolverContext context) => _history[Fuels.Count] = [];
+                              }
+                              """;
+
+        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        Assert.That(output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Warning), Is.Empty);
+
+        string generated = GeneratorHarness.GeneratedSource(result, "MyMod.FireSolver.NumosState.g.cs");
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "StateCodecs.Set<global::System.Collections.Generic.SortedSet<string>, string, " +
+                    "global::Numos.CoreSim.State.Advanced.StateCodecs.String>.Write(ref sink, this.Fuels);"));
+
+            Assert.That(generated, Does.Contain("StateCodecs.Dictionary<global::System.Collections.Generic.SortedDictionary<int, global::System.Collections.Generic.List<float>>"));
+
+            // The restore keeps each instance, and with it the comparer that sets its order.
+            Assert.That(generated, Does.Not.Contain("this.Fuels = ").And.Not.Contain("this._history = "));
+            Assert.That(generated, Does.Contain("this.Fuels.Clear();"));
+            Assert.That(generated, Does.Contain("this.Fuels.UnionWith(" + FieldLocal("Fuels") + ");"));
+            Assert.That(generated, Does.Contain("this._history.Clear();"));
+            Assert.That(generated, Does.Contain("this._history[entry.Key] = entry.Value;"));
+        });
+    }
+
+    [Test]
     public void MutableCollection_ThatIsNotRestoredInPlace_IsUnsupported()
     {
         const string source = """
@@ -679,6 +724,8 @@ public sealed class StateGeneratorTests
                                   public string Key => "my-mod/settings";
                                   [NumosSerialize] public List<int> Cells { get; set; } = [];
                                   [NumosSerialize] public HashSet<int> Seen { get; set; } = [];
+                                  [NumosSerialize] public SortedSet<int> Sorted { get; set; } = [];
+                                  [NumosSerialize] public SortedDictionary<int, float> Rates { get; set; } = new();
                               }
 
                               public sealed partial class Entry
@@ -688,7 +735,7 @@ public sealed class StateGeneratorTests
                               """;
 
         GeneratorHarness.RunState(out _, out var diagnostics, null, source);
-        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE007", "NUMOSSTATE007", "NUMOSSTATE007" }));
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(Enumerable.Repeat("NUMOSSTATE007", 5)));
     }
 
     [Test]

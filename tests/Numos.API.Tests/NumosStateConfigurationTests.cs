@@ -102,7 +102,7 @@ public sealed partial class NumosStateConfigurationTests
         Assert.Multiple(() =>
         {
             Assert.That(snapshot, Is.Not.SameAs(original));
-            Assert.That(snapshot.SpreadRates, Is.Not.SameAs(original.SpreadRates));
+            Assert.That(snapshot.SpreadRates == original.SpreadRates, Is.False);
             Assert.That(snapshot.SemanticallyEquals(original), Is.True);
             Assert.That(snapshot.ComputeStateHash(), Is.EqualTo(original.ComputeStateHash()));
         });

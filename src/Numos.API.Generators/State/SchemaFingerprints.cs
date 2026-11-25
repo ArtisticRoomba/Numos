@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using Numos.API.Generators.Common;
 
 namespace Numos.API.Generators.State;
 
@@ -21,9 +23,31 @@ namespace Numos.API.Generators.State;
 ///         A class restored in place shares its wire object with its base classes, so its fingerprint covers their
 ///         fields too. Moving a member between a base and a derived class keeps it.
 ///     </para>
+///     <para>
+///         The fingerprint then folds in the fingerprint of each nested state type (see <see cref="Combine" />), in
+///         ascending field id order and, within a field, in the order <see cref="AddNestedTypes" /> lists them.
+///         <see cref="SchemaGraph" /> works out each one. A nested type's contribution is its own fingerprint, so
+///         moving it to another assembly keeps the parent's value.
+///     </para>
 /// </remarks>
 internal static class SchemaFingerprints
 {
+    /// <summary>
+    ///     The generated constant that holds the part of the fingerprint the generator computes.
+    /// </summary>
+    public const string ConstantName = "__numosSchemaFingerprint";
+
+    /// <summary>
+    ///     The generated static method that folds the nested types of a chain of classes restored in place, for a
+    ///     derived class in another assembly.
+    /// </summary>
+    public const string FoldMethodName = "FoldNumosSchema";
+
+    /// <summary>
+    ///     The run-time twin of <see cref="Combine" />.
+    /// </summary>
+    public const string CombineMethod = "global::Numos.CoreSim.State.Advanced.NumosState.CombineSchemaFingerprint";
+
     private const ulong OffsetBasis = 14695981039346656037;
     private const ulong Prime = 1099511628211;
 
@@ -101,13 +125,14 @@ internal static class SchemaFingerprints
     /// <remarks>
     ///     <para>
     ///         An array and a list write the same bytes, and so do the two nullable forms, so each pair shares a
-    ///         description. An enum contributes its underlying primitive, and a quantity alias has already resolved to
-    ///         its storage primitive.
+    ///         description. Every set type writes its elements in canonical order, and every dictionary type its keys,
+    ///         so a <c>HashSet&lt;T&gt;</c> and a <c>SortedSet&lt;T&gt;</c> share one too. An enum contributes its
+    ///         underlying primitive, and a quantity alias has already resolved to its storage primitive.
     ///     </para>
     ///     <para>
-    ///         A nested state type contributes only the word <c>State</c>. Its own members have their own fingerprint,
-    ///         and a change there does not reach the fingerprint of a type that holds it. A custom codec contributes
-    ///         its codec type, because the codec alone decides the bytes.
+    ///         A nested state type contributes only the word <c>State</c>, so its name stays out. The fold that follows
+    ///         the field entries adds its schema (see <see cref="SchemaGraph" />). A custom codec contributes its codec
+    ///         type, because the codec alone decides the bytes.
     ///     </para>
     /// </remarks>
     public static string Describe(StateShape shape)
@@ -125,6 +150,54 @@ internal static class SchemaFingerprints
             StateShapeKind.Custom => "Custom(" + shape.Codec + ")",
             _ => shape.Kind.ToString(),
         };
+    }
+
+    /// <summary>
+    ///     Folds the fingerprint of one nested state type into a fingerprint, exactly as
+    ///     <c>NumosState.CombineSchemaFingerprint</c> does at run time.
+    /// </summary>
+    /// <param name="fingerprint">The fingerprint so far.</param>
+    /// <param name="nested">The nested type's fingerprint, or 0 at a back edge.</param>
+    /// <returns>
+    ///     FNV-1a (64-bit) continued over the 8 little-endian bytes of <paramref name="nested" />. A result of 0 maps
+    ///     to 1.
+    /// </returns>
+    public static ulong Combine(ulong fingerprint, ulong nested)
+    {
+        for (int shift = 0; shift < 64; shift += 8)
+        {
+            fingerprint ^= (byte)(nested >> shift);
+            fingerprint *= Prime;
+        }
+
+        return fingerprint == 0 ? 1 : fingerprint;
+    }
+
+    /// <summary>
+    ///     Adds the nested state types a shape holds to <paramref name="types" />, one entry per place: the shape
+    ///     itself, or its arguments in order (element, key then value, nullable underlying type) at any depth.
+    /// </summary>
+    public static void AddNestedTypes(StateShape shape, List<string> types)
+    {
+        if (shape.Kind == StateShapeKind.State)
+        {
+            types.Add(shape.Name);
+            return;
+        }
+
+        if (shape.Kind == StateShapeKind.Custom)
+            return;
+
+        foreach (StateShape argument in shape.Arguments)
+            AddNestedTypes(argument, types);
+    }
+
+    /// <summary>
+    ///     Writes a fingerprint as a C# literal.
+    /// </summary>
+    public static string Literal(ulong fingerprint)
+    {
+        return "0x" + fingerprint.ToString("X16", CultureInfo.InvariantCulture) + "UL";
     }
 
     private static ulong Add(ulong hash, string text)

@@ -162,36 +162,38 @@ public sealed class AtmosSolverPipelineAddTests
     }
 
     [Test]
-    public void CatalogInstance_IsDisposedWhenItsStageIsRemoved()
+    public void CatalogInstance_IsKeptWhenItsStageIsRemoved()
     {
-        using var world = CreateWorld();
-        var removed = world.Solvers.Add<PipelineFireSolver>();
-        world.Solvers.Remove<PipelineFireSolver>();
-
-        var unregistered = world.Solvers.Add<PipelineFireSolver>();
-        world.Solvers.Unregister(PipelineFireSolver.Name);
-
-        var omitted = world.Solvers.Add<PipelineFireSolver>();
-        world.Solvers.SetLayout(
-            world.Solvers.Steps
-                .Where(static step => step.Name != PipelineFireSolver.Name)
-                .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
-                .ToArray());
-
-        var reset = world.Solvers.Add<PipelineFireSolver>();
-        world.Solvers.ResetToDefaults();
-
-        var disabled = world.Solvers.Add<PipelineFireSolver>();
-        world.Solvers.SetEnabled(PipelineFireSolver.Name, false);
-
-        Assert.Multiple(() =>
+        var world = CreateWorld();
+        var fire = world.Solvers.Add<PipelineFireSolver>();
+        var removals = new (string Name, Action Remove)[]
         {
-            Assert.That(removed.DisposeCount, Is.EqualTo(1), "Remove<T>");
-            Assert.That(unregistered.DisposeCount, Is.EqualTo(1), "Unregister");
-            Assert.That(omitted.DisposeCount, Is.EqualTo(1), "SetLayout");
-            Assert.That(reset.DisposeCount, Is.EqualTo(1), "ResetToDefaults");
-            Assert.That(disabled.DisposeCount, Is.Zero, "disabling keeps the instance");
-        });
+            ("Remove<T>", () => world.Solvers.Remove<PipelineFireSolver>()),
+            ("Unregister", () => world.Solvers.Unregister(PipelineFireSolver.Name)),
+            ("SetLayout", () => world.Solvers.SetLayout(
+                world.Solvers.Steps
+                    .Where(static step => step.Name != PipelineFireSolver.Name)
+                    .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
+                    .ToArray())),
+            ("ResetToDefaults", () => world.Solvers.ResetToDefaults())
+        };
+
+        foreach (var (name, remove) in removals)
+        {
+            remove();
+            Assert.Multiple(() =>
+            {
+                Assert.That(world.Solvers.TryGet(out PipelineFireSolver? _), Is.False, name);
+                Assert.That(fire.DisposeCount, Is.Zero, name);
+                Assert.That(world.Solvers.Add<PipelineFireSolver>(), Is.SameAs(fire), name);
+            });
+        }
+
+        world.Solvers.SetEnabled(PipelineFireSolver.Name, false);
+        world.Solvers.Remove<PipelineFireSolver>();
+        world.Dispose();
+        world.Dispose();
+        Assert.That(fire.DisposeCount, Is.EqualTo(1), "the world disposes a kept instance once");
     }
 
     [Test]
@@ -330,7 +332,7 @@ public sealed class AtmosSolverPipelineAddTests
                 recording.Operations.Select(static op => op.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.SetSolverLayout, AtmosWorldOperationCode.SetSolverLayout }),
                 "an edit to a stage removed before the boundary is not recorded");
-            Assert.That(fire.DisposeCount, Is.EqualTo(1));
+            Assert.That(fire.DisposeCount, Is.Zero, "the world keeps the instance");
         });
 
         using var replay = CreateWorld();
@@ -343,8 +345,195 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(replay.ComputeStateHash(), Is.EqualTo(expected));
             Assert.That(replay.Solvers.TryGet(out PipelineCounterSolver? _), Is.False);
             Assert.That(replay.Solvers.TryGet(out PipelineFireSolver? _), Is.False);
-            Assert.That(replayFire.DisposeCount, Is.EqualTo(1));
+            Assert.That(replayFire.DisposeCount, Is.Zero, "the world keeps the instance");
         });
+    }
+
+    [Test]
+    public void RemoveThenAdd_ReturnsTheSameInstanceStartedOver()
+    {
+        using var world = CreateWorld();
+        var solver = world.Solvers.Add<PipelineReuseSolver>();
+        solver.Rate = 5f;
+        world.Tick();
+        solver.Note = "kept";
+        Assert.That(solver.Scratch, Is.Not.Empty);
+
+        Assert.That(world.Solvers.Remove<PipelineReuseSolver>(), Is.True);
+        Assert.That(world.Solvers.TryGet(out PipelineReuseSolver? _), Is.False);
+        var again = world.Solvers.Add<PipelineReuseSolver>();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(again, Is.SameAs(solver));
+            Assert.That(world.Solvers.Get<PipelineReuseSolver>(), Is.SameAs(solver));
+            Assert.That(solver.Rate, Is.EqualTo(2f), "the constructor state");
+            Assert.That(solver.Ticks, Is.Zero, "the constructor state");
+            Assert.That(solver.Scratch, Is.Empty, "the scratch reset");
+            Assert.That(solver.Note, Is.EqualTo("kept"), "a [NumosIgnore] member keeps its value");
+            Assert.That(solver.RestoredCount, Is.EqualTo(1));
+            Assert.That(solver.SeenByOnRestored, Is.EqualTo((0, 0)), "the hook runs after the state and scratch resets");
+            Assert.That(solver.DisposeCount, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void RemoveThenAddWhileRecording_ReplaysWithTheSameInstance()
+    {
+        using var world = CreateWorld();
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        var solver = world.Solvers.Add<PipelineReuseSolver>();
+        solver.Rate = 3f;
+        world.Tick();
+        world.Solvers.Remove<PipelineReuseSolver>();
+        world.Tick();
+        world.Solvers.Add<PipelineReuseSolver>();
+        world.Tick();
+        var expected = world.ComputeStateHash();
+        var recording = world.StopRecording();
+        int restored = solver.RestoredCount;
+
+        world.ReplayTo(start, recording);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.Solvers.Get<PipelineReuseSolver>(), Is.SameAs(solver));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(expected));
+            Assert.That(solver.Rate, Is.EqualTo(2f));
+            Assert.That(solver.Ticks, Is.EqualTo(1));
+            Assert.That(solver.RestoredCount, Is.EqualTo(restored + 2), "each replayed Add puts the kept instance back");
+        });
+    }
+
+    [Test]
+    public void RestoreToBeforeTheAdd_ThenReplay_KeepsTheInstance()
+    {
+        using var world = CreateWorld();
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick();
+        var counter = world.Solvers.Add<PipelineCounterSolver>();
+        counter.Rate = 3f;
+        world.Tick();
+        world.Tick();
+        var expected = world.ComputeStateHash();
+        var recording = world.StopRecording();
+
+        world.RestoreCheckpoint(start);
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.Solvers.TryGet(out PipelineCounterSolver? _), Is.False);
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(start.ComputeStateHash()));
+        });
+
+        world.ReplayTo(start, recording);
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.Solvers.Get<PipelineCounterSolver>(), Is.SameAs(counter));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(expected));
+            Assert.That(counter.Rate, Is.EqualTo(3f));
+            Assert.That(counter.Total, Is.EqualTo(6f));
+        });
+    }
+
+    [Test]
+    public void Restore_PutsTheKeptInstanceBackWithTheCheckpointState()
+    {
+        using var world = CreateWorld();
+        var solver = world.Solvers.Add<PipelineReuseSolver>();
+        solver.Rate = 4f;
+        world.Tick();
+        var checkpoint = world.CaptureCheckpoint();
+        world.Solvers.Remove<PipelineReuseSolver>();
+        solver.Note = "kept";
+
+        world.RestoreCheckpoint(checkpoint);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.Solvers.Get<PipelineReuseSolver>(), Is.SameAs(solver));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
+            Assert.That(solver.Rate, Is.EqualTo(4f));
+            Assert.That(solver.Ticks, Is.EqualTo(1));
+            Assert.That(solver.Note, Is.EqualTo("kept"));
+            Assert.That(solver.RestoredCount, Is.EqualTo(1), "the restore notifies the instance once");
+            Assert.That(solver.SeenByOnRestored, Is.EqualTo((1, 0)), "the hook sees the checkpoint state");
+        });
+    }
+
+    [Test]
+    public void TimelineSeek_BeforeAndAfterTheAdd_KeepsTheInstance()
+    {
+        using var world = CreateWorld(out var simulation, out var chunk);
+        var timeline = new AtmosWorldReplayTimeline(world, 0.05);
+        world.Tick();
+        var counter = world.Solvers.Add<PipelineCounterSolver>();
+        simulation.AddGasToVoxel(chunk, 0, 0, 1f, 300f);
+        for (int tick = 0; tick < 4; tick++)
+            world.Tick();
+
+        var head = world.ComputeStateHash();
+        ulong headTick = world.TimelinePosition.Tick;
+
+        timeline.SeekTick(1);
+        Assert.That(world.Solvers.TryGet(out PipelineCounterSolver? _), Is.False);
+
+        timeline.SeekTick(headTick);
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.Solvers.Get<PipelineCounterSolver>(), Is.SameAs(counter));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        });
+
+        timeline.SeekTick(1);
+        timeline.ReturnToHead();
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.Solvers.Get<PipelineCounterSolver>(), Is.SameAs(counter));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+            Assert.That(counter.Ticks, Is.EqualTo(4));
+        });
+    }
+
+    [Test]
+    public void KeptInstance_StillBelongsToItsWorld()
+    {
+        using var first = CreateWorld();
+        using var second = CreateWorld();
+        var solver = first.Solvers.Add<PipelineReuseSolver>();
+        first.Solvers.Remove<PipelineReuseSolver>();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => second.Solvers.Register(PipelineReuseSolver.Name, solver),
+                Throws.InvalidOperationException.With.Message.Contain("another world"));
+            Assert.That(() => solver.Bump(1), Throws.InvalidOperationException.With.Message.Contain("not a stage"));
+        });
+
+        first.Solvers.Add<PipelineReuseSolver>();
+        solver.Bump(1);
+        Assert.That(solver.Ticks, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void StatefulCatalogInstance_CannotJoinASecondLiveWorld()
+    {
+        using var first = CreateWorld();
+        using var second = CreateWorld();
+        var counter = first.Solvers.Add<PipelineCounterSolver>();
+
+        Assert.That(
+            () => second.Solvers.Register(PipelineCounterSolver.Name, counter),
+            Throws.InvalidOperationException.With.Message.Contain("another world"),
+            "while a stage holds it");
+
+        first.Solvers.Remove<PipelineCounterSolver>();
+        Assert.That(
+            () => second.Solvers.Register(PipelineCounterSolver.Name, counter),
+            Throws.InvalidOperationException.With.Message.Contain("another world"),
+            "while the world keeps it");
     }
 
     [Test]
@@ -508,6 +697,45 @@ public sealed class PipelineQuietSolver : IAtmosWorldSolver
 
     public void Solve(AtmosWorldSolverContext context)
     {
+    }
+}
+
+/// <summary>
+///     Has a member of each kind, so a test can see what putting a kept instance back resets.
+/// </summary>
+[AtmosSolver(Name, Interval = 1)]
+public sealed partial class PipelineReuseSolver : IAtmosWorldSolver, IDisposable
+{
+    public const string Name = "numos-tests/pipeline/reuse";
+
+    [NumosSerialize] public float Rate = 2f;
+    [NumosSerialize] public int Ticks;
+    [NumosScratch] public readonly List<int> Scratch = [];
+    [NumosIgnore] public string? Note;
+    [NumosIgnore] public int RestoredCount { get; private set; }
+    [NumosIgnore] public (int Ticks, int Scratch) SeenByOnRestored { get; private set; }
+    [NumosIgnore] public int DisposeCount { get; private set; }
+
+    [SolverCommand]
+    public partial void Bump(int amount);
+
+    public void Dispose() => DisposeCount++;
+
+    public void OnRestored()
+    {
+        RestoredCount++;
+        SeenByOnRestored = (Ticks, Scratch.Count);
+    }
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+        Ticks++;
+        Scratch.Add(Ticks);
+    }
+
+    private void ApplyBump(int amount)
+    {
+        Ticks += amount;
     }
 }
 

@@ -563,27 +563,13 @@ public sealed partial class AtmosWorld
             var previous = CaptureCheckpoint();
             long started = Stopwatch.GetTimestamp();
 
-            // A catalog stage the replay removes stays undisposed until the replay succeeds. On a failure the layout
-            // snapshot puts the original instances back, so host references to them stay valid after the rollback.
-            Solvers.BeginDeferredDisposal();
+            // On a failure the layout snapshot puts the original stages back with their instances.
             var previousLayout = Solvers.CaptureLayoutSnapshot();
-            AtmosWorldReplayResult result;
-            try
-            {
-                result = ReplayHistoryCore(checkpoint, history, start, target, trail, previous, previousLayout, started);
-            }
-            catch (Exception exception)
-            {
-                Solvers.EndDeferredDisposal(exception);
-                throw;
-            }
-
-            Solvers.EndDeferredDisposal();
-            return result;
+            return ReplayHistoryCore(checkpoint, history, start, target, trail, previous, previousLayout, started);
         }
     }
 
-    // The caller holds Gate, the mixture gate, and a disposal deferral.
+    // The caller holds Gate and the mixture gate.
     private AtmosWorldReplayResult ReplayHistoryCore(
         AtmosWorldCheckpoint? checkpoint,
         IReadOnlyList<AtmosWorldRecordedOperation> history,

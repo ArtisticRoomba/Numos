@@ -329,6 +329,79 @@ public sealed class ChunkComponentDiagnosticTests
             Has.None.EqualTo("Fire.ChunkComponent.g.cs"));
     }
 
+    // Each other declaration matches the presence marker's definition exactly, which would otherwise share storage.
+    [TestCase(
+        """
+        public static partial class Data
+        {
+            [Numos.API.ChunkData("tests/fire#present", Length = 1)]
+            public static partial Numos.API.ChunkField<byte> Flag { get; }
+        }
+        """,
+        "'Data.Flag'")]
+    [TestCase(
+        """
+        [Numos.API.ChunkComponent("tests")]
+        public partial struct Other { [NumosSerialize("fire#present"), PerChunk] public byte Flag; }
+        """,
+        "'Other.Flag'")]
+    [TestCase(
+        """
+        [Numos.API.ChunkComponent("tests/fire")]
+        public partial struct Twin { [NumosScratch] public float Glow; }
+        """,
+        "'Twin'")]
+    public void PresenceKeyDeclaredElsewhere_Reports016(string other, string otherName)
+    {
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(
+            out Compilation output,
+            out var diagnostics,
+            sources:
+            [
+                Component("public partial struct Fire { [NumosScratch] public float Heat; }")[0],
+                "using Numos.API;\nusing Numos.CoreSim.State;\n\n" + other,
+            ]);
+
+        Diagnostic[] matching = diagnostics.Where(static d => d.Id == "NUMOSCOMPONENT016").ToArray();
+        Assert.That(matching, Is.Not.Empty, string.Join("\n", diagnostics));
+        Assert.Multiple(() =>
+        {
+            Assert.That(matching[0].Severity, Is.EqualTo(DiagnosticSeverity.Error));
+            Assert.That(
+                matching[0].GetMessage(),
+                Does.Contain("'Fire'").And.Contain("'tests/fire#present'").And.Contain(otherName));
+
+            Assert.That(diagnostics.Where(static d => d.Id.StartsWith("NUMOSCHUNK", StringComparison.Ordinal)), Is.Empty);
+            Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
+            Assert.That(
+                results[0].GeneratedSources.Select(static generated => generated.HintName),
+                Has.None.EqualTo("Fire.ChunkComponent.g.cs"));
+        });
+    }
+
+    [Test]
+    public void ComponentWithASavedField_HasNoPresenceMarker()
+    {
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(
+            out _,
+            out var diagnostics,
+            sources:
+            [
+                Component("public partial struct Fire { [NumosScratch] public float Heat; [NumosSerialize] public float Exposure; }")[0],
+                """
+                public static partial class Data
+                {
+                    [Numos.API.ChunkData("tests/fire#present", Length = 1)]
+                    public static partial Numos.API.ChunkField<byte> Flag { get; }
+                }
+                """,
+            ]);
+
+        Assert.That(diagnostics, Is.Empty);
+        string generated = GeneratorHarness.GeneratedSource(results[0], "Fire.ChunkComponent.g.cs");
+        Assert.That(generated, Does.Not.Contain("#present").And.Not.Contain("ComponentPresence"));
+    }
+
     [Test]
     public void ErrorOnOneComponent_StillGeneratesTheOthers()
     {

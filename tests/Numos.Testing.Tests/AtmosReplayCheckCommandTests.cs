@@ -11,6 +11,9 @@ internal static partial class ReplayCheckCommandData
 {
     [ChunkData("tests/replay-check/vented")]
     public static partial ChunkField<float> Vented { get; }
+
+    [ChunkData("tests/replay-check/flared")]
+    public static partial ChunkField<float> Flared { get; }
 }
 
 /// <summary>
@@ -38,6 +41,75 @@ internal sealed partial class VentCommandSolver : IAtmosWorldSolver
 
         simulation.SetChunkData(cell.Chunk, ReplayCheckCommandData.Vented, cell.LocalVoxelIndex, vented + moles);
         Vents++;
+    }
+}
+
+/// <summary>
+///     Counts the flares in one simulation.
+/// </summary>
+[SimulationComponent("tests/replay-check/flare-tally")]
+internal sealed partial class FlareTally
+{
+    [NumosSerialize] public int Count;
+}
+
+/// <summary>
+///     A solver whose command changes chunk data, a marked field, and a component, then throws on a large flare.
+/// </summary>
+internal sealed partial class FlareCommandSolver : IAtmosWorldSolver
+{
+    [NumosSerialize] public int Flares;
+    [NumosIgnore] public AtmosWorld? World;
+
+    [SolverCommand]
+    public partial void Flare(AtmosCellRef cell, float moles);
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+
+    private void ApplyFlare(AtmosCellRef cell, float moles)
+    {
+        World!.TryGetSimulation(cell.Simulation, out var simulation);
+        simulation!.AddGasToVoxel(cell.Chunk, cell.LocalVoxelIndex, 0, moles, 900f);
+        simulation.SetChunkData(cell.Chunk, ReplayCheckCommandData.Flared, cell.LocalVoxelIndex, moles);
+        Flares++;
+        simulation.GetComponent<FlareTally>().Count++;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(moles, 1f);
+    }
+}
+
+/// <summary>
+///     A solver whose command throws on every call after the first one in the process. The outcome reads a static that
+///     no recording or checkpoint holds, so a replay of the first call throws where the recorded call returned.
+/// </summary>
+internal sealed partial class PulseCommandSolver : IAtmosWorldSolver
+{
+    public const string Name = "tests/replay-check/pulse";
+
+    public static bool Fired;
+
+    [NumosSerialize] public int Pulses;
+    [NumosIgnore] public AtmosWorld? World;
+
+    [SolverCommand]
+    public partial void Pulse(AtmosCellRef cell);
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+
+    // Every change comes before the throw, so both outcomes leave the same state. Only the outcome check sees the
+    // difference.
+    private void ApplyPulse(AtmosCellRef cell)
+    {
+        World!.TryGetSimulation(cell.Simulation, out var simulation);
+        simulation!.AddGasToVoxel(cell.Chunk, cell.LocalVoxelIndex, 0, 0.5f, 310f);
+        Pulses++;
+        bool fired = Fired;
+        Fired = true;
+        if (fired)
+            throw new NotSupportedException("The pulse already fired in this process.");
     }
 }
 
@@ -73,6 +145,108 @@ public sealed class AtmosReplayCheckCommandTests
         {
             Assert.That(result.Passed, Is.True, () => string.Join("\n", result.Failures));
             Assert.That(result.Skipped, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void CommandThatThrowsAfterChangingTheWorld_PassesEveryCheck()
+    {
+        var result = AtmosReplayCheck.Run(
+            static () =>
+            {
+                var world = new AtmosWorld(new TestAtmosConfig());
+                var simulation = world.CreateSimulation(4, 4, 1);
+                SimSetup.CreateOpenChunk(simulation, Int3.Zero);
+                var solver = new FlareCommandSolver { World = world };
+                world.Solvers.Register("tests/replay-check/flare", solver);
+                world.Services.Register(solver);
+                return world;
+            },
+            static (world, tick) =>
+            {
+                if (tick % 7 != 0)
+                    return;
+
+                var cell = world.Simulations[0].GetCellRef(new AtmosChunkHandle(Int3.Zero), (ushort)(tick % 16));
+                try
+                {
+                    // Every other flare is too large. It throws after it changed the world, as a host would see it.
+                    world.Services.Get<FlareCommandSolver>().Flare(cell, tick % 14 == 0 ? 2f : 0.5f);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                }
+            },
+            120);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Passed, Is.True, () => string.Join("\n", result.Failures));
+            Assert.That(result.Skipped, Is.Empty);
+            Assert.That(
+                result.Archive!.Recording.Operations.Select(static op => op.Code).Distinct(),
+                Is.EquivalentTo(new[] { AtmosWorldOperationCode.InvokeSolverCommand, AtmosWorldOperationCode.InvokeSolverCommandThrown }));
+        });
+    }
+
+    [Test]
+    public void CommandWhoseThrowReadsUnrecordedState_IsReportedAsAFailure()
+    {
+        PulseCommandSolver.Fired = false;
+        AtmosReplayCheckResult result;
+        try
+        {
+            result = AtmosReplayCheck.Run(
+                static () =>
+                {
+                    var world = new AtmosWorld(new TestAtmosConfig());
+                    var simulation = world.CreateSimulation(4, 4, 1);
+                    SimSetup.CreateOpenChunk(simulation, Int3.Zero);
+                    var solver = new PulseCommandSolver { World = world };
+                    world.Solvers.Register(PulseCommandSolver.Name, solver);
+                    world.Services.Register(solver);
+                    return world;
+                },
+                static (world, tick) =>
+                {
+                    if (tick != 10)
+                        return;
+
+                    var cell = world.Simulations[0].GetCellRef(new AtmosChunkHandle(Int3.Zero), 3);
+                    try
+                    {
+                        world.Services.Get<PulseCommandSolver>().Pulse(cell);
+                    }
+                    catch (NotSupportedException)
+                    {
+                    }
+                },
+                30);
+        }
+        finally
+        {
+            PulseCommandSolver.Fired = false;
+        }
+
+        // Only the first recorded call returned, and every replay runs after it.
+        var pulse = result.Archive!.Recording.Operations.Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(pulse.Code, Is.EqualTo(AtmosWorldOperationCode.InvokeSolverCommand));
+            Assert.That(
+                result.Failures.Select(static failure => failure.Check),
+                Is.EqualTo(new[] { AtmosReplayCheckKind.RecordReplay, AtmosReplayCheckKind.SaveLoad }));
+            foreach (var failure in result.Failures)
+            {
+                Assert.That(failure.Position, Is.EqualTo(pulse.Position));
+                Assert.That(failure.Differences, Is.Empty);
+                Assert.That(
+                    failure.Message,
+                    Does.Contain(PulseCommandSolver.Name)
+                        .And.Contain(nameof(PulseCommandSolver.Pulse))
+                        .And.Contain("returned when it was recorded")
+                        .And.Contain(typeof(NotSupportedException).FullName!));
+            }
         });
     }
 }

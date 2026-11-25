@@ -14,7 +14,7 @@ internal static class StateEmitter
     private const string ComponentInterface = "global::Numos.API.ISimulationComponentDefinition";
     private const string DescribedInterface = "global::Numos.CoreSim.State.INumosStateDescribed";
     internal const string SchemaInterface = "global::Numos.CoreSim.State.Advanced.INumosStateSchema";
-    private const string SchemaField = "__numosSchemaFingerprint";
+    private const string SchemaField = SchemaFingerprints.ConstantName;
     private const string MemberType = "global::Numos.CoreSim.State.AtmosStateMember";
     private const string BulkNamesField = "__numosBulkMemberNames";
     private const string MembersField = "__numosStateMembers";
@@ -111,28 +111,49 @@ internal static class StateEmitter
         writer.Line();
         EmitCompareState(writer, model, stateInterface);
         writer.Line();
-        EmitSchema(writer, model);
+        EmitSchema(writer, model, stateInterface);
     }
 
     /// <summary>
-    ///     Writes the type's schema fingerprint as a constant, and <c>INumosStateSchema</c> over it.
+    ///     Writes the type's schema fingerprint as a constant, and <c>INumosStateSchema</c> over it. A type with
+    ///     <c>INumosState&lt;T&gt;</c> also gets the static form.
     /// </summary>
+    /// <param name="writer">The writer, inside the open type.</param>
+    /// <param name="model">The type, with its schema resolved.</param>
+    /// <param name="stateInterface">The <c>INumosState&lt;T&gt;</c> the type implements, or null.</param>
     /// <remarks>
-    ///     The constant lets a test read the value by reflection without an instance. Numos reads it through the
-    ///     interface.
+    ///     The constant lets a test read the build-time value by reflection without an instance. When a nested type
+    ///     from another assembly is folded in at run time, the constant covers the field entries alone. Numos reads the
+    ///     whole value through the interface.
     /// </remarks>
-    private static void EmitSchema(CodeWriter writer, StateTypeModel model)
+    private static void EmitSchema(CodeWriter writer, StateTypeModel model, string? stateInterface)
     {
-        ulong fingerprint = SchemaFingerprints.Compute(model.Fields);
-        writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
-        writer.Line(
-            "private const ulong " + SchemaField + " = 0x" +
-            fingerprint.ToString("X16", System.Globalization.CultureInfo.InvariantCulture) + "UL;");
+        SchemaModel schema = SchemaOf(model);
+        EmitSchemaConstant(writer, schema);
+        string value = schema.Expression ?? SchemaField;
+        if (stateInterface is not null)
+        {
+            writer.Line();
+            writer.Line(CodeWriter.GeneratedCodeAttribute);
+            writer.Line("static ulong " + stateInterface + ".SchemaFingerprint => " + value + ";");
+        }
 
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("ulong " + SchemaInterface + ".SchemaFingerprint => " + SchemaField + ";");
+        writer.Line("ulong " + SchemaInterface + ".SchemaFingerprint => " + value + ";");
+    }
+
+    private static SchemaModel SchemaOf(StateTypeModel model)
+    {
+        return model.Schema ??
+               throw new InvalidOperationException("The schema of '" + model.TypeName + "' was not resolved.");
+    }
+
+    private static void EmitSchemaConstant(CodeWriter writer, SchemaModel schema)
+    {
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+        writer.Line("private const ulong " + SchemaField + " = " + SchemaFingerprints.Literal(schema.Fingerprint) + ";");
     }
 
     /// <summary>
@@ -199,7 +220,7 @@ internal static class StateEmitter
         }
 
         writer.Line();
-        EmitSchema(writer, model);
+        EmitSchema(writer, model, null);
         writer.CloseTypeChain(model.Type);
         writer.CloseNamespace(model.Type);
         EmitFieldNames(writer, model);
@@ -262,7 +283,7 @@ internal static class StateEmitter
             sections.Add(writer => EmitStateHooks(writer, model, hooks.Kind == StateHookKind.Override));
 
         if (inPlace)
-            sections.Add(writer => EmitHookedSchema(writer, hooks));
+            sections.Add(writer => EmitHookedSchema(writer, hooks, SchemaOf(model)));
 
         var output = new CodeWriter();
         output.Header();
@@ -386,20 +407,22 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Writes the fingerprint over the whole chain, and for a type that isn't sealed, the schema entries a derived
-    ///     class in another assembly reads.
+    ///     Writes the fingerprint over the whole chain. A type that isn't sealed also gets the schema entries and the
+    ///     fold method a derived class in another assembly reads, and a type whose base class is in another assembly
+    ///     gets a private fold method.
     /// </summary>
-    private static void EmitHookedSchema(CodeWriter writer, StateHooksModel hooks)
+    private static void EmitHookedSchema(CodeWriter writer, StateHooksModel hooks, SchemaModel schema)
     {
-        writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
-        writer.Line(
-            "private const ulong " + SchemaField + " = 0x" +
-            hooks.Fingerprint.ToString("X16", System.Globalization.CultureInfo.InvariantCulture) + "UL;");
-
+        EmitSchemaConstant(writer, schema);
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("ulong " + SchemaInterface + ".SchemaFingerprint => " + SchemaField + ";");
+        writer.Line("ulong " + SchemaInterface + ".SchemaFingerprint => " + (schema.Expression ?? SchemaField) + ";");
+        if (hooks.EmitsSchemaFields || schema.FoldBase is not null)
+        {
+            writer.Line();
+            EmitFoldMethod(writer, schema, hooks.EmitsSchemaFields, hooks.HidesSchemaFields);
+        }
+
         if (!hooks.EmitsSchemaFields)
             return;
 
@@ -414,6 +437,71 @@ internal static class StateEmitter
         writer.Line(
             "protected " + (hooks.HidesSchemaFields ? "new " : "") + "const string " + StateGenerator.SchemaFieldsName + " = " +
             SymbolDisplay.FormatLiteral(hooks.SchemaFields, true) + ";");
+    }
+
+    /// <summary>
+    ///     Writes the static method that folds the fingerprint of each nested state type in the chain's fields, by id
+    ///     range.
+    /// </summary>
+    /// <param name="writer">The writer, inside the open type.</param>
+    /// <param name="schema">The fields that hold nested types, and the base class in another assembly, if any.</param>
+    /// <param name="published">
+    ///     Whether a derived class in another assembly can call it. Such a class can't see the fields, so it folds them
+    ///     in through this method, in the gaps between its own fields like the write hook.
+    /// </param>
+    /// <param name="hides">Whether a base class has the method, so this one hides it.</param>
+    private static void EmitFoldMethod(CodeWriter writer, SchemaModel schema, bool published, bool hides)
+    {
+        string signature = "static " + (hides ? "new " : "") + "ulong " + SchemaFingerprints.FoldMethodName +
+                           "(ulong fingerprint, int afterId, int throughId)";
+
+        if (published)
+        {
+            writer.Line("/// <summary>");
+            writer.Line("///     Folds the schema fingerprint of each nested state type that a field of this class or its base classes");
+            writer.Line("///     holds into <paramref name=\"fingerprint\" />, for each field whose id is greater than");
+            writer.Line("///     <paramref name=\"afterId\" /> and at most <paramref name=\"throughId\" />, in ascending id order.");
+            writer.Line("/// </summary>");
+            writer.Line("/// <param name=\"fingerprint\">The fingerprint so far.</param>");
+            writer.Line("/// <param name=\"afterId\">The id just below the range.</param>");
+            writer.Line("/// <param name=\"throughId\">The last id in the range.</param>");
+            writer.Line("/// <returns>The fingerprint with the nested types folded in.</returns>");
+            writer.Line("/// <remarks>");
+            writer.Line("///     A derived class in another assembly can't see these fields, so its fingerprint folds them in through");
+            writer.Line("///     this method, in the ranges between its own fields.");
+            writer.Line("/// </remarks>");
+        }
+
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line(CodeWriter.EditorBrowsableNeverAttribute);
+        writer.Line((published ? "protected " : "private ") + signature);
+        writer.Open();
+        string baseFold = schema.FoldBase is null ? "" : schema.FoldBase + "." + SchemaFingerprints.FoldMethodName;
+        string after = "afterId";
+        foreach (SchemaFoldField field in schema.FoldFields)
+        {
+            string id = field.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (baseFold.Length > 0)
+            {
+                writer.Line(
+                    "fingerprint = " + baseFold + "(fingerprint, " + after + ", global::System.Math.Min(throughId, " +
+                    (field.Id - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "));");
+            }
+
+            writer.Line("if (afterId < " + id + " && " + id + " <= throughId)");
+            writer.Open();
+            foreach (string term in field.Terms)
+                writer.Line("fingerprint = " + SchemaFingerprints.CombineMethod + "(fingerprint, " + term + ");");
+
+            writer.Close();
+            after = "global::System.Math.Max(afterId, " + id + ")";
+        }
+
+        if (baseFold.Length > 0)
+            writer.Line("fingerprint = " + baseFold + "(fingerprint, " + after + ", throughId);");
+
+        writer.Line("return fingerprint;");
+        writer.Close();
     }
 
     /// <summary>
