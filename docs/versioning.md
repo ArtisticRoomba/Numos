@@ -137,3 +137,7 @@ self-contained application archives for `linux-x64`, `win-x64`, and `osx-arm64`.
 build with ReadyToRun code for faster startup. A Viewer from an archive can therefore load solver assemblies. A
 NativeAOT or trimmed build turns loading off. The workflow attaches the archives to a draft GitHub Release for the tag
 and creates the draft if it does not exist. It refuses to touch a release that is already published.
+
+Every assembly in a Viewer archive, CoreSim included, reports the Viewer tag and the commit it points to. The workflow
+compiles CoreSim from that checkout. The CoreSim version in the About dialog is the version in that tree, so it can
+include kernel changes that no `coresim/v*` release has published.

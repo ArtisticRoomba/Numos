@@ -4,9 +4,7 @@
             DependsOnTargets="InitializeSourceControlInformation">
         <PropertyGroup>
             <_NumosSourceRevision>$(SourceRevisionId)</_NumosSourceRevision>
-            <_NumosSourceRevision Condition="'$(NumosSourceRevisionId)' != ''">$(NumosSourceRevisionId)</_NumosSourceRevision>
             <_NumosSourceReference>$(SourceBranchName)</_NumosSourceReference>
-            <_NumosSourceReference Condition="'$(NumosSourceReference)' != ''">$(NumosSourceReference)</_NumosSourceReference>
             <RepositoryCommit Condition="'$(RepositoryCommit)' == ''">$(_NumosSourceRevision)</RepositoryCommit>
             <RepositoryBranch Condition="'$(RepositoryBranch)' == ''">$(_NumosSourceReference)</RepositoryBranch>
         </PropertyGroup>
