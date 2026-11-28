@@ -38,7 +38,9 @@ public sealed partial class WorkbenchSession
         ThrowIfInspecting();
         var simulation = world.CreateSimulation(chunkWidth, chunkHeight, chunkDepth);
         DefinitionRevision++;
-        if (!string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(name))
+            _simulationNames.Remove(simulation.Id);
+        else
             _simulationNames[simulation.Id] = name.Trim();
 
         ReconcileSimulations();
@@ -143,12 +145,12 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Drops names of simulations that no longer exist and repairs the active selection.
+    ///     Repairs the active selection after the set of simulations changed.
     /// </summary>
     /// <remarks>
     ///     The session calls this after each operation that can add or remove simulations. Call it after any other
     ///     code changes the world, such as a replay restore. A missing active simulation falls back to the first
-    ///     one.
+    ///     one. The method keeps every name, because a timeline move can bring a removed simulation back.
     /// </remarks>
     public void ReconcileSimulations()
     {
@@ -157,15 +159,46 @@ public sealed partial class WorkbenchSession
 
         var simulations = World.Simulations;
         var live = new HashSet<AtmosSimulationId>(simulations.Select(static simulation => simulation.Id));
-        foreach (var id in _simulationNames.Keys.Where(id => !live.Contains(id)).ToArray())
-            _simulationNames.Remove(id);
-
-        foreach (var simulation in simulations)
-            _simulationNames.TryAdd(simulation.Id, $"Simulation {simulation.Id.Index + 1}");
-
         if (ActiveSimulationId is not { } active || !live.Contains(active))
             SetActiveSimulation(simulations.Count > 0 ? simulations[0].Id : null);
         else if (World.TryGetSimulation(active, out var current))
             _chunkDimensions = current!.ChunkDimensions;
+    }
+
+    /// <summary>
+    ///     Gives a new branch a copy of the names of the simulations that are live at its fork.
+    /// </summary>
+    /// <remarks>
+    ///     Call it right after the branch is created, while <see cref="_simulationNames" /> still holds the parent's
+    ///     names. Each branch keeps its own names because a child can reuse a simulation id that the parent created
+    ///     after the fork.
+    /// </remarks>
+    private void ForkSimulationNames(int childBranchId)
+    {
+        var names = new Dictionary<AtmosSimulationId, string>();
+        foreach (var simulation in World!.Simulations)
+        {
+            if (_simulationNames.TryGetValue(simulation.Id, out string? name))
+                names[simulation.Id] = name;
+        }
+
+        _branchSimulationNames[childBranchId] = names;
+    }
+
+    /// <summary>
+    ///     Points <see cref="_simulationNames" /> at the names of the selected branch.
+    /// </summary>
+    private void UseSelectedBranchSimulationNames()
+    {
+        if (Branches is not { } branches)
+            return;
+
+        if (!_branchSimulationNames.TryGetValue(branches.SelectedBranchId, out var names))
+        {
+            names = [];
+            _branchSimulationNames[branches.SelectedBranchId] = names;
+        }
+
+        _simulationNames = names;
     }
 }

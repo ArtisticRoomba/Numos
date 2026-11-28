@@ -194,6 +194,15 @@ public sealed partial class WorkbenchSession
                 : loaded.Document.Metadata.ProjectName;
 
             Open(loaded.World, loaded.Config, name, loaded.Timeline, null);
+            if (loaded.Document.SimulationNames is { Count: > 0 } storedNames)
+            {
+                foreach (var (id, storedName) in storedNames)
+                {
+                    if (!string.IsNullOrWhiteSpace(storedName))
+                        _simulationNames[id] = storedName.Trim();
+                }
+            }
+
             Info($"Loaded and verified replay '{Path.GetFileName(loaded.Path)}'.");
             if (atHead)
             {
@@ -235,7 +244,15 @@ public sealed partial class WorkbenchSession
                     CoreSimBuildInfo.PackageVersion,
                     CoreSimBuildInfo.GitCommit ?? CoreSimBuildInfo.SourceReference);
 
-                return new ReplaySaveJob(fullPath, new NumosWorldReplayDocument(metadata, replay), overwrite);
+                // The job can run on a worker thread, so it gets a copy and not the live map.
+                var names = _simulationNames.Count == 0
+                    ? null
+                    : new Dictionary<AtmosSimulationId, string>(_simulationNames);
+
+                return new ReplaySaveJob(
+                    fullPath,
+                    new NumosWorldReplayDocument(metadata, replay, names),
+                    overwrite);
             });
     }
 

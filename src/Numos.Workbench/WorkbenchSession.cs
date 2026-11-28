@@ -87,7 +87,10 @@ public sealed partial class WorkbenchSession : IDisposable
     private const string UntitledProjectName = "Untitled Simulation";
     private const string LogSource = "Simulation";
 
-    private readonly Dictionary<AtmosSimulationId, string> _simulationNames = [];
+    // Explicit names only, keyed by the full id. _simulationNames is the selected branch's entry in
+    // _branchSimulationNames. It is the same instance, so an edit through one shows in the other.
+    private readonly Dictionary<int, Dictionary<AtmosSimulationId, string>> _branchSimulationNames = [];
+    private Dictionary<AtmosSimulationId, string> _simulationNames = [];
     private Int3 _chunkDimensions;
     private bool _disposed;
 
@@ -292,6 +295,8 @@ public sealed partial class WorkbenchSession : IDisposable
         Config = config;
         ProjectName = name;
         Branches = new ReplayBranchSession(world, timeline);
+        _simulationNames = [];
+        _branchSimulationNames[Branches.SelectedBranchId] = _simulationNames;
         PlaybackElapsed = 0f;
         TimelineRevision++;
         DefinitionRevision++;
@@ -314,7 +319,8 @@ public sealed partial class WorkbenchSession : IDisposable
         ActiveSimulationId = null;
         PlaybackElapsed = 0f;
         _chunkDimensions = default;
-        _simulationNames.Clear();
+        _branchSimulationNames.Clear();
+        _simulationNames = [];
         TimelineRevision++;
         DefinitionRevision++;
     }

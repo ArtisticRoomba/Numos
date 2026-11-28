@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Numos.Headless.Protocol;
 using static Numos.Headless.Tests.HeadlessTestSupport;
 
 namespace Numos.Headless.Tests;
@@ -63,6 +64,145 @@ public sealed class HeadlessProtocolTests
         var run = await RunAsync(Request("tick", "tick", "\"count\":1"));
 
         Assert.That(run.ErrorCode("tick"), Is.EqualTo("simulationNotCreated"));
+    }
+
+    // `count` is a real request property, so the serializer accepts it on every operation. Only the command table
+    // knows that addChunk does not read it. A made-up name would fail in the serializer and prove nothing.
+
+    [TestCase("\"count\":3")]
+    [TestCase("\"count\":null")]
+    public async Task ForeignProperty_FailsEvenWithANullValue(string foreign)
+    {
+        var run = await RunAsync(
+            CreateProject("create", 2, 2, 1),
+            Request("bad", "addChunk", $"\"position\":{Coordinate0},{foreign}"),
+            Request("list", "listSimulations"));
+
+        var error = run.Find("bad").GetProperty("error");
+        string message = error.GetProperty("message").GetString()!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(run.ErrorCode("bad"), Is.EqualTo("invalidRequest"));
+            Assert.That(message, Does.Contain("'count'").And.Contain("'addChunk'"));
+
+            // The serializer path reports exceptionType. This failure comes from the command table instead.
+            Assert.That(error.TryGetProperty("exceptionType", out _), Is.False);
+            Assert.That(run.Find("bad").GetProperty("state").GetProperty("chunkCount").GetInt32(), Is.Zero);
+            Assert.That(run.Result("list").GetProperty("simulations")[0].GetProperty("chunkCount").GetInt32(), Is.Zero);
+        });
+    }
+
+    [Test]
+    public async Task ForeignProperty_ChecksTheOperationsOwnList()
+    {
+        var run = await RunAsync(
+            CreateProject("create", 2, 2, 1),
+            Request("ok", "addChunk", $"\"position\":{Coordinate0},\"classification\":1,\"simulation\":0"),
+            Request("tick-ok", "tick", "\"count\":1"),
+            Request("tick-bad", "tick", "\"count\":1,\"position\":" + Coordinate0),
+            Request("hello-bad", "hello", "\"count\":1"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(run.Result("ok").GetProperty("position").GetProperty("x").GetInt32(), Is.Zero);
+            Assert.That(run.Result("tick-ok").GetProperty("ticksExecuted").GetInt32(), Is.EqualTo(1));
+            Assert.That(run.ErrorCode("tick-bad"), Is.EqualTo("invalidRequest"));
+            Assert.That(run.ErrorCode("hello-bad"), Is.EqualTo("invalidRequest"));
+        });
+    }
+
+    [Test]
+    public async Task UnknownOperation_WinsOverAForeignProperty()
+    {
+        var run = await RunAsync(Request("nope", "noSuchOperation", "\"count\":1"));
+
+        var error = run.Find("nope").GetProperty("error");
+        Assert.Multiple(() =>
+        {
+            Assert.That(run.ErrorCode("nope"), Is.EqualTo("unknownOperation"));
+            Assert.That(error.TryGetProperty("exceptionType", out _), Is.False);
+        });
+    }
+
+    [Test]
+    public async Task ForeignProperty_IsReportedBeforeTheMissingProject()
+    {
+        var run = await RunAsync(
+            Request("foreign", "addChunk", $"\"position\":{Coordinate0},\"count\":1"),
+            Request("valid", "addChunk", $"\"position\":{Coordinate0}"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(run.ErrorCode("foreign"), Is.EqualTo("invalidRequest"));
+            Assert.That(run.ErrorCode("valid"), Is.EqualTo("simulationNotCreated"));
+        });
+    }
+
+    // The two lists below are the protocol's operation names. They are typed out so a typo in the command table
+    // cannot hide behind a test that reads the table.
+
+    private static readonly string[] OperationsWithoutAProject =
+        ["hello", "getLog", "createProject", "closeProject", "loadReplay", "exit"];
+
+    private static readonly string[] OperationsNeedingAProject =
+    [
+        "addSimulation", "removeSimulation", "selectSimulation", "listSimulations", "addChunk", "removeChunk",
+        "sealChunk", "wakeChunk", "sleepChunk", "fillChunk", "setVoxelClassification", "setVoxelTemperature",
+        "setVoxelMomentum", "injectGas", "clearVoxelGas", "editRegion", "sampleVoxels", "exportField", "renderSlice",
+        "addGas", "removeGas", "listGases", "updateConfig", "getConfig", "listSolvers", "setSolverEnabled",
+        "setSolverInterval", "resetSolvers", "setSolverLayout", "applyTransportPreset", "listSolverCatalog",
+        "addSolver", "removeSolver", "getSolverState", "setSolverState", "getSimulationComponents",
+        "setSimulationComponentState", "createPortal", "createDock", "destroyLinkSet", "listLinkSets", "tick",
+        "stepForward", "seekTick", "returnToHead", "createBranch", "selectBranch", "continueBranch", "listBranches",
+        "timelineInfo", "verifyDeterminism", "saveReplay", "observe"
+    ];
+
+    [Test]
+    public async Task CommandTable_ListsEveryOperationAndItsProjectRequirement()
+    {
+        string[] all = [.. OperationsNeedingAProject, .. OperationsWithoutAProject];
+
+        // No project is open. A project operation stops at the project check, after the table lookup succeeded.
+        // A project-free operation reaches its handler. `exit` is last because it ends the input.
+        var run = await RunAsync([.. all.Select(op => Request(op, op))]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(HeadlessOperations.OperationNames, Is.EquivalentTo(all));
+            foreach (string op in OperationsNeedingAProject)
+                Assert.That(run.ErrorCode(op), Is.EqualTo("simulationNotCreated"), op);
+
+            foreach (string op in OperationsWithoutAProject)
+            {
+                var response = run.Find(op);
+                string? code = response.GetProperty("ok").GetBoolean()
+                    ? null
+                    : response.GetProperty("error").GetProperty("code").GetString();
+
+                Assert.That(code, Is.Not.EqualTo("unknownOperation").And.Not.EqualTo("simulationNotCreated"), op);
+            }
+        });
+    }
+
+    [Test]
+    public void CommandTable_ListsOnlyRealRequestProperties_AndEveryRequestPropertyIsUsed()
+    {
+        string[] envelope = ["protocolVersion", "id", "op"];
+        var requestProperties = HeadlessJsonContext.Default.HeadlessRequest.Properties
+            .Select(property => property.Name)
+            .Except(envelope)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var listed = HeadlessOperations.OperationNames
+            .SelectMany(op => HeadlessOperations.GetOperationProperties(op)!)
+            .ToHashSet(StringComparer.Ordinal);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(requestProperties, Is.Not.Empty);
+            Assert.That(listed.Except(requestProperties), Is.Empty, "listed names that no request property has");
+            Assert.That(requestProperties.Except(listed), Is.Empty, "request properties that no operation lists");
+        });
     }
 
     [Test]

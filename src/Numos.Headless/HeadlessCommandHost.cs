@@ -192,7 +192,7 @@ internal sealed class HeadlessCommandHost : IDisposable
                 if (string.IsNullOrWhiteSpace(request.Op))
                     throw new HeadlessRequestException("missingProperty", "The 'op' property is required.");
 
-                var execution = _operations.Execute(request);
+                var execution = _operations.Execute(request, document.RootElement);
                 _exitRequested = execution.ExitRequested;
                 return new HeadlessResponse
                 {

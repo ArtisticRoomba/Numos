@@ -24,6 +24,10 @@ public static class NumosWorldReplaySerializer
     // Optional, and written only when the recording has hashes, so files without a trail keep their exact bytes.
     private const ushort StateHashesSection = 4;
     private const int StateHashBytes = 3 * sizeof(ulong);
+    // Optional, and written only when the document names a simulation, so nameless files keep their exact bytes.
+    private const ushort SimulationNamesSection = 5;
+    // Index (4), generation (4), and the length prefix of an empty name (4).
+    private const int MinSimulationNameEntryBytes = 12;
     private const ushort RequiredSection = 1;
     private static readonly byte[] Magic = [0x4e, 0x55, 0x4d, 0x4f, 0x53, 0x0d, 0x0a, 0x1a];
 
@@ -33,7 +37,10 @@ public static class NumosWorldReplaySerializer
     /// <param name="destination">Writable destination for one Numos container.</param>
     /// <param name="document">Portable world replay and provenance metadata.</param>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentException"><paramref name="destination" /> is not writable.</exception>
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="destination" /> is not writable, or <see cref="NumosWorldReplayDocument.SimulationNames" />
+    ///     holds a key that is not a valid simulation id or a <see langword="null" /> name.
+    /// </exception>
     /// <exception cref="NotSupportedException">
     ///     The replay holds state the format cannot encode. Examples are a solver configuration without
     ///     <c>[NumosSerialize]</c> members and a rollback chunk field whose element type is not a primitive or an enum.
@@ -51,14 +58,16 @@ public static class NumosWorldReplaySerializer
             throw new ArgumentException("The destination stream must be writable.", nameof(destination));
 
         document.Replay.EnsureSerializable();
+        var names = SnapshotSimulationNames(document);
 
         var replay = document.Replay;
         bool hasHashes = replay.Recording.Hashes.Count != 0;
+        bool hasNames = names.Length != 0;
         using var writer = new BinaryWriter(destination, AtmosReplayCodec.Utf8, true);
         writer.Write(Magic);
         writer.Write(ContainerVersion);
         writer.Write(WorldReplayContentKind);
-        writer.Write(hasHashes ? 4u : 3u);
+        writer.Write(3u + (hasHashes ? 1u : 0u) + (hasNames ? 1u : 0u));
 
         using var scratch = destination.CanSeek ? null : new MemoryStream();
         WriteSection(destination, writer, scratch, MetadataSection, 0, section => WriteMetadata(section, document.Metadata, replay));
@@ -88,6 +97,17 @@ public static class NumosWorldReplaySerializer
                 0,
                 section => WriteHashes(section, replay.Recording.Hashes));
         }
+
+        if (hasNames)
+        {
+            WriteSection(
+                destination,
+                writer,
+                scratch,
+                SimulationNamesSection,
+                0,
+                section => WriteSimulationNames(section, names));
+        }
     }
 
     /// <summary>
@@ -95,7 +115,10 @@ public static class NumosWorldReplaySerializer
     /// </summary>
     /// <param name="source">Readable stream containing exactly one world replay container.</param>
     /// <param name="options">Optional allocation and payload limits for untrusted input.</param>
-    /// <returns>Decoded metadata and detached complete-world archive.</returns>
+    /// <returns>
+    ///     Decoded metadata and detached complete-world archive. <see cref="NumosWorldReplayDocument.SimulationNames" />
+    ///     is <see langword="null" /> when the file has no names section.
+    /// </returns>
     /// <remarks>
     ///     Rollback chunk fields are looked up in the process-wide <c>ChunkField&lt;T&gt;</c> registry, so register every
     ///     field the file might hold (touch its <c>[ChunkData]</c> property or call <c>ChunkField&lt;T&gt;.Register</c>)
@@ -115,7 +138,7 @@ public static class NumosWorldReplaySerializer
     /// </exception>
     public static NumosWorldReplayDocument Deserialize(Stream source, NumosReplayReadOptions? options = null)
     {
-        var (metadata, checkpoint, recording, hashes) = ReadContainer(source, options);
+        var (metadata, checkpoint, recording, hashes, names) = ReadContainer(source, options);
 
         if (recording.Start != checkpoint.Checkpoint.Position)
             throw new InvalidDataException("The world recording does not begin at its initial checkpoint.");
@@ -148,7 +171,7 @@ public static class NumosWorldReplaySerializer
         archive.EnsureSerializable();
         if (source.ReadByte() != -1) throw new InvalidDataException("The Numos file has trailing data.");
 
-        return new NumosWorldReplayDocument(metadata.Metadata, archive);
+        return new NumosWorldReplayDocument(metadata.Metadata, archive, names);
     }
 
     /// <summary>
@@ -192,13 +215,14 @@ public static class NumosWorldReplaySerializer
     }
 
     /// <summary>
-    ///     Validates the container header and decodes the metadata, checkpoint, operation, and state hash sections.
-    ///     Unknown optional sections are skipped.
+    ///     Validates the container header and decodes the metadata, checkpoint, operation, state hash, and simulation
+    ///     names sections. Unknown optional sections are skipped.
     /// </summary>
     private static (MetadataPayload Metadata,
         (AtmosWorldCheckpoint Checkpoint, AtmosWorldStateHash InitialHash, AtmosWorldStateHash HeadHash) Checkpoint,
         AtmosWorldRecording Recording,
-        AtmosWorldStateHash[]? Hashes)
+        AtmosWorldStateHash[]? Hashes,
+        IReadOnlyDictionary<AtmosSimulationId, string>? Names)
         ReadContainer(Stream source, NumosReplayReadOptions? options)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -230,6 +254,7 @@ public static class NumosWorldReplaySerializer
         (AtmosWorldCheckpoint, AtmosWorldStateHash, AtmosWorldStateHash)? checkpoint = null;
         AtmosWorldRecording? recording = null;
         AtmosWorldStateHash[]? hashes = null;
+        IReadOnlyDictionary<AtmosSimulationId, string>? names = null;
         long totalPayload = 0;
         for (uint index = 0; index < sectionCount; index++)
         {
@@ -267,6 +292,11 @@ public static class NumosWorldReplaySerializer
 
                     hashes = ReadHashes(section, limited);
                     break;
+                case SimulationNamesSection:
+                    if (names != null) throw new InvalidDataException("The replay contains duplicate simulation names sections.");
+
+                    names = ReadSimulationNames(section, limited, options.MaxStringBytes);
+                    break;
                 default:
                     if ((flags & RequiredSection) != 0) throw new InvalidDataException($"Required Numos section {id} is unsupported.");
 
@@ -280,7 +310,7 @@ public static class NumosWorldReplaySerializer
         if (metadata == null || checkpoint == null || recording == null)
             throw new InvalidDataException("The world replay is missing a required section.");
 
-        return (metadata, checkpoint.Value, recording, hashes);
+        return (metadata, checkpoint.Value, recording, hashes, names);
     }
 
     /// <summary>
@@ -414,6 +444,81 @@ public static class NumosWorldReplaySerializer
             hashes[index] = new AtmosWorldStateHash(AtmosReplayCodec.ReadPosition(reader), reader.ReadUInt64());
 
         return hashes;
+    }
+
+    /// <summary>
+    ///     Copies the names into one array sorted by id, so the section bytes do not depend on dictionary enumeration
+    ///     order. Rejects an invalid key, a <see langword="null" /> name, or a repeated key before the caller writes
+    ///     any byte.
+    /// </summary>
+    private static KeyValuePair<AtmosSimulationId, string>[] SnapshotSimulationNames(NumosWorldReplayDocument document)
+    {
+        if (document.SimulationNames == null || document.SimulationNames.Count == 0) return [];
+
+        var names = document.SimulationNames.ToArray();
+        foreach (var pair in names)
+        {
+            if (!pair.Key.IsValid)
+                throw new ArgumentException($"The simulation names hold an invalid simulation id ({pair.Key}).", nameof(document));
+
+            if (pair.Value == null)
+                throw new ArgumentException($"The simulation names hold a null name for {pair.Key}.", nameof(document));
+        }
+
+        Array.Sort(names, static (left, right) => left.Key.CompareTo(right.Key));
+        for (int index = 1; index < names.Length; index++)
+        {
+            if (names[index - 1].Key == names[index].Key)
+                throw new ArgumentException($"The simulation names hold {names[index].Key} twice.", nameof(document));
+        }
+
+        return names;
+    }
+
+    /// <summary>
+    ///     Writes the simulation names section: a count, then each entry's index, generation, and name, in ascending id
+    ///     order.
+    /// </summary>
+    private static void WriteSimulationNames(BinaryWriter writer, KeyValuePair<AtmosSimulationId, string>[] names)
+    {
+        writer.Write((uint)names.Length);
+        foreach (var (id, name) in names)
+        {
+            writer.Write(id.Index);
+            writer.Write(id.Generation);
+            AtmosReplayCodec.WriteString(writer, name);
+        }
+    }
+
+    /// <summary>
+    ///     Reads a simulation names section written by <see cref="WriteSimulationNames" />. The count cannot exceed
+    ///     what the rest of the section can hold, so a corrupt count cannot drive a long loop. Ids must be valid and
+    ///     strictly ascending, which also rejects a repeated id.
+    /// </summary>
+    private static Dictionary<AtmosSimulationId, string> ReadSimulationNames(
+        BinaryReader reader,
+        LimitedReadStream section,
+        int maxStringBytes)
+    {
+        uint count = reader.ReadUInt32();
+        if (count > (ulong)section.Remaining / MinSimulationNameEntryBytes)
+            throw new InvalidDataException("The simulation name count does not fit its section length.");
+
+        var names = new Dictionary<AtmosSimulationId, string>();
+        var previous = default(AtmosSimulationId);
+        for (uint index = 0; index < count; index++)
+        {
+            var id = new AtmosSimulationId(reader.ReadInt32(), reader.ReadUInt32());
+            if (!id.IsValid) throw new InvalidDataException("The simulation names hold an invalid simulation id.");
+
+            if (index != 0 && id.CompareTo(previous) <= 0)
+                throw new InvalidDataException("The simulation names are not in strictly ascending id order.");
+
+            names.Add(id, AtmosReplayCodec.ReadString(reader, maxStringBytes));
+            previous = id;
+        }
+
+        return names;
     }
 
     private static void Drain(Stream stream)

@@ -8,9 +8,17 @@ namespace Numos.Serialization;
 /// </summary>
 /// <param name="Metadata">Information about the producer and simulation project.</param>
 /// <param name="Replay">The complete world replay payload.</param>
+/// <param name="SimulationNames">
+///     Display names that a host gave its simulations, keyed by the full <see cref="AtmosSimulationId" /> (index and
+///     generation). The names do not affect the simulation or the state hash. A key can name a simulation that the
+///     recording creates later, so it need not be in the initial checkpoint. <see langword="null" /> and an empty
+///     dictionary both mean no names. <see cref="NumosWorldReplaySerializer.Deserialize" /> returns
+///     <see langword="null" /> when the file has no names section.
+/// </param>
 public sealed record NumosWorldReplayDocument(
     NumosReplayMetadata Metadata,
-    AtmosWorldReplayArchive Replay);
+    AtmosWorldReplayArchive Replay,
+    IReadOnlyDictionary<AtmosSimulationId, string>? SimulationNames = null);
 
 /// <summary>
 ///     Describes who produced a replay file and when it was exported.

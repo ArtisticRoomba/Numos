@@ -247,6 +247,7 @@ public sealed partial class WorkbenchSession
             () =>
             {
                 branch = Branches!.CreateBranchFromCurrentTick();
+                ForkSimulationNames(branch.Id);
                 Log.Write(
                     WorkbenchLogLevel.Info,
                     ReplaySource,
@@ -331,6 +332,7 @@ public sealed partial class WorkbenchSession
             if (DefinitionChanged(before, configBefore, stepsBefore))
                 DefinitionRevision++;
 
+            UseSelectedBranchSimulationNames();
             ReconcileSimulations();
             SyncConfigFromWorld();
         }

@@ -1118,8 +1118,8 @@ A `.numos` file holds one world replay: content kind 2, a complete world checkpo
 operations. Kind 1 used to be a single-simulation replay. Readers now reject it with an `InvalidDataException` that says
 so. To fix this, re-record through the simulation's world.
 
-Viewer project names are metadata. Viewport layout, per-simulation display names, colors, and camera state are
-presentation preferences, not deterministic replay state.
+Project names and per-simulation display names are file metadata, not deterministic replay state. Viewport layout,
+colors, and camera state are presentation preferences, and the file does not store them.
 
 `Numos.Serialization` turns an `AtmosWorldReplayArchive` into a versioned binary stream through
 `NumosWorldReplaySerializer`, without opening files. The separate `Numos.Serialization.FileSystem` package adds
@@ -1155,6 +1155,13 @@ A recording with a hash trail adds an optional fourth section after the operatio
 then each hash's tick, operation sequence, and digest. The serializer writes it only when the trail is not empty, so a
 file without a trail keeps its exact bytes. A reader that does not know the section skips it and loads the file
 without the trail. The current reader rejects a trail whose positions do not match the recorded ticks and operations.
+
+A document with simulation names adds an optional section 5 after the operations and the hash trail. The section holds
+a count, then each simulation's index, generation, and name, in ascending id order. The names come from
+`NumosWorldReplayDocument.SimulationNames`. They are display labels, so they never enter a checkpoint or a state hash. A
+key can name a simulation that the recording creates later. The serializer writes the section only when the dictionary
+has an entry, so a file without names keeps its exact bytes. A reader that does not know the section skips it. The
+current reader rejects an invalid id, an id out of order, and a repeated id.
 
 Viewer branch graphs are session state. Saving writes the selected branch, either through its preserved head or through
 the current inspection position. Save branches individually when more than one future must survive closing the project.

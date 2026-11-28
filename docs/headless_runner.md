@@ -115,8 +115,10 @@ Every request needs a version, an id, and an operation:
 - `protocolVersion` must be `2`.
 - `id` is a nonblank string. The runner copies it to the response.
 - `op` selects an operation from the tables below.
-- `simulation` is optional on every operation that acts on a simulation. It is a name or a numeric id. Without it, the
-  operation uses the active simulation.
+- `simulation` is a name or a numeric id. Without it, the operation uses the active simulation. It is optional on the
+  chunk and voxel operations, `editRegion`, `sampleVoxels`, `exportField`, `renderSlice`, `observe`, `tick`, and the
+  simulation component operations. `tick` uses it only for `probes`. `removeSimulation` and `selectSimulation` require
+  it. Other operations reject it.
 
 Every response has `protocolVersion`, `ok`, and the request `id` and `op`. When a project is open, `state` describes it:
 
@@ -134,7 +136,8 @@ Every response has `protocolVersion`, `ok`, and the request `id` and `op`. When 
 
 A successful operation can add `result` or `observation`. A failed one sets `ok` to `false` and adds `error` with
 `code`, `message`, `line`, and sometimes `exceptionType`. The runner continues with the next line. It rejects unknown
-JSON properties, so a misspelled setting fails loudly.
+JSON properties, so a misspelled setting fails loudly. It also rejects a property that the operation does not take,
+such as `count` on `addChunk`, with `invalidRequest`. A `null` value does not exempt the property.
 
 JSON has no NaN. The runner writes `NaN`, `Infinity`, and `-Infinity` as strings, and it accepts the same strings in
 floating-point request fields.
@@ -152,7 +155,7 @@ An unreadable script also produces one error response with code `scriptUnavailab
 | Code | Meaning |
 | --- | --- |
 | `invalidJson` | The line is not valid JSON. |
-| `invalidRequest` | The JSON does not match the schema. |
+| `invalidRequest` | The JSON does not match the schema, or it holds a property the operation does not take. |
 | `unsupportedProtocol` | `protocolVersion` is not `2`. |
 | `missingProperty` | A required property is missing. |
 | `unknownOperation` | `op` is not an operation name. |
@@ -557,6 +560,9 @@ the next `tick` extends the branch.
 
 `saveReplay` fails with `ioError` when the file exists, unless `overwrite` is `true`. `loadReplay` fails with
 `operationRejected` when the replay needs custom solvers that the solver catalog lacks. The message lists them.
+
+`saveReplay` stores the simulation names, and `loadReplay` restores them. A script can then address a loaded simulation
+by name, such as `"simulation":"Deck"`.
 
 ### Observation
 

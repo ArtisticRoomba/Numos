@@ -31,101 +31,223 @@ internal sealed partial class HeadlessOperations
         _session = session;
     }
 
-    internal CommandExecution Execute(HeadlessRequest request)
+    /// <summary>
+    ///     One protocol operation: its name, whether it needs a project, the request properties it reads, and its
+    ///     handler.
+    /// </summary>
+    /// <param name="Name">The `op` value that selects the operation.</param>
+    /// <param name="NeedsProject">When <see langword="true" />, the operation fails without an open project.</param>
+    /// <param name="Properties">
+    ///     The request properties the handler reads, apart from `protocolVersion`, `id`, and `op`.
+    /// </param>
+    /// <param name="Handler">Runs the operation.</param>
+    private sealed record Command(string Name, bool NeedsProject, string[] Properties, CommandHandler Handler);
+
+    private delegate CommandExecution CommandHandler(HeadlessOperations operations, HeadlessRequest request);
+
+    /// <summary>
+    ///     The operations by name. Each handler is a static delegate, so dispatch uses no reflection.
+    /// </summary>
+    private static readonly Dictionary<string, Command> Commands = CreateCommands();
+
+    /// <summary>
+    ///     Gets the name of every operation in the command table.
+    /// </summary>
+    internal static IReadOnlyCollection<string> OperationNames => Commands.Keys;
+
+    /// <summary>
+    ///     Gets the request properties an operation reads, apart from `protocolVersion`, `id`, and `op`.
+    /// </summary>
+    /// <returns>The property names, or <see langword="null" /> when no operation has that name.</returns>
+    internal static IReadOnlyList<string>? GetOperationProperties(string operation)
+    {
+        return Commands.TryGetValue(operation, out var command) ? command.Properties : null;
+    }
+
+    /// <summary>
+    ///     Runs one request.
+    /// </summary>
+    /// <param name="request">The request that <paramref name="root" /> deserialized into.</param>
+    /// <param name="root">The request JSON. The check for foreign properties reads the names from it.</param>
+    /// <exception cref="HeadlessRequestException">
+    ///     The operation is unknown, the request holds a property that the operation does not read, or the operation
+    ///     needs a project and none is open.
+    /// </exception>
+    /// <remarks>
+    ///     <see cref="HeadlessRequest" /> is one flat type, so the serializer cannot tell which properties belong to
+    ///     which operation. The command table lists them, and a property outside the list fails even when its value is
+    ///     <c>null</c>. That check runs before the project check, so a request with a foreign property reports the
+    ///     schema problem first.
+    /// </remarks>
+    internal CommandExecution Execute(HeadlessRequest request, JsonElement root)
     {
         string op = request.Op!;
-        if (!_session.HasProject && ProjectOperations.Contains(op))
+        if (!Commands.TryGetValue(op, out var command))
+        {
+            throw new HeadlessRequestException(
+                "unknownOperation",
+                $"Unknown operation '{op}'. See docs/headless_runner.md for supported operations.");
+        }
+
+        RejectForeignProperties(command, root);
+        if (command.NeedsProject && !_session.HasProject)
         {
             throw new HeadlessRequestException(
                 "simulationNotCreated",
                 "Create a project with createProject before running this operation.");
         }
 
-        return Dispatch(op, request);
+        return command.Handler(this, request);
     }
 
-    private CommandExecution Dispatch(string op, HeadlessRequest request)
+    private static void RejectForeignProperties(Command command, JsonElement root)
     {
-        return op switch
+        foreach (var property in root.EnumerateObject())
         {
-            "hello" => Hello(),
-            "getLog" => GetLog(request),
-            "createProject" => CreateProject(request),
-            "closeProject" => CloseProject(),
-            "addSimulation" => AddSimulation(request),
-            "removeSimulation" => RemoveSimulation(request),
-            "selectSimulation" => SelectSimulation(request),
-            "listSimulations" => ListSimulations(),
-            "addChunk" => AddChunk(request),
-            "removeChunk" => RemoveChunk(request),
-            "sealChunk" => SealChunk(request),
-            "wakeChunk" => WakeChunk(request),
-            "sleepChunk" => SleepChunk(request),
-            "fillChunk" => FillChunk(request),
-            "setVoxelClassification" => SetVoxelClassification(request),
-            "setVoxelTemperature" => SetVoxelTemperature(request),
-            "setVoxelMomentum" => SetVoxelMomentum(request),
-            "injectGas" => InjectGas(request),
-            "clearVoxelGas" => ClearVoxelGas(request),
-            "editRegion" => EditRegion(request),
-            "sampleVoxels" => SampleVoxels(request),
-            "exportField" => ExportField(request),
-            "renderSlice" => RenderSlice(request),
-            "addGas" => AddGas(request),
-            "removeGas" => RemoveGas(request),
-            "listGases" => ListGases(),
-            "updateConfig" => UpdateConfig(request),
-            "getConfig" => GetConfig(),
-            "listSolvers" => ListSolvers(),
-            "setSolverEnabled" => SetSolverEnabled(request),
-            "setSolverInterval" => SetSolverInterval(request),
-            "resetSolvers" => ResetSolvers(request),
-            "setSolverLayout" => SetSolverLayout(request),
-            "applyTransportPreset" => ApplyTransportPreset(request),
-            "listSolverCatalog" => ListSolverCatalog(),
-            "addSolver" => AddSolver(request),
-            "removeSolver" => RemoveSolver(request),
-            "getSolverState" => GetSolverState(request),
-            "setSolverState" => SetSolverState(request),
-            "getSimulationComponents" => GetSimulationComponents(request),
-            "setSimulationComponentState" => SetSimulationComponentState(request),
-            "createPortal" => CreatePortal(request),
-            "createDock" => CreateDock(request),
-            "destroyLinkSet" => DestroyLinkSet(request),
-            "listLinkSets" => ListLinkSets(),
-            "tick" => Tick(request),
-            "stepForward" => StepForward(),
-            "seekTick" => SeekTick(request),
-            "returnToHead" => ReturnToHead(),
-            "createBranch" => CreateBranch(),
-            "selectBranch" => SelectBranch(request),
-            "continueBranch" => ContinueBranch(),
-            "listBranches" => ListBranches(),
-            "timelineInfo" => TimelineInformation(),
-            "verifyDeterminism" => VerifyDeterminism(request),
-            "saveReplay" => SaveReplay(request),
-            "loadReplay" => LoadReplay(request),
-            "observe" => Observe(request),
-            "exit" => Exit(),
-            _ => throw new HeadlessRequestException(
-                "unknownOperation",
-                $"Unknown operation '{request.Op}'. See docs/headless_runner.md for supported operations.")
-        };
+            string name = property.Name;
+            if (name is "protocolVersion" or "id" or "op")
+                continue;
+
+            // The serializer matches names case-sensitively, so this check does too.
+            if (Array.IndexOf(command.Properties, name) < 0)
+            {
+                throw new HeadlessRequestException(
+                    "invalidRequest",
+                    $"The '{command.Name}' operation does not take the '{name}' property.");
+            }
+        }
     }
 
-    private static readonly HashSet<string> ProjectOperations =
-    [
-        "addSimulation", "removeSimulation", "selectSimulation", "listSimulations", "addChunk", "removeChunk",
-        "sealChunk", "wakeChunk", "sleepChunk", "fillChunk", "setVoxelClassification", "setVoxelTemperature",
-        "setVoxelMomentum", "injectGas", "clearVoxelGas",
-        "editRegion", "sampleVoxels", "addGas", "removeGas", "listGases",
-        "updateConfig", "getConfig", "listSolvers", "setSolverEnabled", "setSolverInterval", "resetSolvers", "setSolverLayout",
-        "applyTransportPreset", "listSolverCatalog", "addSolver", "removeSolver", "getSolverState", "setSolverState",
-        "getSimulationComponents", "setSimulationComponentState", "createPortal", "createDock",
-        "destroyLinkSet", "listLinkSets", "tick", "stepForward", "seekTick", "returnToHead", "createBranch",
-        "selectBranch", "continueBranch", "listBranches", "timelineInfo", "verifyDeterminism", "saveReplay", "observe",
-        "exportField", "renderSlice"
-    ];
+    /// <summary>
+    ///     Builds the command table. Adding an operation means adding one row here and one handler method.
+    /// </summary>
+    /// <remarks>
+    ///     A row lists the properties its handler reads, including the ones that helper methods read from the
+    ///     request. A property missing from a row makes valid scripts fail. An extra property keeps the old behavior,
+    ///     where the operation ignores it silently. A <see cref="Dictionary{TKey,TValue}" /> rejects a repeated name
+    ///     when the table loads.
+    /// </remarks>
+    private static Dictionary<string, Command> CreateCommands()
+    {
+        var commands = new Dictionary<string, Command>(StringComparer.Ordinal);
+
+        void Add(string name, string[] properties, CommandHandler handler)
+        {
+            commands.Add(name, new Command(name, false, properties, handler));
+        }
+
+        void AddProject(string name, string[] properties, CommandHandler handler)
+        {
+            commands.Add(name, new Command(name, true, properties, handler));
+        }
+
+        // These operations run without a project.
+        Add("hello", [], static (o, _) => o.Hello());
+        Add("getLog", ["afterSequence", "maxEntries", "minLevel"], static (o, r) => o.GetLog(r));
+        Add(
+            "createProject",
+            ["name", "chunkDimensions", "includeDefaultGases", "config", "gases", "transportModel", "tickRate"],
+            static (o, r) => o.CreateProject(r));
+        Add("closeProject", [], static (o, _) => o.CloseProject());
+        Add("loadReplay", ["path", "atHead"], static (o, r) => o.LoadReplay(r));
+        Add("exit", [], static (o, _) => o.Exit());
+
+        // These operations need an open project.
+        AddProject("addSimulation", ["chunkDimensions", "name", "activate"], static (o, r) => o.AddSimulation(r));
+        AddProject("removeSimulation", ["simulation"], static (o, r) => o.RemoveSimulation(r));
+        AddProject("selectSimulation", ["simulation"], static (o, r) => o.SelectSimulation(r));
+        AddProject("listSimulations", [], static (o, _) => o.ListSimulations());
+        AddProject("addChunk", ["simulation", "position", "classification"], static (o, r) => o.AddChunk(r));
+        AddProject("removeChunk", ["simulation", "position"], static (o, r) => o.RemoveChunk(r));
+        AddProject("sealChunk", ["simulation", "position"], static (o, r) => o.SealChunk(r));
+        AddProject("wakeChunk", ["simulation", "position"], static (o, r) => o.WakeChunk(r));
+        AddProject("sleepChunk", ["simulation", "position"], static (o, r) => o.SleepChunk(r));
+        AddProject("fillChunk", ["simulation", "position", "classification"], static (o, r) => o.FillChunk(r));
+        AddProject(
+            "setVoxelClassification",
+            ["simulation", "position", "voxel", "classification"],
+            static (o, r) => o.SetVoxelClassification(r));
+        AddProject(
+            "setVoxelTemperature",
+            ["simulation", "position", "voxel", "temperatureK"],
+            static (o, r) => o.SetVoxelTemperature(r));
+        AddProject(
+            "setVoxelMomentum",
+            ["simulation", "position", "voxel", "momentumX", "momentumY", "momentumZ"],
+            static (o, r) => o.SetVoxelMomentum(r));
+        AddProject(
+            "injectGas",
+            ["simulation", "position", "voxel", "gasId", "moles", "temperatureK", "vent"],
+            static (o, r) => o.InjectGas(r));
+        AddProject("clearVoxelGas", ["simulation", "position", "voxel"], static (o, r) => o.ClearVoxelGas(r));
+        AddProject(
+            "editRegion",
+            [
+                "simulation", "min", "max", "createChunks", "classification", "clearGas", "temperatureK", "gas",
+                "gasTemperatureK", "velocity"
+            ],
+            static (o, r) => o.EditRegion(r));
+        AddProject(
+            "sampleVoxels",
+            ["simulation", "points", "fields", "schlierenReference"],
+            static (o, r) => o.SampleVoxels(r));
+        AddProject(
+            "exportField",
+            ["simulation", "fields", "region", "slice", "path", "format", "schlierenReference"],
+            static (o, r) => o.ExportField(r));
+        AddProject(
+            "renderSlice",
+            ["simulation", "axis", "index", "path", "visualization", "scale", "range", "levels", "schlierenReference"],
+            static (o, r) => o.RenderSlice(r));
+        AddProject("addGas", ["gas"], static (o, r) => o.AddGas(r));
+        AddProject("removeGas", ["gasId"], static (o, r) => o.RemoveGas(r));
+        AddProject("listGases", [], static (o, _) => o.ListGases());
+        AddProject("updateConfig", ["config"], static (o, r) => o.UpdateConfig(r));
+        AddProject("getConfig", [], static (o, _) => o.GetConfig());
+        AddProject("listSolvers", [], static (o, _) => o.ListSolvers());
+        AddProject("setSolverEnabled", ["solver", "enabled"], static (o, r) => o.SetSolverEnabled(r));
+        AddProject("setSolverInterval", ["solver", "interval"], static (o, r) => o.SetSolverInterval(r));
+        AddProject("resetSolvers", ["transportModel"], static (o, r) => o.ResetSolvers(r));
+        AddProject("setSolverLayout", ["stages"], static (o, r) => o.SetSolverLayout(r));
+        AddProject("applyTransportPreset", ["transportModel"], static (o, r) => o.ApplyTransportPreset(r));
+        AddProject("listSolverCatalog", [], static (o, _) => o.ListSolverCatalog());
+        AddProject("addSolver", ["name", "before", "after", "interval"], static (o, r) => o.AddSolver(r));
+        AddProject("removeSolver", ["name"], static (o, r) => o.RemoveSolver(r));
+        AddProject("getSolverState", ["solver"], static (o, r) => o.GetSolverState(r));
+        AddProject("setSolverState", ["solver", "member", "value"], static (o, r) => o.SetSolverState(r));
+        AddProject("getSimulationComponents", ["simulation"], static (o, r) => o.GetSimulationComponents(r));
+        AddProject(
+            "setSimulationComponentState",
+            ["simulation", "key", "member", "value"],
+            static (o, r) => o.SetSimulationComponentState(r));
+        AddProject("createPortal", ["first", "second", "flags", "areaFraction"], static (o, r) => o.CreatePortal(r));
+        AddProject(
+            "createDock",
+            ["first", "second", "flags", "areaFraction", "rotation", "flipU", "flipV"],
+            static (o, r) => o.CreateDock(r));
+        AddProject("destroyLinkSet", ["linkSet"], static (o, r) => o.DestroyLinkSet(r));
+        AddProject("listLinkSets", [], static (o, _) => o.ListLinkSets());
+        AddProject(
+            "tick",
+            ["count", "seconds", "progressInterval", "probes", "simulation"],
+            static (o, r) => o.Tick(r));
+        AddProject("stepForward", [], static (o, _) => o.StepForward());
+        AddProject("seekTick", ["tick"], static (o, r) => o.SeekTick(r));
+        AddProject("returnToHead", [], static (o, _) => o.ReturnToHead());
+        AddProject("createBranch", [], static (o, _) => o.CreateBranch());
+        AddProject("selectBranch", ["branchId", "tick"], static (o, r) => o.SelectBranch(r));
+        AddProject("continueBranch", [], static (o, _) => o.ContinueBranch());
+        AddProject("listBranches", [], static (o, _) => o.ListBranches());
+        AddProject("timelineInfo", [], static (o, _) => o.TimelineInformation());
+        AddProject("verifyDeterminism", ["ticks"], static (o, r) => o.VerifyDeterminism(r));
+        AddProject("saveReplay", ["path", "throughCurrentPosition", "overwrite"], static (o, r) => o.SaveReplay(r));
+        AddProject(
+            "observe",
+            ["simulation", "position", "voxel", "includeVoxels", "onlyGasBearingVoxels", "maxIssueLocations"],
+            static (o, r) => o.Observe(r));
+
+        return commands;
+    }
 
     internal SessionState? GetState()
     {
