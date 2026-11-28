@@ -178,6 +178,32 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
+    ///     Gets the run reasons of every output of the step tracked as <paramref name="stepName" />.
+    /// </summary>
+    public static IncrementalStepRunReason[] StepReasons(GeneratorRunResult result, string stepName)
+    {
+        return result.TrackedSteps[stepName]
+            .SelectMany(static run => run.Outputs)
+            .Select(static output => output.Reason)
+            .ToArray();
+    }
+
+    /// <summary>
+    ///     Gets the run reasons of the outputs that feed the step tracked as <paramref name="stepName" />.
+    /// </summary>
+    /// <remarks>
+    ///     A step after a select that reran and produced an equal value is still cached. Only the select's own reason
+    ///     shows that its inputs changed.
+    /// </remarks>
+    public static IncrementalStepRunReason[] InputReasons(GeneratorRunResult result, string stepName)
+    {
+        return result.TrackedSteps[stepName]
+            .SelectMany(static run => run.Inputs)
+            .Select(static input => input.Source.Outputs[input.OutputIndex].Reason)
+            .ToArray();
+    }
+
+    /// <summary>
     ///     Gets the run reasons of every source output except diagnostic reporting.
     /// </summary>
     /// <remarks>

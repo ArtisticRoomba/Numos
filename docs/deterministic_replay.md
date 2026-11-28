@@ -693,17 +693,24 @@ since the last read.
 the timeline's initial checkpoint stay incorporated at its start tick. Use `SeekPosition` when a UI or debugger must
 select the state after a particular operation at that same tick.
 
-A seek normally restores the last retained checkpoint not after the target and replays from there. When the timeline
-is already inspecting, the target is at or after the current position, and no retained checkpoint lies between them,
-it continues from the current state instead, so stepping forward one tick costs one simulated tick.
+A seek normally restores the last retained checkpoint not after the target and replays from there. A seek onto a
+retained checkpoint restores it and replays nothing. While the timeline is inspecting, a forward seek continues from
+the current state if no retained checkpoint lies between the current position and the target. Stepping forward one
+tick therefore costs one simulated tick.
 
 The first seek stops recording and preserves the live head. `ReturnToHead()` restores that checkpoint and resumes the
 same recording. `SimulateFromHere()` destroys the controller's in-memory future. It removes later operations and
 checkpoints, makes the selected state the new head, and resumes recording there.
 
 The Viewer uses this controller for its dockable Timeline panel. Seeking pauses live advancement, disables mutation and
-configuration controls, and refreshes restored presentation state. Checkpoint markers carry reference hashes. After an
-exact checkpoint seek, the UI reports whether reconstruction matched that reference.
+configuration controls, and refreshes restored presentation state. Checkpoint markers show each retained checkpoint's
+state hash.
+
+`IsVerified` is true when the world sits on a retained state: the start, a retained checkpoint, or the head. It is
+null between checkpoints. A seek onto a checkpoint compares the restored state with that checkpoint's own hash, so the
+check only catches a broken restore. No seek replays onto a stored hash, so the timeline does not detect a replay that
+diverges. To check a replay, record a hash trail. `ReplayTo` then checks each trail entry (see
+[Record a hash trail to find the first divergent tick](#record-a-hash-trail-to-find-the-first-divergent-tick)).
 
 ## State hashes detect divergence
 
@@ -895,13 +902,15 @@ pass, which at the default schedule can be up to 50 ms later.
 
 A mod changes Numos state from game code: a player lights a fire, a machine vents gas, a script marks a room as
 burning. Replay does not run the game code, so each change has to reach the recording. The grid, world, and mixture
-calls already record themselves. Two more paths cover what a mod adds:
+calls already record themselves. Three more paths cover what a mod adds:
 
 - Chunk-data writes store per-voxel values in a `ChunkField<T>`, one recorded operation per call.
 - A solver command runs the mod's own logic as one recorded operation. Replay runs the logic again.
+- Numos records a host edit of a `[NumosSerialize]` member on a class solver as solver state at the next boundary (see
+  [Recording at the boundary](#recording-at-the-boundary)).
 
-A write through a Dangerous view takes neither path. Numos counts each view handed out in `UnrecordedAccessCount`,
-except inside a command.
+A write through a Dangerous view takes none of these paths. Numos counts each view handed out in
+`UnrecordedAccessCount`, except inside a command.
 
 #### Write chunk data from host code
 
@@ -1061,6 +1070,9 @@ of the pipeline. A host that calls `SetLayout` from inside a solver tick is not 
 work. A hand-written codec pair writes the entry list, because the generator cannot encode a variable-length field.
 
 ### Adding a new replay opcode
+
+The opcode enums live in Numos.CoreSim and Numos.API, so only Numos adds opcodes. A downstream records its input
+through the paths in [Recorded input from a mod](#recorded-input-from-a-mod).
 
 Two operation families follow the same recipe:
 

@@ -1,4 +1,6 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Numos.API.Generators.State;
 
 namespace Numos.API.Generators.Tests;
 
@@ -634,5 +636,94 @@ public sealed class SnapshotDiagnosticTests
                           """;
 
         Assert.That(Ids(Source(Tank, snapshot)), Is.EqualTo(new[] { "NUMOSSTATE034" }));
+    }
+
+    // Tank's Main member resolves to ValveSnapshot, so the cross-snapshot pass has work to do.
+    private static readonly string CachedSource = Source(
+        """
+        internal sealed class Valve { [NumosSerialize] public bool Open; }
+
+        internal sealed class Tank
+        {
+            [NumosSerialize] public float Pressure;
+            [NumosSerialize] public int[] Cells = new int[4];
+            [NumosSerialize] public Valve Main = new();
+        }
+
+        [NumosSnapshotOf(typeof(Valve))] internal sealed partial class ValveSnapshot;
+        """);
+
+    private static GeneratorDriver RunCached(CSharpParseOptions parseOptions, CSharpCompilation compilation)
+    {
+        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true, generator: new SnapshotGenerator());
+        driver = driver.RunGenerators(compilation);
+
+        GeneratorRunResult first = driver.GetRunResult().Results.Single();
+        Assert.That(first.Diagnostics, Is.Empty);
+        Assert.That(
+            first.GeneratedSources.Select(static source => source.HintName),
+            Is.EquivalentTo(new[] { "MyMod.TankSnapshot.NumosSnapshot.g.cs", "MyMod.ValveSnapshot.NumosSnapshot.g.cs" }));
+
+        return driver;
+    }
+
+    [Test]
+    public void UnrelatedEdit_LeavesSnapshotsCached()
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, CachedSource);
+        GeneratorDriver driver = RunCached(parseOptions, compilation);
+
+        CSharpCompilation edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; internal static class Unrelated { }",
+                parseOptions,
+                path: "Unrelated.cs"));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.StepReasons(result, SnapshotGenerator.SnapshotsStepName),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+
+        Assert.That(
+            GeneratorHarness.InputReasons(result, SnapshotGenerator.SnapshotsStepName),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached),
+            "the cross-snapshot pass reran");
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
+    [Test]
+    public void ShiftedDeclaration_LeavesSnapshotFilesCached()
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, CachedSource);
+        GeneratorDriver driver = RunCached(parseOptions, compilation);
+
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+            tree,
+            CSharpSyntaxTree.ParseText("// moved\n\n" + CachedSource, parseOptions, path: tree.FilePath));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.InputReasons(result, SnapshotGenerator.SnapshotsStepName),
+            Has.Some.EqualTo(IncrementalStepRunReason.Unchanged),
+            "the shift never reached the cross-snapshot pass");
+
+        Assert.That(
+            GeneratorHarness.StepReasons(result, SnapshotGenerator.SnapshotsStepName),
+            Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 }

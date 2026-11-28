@@ -167,8 +167,17 @@ public sealed class AtmosWorldReplayTimeline
     public AtmosWorldReplayResult? LastReplay { get; private set; }
 
     /// <summary>
-    ///     Gets the last seek's hash comparison, or <see langword="null" /> when no reference exists.
+    ///     Gets whether the world sits on a retained state after the last seek, or <see langword="null" /> when the
+    ///     target lies between retained checkpoints.
     /// </summary>
+    /// <remarks>
+    ///     A seek onto a retained checkpoint restores that checkpoint. It then compares the world hash with
+    ///     <see cref="AtmosWorldReplayVerificationPoint.Hash" />, which is the checkpoint's own digest. The value is
+    ///     therefore <see langword="true" /> unless the restore itself is broken. No seek replays onto a stored hash, so
+    ///     this value does not detect a replay that diverges. To check a replay, record with a nonzero
+    ///     <see cref="AtmosRecordingOptions.HashInterval" />. Then pass that recording to
+    ///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" />.
+    /// </remarks>
     public bool? IsVerified { get; private set; }
 
     /// <summary>
@@ -680,10 +689,13 @@ public sealed class AtmosWorldReplayTimeline
 }
 
 /// <summary>
-///     Associates a retained complete world checkpoint with its reference digest.
+///     Pairs a retained complete world checkpoint with its digest.
 /// </summary>
 /// <param name="Checkpoint">Immutable complete world continuation state.</param>
-/// <param name="Hash">Digest captured from the same position.</param>
+/// <param name="Hash">
+///     The digest of <paramref name="Checkpoint" />, computed once when the timeline retains it, so readers need not
+///     hash the checkpoint again.
+/// </param>
 public sealed record AtmosWorldReplayVerificationPoint(
     AtmosWorldCheckpoint Checkpoint,
     AtmosWorldStateHash Hash);

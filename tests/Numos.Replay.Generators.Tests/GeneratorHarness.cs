@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Numos.API.Generators.Common;
 
 namespace Numos.Replay.Generators.Tests;
 
@@ -40,6 +41,56 @@ internal static class GeneratorHarness
         params string[] sources)
     {
         return Run(generator, CreateCompilation("ReplayGeneratorTest", [], sources), out diagnostics);
+    }
+
+    /// <summary>
+    ///     Creates a driver that records every step, for tests that run it twice and compare the step reasons.
+    /// </summary>
+    public static GeneratorDriver CreateTrackingDriver(IIncrementalGenerator generator)
+    {
+        return CSharpGeneratorDriver.Create(
+            [generator.AsSourceGenerator()],
+            parseOptions: ParseOptions,
+            driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, true));
+    }
+
+    /// <summary>
+    ///     Parses <paramref name="source" /> with the options <see cref="CreateCompilation" /> uses.
+    /// </summary>
+    public static SyntaxTree ParseText(string source, string path)
+    {
+        return CSharpSyntaxTree.ParseText(source, ParseOptions, path: path);
+    }
+
+    /// <summary>
+    ///     Gets the run reasons of the outputs that feed the step tracked as <paramref name="stepName" />.
+    /// </summary>
+    /// <remarks>
+    ///     A step after a select that reran and produced an equal value is still cached. Only the select's own reason
+    ///     shows that its inputs changed.
+    /// </remarks>
+    public static IncrementalStepRunReason[] InputReasons(GeneratorRunResult result, string stepName)
+    {
+        return result.TrackedSteps[stepName]
+            .SelectMany(static run => run.Inputs)
+            .Select(static input => input.Source.Outputs[input.OutputIndex].Reason)
+            .ToArray();
+    }
+
+    /// <summary>
+    ///     Gets the run reasons of every source output except diagnostic reporting.
+    /// </summary>
+    /// <remarks>
+    ///     A reporting node reads the compilation to find each diagnostic's syntax tree, so it reruns on every edit.
+    /// </remarks>
+    public static IncrementalStepRunReason[] SourceOutputReasons(GeneratorRunResult result)
+    {
+        return result.TrackedOutputSteps
+            .SelectMany(static step => step.Value)
+            .Where(static run => run.Inputs.All(static input => input.Source.Name != DiagnosticReporter.StepName))
+            .SelectMany(static run => run.Outputs)
+            .Select(static output => output.Reason)
+            .ToArray();
     }
 
     public static string Generated(Compilation compilation, string hintName)

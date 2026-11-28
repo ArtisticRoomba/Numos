@@ -576,4 +576,84 @@ public sealed class SolverCommandGeneratorTests
             Assert.That(baseGenerated, Does.Contain("partial void Heat(int amount)"));
         });
     }
+
+    private static GeneratorDriver RunCached(CSharpParseOptions parseOptions, CSharpCompilation compilation)
+    {
+        GeneratorDriver driver = GeneratorHarness.CreateDriver(
+            parseOptions,
+            trackSteps: true,
+            generator: new SolverCommandGenerator());
+
+        driver = driver.RunGenerators(compilation);
+
+        GeneratorRunResult first = driver.GetRunResult().Results.Single();
+        Assert.That(first.Diagnostics, Is.Empty);
+        Assert.That(
+            first.GeneratedSources.Select(static source => source.HintName),
+            Is.EquivalentTo(new[] { "MyMod.BurnerBase.NumosCommands.g.cs", "MyMod.Burner.NumosCommands.g.cs" }));
+
+        return driver;
+    }
+
+    [Test]
+    public void UnrelatedEdit_LeavesCommandStepsCached()
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver, DerivedSolver);
+        GeneratorDriver driver = RunCached(parseOptions, compilation);
+
+        CSharpCompilation edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; internal static class Unrelated { }",
+                parseOptions,
+                path: "Unrelated.cs"));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        foreach (string step in new[] { SolverCommandGenerator.MethodsStepName, SolverCommandGenerator.TypesStepName })
+        {
+            Assert.That(
+                GeneratorHarness.StepReasons(result, step),
+                Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                    reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged),
+                step);
+        }
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
+    [Test]
+    public void ShiftedDeclaration_LeavesCommandFilesCached()
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver, DerivedSolver);
+        GeneratorDriver driver = RunCached(parseOptions, compilation);
+
+        CSharpCompilation edited = compilation;
+        foreach (SyntaxTree tree in compilation.SyntaxTrees)
+        {
+            edited = edited.ReplaceSyntaxTree(
+                tree,
+                CSharpSyntaxTree.ParseText("// moved\n\n" + tree.GetText(), parseOptions, path: tree.FilePath));
+        }
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.StepReasons(result, SolverCommandGenerator.MethodsStepName),
+            Has.Some.EqualTo(IncrementalStepRunReason.Modified));
+
+        Assert.That(
+            GeneratorHarness.StepReasons(result, SolverCommandGenerator.TypesStepName),
+            Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
 }

@@ -310,6 +310,82 @@ public sealed class OperationCodecGeneratorTests
         });
     }
 
+    private static GeneratorDriver RunCached(CSharpCompilation compilation)
+    {
+        GeneratorDriver driver = GeneratorHarness.CreateTrackingDriver(new OperationCodecGenerator());
+        driver = driver.RunGenerators(compilation);
+
+        GeneratorRunResult first = driver.GetRunResult().Results.Single();
+        Assert.That(first.Diagnostics, Is.Empty);
+        Assert.That(first.GeneratedSources.Select(static source => source.HintName), Is.EqualTo(new[] { SimHint }));
+        return driver;
+    }
+
+    [Test]
+    public void UnrelatedEdit_LeavesTheCodecCached()
+    {
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
+            "ReplayGeneratorTest",
+            [],
+            Primitives,
+            SimDomain(StandardOperations));
+
+        GeneratorDriver driver = RunCached(compilation);
+
+        CSharpCompilation edited = compilation.AddSyntaxTrees(
+            GeneratorHarness.ParseText("namespace Other; internal static class Unrelated { }", "Unrelated.cs"));
+
+        driver = driver.RunGenerators(edited);
+
+        // The syntax provider and CollectCodes rerun on every edit. A cached plan means both produced equal models.
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached),
+            "the plan reran");
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
+    [Test]
+    public void ShiftedDeclaration_LeavesTheCodecFileCached()
+    {
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
+            "ReplayGeneratorTest",
+            [],
+            Primitives,
+            SimDomain(StandardOperations));
+
+        GeneratorDriver driver = RunCached(compilation);
+
+        // This tree holds the operations and the opcode enum, whose member locations CollectCodes keeps.
+        SyntaxTree tree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source1.cs");
+        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+            tree,
+            GeneratorHarness.ParseText("// moved\n\n" + SimDomain(StandardOperations), tree.FilePath));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
+            Has.Some.EqualTo(IncrementalStepRunReason.Unchanged),
+            "the shift never reached the plan");
+
+        Assert.That(
+            result.TrackedSteps[OperationCodecGenerator.CodecsStepName]
+                .SelectMany(static run => run.Outputs)
+                .Select(static output => output.Reason),
+            Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
     private static Compilation RunSim(
         out ImmutableArray<Diagnostic> diagnostics, string operations,
         string members = "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11", string codecMembers = "")

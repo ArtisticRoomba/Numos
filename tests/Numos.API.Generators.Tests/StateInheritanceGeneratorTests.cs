@@ -527,6 +527,91 @@ public sealed class StateInheritanceGeneratorTests
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'Library.LibrarySolver._heat'"));
     }
 
+    private static GeneratorDriver RunCached(CSharpParseOptions parseOptions, CSharpCompilation compilation)
+    {
+        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true, generator: new StateGenerator());
+        driver = driver.RunGenerators(compilation);
+
+        // The FireBase files come only from the levels output, so their presence shows the chain path ran.
+        GeneratorRunResult first = driver.GetRunResult().Results.Single();
+        Assert.That(first.Diagnostics, Is.Empty);
+        Assert.That(
+            first.GeneratedSources.Select(static source => source.HintName),
+            Is.EquivalentTo(
+                new[]
+                {
+                    "MyMod.FireBase.NumosState.g.cs",
+                    "MyMod.FireBase.NumosScratch.g.cs",
+                    "MyMod.FireSolver.NumosState.g.cs",
+                    "MyMod.FireSolver.NumosScratch.g.cs",
+                }));
+
+        return driver;
+    }
+
+    [Test]
+    public void UnrelatedEdit_LeavesTheChainCached()
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
+            parseOptions,
+            Prelude + PlainBase,
+            Prelude + DerivedSolver);
+
+        GeneratorDriver driver = RunCached(parseOptions, compilation);
+
+        CSharpCompilation edited = compilation.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText(
+                "namespace Other; internal static class Unrelated { }",
+                parseOptions,
+                path: "Unrelated.cs"));
+
+        driver = driver.RunGenerators(edited);
+
+        // The syntax provider reruns its transform on every edit. An exact Cached here means the declarations it
+        // produced, chain included, compared equal, so the resolve step did not rerun.
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.StepReasons(result, StateGenerator.TypesStepName),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
+    [Test]
+    public void ShiftedBaseDeclaration_LeavesTheChainFilesCached()
+    {
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
+            parseOptions,
+            Prelude + PlainBase,
+            Prelude + DerivedSolver);
+
+        GeneratorDriver driver = RunCached(parseOptions, compilation);
+
+        // The derived declaration holds the base's field locations, so moving only the base still changes it.
+        SyntaxTree baseTree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source0.cs");
+        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+            baseTree,
+            CSharpSyntaxTree.ParseText("// moved\n\n" + Prelude + PlainBase, parseOptions, path: baseTree.FilePath));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        IncrementalStepRunReason[] types = GeneratorHarness.StepReasons(result, StateGenerator.TypesStepName);
+        Assert.That(types, Has.Some.EqualTo(IncrementalStepRunReason.Unchanged), "the shift never reached the resolve step");
+        Assert.That(
+            types,
+            Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
     /// <summary>
     ///     Computes the documented fingerprint of one wire object with these fields.
     /// </summary>

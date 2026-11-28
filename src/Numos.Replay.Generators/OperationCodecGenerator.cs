@@ -26,6 +26,8 @@ namespace Numos.Replay.Generators;
 [Generator(LanguageNames.CSharp)]
 public sealed class OperationCodecGenerator : IIncrementalGenerator
 {
+    internal const string CodecsStepName = "ReplayOperationCodecs";
+
     private const string SharedCodec = "Numos.CoreSim.Replay.AtmosReplayCodec";
 
     private static readonly OperationFamily[] Families =
@@ -60,7 +62,7 @@ public sealed class OperationCodecGenerator : IIncrementalGenerator
             .Combine(QuantityAliasCatalog.Provider(context))
             .Select(static (input, _) => Plan(input.Left.Left, input.Left.Right, input.Right));
 
-        GeneratorOutput.Register(context, output, "ReplayOperationCodecs", Emit);
+        GeneratorOutput.Register(context, output, CodecsStepName, Emit);
     }
 
     private static OperationModel? Transform(GeneratorSyntaxContext context, CancellationToken cancellationToken)
