@@ -8,6 +8,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;

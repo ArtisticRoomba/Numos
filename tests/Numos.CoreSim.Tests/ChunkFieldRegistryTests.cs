@@ -1,4 +1,4 @@
-using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.CoreSim.Tests;
 

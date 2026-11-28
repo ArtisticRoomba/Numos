@@ -1,4 +1,5 @@
 using System.Buffers;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.CoreSim.Solvers;
 

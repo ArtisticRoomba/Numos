@@ -4,6 +4,7 @@ using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance.Helpers;
 using Numos.Collections;
 using Numos.CoreSim.GasReactions;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;

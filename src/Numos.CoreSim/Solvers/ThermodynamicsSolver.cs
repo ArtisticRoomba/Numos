@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using CommunityToolkit.HighPerformance.Helpers;
 using Numos.CoreSim.Datatypes.Events;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.CoreSim.Solvers;
 

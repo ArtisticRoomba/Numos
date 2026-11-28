@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Numerics.Tensors;
 using Numos.CoreSim.Datatypes.Events;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;
@@ -321,15 +322,9 @@ internal sealed partial class AdvectionSolver : IAtmosSolverStage
 
         ushort upstreamIndex = pressureDelta > 0f ? voxelIndex : neighborIndex;
         Pascal absolutePressureDelta = MathF.Abs(pressureDelta);
-        Pascal bulkPressureTransfer =
-            AtmosSolverMath.CalculateBulkPressureTransfer(config, absolutePressureDelta);
-
-        if (bulkPressureTransfer <= 0f)
-            return 0f;
-
         Kelvin upstreamTemperature = config.GetValidatedTemp(chunk.Temperature[upstreamIndex]);
         Mole advectedMoles =
-            AtmosSolverMath.PressureToMoles(config, bulkPressureTransfer, upstreamTemperature);
+            AtmosSolverMath.CalculateBulkFlowMoles(config, absolutePressureDelta, upstreamTemperature);
 
         return advectedMoles > 0f ? advectedMoles / absolutePressureDelta : 0f;
     }
@@ -397,12 +392,9 @@ internal sealed partial class AdvectionSolver : IAtmosSolverStage
 
             if (workspace.Capacitance![voxelIndex] != 0f)
             {
-                Pascal bulkPressureTransfer =
-                    AtmosSolverMath.CalculateBulkPressureTransfer(config, chunk.TotalPressure[voxelIndex]);
-
                 Kelvin upstreamTemperature = config.GetValidatedTemp(chunk.Temperature[voxelIndex]);
-                Mole advectedMoles =
-                    AtmosSolverMath.PressureToMoles(config, bulkPressureTransfer, upstreamTemperature);
+                Mole advectedMoles = AtmosSolverMath.CalculateBulkFlowMoles(
+                    config, chunk.TotalPressure[voxelIndex], upstreamTemperature);
 
                 incident = advectedMoles / chunk.TotalPressure[voxelIndex];
             }
@@ -486,16 +478,12 @@ internal sealed partial class AdvectionSolver : IAtmosSolverStage
                 Scalar relativePressureDelta = ChunkSleepPolicy.RelativePressureDelta(currentPressure, neighborPressure);
                 maximumRelativePressureDelta = MathF.Max(maximumRelativePressureDelta, relativePressureDelta);
 
-                Pascal bulkPressureTransfer = pressureDelta > 0f
-                    ? AtmosSolverMath.CalculateBulkPressureTransfer(config, pressureDelta)
-                    : 0f;
-
-                if (bulkPressureTransfer <= 0f)
+                if (pressureDelta <= 0f)
                     continue;
 
                 Kelvin sourceTemperature = config.GetValidatedTemp(chunk.Temperature[voxelIndex]);
                 Mole advectedMoles =
-                    AtmosSolverMath.PressureToMoles(config, bulkPressureTransfer, sourceTemperature);
+                    AtmosSolverMath.CalculateBulkFlowMoles(config, pressureDelta, sourceTemperature);
 
                 if (advectedMoles <= 0f)
                     continue;

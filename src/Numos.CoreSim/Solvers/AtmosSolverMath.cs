@@ -144,6 +144,37 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
+    ///     Returns the moles that bulk flow moves for a pressure delta: the
+    ///     <see cref="CalculateBulkPressureTransfer" /> pressure as moles at the upstream temperature.
+    /// </summary>
+    /// <remarks>
+    ///     A nonpositive or NaN delta moves nothing.
+    /// </remarks>
+    internal static Mole CalculateBulkFlowMoles(
+        AtmosSolverConfigSnapshot config, Pascal pressureDelta, Kelvin upstreamTemperature)
+    {
+        return CalculateBulkFlowMoles(config, pressureDelta, upstreamTemperature, config.PressurePerMoleKelvin);
+    }
+
+    /// <summary>
+    ///     Same as <see cref="CalculateBulkFlowMoles(AtmosSolverConfigSnapshot, Pascal, Kelvin)" />, with a
+    ///     caller-supplied <c>R / V</c> in place of the configured voxel volume.
+    /// </summary>
+    /// <remarks>
+    ///     A nonpositive or NaN delta moves nothing.
+    /// </remarks>
+    internal static Mole CalculateBulkFlowMoles(
+        AtmosSolverConfigSnapshot config, Pascal pressureDelta, Kelvin upstreamTemperature,
+        PascalPerMoleKelvin pressurePerMoleKelvin)
+    {
+        if (pressureDelta <= 0f)
+            return 0f;
+
+        Pascal transfer = CalculateBulkPressureTransfer(config, pressureDelta);
+        return PressureToMoles(config, transfer, upstreamTemperature, pressurePerMoleKelvin);
+    }
+
+    /// <summary>
     ///     Scales the configured thermal conductance to a run that covers <paramref name="stepScale" /> default thermal
     ///     intervals.
     /// </summary>

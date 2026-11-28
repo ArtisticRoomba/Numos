@@ -1,5 +1,6 @@
 using System.Reflection;
 using Numos.API;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Tests;
 
 namespace Numos.CoreSim.IntegrationTests;

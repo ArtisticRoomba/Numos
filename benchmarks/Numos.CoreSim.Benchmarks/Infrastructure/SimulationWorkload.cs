@@ -3,6 +3,7 @@ using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.GasReactions;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;

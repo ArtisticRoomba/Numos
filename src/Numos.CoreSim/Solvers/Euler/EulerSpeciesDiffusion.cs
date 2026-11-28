@@ -1,4 +1,5 @@
 using CommunityToolkit.HighPerformance.Helpers;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers.Euler;

@@ -2,6 +2,7 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.GasReactions;
 using Numos.CoreSim.Replay;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State.Advanced;
 using Numos.Tests;
 

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.Maths;
 

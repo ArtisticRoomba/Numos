@@ -1,5 +1,6 @@
 using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.Solvers.Euler;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;

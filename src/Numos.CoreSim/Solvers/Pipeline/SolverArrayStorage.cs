@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 internal abstract class SolverArrayStorage(ChunkFieldDescriptor field)
 {

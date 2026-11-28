@@ -1,6 +1,6 @@
 using Numos.Maths;
 
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Tick-scoped inputs shared by every solver stage.

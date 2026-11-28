@@ -1,8 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using Numos.CoreSim.Solvers;
 
-namespace Numos.CoreSim;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     One built-in solver stage, as <see cref="BuiltInStageTable" /> lists it.

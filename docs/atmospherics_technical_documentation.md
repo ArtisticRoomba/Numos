@@ -2625,6 +2625,8 @@ To implement this system in another engine or language, start from these pieces:
 - `AtmosWorld` and `AtmosSimulation`: the supported public facade (`Numos.API`).
 - `AtmosKernel`: the internal per-simulation lifecycle and tick context.
 - `Numos.CoreSim.Solvers`: the physics stages and shared solver math (`AtmosSolverMath`).
+- `Numos.CoreSim.Solvers.Pipeline`: the stage framework. It holds the execution context, the built-in stage table and
+  schedule, solver data and chunk field storage, boundary event batches, and parallel phases.
 - `AtmosChunk`: the parameterized voxel grid.
 - `AtmosConfig`: all tunable parameters.
 - `GasChannel` and `GasProperties`: simulation data structures.

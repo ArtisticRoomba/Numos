@@ -1,5 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Numos.CoreSim.Benchmarks.Infrastructure;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
@@ -105,9 +106,9 @@ public class DenseChunkParallelScalingBenchmarks : ScalingBenchmarkBase
 ///     Measures Euler transport scaling across enough chunks that every configured worker sweeps whole chunks.
 /// </summary>
 /// <remarks>
-///     The Euler stage sizes its schedule from <see cref="Numos.CoreSim.Solvers.ParallelPhase.WorkerCount" /> like
+///     The Euler stage sizes its schedule from <see cref="ParallelPhase.WorkerCount" /> like
 ///     advection does, so the <c>DOTNET_PROCESSOR_COUNT</c> jobs drive both the thread count and the
-///     whole-chunk-versus-tiled choice. <see cref="Numos.CoreSim.Solvers.ParallelPhase.WorkerCountOverride" /> stays
+///     whole-chunk-versus-tiled choice. <see cref="ParallelPhase.WorkerCountOverride" /> stays
 ///     unset here. Every chunk
 ///     starts with the workload's pressure and temperature checkerboard, so the whole grid is live.
 /// </remarks>

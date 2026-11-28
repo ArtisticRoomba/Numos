@@ -1,7 +1,7 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Euler;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.IntegrationTests.Euler;

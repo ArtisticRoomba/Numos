@@ -1,4 +1,4 @@
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Transient solver data for one simulation, indexed by <see cref="SolverDataDescriptor.Id" />.

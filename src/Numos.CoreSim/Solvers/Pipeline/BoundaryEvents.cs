@@ -1,6 +1,6 @@
 using Numos.Maths;
 
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Connects parallel chunk producers to a later boundary stage without a shared per-event write.

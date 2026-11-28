@@ -1,7 +1,7 @@
 using System.Runtime.ExceptionServices;
 using CommunityToolkit.HighPerformance.Helpers;
 
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Barrier-separated parallel phases and the tile arithmetic the voxel solvers schedule them with.

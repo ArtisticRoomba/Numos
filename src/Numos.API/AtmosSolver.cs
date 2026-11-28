@@ -1,4 +1,5 @@
 using Numos.CoreSim;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.API;
 

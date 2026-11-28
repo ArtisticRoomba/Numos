@@ -1,6 +1,6 @@
 using System.Buffers;
 
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Identifies one contiguous range of one chunk's ordered active-air index list.

@@ -3,6 +3,7 @@ using CommunityToolkit.HighPerformance.Helpers;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.Maths;
 

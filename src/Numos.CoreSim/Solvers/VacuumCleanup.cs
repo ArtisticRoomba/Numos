@@ -1,6 +1,7 @@
 using System.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;

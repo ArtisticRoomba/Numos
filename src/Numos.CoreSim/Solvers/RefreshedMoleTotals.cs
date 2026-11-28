@@ -1,5 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.CoreSim.Solvers;
 

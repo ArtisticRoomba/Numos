@@ -1,6 +1,7 @@
 using CommunityToolkit.HighPerformance.Helpers;
 using Numos.CoreSim.Datatypes.Events;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;
@@ -279,14 +280,10 @@ internal sealed class BoundaryFlowSolver : IAtmosSolverStage
             return;
 
         // Same calculation as the advection solver.
-        // TODO: share code with the advection solver.
         Pascal sourcePressure = sourceChunk.TotalPressure[sourceIndex];
         bool isVoid = neighborRoom == VoxelClassification.RoomVoid;
         Pascal neighborPressure = isVoid ? 0f : neighborChunk.TotalPressure[neighborIndex];
         Pascal pressureDelta = sourcePressure - neighborPressure;
-        Pascal bulkPressureTransfer = pressureDelta > 0f
-            ? AtmosSolverMath.CalculateBulkPressureTransfer(context.TickConfig, pressureDelta)
-            : 0f;
 
         TransferSpecies(
             context,
@@ -296,7 +293,7 @@ internal sealed class BoundaryFlowSolver : IAtmosSolverStage
             neighborIndex,
             isVoid,
             totalMoles,
-            bulkPressureTransfer,
+            pressureDelta,
             voxelEdge,
             pending);
     }
@@ -304,13 +301,13 @@ internal sealed class BoundaryFlowSolver : IAtmosSolverStage
     private static void TransferSpecies(
         AtmosSolverExecutionContext context, AtmosChunk sourceChunk,
         ushort sourceIndex, AtmosChunk neighborChunk, ushort neighborIndex, bool isVoid,
-        Mole totalMoles, Pascal bulkPressureTransfer, Metre voxelEdge, PendingTransferBuffer pending)
+        Mole totalMoles, Pascal pressureDelta, Metre voxelEdge, PendingTransferBuffer pending)
     {
         // Very similar to the advection solver. See there for the math.
         var config = context.TickConfig;
         Kelvin sourceTemperature = config.GetValidatedTemp(sourceChunk.Temperature[sourceIndex]);
 
-        Mole advectedMoles = AtmosSolverMath.PressureToMoles(config, bulkPressureTransfer, sourceTemperature);
+        Mole advectedMoles = AtmosSolverMath.CalculateBulkFlowMoles(config, pressureDelta, sourceTemperature);
 
         Pascal sourcePressure = sourceChunk.TotalPressure[sourceIndex];
         PerSquareMetre envFactor =

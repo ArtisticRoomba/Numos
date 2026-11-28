@@ -1,5 +1,6 @@
 using Numos.CoreSim.GasReactions;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 using NUnit.Framework.Internal;
 
 namespace Numos.CoreSim.Tests;

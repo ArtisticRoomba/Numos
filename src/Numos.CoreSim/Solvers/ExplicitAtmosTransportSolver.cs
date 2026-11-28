@@ -294,17 +294,17 @@ internal sealed class ExplicitAtmosTransportSolver
             Mole secondBulkMoles = 0f;
             if (pressureDelta > 0f && firstTotal > 0f)
             {
-                firstBulkMoles = AtmosSolverMath.PressureToMoles(
+                firstBulkMoles = AtmosSolverMath.CalculateBulkFlowMoles(
                     config,
-                    AtmosSolverMath.CalculateBulkPressureTransfer(config, pressureDelta),
+                    pressureDelta,
                     firstTemperature,
                     bulkCoefficient);
             }
             else if (pressureDelta < 0f && secondTotal > 0f)
             {
-                secondBulkMoles = AtmosSolverMath.PressureToMoles(
+                secondBulkMoles = AtmosSolverMath.CalculateBulkFlowMoles(
                     config,
-                    AtmosSolverMath.CalculateBulkPressureTransfer(config, -pressureDelta),
+                    -pressureDelta,
                     secondTemperature,
                     bulkCoefficient);
             }

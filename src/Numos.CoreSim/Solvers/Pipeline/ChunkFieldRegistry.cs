@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Describes one kind of per-chunk solver storage and the slot every chunk keeps it in.

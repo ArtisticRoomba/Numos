@@ -1,5 +1,5 @@
 using CommunityToolkit.HighPerformance.Helpers;
-using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.API.Dangerous;
 

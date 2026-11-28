@@ -1,4 +1,4 @@
-namespace Numos.CoreSim;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     The built-in run rates and the conversions between rates, ticks, and time.

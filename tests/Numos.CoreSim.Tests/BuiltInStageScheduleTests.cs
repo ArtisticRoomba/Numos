@@ -1,3 +1,5 @@
+using Numos.CoreSim.Solvers.Pipeline;
+
 namespace Numos.CoreSim.Tests;
 
 [TestFixture]

@@ -1,4 +1,4 @@
-namespace Numos.CoreSim.Solvers;
+namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Identifies one piece of solver data. Built-in slots and public keys both hold one.
