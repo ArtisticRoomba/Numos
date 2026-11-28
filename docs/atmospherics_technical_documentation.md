@@ -1369,7 +1369,14 @@ if C_after > 0:
 
 This is the constant-volume energy equation after the departing vapor's sensible energy has canceled out:
 `(T * C_after + n_condensed * ΔU_vap) / C_after`, with the division done first so neither `T * C` term can overflow.
-The voxel's cached `TotalHeatCapacity` and `TotalPressure` are updated immediately.
+The temperature changes at once, so the next gas in the voxel sees it. The voxel's cached `TotalHeatCapacity` and
+`TotalPressure` are current once the voxel's last condensing gas is done.
+
+The first gas in a voxel that reaches the solve sums `C_after` in `float`. The second and later gases in the same
+voxel build `C_other` from partial sums and sum `C_after` in double precision. Their results can therefore differ
+slightly from a pass that condenses one gas at a time. Temperatures differ only by rounding. The remaining vapor can
+differ by up to the solve's stopping tolerance, `max(1e-7 mol, n0 / 2^23)`. A voxel where only one gas reaches the
+solve gives the same result either way.
 
 **Liquid-system integration.** Numos removes condensed moles from the gas channel and applies their energy effect
 immediately. It exposes no liquid state or precipitation-event output. A game that models liquids must provide that
