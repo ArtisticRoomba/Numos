@@ -8,7 +8,6 @@ namespace Numos.CoreSim.Benchmarks.Scaling;
 /// </summary>
 [ParallelScalingConfig]
 //[EventPipeProfiler(EventPipeProfile.CpuSampling)]
-//[DotMemoryDiagnoser]
 [BenchmarkCategory("Full", "ParallelScaling")]
 public class ParallelScalingBenchmarks : ScalingBenchmarkBase
 {

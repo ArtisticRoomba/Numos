@@ -7,13 +7,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="coverlet.collector" Version="$(CoverletCollectorVersion)">
-            <PrivateAssets>all</PrivateAssets>
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-        </PackageReference>
-    </ItemGroup>
-
-    <ItemGroup>
         <ProjectReference Include="..\..\src\Numos.CoreSim\Numos.CoreSim.csproj"/>
         <ProjectReference Include="..\..\src\Numos.Maths\Numos.Maths.csproj"/>
     </ItemGroup>

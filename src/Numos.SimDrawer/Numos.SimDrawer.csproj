@@ -19,8 +19,4 @@
         <ProjectReference Include="..\Numos.CoreSim\Numos.CoreSim.csproj"/>
     </ItemGroup>
 
-    <ItemGroup>
-        <Compile Remove="SimDrawer.cs"/>
-    </ItemGroup>
-
 </Project>

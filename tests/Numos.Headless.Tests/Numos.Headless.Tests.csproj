@@ -5,13 +5,6 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="coverlet.collector" Version="$(CoverletCollectorVersion)">
-            <PrivateAssets>all</PrivateAssets>
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-        </PackageReference>
-    </ItemGroup>
-
-    <ItemGroup>
         <ProjectReference Include="..\..\src\Numos.Headless\Numos.Headless.csproj"/>
         <!-- Test solvers and components need their generated state, descriptors, and catalog entries. -->
         <ProjectReference Include="..\..\src\Numos.API.Generators\Numos.API.Generators.csproj"
