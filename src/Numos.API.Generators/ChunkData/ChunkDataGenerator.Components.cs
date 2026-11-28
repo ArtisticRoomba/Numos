@@ -291,12 +291,17 @@ public sealed partial class ChunkDataGenerator
         ITypeSymbol elementType = field.Type;
         string elementDisplay = elementType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
-        // Mirrors the [ChunkData] checks: an error type is never portable-checked, but it also isn't unmanaged.
+        // An error type may be a quantity alias, so the diagnostics of its type checks wait in Unresolved for the catalog.
+        bool isErrorType = elementType.TypeKind == TypeKind.Error;
+        List<DiagnosticInfo> typeDiagnostics = isErrorType ? new List<DiagnosticInfo>() : diagnostics;
+
+        // Mirrors the [ChunkData] checks. A catalog alias always stores a portable primitive, so an error type skips
+        // the portability check.
         if (!scratch &&
             (!elementType.IsUnmanagedType ||
-             elementType.TypeKind != TypeKind.Error && !IsPortableElementType(elementType)))
+             !isErrorType && !IsPortableElementType(elementType)))
         {
-            diagnostics.Add(
+            typeDiagnostics.Add(
                 DiagnosticInfo.Create(
                     ChunkComponentDiagnostics.SavedWithUnportableType,
                     location,
@@ -307,7 +312,7 @@ public sealed partial class ChunkDataGenerator
 
         if (scratch && !elementType.IsUnmanagedType)
         {
-            diagnostics.Add(
+            typeDiagnostics.Add(
                 DiagnosticInfo.Create(
                     ChunkComponentDiagnostics.ScratchWithManagedType,
                     location,
@@ -345,7 +350,11 @@ public sealed partial class ChunkDataGenerator
             scratch,
             length);
 
-        return new ChunkComponentFieldDeclaration(model, elementDisplay, location);
+        return new ChunkComponentFieldDeclaration(
+            model,
+            elementDisplay,
+            location,
+            isErrorType ? new UnresolvedElementType(elementType.Name, typeDiagnostics.ToEquatableArray()) : null);
     }
 
     private static bool HasInitializer(IFieldSymbol field)

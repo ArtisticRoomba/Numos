@@ -48,11 +48,14 @@ internal sealed record ChunkComponentModel(
 /// </summary>
 /// <remarks>
 ///     <c>ElementTypeIdentity</c> is the element type without nullability, which registration compares.
+///     <c>Unresolved</c> is set when the field's type was an error type, such as a quantity alias, and holds the checks
+///     that wait for the units catalog.
 /// </remarks>
 internal sealed record ChunkComponentFieldDeclaration(
     ChunkComponentFieldModel Field,
     string ElementTypeIdentity,
-    LocationInfo? Location);
+    LocationInfo? Location,
+    UnresolvedElementType? Unresolved);
 
 /// <summary>
 ///     A <c>[ChunkComponent]</c> struct with where it was declared and what the per-struct checks found.
@@ -66,5 +69,46 @@ internal sealed record ChunkComponentDeclaration(
     /// <summary>
     ///     Gets whether a per-struct check reported an error. A warning leaves the component usable.
     /// </summary>
+    /// <remarks>
+    ///     Read it only after <see cref="Resolve" />. The checks parked on the fields do not count.
+    /// </remarks>
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
+
+    /// <summary>
+    ///     Settles every error-type field against the units catalog, the way
+    ///     <see cref="ChunkDataDeclaration.Resolve" /> does for a property.
+    /// </summary>
+    public ChunkComponentDeclaration Resolve(EquatableArray<QuantityAlias> aliases)
+    {
+        if (!Fields.Any(static field => field.Unresolved is not null))
+            return this;
+
+        var fields = new List<ChunkComponentFieldDeclaration>(Fields.Count);
+        var diagnostics = new List<DiagnosticInfo>(Diagnostics);
+        foreach (ChunkComponentFieldDeclaration field in Fields)
+        {
+            if (field.Unresolved is null)
+            {
+                fields.Add(field);
+                continue;
+            }
+
+            string? storage = QuantityAliasCatalog.Find(aliases, field.Unresolved.Alias);
+            if (storage is null)
+            {
+                diagnostics.AddRange(field.Unresolved.Diagnostics);
+                fields.Add(field with { Unresolved = null });
+            }
+            else
+            {
+                fields.Add(field with
+                {
+                    ElementTypeIdentity = QuantityAliasCatalog.PrimitiveKeywords[storage],
+                    Unresolved = null,
+                });
+            }
+        }
+
+        return this with { Fields = fields.ToEquatableArray(), Diagnostics = diagnostics.ToEquatableArray() };
+    }
 }

@@ -130,11 +130,32 @@ internal static class GeneratorHarness
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
         LanguageVersion version = LanguageVersion.CSharp14, params string[] sources)
     {
+        return RunChunkData(out output, out diagnostics, null, version, sources);
+    }
+
+    /// <summary>
+    ///     Runs the generators that <see cref="RunComponents" /> runs, with an optional units catalog as an additional
+    ///     file. Use it for <c>[ChunkData]</c> properties and <c>[ChunkComponent]</c> structs that use a quantity alias.
+    /// </summary>
+    /// <remarks>
+    ///     Magnitudo's generator does not run here, so the alias stays an unknown type in <paramref name="output" />.
+    ///     Assert on the generator diagnostics and the generated source, not on the output compilation's errors.
+    ///     <c>results[0]</c> belongs to the chunk data generator.
+    /// </remarks>
+    public static GeneratorRunResult[] RunChunkData(
+        out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
+        string? unitsCatalog, LanguageVersion version = LanguageVersion.CSharp14, params string[] sources)
+    {
         CSharpParseOptions parseOptions = ParseOptions(version);
         CSharpCompilation compilation = CreateCompilation(parseOptions, sources);
+        ImmutableArray<AdditionalText> additionalTexts = unitsCatalog is null
+            ? []
+            : [new InMemoryAdditionalText("Test.magnitudo", unitsCatalog)];
+
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new ChunkDataGenerator().AsSourceGenerator(), new StateGenerator().AsSourceGenerator()],
-            parseOptions: parseOptions);
+            additionalTexts,
+            parseOptions);
 
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out output, out diagnostics);
         return driver.GetRunResult().Results.ToArray();

@@ -27,6 +27,11 @@ namespace Numos.API.Generators.ChunkData;
 ///         but not on unrelated edits. It hands on one location-free model per type, so a file is only rewritten when that
 ///         type's output changes.
 ///     </para>
+///     <para>
+///         Quantity aliases are error types in a project that owns a units catalog (see
+///         <see cref="QuantityAliasCatalog" />). The element-type checks for an error type therefore wait until Numos
+///         combines the declaration with the catalog.
+///     </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]
 public sealed partial class ChunkDataGenerator : IIncrementalGenerator
@@ -53,6 +58,8 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        IncrementalValueProvider<EquatableArray<QuantityAlias>> aliases = QuantityAliasCatalog.Provider(context);
+
         IncrementalValuesProvider<ChunkDataDeclaration> properties = context.SyntaxProvider
             .ForAttributeWithMetadataName(
                 AttributeMetadataName,
@@ -60,7 +67,9 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
                 static (attributeContext, cancellationToken) => CreateModel(attributeContext, cancellationToken))
             .Where(static model => model is not null)
             .Select(static (model, _) => model!)
-            .WithTrackingName(PropertiesStepName);
+            .WithTrackingName(PropertiesStepName)
+            .Combine(aliases)
+            .Select(static (pair, _) => pair.Left.Resolve(pair.Right));
 
         IncrementalValuesProvider<ChunkComponentDeclaration> components = context.SyntaxProvider
             .ForAttributeWithMetadataName(
@@ -69,7 +78,9 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
                 static (attributeContext, cancellationToken) => CreateComponentModel(attributeContext, cancellationToken))
             .Where(static model => model is not null)
             .Select(static (model, _) => model!)
-            .WithTrackingName(ComponentDeclarationsStepName);
+            .WithTrackingName(ComponentDeclarationsStepName)
+            .Combine(aliases)
+            .Select(static (pair, _) => pair.Left.Resolve(pair.Right));
 
         IncrementalValueProvider<LanguageVersion> languageVersion = context.ParseOptionsProvider
             .Select(static (options, _) => ((CSharpParseOptions)options).LanguageVersion)
@@ -272,7 +283,24 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
         if (!transient && !explicitKey)
             diagnostics.Add(DiagnosticInfo.Create(ChunkDataDiagnostics.SavedWithoutKey, attributeLocation, displayName));
 
-        if (!transient && elementType is not null && !elementType.IsUnmanagedType)
+        // An error type may be a quantity alias, so its check waits for the catalog (see UnresolvedElementType).
+        UnresolvedElementType? unresolved = null;
+        if (elementType is { TypeKind: TypeKind.Error })
+        {
+            var parked = new List<DiagnosticInfo>();
+            if (!transient)
+            {
+                parked.Add(
+                    DiagnosticInfo.Create(
+                        ChunkDataDiagnostics.SavedWithManagedType,
+                        attributeLocation,
+                        displayName,
+                        elementType.ToDisplayString()));
+            }
+
+            unresolved = new UnresolvedElementType(elementType.Name, parked.ToEquatableArray());
+        }
+        else if (!transient && elementType is not null && !elementType.IsUnmanagedType)
         {
             diagnostics.Add(
                 DiagnosticInfo.Create(
@@ -282,7 +310,8 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
                     elementType.ToDisplayString()));
         }
 
-        // An error type is left alone. It may be a quantity alias over a primitive that this generator can't resolve.
+        // An error type skips this check. A catalog alias always stores a portable primitive. Any other error type
+        // already gets NUMOSCHUNK008.
         if (!transient &&
             elementType is { IsUnmanagedType: true } &&
             elementType.TypeKind != TypeKind.Error &&
@@ -336,7 +365,7 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
             clearOnVacuum,
             accessorName ?? property.Name);
 
-        return new ChunkDataDeclaration(model, location, diagnostics.ToEquatableArray());
+        return new ChunkDataDeclaration(model, location, diagnostics.ToEquatableArray(), unresolved);
     }
 
     // Mirrors ChunkFieldDescriptor.IsPortableElementType in Numos.CoreSim, which decides what a .numos file can hold.

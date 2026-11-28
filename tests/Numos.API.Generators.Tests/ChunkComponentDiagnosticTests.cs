@@ -195,20 +195,39 @@ public sealed class ChunkComponentDiagnosticTests
             Component("public partial struct Fire { [NumosScratch] public string Name; }"));
     }
 
-    [Test]
-    public void UnresolvedQuantityAlias_IsTreatedAsManaged()
+    [TestCase(null)]
+    [TestCase("pressure | Pascal | global::System.Single | pressure=1")]
+    public void AliasMissingFromCatalog_Reports006And007(string? catalog)
     {
-        // A quantity alias such as Kelvin is an error type in a project that owns a units catalog. The chunk data
-        // generator skips its portability check but still finds it not unmanaged, and components do the same.
-        GeneratorHarness.RunComponents(
+        // A quantity alias such as Kelvin is an error type in a project that owns a units catalog. Without a catalog
+        // entry for it, the field is neither unmanaged nor portable.
+        GeneratorHarness.RunChunkData(
             out _,
             out var diagnostics,
+            catalog,
             sources: Component(
                 "public partial struct Fire { [NumosSerialize] public Kelvin Saved; [NumosScratch] public Kelvin Heat; }"));
 
         Assert.That(
             diagnostics.Where(static d => d.Id.StartsWith("NUMOSCOMPONENT", StringComparison.Ordinal)).Select(static d => d.Id),
             Is.EqualTo(new[] { "NUMOSCOMPONENT006", "NUMOSCOMPONENT007" }));
+    }
+
+    [Test]
+    public void AliasInCatalog_ReportsNothingAndGeneratesTheComponent()
+    {
+        GeneratorRunResult[] results = GeneratorHarness.RunChunkData(
+            out _,
+            out var diagnostics,
+            "temperature | Kelvin | global::System.Single | temperature=1",
+            sources: Component(
+                "public partial struct Fire { [NumosSerialize] public Kelvin Saved; [NumosScratch] public Kelvin Heat; }"));
+
+        Assert.That(diagnostics, Is.Empty);
+
+        string generated = GeneratorHarness.GeneratedSource(results[0], "Fire.ChunkComponent.g.cs");
+        Assert.That(generated, Does.Contain("ChunkField<Kelvin>.Register(\"tests/fire/Saved\", rollback: true"));
+        Assert.That(generated, Does.Contain("ChunkField<Kelvin>.Register(\"tests/fire/Heat\", rollback: false"));
     }
 
     [Test]

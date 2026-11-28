@@ -6,6 +6,9 @@ namespace Numos.API.Generators.Tests;
 [TestFixture]
 public sealed class ChunkDataDiagnosticTests
 {
+    private const string KelvinCatalog = "temperature | Kelvin | global::System.Single | temperature=1";
+    private const string PascalCatalog = "pressure | Pascal | global::System.Single | pressure=1";
+
     [TestCase("public static Numos.API.ChunkField<float> Value { get; } = null!;")]
     [TestCase("public static partial Numos.API.ChunkField<float> Value { get; set; }")]
     public void NotAPartialGetOnlyDefinition_Reports001(string declaration)
@@ -203,19 +206,66 @@ public sealed class ChunkDataDiagnosticTests
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
     }
 
-    [Test]
-    public void SavedFieldWithUnresolvedQuantityAlias_DoesNotReport016()
+    [TestCase(null)]
+    [TestCase(PascalCatalog)]
+    public void SavedFieldWithAliasMissingFromCatalog_ReportsOnly008(string? catalog)
     {
         // In a project that owns a units catalog, an alias such as Kelvin is an error type when the generator runs.
-        GeneratorHarness.Run(
+        // An alias the catalog does not define stays an unknown type, so it reports 008 and never 016.
+        GeneratorHarness.RunChunkData(
             out _,
             out var diagnostics,
+            catalog,
             sources: Wrap(
                 "[Numos.API.ChunkData(\"tests/alias\")] " +
                 "public static partial Numos.API.ChunkField<Kelvin> Value { get; }",
                 attribute: false));
 
-        Assert.That(diagnostics.Select(static d => d.Id), Does.Not.Contain("NUMOSCHUNK016"));
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK008" }));
+    }
+
+    [Test]
+    public void SavedFieldWithAliasInCatalog_ReportsNothingAndKeepsTheAlias()
+    {
+        GeneratorRunResult[] results = GeneratorHarness.RunChunkData(
+            out _,
+            out var diagnostics,
+            KelvinCatalog,
+            sources: Wrap(
+                "[Numos.API.ChunkData(\"tests/alias\")] " +
+                "public static partial Numos.API.ChunkField<Kelvin> Value { get; }",
+                attribute: false));
+
+        Assert.That(diagnostics, Is.Empty);
+
+        string generated = GeneratorHarness.GeneratedSource(results[0], "Data.ChunkData.g.cs");
+        Assert.That(
+            generated,
+            Does.Contain("global::Numos.API.ChunkField<Kelvin>.Register(\"tests/alias\", rollback: true, length: null);"));
+    }
+
+    [Test]
+    public void AliasAndPrimitiveUnderOneKey_AreIdenticalDeclarations()
+    {
+        // With the catalog, Kelvin is a float, so the second declaration is a repeat and not a conflict.
+        const string source = """
+                              public static partial class Data
+                              {
+                                  [Numos.API.ChunkData("tests/shared-alias", AccessorName = "A")]
+                                  public static partial Numos.API.ChunkField<Kelvin> First { get; }
+                              }
+
+                              public static partial class Other
+                              {
+                                  [Numos.API.ChunkData("tests/shared-alias", AccessorName = "B")]
+                                  public static partial Numos.API.ChunkField<float> Second { get; }
+                              }
+                              """;
+
+        GeneratorHarness.RunChunkData(out _, out var diagnostics, KelvinCatalog, sources: [source]);
+
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK012" }));
+        Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Warning));
     }
 
     [Test]
