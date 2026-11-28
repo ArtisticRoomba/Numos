@@ -157,10 +157,7 @@ internal sealed class AtmosSolverConfigSnapshot : IAtmosConfig
             _molarHeatCapacitiesAtConstantVolume[gasId] = config.GetMolarHeatCapacityAtConstantVolume(gasId);
             _diffusionCoefficients[gasId] = config.GetDiffusionCoefficient(gasId);
             _molarMasses[gasId] = config.GetMolarMass(gasId);
-            config.TryGetGasProperties(gasId, out var properties);
-            _thermalConductivities[gasId] = FloatMath.IsFinitePositive(properties.ThermalConductivity)
-                ? properties.ThermalConductivity
-                : DefaultThermalConductivity;
+            _thermalConductivities[gasId] = config.GetThermalConductivity(gasId);
         }
 
         if (GasPropertyCount < previousGasRegistryCount)

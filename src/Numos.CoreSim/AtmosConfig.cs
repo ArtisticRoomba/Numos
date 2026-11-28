@@ -421,14 +421,25 @@ public partial class AtmosConfig : IAtmosConfig
     }
 
     /// <summary>
-    ///     Resolves the thermal conductivity for a gas at a specific temperature.
+    ///     Resolves the reference thermal conductivity used for a gas, in W/(m·K).
     /// </summary>
-    /// <param name="gasId">The gas ID. Unregistered IDs use <see cref="DefaultThermalConductivity" />.</param>
+    /// <param name="gasId">The gas ID. Unregistered IDs are allowed.</param>
+    /// <returns>
+    ///     The gas's configured value when it is finite and positive.
+    ///     Otherwise <see cref="DefaultThermalConductivity" />, or the built-in default if that is invalid too.
+    /// </returns>
     public WattsPerMeterKelvin GetThermalConductivity(int gasId)
     {
-        return (uint)gasId < (uint)GasRegistry.Count
-            ? FloatMath.GetNonnegativeFinite(GasRegistry[gasId].ThermalConductivity)
-            : FloatMath.GetNonnegativeFinite(DefaultThermalConductivity);
+        if ((uint)gasId < (uint)GasRegistry.Count)
+        {
+            WattsPerMeterKelvin configured = GasRegistry[gasId].ThermalConductivity;
+            if (FloatMath.IsFinitePositive(configured))
+                return configured;
+        }
+
+        return FloatMath.IsFinitePositive(DefaultThermalConductivity)
+            ? DefaultThermalConductivity
+            : AtmosConfigDefaults.DefaultThermalConductivity;
     }
 
     /// <summary>

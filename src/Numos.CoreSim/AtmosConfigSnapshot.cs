@@ -230,9 +230,15 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
     /// <inheritdoc cref="AtmosConfig.GetThermalConductivity" />
     public WattsPerMeterKelvin GetThermalConductivity(int gasId)
     {
-        return (uint)gasId < (uint)GasRegistry.Count
-            ? FloatMath.GetNonnegativeFinite(GasRegistry[gasId].ThermalConductivity)
-            : FloatMath.GetNonnegativeFinite(DefaultThermalConductivity);
+        // The fallback happens on read. Rewriting the stored value would change the hash of existing configs.
+        if ((uint)gasId < (uint)GasRegistry.Count)
+        {
+            WattsPerMeterKelvin configured = GasRegistry[gasId].ThermalConductivity;
+            if (FloatMath.IsFinitePositive(configured))
+                return configured;
+        }
+
+        return DefaultThermalConductivity;
     }
 
     /// <inheritdoc cref="AtmosConfig.TryGetGasProperties" />

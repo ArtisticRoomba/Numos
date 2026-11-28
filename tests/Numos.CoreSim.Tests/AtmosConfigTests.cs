@@ -78,6 +78,72 @@ public sealed class AtmosConfigTests
         });
     }
 
+    [TestCase(0f)]
+    [TestCase(-0.01f)]
+    [TestCase(float.NaN)]
+    [TestCase(float.PositiveInfinity)]
+    public void ThermalConductivity_InvalidGasValueUsesDefault(float invalid)
+    {
+        var config = new AtmosConfig { DefaultThermalConductivity = 0.05f };
+        config.GasRegistry.Add(new GasProperties { Name = "Unknown", ThermalConductivity = invalid });
+        config.GasRegistry.Add(new GasProperties { Name = "Hydrogen", ThermalConductivity = 0.168f });
+
+        var snapshot = config.CreateSnapshot();
+        var tick = new AtmosSolverConfigSnapshot();
+        tick.Capture(snapshot);
+
+        Assert.Multiple(() =>
+        {
+            AssertResolver(config, nameof(AtmosConfig));
+            AssertResolver(snapshot, nameof(AtmosConfigSnapshot));
+            AssertResolver(tick, nameof(AtmosSolverConfigSnapshot));
+            Assert.That(
+                BitConverter.SingleToInt32Bits(snapshot.GasRegistry[0].ThermalConductivity),
+                Is.EqualTo(BitConverter.SingleToInt32Bits(invalid)),
+                "AtmosConfigSnapshot rewrote the stored conductivity");
+        });
+
+        static void AssertResolver(IAtmosConfig resolver, string name)
+        {
+            Assert.That(resolver.GetThermalConductivity(0), Is.EqualTo(0.05f), $"{name} invalid gas value");
+            Assert.That(resolver.GetThermalConductivity(1), Is.EqualTo(0.168f), $"{name} valid gas value");
+            Assert.That(resolver.GetThermalConductivity(2), Is.EqualTo(0.05f), $"{name} unregistered gas");
+        }
+    }
+
+    [TestCase(0f)]
+    [TestCase(-0.01f)]
+    [TestCase(float.NaN)]
+    public void ThermalConductivity_InvalidDefaultUsesBuiltInDefault(float invalid)
+    {
+        var config = new AtmosConfig { DefaultThermalConductivity = invalid };
+        config.GasRegistry.Add(new GasProperties { Name = "Unknown" });
+
+        var snapshot = config.CreateSnapshot();
+        var tick = new AtmosSolverConfigSnapshot();
+        tick.Capture(snapshot);
+
+        Assert.Multiple(() =>
+        {
+            AssertResolver(config, nameof(AtmosConfig));
+            AssertResolver(snapshot, nameof(AtmosConfigSnapshot));
+            AssertResolver(tick, nameof(AtmosSolverConfigSnapshot));
+        });
+
+        static void AssertResolver(IAtmosConfig resolver, string name)
+        {
+            Assert.That(
+                resolver.GetThermalConductivity(0),
+                Is.EqualTo(AtmosConfigDefaults.DefaultThermalConductivity),
+                $"{name} registered gas without a value");
+
+            Assert.That(
+                resolver.GetThermalConductivity(1),
+                Is.EqualTo(AtmosConfigDefaults.DefaultThermalConductivity),
+                $"{name} unregistered gas");
+        }
+    }
+
     [Test]
     public void EditableCopy_PreservesMolarMasses()
     {
