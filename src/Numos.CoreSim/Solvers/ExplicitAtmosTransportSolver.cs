@@ -92,11 +92,15 @@ internal sealed class ExplicitAtmosTransportSolver
     /// <param name="edges">Canonical edges in deterministic topology order.</param>
     /// <param name="config">The normalized, shared configuration captured for this world tick.</param>
     /// <param name="deltaTime">The gas time the transfer covers.</param>
+    /// <param name="thermalStepScale">
+    ///     How many default thermal intervals the transfer covers. The configured conductance is scaled by it.
+    /// </param>
     /// <param name="enabledCapabilities">The solver phase capabilities to process.</param>
     internal void Solve(
         ReadOnlySpan<ExplicitTransportEdge> edges,
         AtmosSolverConfigSnapshot config,
         Second deltaTime,
+        Scalar thermalStepScale,
         ExplicitTransportCapabilities enabledCapabilities)
     {
         if (edges.IsEmpty || config.GasPropertyCount == 0)
@@ -160,6 +164,7 @@ internal sealed class ExplicitAtmosTransportSolver
                 incidentThermalConductance,
                 edgeThermalConductance,
                 config,
+                thermalStepScale,
                 enabledCapabilities);
 
             AccumulateDeltas(
@@ -445,9 +450,12 @@ internal sealed class ExplicitAtmosTransportSolver
         JoulePerKelvin64[] incidentConductance,
         JoulePerKelvin[] edgeConductance,
         AtmosSolverConfigSnapshot config,
+        Scalar thermalStepScale,
         ExplicitTransportCapabilities enabledCapabilities)
     {
-        if (config.ThermalConductance <= 0f)
+        JoulePerKelvin thermalConductance =
+            AtmosSolverMath.ScaleThermalConductance(config.ThermalConductance, thermalStepScale);
+        if (thermalConductance <= 0f)
             return;
 
         for (int edgeIndex = 0; edgeIndex < edges.Length; edgeIndex++)
@@ -478,7 +486,7 @@ internal sealed class ExplicitAtmosTransportSolver
             JoulePerKelvin conductance = AtmosSolverMath.CalculateThermalConductance(
                 firstCapacity,
                 secondCapacity,
-                config.ThermalConductance);
+                thermalConductance);
 
             edgeConductance[edgeIndex] = conductance;
             incidentConductance[firstCell] += conductance;

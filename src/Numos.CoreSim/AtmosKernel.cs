@@ -151,7 +151,7 @@ internal sealed partial class AtmosKernel : IDisposable
                 if (context.TickCount % interval != 0)
                     continue;
 
-                context.BeginStage(interval, BuiltInStageSchedule.GapTime(interval, TickRate));
+                context.BeginStage(interval, interval, BuiltInStageSchedule.GapTime(interval, TickRate));
                 if (!stage.MarksOwnChanges)
                     context.MarkAwakeChunksChanged();
 

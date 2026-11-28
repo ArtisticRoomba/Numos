@@ -27,12 +27,16 @@ internal sealed class ThermalDiffusionSolver
     ///     write to race on.
     ///     This is the same gate as <see cref="PhaseChangeSolver" /> and <see cref="ReactionSolver" />.
     /// </param>
+    /// <param name="stepScale">
+    ///     How many default thermal intervals this run covers. The configured conductance is scaled by it.
+    /// </param>
     /// <returns>The number of events written to <paramref name="boundaryBuffer" />.</returns>
     internal int Solve(
         AtmosChunk chunk, AtmosSolverConfigSnapshot config,
-        ThermalBoundaryEvent[] boundaryBuffer, int awakeChunkCount)
+        ThermalBoundaryEvent[] boundaryBuffer, int awakeChunkCount, Scalar stepScale = 1f)
     {
-        JoulePerKelvin thermalConductance = config.ThermalConductance;
+        JoulePerKelvin thermalConductance =
+            AtmosSolverMath.ScaleThermalConductance(config.ThermalConductance, stepScale);
         if (thermalConductance <= 0f)
             return 0;
 
@@ -53,14 +57,14 @@ internal sealed class ThermalDiffusionSolver
             if (awakeChunkCount < ParallelPhase.WorkerCount)
             {
                 boundaryCount = DetectBoundaries(chunk, config, boundaryBuffer);
-                ParallelPhase.Run(chunk.ActiveAirCount, new GatherIncidentConductanceAction(chunk, config, incidentConductances));
-                ParallelPhase.Run(chunk.ActiveAirCount, new GatherEnergyDeltaAction(chunk, config, incidentConductances, energyDeltas));
+                ParallelPhase.Run(chunk.ActiveAirCount, new GatherIncidentConductanceAction(chunk, config, thermalConductance, incidentConductances));
+                ParallelPhase.Run(chunk.ActiveAirCount, new GatherEnergyDeltaAction(chunk, config, thermalConductance, incidentConductances, energyDeltas));
                 ParallelPhase.Run(chunk.ActiveAirCount, applyEnergyDeltas);
             }
             else
             {
-                boundaryCount = AccumulateConductancesAndBoundaries(chunk, config, incidentConductances, boundaryBuffer);
-                AccumulateEnergyDeltas(chunk, config, incidentConductances, energyDeltas);
+                boundaryCount = AccumulateConductancesAndBoundaries(chunk, config, thermalConductance, incidentConductances, boundaryBuffer);
+                AccumulateEnergyDeltas(chunk, config, thermalConductance, incidentConductances, energyDeltas);
                 for (int activeIndex = 0; activeIndex < chunk.ActiveAirCount; activeIndex++)
                     applyEnergyDeltas.Invoke(activeIndex);
             }
@@ -151,8 +155,8 @@ internal sealed class ThermalDiffusionSolver
 
     private static int AccumulateConductancesAndBoundaries(
         AtmosChunk chunk,
-        AtmosSolverConfigSnapshot config, JoulePerKelvin64[] incidentConductances,
-        ThermalBoundaryEvent[] boundaryBuffer)
+        AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
+        JoulePerKelvin64[] incidentConductances, ThermalBoundaryEvent[] boundaryBuffer)
     {
         int boundaryCount = 0;
         for (int activeIndex = 0; activeIndex < chunk.ActiveAirCount; activeIndex++)
@@ -165,6 +169,7 @@ internal sealed class ThermalDiffusionSolver
             AccumulateConductanceScatter(
                 chunk,
                 config,
+                thermalConductance,
                 position + Int3.PosX,
                 voxelIndex,
                 heatCapacity,
@@ -173,6 +178,7 @@ internal sealed class ThermalDiffusionSolver
             AccumulateConductanceScatter(
                 chunk,
                 config,
+                thermalConductance,
                 position + Int3.PosY,
                 voxelIndex,
                 heatCapacity,
@@ -183,6 +189,7 @@ internal sealed class ThermalDiffusionSolver
                 AccumulateConductanceScatter(
                     chunk,
                     config,
+                    thermalConductance,
                     position + Int3.PosZ,
                     voxelIndex,
                     heatCapacity,
@@ -197,7 +204,7 @@ internal sealed class ThermalDiffusionSolver
     }
 
     private static void AccumulateEnergyDeltas(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         JoulePerKelvin64[] incidentConductances, Joule64[] energyDeltas)
     {
         for (int activeIndex = 0; activeIndex < chunk.ActiveAirCount; activeIndex++)
@@ -214,6 +221,7 @@ internal sealed class ThermalDiffusionSolver
             AccumulateFluxScatter(
                 chunk,
                 config,
+                thermalConductance,
                 position + Int3.PosX,
                 voxelIndex,
                 temperature,
@@ -224,6 +232,7 @@ internal sealed class ThermalDiffusionSolver
             AccumulateFluxScatter(
                 chunk,
                 config,
+                thermalConductance,
                 position + Int3.PosY,
                 voxelIndex,
                 temperature,
@@ -236,6 +245,7 @@ internal sealed class ThermalDiffusionSolver
                 AccumulateFluxScatter(
                     chunk,
                     config,
+                    thermalConductance,
                     position + Int3.PosZ,
                     voxelIndex,
                     temperature,
@@ -247,7 +257,7 @@ internal sealed class ThermalDiffusionSolver
     }
 
     private static void AccumulateConductanceScatter(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         Int3 neighborPosition, ushort voxelIndex, JoulePerKelvin currentHeatCapacity,
         JoulePerKelvin64[] incidentConductances)
     {
@@ -270,14 +280,14 @@ internal sealed class ThermalDiffusionSolver
         JoulePerKelvin conductance = AtmosSolverMath.CalculateThermalConductance(
             currentHeatCapacity,
             neighborHeatCapacity,
-            config.ThermalConductance);
+            thermalConductance);
 
         incidentConductances[voxelIndex] += conductance;
         incidentConductances[neighborIndex] += conductance;
     }
 
     private static void AccumulateFluxScatter(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         Int3 neighborPosition, ushort voxelIndex, Kelvin currentTemperature,
         JoulePerKelvin currentHeatCapacity, JoulePerKelvin64[] incidentConductances,
         Joule64[] energyDeltas)
@@ -301,7 +311,7 @@ internal sealed class ThermalDiffusionSolver
         JoulePerKelvin conductance = AtmosSolverMath.CalculateThermalConductance(
             currentHeatCapacity,
             neighborHeatCapacity,
-            config.ThermalConductance);
+            thermalConductance);
 
         JoulePerKelvin64 currentIncident = incidentConductances[voxelIndex];
         JoulePerKelvin64 neighborIncident = incidentConductances[neighborIndex];
@@ -367,7 +377,7 @@ internal sealed class ThermalDiffusionSolver
     ///     shared computation.
     /// </remarks>
     private readonly struct GatherIncidentConductanceAction(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         JoulePerKelvin64[] incidentConductances) : IAction
     {
         public void Invoke(int activeIndex)
@@ -380,15 +390,15 @@ internal sealed class ThermalDiffusionSolver
             JoulePerKelvin64 sum = 0d;
 
             if (chunk.Depth > 1)
-                AccumulateConductanceGather(chunk, config, position + Int3.NegZ, heatCapacity, ref sum);
+                AccumulateConductanceGather(chunk, config, thermalConductance, position + Int3.NegZ, heatCapacity, ref sum);
 
-            AccumulateConductanceGather(chunk, config, position + Int3.NegY, heatCapacity, ref sum);
-            AccumulateConductanceGather(chunk, config, position + Int3.NegX, heatCapacity, ref sum);
-            AccumulateConductanceGather(chunk, config, position + Int3.PosX, heatCapacity, ref sum);
-            AccumulateConductanceGather(chunk, config, position + Int3.PosY, heatCapacity, ref sum);
+            AccumulateConductanceGather(chunk, config, thermalConductance, position + Int3.NegY, heatCapacity, ref sum);
+            AccumulateConductanceGather(chunk, config, thermalConductance, position + Int3.NegX, heatCapacity, ref sum);
+            AccumulateConductanceGather(chunk, config, thermalConductance, position + Int3.PosX, heatCapacity, ref sum);
+            AccumulateConductanceGather(chunk, config, thermalConductance, position + Int3.PosY, heatCapacity, ref sum);
 
             if (chunk.Depth > 1)
-                AccumulateConductanceGather(chunk, config, position + Int3.PosZ, heatCapacity, ref sum);
+                AccumulateConductanceGather(chunk, config, thermalConductance, position + Int3.PosZ, heatCapacity, ref sum);
 
             incidentConductances[voxelIndex] = sum;
         }
@@ -408,7 +418,7 @@ internal sealed class ThermalDiffusionSolver
     ///     transfer toward it.
     /// </remarks>
     private readonly struct GatherEnergyDeltaAction(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         JoulePerKelvin64[] incidentConductances, Joule64[] energyDeltas) : IAction
     {
         public void Invoke(int activeIndex)
@@ -421,22 +431,22 @@ internal sealed class ThermalDiffusionSolver
             Joule64 sum = 0d;
 
             if (chunk.Depth > 1)
-                AccumulateFluxGather(chunk, config, position + Int3.NegZ, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
+                AccumulateFluxGather(chunk, config, thermalConductance, position + Int3.NegZ, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
 
-            AccumulateFluxGather(chunk, config, position + Int3.NegY, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
-            AccumulateFluxGather(chunk, config, position + Int3.NegX, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
-            AccumulateFluxGather(chunk, config, position + Int3.PosX, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
-            AccumulateFluxGather(chunk, config, position + Int3.PosY, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
+            AccumulateFluxGather(chunk, config, thermalConductance, position + Int3.NegY, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
+            AccumulateFluxGather(chunk, config, thermalConductance, position + Int3.NegX, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
+            AccumulateFluxGather(chunk, config, thermalConductance, position + Int3.PosX, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
+            AccumulateFluxGather(chunk, config, thermalConductance, position + Int3.PosY, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
 
             if (chunk.Depth > 1)
-                AccumulateFluxGather(chunk, config, position + Int3.PosZ, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
+                AccumulateFluxGather(chunk, config, thermalConductance, position + Int3.PosZ, voxelIndex, temperature, heatCapacity, incidentConductances, ref sum);
 
             energyDeltas[voxelIndex] = sum;
         }
     }
 
     private static void AccumulateConductanceGather(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         Int3 neighborPosition, JoulePerKelvin currentHeatCapacity,
         ref JoulePerKelvin64 sum)
     {
@@ -459,11 +469,11 @@ internal sealed class ThermalDiffusionSolver
         sum += AtmosSolverMath.CalculateThermalConductance(
             currentHeatCapacity,
             neighborHeatCapacity,
-            config.ThermalConductance);
+            thermalConductance);
     }
 
     private static void AccumulateFluxGather(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, JoulePerKelvin thermalConductance,
         Int3 neighborPosition, ushort voxelIndex, Kelvin currentTemperature,
         JoulePerKelvin currentHeatCapacity, JoulePerKelvin64[] incidentConductances,
         ref Joule64 sum)
@@ -487,7 +497,7 @@ internal sealed class ThermalDiffusionSolver
         JoulePerKelvin conductance = AtmosSolverMath.CalculateThermalConductance(
             currentHeatCapacity,
             neighborHeatCapacity,
-            config.ThermalConductance);
+            thermalConductance);
 
         JoulePerKelvin64 currentIncident = incidentConductances[voxelIndex];
         JoulePerKelvin64 neighborIncident = incidentConductances[neighborIndex];

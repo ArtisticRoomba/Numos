@@ -144,6 +144,23 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
+    ///     Scales the configured thermal conductance to a run that covers <paramref name="stepScale" /> default thermal
+    ///     intervals.
+    /// </summary>
+    /// <remarks>
+    ///     A scale of 1 returns the conductance unchanged. An overflow saturates at <see cref="float.MaxValue" />, so
+    ///     the heat-capacity cap in <see cref="CalculateThermalConductance" /> still bounds every edge.
+    /// </remarks>
+    internal static JoulePerKelvin ScaleThermalConductance(JoulePerKelvin thermalConductance, Scalar stepScale)
+    {
+        if (stepScale == 1f)
+            return thermalConductance;
+
+        JoulePerKelvin scaled = MathF.Min(thermalConductance * stepScale, float.MaxValue);
+        return scaled;
+    }
+
+    /// <summary>
     ///     Returns the effective conductance between two voxels: the configured conductance capped at
     ///     <c>C1·C2 / (C1 + C2)</c>.
     ///     That cap is the value that equalizes their temperatures in one step, so a transfer cannot overshoot

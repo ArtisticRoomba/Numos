@@ -1604,8 +1604,9 @@ public sealed class AtmosWorldSolverPipeline
             if (tick < step.NextDueTick)
                 continue;
 
-            float deltaTime = BuiltInStageSchedule.GapTime(tick - step.LastRunTick, tickRate);
-            scope.BeginStage(step.Interval, deltaTime, step.NameHash);
+            long elapsedTicks = tick - step.LastRunTick;
+            float deltaTime = BuiltInStageSchedule.GapTime(elapsedTicks, tickRate);
+            scope.BeginStage(step.Interval, elapsedTicks, deltaTime, step.NameHash);
             step.NextDueTick = tick + step.Interval;
             step.LastRunTick = tick;
             if (!step.MarksOwnChanges)

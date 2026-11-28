@@ -77,6 +77,26 @@ internal static class BuiltInStageSchedule
     }
 
     /// <summary>
+    ///     Gets how many default thermal intervals a run covers. The thermal conductance and the condensation rate
+    ///     factor are defined per default interval, and the thermal stages scale them by this.
+    /// </summary>
+    /// <param name="elapsedTicks">The ticks since the stage last ran.</param>
+    /// <param name="tickRate">Ticks per second.</param>
+    /// <returns>
+    ///     Exactly 1 when <paramref name="elapsedTicks" /> is the default thermal interval, so the default cadence keeps
+    ///     the configured values bit for bit. Otherwise <c>elapsedTicks / interval</c>.
+    /// </returns>
+    internal static Scalar ThermalStepScale(long elapsedTicks, int tickRate)
+    {
+        int defaultInterval = IntervalFor(ThermalRunsPerSecond, tickRate);
+        if (elapsedTicks == defaultInterval)
+            return 1f;
+
+        Scalar scale = (float)((double)elapsedTicks / defaultInterval);
+        return scale;
+    }
+
+    /// <summary>
     ///     Gets the time a stage covers when it runs after a gap of whole ticks.
     /// </summary>
     /// <param name="ticks">The gap since the stage last ran, in ticks.</param>

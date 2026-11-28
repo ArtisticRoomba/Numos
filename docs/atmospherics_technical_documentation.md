@@ -270,8 +270,8 @@ runtime configuration. `AtmosChunkConstants` holds the default chunk dimensions 
 | `VacuumThreshold`                          | 1.0     | Below this pressure (Pa), voxel contents are zeroed out when every neighboring air voxel is also below the threshold. Invalid or negative values normalize to zero.                                                                                      |
 | `SleepDelay`                               | 5 s     | Simulated time below `SleepEpsilon` before a chunk goes to sleep. The solvers convert it to ticks with the tick rate, so the delay in seconds does not change with the rate. Invalid or negative values normalize to zero.                                                                                                |
 | `SleepEpsilon`                             | 3.5     | Maximum relative pressure difference considered "at rest" (% of the higher neighboring pressure). Invalid or negative values normalize to zero.                                                                                                          |
-| `ThermalConductance`                       | 0.05    | Effective per-face conductance in J/K per thermal stage step (one `thermodynamics` run). Multiplying it by a temperature difference produces a candidate energy transfer, which is bounded for explicit-solver stability. Invalid or nonpositive values disable thermal diffusion. |
-| `CondensationRateFactor`                   | 0.5     | Fraction of the heat-coupled equilibrium condensation amount applied per thermal stage step. Finite values are clamped to [0, 1]; non-finite values disable condensation.                                                                               |
+| `ThermalConductance`                       | 0.05    | Effective per-face conductance in J/K per tenth of a second, the default thermal interval. A run at another interval scales it by its elapsed time (§7.2). Multiplying it by a temperature difference produces a candidate energy transfer, which is bounded for explicit-solver stability. Invalid or nonpositive values disable thermal diffusion. |
+| `CondensationRateFactor`                   | 0.5     | Fraction of the heat-coupled equilibrium condensation amount applied per tenth of a second, the default thermal interval. A run at another interval compounds it over its elapsed time (§8.1). Finite values are clamped to [0, 1]. Non-finite values disable condensation. |
 | `MaxPressureTransferFractionPerNeighbor`   | 0.16    | Per gas stage step. Clamped to [0, 1] and checkpointed, but not read by the built-in solvers. The legacy conductance limiter (§6.2) bounds outflow instead.                                                                                                                         |
 | `AccumulatorWakeThreshold`                 | 15      | Pressure activity (Pa) intended to wake a sleeping chunk. Captured and checkpointed, but not read by the built-in solvers yet.                                                                                                                           |
 | `AccumulatorMaxAliveTicks`                 | 20      | Lifetime in ticks of an accumulated activity value. Captured and checkpointed, but not read by the built-in solvers yet.                                                                                                                                 |
@@ -1244,7 +1244,10 @@ cross-chunk gradient.
 ### 7.1 When heat moves
 
 Thermodynamics runs every 100 ms by default (96 ticks at 960 Hz) to save computation. Each run integrates the time
-since the last one, `DeltaTime`. A thermodynamics run executes these steps:
+since the last one. `ThermalConductance` and `CondensationRateFactor` are defined per default interval. Each run
+scales them by `r = elapsedTicks / defaultInterval`. A host that calls `SetInterval` on the thermal stages therefore
+changes the step size and not the physics. The ratio comes from whole ticks. At the default cadence it is exactly 1, so
+the default results do not change. A thermodynamics run executes these steps:
 
 1. Each awake chunk solves intra-chunk thermal diffusion and records its boundary voxels.
 2. Still within that per-chunk pass, phase changes (§8) run on the post-diffusion voxel state, after intra-chunk
@@ -1264,14 +1267,17 @@ Numos solves every edge from one immutable snapshot of temperature `T` and heat 
 `(i, j)` between gas-bearing, non-vacuum voxels:
 
 ```
-g_ij = min(ThermalConductance, C_i * C_j / (C_i + C_j))   // pair conductance, J/K
+g_ij = min(r * ThermalConductance, C_i * C_j / (C_i + C_j))   // pair conductance, J/K
 G_i  = sum(g_ij for every edge incident to i)             // total conductance at voxel i
 s_ij = min(1, C_i / G_i, C_j / G_j)                       // shared limiter
 Q_ij = s_ij * g_ij * (T_i - T_j)                          // energy moved from i to j, J
 ```
 
 `C_i C_j / (C_i + C_j)` is the conductance that would bring an isolated pair exactly to equilibrium in one step, so
-`g_ij` never asks for more than that. The first pass accumulates every voxel's `G`; the second recomputes the same edges
+`g_ij` never asks for more than that. The step scale `r` (§7.1) applies before this cap, so a long interval still
+cannot overshoot. One run is one explicit step. A run that covers twice the default interval is therefore a coarser step
+and not two default runs. Take two voxels of 2 J/K each at 300 K and 600 K, joined by a 0.05 J/K conductance. After one
+second they reach 360.19 K and 539.81 K at the default interval, and 361.43 K and 538.57 K at twice the interval. The first pass accumulates every voxel's `G`; the second recomputes the same edges
 and buffers equal-and-opposite energy deltas.
 
 Because `s_ij` keeps the total conductance applied at either endpoint at or below that endpoint's heat capacity, each
@@ -1331,9 +1337,13 @@ T_after(x) = T0 + x * ΔU / C_after(x)
 P_vapor(x) = (n0 - x) * K * T_after(x)
 solve P_vapor(x_eq) = P_sat(T_after(x_eq)),  0 <= x_eq <= n0
 
-x = x_eq * CondensationRateFactor
+f = 1 - (1 - CondensationRateFactor)^r            // r from §7.1, f = CondensationRateFactor when r = 1
+x = x_eq * f
 if x_eq - x <= 0.1 mol: x = x_eq                // finish the tail at once instead of decaying forever
 ```
+
+`f` is the fraction that `r` default runs would condense toward a fixed `x_eq`. The vapor left after a second then
+does not depend on the interval.
 
 The solve works on the remaining vapor amount in logarithmic mole space. A bounded Newton iteration (at most 24 steps)
 with a bisection fallback keeps the solution inside `[0, n0]`. It uses double-precision intermediates and avoids an

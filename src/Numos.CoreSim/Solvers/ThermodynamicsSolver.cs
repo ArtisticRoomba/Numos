@@ -79,8 +79,9 @@ internal sealed class ThermodynamicsSolver : IAtmosSolverStage, IDisposable
 
         ThermalBoundaryEvent[]? boundaryBuffer = _thermalBoundaryBuffers.Value;
         Debug.Assert(boundaryBuffer != null);
-        int boundaryCount = _thermalDiffusion.Solve(chunk, context.TickConfig, boundaryBuffer, awakeChunkCount);
-        _phaseChanges.Solve(chunk, context.TickConfig, awakeChunkCount);
+        Scalar stepScale = context.ThermalStepScale;
+        int boundaryCount = _thermalDiffusion.Solve(chunk, context.TickConfig, boundaryBuffer, awakeChunkCount, stepScale);
+        _phaseChanges.Solve(chunk, context.TickConfig, awakeChunkCount, stepScale: stepScale);
 
         Debug.Assert(boundaryCount == 0 || boundaryBatch != null);
         for (int index = 0; index < boundaryCount; index++)

@@ -221,10 +221,12 @@ public partial class AtmosConfig : IAtmosConfig
     public Scalar SleepEpsilon { get; set; } = AtmosConfigDefaults.SleepEpsilon;
 
     /// <summary>
-    ///     Effective thermal conductance between adjacent voxels, in joules per kelvin (J/K) per
-    ///     thermodynamics tick (currently every second simulation tick).
+    ///     Effective thermal conductance between adjacent voxels, in joules per kelvin (J/K) per tenth of a second.
     /// </summary>
     /// <remarks>
+    ///     A tenth of a second is the default interval of the thermal stages. A stage that runs at another interval
+    ///     scales the conductance by its elapsed time. The heat moved per second then agrees with the default cadence
+    ///     to first order. The heat-capacity cap still bounds each edge after the scaling.
     ///     The simulation applies equal-and-opposite energy transfers to conserve sensible energy. Transfer
     ///     limiting makes each updated gas-bearing temperature a convex combination of temperatures participating
     ///     in the solve, preventing negative temperatures and new temperature extrema. Non-finite or nonpositive
@@ -235,10 +237,13 @@ public partial class AtmosConfig : IAtmosConfig
     public JoulePerKelvin ThermalConductance { get; set; } = AtmosConfigDefaults.ThermalConductance;
 
     /// <summary>
-    ///     Dimensionless fraction of the heat-coupled equilibrium condensation amount applied per
-    ///     thermodynamics tick.
+    ///     Dimensionless fraction of the heat-coupled equilibrium condensation amount applied per tenth of a second.
     /// </summary>
-    /// <remarks>Values are clamped to [0, 1]. Non-finite values disable condensation.</remarks>
+    /// <remarks>
+    ///     A tenth of a second is the default interval of the <c>thermodynamics</c> stage. A run that covers
+    ///     <c>s</c> default intervals condenses the fraction <c>1 - (1 - f)^s</c>, so the decay per second does not
+    ///     depend on the interval. Values are clamped to [0, 1]. Non-finite values disable condensation.
+    /// </remarks>
     [NumosSerialize]
     public Scalar CondensationRateFactor { get; set; } = AtmosConfigDefaults.CondensationRateFactor;
 

@@ -1923,7 +1923,7 @@ public sealed partial class AtmosWorld : IDisposable
     {
         // Every kernel reaches the same stage barrier before sparse transport runs. Registration order then cannot
         // decide whether an endpoint sees pre-transfer or post-transfer state.
-        SolveExplicitTransport(ExplicitTransportCapabilities.Gas, scope.DeltaTime);
+        SolveExplicitTransport(ExplicitTransportCapabilities.Gas, scope.DeltaTime, 1f);
     }
 
     internal void SolveBoundaryFlowStage(AtmosSolverTickScope scope)
@@ -1938,12 +1938,12 @@ public sealed partial class AtmosWorld : IDisposable
         for (int index = 0; index < scope.Simulations.Length; index++)
             scope.Simulations[index].Kernel.SolveThermodynamics(scope.Contexts[index]);
 
-        GasMixtures.SolveThermodynamics();
+        GasMixtures.SolveThermodynamics(scope.ThermalStepScale);
     }
 
     internal void SolveExplicitThermalTransportStage(AtmosSolverTickScope scope)
     {
-        SolveExplicitTransport(ExplicitTransportCapabilities.Thermal, scope.DeltaTime);
+        SolveExplicitTransport(ExplicitTransportCapabilities.Thermal, scope.DeltaTime, scope.ThermalStepScale);
     }
 
     internal void SolveThermalBoundaryStage(AtmosSolverTickScope scope)
@@ -2317,7 +2317,8 @@ public sealed partial class AtmosWorld : IDisposable
         InstallTopology(topology);
     }
 
-    private void SolveExplicitTransport(ExplicitTransportCapabilities capabilities, float deltaTime)
+    private void SolveExplicitTransport(
+        ExplicitTransportCapabilities capabilities, float deltaTime, float thermalStepScale)
     {
         // A world with no simulation still has links between standalone mixtures.
         if (_activeEdges.Length == 0)
@@ -2353,6 +2354,7 @@ public sealed partial class AtmosWorld : IDisposable
                     resolved.AsSpan(0, count),
                     GasMixtures.CurrentTickConfig,
                     deltaTime,
+                    thermalStepScale,
                     capabilities);
             }
         }

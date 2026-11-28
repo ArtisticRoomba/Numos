@@ -19,7 +19,9 @@ internal sealed class ThermalBoundarySolver : IAtmosSolverStage
     public void Solve(AtmosSolverExecutionContext context)
     {
         ResetWorkspace();
-        if (context.TickConfig.ThermalConductance <= 0f)
+        JoulePerKelvin thermalConductance =
+            AtmosSolverMath.ScaleThermalConductance(context.TickConfig.ThermalConductance, context.ThermalStepScale);
+        if (thermalConductance <= 0f)
             return;
 
         CollectEdges(context);
@@ -28,7 +30,7 @@ internal sealed class ThermalBoundarySolver : IAtmosSolverStage
 
         _orderedEdges.AddRange(_edges);
         _orderedEdges.Sort(CompareEdges);
-        AccumulateConductances(context);
+        AccumulateConductances(context, thermalConductance);
         AccumulateEnergyDeltas();
         ApplyEnergyDeltas(context);
     }
@@ -121,7 +123,7 @@ internal sealed class ThermalBoundarySolver : IAtmosSolverStage
                 : new ThermalBoundaryEdge(neighbor, source));
     }
 
-    private void AccumulateConductances(AtmosSolverExecutionContext context)
+    private void AccumulateConductances(AtmosSolverExecutionContext context, JoulePerKelvin thermalConductance)
     {
         foreach (var edge in _orderedEdges)
         {
@@ -132,7 +134,7 @@ internal sealed class ThermalBoundarySolver : IAtmosSolverStage
             JoulePerKelvin conductance = AtmosSolverMath.CalculateThermalConductance(
                 firstState.HeatCapacity,
                 secondState.HeatCapacity,
-                context.TickConfig.ThermalConductance);
+                thermalConductance);
 
             AddConductance(_incidentConductances, edge.First, conductance);
             AddConductance(_incidentConductances, edge.Second, conductance);

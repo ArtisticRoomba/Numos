@@ -704,9 +704,10 @@ internal sealed class AtmosGasMixturePool : IDisposable
     /// <remarks>
     ///     Cells have no neighbors, so thermal diffusion and boundary events do not apply.
     /// </remarks>
-    internal void SolveThermodynamics()
+    /// <param name="stepScale">How many default thermal intervals the run covers.</param>
+    internal void SolveThermodynamics(Scalar stepScale = 1f)
     {
-        ParallelPhase.Run(_pages.Length, new PhaseChangeAction(this));
+        ParallelPhase.Run(_pages.Length, new PhaseChangeAction(this, stepScale));
     }
 
     /// <summary>
@@ -1004,7 +1005,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
         }
     }
 
-    private readonly struct PhaseChangeAction(AtmosGasMixturePool pool) : IAction
+    private readonly struct PhaseChangeAction(AtmosGasMixturePool pool, Scalar stepScale) : IAction
     {
         public void Invoke(int pageIndex)
         {
@@ -1012,7 +1013,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 pool._pages[pageIndex],
                 pool.CurrentTickConfig,
                 pool._pages.Length,
-                pool._pageVolumes[pageIndex]);
+                pool._pageVolumes[pageIndex],
+                stepScale);
 
             pool.RefreshPageCaches(pageIndex);
         }

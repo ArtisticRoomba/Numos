@@ -280,6 +280,10 @@ world.Solvers.SetInterval(AtmosBuiltInSolvers.ThermalBoundary, 8); // a producer
 double seconds = world.SimulatedTime;
 ```
 
+The thermal stages scale `ThermalConductance` and `CondensationRateFactor` by the time since their last run. Both
+values are defined per tenth of a second, the default thermal interval. A longer interval is a coarser step of the same
+physics.
+
 The tick rate is fixed when the world is created. A checkpoint restore adopts the checkpoint's rate.
 
 `SetInterval` and `Add<T>` work while recording. `Register` takes an `interval` argument but is rejected while

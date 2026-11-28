@@ -693,21 +693,33 @@ internal sealed class AtmosSolverTickScope
     internal float DeltaTime { get; private set; }
 
     /// <summary>
+    ///     Gets the ticks since the running stage last ran.
+    /// </summary>
+    internal long ElapsedTicks { get; private set; } = 1;
+
+    /// <summary>
+    ///     Gets how many default thermal intervals the running stage covers, from
+    ///     <see cref="BuiltInStageSchedule.ThermalStepScale" />. Exactly 1 at the default cadence.
+    /// </summary>
+    internal float ThermalStepScale => BuiltInStageSchedule.ThermalStepScale(ElapsedTicks, World.TickRate);
+
+    /// <summary>
     ///     Gets <see cref="AtmosRandom.HashStageName" /> of the running stage's name.
     /// </summary>
     internal ulong StageNameHash { get; private set; }
 
     /// <summary>
-    ///     Sets the interval, gas time, and name hash of the next stage on this scope, and the interval and gas time on
-    ///     every kernel context.
+    ///     Sets the interval, elapsed ticks, gas time, and name hash of the next stage on this scope, and the interval,
+    ///     elapsed ticks, and gas time on every kernel context.
     /// </summary>
-    internal void BeginStage(int interval, float deltaTime, ulong stageNameHash)
+    internal void BeginStage(int interval, long elapsedTicks, float deltaTime, ulong stageNameHash)
     {
         Interval = interval;
+        ElapsedTicks = elapsedTicks;
         DeltaTime = deltaTime;
         StageNameHash = stageNameHash;
         foreach (var context in Contexts)
-            context.BeginStage(interval, deltaTime);
+            context.BeginStage(interval, elapsedTicks, deltaTime);
     }
 
     /// <summary>

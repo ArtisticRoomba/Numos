@@ -102,13 +102,13 @@ public static class AtmosConfigFields
     public readonly static AtmosConfigFieldInfo ThermalConductance = new(
         "Thermal conductance",
         "J/K",
-        "Per-face energy conductance between adjacent voxels, applied once per thermodynamics tick.",
+        "Per-face energy conductance between adjacent voxels per tenth of a second.",
         ConfigDomain.NonNegative);
 
     public readonly static AtmosConfigFieldInfo CondensationRateFactor = new(
         "Condensation rate factor",
         "",
-        "Fraction of the equilibrium condensation amount applied per thermodynamics tick.",
+        "Fraction of the equilibrium condensation amount applied per tenth of a second.",
         ConfigDomain.UnitInterval);
 
     public readonly static AtmosConfigFieldInfo MaxPressureTransferFractionPerNeighbor = new(

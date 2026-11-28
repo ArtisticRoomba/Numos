@@ -33,10 +33,16 @@ internal sealed class PhaseChangeSolver
     ///     Optional volume of every voxel, indexed by local voxel index. Standalone mixture pages pass it so each
     ///     cell condenses at its own <c>R / V</c>. Null uses the configured voxel volume for every voxel.
     /// </param>
+    /// <param name="stepScale">
+    ///     How many default thermal intervals this run covers. The rate factor <c>f</c> becomes
+    ///     <c>1 - (1 - f)^stepScale</c>, the fraction that many default runs would condense.
+    /// </param>
     internal void Solve(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config, int awakeChunkCount, CubicMetre[]? cellVolumes = null)
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, int awakeChunkCount, CubicMetre[]? cellVolumes = null,
+        Scalar stepScale = 1f)
     {
-        if (config.CondensationRateFactor <= 0f || chunk.ActiveAirCount == 0)
+        Scalar64 rateFactor = ScaleRateFactor(config.CondensationRateFactor, stepScale);
+        if (rateFactor <= 0d || chunk.ActiveAirCount == 0)
             return;
 
         int gasCount = chunk.ActiveGasCount;
@@ -70,7 +76,8 @@ internal sealed class PhaseChangeSolver
             // before ParallelPhase hands the items out.
             // It is a bijection over [0, ActiveAirCount), so every voxel is still visited exactly once.
             int stride = ChooseStride(chunk.ActiveAirCount);
-            var action = new ProcessVoxelAction(chunk, config, condensingGases, condensingCount, stride, cellVolumes);
+            var action = new ProcessVoxelAction(
+                chunk, config, rateFactor, condensingGases, condensingCount, stride, cellVolumes);
 
             // See the awakeChunkCount doc above.
             // Add per-voxel parallelism only when ThermodynamicsSolver's per-chunk dispatch leaves workers idle.
@@ -91,8 +98,23 @@ internal sealed class PhaseChangeSolver
         }
     }
 
+    /// <summary>
+    ///     Gets the fraction of the excess vapor one run condenses.
+    /// </summary>
+    /// <remarks>
+    ///     The default cadence returns the configured factor as is, so its result stays bit for bit the same.
+    /// </remarks>
+    private static Scalar64 ScaleRateFactor(Scalar rateFactor, Scalar stepScale)
+    {
+        if (stepScale == 1f || rateFactor <= 0f)
+            return rateFactor;
+
+        Scalar64 scaled = 1d - Math.Pow(1d - rateFactor, stepScale);
+        return scaled;
+    }
+
     private static void ProcessVoxelForGas(
-        AtmosChunk chunk, AtmosSolverConfigSnapshot config, int gasIndex,
+        AtmosChunk chunk, AtmosSolverConfigSnapshot config, Scalar64 rateFactor, int gasIndex,
         GasProperties properties, PerKelvin64 inverseBoilingPoint, ushort voxelIndex,
         PascalPerMoleKelvin pressurePerMoleKelvin)
     {
@@ -133,7 +155,7 @@ internal sealed class PhaseChangeSolver
 
         Mole64 equilibriumCondensedMoles = gasMoles - equilibriumRemainingMoles;
         // The condensation factor gives an exponential decay of equilibriumCondensedMoles.
-        Mole64 initialMolesToCondense = equilibriumCondensedMoles * config.CondensationRateFactor;
+        Mole64 initialMolesToCondense = equilibriumCondensedMoles * rateFactor;
         // Once the leftover is small, condense all of it now instead of decaying toward it over many ticks.
         if (equilibriumCondensedMoles - initialMolesToCondense <= AtmosSolverConstants.CondensationFactorCutoff)
             initialMolesToCondense = equilibriumCondensedMoles;
@@ -432,6 +454,7 @@ internal sealed class PhaseChangeSolver
     private readonly struct ProcessVoxelAction(
         AtmosChunk chunk,
         AtmosSolverConfigSnapshot config,
+        Scalar64 rateFactor,
         CondensingGas[] condensingGases,
         int condensingCount,
         int stride,
@@ -447,7 +470,7 @@ internal sealed class PhaseChangeSolver
             for (int i = 0; i < condensingCount; i++)
             {
                 CondensingGas gas = condensingGases[i];
-                ProcessVoxelForGas(chunk, config, gas.GasIndex, gas.Properties, gas.InverseBoilingPoint, voxelIndex, pressurePerMoleKelvin);
+                ProcessVoxelForGas(chunk, config, rateFactor, gas.GasIndex, gas.Properties, gas.InverseBoilingPoint, voxelIndex, pressurePerMoleKelvin);
             }
         }
     }
