@@ -32,25 +32,27 @@ internal sealed record ChunkDataPropertyModel(
     string AccessorName);
 
 /// <summary>
-///     An element type that was an error type when the declaration was read, with the checks that wait for the units
-///     catalog.
+///     An element type that was an error type when the generator read the declaration, with the checks that wait for
+///     the units catalog.
 /// </summary>
 /// <remarks>
 ///     A quantity alias such as <c>Kelvin</c> is an error type here (see <see cref="QuantityAliasCatalog" />).
-///     <see cref="ChunkDataDeclaration.Resolve" /> drops these diagnostics when the catalog defines the alias.
-///     Otherwise it reports them. This record holds strings and <see cref="DiagnosticInfo" /> only, so it stays
-///     equatable.
+///     <see cref="ChunkDataDeclaration.Resolve" /> discards these diagnostics when the catalog has the alias. When the
+///     catalog does not have the alias, it adds them to the diagnostics of the declaration. This record holds only
+///     strings and <see cref="DiagnosticInfo" /> values, so it stays equatable.
 /// </remarks>
 /// <param name="Alias">The name of the error type.</param>
-/// <param name="Diagnostics">What the element-type checks report when the catalog does not define the alias.</param>
+/// <param name="Diagnostics">
+///     The diagnostics of the element-type checks, for when the catalog does not have the alias.
+/// </param>
 internal sealed record UnresolvedElementType(string Alias, EquatableArray<DiagnosticInfo> Diagnostics);
 
 /// <summary>
-///     A <c>[ChunkData]</c> property with where it was declared and what the per-property checks found.
+///     A <c>[ChunkData]</c> property with its declaration location and the results of the property checks.
 /// </summary>
-/// <param name="Property">The property as plain equatable data.</param>
-/// <param name="Location">Where the property was declared.</param>
-/// <param name="Diagnostics">What the per-property checks reported.</param>
+/// <param name="Property">The property as equatable data.</param>
+/// <param name="Location">The location of the property declaration.</param>
+/// <param name="Diagnostics">The diagnostics of the property checks.</param>
 /// <param name="Unresolved">The element type when it was an error type, or null.</param>
 internal sealed record ChunkDataDeclaration(
     ChunkDataPropertyModel Property,
@@ -59,20 +61,23 @@ internal sealed record ChunkDataDeclaration(
     UnresolvedElementType? Unresolved)
 {
     /// <summary>
-    ///     Gets whether a per-property check reported an error. A warning leaves the property usable.
+    ///     Gets <see langword="true" /> if a property check found an error. After a warning, the generator can use the
+    ///     property.
     /// </summary>
     /// <remarks>
-    ///     Read it only after <see cref="Resolve" />. The checks parked in <see cref="Unresolved" /> do not count.
+    ///     You must read this property only after <see cref="Resolve" />. Before that call, the value does not include
+    ///     the checks that wait in <see cref="Unresolved" />.
     /// </remarks>
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
 
     /// <summary>
-    ///     Settles an error-type element against the units catalog.
+    ///     Resolves an error-type element against the units catalog.
     /// </summary>
     /// <remarks>
-    ///     A found alias takes the identity of its storage primitive, so a <c>ChunkField&lt;Kelvin&gt;</c> and a
-    ///     <c>ChunkField&lt;float&gt;</c> with one key compare as identical. The display type keeps the alias. A missing
-    ///     alias reports the parked diagnostics.
+    ///     An alias that the catalog has gets the identity of its storage primitive, so a
+    ///     <c>ChunkField&lt;Kelvin&gt;</c> and a <c>ChunkField&lt;float&gt;</c> with one key are the same declaration.
+    ///     The display type keeps the alias. For an alias that the catalog does not have, the declaration gets the
+    ///     diagnostics that wait in <see cref="Unresolved" />.
     /// </remarks>
     public ChunkDataDeclaration Resolve(EquatableArray<QuantityAlias> aliases)
     {

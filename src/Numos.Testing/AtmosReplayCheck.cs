@@ -28,17 +28,18 @@ public static class AtmosReplayCheck
     ///     Runs a world through the record and replay, sync, save and load, and second world checks.
     /// </summary>
     /// <param name="createWorld">
-    ///     Builds a fresh world with its simulations, chunks, gas, solvers, and configuration. It must build the same
-    ///     world on every call. <see cref="Run" /> calls it once per check and disposes each world it gets.
+    ///     Builds a new world with its simulations, chunks, gas, solvers, and configuration. It must build the same
+    ///     world on each call. <see cref="Run" /> calls it one time for each check and disposes each world that it
+    ///     gets.
     /// </param>
     /// <param name="script">
-    ///     Performs the host's external operations between ticks. <see cref="Run" /> calls it before each tick with the
-    ///     world and the one-based number of that tick in the run. It must depend only on its arguments, because the
+    ///     Does the external operations of the host between ticks. <see cref="Run" /> calls it before each tick with
+    ///     the world and the one-based number of that tick in the run. It must use only its arguments, because the
     ///     checks call it again for the same tick.
     /// </param>
     /// <param name="ticks">The number of ticks to run.</param>
-    /// <param name="options">The check settings, or <see langword="null" /> for the defaults.</param>
-    /// <returns>The failures, one per failed check, and the checks that did not run.</returns>
+    /// <param name="options">The check options, or <see langword="null" /> for the defaults.</param>
+    /// <returns>The failures, a maximum of one for each check, and the checks that did not run.</returns>
     /// <remarks>
     ///     <para>The checks run in this order:</para>
     ///     <list type="number">
@@ -46,47 +47,52 @@ public static class AtmosReplayCheck
     ///             <description>
     ///                 <see cref="AtmosReplayCheckKind.RecordReplay" /> records the run with a state hash trail. It
     ///                 keeps a checkpoint at each hashed tick. It then replays the recording from the start checkpoint
-    ///                 and compares every hash.
+    ///                 and compares each hash.
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.SyncTest" /> drives a new world without recording. Every
-    ///                 <see cref="AtmosReplayCheckOptions.SyncInterval" /> ticks it captures a checkpoint and runs
-    ///                 <see cref="AtmosReplayCheckOptions.SyncDistance" /> ticks. It then restores the checkpoint, runs the
-    ///                 same ticks again, and compares both passes tick by tick.
+    ///                 <see cref="AtmosReplayCheckKind.SyncTest" /> runs a new world and does not record it. After each
+    ///                 interval of <see cref="AtmosReplayCheckOptions.SyncInterval" /> ticks, it makes a checkpoint and
+    ///                 runs <see cref="AtmosReplayCheckOptions.SyncDistance" /> ticks. It then restores the checkpoint,
+    ///                 runs the same ticks again, and compares the two passes tick by tick.
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
     ///                 <see cref="AtmosReplayCheckKind.SaveLoad" /> writes the recording to an in-memory replay file and
-    ///                 reads it back. It restores the file into a new world through
+    ///                 then reads that file. It restores the file into a new world through
     ///                 <see cref="AtmosWorldReplayTimeline.Restore" />, which replays it and compares the head hash.
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.SecondWorld" /> drives a new world like the recorded run and
-    ///                 compares it with the kept checkpoints.
+    ///                 <see cref="AtmosReplayCheckKind.SecondWorld" /> runs a new world the same as the recorded run
+    ///                 and compares it with the kept checkpoints.
     ///             </description>
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         Each check stops at its first divergence and reports that position. The other checks still run. A replayed
-    ///         solver command that returns where the recorded call threw, or throws where it returned, is a divergence
-    ///         too. <see cref="AtmosReplayCheckKind.RecordReplay" /> and <see cref="AtmosReplayCheckKind.SaveLoad" />
-    ///         report it at the command's position, with its stage, its command, and both outcomes in the message.
-    ///         <see cref="AtmosReplayCheck" /> skips the save and load check when the replay file cannot hold the
-    ///         world's state, for example a solver configuration without <see cref="NumosSerializeAttribute" />
-    ///         members. Custom solvers do not cause a skip, because the fresh world from
-    ///         <paramref name="createWorld" /> registers them.
+    ///         Each check stops at its first divergence and gives that position. The other checks continue. A
+    ///         replayed solver command that returns where the recorded call threw, or throws where it returned, is also
+    ///         a divergence. <see cref="AtmosReplayCheckKind.RecordReplay" /> and
+    ///         <see cref="AtmosReplayCheckKind.SaveLoad" /> give it at the position of the command. The message
+    ///         contains the stage, the command, and the two results.
     ///     </para>
     ///     <para>
-    ///         The second world records too, without a hash trail. Recording numbers each host operation, and that
-    ///         number is part of the state hash. An unrecorded world would therefore never match the recorded run.
+    ///         <see cref="AtmosReplayCheck" /> does not do the save and load check when the replay file cannot contain
+    ///         the state of the world. An example is a solver configuration without
+    ///         <see cref="NumosSerializeAttribute" /> members. Custom solvers do not prevent this check, because the
+    ///         new world from <paramref name="createWorld" /> registers them.
     ///     </para>
     ///     <para>
-    ///         An exception from <paramref name="createWorld" />, <paramref name="script" />, or a solver propagates.
+    ///         The second world also records, but without a hash trail. The recording gives each host operation a
+    ///         number, and that number is part of the state hash. As a result, a world that does not record cannot
+    ///         agree with the recorded run.
+    ///     </para>
+    ///     <para>
+    ///         An exception from <paramref name="createWorld" />, <paramref name="script" />, or a solver goes to the
+    ///         caller.
     ///     </para>
     /// </remarks>
     /// <example>
@@ -105,7 +111,7 @@ public static class AtmosReplayCheck
     /// <exception cref="ArgumentNullException"><paramref name="createWorld" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ticks" /> is negative.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     <paramref name="createWorld" /> returned <see langword="null" /> or a world that is already recording.
+    ///     <paramref name="createWorld" /> returned <see langword="null" /> or a world with a recording in progress.
     /// </exception>
     public static AtmosReplayCheckResult Run(
         Func<AtmosWorld> createWorld,
@@ -171,11 +177,14 @@ public static class AtmosReplayCheck
     /// <summary>
     ///     A divergence that <see cref="CheckRun.Locate" /> found.
     /// </summary>
-    /// <param name="Position">The first differing trail position, the head, or the position of the diverged command.</param>
-    /// <param name="Differences">The differing fields, or empty for a command whose outcome changed.</param>
+    /// <param name="Position">
+    ///     The first trail position that is different, the head, or the position of the command with a different
+    ///     result.
+    /// </param>
+    /// <param name="Differences">The fields that are different, or empty for a command with a changed result.</param>
     /// <param name="Command">
-    ///     The replay's report when a solver command had another outcome than the recorded call, otherwise
-    ///     <see langword="null" />.
+    ///     The report of the replay when a solver command had a different result from the recorded call.
+    ///     <see langword="null" /> for all other divergences.
     /// </param>
     private readonly record struct Divergence(
         AtmosTimelinePosition Position,
@@ -183,10 +192,11 @@ public static class AtmosReplayCheck
         AtmosReplayCommandDivergedException? Command = null)
     {
         /// <summary>
-        ///     Says what went wrong when <paramref name="replay" /> ran, for a failure message.
+        ///     Gives the failure message for the replay that <paramref name="replay" /> names.
         /// </summary>
         /// <remarks>
-        ///     The command's own message names its stage, its wire name, both outcomes, and its position.
+        ///     The message of the command exception contains the stage, the wire name, the two results, and the
+        ///     position of the command.
         /// </remarks>
         public string Describe(string replay)
         {
@@ -197,7 +207,7 @@ public static class AtmosReplayCheck
 
         public static Divergence Of(AtmosReplayCommandDivergedException command)
         {
-            // No checkpoint of the recorded run sits at an operation, so there is no state to compare.
+            // No checkpoint of the recorded run is at an operation, so there is no state to compare.
             return new Divergence(command.Position, [], command);
         }
     }
@@ -363,8 +373,8 @@ public static class AtmosReplayCheck
             }
             catch (Exception exception) when (exception is InvalidDataException or AtmosReplayCommandDivergedException)
             {
-                // A replay with the hash trail finds the first divergence. When it finds none, the restore's error is
-                // the only report.
+                // A replay with the hash trail finds the first divergence. When it finds no divergence, the error from
+                // the restore is the only report.
                 var divergence = Locate(world, loaded.InitialCheckpoint, loaded.Recording, recorded) ??
                                  (exception is AtmosReplayCommandDivergedException command
                                      ? Divergence.Of(command)
@@ -429,11 +439,11 @@ public static class AtmosReplayCheck
 
         /// <summary>
         ///     Replays <paramref name="recording" /> in <paramref name="world" /> with its hash trail and finds the first
-        ///     position that differs from the recorded run.
+        ///     position that is different from the recorded run.
         /// </summary>
         /// <returns>
-        ///     The first differing trail position, a solver command whose outcome changed, or the head. It is
-        ///     <see langword="null" /> when the replay matches.
+        ///     The first trail position that is different, a solver command with a changed result, or the head. It is
+        ///     <see langword="null" /> when the replay agrees with the recorded run.
         /// </returns>
         private Divergence? Locate(
             AtmosWorld world,
@@ -451,8 +461,9 @@ public static class AtmosReplayCheck
             }
             catch (AtmosReplayDivergedException exception)
             {
-                // The failed replay put the pre-call state back. The overload without a trail stops at the position.
-                // A command whose outcome reads unrecorded state can change it on this second run.
+                // The replay put the pre-call state back when it stopped. The overload without a trail stops at the
+                // position.
+                // When a command reads unrecorded state, its result can change on this second run.
                 try
                 {
                     world.ReplayTo(start, recording.Operations, exception.Position);

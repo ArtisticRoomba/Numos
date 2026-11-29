@@ -44,7 +44,7 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Creates a driver that records every step, for tests that run it twice and compare the step reasons.
+    ///     Makes a driver that records each step, for tests that run the driver two times and compare the step reasons.
     /// </summary>
     public static GeneratorDriver CreateTrackingDriver(IIncrementalGenerator generator)
     {
@@ -55,7 +55,7 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Parses <paramref name="source" /> with the options <see cref="CreateCompilation" /> uses.
+    ///     Parses <paramref name="source" /> with the parse options that <see cref="CreateCompilation" /> uses.
     /// </summary>
     public static SyntaxTree ParseText(string source, string path)
     {
@@ -63,11 +63,11 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Gets the run reasons of the outputs that feed the step tracked as <paramref name="stepName" />.
+    ///     Gets the run reasons of the outputs that are inputs to the tracked step <paramref name="stepName" />.
     /// </summary>
     /// <remarks>
-    ///     A step after a select that reran and produced an equal value is still cached. Only the select's own reason
-    ///     shows that its inputs changed.
+    ///     If a <c>Select</c> step runs again and gives an equal value, the step after it stays cached. Only the run
+    ///     reason of the <c>Select</c> step shows that its inputs changed.
     /// </remarks>
     public static IncrementalStepRunReason[] InputReasons(GeneratorRunResult result, string stepName)
     {
@@ -78,10 +78,11 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Gets the run reasons of every source output except diagnostic reporting.
+    ///     Gets the run reasons of all source outputs, but not of the diagnostic reporter.
     /// </summary>
     /// <remarks>
-    ///     A reporting node reads the compilation to find each diagnostic's syntax tree, so it reruns on every edit.
+    ///     The reporter node reads the compilation to find the syntax tree of each diagnostic, so it runs again after
+    ///     each edit.
     /// </remarks>
     public static IncrementalStepRunReason[] SourceOutputReasons(GeneratorRunResult result)
     {

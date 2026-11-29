@@ -95,7 +95,7 @@ public sealed partial class SolverCommandTests
             () => fire.Ignite(simulation.GetCellRef(chunk, 0), -1f, 600f),
             Throws.TypeOf<ArgumentOutOfRangeException>());
 
-        // The scope released every gate, so the world still works.
+        // The scope released all gates, so the next command and tick run.
         fire.Ignite(simulation.GetCellRef(chunk, 0), 1f, 600f);
         world.Tick();
         var recording = world.StopRecording();
@@ -124,7 +124,7 @@ public sealed partial class SolverCommandTests
 
         Assert.Multiple(() =>
         {
-            // The host gets the exception the body threw, and its stack still starts at the body.
+            // The host gets the exception that the body threw, and its stack trace starts at the body.
             Assert.That(caught, Is.SameAs(fire.LastFailure));
             Assert.That(caught!.StackTrace, Does.Contain("ApplyScorchThenFail"));
 
@@ -159,7 +159,7 @@ public sealed partial class SolverCommandTests
         var recording = world.StopRecording();
         var before = world.ComputeStateHash();
 
-        // The outcome depends on a field the recording does not hold.
+        // A field that the recording does not hold changes the outcome.
         fire.ScorchFails = false;
         var diverged = Record.Exception(() => world.ReplayTo(start, recording)) as AtmosReplayCommandDivergedException;
 
@@ -210,7 +210,7 @@ public sealed partial class SolverCommandTests
         var start = world.CaptureCheckpoint();
         var position = new AtmosTimelinePosition(start.Position.Tick, start.Position.OperationSequence + 1);
 
-        // An empty object with a byte after it. The generated reader rejects it before Apply runs.
+        // The payload is an empty object with one byte after it. The generated reader rejects it before Apply runs.
         var sink = new StateBinarySink();
         sink.BeginObject();
         sink.EndObject();
@@ -416,7 +416,7 @@ public sealed partial class SolverCommandTests
         world.ReplayTo(start, recording);
         Assert.Multiple(() =>
         {
-            // The command that tried to stop the recording threw inside its body, so it is recorded as thrown.
+            // The command that tried to stop the recording threw in its body, so the recording has it as thrown.
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
                 Is.EqualTo(new[]
@@ -846,7 +846,8 @@ public sealed partial class SolverCommandTests
         [NumosIgnore] public AtmosWorldCheckpoint? Saved;
         [NumosIgnore] public Action? Inside;
 
-        // Outside the recording on purpose, so a test can make a replay disagree with the recorded outcome.
+        // This field is not in the recording, so a test can make a replay outcome that is different from the recorded
+        // outcome.
         [NumosIgnore] public bool ScorchFails = true;
         [NumosIgnore] public Exception? LastFailure;
 
@@ -925,8 +926,8 @@ public sealed partial class SolverCommandTests
             Marks++;
         }
 
-        // Chunk data, a marked field, and a component change before the throw. No inlining keeps this frame on the
-        // stack trace the test checks.
+        // The chunk data, a marked field, and a component change before the throw. NoInlining keeps this frame on the
+        // stack trace that the test examines.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private void ApplyScorchThenFail(AtmosCellRef cell, float amount)
         {
@@ -1076,7 +1077,7 @@ public sealed partial class SolverCommandTests
 }
 
 /// <summary>
-///     Counts scorches per simulation, so a command's component write is part of the replayed state.
+///     Counts scorches for each simulation, so the component write of a command is part of the replayed state.
 /// </summary>
 [SimulationComponent(Key)]
 public sealed partial class ScorchLog

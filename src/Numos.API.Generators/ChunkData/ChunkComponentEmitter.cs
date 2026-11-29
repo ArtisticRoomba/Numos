@@ -100,9 +100,9 @@ internal static class ChunkComponentEmitter
 
         if (component.PresenceKey is not null)
         {
-            // The module initializer runs this class constructor, and the presence marker must be registered by then
-            // too, so a file that holds it can load. The marker's own class is file-local, so the initializer can't
-            // name it.
+            // The module initializer runs this class constructor. This constructor runs the constructor of the presence
+            // class, so the presence class registers the presence marker before a file that holds it can load. The
+            // presence class is file-local, so the initializer cannot use its name.
             writer.Line();
             writer.Line("static " + HolderName + "()");
             writer.Open();
@@ -119,8 +119,8 @@ internal static class ChunkComponentEmitter
 
     private static void WritePresenceClass(CodeWriter writer, ChunkComponentModel component, string key)
     {
-        // A file-local class keeps the marker out of Fields and out of reach of user code, so no recorded host call
-        // can target it and no user member name can collide with it.
+        // A file-local class keeps the marker out of Fields and out of user code, so a recorded host call cannot use
+        // the marker. Also, a member name in user code cannot cause a name collision with the presence class.
         writer.Line("/// <summary>");
         writer.Line("///     Holds the hidden saved field that records which chunks and mixture pages have the");
         writer.Line("///     <see cref=\"" + component.TypeDisplay + "\" /> component.");
@@ -193,7 +193,7 @@ internal static class ChunkComponentEmitter
         writer.Line("internal " + ViewName + "(" + sourceType + " " + sourceName + ")");
         writer.Open();
 
-        // Every way to get a view goes through here, so a view always comes with presence.
+        // This constructor makes each view, so a view always makes sure that the presence marker has storage.
         if (component.PresenceKey is not null)
             writer.Line(sourceName + ".Get(" + PresenceReference(component) + ");");
 
@@ -212,8 +212,8 @@ internal static class ChunkComponentEmitter
         string name = component.AccessorName;
         string view = component.TypeDisplay + "." + ViewName;
 
-        // A restore keeps saved storage and drops scratch storage, so only saved storage gives Has a stable answer. A
-        // component without a saved field reads the presence marker instead.
+        // A restore keeps saved storage and discards scratch storage, so only saved storage gives Has a stable result.
+        // A component without a saved field reads the presence marker.
         ChunkComponentFieldModel? anchor = component.PresenceKey is null
             ? component.Fields.First(static field => !field.Scratch)
             : null;
@@ -455,11 +455,12 @@ internal static class ChunkComponentEmitter
     }
 
     /// <summary>
-    ///     Names the file-local presence class.
+    ///     Gets the name of the file-local presence class.
     /// </summary>
     /// <remarks>
-    ///     The name is longer than the outermost type of the struct's chain and differs from the accessor class, so it
-    ///     is unique in the file. A file-local class can't collide with a type in another file.
+    ///     The name is longer than the name of the outermost type in the struct's chain. It is also different from the
+    ///     accessor class name, so no other type in the file has the same name. A file-local class cannot cause a name
+    ///     collision with a type in a different file.
     /// </remarks>
     private static string PresenceClassName(ChunkComponentModel component)
     {
@@ -468,7 +469,8 @@ internal static class ChunkComponentEmitter
     }
 
     /// <summary>
-    ///     Qualifies the presence class, so a struct member with the same name can't hide it inside the struct.
+    ///     Gets the fully qualified name of the presence class, so the struct code uses the class and not a member
+    ///     with the same name.
     /// </summary>
     private static string PresenceClassReference(ChunkComponentModel component)
     {

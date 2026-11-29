@@ -115,16 +115,16 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Writes the type's schema fingerprint as a constant, and <c>INumosStateSchema</c> over it. A type with
-    ///     <c>INumosState&lt;T&gt;</c> also gets the static form.
+    ///     Writes the schema fingerprint of the type as a constant, and the <c>INumosStateSchema</c> property that gets
+    ///     its value from the constant. A type with <c>INumosState&lt;T&gt;</c> also gets the static property.
     /// </summary>
-    /// <param name="writer">The writer, inside the open type.</param>
+    /// <param name="writer">The writer, in the open type.</param>
     /// <param name="model">The type, with its schema resolved.</param>
-    /// <param name="stateInterface">The <c>INumosState&lt;T&gt;</c> the type implements, or null.</param>
+    /// <param name="stateInterface">The <c>INumosState&lt;T&gt;</c> that the type implements, or null.</param>
     /// <remarks>
-    ///     The constant lets a test read the build-time value by reflection without an instance. When a nested type
-    ///     from another assembly is folded in at run time, the constant covers the field entries alone. Numos reads the
-    ///     whole value through the interface.
+    ///     With the constant, a test can read the build-time value through reflection, without an instance. When
+    ///     generated code folds a nested type from a different assembly into the fingerprint at run time, the
+    ///     constant includes only the field entries. Numos reads the full value through the interface.
     /// </remarks>
     private static void EmitSchema(CodeWriter writer, StateTypeModel model, string? stateInterface)
     {
@@ -407,9 +407,9 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Writes the fingerprint over the whole chain. A type that isn't sealed also gets the schema entries and the
-    ///     fold method a derived class in another assembly reads, and a type whose base class is in another assembly
-    ///     gets a private fold method.
+    ///     Writes the fingerprint of the full chain. A type that is not sealed also gets the schema entries and the
+    ///     fold method, for a derived class in a different assembly. A sealed type with a base class in a different
+    ///     assembly gets a private fold method.
     /// </summary>
     private static void EmitHookedSchema(CodeWriter writer, StateHooksModel hooks, SchemaModel schema)
     {
@@ -440,16 +440,22 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Writes the static method that folds the fingerprint of each nested state type in the chain's fields, by id
-    ///     range.
+    ///     Writes the static method that folds the fingerprint of each nested state type in the fields of the chain,
+    ///     for a range of ids.
     /// </summary>
-    /// <param name="writer">The writer, inside the open type.</param>
-    /// <param name="schema">The fields that hold nested types, and the base class in another assembly, if any.</param>
-    /// <param name="published">
-    ///     Whether a derived class in another assembly can call it. Such a class can't see the fields, so it folds them
-    ///     in through this method, in the gaps between its own fields like the write hook.
+    /// <param name="writer">The writer, in the open type.</param>
+    /// <param name="schema">
+    ///     The fields that hold nested types, and the base class in a different assembly, if there is one.
     /// </param>
-    /// <param name="hides">Whether a base class has the method, so this one hides it.</param>
+    /// <param name="published">
+    ///     <see langword="true" /> to make the method protected, so a derived class in a different assembly can call
+    ///     it. That class cannot read the fields,
+    ///     so it folds their nested types into its fingerprint through this method. It calls the method for the
+    ///     ranges between its own fields, as with the write hook.
+    /// </param>
+    /// <param name="hides">
+    ///     <see langword="true" /> to add the <c>new</c> modifier, because a base class has the method.
+    /// </param>
     private static void EmitFoldMethod(CodeWriter writer, SchemaModel schema, bool published, bool hides)
     {
         string signature = "static " + (hides ? "new " : "") + "ulong " + SchemaFingerprints.FoldMethodName +

@@ -71,13 +71,14 @@ internal sealed class AtmosSolverExecutionContext
     internal int Interval { get; private set; }
 
     /// <summary>
-    ///     The ticks since the running stage last ran. <see cref="DeltaTime" /> is this gap in seconds.
+    ///     The ticks since the running stage last ran. <see cref="DeltaTime" /> is the same time in seconds.
     /// </summary>
     internal long ElapsedTicks { get; private set; }
 
     /// <summary>
-    ///     How many default thermal intervals the running stage covers, from
-    ///     <see cref="BuiltInStageSchedule.ThermalStepScale" />. Exactly 1 at the default cadence.
+    ///     The number of default thermal intervals in the time step of the running stage, from
+    ///     <see cref="BuiltInStageSchedule.ThermalStepScale" />.
+    ///     At the default thermal interval, the value is 1 bit for bit.
     /// </summary>
     internal Scalar ThermalStepScale => BuiltInStageSchedule.ThermalStepScale(ElapsedTicks, TickRate);
 
@@ -87,7 +88,7 @@ internal sealed class AtmosSolverExecutionContext
     internal int TickRate { get; }
 
     /// <summary>
-    ///     Sets the interval, elapsed ticks, and gas time the next stage sees.
+    ///     Prepares this context for the next stage of the tick.
     /// </summary>
     internal void BeginStage(int interval, long elapsedTicks, Second deltaTime)
     {

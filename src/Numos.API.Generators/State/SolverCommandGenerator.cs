@@ -11,11 +11,12 @@ namespace Numos.API.Generators.State;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Output is one file per class. Each command method encodes its arguments with the state codecs, runs the
-///         author's <c>Apply{Name}</c> inside an <c>AtmosSolverCommandScope</c>, and hands the payload to the scope
-///         with the outcome. <c>InvokeCommand</c> switches on the command id, decodes the payload the same way, and
-///         calls <c>Apply{Name}</c>. It hands back what <c>Apply{Name}</c> threw, so replay can compare the outcome
-///         with the recorded one. A module initializer registers the wire names, so a replay error can print them.
+///         Output is one file per class. Each command method encodes its arguments with the state codecs and runs the
+///         author's <c>Apply{Name}</c> in an <c>AtmosSolverCommandScope</c>. Then it gives the payload and the result
+///         to the scope. <c>InvokeCommand</c> uses a switch on the command id, decodes the payload with the same
+///         codecs, and calls <c>Apply{Name}</c>. It returns the exception that <c>Apply{Name}</c> threw, so replay can
+///         compare the result with the recorded result. A module initializer registers the wire names, so a replay
+///         error can show them.
 ///     </para>
 ///     <para>
 ///         <c>Apply{Name}</c> may take a leading <c>AtmosWorld</c>. Both calls then pass the world from the scope, so a

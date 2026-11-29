@@ -54,7 +54,7 @@ internal sealed partial class FlareTally
 }
 
 /// <summary>
-///     A solver whose command changes chunk data, a marked field, and a component, then throws on a large flare.
+///     A solver with a command that changes chunk data, a marked field, and a component, then throws on a large flare.
 /// </summary>
 internal sealed partial class FlareCommandSolver : IAtmosWorldSolver
 {
@@ -80,8 +80,9 @@ internal sealed partial class FlareCommandSolver : IAtmosWorldSolver
 }
 
 /// <summary>
-///     A solver whose command throws on every call after the first one in the process. The outcome reads a static that
-///     no recording or checkpoint holds, so a replay of the first call throws where the recorded call returned.
+///     A solver with a command that throws on each call after the first call in the process. The command reads a static
+///     field to get its result. No recording or checkpoint contains that field, so a replay of the first call throws
+///     where the recorded call returned.
 /// </summary>
 internal sealed partial class PulseCommandSolver : IAtmosWorldSolver
 {
@@ -99,7 +100,7 @@ internal sealed partial class PulseCommandSolver : IAtmosWorldSolver
     {
     }
 
-    // Every change comes before the throw, so both outcomes leave the same state. Only the outcome check sees the
+    // Each change occurs before the throw, so the two results give the same state. Only the result check finds the
     // difference.
     private void ApplyPulse(AtmosCellRef cell)
     {
@@ -170,7 +171,7 @@ public sealed class AtmosReplayCheckCommandTests
                 var cell = world.Simulations[0].GetCellRef(new AtmosChunkHandle(Int3.Zero), (ushort)(tick % 16));
                 try
                 {
-                    // Every other flare is too large. It throws after it changed the world, as a host would see it.
+                    // Each second flare is too large. It throws after it changes the world, the same as for a host.
                     world.Services.Get<FlareCommandSolver>().Flare(cell, tick % 14 == 0 ? 2f : 0.5f);
                 }
                 catch (ArgumentOutOfRangeException)
@@ -228,7 +229,7 @@ public sealed class AtmosReplayCheckCommandTests
             PulseCommandSolver.Fired = false;
         }
 
-        // Only the first recorded call returned, and every replay runs after it.
+        // Only the first recorded call returned, and each replay runs after it.
         var pulse = result.Archive!.Recording.Operations.Single();
         Assert.Multiple(() =>
         {

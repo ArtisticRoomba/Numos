@@ -337,7 +337,8 @@ public sealed class OperationCodecGeneratorTests
 
         driver = driver.RunGenerators(edited);
 
-        // The syntax provider and CollectCodes rerun on every edit. A cached plan means both produced equal models.
+        // The syntax provider and CollectCodes run again after each edit. If the plan is cached, the two gave equal
+        // models.
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
         Assert.That(
             GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
@@ -360,7 +361,7 @@ public sealed class OperationCodecGeneratorTests
 
         GeneratorDriver driver = RunCached(compilation);
 
-        // This tree holds the operations and the opcode enum, whose member locations CollectCodes keeps.
+        // This tree holds the operations and the opcode enum. CollectCodes keeps the locations of the enum members.
         SyntaxTree tree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source1.cs");
         CSharpCompilation edited = compilation.ReplaceSyntaxTree(
             tree,

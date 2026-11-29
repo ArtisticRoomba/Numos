@@ -8,13 +8,13 @@ using Numos.API.Generators.State;
 namespace Numos.API.Generators.Tests;
 
 /// <summary>
-///     <c>NUMOSSTATE042</c> and <c>NUMOSSTATE043</c> from <see cref="StateOrderAnalyzer"/>.
+///     <c>NUMOSSTATE042</c>, <c>NUMOSSTATE043</c>, and <c>NUMOSSTATE044</c> from <see cref="StateOrderAnalyzer"/>.
 /// </summary>
 [TestFixture]
 public sealed class StateOrderAnalyzerTests
 {
     /// <summary>
-    ///     Where the set <c>{S}</c> and the dictionary <c>{D}</c> that a use reads come from.
+    ///     The location of the set <c>{S}</c> and the dictionary <c>{D}</c> that an operation reads.
     /// </summary>
     public enum Host
     {
@@ -25,7 +25,8 @@ public sealed class StateOrderAnalyzerTests
     }
 
     /// <summary>
-    ///     What a use needs from the collection it reads. Each level includes the ones before it.
+    ///     The access that an operation must have to the collection that it reads. Each level includes the levels
+    ///     before it.
     /// </summary>
     public enum Needs
     {
@@ -41,7 +42,7 @@ public sealed class StateOrderAnalyzerTests
 
     private static readonly Use[] Uses =
     [
-        // Set uses that cannot see order.
+        // Set operations that cannot read the order.
         new("_ = {S}.Count;", false),
         new("_ = {S}.Contains(1);", false),
         new("_ = {S}.IsSubsetOf(other);", false),
@@ -87,7 +88,7 @@ public sealed class StateOrderAnalyzerTests
         new("_ = {S}.Comparer;", false, Needs.Mutable),
         new("{S} = new HashSet<int>();", false, Needs.Assignable),
 
-        // Set uses that can.
+        // Set operations that can read the order.
         new("foreach (int value in {S}) { }", true),
         new("_ = {S}.GetEnumerator();", true),
         new("_ = {S}.ToList();", true),
@@ -115,7 +116,7 @@ public sealed class StateOrderAnalyzerTests
         new("other.UnionWith({S});", true),
         new("{S}.CopyTo(new int[8]);", true, Needs.Mutable),
 
-        // Dictionary uses that cannot see order.
+        // Dictionary operations that cannot read the order.
         new("_ = {D}.Count;", false),
         new("_ = {D}.ContainsKey(1);", false),
         new("_ = {D}.TryGetValue(1, out _);", false),
@@ -145,7 +146,7 @@ public sealed class StateOrderAnalyzerTests
         new("_ = new SortedDictionary<int, float>({D});", false, Needs.Mutable),
         new("{D} = new Dictionary<int, float>();", false, Needs.Assignable),
 
-        // Dictionary uses that can.
+        // Dictionary operations that can read the order.
         new("foreach (var entry in {D}) { }", true),
         new("_ = {D}.Keys;", true),
         new("_ = {D}.Values;", true),
@@ -545,7 +546,8 @@ public sealed class StateOrderAnalyzerTests
     }
 
     /// <summary>
-    ///     Compiles every use that applies to <paramref name="host" />, each in a local function named for its index.
+    ///     Compiles each operation that is applicable to <paramref name="host" />, each in a local function with its
+    ///     index in the name.
     /// </summary>
     private static ImmutableArray<Diagnostic> Analyze(Host host)
     {
@@ -680,7 +682,7 @@ public sealed class StateOrderAnalyzerTests
     }
 
     /// <summary>
-    ///     Gets the index of the use whose local function holds <paramref name="diagnostic" />, or -1.
+    ///     Gets the index of the operation with the local function that holds <paramref name="diagnostic" />, or -1.
     /// </summary>
     private static int UseIndex(Diagnostic diagnostic)
     {

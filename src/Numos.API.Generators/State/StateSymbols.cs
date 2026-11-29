@@ -95,9 +95,9 @@ internal static class StateSymbols
     /// <remarks>
     ///     <para>
     ///         Two marks are never read. One is on an indexer, which holds no single value. The other is
-    ///         <c>[field: NumosSerialize]</c> on a property, which lands on the backing field. Both used to disappear
-    ///         without a word. The backing field is the member that reports, at its property's location, so each
-    ///         mark is reported once. <c>[NumosScratch]</c> on either one is reported the same way.
+    ///         <c>[field: NumosSerialize]</c> on a property, which the compiler puts on the backing field. The backing
+    ///         field gives the diagnostic, at the location of its property, so each mark gets only one diagnostic.
+    ///         <c>[NumosScratch]</c> on an indexer, and <c>[field: NumosScratch]</c>, get diagnostics in the same way.
     ///     </para>
     ///     <para>
     ///         Call this for every member before the caller's own filters, because those filters drop backing fields

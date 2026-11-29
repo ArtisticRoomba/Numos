@@ -24,27 +24,29 @@ namespace Numos.API.Generators.State;
 ///         fields too. Moving a member between a base and a derived class keeps it.
 ///     </para>
 ///     <para>
-///         The fingerprint then folds in the fingerprint of each nested state type (see <see cref="Combine" />), in
-///         ascending field id order and, within a field, in the order <see cref="AddNestedTypes" /> lists them.
-///         <see cref="SchemaGraph" /> works out each one. A nested type's contribution is its own fingerprint, so
-///         moving it to another assembly keeps the parent's value.
+///         Then the generator folds the fingerprint of each nested state type into this fingerprint (see
+///         <see cref="Combine" />), in ascending field id order. In one field, the types are in the order that
+///         <see cref="AddNestedTypes" /> adds them. <see cref="SchemaGraph" /> calculates each nested fingerprint.
+///         The contribution of a nested type is its own fingerprint, so if you move that type to a different
+///         assembly, the parent keeps its value.
 ///     </para>
 /// </remarks>
 internal static class SchemaFingerprints
 {
     /// <summary>
-    ///     The generated constant that holds the part of the fingerprint the generator computes.
+    ///     The generated constant that holds the part of the fingerprint that the generator calculates.
     /// </summary>
     public const string ConstantName = "__numosSchemaFingerprint";
 
     /// <summary>
-    ///     The generated static method that folds the nested types of a chain of classes restored in place, for a
-    ///     derived class in another assembly.
+    ///     The generated static method that folds the nested types of a chain of classes restored in place into a
+    ///     fingerprint. If the generator cannot calculate the fingerprint of the class at build time, the class calls
+    ///     it for that fingerprint. A derived class in a different assembly can also call it.
     /// </summary>
     public const string FoldMethodName = "FoldNumosSchema";
 
     /// <summary>
-    ///     The run-time twin of <see cref="Combine" />.
+    ///     The run-time method that calculates the same value as <see cref="Combine" />.
     /// </summary>
     public const string CombineMethod = "global::Numos.CoreSim.State.Advanced.NumosState.CombineSchemaFingerprint";
 
@@ -124,15 +126,17 @@ internal static class SchemaFingerprints
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         An array and a list write the same bytes, and so do the two nullable forms, so each pair shares a
-    ///         description. Every set type writes its elements in canonical order, and every dictionary type its keys,
-    ///         so a <c>HashSet&lt;T&gt;</c> and a <c>SortedSet&lt;T&gt;</c> share one too. An enum contributes its
-    ///         underlying primitive, and a quantity alias has already resolved to its storage primitive.
+    ///         An array and a list write the same bytes, and so do the two nullable types, so each pair has the same
+    ///         description. Each set type writes its elements in canonical order, and each dictionary type writes its
+    ///         keys in that order. So a <c>HashSet&lt;T&gt;</c> and a <c>SortedSet&lt;T&gt;</c> also have the same
+    ///         description. An enum gives its underlying primitive. A quantity alias resolves to its storage primitive
+    ///         before this method runs.
     ///     </para>
     ///     <para>
-    ///         A nested state type contributes only the word <c>State</c>, so its name stays out. The fold that follows
-    ///         the field entries adds its schema (see <see cref="SchemaGraph" />). A custom codec contributes its codec
-    ///         type, because the codec alone decides the bytes.
+    ///         A nested state type gives only the word <c>State</c>, so its name is not in the description. After the
+    ///         field entries, the generator folds the fingerprint of the nested type into the fingerprint of the parent
+    ///         type (see <see cref="SchemaGraph" />).
+    ///         A custom codec gives its codec type, because only the codec writes the bytes.
     ///     </para>
     /// </remarks>
     public static string Describe(StateShape shape)
@@ -153,14 +157,14 @@ internal static class SchemaFingerprints
     }
 
     /// <summary>
-    ///     Folds the fingerprint of one nested state type into a fingerprint, exactly as
-    ///     <c>NumosState.CombineSchemaFingerprint</c> does at run time.
+    ///     Folds the fingerprint of one nested state type into a fingerprint. The result is the same as the value that
+    ///     <c>NumosState.CombineSchemaFingerprint</c> calculates at run time.
     /// </summary>
     /// <param name="fingerprint">The fingerprint so far.</param>
     /// <param name="nested">The nested type's fingerprint, or 0 at a back edge.</param>
     /// <returns>
-    ///     FNV-1a (64-bit) continued over the 8 little-endian bytes of <paramref name="nested" />. A result of 0 maps
-    ///     to 1.
+    ///     FNV-1a (64-bit), continued on the 8 little-endian bytes of <paramref name="nested" />. A result of 0
+    ///     becomes 1.
     /// </returns>
     public static ulong Combine(ulong fingerprint, ulong nested)
     {
@@ -174,8 +178,9 @@ internal static class SchemaFingerprints
     }
 
     /// <summary>
-    ///     Adds the nested state types a shape holds to <paramref name="types" />, one entry per place: the shape
-    ///     itself, or its arguments in order (element, key then value, nullable underlying type) at any depth.
+    ///     Adds the nested state types that a shape holds to <paramref name="types" />, with one entry for each
+    ///     position. Each entry is the shape, or one of its arguments in order (element, key then value, nullable
+    ///     underlying type) at all depths.
     /// </summary>
     public static void AddNestedTypes(StateShape shape, List<string> types)
     {

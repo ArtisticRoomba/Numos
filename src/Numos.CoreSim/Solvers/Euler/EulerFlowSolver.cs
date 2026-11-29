@@ -1465,11 +1465,10 @@ internal sealed class EulerFlowSolver : IAtmosSolverStage
     ///     Every call zeroes the momentum of every trace cell. A settle pass (<c>applyFloor</c>) also zeroes every
     ///     cell slower than <see cref="EulerFlowConfig.VelocityFloor" /> divided by the chunk's
     ///     <see cref="AtmosChunk.EulerMomentumScale" />. Damping then scales what is left by
-    ///     <c>max(0, 1 − α·Δt_call)</c> on every call. A floor of zero in <see cref="EulerMixture.ShouldStop" />
-    ///     leaves only the trace test, so a settle pass matches the old per-tick behavior bit for bit. All of this runs
-    ///     before the write-back computes temperatures, so the kinetic energy they remove turns into heat instead
-    ///     of vanishing. The method touches only the tile's voxels, so tiles and chunks run in parallel once
-    ///     <see cref="EulerChunkWorkspace.BeginWriteBack" /> has run for the chunk.
+    ///     <c>max(0, 1 − α·Δt_call)</c> on every call. With a floor of zero, <see cref="EulerMixture.ShouldStop" />
+    ///     applies only the trace test. All of this runs before the write-back computes temperatures, so the kinetic
+    ///     energy that these steps remove becomes heat. The method touches only the tile's voxels, so tiles and chunks
+    ///     run in parallel after <see cref="EulerChunkWorkspace.BeginWriteBack" /> runs for the chunk.
     /// </remarks>
     private static int FloorMomentumAndWriteBack(
         EulerChunkWorkspace workspace, AtmosSolverConfigSnapshot config, EulerFlowConfig settings, Second deltaTime,

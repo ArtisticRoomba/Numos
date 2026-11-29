@@ -200,7 +200,7 @@ public sealed class ChunkComponentDiagnosticTests
     public void AliasMissingFromCatalog_Reports006And007(string? catalog)
     {
         // A quantity alias such as Kelvin is an error type in a project that owns a units catalog. Without a catalog
-        // entry for it, the field is neither unmanaged nor portable.
+        // entry for the alias, the field is not unmanaged and not portable.
         GeneratorHarness.RunChunkData(
             out _,
             out var diagnostics,
@@ -348,7 +348,7 @@ public sealed class ChunkComponentDiagnosticTests
             Has.None.EqualTo("Fire.ChunkComponent.g.cs"));
     }
 
-    // Each other declaration matches the presence marker's definition exactly, which would otherwise share storage.
+    // Each other declaration has the same definition as the presence marker. Without 016, the two can use one storage.
     [TestCase(
         """
         public static partial class Data

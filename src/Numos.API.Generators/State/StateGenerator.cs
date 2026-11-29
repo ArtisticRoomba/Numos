@@ -526,7 +526,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
     /// <summary>
     ///     Gets <paramref name="type" />, then its base classes in this compilation when <paramref name="chain" /> is
-    ///     true, because those share its wire object.
+    ///     <see langword="true" />, because they use the same wire object.
     /// </summary>
     private static IEnumerable<INamedTypeSymbol> WithLocalBases(INamedTypeSymbol type, bool chain)
     {
@@ -717,8 +717,9 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Whether a restore in place can fill a member it can't assign: a non-nullable <c>List&lt;T&gt;</c>, set, or
-    ///     dictionary that <see cref="StateShape.Refill" /> accepts, which it clears and refills.
+    ///     Returns <see langword="true" /> if a restore in place can fill a member that it cannot assign: a
+    ///     non-nullable <c>List&lt;T&gt;</c>, set, or dictionary that <see cref="StateShape.Refill" /> accepts. The
+    ///     restore clears the member and fills it again.
     /// </summary>
     /// <remarks>
     ///     A nullable one is left out, because the data can hold null and only an assignment can write that. An array
@@ -1086,7 +1087,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         }
         else
         {
-            // A type built from data can hold itself, through a list or a nullable member.
+            // A type built from data can hold a value of its own type, through a list or a nullable member.
             model = model with
             {
                 Schema = graph.Model(

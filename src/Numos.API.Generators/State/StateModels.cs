@@ -123,12 +123,13 @@ internal sealed record SchemaEntry(int Id, string WireName, string Description);
 /// <param name="ChainHasFields">Whether the class or a base class has a state field.</param>
 /// <param name="ChainHasBulk">Whether the class or a base class has a field that is not host-editable.</param>
 /// <param name="EmitsSchemaFields">
-///     Whether the class publishes its schema entries as a <c>protected</c> constant, and the fingerprints of their
-///     nested types through a <c>protected</c> fold method, for a derived class in another assembly. Only a class
-///     restored in place that isn't sealed does.
+///     <see langword="true" /> if the class gives its schema entries to a derived class in a different assembly. It
+///     gives the entries as a <c>protected</c> constant, and the fingerprints of their nested types through a
+///     <c>protected</c> fold method. Only a class restored in place that is not sealed does this.
 /// </param>
 /// <param name="HidesSchemaFields">
-///     Whether a base class already has that constant and the fold method, so this class hides them.
+///     <see langword="true" /> if a base class has the schema entries constant and the fold method, so this class
+///     declares them with <c>new</c>.
 /// </param>
 /// <param name="SchemaFields">The constant's text: wire name and description of every entry, each ended by a zero.</param>
 internal sealed record StateHooksModel(
@@ -142,21 +143,24 @@ internal sealed record StateHooksModel(
     string SchemaFields = "");
 
 /// <summary>
-///     The schema fingerprint a generated type reports, and how it reads the part only known at run time.
+///     The schema fingerprint that a generated type gives, and how it reads the part that is known only at run time.
 /// </summary>
 /// <param name="Fingerprint">
-///     The value of the generated constant. It is the whole fingerprint when <paramref name="Expression" /> is null.
-///     Otherwise it covers the field entries alone, and the expression folds in the nested types.
+///     The value of the generated constant. It is the full fingerprint when <paramref name="Expression" /> is null.
+///     If the expression is not null, the constant includes only the field entries, and the expression folds the
+///     nested types into it.
 /// </param>
 /// <param name="Expression">
-///     C# that computes the whole fingerprint from the constant at run time, or null when the generator knows it.
+///     C# that calculates the full fingerprint from the constant at run time, or null when the generator knows the
+///     fingerprint.
 /// </param>
 /// <param name="FoldFields">
 ///     For a class restored in place with the fold method: each field of the chain in this compilation that holds
-///     nested state types, in ascending id order, with the C# of each fingerprint it folds in.
+///     nested state types, in ascending id order. Each field has the C# of each nested fingerprint for it.
 /// </param>
 /// <param name="FoldBase">
-///     The base class in another assembly whose fold method covers the fields this compilation can't see, or null.
+///     The base class in a different assembly, or null. Its fold method includes the fields that this compilation
+///     cannot read.
 /// </param>
 internal sealed record SchemaModel(
     ulong Fingerprint,
@@ -165,7 +169,7 @@ internal sealed record SchemaModel(
     string? FoldBase = null);
 
 /// <param name="Id">The field's wire id.</param>
-/// <param name="Terms">The C# of each nested fingerprint the field folds in, in order.</param>
+/// <param name="Terms">The C# of each nested fingerprint for the field, in order.</param>
 internal sealed record SchemaFoldField(int Id, EquatableArray<string> Terms);
 
 /// <param name="Type">The type to reopen.</param>
@@ -188,7 +192,8 @@ internal sealed record SchemaFoldField(int Id, EquatableArray<string> Terms);
 ///     whose base classes hold no state.
 /// </param>
 /// <param name="Schema">
-///     The schema fingerprint, or null for a base class that only gets hooks. Resolving the declaration fills it in.
+///     The schema fingerprint, or null for a base class that only gets hooks. The generator sets it when it resolves
+///     the declaration.
 /// </param>
 internal sealed record StateTypeModel(
     PartialTypeModel Type,
@@ -268,8 +273,8 @@ internal sealed record StateFieldDeclaration(StateFieldModel Field, string Displ
 /// </param>
 /// <param name="Chain">What the type's base classes add, or null when it derives from object.</param>
 /// <param name="Nested">
-///     The nested state types in this compilation that the type's fields and its base classes' fields reach, for the
-///     fingerprint.
+///     The nested state types in this compilation that the fields of the type and of its base classes contain, for
+///     the fingerprint.
 /// </param>
 internal sealed record StateTypeDeclaration(
     StateTypeModel Prototype,
@@ -323,8 +328,8 @@ internal sealed record StateLevelDeclaration(
 /// </param>
 /// <param name="MetadataSchema">The schema entries a base class in another assembly published.</param>
 /// <param name="FoldBase">
-///     The base class in another assembly, fully qualified, whose fold method folds in the nested types of the fields
-///     it published, or null when there is none.
+///     The fully qualified base class in a different assembly, or null when there is no such base class. Its fold
+///     method folds the nested types of the fields in its schema entries into the fingerprint.
 /// </param>
 internal sealed record StateChainDeclaration(
     EquatableArray<StateLevelDeclaration> Levels,

@@ -194,8 +194,9 @@ public sealed class ChunkComponentGeneratorTests
     [Test]
     public void AllFieldsScratch_HasReadsASavedMarkerThatSurvivesARestore()
     {
-        // A restore drops scratch storage, so a component with no saved field records its presence in a hidden saved
-        // marker. The static member has the presence class's name, so the generated code must qualify that class.
+        // A restore discards scratch storage, so a component with no saved field uses a saved presence marker to record
+        // which chunks have it. The static member has the name of the presence class, so the generated code must use
+        // the fully qualified name of that class.
         const string source = """
                               using System.Collections.Generic;
                               using Numos.API;
@@ -284,8 +285,8 @@ public sealed class ChunkComponentGeneratorTests
 
             Assert.Multiple(() =>
             {
-                // Created on the first tick, still there on the second, and still there after the restore with the
-                // scratch values back at zero.
+                // The probe makes the component on the first tick. The component stays on the second tick, and it
+                // stays after the restore with the scratch values back at zero.
                 Assert.That(seen, Is.EqualTo(new[] { 1f, 3f, 1f, 3f, 1f, 0f }));
                 Assert.That(
                     fields.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
@@ -563,7 +564,8 @@ public sealed class ChunkComponentGeneratorTests
                 () => ChunkField<float>.Register("generator-tests/component-smoke/Density", rollback: true, length: 4),
                 Throws.InvalidOperationException.With.Message.Contains("already registered"));
 
-            // The presence marker of an all-scratch component registers at load too, so a file that holds it loads.
+            // The module initializer also registers the presence marker of an all-scratch component, so a file that
+            // holds the marker can load.
             Assert.That(
                 () => ChunkField<byte>.Register("generator-tests/component-smoke-soot#present"),
                 Throws.InvalidOperationException.With.Message.Contains("already registered"));

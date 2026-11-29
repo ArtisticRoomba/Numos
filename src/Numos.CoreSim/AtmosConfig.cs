@@ -221,28 +221,35 @@ public partial class AtmosConfig : IAtmosConfig
     public Scalar SleepEpsilon { get; set; } = AtmosConfigDefaults.SleepEpsilon;
 
     /// <summary>
-    ///     Effective thermal conductance between adjacent voxels, in joules per kelvin (J/K) per tenth of a second.
+    ///     The effective thermal conductance between adjacent voxels, in joules per kelvin (J/K) for each tenth of a
+    ///     second.
     /// </summary>
     /// <remarks>
-    ///     A tenth of a second is the default interval of the thermal stages. A stage that runs at another interval
-    ///     scales the conductance by its elapsed time. The heat moved per second then agrees with the default cadence
-    ///     to first order. The heat-capacity cap still bounds each edge after the scaling.
-    ///     The simulation applies equal-and-opposite energy transfers to conserve sensible energy. Transfer
-    ///     limiting makes each updated gas-bearing temperature a convex combination of temperatures participating
-    ///     in the solve, preventing negative temperatures and new temperature extrema. Non-finite or nonpositive
-    ///     values disable thermal diffusion.
+    ///     <para>
+    ///         A tenth of a second is the default thermal interval. A stage that runs at a different interval scales
+    ///         the conductance by its time step. Then the heat that moves in each second agrees with the default
+    ///         interval to first order. After the scaling, the heat-capacity cap sets the limit for each edge.
+    ///     </para>
+    ///     <para>
+    ///         The simulation moves equal and opposite quantities of energy, so it conserves sensible energy. A limit
+    ///         on each movement makes each updated gas-bearing temperature a convex combination of the temperatures in
+    ///         the solve. This prevents negative temperatures and new temperature extrema. A non-finite value, or a
+    ///         value of zero or less, disables thermal diffusion.
+    ///     </para>
     /// </remarks>
     [Quantity("heatCapacity")]
     [NumosSerialize]
     public JoulePerKelvin ThermalConductance { get; set; } = AtmosConfigDefaults.ThermalConductance;
 
     /// <summary>
-    ///     Dimensionless fraction of the heat-coupled equilibrium condensation amount applied per tenth of a second.
+    ///     The dimensionless fraction of the heat-coupled equilibrium quantity of condensation that the
+    ///     <c>thermodynamics</c> stage applies in each tenth of a second.
     /// </summary>
     /// <remarks>
-    ///     A tenth of a second is the default interval of the <c>thermodynamics</c> stage. A run that covers
-    ///     <c>s</c> default intervals condenses the fraction <c>1 - (1 - f)^s</c>, so the decay per second does not
-    ///     depend on the interval. Values are clamped to [0, 1]. Non-finite values disable condensation.
+    ///     A tenth of a second is the default interval of the <c>thermodynamics</c> stage. A run that includes
+    ///     <c>s</c> default intervals condenses the fraction <c>1 - (1 - f)^s</c>, so the decay in each second is the
+    ///     same at all intervals. Numos keeps the value in the range [0, 1]. A non-finite value disables
+    ///     condensation.
     /// </remarks>
     [NumosSerialize]
     public Scalar CondensationRateFactor { get; set; } = AtmosConfigDefaults.CondensationRateFactor;
@@ -421,12 +428,13 @@ public partial class AtmosConfig : IAtmosConfig
     }
 
     /// <summary>
-    ///     Resolves the reference thermal conductivity used for a gas, in W/(m·K).
+    ///     Gets the reference thermal conductivity for a gas, in W/(m·K).
     /// </summary>
-    /// <param name="gasId">The gas ID. Unregistered IDs are allowed.</param>
+    /// <param name="gasId">The gas ID. An ID that is not in the gas registry is permitted.</param>
     /// <returns>
-    ///     The gas's configured value when it is finite and positive.
-    ///     Otherwise <see cref="DefaultThermalConductivity" />, or the built-in default if that is invalid too.
+    ///     The configured value of the gas, if it is finite and more than zero. If the gas has no such value, the
+    ///     method returns <see cref="DefaultThermalConductivity" /> if that value is finite and more than zero. In all
+    ///     other conditions, the method returns the built-in default.
     /// </returns>
     public WattsPerMeterKelvin GetThermalConductivity(int gasId)
     {

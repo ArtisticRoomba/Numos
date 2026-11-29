@@ -40,9 +40,9 @@ internal static class AnalyzerHarness
     }
 
     /// <summary>
-    ///     Runs the state, command, dependency, and solver generators, then <see cref="StateOrderAnalyzer"/> over the
-    ///     result, so generated code is in the compilation as it is in a real build. The test fails if a generator
-    ///     reports anything or the result does not compile.
+    ///     Runs the state, command, dependency, and solver generators, then runs <see cref="StateOrderAnalyzer"/> on
+    ///     the result. So the compilation contains the generated code, as in a usual build. An assertion stops the test
+    ///     if a generator gives a diagnostic or if the result does not compile.
     /// </summary>
     public static ImmutableArray<Diagnostic> RunStateOrder(
         IEnumerable<MetadataReference> extraReferences, params string[] sources)
@@ -52,7 +52,7 @@ internal static class AnalyzerHarness
     }
 
     /// <summary>
-    ///     Runs the generators <see cref="RunStateOrder"/> runs and returns the compilation with their output.
+    ///     Runs the generators that <see cref="RunStateOrder"/> runs, and returns the compilation with their output.
     /// </summary>
     public static Compilation Generate(IEnumerable<MetadataReference> extraReferences, params string[] sources)
     {

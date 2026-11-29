@@ -32,23 +32,23 @@ public enum AtmosReplayCheckKind
 }
 
 /// <summary>
-///     Describes the first divergence that one check found.
+///     The first divergence that one check found.
 /// </summary>
-/// <param name="Check">The check that failed.</param>
+/// <param name="Check">The check that found the divergence.</param>
 /// <param name="Position">
-///     The first compared position whose state differs. The divergence happened at this position or after the previous
-///     compared position. For a solver command whose replayed outcome differs, it is the position of the recorded
-///     command.
+///     The first compared position with a different state. The divergence occurred at this position or after the
+///     previous compared position. For a solver command with a different replayed result, it is the position of the
+///     recorded command.
 /// </param>
 /// <param name="Differences">
-///     The fields that differ at <paramref name="Position" />, from <see cref="AtmosWorldCheckpoint.Diff" />. The left
-///     side is the expected state. Empty when the check could not capture both states, which includes a solver command
-///     whose outcome differs.
+///     The fields that are different at <paramref name="Position" />, from <see cref="AtmosWorldCheckpoint.Diff" />.
+///     The left side is the expected state. It is empty when the check could not get the two states. This includes a
+///     solver command with a different result.
 /// </param>
 /// <param name="Message">
-///     A sentence that says what the check compared. For a solver command whose outcome differs, it also holds the
-///     <see cref="AtmosReplayCommandDivergedException" /> message, which names the stage, the command, and both
-///     outcomes.
+///     A sentence that tells what the check compared. For a solver command with a different result, it also contains
+///     the <see cref="AtmosReplayCommandDivergedException" /> message. That message gives the stage, the command, and
+///     the two results.
 /// </param>
 public sealed record AtmosReplayCheckFailure(
     AtmosReplayCheckKind Check,

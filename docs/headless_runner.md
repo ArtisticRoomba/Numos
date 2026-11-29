@@ -115,10 +115,10 @@ Every request needs a version, an id, and an operation:
 - `protocolVersion` must be `2`.
 - `id` is a nonblank string. The runner copies it to the response.
 - `op` selects an operation from the tables below.
-- `simulation` is a name or a numeric id. Without it, the operation uses the active simulation. It is optional on the
-  chunk and voxel operations, `editRegion`, `sampleVoxels`, `exportField`, `renderSlice`, `observe`, `tick`, and the
-  simulation component operations. `tick` uses it only for `probes`. `removeSimulation` and `selectSimulation` require
-  it. Other operations reject it.
+- `simulation` is a name or a numeric id. It is optional on the chunk and voxel operations, `editRegion`,
+  `sampleVoxels`, `exportField`, `renderSlice`, `observe`, `tick`, and the simulation component operations. Without
+  it, these operations use the active simulation. `tick` uses it only for `probes`. `removeSimulation` and
+  `selectSimulation` require it. Other operations reject it.
 
 Every response has `protocolVersion`, `ok`, and the request `id` and `op`. When a project is open, `state` describes it:
 

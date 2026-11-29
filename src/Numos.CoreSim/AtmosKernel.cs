@@ -25,8 +25,9 @@ internal sealed partial class AtmosKernel : IDisposable
     internal long LastBoundaryTicks;
 
     /// <summary>
-    ///     What the <c>euler-flow</c> stage did during the latest tick, or all zeros when it did not run. Reset
-    ///     when a checkpoint is installed. A checkpoint never holds it.
+    ///     The diagnostics of the last run of the <c>euler-flow</c> stage. The value stays the same on the ticks
+    ///     between runs. It is all zeros before the first run, after a run that has no active chunk, and after Numos
+    ///     installs a checkpoint.
     /// </summary>
     [NumosIgnore]
     internal AtmosFlowDiagnostics LastFlowDiagnostics;

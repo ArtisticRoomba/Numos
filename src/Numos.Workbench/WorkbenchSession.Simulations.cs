@@ -145,12 +145,13 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Repairs the active selection after the set of simulations changed.
+    ///     Corrects the active selection after the set of simulations changes.
     /// </summary>
     /// <remarks>
-    ///     The session calls this after each operation that can add or remove simulations. Call it after any other
-    ///     code changes the world, such as a replay restore. A missing active simulation falls back to the first
-    ///     one. The method keeps every name, because a timeline move can bring a removed simulation back.
+    ///     The session calls this after each operation that can add or remove simulations. Call it also after other
+    ///     code changes the world, for example a replay restore. If the active simulation is missing, the method
+    ///     selects the first simulation. The method keeps all names, because a change of timeline position can put a
+    ///     removed simulation back.
     /// </remarks>
     public void ReconcileSimulations()
     {
@@ -166,12 +167,12 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Gives a new branch a copy of the names of the simulations that are live at its fork.
+    ///     Gives a new branch a copy of the names of the simulations that are in the world at its fork.
     /// </summary>
     /// <remarks>
-    ///     Call it right after the branch is created, while <see cref="_simulationNames" /> still holds the parent's
-    ///     names. Each branch keeps its own names because a child can reuse a simulation id that the parent created
-    ///     after the fork.
+    ///     Call it immediately after you make the branch, when <see cref="_simulationNames" /> contains the names of
+    ///     the parent. Each branch keeps its own names, because a child can make a simulation with the id of a
+    ///     parent simulation from after the fork.
     /// </remarks>
     private void ForkSimulationNames(int childBranchId)
     {
@@ -186,7 +187,7 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Points <see cref="_simulationNames" /> at the names of the selected branch.
+    ///     Sets <see cref="_simulationNames" /> to the names of the selected branch.
     /// </summary>
     private void UseSelectedBranchSimulationNames()
     {

@@ -135,12 +135,13 @@ internal static class GeneratorHarness
 
     /// <summary>
     ///     Runs the generators that <see cref="RunComponents" /> runs, with an optional units catalog as an additional
-    ///     file. Use it for <c>[ChunkData]</c> properties and <c>[ChunkComponent]</c> structs that use a quantity alias.
+    ///     file. Tests use it for <c>[ChunkData]</c> properties and <c>[ChunkComponent]</c> structs with a quantity
+    ///     alias.
     /// </summary>
     /// <remarks>
     ///     Magnitudo's generator does not run here, so the alias stays an unknown type in <paramref name="output" />.
-    ///     Assert on the generator diagnostics and the generated source, not on the output compilation's errors.
-    ///     <c>results[0]</c> belongs to the chunk data generator.
+    ///     A test must examine the generator diagnostics and the generated source, not the errors of the output
+    ///     compilation. <c>results[0]</c> is the result of the chunk data generator.
     /// </remarks>
     public static GeneratorRunResult[] RunChunkData(
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
@@ -178,7 +179,7 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Gets the run reasons of every output of the step tracked as <paramref name="stepName" />.
+    ///     Gets the run reasons of all outputs of the tracked step <paramref name="stepName" />.
     /// </summary>
     public static IncrementalStepRunReason[] StepReasons(GeneratorRunResult result, string stepName)
     {
@@ -189,11 +190,11 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Gets the run reasons of the outputs that feed the step tracked as <paramref name="stepName" />.
+    ///     Gets the run reasons of the outputs that are inputs to the tracked step <paramref name="stepName" />.
     /// </summary>
     /// <remarks>
-    ///     A step after a select that reran and produced an equal value is still cached. Only the select's own reason
-    ///     shows that its inputs changed.
+    ///     If a <c>Select</c> step runs again and gives an equal value, the step after it stays cached. Only the run
+    ///     reason of the <c>Select</c> step shows that its inputs changed.
     /// </remarks>
     public static IncrementalStepRunReason[] InputReasons(GeneratorRunResult result, string stepName)
     {

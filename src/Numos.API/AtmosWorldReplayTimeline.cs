@@ -167,15 +167,15 @@ public sealed class AtmosWorldReplayTimeline
     public AtmosWorldReplayResult? LastReplay { get; private set; }
 
     /// <summary>
-    ///     Gets whether the world sits on a retained state after the last seek, or <see langword="null" /> when the
-    ///     target lies between retained checkpoints.
+    ///     Gets <see langword="true" /> if the world hash after the last seek agrees with the digest of the kept
+    ///     checkpoint at the target. It is <see langword="null" /> when the target is between kept checkpoints.
     /// </summary>
     /// <remarks>
-    ///     A seek onto a retained checkpoint restores that checkpoint. It then compares the world hash with
-    ///     <see cref="AtmosWorldReplayVerificationPoint.Hash" />, which is the checkpoint's own digest. The value is
-    ///     therefore <see langword="true" /> unless the restore itself is broken. No seek replays onto a stored hash, so
-    ///     this value does not detect a replay that diverges. To check a replay, record with a nonzero
-    ///     <see cref="AtmosRecordingOptions.HashInterval" />. Then pass that recording to
+    ///     A seek onto a kept checkpoint restores that checkpoint. Then the seek compares the world hash with
+    ///     <see cref="AtmosWorldReplayVerificationPoint.Hash" />, which is the digest of that checkpoint. As a result,
+    ///     the value is <see langword="true" /> unless the restore is defective. No seek replays onto a stored hash, so
+    ///     this value does not find a replay that does not agree with the recording. To do a check of a replay, record
+    ///     with a nonzero <see cref="AtmosRecordingOptions.HashInterval" />. Then give that recording to
     ///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" />.
     /// </remarks>
     public bool? IsVerified { get; private set; }
@@ -689,12 +689,12 @@ public sealed class AtmosWorldReplayTimeline
 }
 
 /// <summary>
-///     Pairs a retained complete world checkpoint with its digest.
+///     Puts a kept checkpoint of the complete world together with its digest.
 /// </summary>
-/// <param name="Checkpoint">Immutable complete world continuation state.</param>
+/// <param name="Checkpoint">The immutable continuation state of the complete world.</param>
 /// <param name="Hash">
-///     The digest of <paramref name="Checkpoint" />, computed once when the timeline retains it, so readers need not
-///     hash the checkpoint again.
+///     The digest of <paramref name="Checkpoint" />. The timeline calculates it one time, when it keeps the checkpoint,
+///     so it is not necessary for readers to calculate the digest of the checkpoint again.
 /// </param>
 public sealed record AtmosWorldReplayVerificationPoint(
     AtmosWorldCheckpoint Checkpoint,

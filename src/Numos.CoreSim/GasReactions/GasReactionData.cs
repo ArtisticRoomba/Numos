@@ -57,11 +57,11 @@ internal sealed class GasReactionData(int gasId, string gasName, int reactionCou
     }
 
     /// <summary>
-    ///     Copies <paramref name="entries" /> sorted by gas name, ordinally.
+    ///     Copies <paramref name="entries" /> and sorts the copy by gas name, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     A reaction sorts its constructor arguments with this and walks the copy. Its frozen collections can
-    ///     enumerate in another order after a restore, so it never walks them.
+    ///     A reaction sorts its constructor arguments with this method and enumerates the copy. After a restore, its
+    ///     frozen collections can enumerate in a different order, so the reaction does not enumerate them.
     /// </remarks>
     internal static KeyValuePair<GasProperties, TValue>[] SortByName<TValue>(
         IEnumerable<KeyValuePair<GasProperties, TValue>> entries)

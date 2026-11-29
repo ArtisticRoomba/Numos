@@ -10,8 +10,8 @@ namespace Numos.CoreSim.Solvers;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The totals are transient scratch. They are not checkpointed. The simulation's solver data storage drops
-///         them on restore and on a config change, and the next refresh rebuilds them from the chunk fields.
+///         The totals are transient scratch data. The solver data storage of the simulation discards them on a restore
+///         and on a configuration change, and the next refresh builds them again from the chunk fields.
 ///     </para>
 ///     <para>
 ///         <see cref="TryGet" /> accepts a chunk's totals only when nothing can have changed its moles since the

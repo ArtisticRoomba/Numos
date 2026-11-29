@@ -3,32 +3,33 @@ using Numos.CoreSim.Replay;
 namespace Numos.API;
 
 /// <summary>
-///     Thrown when a replayed solver command has another outcome than the recorded call: it returns where the recorded
-///     call threw, or it throws where the recorded call returned.
+///     The exception that replay throws when a replayed solver command has a different result from the recorded call.
+///     The replayed call returns where the recorded call threw, or throws where the recorded call returned.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> throws this after it restores
-///         the state the world had before the call. The command's <c>Apply{Name}</c> read something that the recording
-///         does not hold, such as a static field, an unmarked solver field, or host state outside Numos.
+///         <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> throws this exception after it
+///         restores the state that the world had before the ReplayTo call. The <c>Apply{Name}</c> of the command read
+///         something that the recording does not contain. Examples are a static field, an unmarked solver field, and
+///         host state that is not in Numos.
 ///     </para>
 ///     <para>
-///         <see cref="Exception.InnerException" /> holds the exception that the replayed <c>Apply{Name}</c> threw. It is
-///         <see langword="null" /> when the recorded call threw and the replayed one returned. A hash mismatch throws
-///         <see cref="AtmosReplayDivergedException" /> instead.
+///         <see cref="Exception.InnerException" /> contains the exception that the replayed <c>Apply{Name}</c> threw.
+///         It is <see langword="null" /> when the recorded call threw and the replayed call returned. When the hashes
+///         do not agree, replay throws <see cref="AtmosReplayDivergedException" /> and not this exception.
 ///     </para>
 /// </remarks>
 public sealed class AtmosReplayCommandDivergedException : InvalidOperationException
 {
     /// <summary>
-    ///     Creates the exception for one recorded command.
+    ///     Makes the exception for one recorded command.
     /// </summary>
-    /// <param name="stage">The stage name the operation targets.</param>
-    /// <param name="command">The command's wire name.</param>
-    /// <param name="recordedThrow">Whether the recorded call threw.</param>
+    /// <param name="stage">The name of the stage that the operation is for.</param>
+    /// <param name="command">The wire name of the command.</param>
+    /// <param name="recordedThrow"><see langword="true" /> if the recorded call threw.</param>
     /// <param name="position">The timeline position of the recorded operation.</param>
     /// <param name="innerException">
-    ///     The exception the replayed <c>Apply{Name}</c> threw, or <see langword="null" /> when it returned.
+    ///     The exception that the replayed <c>Apply{Name}</c> threw, or <see langword="null" /> when it returned.
     /// </param>
     /// <exception cref="ArgumentNullException">
     ///     <paramref name="stage" /> or <paramref name="command" /> is <see langword="null" />.
@@ -48,17 +49,18 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     }
 
     /// <summary>
-    ///     Gets the stage name the recorded operation targets.
+    ///     Gets the name of the stage that the recorded operation is for.
     /// </summary>
     public string Stage { get; }
 
     /// <summary>
-    ///     Gets the command's wire name, or <c>#</c> and its id when no loaded assembly registered the name.
+    ///     Gets the wire name of the command, or <c>#</c> and the command id when no loaded assembly registered the
+    ///     name.
     /// </summary>
     public string Command { get; }
 
     /// <summary>
-    ///     Gets whether the recorded call threw. The replayed call had the other outcome.
+    ///     Gets <see langword="true" /> if the recorded call threw. The replayed call had the other result.
     /// </summary>
     public bool RecordedThrow { get; }
 

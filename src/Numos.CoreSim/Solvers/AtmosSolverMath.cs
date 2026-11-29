@@ -148,7 +148,7 @@ internal static class AtmosSolverMath
     ///     <see cref="CalculateBulkPressureTransfer" /> pressure as moles at the upstream temperature.
     /// </summary>
     /// <remarks>
-    ///     A nonpositive or NaN delta moves nothing.
+    ///     A delta that is zero, negative, or NaN moves nothing.
     /// </remarks>
     internal static Mole CalculateBulkFlowMoles(
         AtmosSolverConfigSnapshot config, Pascal pressureDelta, Kelvin upstreamTemperature)
@@ -157,11 +157,12 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Same as <see cref="CalculateBulkFlowMoles(AtmosSolverConfigSnapshot, Pascal, Kelvin)" />, with a
-    ///     caller-supplied <c>R / V</c> in place of the configured voxel volume.
+    ///     Calculates the bulk-flow moles as
+    ///     <see cref="CalculateBulkFlowMoles(AtmosSolverConfigSnapshot, Pascal, Kelvin)" /> does, but with an
+    ///     <c>R / V</c> from the caller, not the <c>R / V</c> of the configured voxel volume.
     /// </summary>
     /// <remarks>
-    ///     A nonpositive or NaN delta moves nothing.
+    ///     A delta that is zero, negative, or NaN moves nothing.
     /// </remarks>
     internal static Mole CalculateBulkFlowMoles(
         AtmosSolverConfigSnapshot config, Pascal pressureDelta, Kelvin upstreamTemperature,
@@ -175,12 +176,13 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Scales the configured thermal conductance to a run that covers <paramref name="stepScale" /> default thermal
+    ///     Scales the configured thermal conductance to a run of <paramref name="stepScale" /> default thermal
     ///     intervals.
     /// </summary>
     /// <remarks>
-    ///     A scale of 1 returns the conductance unchanged. An overflow saturates at <see cref="float.MaxValue" />, so
-    ///     the heat-capacity cap in <see cref="CalculateThermalConductance" /> still bounds every edge.
+    ///     At a scale of 1, the method returns the conductance with no change. A result that overflows becomes
+    ///     <see cref="float.MaxValue" />, so the heat-capacity cap in <see cref="CalculateThermalConductance" /> sets
+    ///     the limit for each edge.
     /// </remarks>
     internal static JoulePerKelvin ScaleThermalConductance(JoulePerKelvin thermalConductance, Scalar stepScale)
     {

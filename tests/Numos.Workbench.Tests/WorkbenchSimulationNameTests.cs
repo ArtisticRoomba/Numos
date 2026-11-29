@@ -29,7 +29,7 @@ public sealed class WorkbenchSimulationNameTests
     }
 
     /// <summary>
-    ///     Ticks twice, adds "Deck" at tick 2, and ticks twice more, so tick 1 shows a world without it.
+    ///     Runs two ticks, adds "Deck" at tick 2, and runs two more ticks, so tick 1 shows a world without it.
     /// </summary>
     private static AtmosSimulationId AddDeckAfterTickTwo(WorkbenchSession session)
     {
@@ -133,7 +133,8 @@ public sealed class WorkbenchSimulationNameTests
             session.SaveReplay(path);
         }
 
-        // Rewrite the file with raw names so that the loader sees what an older or foreign writer could produce.
+        // Write the file again with raw names, so that the loader reads what a writer from a previous version or a
+        // different program can write.
         var document = NumosReplayFile.Load(path + ".numos");
         string edited = Path.Combine(_directory, "names-raw.numos");
         var raw = new Dictionary<AtmosSimulationId, string>

@@ -197,7 +197,7 @@ internal static partial class AtmosWorldReplayCodec
         return new InvokeAtmosSolverCommandOperation(solver, command, payload);
     }
 
-    // The thrown form has the same fields, so only the opcode tells the two apart.
+    // The thrown operation has the same fields, so the opcode is the only difference between the two.
     private static void WriteInvokeAtmosSolverCommandThrownOperation(
         BinaryWriter writer,
         InvokeAtmosSolverCommandThrownOperation operation)

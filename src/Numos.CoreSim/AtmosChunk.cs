@@ -59,25 +59,25 @@ internal class AtmosChunk
     public int ActiveGasCount;
 
     /// <summary>
-    ///     Advances on every write of <see cref="VoxelRoomMap" /> made inside this class and at the end of every
-    ///     <see cref="RebuildActiveAirIndices" />. Solvers that derive geometry from the room map and the
-    ///     active-air list compare it to know when to rebuild. It is not checkpointed.
+    ///     Increases on each write of <see cref="VoxelRoomMap" /> in this class and at the end of each
+    ///     <see cref="RebuildActiveAirIndices" />. Solvers that calculate geometry from the room map and the
+    ///     active-air list compare it to know when to build the geometry again.
     /// </summary>
     /// <remarks>
-    ///     The counter only grows, so two reads that match saw the same room map. A raw room-map edit that skips
-    ///     <see cref="RebuildActiveAirIndices" /> leaves it behind. Such an edit was already unsupported, because
-    ///     it leaves the active-air list stale too. A chunk restored from a checkpoint is a new object, so cached
-    ///     geometry must also check the chunk reference and its generation.
+    ///     The counter only increases, so if two reads give the same value, the room map did not change between them.
+    ///     A chunk from a checkpoint restore is a new object, so cached geometry must also compare the chunk reference
+    ///     and its generation.
     /// </remarks>
     [NumosIgnore]
     internal long AirTopologyVersion;
 
     /// <summary>
-    ///     Nonzero while a solver chunk editor has opened this chunk and Numos has not yet repaired it.
+    ///     Is not zero from the time a solver chunk editor opens this chunk until Numos repairs it.
     /// </summary>
     /// <remarks>
-    ///     The editor sets it from any worker. The pipeline reads and clears it on the tick thread after the stage
-    ///     returns, so it is always zero between stages. It is not checkpointed.
+    ///     A worker that opens an editor on this chunk sets the value, and parallel workers can set it at the same
+    ///     time. The pipeline reads and clears it on the tick thread after the stage returns, so it is always zero
+    ///     between stages.
     /// </remarks>
     [NumosIgnore]
     internal int PendingSolverEdit;

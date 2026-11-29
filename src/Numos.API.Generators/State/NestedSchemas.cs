@@ -7,44 +7,46 @@ namespace Numos.API.Generators.State;
 ///     One state field of a nested state type, before alias resolution.
 /// </summary>
 /// <param name="Id">The field's wire id.</param>
-/// <param name="WireName">The name the id hashes.</param>
-/// <param name="Shape">The member's shape, which may still hold quantity aliases.</param>
+/// <param name="WireName">The wire name. The id is a hash of this name.</param>
+/// <param name="Shape">The member's shape, which can contain quantity aliases.</param>
 internal sealed record NestedSchemaField(int Id, string WireName, StateShape Shape);
 
 /// <summary>
-///     A state type in the compilation being generated that another state type holds, with the fields its own
-///     generated code writes.
+///     A state type that a different state type holds, in the compilation that the generator runs on. The fields
+///     are the ones that its own generated code writes.
 /// </summary>
-/// <param name="TypeName">The fully qualified type, the way <see cref="StateShape.Name" /> holds it.</param>
+/// <param name="TypeName">The fully qualified type, in the same format as <see cref="StateShape.Name" />.</param>
 /// <param name="Fields">The type's state fields in ascending id order.</param>
 internal sealed record NestedSchema(string TypeName, EquatableArray<NestedSchemaField> Fields);
 
 /// <summary>
-///     Finds the nested state types that a type's fingerprint folds in at build time.
+///     Finds the nested state types that the generator folds into a type's fingerprint at build time.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each generator sees only its own output, so a parent can't read a nested type's generated fingerprint. This
-///         reads the nested type's fields from its symbols instead, with the member rules
-///         <see cref="StateGenerator" /> applies to a type built from data. Such a type can't derive from another
-///         class, so its own members are all of its state.
+///         A generator reads only the source compilation, which does not contain generated code, so a parent type
+///         cannot read the generated fingerprint of a nested type. This class reads the nested type's fields from its
+///         symbols, with the member rules of <see cref="StateGenerator" /> for a type built from data. Such a type
+///         cannot derive from a different class, so its own members are all of its state.
 ///     </para>
 ///     <para>
-///         Only a type in the same compilation that marks members and isn't a snapshot is read. Its fields are what
-///         its own generated code writes. A type from another assembly is folded in at run time instead, because that
-///         assembly can change after this build. A snapshot's members come from its live type, which only
-///         <see cref="SnapshotGenerator" /> resolves.
+///         This class reads only a type that is in the same compilation, has <c>[NumosSerialize]</c> members, and is
+///         not a snapshot. Its fields are the ones that its own generated code writes. Generated code folds a type
+///         from a different assembly into the fingerprint at run time, because that assembly can change after this
+///         build. A snapshot gets its members from its live type, and only <see cref="SnapshotGenerator" /> resolves
+///         the live type.
 ///     </para>
 /// </remarks>
 internal static class NestedSchemas
 {
     /// <summary>
-    ///     Gets every nested state type the marked members of <paramref name="owners" /> reach, at any depth.
+    ///     Gets each nested state type that the <c>[NumosSerialize]</c> members of <paramref name="owners" />
+    ///     contain, at all depths.
     /// </summary>
-    /// <param name="compilation">The compilation being generated.</param>
-    /// <param name="owners">The types whose marked members to follow, such as a class and its base classes.</param>
+    /// <param name="compilation">The compilation that the generator runs on.</param>
+    /// <param name="owners">The types with the members to examine, for example a class and its base classes.</param>
     /// <param name="cancellationToken">The token to observe.</param>
-    /// <returns>The nested types, ordered by name.</returns>
+    /// <returns>The nested types, sorted by name.</returns>
     public static EquatableArray<NestedSchema> Collect(
         Compilation compilation, IEnumerable<INamedTypeSymbol> owners, CancellationToken cancellationToken)
     {
@@ -81,12 +83,12 @@ internal static class NestedSchemas
     }
 
     /// <summary>
-    ///     Finds the nested state types inside a member type: the type itself, or an element, key, value, or nullable
-    ///     underlying type at any depth.
+    ///     Finds the nested state types in a member type: the member type, or an element, key, value, or nullable
+    ///     underlying type at all depths.
     /// </summary>
     /// <remarks>
-    ///     It looks through every type argument and array element, which covers every wrapper
-    ///     <see cref="StateShape.From" /> accepts. A type the shape rejects only adds an entry nothing looks up.
+    ///     The method examines each type argument and array element. That includes all the wrappers that
+    ///     <see cref="StateShape.From" /> accepts. A type that the shape rejects only adds an entry that no code reads.
     /// </remarks>
     private static void Visit(
         Compilation compilation, ITypeSymbol type, Dictionary<string, NestedSchema?> found,
@@ -123,8 +125,9 @@ internal static class NestedSchemas
     }
 
     /// <summary>
-    ///     Reads one nested type's fields and follows them. A type already seen, or still being read higher up, is
-    ///     skipped, so a type that reaches itself ends the walk.
+    ///     Reads the fields of one nested type, then examines the types of those fields. The method reads each type
+    ///     one time. A type that it reads higher in the recursion counts as found, so a cycle of types stops the
+    ///     recursion.
     /// </summary>
     private static void Add(
         Compilation compilation, INamedTypeSymbol type, Dictionary<string, NestedSchema?> found,

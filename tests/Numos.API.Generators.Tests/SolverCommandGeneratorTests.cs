@@ -358,7 +358,7 @@ public sealed class SolverCommandGeneratorTests
             Assert.That(diagnostics, Is.Empty);
             Assert.That(GeneratorHarness.Errors(output), Is.Empty);
 
-            // Only Apply sits in the try. A throw from Enter or the encoding records nothing.
+            // Only Apply is in the try block. If Enter or the encoding throws, the scope records nothing.
             Assert.That(
                 generated,
                 Does.Contain(
@@ -366,7 +366,8 @@ public sealed class SolverCommandGeneratorTests
                     "__numosScope.CompleteThrown(" + id + ", __numosPayload); throw; } " +
                     "__numosScope.Complete(" + id + ", __numosPayload); }"));
 
-            // The dispatch throws a decode failure itself and hands back only what Apply threw.
+            // The dispatch throws on a decode failure. Through the thrown parameter, it returns only the exception
+            // that Apply threw.
             Assert.That(
                 generated,
                 Does.Contain(

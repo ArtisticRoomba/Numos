@@ -48,7 +48,8 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     }
 
     /// <summary>
-    ///     Runs the state generator and returns each generated type's fingerprint constant, by simple type name.
+    ///     Runs the state generator and returns the fingerprint constant of each generated type, with the simple type
+    ///     name as the key.
     /// </summary>
     private static Dictionary<string, ulong> Constants(params string[] sources)
     {
@@ -203,7 +204,7 @@ public sealed class NestedSchemaFingerprintGeneratorTests
         string solver = Solver("[NumosSerialize] public Tree? Forest; [NumosSerialize] public Node? Root;");
         string changed = types.Replace("int Warmth", "long Warmth");
 
-        // A generator that recursed forever would never return.
+        // A generator with recursion that does not stop cannot return.
         var run = Task.Run(() => (Constants(solver, types), Constants(solver, changed)));
         Assert.That(run.Wait(TimeSpan.FromSeconds(60)), Is.True, "the generator did not finish");
         var (before, after) = run.Result;
@@ -295,7 +296,8 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     }
 
     /// <summary>
-    ///     Builds the library assembly with the state generator, under a fixed name so one app binds to either version.
+    ///     Builds the library assembly with the state generator. The assembly name does not change, so the same app can
+    ///     load each version of the library.
     /// </summary>
     private static byte[] Library(string source)
     {
@@ -317,7 +319,7 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     }
 
     /// <summary>
-    ///     Builds the app against <paramref name="library" /> and returns its generated sources and image.
+    ///     Builds the app with a reference to <paramref name="library" />, and returns its generated sources and image.
     /// </summary>
     private static (GeneratorRunResult Result, byte[] Image) App(byte[] library, string source)
     {
@@ -334,7 +336,8 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     }
 
     /// <summary>
-    ///     Loads the app next to one build of the library and reads the run-time fingerprint of each named app type.
+    ///     Loads the app with one build of the library, and reads the run-time fingerprint of each app type in
+    ///     <paramref name="types" />.
     /// </summary>
     private static ulong[] RunTimeFingerprints(byte[] app, byte[] library, params string[] types)
     {
@@ -368,7 +371,8 @@ public sealed class NestedSchemaFingerprintGeneratorTests
         byte[] version1 = Library(library);
         byte[] version2 = Library(library.Replace("int Heat", "long Heat"));
 
-        // The same schema in this assembly folds in at build time, and the two agree.
+        // The generator folds the same schema in this assembly into the fingerprint at build time, and the two values
+        // agree.
         string flat = Solver("[NumosSerialize] public LocalInner Value;", "FlatSolver") +
                       "\n\npublic readonly partial record struct LocalInner([property: NumosSerialize] int Heat);";
 
@@ -410,7 +414,8 @@ public sealed class NestedSchemaFingerprintGeneratorTests
         byte[] version1 = Library(library);
         byte[] version2 = Library(library.Replace("int Heat", "long Heat"));
 
-        // Fields on both sides of the base's id keep the base's term between the derived class's own.
+        // The derived class has fields with ids before and after the id of the base field.
+        // The fold keeps the term of the base class between their terms.
         const string derived = """
                                public sealed partial class FireSolver : Library.LibrarySolver
                                {

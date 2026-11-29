@@ -33,17 +33,17 @@ namespace Numos.API;
 ///         that calls a command gets an <see cref="InvalidOperationException" /> rather than blocking.
 ///     </para>
 ///     <para>
-///         When <c>Apply{Name}</c> throws, the host calls it made before the throw stay applied. Numos records the call
-///         as one <see cref="InvokeAtmosSolverCommandThrownOperation" /> and then rethrows the same exception. Replay
-///         runs the command again, which repeats those host calls, and expects the same throw. A replayed command that
-///         returns instead, or that throws where the recorded call returned, fails the replay with
-///         <see cref="AtmosReplayCommandDivergedException" />. The outcome must therefore depend only on recorded state
-///         and the arguments. A throw before <c>Apply{Name}</c> runs, such as a call on an unregistered solver,
-///         records nothing.
+///         When <c>Apply{Name}</c> throws, the host calls that it made before the throw keep their effect. Numos
+///         records the call as one <see cref="InvokeAtmosSolverCommandThrownOperation" /> and then throws the same
+///         exception again. Replay runs the command again, so those host calls occur again, and replay must get the
+///         same throw. If a replayed command returns where the recorded call threw, or throws where the recorded
+///         call returned, the replay throws <see cref="AtmosReplayCommandDivergedException" />. The recorded state and
+///         the arguments must be the only inputs to the outcome, because the replay must get the same outcome. If a
+///         step before <c>Apply{Name}</c> throws, for example a call on an unregistered solver, Numos records nothing.
 ///     </para>
 ///     <para>
 ///         A command cannot tick, update, replay, restore, or dispose the world, change the solver layout, or start,
-///         stop, or resume recording.
+///         stop, or continue recording.
 ///     </para>
 ///     <para>
 ///         The recording stores the stage name, the command id, and the arguments. The id hashes the wire name, which

@@ -15,7 +15,7 @@ internal partial struct GeneratedFire
     [NumosScratch] public float Heat;
 }
 
-// Every field is scratch, so a hidden saved marker records which chunks have the component.
+// All fields are scratch, so a saved presence marker records which chunks have the component.
 [ChunkComponent("tests/chunk-component-generated/spark", AccessorName = "TestSpark", ClearOnSleep = true, ClearOnVacuum = true)]
 internal partial struct GeneratedSpark
 {
@@ -306,7 +306,7 @@ public sealed class ChunkComponentGeneratedTests
 
         Assert.Multiple(() =>
         {
-            // Before this tick's write, the restored chunk reads zero in both scratch fields.
+            // Before the write of this tick, the two scratch fields of the restored chunk are zero.
             Assert.That(spark.Seen, Is.EqualTo(new[] { (new Int3(0, 0, 0), 0f, 0) }));
             Assert.That(spark.Present, Is.EqualTo(new[] { true, false }));
             Assert.That(chunks[new Int3(0, 0, 0)], Is.EqualTo(new[] { "tests/chunk-component-generated/spark#present" }));
@@ -333,7 +333,7 @@ public sealed class ChunkComponentGeneratedTests
         var live = world.ComputeStateHash();
         spark.Seen.Clear();
 
-        // The spark is created on the first tick only, so the replayed ticks find it through the checkpoint.
+        // The probe makes the spark only on the first tick, so the replayed ticks find it through the checkpoint.
         world.ReplayTo(checkpoint, recording.Operations, recording.Head);
 
         Assert.Multiple(() =>
@@ -347,7 +347,8 @@ public sealed class ChunkComponentGeneratedTests
     [Test]
     public void AllScratchComponent_MarkerFollowsTheClearOptionsAndIsNotAField()
     {
-        // Registration throws for a different definition, so this succeeds only when the marker matches it.
+        // Registration throws an exception for a different definition, so this call returns only when the marker has
+        // the same definition.
         ChunkField<byte> marker = ChunkField<byte>.Register(
             "tests/chunk-component-generated/spark#present",
             rollback: true,
@@ -434,7 +435,7 @@ public sealed class ChunkComponentGeneratedTests
     }
 
     /// <summary>
-    ///     Creates a spark in the first chunk on tick 1 only, then counts every tick in each chunk that has one.
+    ///     Makes a spark in the first chunk only on tick 1. Then it counts each tick in each chunk that has a spark.
     /// </summary>
     private sealed class SparkProbe(AtmosSimulation simulation)
     {

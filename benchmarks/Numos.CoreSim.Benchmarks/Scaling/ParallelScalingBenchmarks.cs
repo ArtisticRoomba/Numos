@@ -103,14 +103,14 @@ public class DenseChunkParallelScalingBenchmarks : ScalingBenchmarkBase
 }
 
 /// <summary>
-///     Measures Euler transport scaling across enough chunks that every configured worker sweeps whole chunks.
+///     Measures how Euler transport scales on a grid with sufficient chunks for each configured worker to process full
+///     chunks.
 /// </summary>
 /// <remarks>
-///     The Euler stage sizes its schedule from <see cref="ParallelPhase.WorkerCount" /> like
-///     advection does, so the <c>DOTNET_PROCESSOR_COUNT</c> jobs drive both the thread count and the
-///     whole-chunk-versus-tiled choice. <see cref="ParallelPhase.WorkerCountOverride" /> stays
-///     unset here. Every chunk
-///     starts with the workload's pressure and temperature checkerboard, so the whole grid is live.
+///     As advection does, the Euler stage sets its schedule from <see cref="ParallelPhase.WorkerCount" />. Thus the
+///     <c>DOTNET_PROCESSOR_COUNT</c> jobs set the thread count and also the selection between full chunks and tiles.
+///     This benchmark does not set <see cref="ParallelPhase.WorkerCountOverride" />. Each chunk starts with the
+///     pressure and temperature checkerboard of the workload, so all of the grid is active.
 /// </remarks>
 [ParallelScalingConfig]
 [BenchmarkCategory("Full", "ParallelScaling", "EulerParallelScaling")]

@@ -436,7 +436,6 @@ internal class ReactionSolver : IAtmosSolverStage
                             gasChannel.Moles[voxelIndex] = 0;
                     }
 
-                    // Set gas to 0.
                     mixtureVector[gasChannel.GasId] = 0;
                 }
 
@@ -689,7 +688,7 @@ internal class ReactionSolver : IAtmosSolverStage
 
         Array.Clear(reactionSpeeds, 0, reactionCount);
         Array.Clear(intrinsicRates, 0, reactionCount);
-        // Get all reaction speeds. This is sequential.
+        // The code below calculates the reaction speeds in sequence.
         // reactionCount is typically a handful of items, too few to justify a parallel dispatch.
         // That holds especially for one issued once per voxel from inside an already-parallel voxel worker.
         Kelvin temperature = currentTemperature; //to stop warning about the later change of currentTemperature.
@@ -699,7 +698,8 @@ internal class ReactionSolver : IAtmosSolverStage
 
         // How fast a flame can move through this gas, from the intrinsic rate at which its limiting
         // reactant is used up at the flame temperature. Needs the mixture from before the reactions are
-        // applied. Only worked out when it matters, so voxels without any ignition keep the original cost.
+        // applied. A voxel with a flame calculates it here. A voxel without a flame calculates it lower in this
+        // method, and only when its ignition reactions release energy.
         MetrePerSecond flameSpeed = 0f;
         bool sustained = false;
         // The flame moves while the reactions run, so they take place across the average of the burning
@@ -828,9 +828,7 @@ internal class ReactionSolver : IAtmosSolverStage
 
                 Mole consumption = (Mole)accumulatedConsumption;
 
-                // Check how many moles or joules are left after all reactions.
                 Mole postReactionMoles = mixtureVector[i] + consumption;
-                // If negative and more critical than the current worst, mark it.
                 if (postReactionMoles < criticalValue)
                 {
                     criticalValue = postReactionMoles;
@@ -850,7 +848,6 @@ internal class ReactionSolver : IAtmosSolverStage
 
                 foreach (var (reactionId, _) in gasData[criticalIndex].ConsumingReactions)
                 {
-                    // Select the lower reaction speed.
                     reactionSpeeds[reactionId] = MathF.Min(reactionSpeeds[reactionId], reactionSpeeds[reactionId] * scale);
                     if (reactionSpeeds[reactionId] < 1e-10f)
                         reactionSpeeds[reactionId] = 0;

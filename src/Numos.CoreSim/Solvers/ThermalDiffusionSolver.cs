@@ -29,7 +29,8 @@ internal sealed class ThermalDiffusionSolver
     ///     This is the same gate as <see cref="PhaseChangeSolver" /> and <see cref="ReactionSolver" />.
     /// </param>
     /// <param name="stepScale">
-    ///     How many default thermal intervals this run covers. The configured conductance is scaled by it.
+    ///     The number of default thermal intervals in this run. The solver scales the configured conductance by this
+    ///     number.
     /// </param>
     /// <returns>The number of events written to <paramref name="boundaryBuffer" />.</returns>
     internal int Solve(

@@ -8,29 +8,32 @@ using Numos.API.Generators.Common;
 namespace Numos.API.Generators.ChunkData;
 
 /// <summary>
-///     Implements <c>[ChunkData]</c> partial properties and generates typed chunk view accessors for them.
+///     Implements <c>[ChunkData]</c> partial properties and writes chunk accessors for them.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each property gets a body that returns a <c>ChunkField&lt;T&gt;</c> registered from a nested holder class,
-///         and a C# 14 extension property on <c>AtmosSolverChunk</c>. Output is one file per declaring type, plus one
-///         module initializer per assembly that registers every field when the assembly loads.
+///         Each property gets a body and a C# 14 extension property on <c>AtmosSolverChunk</c>. The body returns a
+///         <c>ChunkField&lt;T&gt;</c> that a nested holder class registers. The output is one file for each declaring
+///         type, and one module initializer for each assembly. The initializer registers all fields when the assembly
+///         loads.
 ///     </para>
 ///     <para>
-///         The same generator lowers <c>[ChunkComponent]</c> structs to one chunk field per struct field, with a view
-///         type and extension members per struct. Both live here because a component field and a <c>[ChunkData]</c>
-///         property can share a key or an accessor name, and only one pass sees both.
+///         The same generator changes each <c>[ChunkComponent]</c> struct into one chunk field for each struct field.
+///         It also adds a view type and extension members to the struct. The two parts are in one generator because
+///         a component field and a <c>[ChunkData]</c> property can use the same key or accessor name. Only one pass
+///         can find that.
 ///     </para>
 ///     <para>
-///         Per-property checks run in the attribute transform. Key conflicts and accessor collisions need every property in the
-///         compilation, so they run after <c>Collect</c>. That step reruns whenever any <c>[ChunkData]</c> property changes,
-///         but not on unrelated edits. It hands on one location-free model per type, so a file is only rewritten when that
-///         type's output changes.
+///         The checks of each property run in the attribute transform. The key and accessor name checks must compare
+///         all properties in the compilation, so they run after <c>Collect</c>. That step runs again when one
+///         of its inputs changes, for example a <c>[ChunkData]</c> property or a <c>[ChunkComponent]</c> struct. It
+///         does not run again after other edits. It gives one model with no locations for each type, so the generator
+///         writes a file again only when the output of that type changes.
 ///     </para>
 ///     <para>
 ///         Quantity aliases are error types in a project that owns a units catalog (see
-///         <see cref="QuantityAliasCatalog" />). The element-type checks for an error type therefore wait until Numos
-///         combines the declaration with the catalog.
+///         <see cref="QuantityAliasCatalog" />). Thus the element-type checks for an error type wait until Numos
+///         resolves the declaration against the catalog.
 ///     </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]
@@ -283,7 +286,7 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
         if (!transient && !explicitKey)
             diagnostics.Add(DiagnosticInfo.Create(ChunkDataDiagnostics.SavedWithoutKey, attributeLocation, displayName));
 
-        // An error type may be a quantity alias, so its check waits for the catalog (see UnresolvedElementType).
+        // An error type can be a quantity alias, so its check waits for the catalog (see UnresolvedElementType).
         UnresolvedElementType? unresolved = null;
         if (elementType is { TypeKind: TypeKind.Error })
         {
@@ -310,8 +313,8 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
                     elementType.ToDisplayString()));
         }
 
-        // An error type skips this check. A catalog alias always stores a portable primitive. Any other error type
-        // already gets NUMOSCHUNK008.
+        // This check does not apply to an error type. A catalog alias always stores a portable primitive. Other error
+        // types get NUMOSCHUNK008.
         if (!transient &&
             elementType is { IsUnmanagedType: true } &&
             elementType.TypeKind != TypeKind.Error &&
@@ -691,8 +694,9 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
             if (declarations.Length < 2)
                 continue;
 
-            // Any other declaration under a presence key is an error, even an identical one. Shared storage would make
-            // the component present wherever the other declaration has storage.
+            // When another declaration uses the key of a presence marker, the marker is an error. This is also correct
+            // when the other declaration has the same storage as the marker. With the same storage, each chunk where
+            // the other declaration has storage also has the component.
             if (declarations.Any(static declaration => declaration.Presence))
             {
                 foreach (KeyEntry marker in declarations.Where(static declaration => declaration.Presence))
@@ -781,8 +785,9 @@ public sealed partial class ChunkDataGenerator : IIncrementalGenerator
 
     /// <summary>
     ///     One key that a <c>[ChunkData]</c> property, a component field, or a component's presence marker registers.
-    ///     <c>Owner</c> is the declaration to drop when the key conflicts. <c>Presence</c> marks the presence marker
-    ///     of a component with only scratch fields, which must not share its key with anything.
+    ///     <c>Owner</c> is the declaration that the key checks remove when they find an error for the key.
+    ///     <c>Presence</c> is <see langword="true" /> for the presence marker of a component with only scratch fields.
+    ///     No other entry can use the key of that marker.
     /// </summary>
     private sealed record KeyEntry(
         string Key,

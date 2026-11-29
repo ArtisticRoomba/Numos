@@ -66,8 +66,9 @@ public sealed class HeadlessProtocolTests
         Assert.That(run.ErrorCode("tick"), Is.EqualTo("simulationNotCreated"));
     }
 
-    // `count` is a real request property, so the serializer accepts it on every operation. Only the command table
-    // knows that addChunk does not read it. A made-up name would fail in the serializer and prove nothing.
+    // `count` is a property of the request type, so the serializer accepts it on each operation. Only the command
+    // table knows that addChunk does not read it. The serializer rejects a name that the request type does not have,
+    // so that name does not do a test of the command table.
 
     [TestCase("\"count\":3")]
     [TestCase("\"count\":null")]
@@ -85,7 +86,7 @@ public sealed class HeadlessProtocolTests
             Assert.That(run.ErrorCode("bad"), Is.EqualTo("invalidRequest"));
             Assert.That(message, Does.Contain("'count'").And.Contain("'addChunk'"));
 
-            // The serializer path reports exceptionType. This failure comes from the command table instead.
+            // An error from the serializer has exceptionType. This failure is from the command table.
             Assert.That(error.TryGetProperty("exceptionType", out _), Is.False);
             Assert.That(run.Find("bad").GetProperty("state").GetProperty("chunkCount").GetInt32(), Is.Zero);
             Assert.That(run.Result("list").GetProperty("simulations")[0].GetProperty("chunkCount").GetInt32(), Is.Zero);
@@ -138,8 +139,8 @@ public sealed class HeadlessProtocolTests
         });
     }
 
-    // The two lists below are the protocol's operation names. They are typed out so a typo in the command table
-    // cannot hide behind a test that reads the table.
+    // The two lists below contain the operation names of the protocol. These names are text in this file and not
+    // from the table, so a typo in the command table causes a test failure.
 
     private static readonly string[] OperationsWithoutAProject =
         ["hello", "getLog", "createProject", "closeProject", "loadReplay", "exit"];
@@ -162,8 +163,9 @@ public sealed class HeadlessProtocolTests
     {
         string[] all = [.. OperationsNeedingAProject, .. OperationsWithoutAProject];
 
-        // No project is open. A project operation stops at the project check, after the table lookup succeeded.
-        // A project-free operation reaches its handler. `exit` is last because it ends the input.
+        // No project is open. A project operation stops at the project check, after the table lookup finds the
+        // operation. An operation that can run without a project runs its handler. `exit` is last because it is the
+        // end of the input.
         var run = await RunAsync([.. all.Select(op => Request(op, op))]);
 
         Assert.Multiple(() =>

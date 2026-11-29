@@ -40,15 +40,18 @@ internal static class SolverCommandEmitter
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The arguments are encoded before <c>Apply{Name}</c> runs, so a body that mutates an argument cannot change
-    ///         what the recording replays. Fields go in ascending id order, which the reader requires.
+    ///         The generated method encodes the arguments before <c>Apply{Name}</c> runs, so a body that changes an
+    ///         argument cannot change the data that the recording replays. Fields are in ascending id order, because
+    ///         the reader must have that order.
     ///     </para>
     ///     <para>
-    ///         A throw from <c>Enter</c> or the encoding leaves the call unrecorded, because <c>Apply{Name}</c> has not
-    ///         changed anything yet. Only the <c>Apply{Name}</c> call sits in the <see langword="try" />. When it throws,
-    ///         the catch records the call as thrown and rethrows with a bare <see langword="throw" />, so the host gets
-    ///         the same exception object and stack trace. A catch rather than an exception filter records after the
-    ///         body's own <see langword="finally" /> blocks ran, so the baselines see the body's last writes.
+    ///         If <c>Enter</c> or the encoding throws, the scope does not record the call, because <c>Apply{Name}</c>
+    ///         did not run and did not change data. Only the <c>Apply{Name}</c> call is in the
+    ///         <see langword="try" />. When it throws, the catch records the call as thrown. Then it throws the
+    ///         exception again with a bare <see langword="throw" />, so the host gets the same exception object and
+    ///         stack trace. A catch, and not an exception filter, records the call, because the catch runs after the
+    ///         body's own <see langword="finally" /> blocks. So the baselines include the last data that the body
+    ///         wrote.
     ///     </para>
     /// </remarks>
     private static void EmitCommand(CodeWriter writer, SolverCommandModel command)
@@ -97,12 +100,14 @@ internal static class SolverCommandEmitter
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A class whose base has commands overrides the base's hook and hands it every id it doesn't know.
+    ///         If the base class of a class has commands, the class overrides the hook of the base class. It gives that
+    ///         hook each id that it does not know.
     ///     </para>
     ///     <para>
-    ///         The dispatch catches only what <c>Apply{Name}</c> throws and hands it back through the <c>thrown</c>
-    ///         parameter. Replay of a call recorded as thrown expects that exception. A decode failure, or a failure to
-    ///         find the world, throws from the dispatch itself, so replay never mistakes it for the recorded throw.
+    ///         The dispatch catches only the exceptions that <c>Apply{Name}</c> throws, and returns them through the
+    ///         <c>thrown</c> parameter. Replay of a call recorded as thrown must get that exception again. If the
+    ///         dispatch cannot decode the payload or find the world, it throws directly, so replay does not compare
+    ///         that exception with the recorded exception.
     ///     </para>
     /// </remarks>
     private static void EmitInvokeCommand(CodeWriter writer, SolverCommandTypeModel model)

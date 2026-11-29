@@ -532,7 +532,7 @@ public sealed class StateInheritanceGeneratorTests
         GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true, generator: new StateGenerator());
         driver = driver.RunGenerators(compilation);
 
-        // The FireBase files come only from the levels output, so their presence shows the chain path ran.
+        // Only the levels output writes the FireBase files, so if they are there, the chain path ran.
         GeneratorRunResult first = driver.GetRunResult().Results.Single();
         Assert.That(first.Diagnostics, Is.Empty);
         Assert.That(
@@ -568,8 +568,8 @@ public sealed class StateInheritanceGeneratorTests
 
         driver = driver.RunGenerators(edited);
 
-        // The syntax provider reruns its transform on every edit. An exact Cached here means the declarations it
-        // produced, chain included, compared equal, so the resolve step did not rerun.
+        // The syntax provider runs its transform again on each edit. If each step reason here is Cached, the
+        // declarations that it made, with the chain, were equal. So the resolve step did not run again.
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
         Assert.That(
             GeneratorHarness.StepReasons(result, StateGenerator.TypesStepName),
@@ -591,7 +591,8 @@ public sealed class StateInheritanceGeneratorTests
 
         GeneratorDriver driver = RunCached(parseOptions, compilation);
 
-        // The derived declaration holds the base's field locations, so moving only the base still changes it.
+        // The derived declaration holds the field locations of the base class, so if you move only the base class,
+        // the declaration changes.
         SyntaxTree baseTree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source0.cs");
         CSharpCompilation edited = compilation.ReplaceSyntaxTree(
             baseTree,

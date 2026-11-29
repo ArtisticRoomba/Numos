@@ -399,7 +399,9 @@ The marked members behave as follows:
   so Numos never records it.
 
 The generated reader skips field ids it does not know. It leaves members missing from the payload at their current
-value. The reader writes into the existing instance. It clears and refills a `List<T>`, `HashSet<T>`, `SortedSet<T>`,
+value.
+
+The reader writes into the existing instance. It clears and refills a `List<T>`, `HashSet<T>`, `SortedSet<T>`,
 `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` that the solver already holds, and it assigns every
 other member. A sorted collection keeps its comparer, so its order survives the refill. A marked member must be
 assignable unless it is a non-nullable collection of one of those types. Any other `readonly` field, get-only
@@ -429,7 +431,7 @@ therefore flags the solver's saved entries. The nested type's name stays out, so
 type that holds itself, such as a tree node with a list of child nodes, folds a fixed value where it repeats.
 
 The generator folds the nested types of its own project at build time. It reads a nested type from another assembly
-each time Numos asks for the fingerprint, because a mod can update that assembly without rebuilding the parent.
+each time Numos asks for the fingerprint. A mod can update that assembly without a rebuild of the parent.
 
 Restore compares each stored fingerprint with the fingerprint of the receiving type. A difference does not fail the
 restore by default. The overload that takes an `AtmosSchemaCheck` returns the names that differ:
@@ -547,7 +549,7 @@ the legacy stages afterwards. The custom stages are checked by name. Their order
 - A custom stage that only the checkpoint has must be in `AtmosSolverCatalog`. Numos adds it, and its catalog entry
   must declare the checkpoint's neighbor-selection key. The stage gets the world's kept instance when the world had the
   stage before, and a new instance otherwise. The message of a missing name lists every name the catalog lacks.
-- A catalog stage that only the world has is removed. The world keeps its instance.
+- Numos removes a catalog stage that only the world has. The world keeps its instance.
 - A stage registered with `Register` that only the world has fails the restore. Only `Unregister` removes such a stage.
 
 Each failure is an `ArgumentException`. Numos validates everything it can before it changes anything, including the
@@ -694,8 +696,8 @@ the timeline's initial checkpoint stay incorporated at its start tick. Use `Seek
 select the state after a particular operation at that same tick.
 
 A seek normally restores the last retained checkpoint not after the target and replays from there. A seek onto a
-retained checkpoint restores it and replays nothing. While the timeline is inspecting, a forward seek continues from
-the current state if no retained checkpoint lies between the current position and the target. Stepping forward one
+retained checkpoint restores it and replays nothing. While `IsInspecting` is true, a forward seek continues from the
+current state if no retained checkpoint lies between the current position and the target. Stepping forward one
 tick therefore costs one simulated tick.
 
 The first seek stops recording and preserves the live head. `ReturnToHead()` restores that checkpoint and resumes the
@@ -704,12 +706,12 @@ checkpoints, makes the selected state the new head, and resumes recording there.
 
 The Viewer uses this controller for its dockable Timeline panel. Seeking pauses live advancement, disables mutation and
 configuration controls, and refreshes restored presentation state. Checkpoint markers show each retained checkpoint's
-state hash.
+state hash. After a seek, the panel shows the `IsVerified` result.
 
 `IsVerified` is true when the world sits on a retained state: the start, a retained checkpoint, or the head. It is
-null between checkpoints. A seek onto a checkpoint compares the restored state with that checkpoint's own hash, so the
-check only catches a broken restore. No seek replays onto a stored hash, so the timeline does not detect a replay that
-diverges. To check a replay, record a hash trail. `ReplayTo` then checks each trail entry (see
+null between checkpoints. A seek onto a checkpoint compares the restored state with that checkpoint's own hash, so
+the check only catches a broken restore. No seek replays onto a stored hash, so the timeline does not detect a replay
+that diverges. To check a replay, record a hash trail. `ReplayTo` then checks each trail entry (see
 [Record a hash trail to find the first divergent tick](#record-a-hash-trail-to-find-the-first-divergent-tick)).
 
 ## State hashes detect divergence
@@ -995,18 +997,19 @@ A call between ticks follows these steps:
    handed out here does not count as unrecorded access.
 4. When a recording is live, Numos records one `InvokeAtmosSolverCommandOperation` (world opcode 14). If
    `Apply{Name}` threw, Numos records an `InvokeAtmosSolverCommandThrownOperation` (world opcode 17) instead.
-5. Numos takes fresh solver-state and component baselines, so the command's field writes do not come back as a state
-   edit. It then releases the gates, and rethrows when `Apply{Name}` threw.
+5. When a recording is live, Numos takes fresh solver-state and component baselines, so the command's field writes
+   do not come back as a state edit. Numos then releases the gates, and rethrows when `Apply{Name}` threw.
 
-A throw does not undo the calls that `Apply{Name}` made before it, and Numos cannot roll them back. Once the body has
-started, the call is therefore in the recording with its outcome. Replay runs the body again, which repeats the partial
+A throw does not undo the calls that `Apply{Name}` made before it, and Numos cannot roll them back. Once the body
+starts, the call is therefore in the recording with its outcome. Replay runs the body again, which repeats the partial
 changes, and discards the exception that the thrown form expects. The host still gets the original exception object
 with its stack trace. A throw before the body starts, from an unregistered instance or from encoding the arguments,
 records nothing. Validate before the first change, so a rejected call changes nothing.
 
 Replay compares the outcome with the recorded one. A body that returns where the recorded call threw, or throws where
-it returned, read something the recording does not hold, such as a static field or host state. Replay then throws
-`AtmosReplayCommandDivergedException` and restores the state from before `ReplayTo`, as for any other replay failure.
+it returned, read something that the recording does not hold (a static field or host state, for example). Replay then
+restores the state from before `ReplayTo` and throws `AtmosReplayCommandDivergedException`, as for any other replay
+failure.
 The exception names the stage, the wire name, the recorded outcome, and the operation's timeline position. Its inner
 exception is the one the replayed body threw, if there is one.
 
@@ -1028,6 +1031,7 @@ arguments before the body runs. It hands back only an exception that `Apply{Name
 exception from a failure to run the command at all. A missing stage, a stage without commands, or an unknown id throws
 `InvalidOperationException` with the stage and the command name. A payload that does not decode throws
 `InvalidDataException`. Each of these stops the replay, also for a call recorded as thrown, because the body never ran.
+
 The instance must be a stage of a world when the host calls a command, or the call throws. An instance with commands can
 be in only one live world, because the command records into the world that holds it. Commands work on catalog stages and
 on instances passed to `Register`.
@@ -1071,8 +1075,8 @@ work. A hand-written codec pair writes the entry list, because the generator can
 
 ### Adding a new replay opcode
 
-The opcode enums live in Numos.CoreSim and Numos.API, so only Numos adds opcodes. A downstream records its input
-through the paths in [Recorded input from a mod](#recorded-input-from-a-mod).
+The opcode enums live in Numos.CoreSim and Numos.API, so only Numos adds opcodes. A downstream project records its
+input through the paths in [Recorded input from a mod](#recorded-input-from-a-mod).
 
 Two operation families follow the same recipe:
 
@@ -1171,9 +1175,11 @@ without the trail. The current reader rejects a trail whose positions do not mat
 A document with simulation names adds an optional section 5 after the operations and the hash trail. The section holds
 a count, then each simulation's index, generation, and name, in ascending id order. The names come from
 `NumosWorldReplayDocument.SimulationNames`. They are display labels, so they never enter a checkpoint or a state hash. A
-key can name a simulation that the recording creates later. The serializer writes the section only when the dictionary
-has an entry, so a file without names keeps its exact bytes. A reader that does not know the section skips it. The
-current reader rejects an invalid id, an id out of order, and a repeated id.
+key can name a simulation that the recording creates later.
+
+The serializer writes the section only when the dictionary has an entry, so a file without names keeps its exact
+bytes. A reader that does not know the section skips it. The current reader rejects an invalid id, an id out of
+order, and a repeated id.
 
 Viewer branch graphs are session state. Saving writes the selected branch, either through its preserved head or through
 the current inspection position. Save branches individually when more than one future must survive closing the project.

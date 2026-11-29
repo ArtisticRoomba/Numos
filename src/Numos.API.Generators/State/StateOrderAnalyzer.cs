@@ -6,29 +6,35 @@ using Microsoft.CodeAnalysis.Operations;
 namespace Numos.API.Generators.State;
 
 /// <summary>
-///     Reports code that can see the order of a set or dictionary whose order a restore or replay does not keep.
+///     Reports code that can read the order of a set or dictionary when a restore or replay does not keep that order.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A restore refills a set or dictionary in canonical order, and replay decodes a command argument the same
-///         way. The live instance enumerates in an order that depends on its insertion and removal history, which the
-///         BCL types do not expose. So code that enumerates one can take a different path after a restore.
+///         A restore fills a set or dictionary again in canonical order, and replay decodes a command argument in the
+///         same order. A live instance enumerates in an order that is a result of its history of insertions and
+///         removals. The BCL types do not show that history. So code that enumerates one can run a different branch
+///         after a restore.
 ///     </para>
 ///     <para>
-///         The rule covers a <c>[NumosSerialize]</c> field or property, on any type and from any assembly, whose type
-///         is <c>HashSet&lt;T&gt;</c>, <c>Dictionary&lt;TKey, TValue&gt;</c>, their <c>IReadOnly*</c> interfaces, or
-///         their <c>Frozen*</c> forms, unless the attribute names a codec. It also covers a parameter of one of those
-///         types on a <c>[SolverCommand]</c> method or its <c>Apply{Name}</c>. Each reference is checked on its own.
-///         The analyzer does not follow a value it hands out. A sort by the element itself, or by a dictionary's key,
-///         ends the check, because LINQ sorts are stable and there are no ties to keep the restored order.
+///         The rule is applicable to a <c>[NumosSerialize]</c> field or property of type <c>HashSet&lt;T&gt;</c> or
+///         <c>Dictionary&lt;TKey, TValue&gt;</c>, or of their <c>IReadOnly*</c> interfaces or <c>Frozen*</c> types.
+///         It is not applicable when the attribute gives a codec. The type that declares the member, and its
+///         assembly, are not important. The rule is also applicable to a parameter of one of those types on a
+///         <c>[SolverCommand]</c> method or its <c>Apply{Name}</c>.
 ///     </para>
 ///     <para>
-///         The check can't follow a set or dictionary that sits inside another collection, or a sorted one that a
-///         restore has to build. So a declaration rule rejects a set or dictionary held as a list or array element,
-///         a set element, or a dictionary value, and a nullable <c>SortedSet&lt;T&gt;</c> or
-///         <c>SortedDictionary&lt;TKey, TValue&gt;</c>. A last rule warns when a <c>[NumosSerialize]</c> member gets
-///         a <c>SortedSet&lt;string&gt;</c> or a <c>SortedDictionary&lt;string, TValue&gt;</c> without a comparer, and
-///         when an allowed sort orders strings with the default comparer, because both follow the current culture.
+///         The analyzer examines each reference on its own. It does not examine where the value of a reference goes
+///         in other code. A sort by the element, or by the key of a dictionary, stops the check.
+///         LINQ sorts are stable, but such a sort has no ties, so the restored order cannot change its result.
+///     </para>
+///     <para>
+///         The check cannot examine a set or dictionary in a different collection, or a sorted set or dictionary that
+///         a restore must build. So a declaration rule rejects a set or dictionary that is a list or array element, a
+///         set element, or a dictionary value. It also rejects a nullable <c>SortedSet&lt;T&gt;</c> or
+///         <c>SortedDictionary&lt;TKey, TValue&gt;</c>. A last rule gives a warning when a <c>[NumosSerialize]</c>
+///         member gets a <c>SortedSet&lt;string&gt;</c> or a <c>SortedDictionary&lt;string, TValue&gt;</c> without a
+///         comparer. It also gives a warning when a permitted sort sorts strings with the default comparer. In the
+///         two cases, the comparer uses the current culture.
 ///     </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -188,7 +194,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             bool defaultSort = false;
             if (IsOrderFree(context.Operation, dictionary, ref defaultSort))
             {
-                // Element of a set, key of a dictionary.
+                // Type argument 0 is the element of a set or the key of a dictionary.
                 if (defaultSort && ((INamedTypeSymbol)type).TypeArguments[0].SpecialType == SpecialType.System_String)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
@@ -216,8 +222,9 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Reports a <c>SortedSet&lt;string&gt;</c> or <c>SortedDictionary&lt;string, TValue&gt;</c> built without
-        ///     a comparer that initializes or is assigned to a <c>[NumosSerialize]</c> member.
+        ///     Reports a <c>SortedSet&lt;string&gt;</c> or <c>SortedDictionary&lt;string, TValue&gt;</c> that the code
+        ///     builds without a comparer. The analyzer reports it only when it is the initializer or the assigned value
+        ///     of a <c>[NumosSerialize]</c> member.
         /// </summary>
         public void AnalyzeSortedCreation(OperationAnalysisContext context)
         {
@@ -239,8 +246,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Reports a <c>[NumosSerialize]</c> member, or a <c>[SolverCommand]</c> parameter, whose type holds a set
-        ///     or dictionary that the order check can't follow, and a nullable sorted member.
+        ///     Reports a <c>[NumosSerialize]</c> member or a <c>[SolverCommand]</c> parameter with a type that holds a
+        ///     set or dictionary that the order check cannot examine. It also reports a nullable sorted member.
         /// </summary>
         public void AnalyzeDeclaration(SymbolAnalysisContext context)
         {
@@ -302,11 +309,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Finds the first set or dictionary, unordered or sorted, held as a list or array element, a set element,
-        ///     or a dictionary value anywhere inside <paramref name="type" />.
+        ///     Finds the first set or dictionary, unordered or sorted, in <paramref name="type" /> at all depths. It
+        ///     must be a list or array element, a set element, or a dictionary value.
         /// </summary>
         /// <remarks>
-        ///     A nested state type ends the search. Its own members are checked where they are declared.
+        ///     A nested state type stops the search. The analyzer examines its own members where the code declares
+        ///     them.
         /// </remarks>
         private ITypeSymbol? FindNested(ITypeSymbol type)
         {
@@ -324,7 +332,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Gets the element of a list, array, or set, or the value of a dictionary, or nothing for any other type.
+        ///     Gets the element type of a list, array, or set, or the value type of a dictionary. For other types, it
+        ///     gets no types.
         /// </summary>
         private IEnumerable<ITypeSymbol> HeldTypes(ITypeSymbol type)
         {
@@ -369,12 +378,16 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Whether this use of a reference cannot see the order of the collection it reads.
+        ///     Returns <see langword="true" /> if this operation on a reference cannot read the order of the
+        ///     collection.
         /// </summary>
-        /// <param name="reference">The reference, or a conditional access placeholder that stands for it.</param>
-        /// <param name="dictionary">Whether the collection is a dictionary rather than a set.</param>
+        /// <param name="reference">The reference, or a conditional access placeholder for it.</param>
+        /// <param name="dictionary">
+        ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
+        /// </param>
         /// <param name="defaultSort">
-        ///     Set when the use is a sort with the default comparer, which for strings follows the current culture.
+        ///     Receives <see langword="true" /> if the operation is a sort with the default comparer, which uses the
+        ///     current culture for strings.
         /// </param>
         private bool IsOrderFree(IOperation reference, bool dictionary, ref bool defaultSort)
         {
@@ -402,7 +415,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                 case INameOfOperation:
                     return true;
                 case IBinaryOperation binary:
-                    // Reference equality, which includes a null check.
+                    // This is reference equality, which includes a null check.
                     return binary.OperatorKind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals &&
                            binary.OperatorMethod is null;
                 case IIsPatternOperation pattern:
@@ -418,7 +431,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             if (argument.Parameter is not { } parameter)
                 return false;
 
-            // Passing the member as an out argument writes it.
+            // If the code gives the member as an out argument, the call writes it.
             if (unconverted && parameter.RefKind == RefKind.Out)
                 return true;
 
@@ -432,7 +445,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                     IMethodSymbol method = invocation.TargetMethod;
                     if (invocation.Instance is not null)
                     {
-                        // A set predicate on another set reads this one as a set.
+                        // A set predicate on a different set reads this one as a set.
                         string? space = method.ContainingNamespace?.ToDisplayString();
                         return parameter.Ordinal == 0 &&
                                SetPredicates.Contains(method.Name) &&
@@ -457,18 +470,22 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Whether <paramref name="invocation" /> sorts with no ties: <c>Order</c> or <c>OrderDescending</c>, or
-        ///     <c>OrderBy</c> or <c>OrderByDescending</c> with a key selector that returns the element of a set or the
-        ///     <c>Key</c> of a dictionary entry. The comparer, if passed, must be <c>StringComparer.Ordinal</c> or
-        ///     <c>Comparer&lt;T&gt;.Default</c>.
+        ///     Returns <see langword="true" /> if <paramref name="invocation" /> sorts with no ties. That is
+        ///     <c>Order</c> or <c>OrderDescending</c>. It is also <c>OrderBy</c> or <c>OrderByDescending</c> with a key
+        ///     selector that returns the element of a set or the <c>Key</c> of a dictionary entry. If the code gives a
+        ///     comparer, it must be <c>StringComparer.Ordinal</c> or <c>Comparer&lt;T&gt;.Default</c>.
         /// </summary>
         /// <param name="invocation">The sort, with the collection as its first argument.</param>
-        /// <param name="dictionary">Whether the collection is a dictionary rather than a set.</param>
-        /// <param name="defaultComparer">Set when the sort uses the default comparer.</param>
+        /// <param name="dictionary">
+        ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
+        /// </param>
+        /// <param name="defaultComparer">
+        ///     Receives <see langword="true" /> if the sort uses the default comparer.
+        /// </param>
         /// <remarks>
-        ///     Both comparers are total on the distinct elements of a set or the distinct keys of a dictionary under
-        ///     default equality. Another comparer or another key can rank two distinct entries equal. A stable sort
-        ///     then keeps them in the order the collection enumerates them, which a restore changes.
+        ///     The two comparers are total on the different elements of a set, or the different keys of a dictionary,
+        ///     with default equality. A different comparer or key can sort two different entries as equal. A stable
+        ///     sort then keeps them in the order that the collection enumerates them, and a restore changes that order.
         /// </remarks>
         private bool IsTieFreeSort(IInvocationOperation invocation, bool dictionary, out bool defaultComparer)
         {
@@ -536,12 +553,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Classifies a comparer argument that reads <c>StringComparer.Ordinal</c> or
+        ///     Identifies a comparer argument that reads <c>StringComparer.Ordinal</c> or
         ///     <c>Comparer&lt;T&gt;.Default</c> directly.
         /// </summary>
         /// <returns>
         ///     <see langword="true" /> for <c>Comparer&lt;T&gt;.Default</c>, <see langword="false" /> for
-        ///     <c>StringComparer.Ordinal</c>, and <see langword="null" /> for any other comparer.
+        ///     <c>StringComparer.Ordinal</c>, and <see langword="null" /> for all other comparers.
         /// </returns>
         private bool? IsTotalComparer(IOperation value)
         {
@@ -561,11 +578,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Finds the placeholder in <c>access.WhenNotNull</c> that stands for the value of <c>access.Operation</c>.
+        ///     Finds the placeholder for the value of <c>access.Operation</c> in <c>access.WhenNotNull</c>.
         /// </summary>
         /// <remarks>
-        ///     A placeholder belongs to the nearest conditional access that holds it in its <c>WhenNotNull</c>. One in
-        ///     the <c>Operation</c> of a nested access, as in <c>a?.b?.c</c>, belongs to the outer one.
+        ///     A placeholder is part of the nearest conditional access that holds it in its <c>WhenNotNull</c>. A
+        ///     placeholder in the <c>Operation</c> of a nested access, as in <c>a?.b?.c</c>, is part of the outer
+        ///     access.
         /// </remarks>
         private static IConditionalAccessInstanceOperation? FindConditionalInstance(IConditionalAccessOperation access)
         {
@@ -619,8 +637,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Whether <paramref name="symbol" /> has a <c>[NumosSerialize]</c> that names no codec. A codec decides
-        ///     the order itself.
+        ///     Returns <see langword="true" /> if <paramref name="symbol" /> has a <c>[NumosSerialize]</c> with no
+        ///     codec. A codec sets the order of the data that it writes.
         /// </summary>
         private bool IsSerialized(ISymbol symbol)
         {
@@ -645,7 +663,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Whether <paramref name="parameter" /> belongs to a <c>[SolverCommand]</c> method, or to the
+        ///     Returns <see langword="true" /> if <paramref name="parameter" /> is a parameter of a
+        ///     <c>[SolverCommand]</c> method. It also returns <see langword="true" /> for a parameter of the
         ///     <c>Apply{Name}</c> method of a <c>[SolverCommand]</c> method <c>Name</c> in the same type.
         /// </summary>
         private bool IsCommandParameter(IParameterSymbol parameter)
@@ -709,8 +728,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Gets the <c>[NumosSerialize]</c> member that <paramref name="creation" /> initializes or is assigned
-        ///     to, or null.
+        ///     Gets the <c>[NumosSerialize]</c> member that gets its value from <paramref name="creation" /> through an
+        ///     initializer or an assignment. The result is null when there is no such member.
         /// </summary>
         private ISymbol? FindSerializedTarget(IOperation creation)
         {

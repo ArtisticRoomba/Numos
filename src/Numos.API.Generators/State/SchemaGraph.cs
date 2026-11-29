@@ -3,7 +3,8 @@ using Numos.API.Generators.Common;
 namespace Numos.API.Generators.State;
 
 /// <summary>
-///     One fingerprint that a fold takes in: a value the generator knows, or C# that reads it at run time.
+///     One fingerprint to fold into a parent fingerprint: a value that the generator knows, or C# that reads it at
+///     run time.
 /// </summary>
 internal readonly struct SchemaTerm
 {
@@ -19,12 +20,12 @@ internal readonly struct SchemaTerm
     public ulong Value { get; }
 
     /// <summary>
-    ///     Gets the C# that computes the value at run time, or null when the generator knows it.
+    ///     Gets the C# that calculates the value at run time, or null when the generator knows it.
     /// </summary>
     public string? Code { get; }
 
     /// <summary>
-    ///     Gets whether the generator knows the value.
+    ///     Gets <see langword="true" /> if the generator knows the value.
     /// </summary>
     public bool IsConstant => Code is null;
 
@@ -39,19 +40,21 @@ internal readonly struct SchemaTerm
 }
 
 /// <summary>
-///     The nested state types a generator can read, and the fingerprint each one folds into a parent.
+///     The nested state types that a generator can read, and the fingerprint that each one folds into a parent.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A nested type's contribution is its own fingerprint: its field entries, then the contribution of each
-///         nested type it holds. A type in the graph is worked out here, at build time. A type outside it comes from
-///         another assembly, or is a snapshot that <see cref="StateGenerator" /> can't read. Generated code reads it
-///         at run time through <c>NumosState.SchemaFingerprint&lt;T&gt;()</c>. That code never calls back into a type
-///         the graph covers, so the run-time reads can't loop.
+///         The contribution of a nested type is its own fingerprint: its field entries, then the contribution of each
+///         nested type that it holds. The graph calculates the contribution of each type in it here, at build time.
+///         A type that is not in the graph is from a different assembly, or is a snapshot that
+///         <see cref="StateGenerator" /> cannot read. Generated code reads its fingerprint at run time through
+///         <c>NumosState.SchemaFingerprint&lt;T&gt;()</c>. That code does not call into a type that the graph
+///         contains, so the run-time reads cannot make a cycle.
 ///     </para>
 ///     <para>
-///         A type that reaches itself would recurse forever. The walk keeps the types it is inside. A nested type that
-///         is already one of them contributes 0, which no fingerprint equals.
+///         A cycle of nested types can cause recursion that does not stop. So the graph keeps the types that the
+///         recursion is in at this time. A nested type that is one of them has a contribution of 0, and no
+///         fingerprint is 0.
 ///     </para>
 /// </remarks>
 internal sealed class SchemaGraph
@@ -60,12 +63,13 @@ internal sealed class SchemaGraph
 
     private readonly Dictionary<string, Node> _nodes = new(StringComparer.Ordinal);
 
-    // A contribution whose walk met no back edge doesn't depend on the types above it, so it is worked out once. A
-    // type with many paths to the same nested type then costs one walk per type.
+    // If the recursion for a contribution finds no back edge, the contribution is the same for all the types above
+    // it. So the graph calculates it only one time, and a type with many paths to the same nested type does only one
+    // recursion into it.
     private readonly Dictionary<string, SchemaTerm> _settled = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     Builds the graph of the nested types a declaration collected.
+    ///     Builds the graph of the nested types that a declaration collected.
     /// </summary>
     /// <param name="nested">The nested types, with shapes before alias resolution.</param>
     /// <param name="aliases">The units catalog.</param>
@@ -83,10 +87,10 @@ internal sealed class SchemaGraph
     }
 
     /// <summary>
-    ///     Adds a type the generator can read, unless one with that name is already in the graph.
+    ///     Adds a type that the generator can read, unless the graph contains a type with that name.
     /// </summary>
     /// <param name="typeName">The fully qualified type.</param>
-    /// <param name="fields">The type's state fields with resolved shapes, in any order.</param>
+    /// <param name="fields">The type's state fields with resolved shapes. Their order is not important.</param>
     public void Add(string typeName, IEnumerable<(int Id, string WireName, StateShape Shape)> fields)
     {
         if (_nodes.ContainsKey(typeName))
@@ -104,14 +108,16 @@ internal sealed class SchemaGraph
     }
 
     /// <summary>
-    ///     Gets the contribution of every nested type in a type's fields, grouped by field.
+    ///     Gets the contribution of each nested type in the fields of a type, in groups by field.
     /// </summary>
-    /// <param name="fields">The fields whose shapes the generator knows, with resolved shapes, in any order.</param>
-    /// <param name="root">
-    ///     The type that holds the fields, so a field that leads back to it contributes 0, or null for a type no state
-    ///     field can hold.
+    /// <param name="fields">
+    ///     The fields with resolved shapes that the generator knows. Their order is not important.
     /// </param>
-    /// <returns>Each field that holds a nested type, in ascending id order, with one term per place.</returns>
+    /// <param name="root">
+    ///     The type that holds the fields, so that a field that goes back to it has a contribution of 0. This is null
+    ///     for a type that no state field can hold.
+    /// </param>
+    /// <returns>Each field that holds a nested type, in ascending id order, with one term for each position.</returns>
     public List<(int Id, List<SchemaTerm> Terms)> Terms(IEnumerable<(int Id, StateShape Shape)> fields, string? root)
     {
         var path = new HashSet<string>(StringComparer.Ordinal);
@@ -131,12 +137,12 @@ internal sealed class SchemaGraph
     }
 
     /// <summary>
-    ///     Works out the fingerprint model of a type whose fields all live in one class, or in a chain of classes
-    ///     with no fold method.
+    ///     Calculates the fingerprint model of a type with all its fields in one class, or in a chain of classes with
+    ///     no fold method.
     /// </summary>
-    /// <param name="entries">Every schema entry the fingerprint covers.</param>
-    /// <param name="fields">The fields whose shapes the generator knows, with resolved shapes.</param>
-    /// <param name="root">The type itself, or null for a class restored in place.</param>
+    /// <param name="entries">All the schema entries that the fingerprint includes.</param>
+    /// <param name="fields">The fields with resolved shapes that the generator knows.</param>
+    /// <param name="root">The type, or null for a class restored in place.</param>
     public SchemaModel Model(IEnumerable<SchemaEntry> entries, IEnumerable<(int Id, StateShape Shape)> fields, string? root)
     {
         ulong local = SchemaFingerprints.Compute(entries);
@@ -152,12 +158,17 @@ internal sealed class SchemaGraph
     }
 
     /// <summary>
-    ///     Works out the fingerprint model of a class restored in place that has the fold method: one that isn't
-    ///     sealed, or one with a base class in another assembly.
+    ///     Calculates the fingerprint model of a class restored in place that has the fold method. That is a class
+    ///     that is not sealed, or a class with a base class in a different assembly.
     /// </summary>
-    /// <param name="entries">Every schema entry of the chain, a base class in another assembly included.</param>
-    /// <param name="fields">The chain's fields from this compilation, with resolved shapes.</param>
-    /// <param name="foldBase">The base class in another assembly whose fold method covers its fields, or null.</param>
+    /// <param name="entries">
+    ///     All the schema entries of the chain, with the entries of a base class in a different assembly.
+    /// </param>
+    /// <param name="fields">The fields of the chain from this compilation, with resolved shapes.</param>
+    /// <param name="foldBase">
+    ///     The base class in a different assembly, or null. The fold method of that base class folds the nested types
+    ///     of the fields of that base class and of its base classes.
+    /// </param>
     public SchemaModel FoldModel(
         IEnumerable<SchemaEntry> entries, IEnumerable<(int Id, StateShape Shape)> fields, string? foldBase)
     {
@@ -180,8 +191,10 @@ internal sealed class SchemaGraph
     ///     Gets the contribution of one nested type.
     /// </summary>
     /// <param name="typeName">The nested type.</param>
-    /// <param name="path">The types the walk is inside.</param>
-    /// <param name="backEdge">Receives whether the walk below met a type it was already inside.</param>
+    /// <param name="path">The types that the recursion is in at this time.</param>
+    /// <param name="backEdge">
+    ///     Receives <see langword="true" /> if the recursion below this type found a type that the recursion was in.
+    /// </param>
     private SchemaTerm Term(string typeName, HashSet<string> path, out bool backEdge)
     {
         backEdge = false;
@@ -214,7 +227,8 @@ internal sealed class SchemaGraph
     }
 
     /// <summary>
-    ///     Folds terms into a fingerprint. The constant terms before the first run-time one fold at build time.
+    ///     Folds terms into a fingerprint. The method folds the constant terms before the first run-time term at build
+    ///     time.
     /// </summary>
     private static SchemaTerm Fold(ulong local, IReadOnlyList<SchemaTerm> terms)
     {

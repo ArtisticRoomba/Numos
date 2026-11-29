@@ -24,31 +24,33 @@ public static class NumosWorldReplaySerializer
     // Optional, and written only when the recording has hashes, so files without a trail keep their exact bytes.
     private const ushort StateHashesSection = 4;
     private const int StateHashBytes = 3 * sizeof(ulong);
-    // Optional, and written only when the document names a simulation, so nameless files keep their exact bytes.
+    // The section is optional. The serializer writes it only when the document has a simulation name, so files
+    // without names keep the same bytes.
     private const ushort SimulationNamesSection = 5;
-    // Index (4), generation (4), and the length prefix of an empty name (4).
+    // The smallest entry is the index (4), the generation (4), and the length prefix of an empty name (4).
     private const int MinSimulationNameEntryBytes = 12;
     private const ushort RequiredSection = 1;
     private static readonly byte[] Magic = [0x4e, 0x55, 0x4d, 0x4f, 0x53, 0x0d, 0x0a, 0x1a];
 
     /// <summary>
-    ///     Writes a complete-world replay document and leaves the destination open.
+    ///     Writes a complete-world replay document and keeps the destination open.
     /// </summary>
-    /// <param name="destination">Writable destination for one Numos container.</param>
-    /// <param name="document">Portable world replay and provenance metadata.</param>
-    /// <exception cref="ArgumentNullException">A required argument is <see langword="null" />.</exception>
+    /// <param name="destination">The writable destination for one Numos container.</param>
+    /// <param name="document">The portable world replay and the provenance metadata.</param>
+    /// <exception cref="ArgumentNullException">A necessary argument is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
     ///     <paramref name="destination" /> is not writable, or <see cref="NumosWorldReplayDocument.SimulationNames" />
-    ///     holds a key that is not a valid simulation id or a <see langword="null" /> name.
+    ///     contains a key that is not a correct simulation id, or a <see langword="null" /> name.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    ///     The replay holds state the format cannot encode. Examples are a solver configuration without
-    ///     <c>[NumosSerialize]</c> members and a rollback chunk field whose element type is not a primitive or an enum.
+    ///     The replay contains state that the format cannot encode. Examples are a solver configuration without
+    ///     <c>[NumosSerialize]</c> members, and a rollback chunk field with an element type that is not a primitive or
+    ///     an enum.
     /// </exception>
     /// <remarks>
-    ///     Custom world solvers are saved by name, along with any <c>[NumosSerialize]</c> state they hold. Loading such a
-    ///     file works anywhere, but replaying it needs a world with the same solvers registered, through
-    ///     <see cref="AtmosWorldReplayTimeline.Restore" /> rather than <see cref="AtmosWorldReplayTimeline.Import" />.
+    ///     The serializer writes custom world solvers by name, with their <c>[NumosSerialize]</c> state. Each process
+    ///     can load such a file. But a replay of it must have a world that registers the same solvers, through
+    ///     <see cref="AtmosWorldReplayTimeline.Restore" /> and not <see cref="AtmosWorldReplayTimeline.Import" />.
     /// </remarks>
     public static void Serialize(Stream destination, NumosWorldReplayDocument document)
     {
@@ -111,30 +113,31 @@ public static class NumosWorldReplaySerializer
     }
 
     /// <summary>
-    ///     Reads a complete-world replay document and leaves the source open.
+    ///     Reads a complete-world replay document and keeps the source open.
     /// </summary>
-    /// <param name="source">Readable stream containing exactly one world replay container.</param>
+    /// <param name="source">A readable stream that contains only one world replay container.</param>
     /// <param name="options">Optional allocation and payload limits for untrusted input.</param>
     /// <returns>
-    ///     Decoded metadata and detached complete-world archive. <see cref="NumosWorldReplayDocument.SimulationNames" />
-    ///     is <see langword="null" /> when the file has no names section.
+    ///     The decoded metadata and the detached complete-world archive.
+    ///     <see cref="NumosWorldReplayDocument.SimulationNames" /> is <see langword="null" /> when the file has no
+    ///     names section.
     /// </returns>
     /// <remarks>
-    ///     Rollback chunk fields are looked up in the process-wide <c>ChunkField&lt;T&gt;</c> registry, so register every
-    ///     field the file might hold (touch its <c>[ChunkData]</c> property or call <c>ChunkField&lt;T&gt;.Register</c>)
-    ///     before loading.
+    ///     The serializer finds rollback chunk fields in the process-wide <c>ChunkField&lt;T&gt;</c> registry.
+    ///     Before you load a file, register each field that the file can contain. To register a field, read its
+    ///     <c>[ChunkData]</c> property or call <c>ChunkField&lt;T&gt;.Register</c>.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="source" /> is not readable.</exception>
     /// <exception cref="InvalidDataException">
-    ///     The container is malformed, inconsistent, or holds unsupported content such as a single-simulation replay
-    ///     written by an earlier Numos version, or a chunk field whose saved element type or length doesn't match its
-    ///     registration.
+    ///     The container has an incorrect format or parts that do not agree, or it contains unsupported content. An
+    ///     example is a single-simulation replay from a previous Numos version. A chunk field with a saved element type
+    ///     or length that does not agree with its registration is also an example.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    ///     The replay contains host-defined state. Examples are a solver configuration whose key is not registered in
-    ///     <see cref="NumosReplayReadOptions.SolverConfigurations" /> and a rollback chunk field that the process has
-    ///     not registered yet.
+    ///     The replay contains host-defined state. Examples are a solver configuration with a key that is not in
+    ///     <see cref="NumosReplayReadOptions.SolverConfigurations" />, and a rollback chunk field that the process did
+    ///     not register.
     /// </exception>
     public static NumosWorldReplayDocument Deserialize(Stream source, NumosReplayReadOptions? options = null)
     {
@@ -216,7 +219,7 @@ public static class NumosWorldReplaySerializer
 
     /// <summary>
     ///     Validates the container header and decodes the metadata, checkpoint, operation, state hash, and simulation
-    ///     names sections. Unknown optional sections are skipped.
+    ///     names sections. It ignores unknown optional sections.
     /// </summary>
     private static (MetadataPayload Metadata,
         (AtmosWorldCheckpoint Checkpoint, AtmosWorldStateHash InitialHash, AtmosWorldStateHash HeadHash) Checkpoint,
@@ -447,9 +450,9 @@ public static class NumosWorldReplaySerializer
     }
 
     /// <summary>
-    ///     Copies the names into one array sorted by id, so the section bytes do not depend on dictionary enumeration
-    ///     order. Rejects an invalid key, a <see langword="null" /> name, or a repeated key before the caller writes
-    ///     any byte.
+    ///     Copies the names into one array sorted by id, so the section bytes do not change with the dictionary
+    ///     enumeration order. Before the caller writes a byte, this method rejects an incorrect key, a
+    ///     <see langword="null" /> name, or a key that occurs two times.
     /// </summary>
     private static KeyValuePair<AtmosSimulationId, string>[] SnapshotSimulationNames(NumosWorldReplayDocument document)
     {
@@ -476,8 +479,8 @@ public static class NumosWorldReplaySerializer
     }
 
     /// <summary>
-    ///     Writes the simulation names section: a count, then each entry's index, generation, and name, in ascending id
-    ///     order.
+    ///     Writes the simulation names section: a count, then the index, generation, and name of each entry, with the
+    ///     lowest id first.
     /// </summary>
     private static void WriteSimulationNames(BinaryWriter writer, KeyValuePair<AtmosSimulationId, string>[] names)
     {
@@ -491,9 +494,9 @@ public static class NumosWorldReplaySerializer
     }
 
     /// <summary>
-    ///     Reads a simulation names section written by <see cref="WriteSimulationNames" />. The count cannot exceed
-    ///     what the rest of the section can hold, so a corrupt count cannot drive a long loop. Ids must be valid and
-    ///     strictly ascending, which also rejects a repeated id.
+    ///     Reads a simulation names section that <see cref="WriteSimulationNames" /> wrote. The count cannot be more
+    ///     than the remaining bytes of the section can contain, so a corrupt count cannot cause a long loop. Each id
+    ///     must be correct and more than the id before it, so the read also rejects an id that occurs two times.
     /// </summary>
     private static Dictionary<AtmosSimulationId, string> ReadSimulationNames(
         BinaryReader reader,

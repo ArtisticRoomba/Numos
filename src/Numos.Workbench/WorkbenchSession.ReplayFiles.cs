@@ -244,7 +244,7 @@ public sealed partial class WorkbenchSession
                     CoreSimBuildInfo.PackageVersion,
                     CoreSimBuildInfo.GitCommit ?? CoreSimBuildInfo.SourceReference);
 
-                // The job can run on a worker thread, so it gets a copy and not the live map.
+                // The job can run on a worker thread, so it gets a copy and not the map that the session changes.
                 var names = _simulationNames.Count == 0
                     ? null
                     : new Dictionary<AtmosSimulationId, string>(_simulationNames);

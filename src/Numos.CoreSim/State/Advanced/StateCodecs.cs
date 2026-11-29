@@ -777,12 +777,15 @@ public static class StateCodecs
     /// <typeparam name="T">The element type.</typeparam>
     /// <typeparam name="TCodec">The element codec.</typeparam>
     /// <remarks>
-    ///     <para>Sorting allocates, which is fine for configuration but keeps this off per-tick paths.</para>
     ///     <para>
-    ///         A <see cref="SortedSet{T}" /> writes the same bytes as any other set. The data does not hold its
-    ///         comparer, so Numos supports one only as a non-nullable member restored in place. The restore copies the
-    ///         elements into the member's own set, which keeps its comparer. The set that <see cref="Read" /> builds
-    ///         orders by <typeparamref name="TCodec" /> and only carries the elements to that copy.
+    ///         The sort allocates. That is permitted for configuration data, but not in code that runs each tick.
+    ///     </para>
+    ///     <para>
+    ///         A <see cref="SortedSet{T}" /> writes the same bytes as all other sets. The data does not hold its
+    ///         comparer, so Numos can use a sorted set only as a non-nullable member that a restore fills in place. The
+    ///         restore copies the elements into the member's own set, which keeps its comparer. The set that
+    ///         <see cref="Read" /> builds uses the order of <typeparamref name="TCodec" />, and it holds the elements
+    ///         only until the restore copies them.
     ///     </para>
     /// </remarks>
     public readonly struct Set<TSet, T, TCodec> : IStateCodec<TSet>
@@ -875,15 +878,16 @@ public static class StateCodecs
     /// <typeparam name="TValueCodec">The value codec.</typeparam>
     /// <remarks>
     ///     <para>
-    ///         Two keys the dictionary treats as distinct but <typeparamref name="TKeyCodec" /> treats as equal (two
-    ///         gases with the same name) have no canonical order between them. Validate that away before hashing.
+    ///         Two keys that the dictionary keeps as different keys but that <typeparamref name="TKeyCodec" /> compares
+    ///         as equal (for example, two gases with the same name) have no canonical order. You must validate the
+    ///         keys before you hash the dictionary.
     ///     </para>
     ///     <para>
-    ///         A <see cref="SortedDictionary{TKey, TValue}" /> writes the same bytes as any other dictionary. The data
-    ///         does not hold its comparer, so Numos supports one only as a non-nullable member restored in place. The
-    ///         restore copies the entries into the member's own dictionary, which keeps its comparer. The dictionary
-    ///         that <see cref="Read" /> builds orders by <typeparamref name="TKeyCodec" /> and only carries the
-    ///         entries to that copy.
+    ///         A <see cref="SortedDictionary{TKey, TValue}" /> writes the same bytes as all other dictionaries. The
+    ///         data does not hold its comparer, so Numos can use a sorted dictionary only as a non-nullable member that
+    ///         a restore fills in place. The restore copies the entries into the member's own dictionary, which keeps
+    ///         its comparer. The dictionary that <see cref="Read" /> builds uses the order of
+    ///         <typeparamref name="TKeyCodec" />, and it holds the entries only until the restore copies them.
     ///     </para>
     /// </remarks>
     public readonly struct Dictionary<TDictionary, TKey, TKeyCodec, TValue, TValueCodec> : IStateCodec<TDictionary>

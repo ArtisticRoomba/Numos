@@ -7,9 +7,9 @@ namespace Numos.CoreSim.Solvers.Euler;
 ///     out EulerCellState)" />.
 /// </summary>
 /// <remarks>
-///     Velocities are along the grid axes. <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" /> picks the normal and tangential
-///     components for a particular face. A vacuum cell has every field zero, including
-///     <see cref="InverseMass" />, so a caller that finds <see cref="Density" /> zero must not divide by it.
+///     Velocities are along the grid axes. <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />
+///     selects the normal and the tangential components for one face. In a vacuum cell, all fields are zero, also
+///     <see cref="InverseMass" />, so a caller must not divide by <see cref="Density" />.
 /// </remarks>
 internal struct EulerCellState
 {

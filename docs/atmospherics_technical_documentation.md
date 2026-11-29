@@ -1246,8 +1246,9 @@ cross-chunk gradient.
 Thermodynamics runs every 100 ms by default (96 ticks at 960 Hz) to save computation. Each run integrates the time
 since the last one. `ThermalConductance` and `CondensationRateFactor` are defined per default interval. Each run
 scales them by `r = elapsedTicks / defaultInterval`. A host that calls `SetInterval` on the thermal stages therefore
-changes the step size and not the physics. The ratio comes from whole ticks. At the default cadence it is exactly 1, so
-the default results do not change. A thermodynamics run executes these steps:
+changes the step size and not the physics. The ratio comes from whole ticks, and at the default cadence it is exactly 1.
+
+A thermodynamics run executes these steps:
 
 1. Each awake chunk solves intra-chunk thermal diffusion and records its boundary voxels.
 2. Still within that per-chunk pass, phase changes (§8) run on the post-diffusion voxel state, after intra-chunk
@@ -1268,16 +1269,19 @@ Numos solves every edge from one immutable snapshot of temperature `T` and heat 
 
 ```
 g_ij = min(r * ThermalConductance, C_i * C_j / (C_i + C_j))   // pair conductance, J/K
-G_i  = sum(g_ij for every edge incident to i)             // total conductance at voxel i
-s_ij = min(1, C_i / G_i, C_j / G_j)                       // shared limiter
-Q_ij = s_ij * g_ij * (T_i - T_j)                          // energy moved from i to j, J
+G_i  = sum(g_ij for every edge incident to i)                 // total conductance at voxel i
+s_ij = min(1, C_i / G_i, C_j / G_j)                           // shared limiter
+Q_ij = s_ij * g_ij * (T_i - T_j)                              // energy moved from i to j, J
 ```
 
 `C_i C_j / (C_i + C_j)` is the conductance that would bring an isolated pair exactly to equilibrium in one step, so
 `g_ij` never asks for more than that. The step scale `r` (§7.1) applies before this cap, so a long interval still
 cannot overshoot. One run is one explicit step. A run that covers twice the default interval is therefore a coarser step
-and not two default runs. Take two voxels of 2 J/K each at 300 K and 600 K, joined by a 0.05 J/K conductance. After one
-second they reach 360.19 K and 539.81 K at the default interval, and 361.43 K and 538.57 K at twice the interval. The first pass accumulates every voxel's `G`; the second recomputes the same edges
+and not two default runs. For example, two voxels of 2 J/K each start at 300 K and 600 K, with a 0.05 J/K conductance
+between them. After one second they reach 360.19 K and 539.81 K at the default interval, and 361.43 K and 538.57 K at
+twice the interval.
+
+The first pass accumulates every voxel's `G`. The second pass recomputes the same edges
 and buffers equal-and-opposite energy deltas.
 
 Because `s_ij` keeps the total conductance applied at either endpoint at or below that endpoint's heat capacity, each
@@ -1339,11 +1343,11 @@ solve P_vapor(x_eq) = P_sat(T_after(x_eq)),  0 <= x_eq <= n0
 
 f = 1 - (1 - CondensationRateFactor)^r            // r from §7.1, f = CondensationRateFactor when r = 1
 x = x_eq * f
-if x_eq - x <= 0.1 mol: x = x_eq                // finish the tail at once instead of decaying forever
+if x_eq - x <= 0.1 mol: x = x_eq                  // finish the tail at once instead of decaying forever
 ```
 
-`f` is the fraction that `r` default runs would condense toward a fixed `x_eq`. The vapor left after a second then
-does not depend on the interval.
+`f` is the fraction that `r` default runs condense toward a fixed `x_eq`. With a fixed `x_eq`, the vapor left after
+one second then does not depend on the interval.
 
 The solve works on the remaining vapor amount in logarithmic mole space. A bounded Newton iteration (at most 24 steps)
 with a bisection fallback keeps the solution inside `[0, n0]`. It uses double-precision intermediates and avoids an
@@ -1696,11 +1700,12 @@ public sealed partial class PipeNetwork
 ```
 
 The state generator treats the class like a class solver. It writes `INumosStateTarget`, so a restore writes the marked
-members into the existing instance and refills each list, set, and dictionary in place. It
-writes `ISimulationComponentDefinition<TSelf>`, whose static `ComponentKey` and `CreateComponent` let the generic
-accessors work without reflection. `[NumosScratch]` members get a `ResetScratch`, which a world restore calls. A module
-initializer adds every component class to the process-wide `SimulationComponentCatalog`. A key held by two classes
-throws from the second module initializer, the same rule `AtmosSolverCatalog` has. The assembly gets `NumosModule`.
+members into the existing instance and refills a `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`,
+or `SortedDictionary<TKey, TValue>` in place. It writes `ISimulationComponentDefinition<TSelf>`, whose static
+`ComponentKey` and `CreateComponent` let the generic accessors work without reflection. `[NumosScratch]` members get a
+`ResetScratch`, which a world restore calls. A module initializer adds every component class to the process-wide
+`SimulationComponentCatalog`. A key held by two classes throws from the second module initializer, the same rule
+`AtmosSolverCatalog` has. The assembly gets `NumosModule`.
 
 A simulation holds at most one instance per key. A stage reads it with `context.Get<T>(simulation)`, which creates it
 on first use, or `context.TryGet`. Host code between ticks uses `simulation.GetComponent<T>()`, `TryGetComponent`, and
@@ -1772,9 +1777,9 @@ lambda is a lambda or anonymous method passed directly as the `solver` argument 
 lambda, the lambdas nested in it, and every member of a type that implements `IAtmosWorldSolver`. The analyzer does not
 follow calls into other types, so a helper that reads the clock is not reported.
 
-`NUMOSSTATE042` and `NUMOSSTATE043` check each use of a marked member wherever it appears, in host code too, because a
-value the host reads can flow back in through an edit or a command. They also check members from referenced
-assemblies. `NUMOSSTATE044` checks declarations, and covers what the use check can't follow.
+`NUMOSSTATE042` and `NUMOSSTATE043` check each use of a marked member wherever it appears, in host code too. A value
+that the host reads can flow back in through an edit or a command. They also check members from referenced
+assemblies. `NUMOSSTATE044` checks declarations, and covers what the use check cannot follow.
 
 | ID               | Severity | Raised when                                                                                                                                                                                                                                                                                                                                                |
 |------------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1783,9 +1788,9 @@ assemblies. `NUMOSSTATE044` checks declarations, and covers what the use check c
 | `NUMOSSOLVER003` | Warning  | Solver code uses `new Random(...)`, `Random.Shared`, `Guid.NewGuid()`, `DateTime.Now`, `UtcNow`, or `Today`, `DateTimeOffset.Now` or `UtcNow`, `Environment.TickCount` or `TickCount64`, a `HashCode` member, or `string.GetHashCode()`. Each one differs between a run and its replay, or keeps state outside the checkpoint. Draw random numbers from `context.Random(stream)` instead. `Stopwatch` isn't reported. |
 | `NUMOSSOLVER004` | Warning  | A field or auto-property has type `AtmosWorldSolverContext`, `AtmosSolverChunk`, `AtmosSolverChunks`, `AtmosSolverGasMixtures`, or `AtmosSolverGasMixturePage`. These views are valid only during the tick that handed them out. A field of a `ref struct` isn't reported.                                                                                 |
 | `NUMOSSOLVER005` | Warning  | Host code calls `GetChunk` or `GetChunkField` on `simulation.Dangerous()`. Writes through the view bypass recording, so a replay reaches a different state. Write with `SetChunkData` or `WriteChunkData`, or send a solver command. Solver code and the `Apply{Name}` method of a `[SolverCommand]` aren't reported.                                      |
-| `NUMOSSTATE042`  | Error    | Code can see the order of a `[NumosSerialize]` member with no `Codec` whose type is `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or `FrozenDictionary<TKey, TValue>`, or of a parameter of those types on a `[SolverCommand]` method or its `Apply{Name}`. A restore or replay fills it in canonical order, not in the live order. These uses are allowed: `Count`, `Comparer`, the indexer, `Contains`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Add`, `TryAdd`, `Remove`, `Clear`, `EnsureCapacity`, `TrimExcess`, the set operations and set predicates called on it (`UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `RemoveWhere`, `IsSubsetOf`, `IsSupersetOf`, `IsProperSubsetOf`, `IsProperSupersetOf`, `Overlaps`, `SetEquals`), `CollectionsMarshal.GetValueRefOrNullRef` and `GetValueRefOrAddDefault`, passing it to a set predicate on another set or to `new SortedSet<T>` or `new SortedDictionary<TKey, TValue>`, the LINQ methods `Count`, `LongCount`, `Any`, `All`, `Contains`, `Min`, and `Max`, a sort with no ties, assigning to it, `nameof`, and a null check. A sort with no ties is `Order` or `OrderDescending`, or `OrderBy` or `OrderByDescending` whose key selector returns the element (`x => x`) of a set or the `Key` of a dictionary entry, with no comparer, `Comparer<T>.Default`, or `StringComparer.Ordinal`. The check ends there, so `set.Order().OrderBy(...)` and `dictionary.OrderBy(entry => entry.Key).ThenBy(...)` are fine. Every other use reports, including `foreach`, `GetEnumerator`, `Keys`, `Values`, `CopyTo`, other sorts, other LINQ, `string.Join`, and storing, returning, or passing it on. |
+| `NUMOSSTATE042`  | Error    | Code can see the order of a `[NumosSerialize]` member with no `Codec`, or of a parameter of a `[SolverCommand]` method or its `Apply{Name}`. The rule covers members and parameters of type `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or `FrozenDictionary<TKey, TValue>`. A restore or replay fills such a collection in canonical order, not in the live order. The check allows these uses: `Count`, `Comparer`, the indexer, `Contains`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Add`, `TryAdd`, `Remove`, `Clear`, `EnsureCapacity`, and `TrimExcess`. It also allows the set operations and set predicates called on the member (`UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `RemoveWhere`, `IsSubsetOf`, `IsSupersetOf`, `IsProperSubsetOf`, `IsProperSupersetOf`, `Overlaps`, `SetEquals`), and `CollectionsMarshal.GetValueRefOrNullRef` and `GetValueRefOrAddDefault`. The member can be the argument of a set predicate on another set, of `new SortedSet<T>`, or of `new SortedDictionary<TKey, TValue>`. The allowed LINQ methods are `Count`, `LongCount`, `Any`, `All`, `Contains`, `Min`, and `Max`. The check also allows a sort with no ties, an assignment to the member, `nameof`, and a null check. A sort with no ties is `Order` or `OrderDescending`. It can be `OrderBy` or `OrderByDescending`, with a key selector that returns the element (`x => x`) of a set or the `Key` of a dictionary entry. Its comparer must be the default, `Comparer<T>.Default`, or `StringComparer.Ordinal`. The check ends there, so `set.Order().OrderBy(...)` and `dictionary.OrderBy(entry => entry.Key).ThenBy(...)` are fine. Every other use reports, including `foreach`, `GetEnumerator`, `Keys`, `Values`, `CopyTo`, other sorts, other LINQ, `string.Join`, and storing, returning, or passing it on. |
 | `NUMOSSTATE043`  | Warning  | A `[NumosSerialize]` member's initializer or an assignment gives it a `SortedSet<string>` or `SortedDictionary<string, TValue>` without a comparer. A sort that `NUMOSSTATE042` allows gets the same warning when it orders string elements or keys with no comparer or with `Comparer<string>.Default`. The default string comparer follows the current culture, which can differ on the machine that replays. Pass `StringComparer.Ordinal`. |
-| `NUMOSSTATE044`  | Error    | A `[NumosSerialize]` member with no `Codec`, or a `[SolverCommand]` parameter, holds a set or dictionary (any of the kinds above, or `SortedSet<T>` or `SortedDictionary<TKey, TValue>`) as a list or array element, a set element, or a dictionary value, at any depth. A restore rebuilds the inner collection in canonical order, and `NUMOSSTATE042` can't follow it. Use a `List<T>`, or a nested state type whose own member holds the inner collection. A nullable `SortedSet<T>` or `SortedDictionary<TKey, TValue>` member gets the same error, because a restore that finds it null builds one with the canonical comparer. |
+| `NUMOSSTATE044`  | Error    | A `[NumosSerialize]` member with no `Codec`, or a `[SolverCommand]` parameter, holds a set or dictionary (any of the kinds above, or `SortedSet<T>` or `SortedDictionary<TKey, TValue>`) inside another collection. The inner one is a list or array element, a set element, or a dictionary value, at any depth. A restore rebuilds the inner collection in canonical order, and `NUMOSSTATE042` cannot follow it. Use a `List<T>`, or a nested state type whose own member holds the inner collection. A nullable `SortedSet<T>` or `SortedDictionary<TKey, TValue>` member gets the same error, because a restore that finds it null builds one with the canonical comparer. |
 
 #### Solver declaration diagnostics
 
@@ -1815,11 +1820,14 @@ partial method and `IAtmosSolverCommands` on the class. Each command method enco
 `Apply{Name}` inside an `AtmosSolverCommandScope`, and records one `InvokeAtmosSolverCommandOperation`. When
 `Apply{Name}` throws, the method records an `InvokeAtmosSolverCommandThrownOperation` and rethrows. `InvokeCommand`
 decodes a recorded payload and calls `Apply{Name}` for replay. It hands back what `Apply{Name}` threw through an `out`
-parameter, so replay can compare the outcome with the recorded one. An `Apply{Name}` whose first parameter is an
-`AtmosWorld` gets the world that holds the solver in both calls. The world is not part of the payload. The switch lives
-in an `InvokeSolverCommand` hook. A class whose base classes have commands overrides the hook and passes an unknown id
-to the base, so a base command still replays through a derived instance. A module initializer registers the wire names,
-so a replay error prints the command name instead of its id. The generator reports these diagnostics.
+parameter, so replay can compare the outcome with the recorded one.
+
+An `Apply{Name}` whose first parameter is an `AtmosWorld` gets the world that holds the solver in both calls. The world
+is not part of the payload. The switch lives in an `InvokeSolverCommand` hook. A class whose base classes have commands
+overrides the hook and passes an unknown id to the base. A base command therefore still replays through a derived
+instance. A module initializer registers the wire names, so a replay error prints the command name instead of its id.
+
+The generator reports these diagnostics.
 
 | ID                | Severity | Raised when                                                                                                                                         |
 |-------------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -1894,10 +1902,11 @@ state type the members hold, in field id order, with `NumosState.CombineSchemaFi
 the result in each solver state and component entry. A restore can then report each entry that a type with another
 schema wrote (`deterministic_replay.md`, "Schema fingerprints flag state saved with another shape").
 
-The generator folds the nested types of its own compilation at build time. When those are all of them, the whole value
-is the generated constant `__numosSchemaFingerprint`. A nested type from another assembly folds in at run time,
-through the static `INumosState<T>.SchemaFingerprint`, because that assembly can change after the build. The constant
-then covers the member entries alone. Where a type reaches itself, the fold takes 0 instead of recursing.
+The generator folds the nested types of its own compilation at build time. When every nested type is in that
+compilation, the whole value is the generated constant `__numosSchemaFingerprint`. A nested type from another assembly
+folds in at run time, through the static `INumosState<T>.SchemaFingerprint`, because that assembly can change after the
+build. The constant then covers the member entries alone. Where a type reaches itself, the fold takes 0 instead of
+recursing.
 
 A class solver or simulation component can keep part of its state in a base class. The base class and every class
 derived from it write one wire object, with the bytes that one class holding all of their fields would write. The
@@ -1933,7 +1942,7 @@ The generator reports:
 | `NUMOSSTATE001` | Error    | The type, or a type it's nested in, isn't `partial`. This includes a class solver with only `[NumosScratch]` members. |
 | `NUMOSSTATE002` | Error    | The type is generic or nested in a generic type.                                                              |
 | `NUMOSSTATE005` | Error    | Two members' wire names hash to the same id, in one class or across a class and its base classes. The message names both. |
-| `NUMOSSTATE007` | Error    | A member's type isn't supported (delegates, `object`, `List<T>`, `HashSet<T>`, `SortedSet<T>`, or `SortedDictionary<TKey, TValue>` outside a class solver or simulation component, unknown quantity aliases, ...). |
+| `NUMOSSTATE007` | Error    | A member's type is not supported (delegates, `object`, `List<T>`, `HashSet<T>`, `SortedSet<T>`, or `SortedDictionary<TKey, TValue>` outside a class solver or simulation component, unknown quantity aliases, and other unsupported types). |
 | `NUMOSSTATE008` | Error    | A solver configuration hand-writes `SemanticallyEquals`/`ComputeStateHash`, a snapshot `Capture`/`RestoreInto`, a class solver `ResetScratch`, or a class declares one of the state hooks it would get. |
 | `NUMOSSTATE009` | Error    | `[NumosSerialize]` is on a struct that implements `IAtmosWorldSolver`. Stateful solvers must be classes.       |
 | `NUMOSSTATE011` | Error    | A member has both `[NumosSerialize]` and `[NumosIgnore]`.                                                     |
@@ -1945,7 +1954,7 @@ The generator reports:
 | `NUMOSSTATE017` | Error    | `[NumosSerialize("...")]` passes a blank wire name.                                                           |
 | `NUMOSSTATE018` | Error    | A solver configuration's `Key` doesn't return a compile-time constant.                                        |
 | `NUMOSSTATE019` | Warning  | A solver configuration is private or protected (or nested in one), so the module initializer can't name it.   |
-| `NUMOSSTATE020` | Error    | A marked member of a solver or simulation component is `readonly`, get-only, or `init`, so a restore can't assign it in place. A non-nullable `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` is exempt, because the restore refills it. |
+| `NUMOSSTATE020` | Error    | A marked member of a solver or simulation component is `readonly`, get-only, or `init`, so a restore cannot assign it in place. A non-nullable `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` is exempt, because the restore refills it. |
 | `NUMOSSTATE021` | Error    | A `[NumosSnapshotOf]` snapshot, or a type it's nested in, isn't `partial`.                                      |
 | `NUMOSSTATE022` | Error    | The snapshot is a struct, record, generic, abstract, or static, or derives from a class other than `object`.    |
 | `NUMOSSTATE023` | Error    | The live type isn't a non-generic class in the same project, or it is `file`-local or nested in a `file` type.  |
@@ -1972,8 +1981,9 @@ A solver can cache anything derived from the settings or the gas registry under 
 that value whenever the configuration changes.
 
 The world owns the instance of a catalog solver. Removing the stage keeps the instance, and adding the stage again
-puts the same instance back with its constructor state. The world disposes an `IDisposable` instance when the world is
-disposed. An instance passed to `Register` stays caller-owned, and the caller disposes it.
+puts the same instance back. Its `[NumosSerialize]` members get the values they had right after the constructor ran,
+and its `[NumosIgnore]` members keep theirs. The world disposes an `IDisposable` instance when the world is disposed.
+An instance passed to `Register` stays caller-owned, and the caller disposes it.
 
 ### 12.3 Per-chunk solver state with `ChunkField<T>`
 
@@ -2264,16 +2274,18 @@ The storage of the first declared `[NumosSerialize]` field records whether a chu
 scratch storage and keeps saved storage, so a saved field answers the same in a live run and after a restore.
 
 A component with only scratch fields gets a hidden saved field instead, the presence marker. Its key is
-`{component key}#present`, and it holds one `byte` per chunk with the component's `ClearOnSleep` and `ClearOnVacuum`.
+`{component key}#present`. It holds one `byte` per chunk and has the component's `ClearOnSleep` and `ClearOnVacuum`.
 A clear zeroes the byte but keeps its storage, and only the storage counts. So presence lasts exactly as long as it
-does for a component with a saved field. The marker sits in a file-local class next to the accessors. It is not in
+does for a component with a saved field.
+
+The marker sits in a file-local class next to the accessors. It is not in
 `Fire.Fields`, so no recorded host call can target it. The view constructor creates the marker, so every view comes
 with presence. A `TryGetFire` that finds the marker after a restore creates zeroed scratch storage, so it can allocate.
 
 A field key has a slash after the component key, so no field of a component with the same key can produce the marker
-key. A shorter component key or a `[ChunkData]` key still can. Sharing the marker's storage would make the component
-present wherever the other field has storage, so any other declaration of the key is an error (`NUMOSCOMPONENT016`),
-even an identical one.
+key. A shorter component key or a `[ChunkData]` key still can. A declaration that shares the marker's storage makes the
+component present wherever the declared field has storage. Thus, any declaration of the marker key is an error
+(`NUMOSCOMPONENT016`), even one identical to the marker.
 
 `GetFire()` creates every field at once, so one `Has` check is enough, and it costs one lookup instead of one per field.
 A host can still create one field alone with `SetChunkData`. A `TryGetFire` that then succeeds creates the other fields,

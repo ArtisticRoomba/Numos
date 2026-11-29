@@ -483,11 +483,15 @@ checkpoint and changes the state hash.
 
 To look without creating anything, call `chunk.TryGetFire(out Fire.View fire)`. It returns `false` when the chunk has
 no storage for the first declared saved field, here `Exposure`. A restore keeps saved storage, so the answer after a
-restore matches the live run. A component with only scratch fields has no saved field. The generator gives it a hidden
-saved marker instead, one byte per chunk under the key `{component key}#present`. `GetFire()` creates the marker, and
-the presence checks read it. The component therefore stays present through a restore, and its scratch fields start at
-zero again. When `TryGetFire` finds the marker, it creates any missing scratch storage, so for such a component it can
-allocate. The marker is not in `Fire.Fields`, so no host call can write it. `chunk.HasFire` gives the same answer as
+restore matches the live run.
+
+A component with only scratch fields has no saved field. The generator gives it a hidden saved marker instead, one byte
+per chunk under the key `{component key}#present`. `GetFire()` creates the marker, and the presence checks read it. The
+component therefore stays present through a restore, and its scratch fields start at zero again. When `TryGetFire`
+finds the marker, it creates any missing scratch storage, so for such a component it can allocate. The marker is not in
+`Fire.Fields`, so no host call can write it.
+
+`chunk.HasFire` gives the same answer as
 `TryGetFire` without the view. To visit only the chunks that have the component, enumerate `WithFire()`:
 
 ```csharp
@@ -692,10 +696,10 @@ bool removed = shuttle.RemoveComponent<PipeNetwork>();
 The key is part of the save format, like a solver name, so prefix it with your mod. The class must be `partial`, and
 it needs a public or internal parameterless constructor. Numos calls that constructor the first time a stage or the
 host asks for the component, and during a restore or replay that needs one. The marked members follow the rules of a
-class solver (see [Class solvers](#class-solvers)): a restore writes into the existing instance, refills each list, set,
-and dictionary in place, and resets `[NumosScratch]` members. An unmarked mutable member
-gives `NUMOSSTATE016`. A component can keep part of its state in a base class, as a class solver can (see
-[Keep shared state in a base class](#keep-shared-state-in-a-base-class)).
+class solver (see [Class solvers](#class-solvers)). A restore writes into the existing instance, refills a `List<T>`,
+`HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` in place, and resets
+`[NumosScratch]` members. An unmarked mutable member gives `NUMOSSTATE016`. A component can keep part of its state in a
+base class, as a class solver can (see [Keep shared state in a base class](#keep-shared-state-in-a-base-class)).
 
 A simulation holds at most one instance per key. Destroying the simulation drops its components. A world checkpoint
 holds every component, and a restore creates a missing one and drops one the checkpoint lacks. `context.Get` and
@@ -943,11 +947,11 @@ from the solver's assembly calls that assembly's `NumosModule.EnsureRegistered()
 A catalog stage belongs to its world. The world creates one instance per stage name and keeps it until the world is
 disposed, so the reference that `Add<T>` returns stays valid. Removing the stage takes the instance out of the
 pipeline, and `world.Solvers.Get<T>()` stops finding it. A later `Add<T>`, a layout that names the stage, a restore, or
-a replay puts the same instance back. It then starts over like a new instance:
+a replay puts the same instance back. Numos then resets its state:
 
 - The `[NumosSerialize]` members get the values they had right after the constructor ran. A restore then writes the
   checkpoint's state over them.
-- The `[NumosScratch]` members are reset, and `OnRestored` runs once.
+- Numos resets the `[NumosScratch]` members and calls `OnRestored` once.
 - The `[NumosIgnore]` members keep their values.
 
 The world disposes the instance, if it is `IDisposable`, when the world is disposed. Removing the stage does not dispose
@@ -979,7 +983,7 @@ A class solver's fields come in three kinds:
   scratch that the reset rules cannot reach. `OnRestored` resets that scratch by hand.
 
 Numos calls `OnRestored` on every class solver, enabled or not, after a checkpoint restore and before the first
-replayed tick. It also calls it when a removed catalog stage comes back with its kept instance. By then the marked
+replayed tick. Numos also calls it when a removed catalog stage comes back with its kept instance. By then the marked
 members are restored and the scratch members are reset. One host call can trigger it more than once (a failed
 `ReplayTo` restores twice), so make it idempotent.
 
@@ -990,46 +994,52 @@ project that adds the `Magnitudo` and `Magnitudo.Analyzers` packages and its own
 The class must be `partial`. It can derive from a class that holds part of its state (see
 [Keep shared state in a base class](#keep-shared-state-in-a-base-class)). The member types that solver configurations
 support work here.
+
 A class solver also takes `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, and
 `SortedDictionary<TKey, TValue>`, so it can keep a list that grows every tick. Capture writes them like their read-only
-forms. A `List<T>` gives the bytes of an `IReadOnlyList<T>` with the same elements. Every set and dictionary goes in
+forms, so a `List<T>` gives the bytes of an `IReadOnlyList<T>` with the same elements. Every set and dictionary goes in
 canonical order, so insertion order does not change the hash. A `SortedSet<T>` writes the same bytes as a `HashSet<T>`
 with the same elements, and the two dictionary types match the same way. Switching between them keeps the schema
-fingerprint. Solver configurations still reject these mutable types (`NUMOSSTATE007`), because their snapshots must be
-immutable.
+fingerprint. Solver configurations still reject `List<T>`, `HashSet<T>`, `SortedSet<T>`, and
+`SortedDictionary<TKey, TValue>` (`NUMOSSTATE007`), because their snapshots must be immutable.
 
 A restore refills a hash set or dictionary in that canonical order. The live instance enumerates in an order that
-depends on its history of adds and removes, and a restore can't reproduce that history. So code that can see the order
+depends on its history of adds and removes, and a restore cannot reproduce that history. So code that can see the order
 is a build error (`NUMOSSTATE042`). The rule covers a `foreach`, `Keys`, `Values`, most LINQ, and handing the collection
-to another method or variable. It applies to every `[NumosSerialize]` member of type `HashSet<T>`,
-`Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or
-`FrozenDictionary<TKey, TValue>`, on any type. Lookups, `Count`, edits, set operations, and LINQ that ignores order
-(`Any`, `Min`, `Max`) are fine. A sort is fine when it has no ties: `Order()`, `OrderBy(x => x)` on a set, or
-`OrderBy(entry => entry.Key)` on a dictionary. Its comparer must be the default, `Comparer<T>.Default`, or
-`StringComparer.Ordinal`, because each one ranks distinct elements apart. Another key or comparer can rank two entries
-equal. A stable sort keeps those in the order the collection gave them, which a restore changes. To sort by your own
-key, sort by the element or key first, then by your own key: `set.Order().OrderBy(Score)`. Sort strings with
-`StringComparer.Ordinal`. The default string comparer follows the current culture, so a replay on another machine can
-sort differently (`NUMOSSTATE043`). The
+to another method or variable. It applies to every `[NumosSerialize]` member with no `Codec` whose type is
+`HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or
+`FrozenDictionary<TKey, TValue>`, on any type.
+
+Lookups, `Count`, edits, set operations, and LINQ that ignores order (`Any`, `Min`, `Max`) are fine. A sort is fine
+when it has no ties: `Order()`, `OrderBy(x => x)` on a set, or `OrderBy(entry => entry.Key)` on a dictionary. Its
+comparer must be the default, `Comparer<T>.Default`, or `StringComparer.Ordinal`, because each one ranks distinct
+elements apart. Another key or comparer can rank two entries equal. A stable sort keeps those in the order the
+collection gave them, which a restore changes. To sort by your own key, sort by the element or key first, then by your
+own key: `set.Order().OrderBy(Score)`.
+
+Sort strings with `StringComparer.Ordinal`. The default string comparer follows the current culture, so a replay on
+another machine can sort differently (`NUMOSSTATE043`). The
 [authoring diagnostics](atmospherics_technical_documentation.md#authoring-diagnostics) list every allowed use.
 
 The check follows the member itself, not a set or dictionary inside it. So a set or dictionary held as a list or array
-element, a set element, or a dictionary value is a build error too (`NUMOSSTATE044`). Use a `List<T>` there, or move the
-inner collection into a `[NumosSerialize]` member of a nested state type, where the check reaches it.
+element, a set element, or a dictionary value is a build error too (`NUMOSSTATE044`). Use a `List<T>` there. You can
+also move the inner collection into a `[NumosSerialize]` member of a nested state type, where the check reaches it.
 
 When the order matters, use a `SortedSet<T>` or `SortedDictionary<TKey, TValue>`. Its order depends only on its
 contents and its comparer. The data does not hold the comparer. A restore refills the instance the solver holds and
-keeps that comparer, so the order survives. That only works for a non-nullable member that is not inside another
-collection. A nullable sorted member is a build error (`NUMOSSTATE044`), because a restore that finds it null has to
-build one with the canonical comparer. Pass `StringComparer.Ordinal` for string elements or keys. The default string
-comparer follows the current culture, which can differ on the machine that replays (`NUMOSSTATE043`). A `List<T>`
-keeps insertion order instead.
+keeps that comparer, so the order survives.
 
-A restore writes into the existing instance instead of building a new one. It clears and refills each list, set, and
-dictionary the solver holds, so other references to them stay valid. It copies into an array of the same length and
-assigns every other value. Each marked member must therefore be assignable. A `readonly` field or a get-only or
-`init` property gives `NUMOSSTATE020`. The exception is a non-nullable list, set, or dictionary of the mutable types
-above, which the restore can refill without assigning. An unmarked mutable field gives
+The refill only works for a non-nullable member that is not inside another collection. A nullable sorted member is a
+build error (`NUMOSSTATE044`), because a restore that finds it null must build one with the canonical comparer. Pass
+`StringComparer.Ordinal` for string elements or keys (`NUMOSSTATE043`). A `List<T>` keeps insertion order instead.
+
+A restore writes into the existing instance instead of building a new one. It clears and refills each `List<T>`,
+`HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, and `SortedDictionary<TKey, TValue>` the solver holds, so
+other references to them stay valid. It copies into an array of the same length and assigns every other value,
+read-only and immutable collections included. Each marked member must therefore be assignable. A `readonly` field
+or a get-only or `init` property gives `NUMOSSTATE020`. The exception is a non-nullable `List<T>`, `HashSet<T>`,
+`SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>`, which the restore can refill without
+assigning. An unmarked mutable field gives
 the usual `NUMOSSTATE016` warning on any class solver, including one that marks nothing and is not `partial`. On a
 class solver the warning also covers a `readonly` field or get-only auto-property that holds an array or a mutable
 `System.Collections.Generic` collection, because its contents survive a restore. The build also warns about solver code
@@ -1165,7 +1175,7 @@ the command runs and records nothing, because replay reruns the solver. While a 
 
 An optional first parameter of type `AtmosWorld` receives the world that holds the solver. The world is not recorded.
 Use it to reach simulations. `AtmosWorldReplayTimeline.Import`, or a restore into a world that never had the stage,
-creates a catalog stage from its constructor, so that instance holds no reference of its own.
+creates a catalog stage from its constructor. That instance holds no reference of its own.
 
 Numos cannot undo the calls a body made before it threw. It records the call as thrown instead, then rethrows the same
 exception to the caller. Replay runs the body again, which repeats those calls, and expects the same throw. The throw
@@ -1280,7 +1290,7 @@ lists `SaveLoad` in `result.Skipped` instead. A custom solver does not cause a s
 into a world that `createWorld` built.
 
 A replayed solver command that returns where the recorded call threw, or throws where it returned, fails `RecordReplay`
-and `SaveLoad` at the command's position. The outcome read state that the recording does not hold. That failure lists
+and `SaveLoad` at the command's position. Such a command read state that the recording does not hold. That failure lists
 no fields. Its message names the stage, the command, and both outcomes.
 
 > [!WARNING]

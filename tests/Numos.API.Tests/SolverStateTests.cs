@@ -434,7 +434,8 @@ public sealed class SolverStateTests
         solver.Heat["east"] = 2f;
         var checkpoint = world.CaptureCheckpoint();
 
-        // NUMOSSTATE042 rejects a local copy of Seen or Heat. Both are get-only, so the restore can only refill them.
+        // NUMOSSTATE042 rejects a local copy of Seen or Heat. The two are get-only, so the restore can only fill them
+        // again.
         List<int> log = solver.Log;
         float[] weights = solver.Weights;
         List<IgnitionEvent> events = solver.Events;
@@ -513,7 +514,7 @@ public sealed class SolverStateTests
         solver.Rates.Remove("C");
         world.RestoreCheckpoint(checkpoint);
 
-        // The data is in canonical order. The solver's own comparers put it back in the order the live run saw.
+        // The data is in canonical order. The comparers of the solver put it back in the order of the live run.
         Assert.Multiple(() =>
         {
             Assert.That(solver.Queue, Is.EqualTo(new[] { 9, 5, 1 }));
@@ -700,7 +701,7 @@ public sealed partial class CollectionSolver : IAtmosWorldSolver
 }
 
 /// <summary>
-///     Keeps a set with a descending comparer and an ordinal dictionary. A restore must keep both comparers.
+///     Keeps a set with a descending comparer and an ordinal dictionary. A restore must keep the two comparers.
 /// </summary>
 public sealed partial class SortedCollectionSolver : IAtmosWorldSolver
 {
@@ -716,7 +717,7 @@ public sealed partial class SortedCollectionSolver : IAtmosWorldSolver
 }
 
 /// <summary>
-///     Has the members of <see cref="SortedCollectionSolver" /> as a hash set and dictionary.
+///     Has the members of <see cref="SortedCollectionSolver" /> as a hash set and a dictionary.
 /// </summary>
 public sealed partial class HashCollectionSolver : IAtmosWorldSolver
 {

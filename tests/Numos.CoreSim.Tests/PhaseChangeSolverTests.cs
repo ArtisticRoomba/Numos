@@ -3,15 +3,15 @@ using Numos.CoreSim.Solvers;
 namespace Numos.CoreSim.Tests;
 
 /// <summary>
-///     Checks <see cref="PhaseChangeSolver" /> against an oracle that condenses one gas at a time.
+///     Compares <see cref="PhaseChangeSolver" /> with an oracle that condenses one gas at a time.
 /// </summary>
 /// <remarks>
-///     A config where only one gas has <see cref="GasProperties.CondensationEnabled" /> runs only the solver's
-///     first-solve path, which sums every other gas's heat capacity from scratch. Running such a config once per
-///     condensing gas, in ascending channel order, gives the reference result.
-///     The full solver must match it within tolerance.
-///     Every oracle config has the same registry, heat capacities, and channel order as the full config.
-///     Only the condensation flags differ.
+///     A configuration where only one gas has <see cref="GasProperties.CondensationEnabled" /> runs only the
+///     first-solve path of the solver. That path calculates the heat capacity of all other gases with no shared sums.
+///     One run of such a configuration for each condensing gas, in ascending channel order, gives the reference result.
+///     The full solver must agree with it, with an error that is not more than the tolerance.
+///     Each oracle configuration has the same registry, heat capacities, and channel order as the full configuration.
+///     Only the condensation flags are different.
 /// </remarks>
 public sealed class PhaseChangeSolverTests
 {
@@ -19,11 +19,12 @@ public sealed class PhaseChangeSolverTests
     private const double RelativeTolerance = 1e-5;
     private const int FuzzSeed = 20261127;
 
-    // BuildChunk creates the channels in this order, so channel c holds gas FuzzChannelGasIds[c].
-    // The order is not ascending, so a solver that walked gas IDs instead of channels would not match the oracle.
+    // BuildChunk makes the channels in this order, so channel c holds gas FuzzChannelGasIds[c].
+    // The order is not ascending, so a solver that processes gas IDs and not channels cannot agree with the oracle.
     private static readonly int[] FuzzChannelGasIds = [5, 0, 9, 2, 11, 7, 3, 10, 1, 6, 8, 4];
 
-    // Condensing channels sit between inert ones, next to each other (2 and 3), and at both ends of the walk.
+    // Condensing channels are between inert channels, adjacent to each other (2 and 3), and at the two ends of
+    // the walk.
     private static readonly int[] FuzzCondensingChannels = [0, 2, 3, 6, 9, 11];
 
     [Test]
@@ -48,8 +49,9 @@ public sealed class PhaseChangeSolverTests
             if (condensedCounts[voxel] >= 3)
                 threeOrMoreCount++;
 
-            // A gas at or below the condensation minimum never reaches the equilibrium solve. With at most one gas
-            // above it, the voxel cannot leave the first-solve path, so it must match bit for bit.
+            // A gas with not more moles than the condensation minimum does not get to the equilibrium solve. If not
+            // more than one gas has more moles than the minimum, the voxel stays on the first-solve path and must agree
+            // bit for bit.
             bool exact = CountCondensable(scenario, voxel) <= 1;
             if (exact)
                 exactVoxelCount++;
@@ -93,9 +95,8 @@ public sealed class PhaseChangeSolverTests
 
         Assert.That(mismatches, Is.Empty, string.Join(Environment.NewLine, mismatches.Take(20)));
 
-        // These assertions guard against a vacuous pass. Two condensing gases in one voxel run the shared-sum path,
-        // and a third runs the prefix advance. The exact set must be non-empty for the bit-for-bit check to mean
-        // anything.
+        // These assertions prevent a vacuous pass. Two condensing gases in one voxel run the shared-sum path, and a
+        // third runs the prefix advance. The exact set must not be empty, or the bit-for-bit check shows nothing.
         Assert.That(twoOrMoreCount, Is.GreaterThan(100));
         Assert.That(threeOrMoreCount, Is.GreaterThan(50));
         Assert.That(exactVoxelCount, Is.GreaterThan(100));
@@ -111,7 +112,7 @@ public sealed class PhaseChangeSolverTests
 
         var solver = new PhaseChangeSolver();
         solver.Solve(sequential, config, awakeChunkCount: int.MaxValue);
-        // Zero is below any worker count, so this always takes the per-voxel parallel branch.
+        // Zero is less than all worker counts, so this call always uses the per-voxel parallel branch.
         solver.Solve(parallel, config, awakeChunkCount: 0);
 
         var mismatches = new List<string>();
@@ -129,13 +130,13 @@ public sealed class PhaseChangeSolverTests
     }
 
     /// <summary>
-    ///     This test puts a dominant vapor next to a trace inert gas, with a second condensing gas after both.
-    ///     The result must be finite and match the oracle, and the inert gas must keep its moles.
-    ///     With a leading condensing gas, the vapor itself runs on the shared-sum path.
+    ///     Puts a dominant vapor adjacent to a trace inert gas, with a second condensing gas after the two.
+    ///     The result must be finite and agree with the oracle, and the inert gas must keep its moles.
+    ///     With a leading condensing gas, the dominant vapor also uses the shared-sum path.
     /// </summary>
     /// <remarks>
-    ///     These ratios are too small to expose a double-precision "total minus this gas" in float output. The solver
-    ///     avoids that subtraction by construction. This test does not prove it.
+    ///     These ratios are too small to show a double-precision "total minus this gas" in float output. The design of
+    ///     the solver prevents that subtraction, but this test does not show that.
     /// </remarks>
     [TestCase(false)]
     [TestCase(true)]
@@ -153,8 +154,8 @@ public sealed class PhaseChangeSolverTests
         int lastChannel = scenario.ChannelGasIds.Length - 1;
         Assert.Multiple(() =>
         {
-            // Every condensing gas, including the one after the trace gas, must condense, or the test does not reach
-            // the shared-sum path at all.
+            // Each condensing gas, also the gas after the trace gas, must condense, or the test does not get to the
+            // shared-sum path.
             Assert.That(condensedCounts[voxel], Is.EqualTo(scenario.CondensingChannels.Length));
             Assert.That(chunk.ActiveGases[lastChannel].Moles[voxel], Is.LessThan(scenario.Moles[voxel, lastChannel]));
             Assert.That(chunk.ActiveGases[traceChannel].Moles[voxel], Is.EqualTo(traceMoles));
@@ -230,7 +231,7 @@ public sealed class PhaseChangeSolverTests
             }
             else
             {
-                // Only one condensing gas can reach the solve, so the voxel must match the oracle bit for bit.
+                // Only one condensing gas can get to the solve, so the voxel must agree with the oracle bit for bit.
                 int single = condensing[random.Next(condensing.Length)];
                 foreach (int channel in condensing)
                     moles[voxel, channel] = random.NextDouble() < 0.3 ? 0f : LogUniform(random, -6d, -2.5d);
@@ -345,9 +346,9 @@ public sealed class PhaseChangeSolverTests
     }
 
     /// <summary>
-    ///     Condenses the scenario one gas at a time, each with a config where only that gas condenses.
+    ///     Condenses the scenario one gas at a time, each with a configuration where only that gas condenses.
     /// </summary>
-    /// <param name="condensedCounts">How many gases lost moles in each voxel.</param>
+    /// <param name="condensedCounts">The number of gases in each voxel that have less moles after the solve.</param>
     private static AtmosChunk SolveOneGasAtATime(
         Scenario scenario, AtmosSolverConfigSnapshot fullConfig, out int[] condensedCounts)
     {
@@ -389,10 +390,10 @@ public sealed class PhaseChangeSolverTests
     }
 
     /// <remarks>
-    ///     The equilibrium solve stops once its bracket is narrower than <c>max(1e-7 mol, n0 / 2^23)</c>. A slightly
-    ///     different heat capacity can stop it at another point inside that bracket. A condensing channel's moles
-    ///     therefore get that width as an absolute bound, which matters for a vapor that is almost gone. Every other
-    ///     field gets zero.
+    ///     The equilibrium solve stops when its bracket is not more than <c>max(1e-7 mol, n0 / 2^23)</c> wide. A heat
+    ///     capacity with a small difference can stop it at a different point in that bracket. The moles of a condensing
+    ///     channel thus get that width as an absolute bound, which is important for a vapor with almost no moles. All
+    ///     other fields get zero.
     /// </remarks>
     private static IEnumerable<(string Field, float Expected, float Actual, double Bracket)> ComparedFields(
         Scenario scenario, AtmosChunk expected, AtmosChunk actual, ushort voxel)
@@ -413,7 +414,7 @@ public sealed class PhaseChangeSolverTests
         yield return ("vacuum", expected.IsVacuum[voxel] ? 1f : 0f, actual.IsVacuum[voxel] ? 1f : 0f, 0d);
     }
 
-    // Zero against zero is no error, so empty channels and vacuum voxels compare cleanly.
+    // Zero against zero is not an error, so empty channels and vacuum voxels compare with no error.
     private static double RelativeError(float expected, float actual)
     {
         if (expected == actual)
@@ -424,14 +425,17 @@ public sealed class PhaseChangeSolverTests
     }
 
     /// <param name="Gases">
-    ///     Gas properties indexed by gas ID. <see cref="CreateConfig" /> sets the condensation flags for each config.
+    ///     Gas properties indexed by gas ID. <see cref="CreateConfig" /> sets the condensation flags for each
+    ///     configuration.
     /// </param>
     /// <param name="ChannelGasIds">
-    ///     The gas ID in each chunk channel, in the order that <see cref="BuildChunk" /> creates the channels.
+    ///     The gas ID in each chunk channel, in the order that <see cref="BuildChunk" /> makes the channels.
     /// </param>
-    /// <param name="CondensingChannels">The channels whose gas condenses in the full config, ascending.</param>
-    /// <param name="Temperatures">The starting temperature of each voxel.</param>
-    /// <param name="Moles">The starting moles, indexed by voxel and then channel.</param>
+    /// <param name="CondensingChannels">
+    ///     The channels with a gas that condenses in the full configuration, in ascending order.
+    /// </param>
+    /// <param name="Temperatures">The temperature of each voxel at the start.</param>
+    /// <param name="Moles">The moles at the start, indexed by voxel and then channel.</param>
     private sealed record Scenario(
         GasProperties[] Gases,
         int[] ChannelGasIds,

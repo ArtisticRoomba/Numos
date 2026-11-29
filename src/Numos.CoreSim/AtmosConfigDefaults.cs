@@ -85,13 +85,14 @@ public static class AtmosConfigDefaults
     public const Scalar SleepEpsilon = 3.5f;
 
     /// <summary>
-    ///     Default effective per-face thermal conductance, in joules per kelvin per tenth of a second.
+    ///     The default value of the effective thermal conductance of each face, in joules per kelvin for each tenth of
+    ///     a second.
     /// </summary>
     [Quantity("heatCapacity")]
     public const JoulePerKelvin ThermalConductance = 0.05f;
 
     /// <summary>
-    ///     Default fraction of the heat-coupled equilibrium condensation amount applied per tenth of a second.
+    ///     The default fraction of the heat-coupled equilibrium quantity of condensation for each tenth of a second.
     /// </summary>
     public const Scalar CondensationRateFactor = 0.5f;
 

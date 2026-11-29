@@ -230,7 +230,7 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
     /// <inheritdoc cref="AtmosConfig.GetThermalConductivity" />
     public WattsPerMeterKelvin GetThermalConductivity(int gasId)
     {
-        // The fallback happens on read. Rewriting the stored value would change the hash of existing configs.
+        // The fallback occurs on each read, because a change to the stored value changes the hash of existing configs.
         if ((uint)gasId < (uint)GasRegistry.Count)
         {
             WattsPerMeterKelvin configured = GasRegistry[gasId].ThermalConductivity;

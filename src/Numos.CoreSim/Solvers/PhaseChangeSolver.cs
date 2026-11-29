@@ -13,10 +13,10 @@ internal sealed class PhaseChangeSolver
     private const Mole64 MinimumMoleTolerance = 1e-7d;
     private const Scalar64 RelativeMoleTolerance = 1d / (1 << 23);
 
-    // This per-thread buffer holds the suffix sums for the second and later gases that reach the equilibrium solve.
-    // A voxel uses the buffer only while its own walk runs on this thread, so no other voxel can see it.
-    // It grows to the largest condensing-gas count seen, with a minimum of 16 entries.
-    // Renting it per voxel would cost more than the sums it holds.
+    // This per-thread buffer holds the suffix sums for the second and later gases that get to the equilibrium solve.
+    // A voxel uses the buffer only while its own walk runs on this thread, so no other voxel can use it.
+    // It becomes as large as the largest number of condensing gases so far, with a minimum of 16 entries.
+    // It uses more time to get a buffer from the pool for each voxel than to calculate the sums that the buffer holds.
     [ThreadStatic]
     private static JoulePerKelvin64[]? _suffixHeatCapacityScratch;
 
@@ -25,21 +25,27 @@ internal sealed class PhaseChangeSolver
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Every voxel is independent, because condensation reads and writes only its own <see cref="AtmosChunk" />
-    ///         column. Voxels therefore run in parallel.
-    ///         Within one voxel, the solver walks the gases in ascending channel order, as the fully sequential form
-    ///         does.
-    ///         Gas <c>g</c>'s condensation can shift that voxel's temperature before gas <c>g+1</c> reads it.
+    ///         Each voxel is independent, because condensation reads and writes only its own <see cref="AtmosChunk" />
+    ///         column, so voxels run in parallel.
+    ///         In one voxel, the solver processes the gases in ascending channel order, as a fully sequential
+    ///         pass does.
+    ///         The condensation of gas <c>g</c> can change the voxel temperature before gas <c>g+1</c> reads it.
     ///     </para>
     ///     <para>
-    ///         The first gas in a voxel that reaches the equilibrium solve runs exactly as it would alone.
-    ///         A voxel where at most one gas gets that far is therefore bit-identical to processing one gas at a time.
-    ///         Later gases in the voxel sum the other gases' heat capacity from two parts. A running prefix covers the
-    ///         gases below them. A suffix covers the gases above them, taken before those gases can change.
-    ///         The cost per voxel is then linear in gas count.
-    ///         These later gases also sum the heat capacity after condensation in double precision. Their temperature
-    ///         can differ from a one-gas-at-a-time pass by rounding. Their remaining moles can differ by up to the
-    ///         equilibrium solve's stopping tolerance.
+    ///         The first gas in a voxel that gets to the equilibrium solve runs as it does when it is the only
+    ///         condensing gas.
+    ///         A voxel where not more than one gas gets that far is thus bit-identical to a pass that processes one gas
+    ///         at a time.
+    ///     </para>
+    ///     <para>
+    ///         Later gases in the voxel get the heat capacity of the other gases from two sums. A running prefix
+    ///         includes the gases below them. A suffix includes the gases above them, from before those gases can
+    ///         change. The cost for each voxel is then linear in the gas count.
+    ///     </para>
+    ///     <para>
+    ///         These later gases also calculate the heat capacity after condensation in double precision. Their
+    ///         temperature can be different from a one-gas-at-a-time pass by a rounding error. Their remaining
+    ///         moles can be different by not more than the stopping tolerance of the equilibrium solve.
     ///     </para>
     /// </remarks>
     /// <param name="chunk">The chunk whose voxels should be checked for condensation.</param>
@@ -54,8 +60,9 @@ internal sealed class PhaseChangeSolver
     ///     cell condenses at its own <c>R / V</c>. Null uses the configured voxel volume for every voxel.
     /// </param>
     /// <param name="stepScale">
-    ///     How many default thermal intervals this run covers. The rate factor <c>f</c> becomes
-    ///     <c>1 - (1 - f)^stepScale</c>, the fraction that many default runs would condense.
+    ///     The number of default thermal intervals in this run. The rate factor <c>f</c> becomes
+    ///     <c>1 - (1 - f)^stepScale</c>, which is the fraction that <paramref name="stepScale" /> default runs
+    ///     condense.
     /// </param>
     internal void Solve(
         AtmosChunk chunk, AtmosSolverConfigSnapshot config, int awakeChunkCount, CubicMetre[]? cellVolumes = null,
@@ -119,10 +126,11 @@ internal sealed class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Gets the fraction of the excess vapor one run condenses.
+    ///     Gets the fraction that one run condenses of the vapor that is more than the saturation quantity.
     /// </summary>
     /// <remarks>
-    ///     The default cadence returns the configured factor as is, so its result stays bit for bit the same.
+    ///     At the default thermal interval, where <paramref name="stepScale" /> is 1, the method returns the configured
+    ///     factor bit for bit and does not use <see cref="Math.Pow" />.
     /// </remarks>
     private static Scalar64 ScaleRateFactor(Scalar rateFactor, Scalar stepScale)
     {
@@ -134,12 +142,13 @@ internal sealed class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Condenses the gas at <paramref name="position" /> in <paramref name="condensingGases" /> toward saturation
-    ///     in one voxel.
+    ///     Condenses the gas at <paramref name="position" /> in <paramref name="condensingGases" /> in one voxel, in
+    ///     the direction of saturation.
     /// </summary>
     /// <remarks>
     ///     <paramref name="condensingGases" /> holds the chunk's condensing gases in ascending channel order.
-    ///     The voxel's gases share <paramref name="walk" />, which decides whether this gas takes the first-solve path.
+    ///     The gases of the voxel share <paramref name="walk" />, which tells this gas to use the first-solve path or
+    ///     not.
     /// </remarks>
     private static void ProcessVoxelForGas(
         AtmosChunk chunk, AtmosSolverConfigSnapshot config, Scalar64 rateFactor, CondensingGas[] condensingGases,
@@ -162,13 +171,13 @@ internal sealed class PhaseChangeSolver
         if (gasMoles <= saturationMoles)
             return;
 
-        // The count goes up even if this gas ends up condensing nothing. A run of such gases then still takes the
-        // shared sums below instead of a full sweep each.
+        // The count increases also when this gas condenses nothing. A sequence of such gases thus uses the shared
+        // sums below, not a full sweep for each gas.
         bool firstSolve = walk.SolvedCount == 0;
         walk.SolvedCount++;
 
-        // TODO PERF: this uses doubles for precision, so it cannot use previously cached values.
-        // Check whether the precision is required.
+        // TODO PERF: this line uses doubles for precision, so it cannot use cached values.
+        // Examine if the precision is necessary.
         JoulePerMoleKelvin64 molarHeatCapacity =
             config.GetMolarHeatCapacityAtConstantVolume(chunk.ActiveGases[gasIndex].GasId);
 
@@ -248,21 +257,20 @@ internal sealed class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Sums <c>moles × Cv</c> over every gas of the voxel except the one at <paramref name="position" />, for the
-    ///     second and later gases that reach the equilibrium solve.
+    ///     Calculates the sum of <c>moles × Cv</c> for all gases of the voxel other than the gas at
+    ///     <paramref name="position" />. The second and later gases that get to the equilibrium solve use this sum.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         In this voxel, only the gases below the current one can already be different, because the walk is in
-    ///         ascending channel order. A suffix is the sum over the gases above one condensing gas.
-    ///         The first call fills the suffix of this and every later condensing gas in one backward pass.
-    ///         Those sums stay valid for the rest
-    ///         of the walk. The prefix over the gases below the current one reads the live moles, so it holds what
-    ///         earlier gases left after condensing.
+    ///         In this voxel, only the gases below this gas can be different at this time, because the walk is in
+    ///         ascending channel order. A suffix is the sum for the gases above one condensing gas.
+    ///         The first call fills the suffix of this gas and of each later condensing gas in one backward pass.
+    ///         Those sums stay correct for the remaining part of the walk. The prefix for the gases below this gas
+    ///         reads the live moles, so it includes what lower gases left after they condensed.
     ///     </para>
     ///     <para>
-    ///         Never subtract this gas from a voxel total instead. One dominant vapor would make that total so large
-    ///         that a trace gas's heat capacity cancels out of the difference.
+    ///         Do not subtract this gas from a voxel total to get this sum. With one dominant vapor, that total is
+    ///         so large that the difference loses the heat capacity of a trace gas.
     ///     </para>
     /// </remarks>
     private static JoulePerKelvin64 SumOtherHeatCapacity(
@@ -274,8 +282,8 @@ internal sealed class PhaseChangeSolver
         if (suffix == null)
         {
             suffix = RentSuffixScratch(condensingCount);
-            // Every condensing gas after this one has a higher channel index, so the backward pass reaches each of
-            // them. The pass records each one's suffix before it adds that gas's own term.
+            // Each condensing gas after this one has a higher channel index, so the backward pass gets to each of
+            // them. The pass writes the suffix of each gas before it adds the term of that gas.
             JoulePerKelvin64 above = 0d;
             int next = condensingCount - 1;
             for (int gas = chunk.ActiveGasCount - 1; gas > gasIndex; gas--)
@@ -330,8 +338,8 @@ internal sealed class PhaseChangeSolver
     ///     Large inventories and saturation pressures then avoid an overflow-prone pressure round trip.
     /// </summary>
     /// <remarks>
-    ///     <paramref name="molarHeatCapacity" /> is the condensing gas's effective <c>Cv</c>.
-    ///     <paramref name="otherHeatCapacity" /> is the heat capacity of every other gas in the voxel.
+    ///     <paramref name="molarHeatCapacity" /> is the molar <c>Cv</c> of the condensing gas.
+    ///     <paramref name="otherHeatCapacity" /> is the heat capacity of all other gases in the voxel.
     /// </remarks>
     private static Mole64 CalculateEquilibriumRemainingMoles(
         AtmosSolverConfigSnapshot config, Mole64 gasMoles,
@@ -420,8 +428,8 @@ internal sealed class PhaseChangeSolver
                 : (lowerBound + upperBound) * 0.5d;
         }
 
-        // Return the supersaturated side of the bracket. ProcessVoxelForGas also rounds the target toward
-        // more remaining vapor when converting it back to the float-backed simulation state.
+        // upperBound is the supersaturated side of the bracket. ProcessVoxelForGas also rounds the target in the
+        // direction of more remaining vapor when it converts the target back to the float-backed simulation state.
         return upperBound;
     }
 
@@ -552,11 +560,12 @@ internal sealed class PhaseChangeSolver
     ///     Applies the condensation of the second or a later solved gas in a voxel.
     /// </summary>
     /// <remarks>
-    ///     The temperature updates at once, because the next gas reads it. <see cref="AtmosChunk.TotalHeatCapacity" />
-    ///     and <see cref="AtmosChunk.TotalPressure" /> stay stale until <see cref="ProcessVoxelAction" /> rewrites them
-    ///     after the voxel's last gas. Nothing in the walk reads them. The pressure rewrite also does the vacuum check
-    ///     that <see cref="ApplyCondensation" /> does per gas. Once a voxel is empty, every later gas returns at the
-    ///     minimum-moles test, so the deferred vacuum check changes nothing.
+    ///     The temperature changes immediately, because the next gas reads it.
+    ///     <see cref="AtmosChunk.TotalHeatCapacity" /> and <see cref="AtmosChunk.TotalPressure" /> stay incorrect
+    ///     until <see cref="ProcessVoxelAction" /> writes them again after the last gas of the voxel. Nothing in the
+    ///     walk reads them. The pressure write also does the vacuum check that <see cref="ApplyCondensation" /> does
+    ///     for each gas. When a voxel is empty, each later gas returns at the minimum-moles test, so the vacuum check
+    ///     at the end gives the same result.
     /// </remarks>
     private static void ApplyCondensationDeferringCaches(
         AtmosChunk chunk, int gasIndex, ushort voxelIndex, Kelvin temperature, Mole remainingMoles,
@@ -568,7 +577,7 @@ internal sealed class PhaseChangeSolver
         JoulePerKelvin64 newHeatCapacity = otherHeatCapacity + (double)remainingMoles * molarHeatCapacity;
         if (newHeatCapacity > 0d)
         {
-            // This line uses the same division-first form as ApplyCondensation.
+            // This line divides before it multiplies, as ApplyCondensation does.
             chunk.Temperature[voxelIndex] = (float)Math.Max(
                 0d,
                 temperature + condensedMoles / newHeatCapacity * molarInternalEnergyOfVaporization);
@@ -613,34 +622,35 @@ internal sealed class PhaseChangeSolver
     private readonly record struct CondensingGas(int GasIndex, GasProperties Properties, PerKelvin64 InverseBoilingPoint);
 
     /// <summary>
-    ///     Holds what one voxel's walk over its condensing gases builds. Each voxel starts from the default value.
+    ///     Holds the data that the walk of one voxel builds for its condensing gases. Each voxel starts from the
+    ///     default value.
     /// </summary>
     private struct VoxelWalk
     {
         /// <summary>
-        ///     How many gases passed the saturation test, whether or not they condensed anything.
+        ///     The number of gases that got to the equilibrium solve, also the gases that condensed nothing.
         /// </summary>
         public int SolvedCount;
 
         /// <summary>
-        ///     The sum of <c>moles × Cv</c> over channels <c>[0, PrefixEnd)</c>, read from the live moles.
+        ///     The sum of <c>moles × Cv</c> for channels <c>[0, PrefixEnd)</c>, read from the live moles.
         /// </summary>
         public JoulePerKelvin64 Prefix;
 
         /// <summary>
-        ///     The first channel that <see cref="Prefix" /> does not cover.
+        ///     The first channel that <see cref="Prefix" /> does not include.
         /// </summary>
         public int PrefixEnd;
 
         /// <summary>
-        ///     For each condensing position from the second solved gas on, the sum of <c>moles × Cv</c> over the
-        ///     channels above that gas. The field is null until the second solved gas builds it.
-        ///     A non-null value marks it as built.
+        ///     For each condensing position from the second solved gas, the sum of <c>moles × Cv</c> for the channels
+        ///     above that gas. The field is null until the second solved gas builds it.
         /// </summary>
         public JoulePerKelvin64[]? Suffix;
 
         /// <summary>
-        ///     Whether a later solved gas condensed without rewriting the voxel's heat capacity and pressure caches.
+        ///     <see langword="true" /> if a later solved gas condensed and did not write the heat capacity and pressure
+        ///     caches of the voxel again.
         /// </summary>
         public bool CachesStale;
     }
@@ -679,9 +689,10 @@ internal sealed class PhaseChangeSolver
             if (!walk.CachesStale)
                 return;
 
-            // Both writes are full float sums over the live moles, as ApplyCondensation writes them.
-            // The pressure call also vacuums an empty voxel.
-            // The walk's prefix and suffix are double sums that lag behind its condensation, so they never stand in.
+            // The two writes are full float sums of the live moles, as ApplyCondensation writes them.
+            // The pressure call also sets an empty voxel to vacuum.
+            // The prefix and suffix of the walk are double sums that do not include all of its condensation, so they
+            // cannot replace these sums.
             chunk.TotalHeatCapacity[voxelIndex] = AtmosSolverMath.CalculateHeatCapacityAtVoxel(config, chunk, voxelIndex);
             chunk.TotalPressure[voxelIndex] =
                 AtmosSolverMath.CalculatePressureAtVoxel(config, pressurePerMoleKelvin, chunk, voxelIndex);

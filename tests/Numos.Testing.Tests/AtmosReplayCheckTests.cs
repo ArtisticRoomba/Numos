@@ -151,8 +151,8 @@ internal sealed partial class RandomHeatingSolver : IAtmosWorldSolver
 }
 
 /// <summary>
-///     A solver that heats the voxels in a sorted queue, each by half as much as the one before, so its result depends
-///     on the queue's order.
+///     A solver that increases the temperature of the voxels in a sorted queue. Each increase is 0.5 times the increase
+///     before it, so the result changes with the sort order of the queue.
 /// </summary>
 internal sealed partial class SortedQueueSolver : IAtmosWorldSolver
 {

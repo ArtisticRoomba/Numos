@@ -53,7 +53,7 @@ public sealed partial class SchemaSolverV2 : IAtmosWorldSolver
 public readonly partial record struct SchemaReadingV1([property: NumosSerialize] float Heat);
 
 /// <summary>
-///     <see cref="SchemaReadingV1" /> under another name, with the same fields.
+///     <see cref="SchemaReadingV1" /> with a different name and the same fields.
 /// </summary>
 public readonly partial record struct SchemaReadingRenamed([property: NumosSerialize] float Heat);
 
@@ -63,7 +63,7 @@ public readonly partial record struct SchemaReadingRenamed([property: NumosSeria
 public readonly partial record struct SchemaReadingV2([property: NumosSerialize] float Heat, [property: NumosSerialize] int Samples);
 
 /// <summary>
-///     A solver whose state holds <see cref="SchemaReadingV1" />.
+///     A solver with state that holds <see cref="SchemaReadingV1" />.
 /// </summary>
 public sealed partial class SchemaNestedSolverV1 : IAtmosWorldSolver
 {
@@ -75,7 +75,7 @@ public sealed partial class SchemaNestedSolverV1 : IAtmosWorldSolver
 }
 
 /// <summary>
-///     <see cref="SchemaNestedSolverV1" /> over <see cref="SchemaReadingRenamed" />, so the schema is the same.
+///     <see cref="SchemaNestedSolverV1" /> with <see cref="SchemaReadingRenamed" />, so the schema is the same.
 /// </summary>
 public sealed partial class SchemaNestedSolverRenamed : IAtmosWorldSolver
 {
@@ -87,8 +87,8 @@ public sealed partial class SchemaNestedSolverRenamed : IAtmosWorldSolver
 }
 
 /// <summary>
-///     <see cref="SchemaNestedSolverV1" /> over <see cref="SchemaReadingV2" />. Its own fields keep their wire names and
-///     shapes, and only the nested type differs.
+///     <see cref="SchemaNestedSolverV1" /> with <see cref="SchemaReadingV2" />. Its own fields keep their wire names
+///     and shapes. Only the nested type is different.
 /// </summary>
 public sealed partial class SchemaNestedSolverV2 : IAtmosWorldSolver
 {
@@ -311,8 +311,8 @@ public sealed class SchemaFingerprintTests
     }
 
     /// <summary>
-    ///     Reads a type's whole fingerprint without running a constructor. It folds in the nested types from the other
-    ///     assembly, which the generated constant leaves out.
+    ///     Reads the full fingerprint of a type, and does not run a constructor. The full fingerprint includes the
+    ///     nested types from a different assembly, and the generated constant does not.
     /// </summary>
     private static ulong GeneratedFingerprint(Type type)
     {

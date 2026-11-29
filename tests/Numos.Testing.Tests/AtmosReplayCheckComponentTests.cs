@@ -32,7 +32,7 @@ internal sealed class LedgerSolver : IAtmosWorldSolver
 }
 
 /// <summary>
-///     A chunk component with only scratch fields, so a hidden saved marker carries its presence.
+///     A chunk component with only scratch fields, so only a saved presence marker shows that a chunk has it.
 /// </summary>
 [ChunkComponent("tests/replay-check/spark")]
 internal partial struct Spark
@@ -47,7 +47,7 @@ internal static partial class SparkData
 }
 
 /// <summary>
-///     Lights a spark in the first chunk on tick 5, then counts each tick in every chunk that has one.
+///     Adds a spark to the first chunk on tick 5, then counts each tick in each chunk that has a spark.
 /// </summary>
 internal sealed class SparkSolver : IAtmosWorldSolver
 {
@@ -101,7 +101,8 @@ public sealed class AtmosReplayCheckComponentTests
     [Test]
     public void SolverThatWalksAnAllScratchComponent_PassesEveryCheck()
     {
-        // Each restore in the sync test drops the scratch storage, so presence must come from the saved marker.
+        // Each restore in the sync test discards the scratch storage, so only the saved presence marker can show that
+        // a chunk has the component.
         var result = AtmosReplayCheck.Run(
             static () =>
             {

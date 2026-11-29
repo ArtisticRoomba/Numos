@@ -4,13 +4,14 @@ using Numos.Maths;
 namespace Numos.CoreSim.IntegrationTests;
 
 /// <summary>
-///     The thermal stages give the same result over a fixed span of time whatever interval a host gives them.
+///     The thermal stages give the same result in a fixed time span, for each interval that a host gives them.
 /// </summary>
 /// <remarks>
-///     Each run applies one explicit step, so a longer interval is a coarser step and the curves differ by a
-///     first-order error. The conduction tolerances sit above the measured residuals, 0.6 K at interval 48 and 1.24 K
-///     at 192. Without the scaling those intervals end 36 K and 26 K away from the default. Condensation decays
-///     toward a fixed equilibrium, so its scaled rate matches the default to about 1e-6 mol.
+///     Each run applies one explicit step, so a longer interval is a larger step, and the curves are different by a
+///     first-order error. The conduction tolerances are more than the measured residuals, 0.6 K at interval 48 and
+///     1.24 K at 192. Without the scaling, those intervals stop 36 K and 26 K away from the default result.
+///     Condensation decreases in the direction of a fixed equilibrium, so its scaled rate agrees with the default to
+///     approximately 1e-6 mol.
 /// </remarks>
 [TestFixture]
 public sealed class ThermalStageIntervalTests
@@ -116,8 +117,9 @@ public sealed class ThermalStageIntervalTests
     }
 
     /// <summary>
-    ///     Returns the vapor left after one second. The low rate factor keeps the default run short of the cutoff that
-    ///     condenses the last of the excess at once.
+    ///     Returns the remaining vapor after one second. The low rate factor keeps the remaining condensable vapor of
+    ///     the default run more than the cutoff. When it is not more than the cutoff, the solver condenses all of it
+    ///     immediately.
     /// </summary>
     private static float RunCondensation(int interval)
     {
@@ -149,8 +151,8 @@ public sealed class ThermalStageIntervalTests
     }
 
     /// <summary>
-    ///     Two moles per voxel at Cv = 1, so each voxel holds 2 J/K and the 0.05 J/K conductance stays well under the
-    ///     equilibrium cap. Bulk flow is off, so only heat moves.
+    ///     With two moles in each voxel at Cv = 1, each voxel holds 2 J/K, so the 0.05 J/K conductance stays much
+    ///     less than the equilibrium cap. Bulk flow is off, so only heat moves.
     /// </summary>
     private static AtmosConfig CreateConductionConfig()
     {

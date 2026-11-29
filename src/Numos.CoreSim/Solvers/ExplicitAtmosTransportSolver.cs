@@ -93,7 +93,8 @@ internal sealed class ExplicitAtmosTransportSolver
     /// <param name="config">The normalized, shared configuration captured for this world tick.</param>
     /// <param name="deltaTime">The gas time the transfer covers.</param>
     /// <param name="thermalStepScale">
-    ///     How many default thermal intervals the transfer covers. The configured conductance is scaled by it.
+    ///     The number of default thermal intervals in the transfer. The solver scales the configured conductance by
+    ///     this number.
     /// </param>
     /// <param name="enabledCapabilities">The solver phase capabilities to process.</param>
     internal void Solve(

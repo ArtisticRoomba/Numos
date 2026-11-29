@@ -701,7 +701,8 @@ public sealed class PipelineQuietSolver : IAtmosWorldSolver
 }
 
 /// <summary>
-///     Has a member of each kind, so a test can see what putting a kept instance back resets.
+///     Has a member with each state attribute, so a test can find which members a kept instance resets when a layout
+///     puts it back.
 /// </summary>
 [AtmosSolver(Name, Interval = 1)]
 public sealed partial class PipelineReuseSolver : IAtmosWorldSolver, IDisposable

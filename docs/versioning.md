@@ -140,4 +140,4 @@ and creates the draft if it does not exist. It refuses to touch a release that i
 
 Every assembly in a Viewer archive, CoreSim included, reports the Viewer tag and the commit it points to. The workflow
 compiles CoreSim from that checkout. The CoreSim version in the About dialog is the version in that tree, so it can
-include kernel changes that no `coresim/v*` release has published.
+include kernel changes that no `coresim/v*` release contains.

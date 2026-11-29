@@ -70,12 +70,13 @@ public interface INumosState<TSelf> : INumosState where TSelf : INumosState<TSel
     static abstract TSelf ReadState(ref StateReader reader, IGasRegistry? gases);
 
     /// <summary>
-    ///     Gets the fingerprint of the type's state schema, including every nested state type it reaches. It is never 0.
+    ///     Gets the fingerprint of the type's state schema, with all the nested state types in it at all depths. It is
+    ///     always more than 0.
     /// </summary>
     /// <remarks>
-    ///     It is the value <see cref="INumosStateSchema.SchemaFingerprint" /> returns, without an instance. A parent type
-    ///     reads it for each nested type from another assembly, so the parent's value follows the assembly that is
-    ///     loaded.
+    ///     It is the value that <see cref="INumosStateSchema.SchemaFingerprint" /> returns, but without an instance. A
+    ///     parent type reads this value for each nested type from a different assembly, so the parent's value agrees
+    ///     with the loaded assembly.
     /// </remarks>
     static abstract ulong SchemaFingerprint { get; }
 }
@@ -233,13 +234,14 @@ public static class NumosState
     }
 
     /// <summary>
-    ///     Gets the schema fingerprint of <typeparamref name="T" />, including every nested state type it reaches.
+    ///     Gets the schema fingerprint of <typeparamref name="T" />, with all the nested state types in it at all
+    ///     depths.
     /// </summary>
     /// <typeparam name="T">A type with <see cref="NumosSerializeAttribute" /> members.</typeparam>
-    /// <returns>The fingerprint. It is never 0.</returns>
+    /// <returns>The fingerprint. It is always more than 0.</returns>
     /// <remarks>
-    ///     <see cref="INumosStateSchema" /> has the rule. Generated code calls this for each nested state type from
-    ///     another assembly.
+    ///     <see cref="INumosStateSchema" /> gives the rule. Generated code calls this method for each nested state type
+    ///     from a different assembly.
     /// </remarks>
     public static ulong SchemaFingerprint<T>() where T : INumosState<T>
     {
@@ -247,15 +249,16 @@ public static class NumosState
     }
 
     /// <summary>
-    ///     Folds the fingerprint of one nested state type into a schema fingerprint.
+    ///     Adds the fingerprint of one nested state type to a schema fingerprint.
     /// </summary>
     /// <param name="fingerprint">The fingerprint so far.</param>
-    /// <param name="nested">The nested type's fingerprint, or 0 where a type reaches itself.</param>
-    /// <returns>The new fingerprint. It is never 0.</returns>
+    /// <param name="nested">The nested type's fingerprint, or 0 where a type is one of its own nested types.</param>
+    /// <returns>The new fingerprint. It is always more than 0.</returns>
     /// <remarks>
-    ///     FNV-1a (64-bit) continues from <paramref name="fingerprint" /> over the 8 little-endian bytes of
-    ///     <paramref name="nested" />, and a result of 0 maps to 1. The generator folds the nested types of its own
-    ///     compilation the same way at build time. Generated code calls this for the rest at run time.
+    ///     FNV-1a (64-bit) continues from <paramref name="fingerprint" /> on the 8 little-endian bytes of
+    ///     <paramref name="nested" />. If the result is 0, the method returns 1. At build time, the generator adds the
+    ///     nested types of its own compilation as this method does. At run time, generated code calls this method
+    ///     for the other nested types.
     /// </remarks>
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     public static ulong CombineSchemaFingerprint(ulong fingerprint, ulong nested)
@@ -271,44 +274,47 @@ public static class NumosState
 }
 
 /// <summary>
-///     Implemented by the source generator for every type it writes state code for, to name the shape of the state it
-///     writes.
+///     The source generator implements this interface for each type that it writes state code for. The interface gives
+///     the shape of the state that the code writes.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A world checkpoint stores the fingerprint of each class solver and simulation component next to its
-///         payload. A restore compares it with the receiving type's fingerprint and reports the names that differ.
-///         Data from another version of a type still loads, because the reader skips unknown fields and keeps
-///         missing ones (see <see cref="INumosStateTarget.ReadStateInto" />).
+///         A world checkpoint stores the fingerprint of each class solver and each simulation component with its
+///         payload. A restore compares that fingerprint with the fingerprint of the type that gets the data, and gives
+///         the names that are different. Data from a different version of a type loads, because the reader ignores
+///         unknown fields and does not change missing fields (see <see cref="INumosStateTarget.ReadStateInto" />).
 ///     </para>
 ///     <para>
-///         The fingerprint starts as FNV-1a (64-bit) over the fields in ascending id order. Each field adds its wire
+///         The fingerprint starts as FNV-1a (64-bit) on the fields, in ascending id order. Each field adds its wire
 ///         name and a description of what its codec writes, such as <c>Single</c>, <c>List(Int32)</c>, or
 ///         <c>Nullable(String)</c>. A C# rename that keeps the wire name with
-///         <see cref="NumosSerializeAttribute(string)" /> keeps the fingerprint, and so does reordering members in
-///         source. A new, removed, or renamed wire name changes it, and so does a new member type that writes
-///         different bytes. An enum contributes its underlying type and a quantity alias its storage type, so swapping
-///         one enum or alias for another with the same storage keeps it.
+///         <see cref="NumosSerializeAttribute(string)" /> keeps the fingerprint, and a different order of members in
+///         source also keeps it. A new, removed, or renamed wire name changes it, and a new member type that writes
+///         different bytes also changes it. An enum adds its underlying type, and a quantity alias adds its storage
+///         type. Thus, if you replace one enum or alias with a different one that has the same storage, the
+///         fingerprint stays the same.
 ///     </para>
 ///     <para>
-///         A class solver or simulation component that keeps part of its state in a base class writes one wire object
-///         for the whole chain. Its fingerprint covers the fields of every class in the chain, the same as one class
-///         with all of them, so a change in a base class changes it.
+///         A class solver or a simulation component that keeps part of its state in a base class writes one wire
+///         object for the full chain. Its fingerprint includes the fields of all classes in the chain, as for one
+///         class with all of the fields. Thus a change in a base class changes it.
 ///     </para>
 ///     <para>
-///         A nested state type adds the word <c>State</c> to its field's description. The fingerprint then folds in
-///         the nested type's own fingerprint with <see cref="NumosState.CombineSchemaFingerprint" />, once for each
-///         place a field holds it, in ascending field id order. A change inside a nested type, at any depth, therefore
-///         changes the fingerprint of every type that holds it. The nested type's name stays out. Where a type reaches
-///         itself, the fold takes 0 instead of the type's fingerprint.
+///         A nested state type adds the word <c>State</c> to the description of its field. The fingerprint then adds
+///         the fingerprint of the nested type with <see cref="NumosState.CombineSchemaFingerprint" />. It does this one
+///         time for each position where a field holds the nested type, in field id order. Thus a change in a nested
+///         type, at all depths, changes the fingerprint of each type that holds it. The fingerprint does not include
+///         the name of the nested type. Where a type is one of its own nested types, the fingerprint adds 0 and not
+///         the fingerprint of the type.
 ///     </para>
 ///     <para>
-///         The generator folds the nested types of its own compilation at build time. It reads a nested type from
-///         another assembly through <see cref="INumosState{TSelf}.SchemaFingerprint" /> each time this property is
-///         read, because that assembly can change after the build.
+///         At build time, the generator adds the nested types of its own compilation. For a nested type from a
+///         different assembly, the generated code reads <see cref="INumosState{TSelf}.SchemaFingerprint" /> on each
+///         read of this property. That assembly can change after the build.
 ///     </para>
 ///     <para>
-///         Do not implement it by hand. A hand-written type without it is never reported as changed.
+///         You must not implement this interface in a hand-written type. A restore does not find a schema change in a
+///         hand-written type without this interface.
 ///     </para>
 /// </remarks>
 public interface INumosStateSchema

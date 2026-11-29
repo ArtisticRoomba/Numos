@@ -19,16 +19,22 @@ internal sealed record ChunkComponentFieldModel(
     int? Length);
 
 /// <summary>
-///     Everything the generator needs about one <c>[ChunkComponent]</c> struct, as plain equatable data.
+///     The data about one <c>[ChunkComponent]</c> struct that the generator uses, as equatable values.
 /// </summary>
 /// <remarks>
-///     Like <see cref="ChunkDataPropertyModel" />, this holds no symbols, syntax, or locations. <c>DisplayName</c> is
-///     the struct's name qualified by its containing types, for messages. <c>AccessorName</c> is the name in
-///     <c>Get{Name}</c> and the other accessors. <c>IsPublic</c> says whether the struct and every type around it are
-///     public. <c>HasAccessors</c> says whether the extension members survived the language and name checks.
-///     <c>Fields</c> are the valid fields in declaration order. <c>PresenceKey</c> is the key of the hidden saved
-///     marker that records which chunks have a component with only scratch fields. It is null when the component has a
-///     saved field, because that field's storage already records presence.
+///     <para>
+///         As <see cref="ChunkDataPropertyModel" /> does, this record holds no symbols, syntax, or locations.
+///         <c>DisplayName</c> is the struct name with the names of its containing types, for messages.
+///         <c>AccessorName</c> is the name in <c>Get{Name}</c> and the other accessors. <c>IsPublic</c> is
+///         <see langword="true" /> if the struct and all types around it are public. <c>HasAccessors</c> is
+///         <see langword="true" /> if no language or name check removed the extension members.
+///     </para>
+///     <para>
+///         <c>Fields</c> holds the fields that have no errors, in declaration order.
+///         <c>PresenceKey</c> is the key of the saved presence marker that records which chunks have a component with
+///         only scratch fields. It is null when the component has a saved field, because the storage of that field
+///         records which chunks have the component.
+///     </para>
 /// </remarks>
 internal sealed record ChunkComponentModel(
     PartialTypeModel Type,
@@ -44,12 +50,12 @@ internal sealed record ChunkComponentModel(
     bool HasAccessors);
 
 /// <summary>
-///     A component field with where it was declared and the identity of its element type, for the key checks.
+///     A component field with its declaration location and the identity of its element type, for the key checks.
 /// </summary>
 /// <remarks>
-///     <c>ElementTypeIdentity</c> is the element type without nullability, which registration compares.
-///     <c>Unresolved</c> is set when the field's type was an error type, such as a quantity alias, and holds the checks
-///     that wait for the units catalog.
+///     <c>ElementTypeIdentity</c> is the element type without nullability. Registration compares this value. The
+///     generator sets <c>Unresolved</c> when the type of the field is an error type, such as a quantity alias.
+///     <c>Unresolved</c> then holds the checks that wait for the units catalog.
 /// </remarks>
 internal sealed record ChunkComponentFieldDeclaration(
     ChunkComponentFieldModel Field,
@@ -67,15 +73,17 @@ internal sealed record ChunkComponentDeclaration(
     EquatableArray<DiagnosticInfo> Diagnostics)
 {
     /// <summary>
-    ///     Gets whether a per-struct check reported an error. A warning leaves the component usable.
+    ///     Gets <see langword="true" /> if a check on the struct found an error. After a warning, the generator can use
+    ///     the component.
     /// </summary>
     /// <remarks>
-    ///     Read it only after <see cref="Resolve" />. The checks parked on the fields do not count.
+    ///     You must read this property only after <see cref="Resolve" />. Before that call, the value does not include
+    ///     the checks that wait in the <c>Unresolved</c> values of the fields.
     /// </remarks>
     public bool HasErrors => Diagnostics.Any(static diagnostic => diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
 
     /// <summary>
-    ///     Settles every error-type field against the units catalog, the way
+    ///     Resolves each error-type field against the units catalog, as
     ///     <see cref="ChunkDataDeclaration.Resolve" /> does for a property.
     /// </summary>
     public ChunkComponentDeclaration Resolve(EquatableArray<QuantityAlias> aliases)

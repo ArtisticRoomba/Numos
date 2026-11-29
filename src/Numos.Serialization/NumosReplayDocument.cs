@@ -4,16 +4,17 @@ using Numos.CoreSim.State;
 namespace Numos.Serialization;
 
 /// <summary>
-///     Combines a portable world replay with file provenance.
+///     Puts a portable world replay together with the file provenance.
 /// </summary>
-/// <param name="Metadata">Information about the producer and simulation project.</param>
+/// <param name="Metadata">Information about the producer and the simulation project.</param>
 /// <param name="Replay">The complete world replay payload.</param>
 /// <param name="SimulationNames">
-///     Display names that a host gave its simulations, keyed by the full <see cref="AtmosSimulationId" /> (index and
-///     generation). The names do not affect the simulation or the state hash. A key can name a simulation that the
-///     recording creates later, so it need not be in the initial checkpoint. <see langword="null" /> and an empty
-///     dictionary both mean no names. <see cref="NumosWorldReplaySerializer.Deserialize" /> returns
-///     <see langword="null" /> when the file has no names section.
+///     The display names that a host gave its simulations. The key is the full <see cref="AtmosSimulationId" /> (index
+///     and generation). The names do not change the simulation or the state hash. A key can refer to a simulation that
+///     the recording makes later, so it is not necessary that the key is in the initial checkpoint.
+///     <see langword="null" /> and an empty dictionary are the same: no names.
+///     <see cref="NumosWorldReplaySerializer.Deserialize" /> sets this value to <see langword="null" /> when the
+///     file has no names section.
 /// </param>
 public sealed record NumosWorldReplayDocument(
     NumosReplayMetadata Metadata,

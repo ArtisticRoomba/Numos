@@ -10,9 +10,9 @@ namespace Numos.Serialization.Tests;
 [TestFixture]
 public sealed class ReplaySimulationNamesSectionTests
 {
-    // Magic (8), container version (2), content kind (2), then the section count.
+    // The section count is after the magic (8), the container version (2), and the content kind (2).
     private const int SectionCountOffset = 12;
-    // Section id (2), flags (2), and length (8) come before the name count (4) and the first entry.
+    // Section id (2), flags (2), and length (8) are before the name count (4) and the first entry.
     private const int FirstEntryOffset = 12 + 4;
 
     private static readonly AtmosSimulationId Deck = new(0, 1);
@@ -75,7 +75,7 @@ public sealed class ReplaySimulationNamesSectionTests
         {
             Assert.That(BinaryPrimitives.ReadUInt32LittleEndian(named.AsSpan(SectionCountOffset)), Is.EqualTo(4u));
             Assert.That(prefix, Is.EqualTo(plain));
-            // A reader that does not know section 5 skips it, because the required flag is clear.
+            // A reader that does not know section 5 ignores it, because the serializer does not set the required flag.
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(named.AsSpan(plain.Length)), Is.EqualTo((ushort)5));
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(named.AsSpan(plain.Length + 2)), Is.Zero);
             Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(named.AsSpan(plain.Length + 4)), Is.EqualTo((ulong)(named.Length - plain.Length - 12)));

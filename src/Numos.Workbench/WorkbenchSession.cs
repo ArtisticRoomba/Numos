@@ -87,8 +87,9 @@ public sealed partial class WorkbenchSession : IDisposable
     private const string UntitledProjectName = "Untitled Simulation";
     private const string LogSource = "Simulation";
 
-    // Explicit names only, keyed by the full id. _simulationNames is the selected branch's entry in
-    // _branchSimulationNames. It is the same instance, so an edit through one shows in the other.
+    // Each name map contains only explicit names, with the full simulation id as the key. _simulationNames is the
+    // entry of the selected branch in _branchSimulationNames. It is the same instance, so an edit through one shows in
+    // the other.
     private readonly Dictionary<int, Dictionary<AtmosSimulationId, string>> _branchSimulationNames = [];
     private Dictionary<AtmosSimulationId, string> _simulationNames = [];
     private Int3 _chunkDimensions;

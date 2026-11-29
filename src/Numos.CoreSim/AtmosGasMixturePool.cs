@@ -700,12 +700,12 @@ internal sealed class AtmosGasMixturePool : IDisposable
     }
 
     /// <summary>
-    ///     Runs phase change on every page. The owning world calls it whenever the thermodynamics stage runs.
+    ///     Runs phase change on each page. The world that owns the pool calls it when the thermodynamics stage runs.
     /// </summary>
     /// <remarks>
     ///     Cells have no neighbors, so thermal diffusion and boundary events do not apply.
     /// </remarks>
-    /// <param name="stepScale">How many default thermal intervals the run covers.</param>
+    /// <param name="stepScale">The number of default thermal intervals in the run.</param>
     internal void SolveThermodynamics(Scalar stepScale = 1f)
     {
         ParallelPhase.Run(_pages.Length, new PhaseChangeAction(this, stepScale));

@@ -3,14 +3,14 @@ using JetBrains.Annotations;
 namespace Numos.API;
 
 /// <summary>
-///     Declares a <see langword="partial" /> struct as a chunk component, a named group of chunk fields that the
-///     <c>Numos.API</c> source generator registers and exposes as one view.
+///     Declares a <see langword="partial" /> struct as a chunk component: a group of chunk fields that has a name. The
+///     <c>Numos.API</c> source generator registers these fields and supplies them as one view.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The struct is a schema. Numos never stores an array of it. Each instance field becomes one
-///         <see cref="ChunkField{T}" />, keyed <c>{key}/{wire name}</c>. The wire name is the field name, or the name
-///         passed to <c>[NumosSerialize("...")]</c>. Every instance field must carry one of two marks:
+///         The struct is a schema. Numos does not store an array of it. Each instance field becomes one
+///         <see cref="ChunkField{T}" />, with the key <c>{key}/{wire name}</c>. The wire name is the field name, or
+///         the name that you give to <c>[NumosSerialize("...")]</c>. Each instance field must have one of two marks:
 ///     </para>
 ///     <list type="bullet">
 ///         <item>
@@ -21,52 +21,53 @@ namespace Numos.API;
 ///         </item>
 ///         <item>
 ///             <description>
-///                 <c>[NumosScratch]</c> makes a transient field. A restore clears it, and nothing saves it. Its element
-///                 type must be unmanaged.
+///                 <c>[NumosScratch]</c> makes a transient field. A restore clears it, and Numos does not save it. Its
+///                 element type must be unmanaged.
 ///             </description>
 ///         </item>
 ///     </list>
 ///     <para>
-///         A field holds one value per voxel. <see cref="PerChunkAttribute" /> gives it a fixed number of values per
-///         chunk instead. An unmarked instance field is a build warning, and the generator leaves it out. A static field,
-///         a property, or a field with <c>[NumosIgnore]</c> cannot be a component field.
+///         A field holds one value for each voxel. With <see cref="PerChunkAttribute" />, it holds a specified number
+///         of values for each chunk. An instance field with no mark causes a build warning, and the generator does not
+///         include it. A static field, a property, or a field with <c>[NumosIgnore]</c> cannot be a component field.
 ///     </para>
 ///     <para>
 ///         The generator adds two nested types to the struct. <c>Fields</c> holds one <see cref="ChunkField{T}" />
-///         property per field, for host code and for <see cref="AtmosSolverChunk.Get{T}" />. <c>View</c> is a
-///         <see langword="ref struct" /> with one live <see cref="Span{T}" /> per field. No member of the struct can be
-///         named <c>Fields</c> or <c>View</c>.
+///         property for each field, for host code and for <see cref="AtmosSolverChunk.Get{T}" />. <c>View</c> is a
+///         <see langword="ref struct" /> with one <see cref="Span{T}" /> on the storage of each field. No member of
+///         the struct can have the name <c>Fields</c> or <c>View</c>.
 ///     </para>
 ///     <para>
-///         The generator also adds C# 14 extension members, named after the struct or <see cref="AccessorName" />.
-///         For a struct named <c>Fire</c> they are:
+///         The generator also adds C# 14 extension members. It makes their names from the struct name or from
+///         <see cref="AccessorName" />. For a struct with the name <c>Fire</c>, the members are:
 ///     </para>
 ///     <list type="bullet">
 ///         <item>
 ///             <description>
-///                 <c>chunk.GetFire()</c> returns the view. It creates the storage of every field that the chunk does
-///                 not have yet.
+///                 <c>chunk.GetFire()</c> returns the view. It makes the storage of each field that the chunk does not
+///                 have.
 ///             </description>
 ///         </item>
 ///         <item>
 ///             <description>
 ///                 <c>chunk.TryGetFire(out Fire.View view)</c> returns <see langword="false" /> when the chunk has no
-///                 storage for the first declared <c>[NumosSerialize]</c> field. It creates nothing in that case. A
-///                 restore keeps saved storage, so the answer after a restore matches the live run. A component with
-///                 only scratch fields gets a hidden saved marker instead, keyed <c>{key}#present</c>, which
-///                 <c>chunk.GetFire()</c> creates. The component then stays present through a restore. When
-///                 <c>TryGetFire</c> finds the marker, it creates any missing scratch storage, so it can allocate.
+///                 storage for the first declared <c>[NumosSerialize]</c> field. In that condition, it does not make
+///                 storage. A restore keeps saved storage, so the result after a restore is the same as in the initial
+///                 run. A component with only scratch fields gets a saved presence marker, with the key
+///                 <c>{key}#present</c>, that is not in <c>Fields</c>. <c>chunk.GetFire()</c> makes the marker, so the
+///                 chunk keeps the component through a restore. When <c>TryGetFire</c> finds the marker, it makes the
+///                 scratch storage that is missing, so it can allocate.
 ///             </description>
 ///         </item>
 ///         <item>
 ///             <description>
-///                 <c>chunk.HasFire</c> gives the same answer as <c>TryGetFire</c> without the view.
+///                 <c>chunk.HasFire</c> gives the same result as <c>TryGetFire</c> without the view.
 ///             </description>
 ///         </item>
 ///         <item>
 ///             <description>
 ///                 <c>chunks.WithFire()</c> on <see cref="AtmosSolverChunks" /> enumerates only the chunks that have
-///                 the component. Each item has <c>Chunk</c> and <c>Fire</c> and deconstructs into both.
+///                 the component. Each item has <c>Chunk</c> and <c>Fire</c> and deconstructs into the two.
 ///             </description>
 ///         </item>
 ///     </list>

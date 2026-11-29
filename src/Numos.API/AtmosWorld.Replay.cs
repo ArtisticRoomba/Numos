@@ -563,7 +563,7 @@ public sealed partial class AtmosWorld
             var previous = CaptureCheckpoint();
             long started = Stopwatch.GetTimestamp();
 
-            // On a failure the layout snapshot puts the original stages back with their instances.
+            // If a failure occurs, the layout snapshot puts the initial stages back with their instances.
             var previousLayout = Solvers.CaptureLayoutSnapshot();
             return ReplayHistoryCore(checkpoint, history, start, target, trail, previous, previousLayout, started);
         }

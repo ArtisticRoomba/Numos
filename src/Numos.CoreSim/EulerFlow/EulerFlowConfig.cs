@@ -143,21 +143,23 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     public MetrePerSecond VelocityFloor { get; init; } = 0.005f;
 
     /// <summary>
-    ///     Speed below which motion no longer keeps a chunk awake, in metres per second (m/s).
+    ///     The speed below which movement does not prevent sleep in a chunk, in metres per second (m/s).
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A chunk whose fastest voxel moves at this speed or faster cannot fall asleep. A slower chunk sleeps on
-    ///         its pressure differences alone, like a still one. When it falls asleep the stage zeroes its momentum
-    ///         and turns the kinetic energy into heat, so a sleeping chunk still carries no momentum. Residual sound
-    ///         in a large open room rings well above <see cref="VelocityFloor" /> for a long time, and without this
-    ///         setting such a room never sleeps.
+    ///         If the fastest voxel in a chunk moves at this speed or faster, the chunk cannot go to sleep. For a
+    ///         slower chunk, only its pressure differences control sleep, as for a chunk with no movement. When the
+    ///         chunk goes to sleep, the stage sets its momentum to zero and changes the kinetic energy into heat.
+    ///         Thus a chunk that sleeps has no momentum. In a large open room, the remaining sound moves the gas much
+    ///         faster than <see cref="VelocityFloor" /> for a long time. Without this property, such a room does not go
+    ///         to sleep.
     ///     </para>
     ///     <para>
-    ///         Motion wakes a sleeping neighbour only above the larger of this and <see cref="VelocityFloor" />, so
-    ///         a ringing neighbour does not wake a chunk that just fell asleep. The default is 0.5 m/s. A value of 0
-    ///         keeps the old rule: any momentum keeps a chunk awake, and motion above <see cref="VelocityFloor" />
-    ///         wakes a neighbour. Non-finite and negative values normalize to 0.
+    ///         Movement wakes a neighbour that sleeps only at speeds more than the larger of this value and
+    ///         <see cref="VelocityFloor" />. Thus a neighbour with remaining sound does not wake a chunk that went to
+    ///         sleep a short time before. The default is 0.5 m/s. A value of 0 disables this threshold. Then a chunk
+    ///         with momentum does not go to sleep, and movement faster than <see cref="VelocityFloor" /> wakes a
+    ///         neighbour. A non-finite or negative value becomes 0.
     ///     </para>
     /// </remarks>
     [NumosSerialize]

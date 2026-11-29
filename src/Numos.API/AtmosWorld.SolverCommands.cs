@@ -84,17 +84,20 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Records a command whose <c>Apply{Name}</c> returned or threw, then takes fresh solver-state and component
-    ///     baselines.
+    ///     Records a command after its <c>Apply{Name}</c> returns or throws, then makes new baselines for the solver
+    ///     state and the components.
     /// </summary>
-    /// <param name="frame">What <see cref="BeginSolverCommand" /> took.</param>
+    /// <param name="frame">The frame that <see cref="BeginSolverCommand" /> returned.</param>
     /// <param name="command">The command id.</param>
     /// <param name="payload">The encoded arguments, or <see langword="null" /> when the frame does not record.</param>
-    /// <param name="threw">Whether <c>Apply{Name}</c> threw, which selects the operation to record.</param>
+    /// <param name="threw">
+    ///     <see langword="true" /> if <c>Apply{Name}</c> threw. The value selects the operation that this method
+    ///     records.
+    /// </param>
     /// <remarks>
-    ///     The baselines absorb the command's writes to <c>[NumosSerialize]</c> members, also the writes made before a
-    ///     throw. Replay makes the same writes when it runs the command, so recording them again as a state edit would
-    ///     apply them twice.
+    ///     The new baselines include the command's writes to <c>[NumosSerialize]</c> members, also the writes before a
+    ///     throw. Replay makes the same writes when it runs the command. If Numos also records these writes as a
+    ///     state edit, replay applies them two times.
     /// </remarks>
     internal void CompleteSolverCommand(in SolverCommandFrame frame, int command, byte[]? payload, bool threw)
     {
@@ -115,8 +118,8 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Ends a command call and releases the gates in reverse order. It also runs when a step after
-    ///     <see cref="BeginSolverCommand" /> threw, before or inside <c>Apply{Name}</c>.
+    ///     Closes a command call and releases the gates in reverse order. This method also runs if a step after
+    ///     <see cref="BeginSolverCommand" /> throws, before or in <c>Apply{Name}</c>.
     /// </summary>
     internal void EndSolverCommand(in SolverCommandFrame frame)
     {
@@ -146,17 +149,17 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Runs a recorded command on the stage it names and checks that it has the recorded outcome.
+    ///     Runs a recorded command on its stage, and makes sure that the outcome agrees with the recording.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" /> and has set
-    ///         <see cref="_isApplyingWorldOperation" />, so the command's host calls record nothing.
+    ///         Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" /> and sets
+    ///         <see cref="_isApplyingWorldOperation" />, so the host calls of the command record nothing.
     ///     </para>
     ///     <para>
-    ///         Only an exception the generated dispatch hands back came from inside <c>Apply{Name}</c>. A missing stage,
-    ///         an unknown id, or a payload that does not decode throws from here or from the dispatch itself, so it
-    ///         always fails the replay.
+    ///         The generated dispatch returns only an exception from <c>Apply{Name}</c> through the <c>thrown</c>
+    ///         parameter. If the stage is missing, the id is unknown, or the payload does not decode, this method
+    ///         or the dispatch throws. That exception always stops the replay.
     ///     </para>
     /// </remarks>
     private void ApplySolverCommand(string stage, int id, ReadOnlySpan<byte> payload, bool recordedThrow)
@@ -190,7 +193,8 @@ public sealed partial class AtmosWorld
         if (recordedThrow == (thrown is not null))
             return;
 
-        // Replay validated the history as an unbroken sequence, so this operation holds the sequence after the last one.
+        // Replay validated the history as a continuous sequence, so this operation has the sequence number after the
+        // last one.
         var position = new AtmosTimelinePosition(checked((ulong)TickCount), checked(_lastWorldOperationSequence + 1));
         throw new AtmosReplayCommandDivergedException(stage, command, recordedThrow, position, thrown);
     }

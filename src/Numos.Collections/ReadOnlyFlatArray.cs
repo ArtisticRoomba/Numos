@@ -80,8 +80,8 @@ public readonly struct ReadOnlyFlatArray<T>
     /// <param name="position">The zero-based coordinate.</param>
     /// <returns>The flat index of <paramref name="position" />.</returns>
     /// <remarks>
-    ///     This method does not catch an out-of-range component. The result is either an index outside the array or
-    ///     a silent alias of a different element (for example <c>x == Dimensions.X</c> lands on <c>(0, y + 1, z)</c>).
+    ///     An out-of-range component gives an index out of the array. Or, with no error, it gives the index of a
+    ///     different element (for example, <c>x == Dimensions.X</c> gives the index of <c>(0, y + 1, z)</c>).
     /// </remarks>
     public int GetIndexUnsafe(Int3 position)
     {

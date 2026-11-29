@@ -73,9 +73,10 @@ public sealed partial class StateGenerator
     ///         that one, which no other pipeline sees as restored in place.
     ///     </para>
     ///     <para>
-    ///         A base class in another assembly ends the walk. Its private members aren't visible, so it must carry the
-    ///         generated hooks, publish its schema entries in <see cref="SchemaFieldsName" />, and fold its nested
-    ///         types through the static method named by <see cref="SchemaFingerprints.FoldMethodName" />.
+    ///         The loop stops at the first base class that is in a different assembly. The generator cannot read its
+    ///         private members, so that base class must have the generated hooks. It must also give its schema entries
+    ///         in <see cref="SchemaFieldsName" />, and fold its nested types through the static method with the name
+    ///         in <see cref="SchemaFingerprints.FoldMethodName" />.
     ///     </para>
     /// </remarks>
     private static ChainAnalysis AnalyzeChain(
@@ -209,8 +210,9 @@ public sealed partial class StateGenerator
     }
 
     /// <summary>
-    ///     Whether <paramref name="type" /> or a base class of it declares the static fold method a derived class in
-    ///     another assembly calls for the nested types of the fields it can't see.
+    ///     Returns <see langword="true" /> if <paramref name="type" /> or one of its base classes declares the static
+    ///     fold method. A derived class in a different assembly calls that method for the nested types of the fields
+    ///     that it cannot read.
     /// </summary>
     private static bool HasFoldMethod(INamedTypeSymbol type)
     {
@@ -573,7 +575,9 @@ public sealed partial class StateGenerator
         public List<SchemaEntry> MetadataSchema { get; } = [];
 
         /// <summary>
-        ///     Gets or sets the base class in another assembly whose fold method covers those entries, or null.
+        ///     Gets or sets the base class in a different assembly, or null. The fold method of that base class
+        ///     folds the nested types of the fields of that base class and of its base classes.
+        ///     <see cref="MetadataSchema" /> has the schema entries of those fields.
         /// </summary>
         public string? FoldBase { get; set; }
 

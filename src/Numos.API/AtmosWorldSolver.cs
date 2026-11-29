@@ -17,9 +17,10 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 /// <remarks>
 ///     <para>
 ///         Mark the class with <see cref="AtmosSolverAttribute" /> and add it with
-///         <see cref="AtmosWorldSolverPipeline.Add{T}" />. The world then creates and owns the instance. Numos can also
-///         create the stage by name for a replay, a checkpoint restore, or an imported replay file. A world keeps one
-///         instance per stage name for its whole life, so a removed stage comes back with the same instance.
+///         <see cref="AtmosWorldSolverPipeline.Add{T}" />. The world then makes and owns the instance. Numos can also
+///         make the stage by name for a replay, a checkpoint restore, or an imported replay file. A world keeps one
+///         instance for each stage name for all of its life. When you remove a stage and add it again, it gets the
+///         same instance.
 ///     </para>
 ///     <para>
 ///         The manual form registers an instance with
@@ -38,9 +39,9 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///     <para>
 ///         A <see langword="partial" /> method marked <see cref="SolverCommandAttribute" /> is a recorded input. A host
 ///         call between ticks runs the method's <c>Apply{Name}</c> body and records one
-///         <see cref="InvokeAtmosSolverCommandOperation" />, which replay runs again. A body that throws is recorded as
-///         an <see cref="InvokeAtmosSolverCommandThrownOperation" />. The host calls inside the body are not recorded
-///         on their own.
+///         <see cref="InvokeAtmosSolverCommandOperation" />, which replay runs again. If the body throws, the operation
+///         that Numos records is an <see cref="InvokeAtmosSolverCommandThrownOperation" />. Numos does not record the
+///         host calls in the body on their own.
 ///     </para>
 ///     <para>
 ///         Fields marked <c>[NumosScratch]</c> are scratch work. Numos never saves them, and it resets each one after a
@@ -55,8 +56,9 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///         authoritative inputs can live under a <see cref="SolverDataKey{T}" />.
 ///     </para>
 ///     <para>
-///         Configuration is not pushed to the solver. Read <see cref="AtmosWorldSolverContext.Config" /> each tick, and
-///         cache anything derived from it under a <see cref="SolverDataKey{T}" />, which is rebuilt when it changes.
+///         Numos does not send the configuration to the solver. Read <see cref="AtmosWorldSolverContext.Config" /> each
+///         tick, and keep data that you derive from it in the slot of a <see cref="SolverDataKey{T}" />. The simulation
+///         discards that data when the configuration changes, and the next read builds it again.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -115,19 +117,25 @@ public interface IAtmosWorldSolver
     ///         <see cref="AtmosWorld.RestoreCheckpoint(AtmosWorldCheckpoint)" />, <see cref="AtmosSimulation.RestoreCheckpoint" />, both
     ///         <c>ReplayTo</c> methods, and the restore that puts the previous state back after a failed
     ///         <c>ReplayTo</c>. An instance that a restore created from <see cref="AtmosSolverCatalog" /> gets the call
-    ///         too. A single host call can trigger it more than once, so make it idempotent.
-    ///         A timeline seek that continues forward from the current inspection position restores nothing. It calls
-    ///         the hook only in the case the next paragraph describes.
+    ///         too. One host call can call it more than one time, so make it idempotent.
+    ///     </para>
+    ///     <para>
+    ///         A timeline seek that continues forward from the current inspection position restores nothing. The seek
+    ///         calls the hook only when a replayed layout operation puts a kept instance back, as the next paragraph
+    ///         describes.
     ///     </para>
     ///     <para>
     ///         Numos also calls it when a layout puts the world's kept instance of a removed catalog stage back. That
-    ///         happens in <see cref="AtmosWorldSolverPipeline.Add{T}" /> after a removal, and in a replayed layout
-    ///         operation. The <c>[NumosSerialize]</c> members then hold the state the instance had right after its
+    ///         occurs in <see cref="AtmosWorldSolverPipeline.Add{T}" /> or
+    ///         <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" /> after a removal, in
+    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />, and in a replayed layout operation. The
+    ///         <c>[NumosSerialize]</c> members then hold the state that the instance had immediately after its
     ///         constructor ran.
     ///     </para>
     ///     <para>
-    ///         Services and other solvers are still registered when this runs. An exception propagates to the caller
-    ///         of the restore. The restored state stays installed, but solvers later in the pipeline are not notified.
+    ///         When this method runs, the services and the other solvers stay registered. An exception goes to the
+    ///         caller of the restore or of the layout call. The restored state stays installed, but Numos does not
+    ///         call the hook of the solvers later in the pipeline.
     ///     </para>
     /// </remarks>
     void OnRestored()

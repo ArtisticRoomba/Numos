@@ -94,18 +94,18 @@ public readonly partial record struct StandardGasReaction
     private FrozenDictionary<GasProperties, float> SpeedFactors { get; }
 
     /// <summary>
-    ///     <see cref="Input" /> sorted by gas name. The constructor builds it, so a restored reaction walks its gases
-    ///     in the same order as the live one.
+    ///     The entries of <see cref="Input" />, sorted by gas name. The constructor builds it, so a restored reaction
+    ///     enumerates its gases in the same order as before the restore.
     /// </summary>
     private KeyValuePair<GasProperties, float>[] InputByName { get; }
 
     /// <summary>
-    ///     <see cref="Output" /> sorted by gas name, like <see cref="InputByName" />.
+    ///     The entries of <see cref="Output" />, sorted by gas name as for <see cref="InputByName" />.
     /// </summary>
     private KeyValuePair<GasProperties, float>[] OutputByName { get; }
 
     /// <summary>
-    ///     <see cref="SpeedFactors" /> sorted by gas name, like <see cref="InputByName" />.
+    ///     The entries of <see cref="SpeedFactors" />, sorted by gas name as for <see cref="InputByName" />.
     /// </summary>
     private KeyValuePair<GasProperties, float>[] SpeedFactorsByName { get; }
 

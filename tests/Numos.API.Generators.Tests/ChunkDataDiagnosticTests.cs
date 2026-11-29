@@ -211,7 +211,7 @@ public sealed class ChunkDataDiagnosticTests
     public void SavedFieldWithAliasMissingFromCatalog_ReportsOnly008(string? catalog)
     {
         // In a project that owns a units catalog, an alias such as Kelvin is an error type when the generator runs.
-        // An alias the catalog does not define stays an unknown type, so it reports 008 and never 016.
+        // An alias that the catalog does not have stays an unknown type, so it causes 008 and not 016.
         GeneratorHarness.RunChunkData(
             out _,
             out var diagnostics,
@@ -247,7 +247,7 @@ public sealed class ChunkDataDiagnosticTests
     [Test]
     public void AliasAndPrimitiveUnderOneKey_AreIdenticalDeclarations()
     {
-        // With the catalog, Kelvin is a float, so the second declaration is a repeat and not a conflict.
+        // With the catalog, Kelvin is a float, so the second declaration agrees with the first and is not an error.
         const string source = """
                               public static partial class Data
                               {

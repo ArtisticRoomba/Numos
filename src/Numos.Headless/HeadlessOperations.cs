@@ -32,31 +32,33 @@ internal sealed partial class HeadlessOperations
     }
 
     /// <summary>
-    ///     One protocol operation: its name, whether it needs a project, the request properties it reads, and its
-    ///     handler.
+    ///     The name, the project condition, the request properties, and the handler of one protocol operation.
     /// </summary>
     /// <param name="Name">The `op` value that selects the operation.</param>
-    /// <param name="NeedsProject">When <see langword="true" />, the operation fails without an open project.</param>
-    /// <param name="Properties">
-    ///     The request properties the handler reads, apart from `protocolVersion`, `id`, and `op`.
+    /// <param name="NeedsProject">
+    ///     <see langword="true" /> if the operation cannot run without an open project.
     /// </param>
-    /// <param name="Handler">Runs the operation.</param>
+    /// <param name="Properties">
+    ///     The request properties that the handler reads, other than `protocolVersion`, `id`, and `op`.
+    /// </param>
+    /// <param name="Handler">The delegate that runs the operation.</param>
     private sealed record Command(string Name, bool NeedsProject, string[] Properties, CommandHandler Handler);
 
     private delegate CommandExecution CommandHandler(HeadlessOperations operations, HeadlessRequest request);
 
     /// <summary>
-    ///     The operations by name. Each handler is a static delegate, so dispatch uses no reflection.
+    ///     The operations, with the operation name as the key. Each handler is a static delegate, so the dispatch uses
+    ///     no reflection.
     /// </summary>
     private static readonly Dictionary<string, Command> Commands = CreateCommands();
 
     /// <summary>
-    ///     Gets the name of every operation in the command table.
+    ///     Gets the names of all operations in the command table.
     /// </summary>
     internal static IReadOnlyCollection<string> OperationNames => Commands.Keys;
 
     /// <summary>
-    ///     Gets the request properties an operation reads, apart from `protocolVersion`, `id`, and `op`.
+    ///     Gets the request properties that an operation reads, other than `protocolVersion`, `id`, and `op`.
     /// </summary>
     /// <returns>The property names, or <see langword="null" /> when no operation has that name.</returns>
     internal static IReadOnlyList<string>? GetOperationProperties(string operation)
@@ -67,17 +69,19 @@ internal sealed partial class HeadlessOperations
     /// <summary>
     ///     Runs one request.
     /// </summary>
-    /// <param name="request">The request that <paramref name="root" /> deserialized into.</param>
-    /// <param name="root">The request JSON. The check for foreign properties reads the names from it.</param>
+    /// <param name="request">The request that the serializer decoded from <paramref name="root" />.</param>
+    /// <param name="root">
+    ///     The request JSON. The check for properties that the operation does not read gets the property names from it.
+    /// </param>
     /// <exception cref="HeadlessRequestException">
-    ///     The operation is unknown, the request holds a property that the operation does not read, or the operation
-    ///     needs a project and none is open.
+    ///     The operation is unknown, the request contains a property that the operation does not read, or the
+    ///     operation must have a project and no project is open.
     /// </exception>
     /// <remarks>
-    ///     <see cref="HeadlessRequest" /> is one flat type, so the serializer cannot tell which properties belong to
-    ///     which operation. The command table lists them, and a property outside the list fails even when its value is
-    ///     <c>null</c>. That check runs before the project check, so a request with a foreign property reports the
-    ///     schema problem first.
+    ///     <see cref="HeadlessRequest" /> is one flat type, so the serializer cannot know which properties are for
+    ///     which operation. The command table has a list of them for each operation. A property that is not in the list
+    ///     causes an error, also when its value is <c>null</c>. That check runs before the project check, so for a
+    ///     request with a property that the operation does not read, the first error is the schema problem.
     /// </remarks>
     internal CommandExecution Execute(HeadlessRequest request, JsonElement root)
     {
@@ -108,7 +112,7 @@ internal sealed partial class HeadlessOperations
             if (name is "protocolVersion" or "id" or "op")
                 continue;
 
-            // The serializer matches names case-sensitively, so this check does too.
+            // The serializer compares names case-sensitively, so this check does the same.
             if (Array.IndexOf(command.Properties, name) < 0)
             {
                 throw new HeadlessRequestException(
@@ -119,13 +123,13 @@ internal sealed partial class HeadlessOperations
     }
 
     /// <summary>
-    ///     Builds the command table. Adding an operation means adding one row here and one handler method.
+    ///     Builds the command table. To add an operation, add one row here and one handler method.
     /// </summary>
     /// <remarks>
-    ///     A row lists the properties its handler reads, including the ones that helper methods read from the
-    ///     request. A property missing from a row makes valid scripts fail. An extra property keeps the old behavior,
-    ///     where the operation ignores it silently. A <see cref="Dictionary{TKey,TValue}" /> rejects a repeated name
-    ///     when the table loads.
+    ///     A row contains the properties that its handler reads, and also the properties that helper methods read from
+    ///     the request. A property that is missing from a row causes an error in correct scripts. When a row has a
+    ///     property that the handler does not read, the operation accepts that property in a request and ignores it.
+    ///     When the table loads, the <see cref="Dictionary{TKey,TValue}" /> rejects a name that occurs two times.
     /// </remarks>
     private static Dictionary<string, Command> CreateCommands()
     {
@@ -152,7 +156,7 @@ internal sealed partial class HeadlessOperations
         Add("loadReplay", ["path", "atHead"], static (o, r) => o.LoadReplay(r));
         Add("exit", [], static (o, _) => o.Exit());
 
-        // These operations need an open project.
+        // These operations must have an open project.
         AddProject("addSimulation", ["chunkDimensions", "name", "activate"], static (o, r) => o.AddSimulation(r));
         AddProject("removeSimulation", ["simulation"], static (o, r) => o.RemoveSimulation(r));
         AddProject("selectSimulation", ["simulation"], static (o, r) => o.SelectSimulation(r));

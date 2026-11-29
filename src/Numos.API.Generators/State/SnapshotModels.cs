@@ -166,8 +166,8 @@ internal sealed record LiveMemberDeclaration(
 /// <param name="Diagnostics">Diagnostics found so far.</param>
 /// <param name="Location">Where type-level diagnostics point.</param>
 /// <param name="Nested">
-///     The nested state types in this compilation, other than snapshots, that the marked members reach, for the
-///     fingerprint.
+///     The nested state types in this compilation that the marked members contain, for the fingerprint. The list
+///     does not include snapshots.
 /// </param>
 internal sealed record SnapshotDeclaration(
     PartialTypeModel Type,
