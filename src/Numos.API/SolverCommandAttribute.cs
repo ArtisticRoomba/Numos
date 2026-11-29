@@ -34,12 +34,16 @@ namespace Numos.API;
 ///     </para>
 ///     <para>
 ///         When <c>Apply{Name}</c> throws, the host calls that it made before the throw keep their effect. Numos
-///         records the call as one <see cref="InvokeAtmosSolverCommandThrownOperation" /> and then throws the same
-///         exception again. Replay runs the command again, so those host calls occur again, and replay must get the
-///         same throw. If a replayed command returns where the recorded call threw, or throws where the recorded
-///         call returned, the replay throws <see cref="AtmosReplayCommandDivergedException" />. The recorded state and
-///         the arguments must be the only inputs to the outcome, because the replay must get the same outcome. If a
+///         records the call as one <see cref="InvokeAtmosSolverCommandThrownOperation" /> with the exception type and
+///         a hash of the world state, and then throws the same exception again. Replay runs the command again, so
+///         those host calls occur again, and replay must get the same throw at the same point. A replayed command that
+///         returns where the recorded call threw, or throws where it returned, fails the replay with
+///         <see cref="AtmosReplayCommandDivergedException" />. So does a throw of another type, or a throw that leaves
+///         another world state. The recorded state and the arguments must be the only inputs to the outcome. If a
 ///         step before <c>Apply{Name}</c> throws, for example a call on an unregistered solver, Numos records nothing.
+///         If Numos cannot hash the world state, it records the call without a hash, and replay then checks only the
+///         throw and its type. If a step after <c>Apply{Name}</c> fails, the host gets an
+///         <see cref="AggregateException" />. It holds the exception from <c>Apply{Name}</c> first, then each failure.
 ///     </para>
 ///     <para>
 ///         A command cannot tick, update, replay, restore, or dispose the world, change the solver layout, or start,

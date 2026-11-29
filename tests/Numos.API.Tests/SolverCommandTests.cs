@@ -215,7 +215,12 @@ public sealed partial class SolverCommandTests
         sink.BeginObject();
         sink.EndObject();
         byte[] trailing = [.. sink.WrittenSpan, 0];
-        var thrown = new InvokeAtmosSolverCommandThrownOperation(Name, NumosState.FieldId(nameof(FireSolver.ScorchThenFail)), trailing);
+        var thrown = new InvokeAtmosSolverCommandThrownOperation(
+            Name,
+            NumosState.FieldId(nameof(FireSolver.ScorchThenFail)),
+            trailing,
+            typeof(InvalidOperationException).FullName!,
+            0);
 
         AtmosWorldRecordedOperation[] History(InvokeAtmosSolverCommandThrownOperation operation)
         {
@@ -721,6 +726,8 @@ public sealed partial class SolverCommandTests
             Assert.That(read.Solver, Is.EqualTo(written.Solver));
             Assert.That(read.Command, Is.EqualTo(written.Command));
             Assert.That(read.Payload.ToArray(), Is.EqualTo(written.Payload.ToArray()));
+            Assert.That(read.ExceptionType, Is.EqualTo(typeof(InvalidOperationException).FullName));
+            Assert.That(read.StateDigest, Is.EqualTo(written.StateDigest));
         });
 
         using var target = CreateWorld(out var replayed, out var replayedSimulation, out var replayedChunk);

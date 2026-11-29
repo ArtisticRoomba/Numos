@@ -3,6 +3,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Serialization;
 using Numos.Tests;
 
 namespace Numos.API.Tests;
@@ -361,6 +362,7 @@ public sealed class AtmosSolverPipelineAddTests
 
         Assert.That(world.Solvers.Remove<PipelineReuseSolver>(), Is.True);
         Assert.That(world.Solvers.TryGet(out PipelineReuseSolver? _), Is.False);
+        int restored = solver.RestoredCount;
         var again = world.Solvers.Add<PipelineReuseSolver>();
 
         Assert.Multiple(() =>
@@ -371,7 +373,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(solver.Ticks, Is.Zero, "the constructor state");
             Assert.That(solver.Scratch, Is.Empty, "the scratch reset");
             Assert.That(solver.Note, Is.EqualTo("kept"), "a [NumosIgnore] member keeps its value");
-            Assert.That(solver.RestoredCount, Is.EqualTo(1));
+            Assert.That(solver.RestoredCount, Is.EqualTo(restored + 1));
             Assert.That(solver.SeenByOnRestored, Is.EqualTo((0, 0)), "the hook runs after the state and scratch resets");
             Assert.That(solver.DisposeCount, Is.Zero);
         });
@@ -447,6 +449,7 @@ public sealed class AtmosSolverPipelineAddTests
         var checkpoint = world.CaptureCheckpoint();
         world.Solvers.Remove<PipelineReuseSolver>();
         solver.Note = "kept";
+        int restored = solver.RestoredCount;
 
         world.RestoreCheckpoint(checkpoint);
 
@@ -457,7 +460,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(solver.Rate, Is.EqualTo(4f));
             Assert.That(solver.Ticks, Is.EqualTo(1));
             Assert.That(solver.Note, Is.EqualTo("kept"));
-            Assert.That(solver.RestoredCount, Is.EqualTo(1), "the restore notifies the instance once");
+            Assert.That(solver.RestoredCount, Is.EqualTo(restored + 1), "the restore notifies the instance once");
             Assert.That(solver.SeenByOnRestored, Is.EqualTo((1, 0)), "the hook sees the checkpoint state");
         });
     }
@@ -592,16 +595,12 @@ public sealed class AtmosSolverPipelineAddTests
         var first = CreateWorld();
         using var second = CreateWorld();
         first.Solvers.Register("tests/counter", solver);
-        first.Solvers.Register("tests/counter-again", solver);
 
         Assert.That(
             () => second.Solvers.Register("tests/counter", solver),
             Throws.InvalidOperationException.With.Message.Contain(nameof(CounterSolver)));
 
         first.Solvers.Unregister("tests/counter");
-        Assert.That(() => second.Solvers.Register("tests/counter", solver), Throws.InvalidOperationException);
-
-        first.Solvers.Unregister("tests/counter-again");
         Assert.That(() => second.Solvers.Register("tests/counter", solver), Throws.Nothing);
         Assert.That(() => first.Solvers.Register("tests/counter", solver), Throws.InvalidOperationException);
 
@@ -622,9 +621,182 @@ public sealed class AtmosSolverPipelineAddTests
         Assert.That(() => second.Solvers.Register("tests/plain", solver), Throws.Nothing);
     }
 
+    [Test]
+    public void KeptInstanceMadeByARestore_ResetsAgainstTheCurrentGasRegistry()
+    {
+        // The restore makes the instance while the target world still lacks the fuel gas. The reset on the next Add
+        // reads the constructor state with the registry the world has then, which has the gas.
+        using var source = CreateWorld(CreateFuelConfig());
+        source.Solvers.Add<PipelineFuelSolver>();
+        var checkpoint = source.CaptureCheckpoint();
+        using var target = CreateWorld();
+        target.RestoreCheckpoint(checkpoint);
+        var solver = target.Solvers.Get<PipelineFuelSolver>();
+        target.Solvers.Remove<PipelineFuelSolver>();
+
+        Assert.That(() => target.Solvers.Add<PipelineFuelSolver>(), Throws.Nothing);
+        Assert.Multiple(() =>
+        {
+            Assert.That(target.Solvers.Get<PipelineFuelSolver>(), Is.SameAs(solver));
+            Assert.That(solver.Fuel.Name, Is.EqualTo(PipelineFuelSolver.FuelName));
+        });
+    }
+
+    [Test]
+    public void RestoreOfAKeptInstanceMadeByARestore_ResetsAgainstTheCheckpointGasRegistry()
+    {
+        using var source = CreateWorld(CreateFuelConfig());
+        source.Solvers.Add<PipelineFuelSolver>();
+        var checkpoint = source.CaptureCheckpoint();
+        using var target = CreateWorld();
+        target.RestoreCheckpoint(checkpoint);
+        target.Solvers.Remove<PipelineFuelSolver>();
+
+        Assert.That(() => target.RestoreCheckpoint(checkpoint), Throws.Nothing);
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
+    }
+
+    [Test]
+    public void FirstAdd_OfASolverWhoseConstructorNamesAMissingGas_Throws()
+    {
+        using var world = CreateWorld();
+
+        Assert.That(
+            () => world.Solvers.Add<PipelineFuelSolver>(),
+            Throws.TypeOf<InvalidDataException>()
+                .With.Message.Contain(PipelineFuelSolver.Name)
+                .And.Message.Contain(PipelineFuelSolver.FuelName));
+        Assert.That(world.Solvers.TryGet(out PipelineFuelSolver? _), Is.False);
+
+        world.SetAtmosConfig(CreateFuelConfig());
+        Assert.That(() => world.Solvers.Add<PipelineFuelSolver>(), Throws.Nothing, "a failed Add keeps no instance");
+    }
+
+    [Test]
+    public void OnRestoredCount_IsTheSameLiveInASameWorldReplayAndInAFreshWorld()
+    {
+        // The live run and a fresh world make the instance at the first Add, and a same-world replay puts the kept
+        // instance back. Each inserted stage gets the hook, so all three count the same.
+        using var world = CreateWorld();
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        var solver = world.Solvers.Add<PipelineReuseSolver>();
+        world.Tick();
+        world.Solvers.Remove<PipelineReuseSolver>();
+        world.Tick();
+        world.Solvers.Add<PipelineReuseSolver>();
+        world.Tick();
+        var recording = world.StopRecording();
+        int live = solver.RestoredCount;
+
+        world.ReplayTo(start, recording);
+        int sameWorld = solver.RestoredCount - live;
+
+        var archive = new AtmosWorldReplayArchive(start, recording, start.ComputeStateHash(), world.ComputeStateHash());
+        using var file = new MemoryStream();
+        NumosWorldReplaySerializer.Serialize(
+            file,
+            new NumosWorldReplayDocument(
+                new NumosReplayMetadata("Hooks", DateTimeOffset.UnixEpoch, "tests", "1.0.0", "1.0.0"),
+                archive));
+        file.Position = 0;
+        var loaded = NumosWorldReplaySerializer.Deserialize(file).Replay;
+        using var fresh = CreateWorld();
+        fresh.ReplayTo(loaded.InitialCheckpoint, loaded.Recording);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(live, Is.EqualTo(2), "each Add calls the hook once");
+            Assert.That(sameWorld, Is.EqualTo(live));
+            Assert.That(fresh.Solvers.Get<PipelineReuseSolver>().RestoredCount, Is.EqualTo(live));
+            Assert.That(fresh.ComputeStateHash(), Is.EqualTo(world.ComputeStateHash()));
+        });
+    }
+
+    [Test]
+    public void OnRestored_CannotChangeTheLayout()
+    {
+        // A hook that changed the layout recorded live, and the same change then failed in replay.
+        using var world = CreateWorld();
+        world.StartRecording();
+        world.Solvers.Add<PipelineHookSolver>();
+        world.Solvers.Remove<PipelineHookSolver>();
+        PipelineHookSolver.Hook = () => world.Solvers.Remove<PipelineHookSolver>();
+        try
+        {
+            Assert.That(
+                () => world.Solvers.Add<PipelineHookSolver>(),
+                Throws.InvalidOperationException.With.Message.EqualTo(
+                    "The solver layout cannot change inside OnRestored."));
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+
+        world.StopRecording();
+        Assert.That(world.Solvers.TryGet(out PipelineHookSolver? _), Is.True, "the stage stays in the pipeline");
+    }
+
+    [Test]
+    public void Register_RejectsTheWorldsCatalogInstance()
+    {
+        using var world = CreateWorld();
+        var fire = world.Solvers.Add<PipelineFireSolver>();
+        var reuse = world.Solvers.Add<PipelineReuseSolver>();
+        world.Solvers.Remove<PipelineFireSolver>();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => world.Solvers.Register("my-x", fire),
+                Throws.InvalidOperationException.With.Message.EqualTo(
+                    $"This instance is this world's catalog instance of '{PipelineFireSolver.Name}'. Use " +
+                    $"Add<{nameof(PipelineFireSolver)}>() to put it back."),
+                "a kept instance");
+            Assert.That(
+                () => world.Solvers.Register("my-y", world.Solvers.Get<PipelineReuseSolver>()),
+                Throws.InvalidOperationException.With.Message.Contain(PipelineReuseSolver.Name),
+                "an active instance");
+            Assert.That(IndexOf(world.Solvers.Steps, "my-x"), Is.EqualTo(-1));
+            Assert.That(IndexOf(world.Solvers.Steps, "my-y"), Is.EqualTo(-1));
+        });
+
+        Assert.That(world.Solvers.Add<PipelineFireSolver>(), Is.SameAs(fire));
+        Assert.That(reuse, Is.SameAs(world.Solvers.Get<PipelineReuseSolver>()));
+    }
+
+    [Test]
+    public void Register_RejectsAStatefulInstanceUnderASecondName()
+    {
+        using var world = CreateWorld();
+        var solver = new CounterSolver();
+        world.Solvers.Register("tests/counter", solver);
+
+        Assert.That(
+            () => world.Solvers.Register("tests/counter-again", solver),
+            Throws.InvalidOperationException.With.Message.Contain("tests/counter"));
+        Assert.That(IndexOf(world.Solvers.Steps, "tests/counter-again"), Is.EqualTo(-1));
+    }
+
     private static AtmosWorld CreateWorld()
     {
         return CreateWorld(out _, out _);
+    }
+
+    private static AtmosWorld CreateWorld(AtmosConfig config)
+    {
+        var world = new AtmosWorld(config);
+        var simulation = world.CreateSimulation(1, 1, 1);
+        simulation.SetChunkClassification(simulation.CreateAndRegisterChunk(Int3.Zero), new VoxelClassification(1));
+        return world;
+    }
+
+    private static TestAtmosConfig CreateFuelConfig()
+    {
+        var config = new TestAtmosConfig();
+        config.GasRegistry.Add(TestGases.Create(PipelineFuelSolver.FuelName));
+        return config;
     }
 
     private static AtmosWorld CreateWorld(out AtmosSimulation simulation, out AtmosChunkHandle chunk)
@@ -756,5 +928,39 @@ public sealed partial class PipelineCounterSolver : IAtmosWorldSolver
     {
         Total += Rate;
         Ticks++;
+    }
+}
+
+/// <summary>
+///     Names a gas in its constructor that <see cref="TestAtmosConfig" /> lacks.
+/// </summary>
+[AtmosSolver(Name, Interval = 1)]
+public sealed partial class PipelineFuelSolver : IAtmosWorldSolver
+{
+    public const string Name = "numos-tests/pipeline/fuel";
+    public const string FuelName = "numos-tests/late-gas";
+
+    [NumosSerialize] public GasProperties Fuel = TestGases.Create(FuelName);
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     Runs <see cref="Hook" /> from <see cref="OnRestored" />. A test sets the hook only after the world makes the
+///     instance, so it is static.
+/// </summary>
+[AtmosSolver(Name, Interval = 1)]
+public sealed partial class PipelineHookSolver : IAtmosWorldSolver
+{
+    public const string Name = "numos-tests/pipeline/hook";
+
+    public static Action? Hook;
+
+    public void OnRestored() => Hook?.Invoke();
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
     }
 }

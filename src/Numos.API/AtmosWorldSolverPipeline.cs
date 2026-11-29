@@ -303,10 +303,6 @@ public sealed class AtmosWorldSolverPipeline
     ///     Gets the name of the first stage that holds <paramref name="solver" />, or <see langword="null" /> when none
     ///     does. The caller holds <see cref="AtmosWorld.Gate" />.
     /// </summary>
-    /// <remarks>
-    ///     An instance registered under two names records its commands under the first one in pipeline order. Replay
-    ///     reaches the same instance through that name.
-    /// </remarks>
     internal string? FindStageName(IAtmosWorldSolver solver)
     {
         foreach (var step in _steps)
@@ -417,8 +413,11 @@ public sealed class AtmosWorldSolverPipeline
     ///         An instance with <c>[NumosSerialize]</c> members can be in one live world at a time, because each
     ///         world's checkpoints would capture and overwrite the same fields. So can an instance with
     ///         <see cref="SolverCommandAttribute" /> methods, because a command records into the world that holds it.
-    ///         Either can still be registered under two names in one world. Any other instance can be shared between
-    ///         worlds.
+    ///         Either can also be under one name only. Any other instance can be shared between worlds and names.
+    ///     </para>
+    ///     <para>
+    ///         An instance that <see cref="Add{T}" /> returned belongs to the world. You cannot register it, also
+    ///         after you remove its stage. Call <see cref="Add{T}" /> again to put it back.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> or <paramref name="solver" /> is <see langword="null" />.</exception>
@@ -430,7 +429,8 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="KeyNotFoundException">The <paramref name="before" /> or <paramref name="after" /> stage is not registered.</exception>
     /// <exception cref="InvalidOperationException">
     ///     The world is recording or replaying. Or <paramref name="solver" /> has <c>[NumosSerialize]</c> members or
-    ///     solver commands and is registered in another world that is not disposed.
+    ///     solver commands and is registered in another world that is not disposed, or under another name in this
+    ///     world. Or <paramref name="solver" /> is a catalog instance of this world.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -476,11 +476,17 @@ public sealed class AtmosWorldSolverPipeline
     ///         instance. After a removal, a call returns the same instance and resets it.
     ///     </para>
     ///     <para>
-    ///         Numos writes back the <c>[NumosSerialize]</c> state that the instance held immediately after its
-    ///         constructor ran. It then resets the <c>[NumosScratch]</c> members and calls
-    ///         <see cref="IAtmosWorldSolver.OnRestored" />, as a checkpoint restore does. <c>[NumosIgnore]</c> members
-    ///         keep their values. The next tick injects <see cref="SolverDependencyAttribute" /> members again. If the
-    ///         hook throws, the exception goes to the caller, and the stage stays in the pipeline.
+    ///         A reset writes back the <c>[NumosSerialize]</c> state that the instance held immediately after its
+    ///         constructor ran. <c>[NumosIgnore]</c> members keep their values. On every call, the first one too,
+    ///         Numos then resets the <c>[NumosScratch]</c> members and calls <see cref="IAtmosWorldSolver.OnRestored" />,
+    ///         as a checkpoint restore does. The next tick injects <see cref="SolverDependencyAttribute" /> members
+    ///         again. If the hook throws, the exception goes to the caller, and the stage stays in the pipeline.
+    ///     </para>
+    ///     <para>
+    ///         Numos reads the constructor state with the world's current gas registry, on the first call and on each
+    ///         reset. A constructor that sets a <see cref="GasProperties" /> member must name a gas that the registry
+    ///         contains, or else the call throws <see cref="InvalidDataException" />. The member then holds the
+    ///         registry's <see cref="GasProperties" /> value.
     ///     </para>
     ///     <para>
     ///         You can call this method during recording. Numos records one solver layout operation, and replay adds
@@ -499,7 +505,12 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="interval" /> is negative.</exception>
     /// <exception cref="KeyNotFoundException">The placement anchor is not registered.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is replaying history, or the catalog holds a different class under the same name.
+    ///     The world is replaying history, or the catalog holds a different class under the same name, or the call
+    ///     comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state names a gas that the world's gas registry does not contain. The message names the
+    ///     stage and the gas. The pipeline does not change, and a first call keeps no instance.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     /// <example>
@@ -544,7 +555,12 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="KeyNotFoundException">
     ///     The catalog has no solver named <paramref name="name" />, or the placement anchor is not registered.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The world is replaying history.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state names a gas that the world's gas registry does not contain.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
     public IAtmosWorldSolver Add(string name, string? before = null, string? after = null, int interval = 0)
@@ -670,7 +686,8 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     Two or more instances of <typeparamref name="T" /> are registered. Or the world is replaying history. Or the
-    ///     stage is a host-registered stage and the world is recording.
+    ///     stage is a host-registered stage and the world is recording. Or the stage is a catalog stage and the call
+    ///     comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -718,7 +735,8 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is replaying history, or it is recording and the stage is not a catalog stage.
+    ///     The world is replaying history, or it is recording and the stage is not a catalog stage. Or the stage is a
+    ///     catalog stage and the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -808,7 +826,9 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="interval" /> is less than one.</exception>
-    /// <exception cref="InvalidOperationException">The world is replaying history.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     /// <example>
     ///     <code>
@@ -857,7 +877,8 @@ public sealed class AtmosWorldSolverPipeline
     ///     </para>
     ///     <para>
     ///         The instance of a removed catalog stage stays with the world. A later layout that includes the stage
-    ///         puts that instance back, as <see cref="Add{T}" /> does.
+    ///         puts that instance back, as <see cref="Add{T}" /> does. Each catalog stage that the layout inserts gets
+    ///         <see cref="IAtmosWorldSolver.OnRestored" />, also a new one.
     ///     </para>
     ///     <para>
     ///         Unlike registration, this works during recording. A change records one operation, and a call that
@@ -874,7 +895,13 @@ public sealed class AtmosWorldSolverPipeline
     ///     A name is blank or listed twice, a name is neither a registered stage, a built-in stage, nor a catalog entry,
     ///     a stage registered with <c>Register</c> is missing, or an interval is negative.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The world is replaying history.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state of a catalog stage that the layout inserts names a gas that the world's gas registry
+    ///     does not contain.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     /// <example>
     ///     <code>
@@ -909,70 +936,88 @@ public sealed class AtmosWorldSolverPipeline
     ///     Installs a layout. This method does not record the layout or examine the recording state.
     /// </summary>
     /// <param name="stages">The new layout.</param>
-    /// <param name="notifyReused">
-    ///     <see langword="true" /> to reset the scratch members of each kept catalog instance that the layout puts
-    ///     back, and to call its <see cref="IAtmosWorldSolver.OnRestored" />. A checkpoint restore gives
-    ///     <see langword="false" />, because its own notification pass gets to each stage after the restored state is
-    ///     installed.
+    /// <param name="gases">
+    ///     Resolves the gas references in the constructor state of each catalog stage that the layout inserts. A
+    ///     checkpoint restore gives the checkpoint's registry, because it installs the checkpoint's configuration
+    ///     after the layout.
+    /// </param>
+    /// <param name="notifyInserted">
+    ///     <see langword="true" /> to reset the scratch members of each catalog stage that the layout inserts, and to
+    ///     call its <see cref="IAtmosWorldSolver.OnRestored" />. A checkpoint restore gives <see langword="false" />,
+    ///     because its own notification pass gets to each stage after the restored state is installed.
     /// </param>
     /// <remarks>
     ///     Replay and checkpoint restore call this. The caller holds <see cref="AtmosWorld.Gate" />. Validation and the
     ///     creation of catalog stages finish before any change, so a rejected layout leaves the pipeline as it was.
     /// </remarks>
     /// <returns><see langword="true" /> when the order or an enabled flag changed.</returns>
-    internal bool SetLayoutCore(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages, bool notifyReused = true)
+    internal bool SetLayoutCore(
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> stages, IGasRegistry gases, bool notifyInserted = true)
     {
-        if (!ApplyLayout(stages, out List<WorldSolverRegistration>? reused))
+        if (!ApplyLayout(stages, gases, out List<WorldSolverRegistration>? inserted))
             return false;
 
-        if (notifyReused)
-            NotifyReused(reused);
+        if (notifyInserted)
+            NotifyAll(inserted);
 
         return true;
     }
 
     /// <summary>
-    ///     Installs a layout, records it, then calls the hooks of the kept catalog instances that it put back.
+    ///     Installs a layout, records it, then calls the hooks of the catalog stages that it inserted.
     /// </summary>
     /// <remarks>
     ///     The caller holds <see cref="AtmosWorld.Gate" /> and makes sure that the layout can change before the call.
     ///     Numos records the change before the hooks run, so the change stays recorded when an
-    ///     <see cref="IAtmosWorldSolver.OnRestored" /> throws. Numos records a layout change that the hook makes after
-    ///     this one.
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> throws.
     /// </remarks>
     private bool ApplyAndRecordLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages)
     {
-        if (!ApplyLayout(stages, out List<WorldSolverRegistration>? reused))
+        if (!ApplyLayout(stages, _world.CheckpointConfig.GasRegistry, out List<WorldSolverRegistration>? inserted))
             return false;
 
         _world.RecordWorldSolverLayout(ResolveLayout());
-        NotifyReused(reused);
+        NotifyAll(inserted);
         return true;
     }
 
     /// <summary>
-    ///     Resets the scratch members of each kept catalog instance that a layout put back, then calls its
-    ///     <see cref="IAtmosWorldSolver.OnRestored" />, in layout order.
+    ///     Resets the scratch members of each registration, then calls its <see cref="IAtmosWorldSolver.OnRestored" />,
+    ///     in list order.
     /// </summary>
     /// <remarks>
-    ///     The order is the same as in a checkpoint restore. The first exception stops the pass and goes to the caller.
+    ///     The first exception stops the pass and goes to the caller. While the pass runs,
+    ///     <see cref="AtmosWorld.EnsureCanChangeSolverLayout" /> throws. A replay rejects a layout change outside a
+    ///     tick, so a hook that changed the layout live would make the replay of that history fail.
     /// </remarks>
-    private static void NotifyReused(List<WorldSolverRegistration>? reused)
+    private void NotifyAll(IReadOnlyList<WorldSolverRegistration>? registrations)
     {
-        if (reused is null)
+        if (registrations is null)
             return;
 
-        foreach (var registration in reused)
-            registration.NotifyRestored();
+        bool wasRunning = _world.IsRunningRestoreHooks;
+        _world.IsRunningRestoreHooks = true;
+        try
+        {
+            foreach (var registration in registrations)
+                registration.NotifyRestored();
+        }
+        finally
+        {
+            _world.IsRunningRestoreHooks = wasRunning;
+        }
     }
 
     /// <summary>
-    ///     Installs a layout. <paramref name="reused" /> gets the registrations that put a kept catalog instance back,
-    ///     and the caller calls their hooks.
+    ///     Installs a layout. <paramref name="inserted" /> gets the registrations of the catalog stages that the layout
+    ///     inserted, and the caller calls their hooks.
     /// </summary>
-    private bool ApplyLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages, out List<WorldSolverRegistration>? reused)
+    private bool ApplyLayout(
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> stages,
+        IGasRegistry gases,
+        out List<WorldSolverRegistration>? inserted)
     {
-        reused = null;
+        inserted = null;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var next = new WorldSolverRegistration[stages.Count];
         var intervals = new int[stages.Count];
@@ -1042,7 +1087,7 @@ public sealed class AtmosWorldSolverPipeline
             return false;
 
         if (catalog is not null)
-            reused = CreateCatalogStages(catalog, intervals, next);
+            inserted = CreateCatalogStages(catalog, intervals, next, gases);
 
         for (int index = 0; index < next.Length; index++)
         {
@@ -1069,7 +1114,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     Builds the registration and topology of each catalog entry in a layout. An entry gets the world's
     ///     kept instance, or a new instance the first time that the world needs one.
     /// </summary>
-    /// <returns>The registrations that hold a kept instance, or <see langword="null" /> when there are none.</returns>
+    /// <returns>The registrations that the method built, in layout order.</returns>
     /// <remarks>
     ///     <para>
     ///         This method runs host code (the constructor, the <c>[NumosSerialize]</c> accessors, and the neighbor
@@ -1082,19 +1127,19 @@ public sealed class AtmosWorldSolverPipeline
     ///         baseline. The topology and the baseline thus use the same values as for a new instance.
     ///     </para>
     /// </remarks>
-    private List<WorldSolverRegistration>? CreateCatalogStages(
-        AtmosSolverDescriptor?[] catalog, int[] intervals, WorldSolverRegistration[] next)
+    private List<WorldSolverRegistration> CreateCatalogStages(
+        AtmosSolverDescriptor?[] catalog, int[] intervals, WorldSolverRegistration[] next, IGasRegistry gases)
     {
         IReadOnlyList<ExplicitLinkDefinition>? links = null;
         IReadOnlyDictionary<AtmosSimulationId, Int3>? chunkDimensions = null;
-        List<WorldSolverRegistration>? reused = null;
+        var inserted = new List<WorldSolverRegistration>();
         for (int index = 0; index < catalog.Length; index++)
         {
             if (catalog[index] is not { } descriptor)
                 continue;
 
             CatalogInstance? kept = FindCatalogInstance(descriptor.Name);
-            IAtmosWorldSolver solver = kept?.ResetToConstructorState() ?? CreateCatalogInstance(descriptor);
+            IAtmosWorldSolver solver = kept?.ResetToConstructorState(gases) ?? CreateCatalogInstance(descriptor, gases);
             var registration = WorldSolverRegistration.CreateCustom(
                 descriptor.Name, solver, descriptor.Neighbors, intervals[index], descriptor);
 
@@ -1110,23 +1155,29 @@ public sealed class AtmosWorldSolverPipeline
                 StateEditBaseline.RefreshBulk(registration.State, ref registration.BulkHashes);
             }
 
-            if (kept is not null)
-                (reused ??= []).Add(registration);
-
+            inserted.Add(registration);
             next[index] = registration;
         }
 
-        return reused;
+        return inserted;
     }
 
     /// <summary>
     ///     Makes the world's instance of a catalog solver and keeps it with its constructor state.
     /// </summary>
     /// <remarks>
-    ///     This method encodes the constructor state in the checkpoint encoding before other code can touch the
-    ///     instance. If the encoding throws, the method disposes the instance, because the world did not hold it.
+    ///     <para>
+    ///         This method encodes the constructor state in the checkpoint encoding before other code can touch the
+    ///         instance. It then reads the state back into the instance with <paramref name="gases" />, as a later
+    ///         reset does. A constructor state that a reset could not read thus fails here too, and a new instance
+    ///         and a kept one fail or succeed together.
+    ///     </para>
+    ///     <para>
+    ///         If the encoding or the read throws, the method disposes the instance, because the world did not hold it.
+    ///     </para>
     /// </remarks>
-    private IAtmosWorldSolver CreateCatalogInstance(AtmosSolverDescriptor descriptor)
+    /// <exception cref="InvalidDataException">The constructor state names a gas that <paramref name="gases" /> lacks.</exception>
+    private IAtmosWorldSolver CreateCatalogInstance(AtmosSolverDescriptor descriptor, IGasRegistry gases)
     {
         IAtmosWorldSolver solver = descriptor.Create() ??
                                    throw new InvalidOperationException(
@@ -1139,6 +1190,7 @@ public sealed class AtmosWorldSolverPipeline
             {
                 var sink = new StateBinarySink();
                 constructorState = StateEditBaseline.Capture(state, ref sink);
+                CatalogInstance.RestoreConstructorState(state, constructorState, gases, descriptor.Name);
             }
             catch (Exception exception)
             {
@@ -1155,8 +1207,7 @@ public sealed class AtmosWorldSolverPipeline
             }
         }
 
-        _catalogInstances.Add(
-            new CatalogInstance(descriptor.Name, solver, constructorState, _world.CheckpointConfig.GasRegistry));
+        _catalogInstances.Add(new CatalogInstance(descriptor.Name, solver, constructorState));
         PublishOwnedInstances();
 
         // The instance is new, so no other world holds it. The table prevents its registration in a different
@@ -1243,8 +1294,6 @@ public sealed class AtmosWorldSolverPipeline
                 insertionIndex,
                 new AtmosWorldSolverLayoutEntry(name, true, interval == 0 ? DefaultInterval(descriptor) : interval));
             ApplyAndRecordLayout(layout);
-
-            // This reads the kept instances, because an OnRestored hook can remove the stage again before this line.
             return FindCatalogInstance(name)!.Solver;
         }
     }
@@ -1752,8 +1801,7 @@ public sealed class AtmosWorldSolverPipeline
             steps = _steps.ToArray();
         }
 
-        foreach (var step in steps)
-            step.NotifyRestored();
+        NotifyAll(steps);
     }
 
     private void RegisterCore(
@@ -1781,6 +1829,7 @@ public sealed class AtmosWorldSolverPipeline
             if (IndexOf(name) >= 0)
                 throw new ArgumentException($"A world solver named '{name}' is already registered.", nameof(name));
 
+            ThrowIfAlreadyInThisWorld(solver);
             int insertionIndex = _steps.Count;
             if (anchor != null)
             {
@@ -1809,6 +1858,35 @@ public sealed class AtmosWorldSolverPipeline
                 Insert(insertionIndex, registration);
                 Owners.AddOrUpdate(solver, new WeakReference<AtmosWorld>(_world));
             }
+        }
+    }
+
+    /// <summary>
+    ///     Rejects a catalog instance of this world, whether a stage holds it or not, and an owned instance that a stage
+    ///     of this world holds.
+    /// </summary>
+    /// <remarks>
+    ///     A later <see cref="Add{T}" /> resets a catalog instance to its constructor state, which would reset the
+    ///     state of a host stage that shares it. Two stages that share an owned instance would put its one state in
+    ///     each checkpoint under two names. The caller holds <see cref="AtmosWorld.Gate" />.
+    /// </remarks>
+    private void ThrowIfAlreadyInThisWorld(IAtmosWorldSolver solver)
+    {
+        foreach (var instance in _catalogInstances)
+        {
+            if (ReferenceEquals(instance.Solver, solver))
+            {
+                throw new InvalidOperationException(
+                    $"This instance is this world's catalog instance of '{instance.Name}'. Use " +
+                    $"Add<{solver.GetType().Name}>() to put it back.");
+            }
+        }
+
+        if (IsOwned(solver) && FindStageName(solver) is { } stage)
+        {
+            throw new InvalidOperationException(
+                $"This {solver.GetType().FullName} instance has [NumosSerialize] state or solver commands and is " +
+                $"already registered as '{stage}'. Register a separate instance for each stage.");
         }
     }
 
@@ -1964,11 +2042,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     The constructor state in the checkpoint encoding, or <see langword="null" /> when the class has no
     ///     <c>[NumosSerialize]</c> members.
     /// </param>
-    /// <param name="gases">
-    ///     The gas registry at the time of the capture. It resolves the gas references in the state.
-    /// </param>
-    private sealed class CatalogInstance(
-        string name, IAtmosWorldSolver solver, byte[]? constructorState, IGasRegistry gases)
+    private sealed class CatalogInstance(string name, IAtmosWorldSolver solver, byte[]? constructorState)
     {
         internal string Name { get; } = name;
 
@@ -1982,15 +2056,34 @@ public sealed class AtmosWorldSolverPipeline
         ///     Only <c>[NumosSerialize]</c> members change. If a setter throws, the members before it stay written. The
         ///     next reuse writes all of them again.
         /// </remarks>
-        internal IAtmosWorldSolver ResetToConstructorState()
+        /// <exception cref="InvalidDataException">The state names a gas that <paramref name="gases" /> lacks.</exception>
+        internal IAtmosWorldSolver ResetToConstructorState(IGasRegistry gases)
         {
             if (constructorState is not null)
-            {
-                StateEditBaseline.Restore(
-                    (INumosStateTarget)Solver, constructorState, gases, $"world solver '{Name}'");
-            }
+                RestoreConstructorState((INumosStateTarget)Solver, constructorState, gases, Name);
 
             return Solver;
+        }
+
+        /// <summary>
+        ///     Reads a constructor state into <paramref name="state" />, and names the stage when the state cannot be
+        ///     read.
+        /// </summary>
+        /// <exception cref="InvalidDataException">The state names a gas that <paramref name="gases" /> lacks.</exception>
+        internal static void RestoreConstructorState(
+            INumosStateTarget state, byte[] constructorState, IGasRegistry gases, string name)
+        {
+            try
+            {
+                StateEditBaseline.Restore(state, constructorState, gases, $"world solver '{name}'");
+            }
+            catch (InvalidDataException exception)
+            {
+                throw new InvalidDataException(
+                    $"The constructor state of world solver '{name}' cannot be read. {exception.Message} The world's " +
+                    "gas registry must contain each gas that the constructor sets.",
+                    exception);
+            }
         }
     }
 }

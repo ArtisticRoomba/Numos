@@ -550,7 +550,8 @@ the legacy stages afterwards. The custom stages are checked by name. Their order
 - A custom stage that both have keeps its existing instance. Its neighbor-selection key must match.
 - A custom stage that only the checkpoint has must be in `AtmosSolverCatalog`. Numos adds it, and its catalog entry
   must declare the checkpoint's neighbor-selection key. The stage gets the world's kept instance when the world had the
-  stage before, and a new instance otherwise. The message of a missing name lists every name the catalog lacks.
+  stage before, and a new instance otherwise. Numos reads its constructor state with the checkpoint's gas registry.
+  The message of a missing name lists every name the catalog lacks.
 - Numos removes a catalog stage that only the world has. The world keeps its instance.
 - A stage registered with `Register` that only the world has fails the restore. Only `Unregister` removes such a stage.
 
@@ -607,6 +608,13 @@ instance. Numos cannot undo side effects in host code.
 A replay keeps each catalog stage's instance, so a reference from `Add<T>` stays valid. The restore of the starting
 checkpoint removes a stage that the checkpoint lacks, and the world keeps its instance. A recorded layout operation that
 adds the stage again puts that instance back with its constructor state, as `Add<T>` does after a removal.
+
+Each catalog stage that a layout inserts gets its scratch reset and `OnRestored()`, whether the instance is new or kept.
+The live `Add<T>`, a replay in the same world, and a replay in a new world therefore make the same hook calls for
+the stages that layout operations insert. The restore at the start of a replay calls the hook on its own. `OnRestored()` resets the solver's own transient state and must not change world state. A layout change from
+the hook throws `InvalidOperationException`, because replay rejects a layout change outside a tick. Numos reads the
+constructor state with the gas registry in effect at the insert, so a kept instance and a new one fail or succeed
+together.
 
 A custom solver that drives damage, audio, spawning, telemetry, or similar host effects emits events through
 `context.Emit` (see "Tell the host about something" in `using.md`). Replayed ticks deliver only to `Always`
@@ -998,22 +1006,42 @@ A call between ticks follows these steps:
 3. `Apply{Name}` runs. The grid, chunk-data, world, and mixture calls it makes apply without recording. A Dangerous view
    handed out here does not count as unrecorded access.
 4. When a recording is live, Numos records one `InvokeAtmosSolverCommandOperation` (world opcode 14). If
-   `Apply{Name}` threw, Numos records an `InvokeAtmosSolverCommandThrownOperation` (world opcode 17) instead.
+   `Apply{Name}` threw, Numos records an `InvokeAtmosSolverCommandThrownOperation` (world opcode 17) instead. That
+   operation also holds the exception's type name and the world state digest right after the throw.
 5. When a recording is live, Numos takes fresh solver-state and component baselines, so the command's field writes
    do not come back as a state edit. Numos then releases the gates, and rethrows when `Apply{Name}` threw.
 
 A throw does not undo the calls that `Apply{Name}` made before it, and Numos cannot roll them back. Once the body
 starts, the call is therefore in the recording with its outcome. Replay runs the body again, which repeats the partial
-changes, and discards the exception that the thrown form expects. The host still gets the original exception object
-with its stack trace. A throw before the body starts, from an unregistered instance or from encoding the arguments,
-records nothing. Validate before the first change, so a rejected call changes nothing.
+changes. The host still gets the original exception object with its stack trace. A throw before the body starts, from
+an unregistered instance or from encoding the arguments, records nothing. Validate before the first change, so a
+rejected call changes nothing.
 
-Replay compares the outcome with the recorded one. A body that returns where the recorded call threw, or throws where
-it returned, read something that the recording does not hold (a static field or host state, for example). Replay then
-restores the state from before `ReplayTo` and throws `AtmosReplayCommandDivergedException`, as for any other replay
-failure.
-The exception names the stage, the wire name, the recorded outcome, and the operation's timeline position. Its inner
-exception is the one the replayed body threw, if there is one.
+Replay compares the outcome with the recorded one. For a call recorded as thrown, replay checks three things in order:
+
+1. The replayed body throws.
+2. The exception has the recorded type name (`Type.FullName`).
+3. The world state digest right after the throw matches the recorded digest. An operation without a digest skips
+   this check.
+
+The digest catches a body that throws the same type at another point, after more or fewer changes. It comes from a
+full checkpoint capture, live and in replay. Thrown commands are rare, so Numos pays that cost on each one. The
+capture reads the live solver members and records nothing, so no operation lands ahead of the command.
+
+The capture can fail, for example when a `[NumosSerialize]` getter throws. Numos then records the operation with a
+null `StateDigest`, because the body's changes stay applied and replay must repeat them. Replay of that operation
+takes no capture, so it cannot catch a throw of the same type at another point.
+
+A body that fails a check, or throws where the recorded call returned, read something that the recording does not hold
+(a static field or host state, for example). Replay then restores the state from before `ReplayTo` and throws
+`AtmosReplayCommandDivergedException`, as for any other replay failure. The exception names the stage, the wire name,
+and the operation's timeline position. `RecordedExceptionType` and `ReplayedExceptionType` give the two exception types,
+or `null` for a call that returned. When the two are equal, the digests differ. The inner exception is the one the
+replayed body threw, if there is one.
+
+After a throw, Numos takes the capture, records the operation, and takes fresh baselines. Each step runs even when an
+earlier one fails. If any of them fails, the host gets an `AggregateException`. It holds the exception from
+`Apply{Name}` first, then each failure in the order it occurred. Numos releases the gates either way.
 
 A command called from a solver during a tick runs and records nothing, because replay reruns the solver. A command
 called during a replay, from inside another command, or with no recording live also records nothing. A command cannot

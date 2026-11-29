@@ -32,6 +32,13 @@ public sealed partial class AtmosWorld
     private AtmosTimelinePosition _worldRecordingStart;
 
     /// <summary>
+    ///     Gets or sets whether the pipeline is calling <see cref="IAtmosWorldSolver.OnRestored" /> hooks. The caller
+    ///     holds <see cref="Gate" />.
+    /// </summary>
+    [NumosIgnore]
+    internal bool IsRunningRestoreHooks { get; set; }
+
+    /// <summary>
     ///     Gets the exact global position formed by completed world ticks and applied external operations.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
@@ -160,6 +167,9 @@ public sealed partial class AtmosWorld
 
     internal void EnsureCanChangeSolverLayout()
     {
+        if (IsRunningRestoreHooks)
+            throw new InvalidOperationException("The solver layout cannot change inside OnRestored.");
+
         // History replay applies layouts through the non-recording core. A solver tick may still change the layout,
         // because replay reproduces that work itself.
         if (_isReplayingWorld && !_isTickExecuting)
@@ -842,7 +852,7 @@ public sealed partial class AtmosWorld
 
     internal void Apply(SetAtmosWorldSolverLayoutOperation layout)
     {
-        Solvers.SetLayoutCore(layout.Stages);
+        Solvers.SetLayoutCore(layout.Stages, _config.GasRegistry);
     }
 
     internal void Apply(SetAtmosWorldSolverStateOperation state)

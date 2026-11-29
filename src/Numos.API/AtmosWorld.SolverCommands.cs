@@ -90,31 +90,98 @@ public sealed partial class AtmosWorld
     /// <param name="frame">The frame that <see cref="BeginSolverCommand" /> returned.</param>
     /// <param name="command">The command id.</param>
     /// <param name="payload">The encoded arguments, or <see langword="null" /> when the frame does not record.</param>
-    /// <param name="threw">
-    ///     <see langword="true" /> if <c>Apply{Name}</c> threw. The value selects the operation that this method
-    ///     records.
+    /// <param name="thrown">
+    ///     The exception that <c>Apply{Name}</c> threw, or <see langword="null" /> when it returned. The value selects
+    ///     the operation that this method records.
     /// </param>
     /// <remarks>
     ///     The new baselines include the command's writes to <c>[NumosSerialize]</c> members, also the writes before a
-    ///     throw. Replay makes the same writes when it runs the command. If Numos also records these writes as a
-    ///     state edit, replay applies them two times.
+    ///     throw. Replay makes the same writes when it runs the command. If Numos also records these writes as a state
+    ///     edit, replay applies them two times.
     /// </remarks>
-    internal void CompleteSolverCommand(in SolverCommandFrame frame, int command, byte[]? payload, bool threw)
+    /// <exception cref="AggregateException">
+    ///     <paramref name="thrown" /> is set and a later step failed. The aggregate holds <paramref name="thrown" />
+    ///     first, then each failure in the order it occurred.
+    /// </exception>
+    internal void CompleteSolverCommand(in SolverCommandFrame frame, int command, byte[]? payload, Exception? thrown)
     {
         if (frame.Nested)
             return;
 
+        if (thrown is not null)
+        {
+            CompleteThrownSolverCommand(frame.Stage, frame.Records ? payload : null, command, thrown);
+            return;
+        }
+
         _isApplyingWorldOperation = false;
         _isRunningSolverCommand = false;
         if (frame.Records && payload is not null)
-        {
-            RecordWorldOperation(threw
-                ? new InvokeAtmosSolverCommandThrownOperation(frame.Stage, command, payload)
-                : new InvokeAtmosSolverCommandOperation(frame.Stage, command, payload));
-        }
+            RecordWorldOperation(new InvokeAtmosSolverCommandOperation(frame.Stage, command, payload));
 
         if (_isWorldRecording)
             RefreshSolverStateHashes();
+    }
+
+    /// <remarks>
+    ///     <para>
+    ///         The state digest comes from <see cref="CaptureCheckpointCore" />, before anything else runs, and
+    ///         <see cref="ApplySolverCommand" /> takes it at the same point. That capture runs no solver-state
+    ///         boundary, so nothing lands in the recording ahead of the command. It reads the live solver members, not
+    ///         the baselines, which replay never refreshes.
+    ///     </para>
+    ///     <para>
+    ///         The body's host calls stay applied, so a capture failure still records the operation, with no digest.
+    ///         Each later step runs after a failure in the step before it, so the flags clear and the baselines refresh.
+    ///     </para>
+    /// </remarks>
+    private void CompleteThrownSolverCommand(string stage, byte[]? payload, int command, Exception thrown)
+    {
+        List<Exception>? failures = null;
+        ulong? digest = null;
+        if (payload is not null)
+        {
+            try
+            {
+                digest = CaptureCheckpointCore().ComputeStateHash().Digest;
+            }
+            catch (Exception failure)
+            {
+                failures = [thrown, failure];
+            }
+        }
+
+        _isApplyingWorldOperation = false;
+        _isRunningSolverCommand = false;
+        try
+        {
+            if (payload is not null)
+            {
+                RecordWorldOperation(new InvokeAtmosSolverCommandThrownOperation(
+                    stage,
+                    command,
+                    payload,
+                    AtmosReplayCommandDivergedException.TypeNameOf(thrown),
+                    digest));
+            }
+        }
+        catch (Exception failure)
+        {
+            (failures ??= [thrown]).Add(failure);
+        }
+
+        try
+        {
+            if (_isWorldRecording)
+                RefreshSolverStateHashes();
+        }
+        catch (Exception failure)
+        {
+            (failures ??= [thrown]).Add(failure);
+        }
+
+        if (failures is not null)
+            throw new AggregateException(failures);
     }
 
     /// <summary>
@@ -140,17 +207,23 @@ public sealed partial class AtmosWorld
 
     internal void Apply(InvokeAtmosSolverCommandOperation invoke)
     {
-        ApplySolverCommand(invoke.Solver, invoke.Command, invoke.Payload.Span, false);
+        ApplySolverCommand(invoke.Solver, invoke.Command, invoke.Payload.Span, null);
     }
 
     internal void Apply(InvokeAtmosSolverCommandThrownOperation invoke)
     {
-        ApplySolverCommand(invoke.Solver, invoke.Command, invoke.Payload.Span, true);
+        ApplySolverCommand(invoke.Solver, invoke.Command, invoke.Payload.Span, invoke);
     }
 
     /// <summary>
     ///     Runs a recorded command on its stage, and makes sure that the outcome agrees with the recording.
     /// </summary>
+    /// <param name="stage">The stage name that the operation records.</param>
+    /// <param name="id">The command id.</param>
+    /// <param name="payload">The encoded arguments.</param>
+    /// <param name="recordedThrow">
+    ///     The operation when the recorded call threw, or <see langword="null" /> when it returned.
+    /// </param>
     /// <remarks>
     ///     <para>
     ///         Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" /> and sets
@@ -161,8 +234,17 @@ public sealed partial class AtmosWorld
     ///         parameter. If the stage is missing, the id is unknown, or the payload does not decode, this method
     ///         or the dispatch throws. That exception always stops the replay.
     ///     </para>
+    ///     <para>
+    ///         For a recorded throw, the exception type must match first. Only then does this method hash the world, at
+    ///         the point where <see cref="CompleteThrownSolverCommand" /> hashed it live. An operation without a digest
+    ///         skips the hash, because the live capture failed and gave nothing to compare.
+    ///     </para>
     /// </remarks>
-    private void ApplySolverCommand(string stage, int id, ReadOnlySpan<byte> payload, bool recordedThrow)
+    private void ApplySolverCommand(
+        string stage,
+        int id,
+        ReadOnlySpan<byte> payload,
+        InvokeAtmosSolverCommandThrownOperation? recordedThrow)
     {
         var registration = Solvers.Find(stage);
         string command = NumosState.GetFieldName(id);
@@ -190,13 +272,20 @@ public sealed partial class AtmosWorld
             _isRunningSolverCommand = running;
         }
 
-        if (recordedThrow == (thrown is not null))
+        if (recordedThrow is null ? thrown is null : SameThrow(recordedThrow, thrown))
             return;
 
         // Replay validated the history as a continuous sequence, so this operation has the sequence number after the
         // last one.
         var position = new AtmosTimelinePosition(checked((ulong)TickCount), checked(_lastWorldOperationSequence + 1));
-        throw new AtmosReplayCommandDivergedException(stage, command, recordedThrow, position, thrown);
+        throw new AtmosReplayCommandDivergedException(stage, command, recordedThrow?.ExceptionType, position, thrown);
+    }
+
+    private bool SameThrow(InvokeAtmosSolverCommandThrownOperation recorded, Exception? thrown)
+    {
+        return thrown is not null &&
+               AtmosReplayCommandDivergedException.TypeNameOf(thrown) == recorded.ExceptionType &&
+               (recorded.StateDigest is not { } digest || CaptureCheckpointCore().ComputeStateHash().Digest == digest);
     }
 
     /// <summary>

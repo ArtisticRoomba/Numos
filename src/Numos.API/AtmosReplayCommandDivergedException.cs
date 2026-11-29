@@ -4,7 +4,8 @@ namespace Numos.API;
 
 /// <summary>
 ///     The exception that replay throws when a replayed solver command has a different result from the recorded call.
-///     The replayed call returns where the recorded call threw, or throws where the recorded call returned.
+///     The replayed call returns where the recorded call threw, or throws where the recorded call returned. Or both
+///     calls threw, but with another exception type or another world state after the throw.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -15,8 +16,9 @@ namespace Numos.API;
 ///     </para>
 ///     <para>
 ///         <see cref="Exception.InnerException" /> contains the exception that the replayed <c>Apply{Name}</c> threw.
-///         It is <see langword="null" /> when the recorded call threw and the replayed call returned. When the hashes
-///         do not agree, replay throws <see cref="AtmosReplayDivergedException" /> and not this exception.
+///         It is <see langword="null" /> when the replayed call returned. When <see cref="RecordedExceptionType" /> and
+///         <see cref="ReplayedExceptionType" /> are equal, the two throws left different world states. A state hash
+///         from the trail that does not agree throws <see cref="AtmosReplayDivergedException" />, not this exception.
 ///     </para>
 /// </remarks>
 public sealed class AtmosReplayCommandDivergedException : InvalidOperationException
@@ -26,7 +28,10 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     /// </summary>
     /// <param name="stage">The name of the stage that the operation is for.</param>
     /// <param name="command">The wire name of the command.</param>
-    /// <param name="recordedThrow"><see langword="true" /> if the recorded call threw.</param>
+    /// <param name="recordedExceptionType">
+    ///     The <see cref="Type.FullName" /> of the exception that the recorded call threw, or <see langword="null" />
+    ///     when the recorded call returned.
+    /// </param>
     /// <param name="position">The timeline position of the recorded operation.</param>
     /// <param name="innerException">
     ///     The exception that the replayed <c>Apply{Name}</c> threw, or <see langword="null" /> when it returned.
@@ -37,14 +42,15 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     public AtmosReplayCommandDivergedException(
         string stage,
         string command,
-        bool recordedThrow,
+        string? recordedExceptionType,
         AtmosTimelinePosition position,
         Exception? innerException)
-        : base(Describe(stage, command, recordedThrow, position, innerException), innerException)
+        : base(Describe(stage, command, recordedExceptionType, position, innerException), innerException)
     {
         Stage = stage;
         Command = command;
-        RecordedThrow = recordedThrow;
+        RecordedExceptionType = recordedExceptionType;
+        ReplayedExceptionType = innerException is null ? null : TypeNameOf(innerException);
         Position = position;
     }
 
@@ -60,19 +66,41 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     public string Command { get; }
 
     /// <summary>
-    ///     Gets <see langword="true" /> if the recorded call threw. The replayed call had the other result.
+    ///     Gets <see langword="true" /> if the recorded call threw.
     /// </summary>
-    public bool RecordedThrow { get; }
+    public bool RecordedThrow => RecordedExceptionType is not null;
+
+    /// <summary>
+    ///     Gets the <see cref="Type.FullName" /> of the exception that the recorded call threw, or
+    ///     <see langword="null" /> when the recorded call returned.
+    /// </summary>
+    public string? RecordedExceptionType { get; }
+
+    /// <summary>
+    ///     Gets the <see cref="Type.FullName" /> of the exception that the replayed call threw, or
+    ///     <see langword="null" /> when the replayed call returned.
+    /// </summary>
+    public string? ReplayedExceptionType { get; }
 
     /// <summary>
     ///     Gets the timeline position of the recorded operation.
     /// </summary>
     public AtmosTimelinePosition Position { get; }
 
+    /// <summary>
+    ///     Gets the type name that an <see cref="InvokeAtmosSolverCommandThrownOperation" /> records for
+    ///     <paramref name="exception" />.
+    /// </summary>
+    internal static string TypeNameOf(Exception exception)
+    {
+        Type type = exception.GetType();
+        return type.FullName ?? type.Name;
+    }
+
     private static string Describe(
         string stage,
         string command,
-        bool recordedThrow,
+        string? recordedType,
         AtmosTimelinePosition position,
         Exception? replayed)
     {
@@ -81,11 +109,20 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
         string prefix = $"Replay diverged at tick {position.Tick}, operation {position.OperationSequence}. " +
                         $"Solver command '{command}' on stage '{stage}' ";
 
-        if (recordedThrow)
-            return prefix + "threw when it was recorded, but returned in replay.";
+        if (replayed is null)
+        {
+            return recordedType is null
+                ? prefix + "returned when it was recorded, but threw in replay."
+                : prefix + $"threw {recordedType} when it was recorded, but returned in replay.";
+        }
 
-        return replayed is null
-            ? prefix + "returned when it was recorded, but threw in replay."
-            : prefix + $"returned when it was recorded, but threw {replayed.GetType().FullName} in replay: {replayed.Message}";
+        string replayedType = TypeNameOf(replayed);
+        if (recordedType is null)
+            return prefix + $"returned when it was recorded, but threw {replayedType} in replay: {replayed.Message}";
+
+        return recordedType == replayedType
+            ? prefix + $"threw {recordedType} both times, but the world state after the throw is different in replay: " +
+              replayed.Message
+            : prefix + $"threw {recordedType} when it was recorded, but threw {replayedType} in replay: {replayed.Message}";
     }
 }

@@ -81,16 +81,18 @@ internal static class BuiltInStageSchedule
     ///     rate factor apply to one default thermal interval. The thermal stages use this number to scale them to the
     ///     run.
     /// </summary>
-    /// <param name="elapsedTicks">The ticks since the stage last ran.</param>
+    /// <param name="elapsedTicks">The ticks since the stage last ran, or 0 when no stage has started.</param>
     /// <param name="tickRate">Ticks per second.</param>
     /// <returns>
-    ///     1 when <paramref name="elapsedTicks" /> is the default thermal interval, so a stage at the default thermal
-    ///     interval uses the configured values bit for bit. For other values, <c>elapsedTicks / defaultInterval</c>.
+    ///     1 when <paramref name="elapsedTicks" /> is 0 or the default thermal interval, so a stage at the default
+    ///     thermal interval uses the configured values bit for bit. A context that a test or benchmark uses without
+    ///     <see cref="AtmosSolverExecutionContext.BeginStage" /> also runs at the default cadence. For other values,
+    ///     <c>elapsedTicks / defaultInterval</c>.
     /// </returns>
     internal static Scalar ThermalStepScale(long elapsedTicks, int tickRate)
     {
         int defaultInterval = IntervalFor(ThermalRunsPerSecond, tickRate);
-        if (elapsedTicks == defaultInterval)
+        if (elapsedTicks == 0 || elapsedTicks == defaultInterval)
             return 1f;
 
         Scalar scale = (float)((double)elapsedTicks / defaultInterval);

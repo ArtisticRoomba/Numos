@@ -1325,13 +1325,15 @@ public sealed partial class AtmosWorld : IDisposable
             // Before the layout, because a stage the layout creates takes its default interval from the rate.
             TickRate = checkpoint.TickRate;
 
-            // The restore calls the hook of each stage after it installs the state. This includes the kept instances
-            // that this call puts back.
+            // The restore calls the hook of each stage after it installs the state. This includes the catalog stages
+            // that this call inserts. The configuration of the checkpoint installs later, so the constructor states
+            // read with its gas registry, as the solver states below do.
             Solvers.SetLayoutCore(
                 checkpoint.Solvers
                     .Select(static solver => new AtmosWorldSolverLayoutEntry(solver.Name, solver.Enabled, solver.Interval))
                     .ToArray(),
-                notifyReused: false);
+                checkpoint.Config.GasRegistry,
+                notifyInserted: false);
             Solvers.RestoreSchedules(checkpoint.Solvers);
 
             // Validation checked the stages the world kept. The stages the layout just created from the catalog are

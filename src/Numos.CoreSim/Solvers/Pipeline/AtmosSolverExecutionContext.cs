@@ -20,7 +20,6 @@ internal sealed class AtmosSolverExecutionContext
         TickRate = tickRate;
         DeltaTime = 1f / tickRate;
         Interval = 1;
-        ElapsedTicks = 1;
         SleepDelayTicks = BuiltInStageSchedule.SecondsToTicks(config.SleepDelay, tickRate);
     }
 
@@ -71,7 +70,8 @@ internal sealed class AtmosSolverExecutionContext
     internal int Interval { get; private set; }
 
     /// <summary>
-    ///     The ticks since the running stage last ran. <see cref="DeltaTime" /> is the same time in seconds.
+    ///     The ticks since the running stage last ran. <see cref="DeltaTime" /> is the same time in seconds. 0 until
+    ///     <see cref="BeginStage" /> runs.
     /// </summary>
     internal long ElapsedTicks { get; private set; }
 

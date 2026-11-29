@@ -24,8 +24,10 @@ namespace Numos.API.Generators.State;
 ///     </para>
 ///     <para>
 ///         The analyzer examines each reference on its own. It does not examine where the value of a reference goes
-///         in other code. A sort by the element, or by the key of a dictionary, stops the check.
-///         LINQ sorts are stable, but such a sort has no ties, so the restored order cannot change its result.
+///         in other code. A sort by the element, or by the key of a dictionary, stops the check when its comparer
+///         cannot rank two different elements equal. LINQ sorts are stable, but such a sort has no ties, so the
+///         restored order cannot change its result. <c>Min</c> and <c>Max</c> follow the same rule, because a tie
+///         makes them return the first of the tied values.
 ///     </para>
 ///     <para>
 ///         The check cannot examine a set or dictionary in a different collection, or a sorted set or dictionary that
@@ -79,8 +81,18 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
     private static readonly HashSet<string> OrderFreeLinq = new(StringComparer.Ordinal)
     {
-        "Count", "LongCount", "Any", "All", "Contains", "Min", "Max",
+        "Count", "LongCount", "Any", "All", "Contains",
     };
+
+    /// <summary>
+    ///     Names the Numos value types whose <c>CompareTo</c> returns zero exactly when <c>Equals</c> is true.
+    /// </summary>
+    private static readonly string[] TieFreeMetadataNames =
+    [
+        "Numos.API.AtmosSimulationId",
+        "Numos.API.AtmosCellRef",
+        "Numos.API.GasMixtureId",
+    ];
 
     private static readonly HashSet<string> OrderFreeCollectionExtensions = new(StringComparer.Ordinal)
     {
@@ -124,6 +136,25 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         });
     }
 
+    /// <summary>
+    ///     Gives the reason that <c>IsOrderFree</c> found for its result.
+    /// </summary>
+    private enum Caveat
+    {
+        None,
+
+        /// <summary>
+        ///     The use is an order-free sort of strings with the default comparer, which follows the current culture.
+        /// </summary>
+        CultureSort,
+
+        /// <summary>
+        ///     The use is a sort, <c>Min</c>, or <c>Max</c> that can see the order only because two elements can
+        ///     compare equal.
+        /// </summary>
+        Ties,
+    }
+
     private sealed class Symbols
     {
         private readonly INamedTypeSymbol _serialize;
@@ -131,6 +162,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         private readonly ImmutableArray<INamedTypeSymbol> _unorderedSets;
         private readonly ImmutableArray<INamedTypeSymbol> _unorderedDictionaries;
         private readonly ImmutableArray<INamedTypeSymbol> _lists;
+        private readonly ImmutableArray<INamedTypeSymbol> _tieFreeTypes;
         private readonly INamedTypeSymbol? _keyValuePair;
         private readonly INamedTypeSymbol? _stringComparer;
         private readonly INamedTypeSymbol? _defaultComparer;
@@ -148,6 +180,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             _unorderedSets = Resolve(compilation, UnorderedSetMetadataNames);
             _unorderedDictionaries = Resolve(compilation, UnorderedDictionaryMetadataNames);
             _lists = Resolve(compilation, ListMetadataNames);
+            _tieFreeTypes = Resolve(compilation, TieFreeMetadataNames);
             _keyValuePair = compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2");
             _stringComparer = compilation.GetTypeByMetadataName("System.StringComparer");
             _defaultComparer = compilation.GetTypeByMetadataName("System.Collections.Generic.Comparer`1");
@@ -191,11 +224,10 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             if (source is null)
                 return;
 
-            bool defaultSort = false;
-            if (IsOrderFree(context.Operation, dictionary, ref defaultSort))
+            var caveat = Caveat.None;
+            if (IsOrderFree(context.Operation, dictionary, ref caveat))
             {
-                // Type argument 0 is the element of a set or the key of a dictionary.
-                if (defaultSort && ((INamedTypeSymbol)type).TypeArguments[0].SpecialType == SpecialType.System_String)
+                if (caveat == Caveat.CultureSort)
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         StateDiagnostics.CultureStringOrder,
@@ -207,11 +239,20 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            string advice = symbol is IParameterSymbol
-                ? "look entries up, sort by the element or key first (then by your own key), or take an " +
-                  "IReadOnlyList<T>"
-                : "look entries up, sort by the element or key first (then by your own key), or declare a " +
-                  "SortedSet<T>, SortedDictionary<TKey, TValue>, or List<T>";
+            string advice = (caveat, symbol) switch
+            {
+                (Caveat.Ties, IParameterSymbol) =>
+                    "two elements can compare equal, so compare by a key that is unique, or take an IReadOnlyList<T>",
+                (Caveat.Ties, _) =>
+                    "two elements can compare equal, so compare by a key that is unique, or declare a SortedSet<T> " +
+                    "with a comparer that never ties, or a List<T>",
+                (_, IParameterSymbol) =>
+                    "look entries up, sort by the element or key first (then by your own key), or take an " +
+                    "IReadOnlyList<T>",
+                _ =>
+                    "look entries up, sort by the element or key first (then by your own key), or declare a " +
+                    "SortedSet<T>, SortedDictionary<TKey, TValue>, or List<T>",
+            };
 
             context.ReportDiagnostic(Diagnostic.Create(
                 StateDiagnostics.RestoredOrderObserved,
@@ -385,11 +426,10 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         /// <param name="dictionary">
         ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
         /// </param>
-        /// <param name="defaultSort">
-        ///     Receives <see langword="true" /> if the operation is a sort with the default comparer, which uses the
-        ///     current culture for strings.
+        /// <param name="caveat">
+        ///     Receives <see cref="Caveat.CultureSort" /> or <see cref="Caveat.Ties" /> when one of them applies.
         /// </param>
-        private bool IsOrderFree(IOperation reference, bool dictionary, ref bool defaultSort)
+        private bool IsOrderFree(IOperation reference, bool dictionary, ref Caveat caveat)
         {
             IOperation use = reference;
             IOperation? parent = use.Parent;
@@ -406,10 +446,10 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                 case IInvocationOperation invocation when invocation.Instance == use:
                     return OrderFreeMethods.Contains(invocation.TargetMethod.Name);
                 case IArgumentOperation argument:
-                    return IsOrderFreeArgument(argument, use == reference, dictionary, ref defaultSort);
+                    return IsOrderFreeArgument(argument, use == reference, dictionary, ref caveat);
                 case IConditionalAccessOperation access when access.Operation == use:
                     return FindConditionalInstance(access) is { } instance &&
-                           IsOrderFree(instance, dictionary, ref defaultSort);
+                           IsOrderFree(instance, dictionary, ref caveat);
                 case ISimpleAssignmentOperation assignment when assignment.Target == use:
                 case ICoalesceAssignmentOperation coalesce when coalesce.Target == use:
                 case INameOfOperation:
@@ -426,7 +466,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         private bool IsOrderFreeArgument(
-            IArgumentOperation argument, bool unconverted, bool dictionary, ref bool defaultSort)
+            IArgumentOperation argument, bool unconverted, bool dictionary, ref Caveat caveat)
         {
             if (argument.Parameter is not { } parameter)
                 return false;
@@ -457,8 +497,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
                     INamedTypeSymbol owner = method.ContainingType;
                     if (Is(owner, _enumerable))
+                    {
                         return OrderFreeLinq.Contains(method.Name) ||
-                               IsTieFreeSort(invocation, dictionary, out defaultSort);
+                               (method.Name is "Min" or "Max"
+                                   ? IsTieFreeExtreme(invocation, ref caveat)
+                                   : IsTieFreeSort(invocation, dictionary, ref caveat));
+                    }
 
                     return (Is(owner, _collectionExtensions) && OrderFreeCollectionExtensions.Contains(method.Name)) ||
                            (Is(owner, _collectionsMarshal) &&
@@ -472,24 +516,28 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         /// <summary>
         ///     Returns <see langword="true" /> if <paramref name="invocation" /> sorts with no ties. That is
         ///     <c>Order</c> or <c>OrderDescending</c>. It is also <c>OrderBy</c> or <c>OrderByDescending</c> with a key
-        ///     selector that returns the element of a set or the <c>Key</c> of a dictionary entry. If the code gives a
-        ///     comparer, it must be <c>StringComparer.Ordinal</c> or <c>Comparer&lt;T&gt;.Default</c>.
+        ///     selector that returns the element of a set or the <c>Key</c> of a dictionary entry. The comparer must be
+        ///     <c>StringComparer.Ordinal</c>, or the default comparer of a type that <see cref="IsTieFreeType" />
+        ///     accepts or of <see cref="string" />.
         /// </summary>
         /// <param name="invocation">The sort, with the collection as its first argument.</param>
         /// <param name="dictionary">
         ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
         /// </param>
-        /// <param name="defaultComparer">
-        ///     Receives <see langword="true" /> if the sort uses the default comparer.
+        /// <param name="caveat">
+        ///     Receives <see cref="Caveat.CultureSort" /> for strings with the default comparer, or
+        ///     <see cref="Caveat.Ties" /> when only the compared type stops the sort.
         /// </param>
         /// <remarks>
-        ///     The two comparers are total on the different elements of a set, or the different keys of a dictionary,
-        ///     with default equality. A different comparer or key can sort two different entries as equal. A stable
-        ///     sort then keeps them in the order that the collection enumerates them, and a restore changes that order.
+        ///     A set holds no two elements, and a dictionary no two keys, that are equal under default equality. A
+        ///     comparer that returns zero only for equal values therefore never ties here. Other comparers can rank
+        ///     two different entries equal. A stable sort then keeps them in the order that the collection enumerates
+        ///     them, and a restore changes that order. The default string comparer can tie different strings too, but
+        ///     <see cref="StateDiagnostics.CultureStringOrder" /> already tells the author to pass
+        ///     <c>StringComparer.Ordinal</c>.
         /// </remarks>
-        private bool IsTieFreeSort(IInvocationOperation invocation, bool dictionary, out bool defaultComparer)
+        private bool IsTieFreeSort(IInvocationOperation invocation, bool dictionary, ref Caveat caveat)
         {
-            defaultComparer = false;
             IMethodSymbol method = invocation.TargetMethod;
             int selectors = method.Name switch
             {
@@ -512,16 +560,28 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                     comparer = argument.Value;
             }
 
-            if (comparer is null)
-                defaultComparer = true;
-            else if (IsTotalComparer(comparer) is { } isDefault)
+            bool defaultComparer = true;
+            if (comparer is not null)
+            {
+                if (IsTotalComparer(comparer) is not { } isDefault)
+                    return false;
+
                 defaultComparer = isDefault;
-            else
+            }
+
+            if (selectors == 1 && !SelectsElementOrKey(selector, dictionary))
                 return false;
 
-            if (selectors == 0)
-                return true;
+            // Order<T> compares T, and OrderBy<TSource, TKey> compares TKey.
+            return IsTieFreeComparison(method.TypeArguments[selectors], defaultComparer, ref caveat);
+        }
 
+        /// <summary>
+        ///     Returns <see langword="true" /> if <paramref name="selector" /> is a lambda that returns the element of
+        ///     a set, or the <c>Key</c> of a dictionary entry.
+        /// </summary>
+        private bool SelectsElementOrKey(IOperation? selector, bool dictionary)
+        {
             while (selector is IConversionOperation conversion)
                 selector = conversion.Operand;
 
@@ -550,6 +610,133 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                    } key &&
                    Is(key.Property.ContainingType, _keyValuePair) &&
                    SymbolEqualityComparer.Default.Equals(entry, element);
+        }
+
+        /// <summary>
+        ///     Returns <see langword="true" /> if <paramref name="invocation" /> is a LINQ <c>Min</c> or <c>Max</c>
+        ///     that cannot see the order. With no selector, the comparison must pass
+        ///     <see cref="IsTieFreeComparison" />. With a selector, the selector must return a type that
+        ///     <see cref="IsTieFreeKey" /> accepts.
+        /// </summary>
+        /// <remarks>
+        ///     When two values compare equal, <c>Min</c> and <c>Max</c> return the first of them. So a tie can return
+        ///     a different element, or for a selected <c>-0.0</c> and <c>0.0</c>, a different bit pattern.
+        /// </remarks>
+        private bool IsTieFreeExtreme(IInvocationOperation invocation, ref Caveat caveat)
+        {
+            IMethodSymbol method = invocation.TargetMethod;
+            bool tieFree;
+            if (method.Parameters.Length == 1)
+            {
+                tieFree = IsTieFreeComparison(method.ReturnType, true, ref caveat) && caveat != Caveat.CultureSort;
+            }
+            else if (method.Parameters.Length == 2 && Is(method.Parameters[1].Type, _comparer))
+            {
+                IOperation? comparer = invocation.Arguments
+                    .FirstOrDefault(static argument => argument.Parameter?.Ordinal == 1)?.Value;
+
+                tieFree = comparer is not null &&
+                          IsTotalComparer(comparer) is { } isDefault &&
+                          IsTieFreeComparison(method.ReturnType, isDefault, ref caveat) &&
+                          caveat != Caveat.CultureSort;
+            }
+            else
+            {
+                tieFree = method.Parameters.Length == 2 && IsTieFreeKey(method.ReturnType);
+            }
+
+            caveat = tieFree ? Caveat.None : Caveat.Ties;
+            return tieFree;
+        }
+
+        /// <summary>
+        ///     Returns <see langword="true" /> if a comparison of <paramref name="compared" /> values never ties on
+        ///     distinct elements of a set or keys of a dictionary.
+        /// </summary>
+        /// <param name="compared">The type that the comparer compares.</param>
+        /// <param name="defaultComparer">
+        ///     <see langword="true" /> for the default comparer, and <see langword="false" /> for
+        ///     <c>StringComparer.Ordinal</c>.
+        /// </param>
+        /// <param name="caveat">
+        ///     Receives <see cref="Caveat.CultureSort" /> for <see cref="string" /> with the default comparer, or
+        ///     <see cref="Caveat.Ties" /> when the result is <see langword="false" />.
+        /// </param>
+        private bool IsTieFreeComparison(ITypeSymbol compared, bool defaultComparer, ref Caveat caveat)
+        {
+            if (!defaultComparer)
+                return true;
+
+            if (StripNullable(compared).SpecialType == SpecialType.System_String)
+            {
+                caveat = Caveat.CultureSort;
+                return true;
+            }
+
+            if (IsTieFreeType(compared))
+                return true;
+
+            caveat = Caveat.Ties;
+            return false;
+        }
+
+        /// <summary>
+        ///     Returns <see langword="true" /> if two values of <paramref name="type" /> that the default comparer
+        ///     ranks equal are also equal under default equality. A set cannot hold two such values.
+        /// </summary>
+        /// <remarks>
+        ///     The comparer of a <c>ValueTuple</c> ties only when each element ties, so a tuple of such types also
+        ///     qualifies. <c>float</c> and <c>double</c> qualify because default equality treats <c>-0.0</c> and
+        ///     <c>0.0</c> as equal, and every NaN as equal.
+        /// </remarks>
+        private bool IsTieFreeType(ITypeSymbol type)
+        {
+            type = StripNullable(type);
+            switch (type.SpecialType)
+            {
+                case SpecialType.System_Single:
+                case SpecialType.System_Double:
+                case SpecialType.System_Decimal:
+                    return true;
+            }
+
+            if (IsTieFreeKey(type))
+                return true;
+
+            if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+                return tuple.TupleElements.All(element => IsTieFreeType(element.Type));
+
+            return _tieFreeTypes.Contains(type.OriginalDefinition, SymbolEqualityComparer.Default);
+        }
+
+        /// <summary>
+        ///     Returns <see langword="true" /> for an integral primitive, <c>char</c>, <c>bool</c>, or an enum. Two of
+        ///     these values that compare equal have the same bits.
+        /// </summary>
+        private static bool IsTieFreeKey(ITypeSymbol type)
+        {
+            type = StripNullable(type);
+            if (type.TypeKind == TypeKind.Enum)
+                return true;
+
+            switch (type.SpecialType)
+            {
+                case SpecialType.System_Boolean:
+                case SpecialType.System_Char:
+                case SpecialType.System_SByte:
+                case SpecialType.System_Byte:
+                case SpecialType.System_Int16:
+                case SpecialType.System_UInt16:
+                case SpecialType.System_Int32:
+                case SpecialType.System_UInt32:
+                case SpecialType.System_Int64:
+                case SpecialType.System_UInt64:
+                case SpecialType.System_IntPtr:
+                case SpecialType.System_UIntPtr:
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         /// <summary>

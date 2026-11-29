@@ -117,12 +117,21 @@ public sealed partial class WorkbenchSession
     public void SetSimulationName(AtmosSimulationId id, string? name)
     {
         RequireWorld();
-        if (string.IsNullOrWhiteSpace(name))
+        string? normalized = NormalizeSimulationName(name);
+        if (normalized == null)
             _simulationNames.Remove(id);
         else
-            _simulationNames[id] = name.Trim();
+            _simulationNames[id] = normalized;
 
         DefinitionRevision++;
+    }
+
+    /// <summary>
+    ///     Trims a display name, or returns <see langword="null" /> for a blank one.
+    /// </summary>
+    private static string? NormalizeSimulationName(string? name)
+    {
+        return string.IsNullOrWhiteSpace(name) ? null : name.Trim();
     }
 
     /// <summary>

@@ -47,11 +47,11 @@ internal static class SolverCommandEmitter
     ///     <para>
     ///         If <c>Enter</c> or the encoding throws, the scope does not record the call, because <c>Apply{Name}</c>
     ///         did not run and did not change data. Only the <c>Apply{Name}</c> call is in the
-    ///         <see langword="try" />. When it throws, the catch records the call as thrown. Then it throws the
-    ///         exception again with a bare <see langword="throw" />, so the host gets the same exception object and
-    ///         stack trace. A catch, and not an exception filter, records the call, because the catch runs after the
-    ///         body's own <see langword="finally" /> blocks. So the baselines include the last data that the body
-    ///         wrote.
+    ///         <see langword="try" />. When it throws, the catch passes the exception to <c>CompleteThrown</c>, which
+    ///         records the call as thrown. Then it throws the exception again with a bare <see langword="throw" />, so
+    ///         the host gets the same exception object and stack trace. A catch, and not an exception filter, records
+    ///         the call, because the catch runs after the body's own <see langword="finally" /> blocks. So the
+    ///         baselines include the last data that the body wrote.
     ///     </para>
     /// </remarks>
     private static void EmitCommand(CodeWriter writer, SolverCommandModel command)
@@ -84,9 +84,9 @@ internal static class SolverCommandEmitter
         writer.Open();
         writer.Line(ApplyCall(command, static parameter => parameter.Name));
         writer.Close();
-        writer.Line("catch");
+        writer.Line("catch (global::System.Exception __numosException)");
         writer.Open();
-        writer.Line("__numosScope.CompleteThrown(" + command.Id + ", __numosPayload);");
+        writer.Line("__numosScope.CompleteThrown(" + command.Id + ", __numosPayload, __numosException);");
         writer.Line("throw;");
         writer.Close();
         writer.Line();

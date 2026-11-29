@@ -121,16 +121,22 @@ public interface IAtmosWorldSolver
     ///     </para>
     ///     <para>
     ///         A timeline seek that continues forward from the current inspection position restores nothing. The seek
-    ///         calls the hook only when a replayed layout operation puts a kept instance back, as the next paragraph
+    ///         calls the hook only when a replayed layout operation inserts a catalog stage, as the next paragraph
     ///         describes.
     ///     </para>
     ///     <para>
-    ///         Numos also calls it when a layout puts the world's kept instance of a removed catalog stage back. That
-    ///         occurs in <see cref="AtmosWorldSolverPipeline.Add{T}" /> or
-    ///         <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" /> after a removal, in
-    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />, and in a replayed layout operation. The
+    ///         Numos also calls it on every catalog stage that a layout inserts, including a new one. That occurs in
+    ///         <see cref="AtmosWorldSolverPipeline.Add{T}" />,
+    ///         <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" />,
+    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />, and a replayed layout operation. The
     ///         <c>[NumosSerialize]</c> members then hold the state that the instance had immediately after its
-    ///         constructor ran.
+    ///         constructor ran. A live run, a replay in the same world, and a replay in a new world thus make the same
+    ///         calls for the stages that their layout operations insert.
+    ///     </para>
+    ///     <para>
+    ///         The hook resets the solver's own transient state. It must not change world state. A call from the hook
+    ///         that changes the solver layout throws <see cref="InvalidOperationException" />, because replay could not
+    ///         repeat the change.
     ///     </para>
     ///     <para>
     ///         When this method runs, the services and the other solvers stay registered. An exception goes to the

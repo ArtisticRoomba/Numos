@@ -39,4 +39,14 @@ public sealed class BuiltInStageScheduleTests
             Assert.That(BuiltInStageSchedule.GapTime(1, 20), Is.EqualTo(1f / 20f));
         });
     }
+
+    [TestCase(20)]
+    [TestCase(960)]
+    public void ThermalStepScale_IsOneBeforeAnyStageBegins(int tickRate)
+    {
+        var context = new AtmosSolverExecutionContext(null!, [], new AtmosSolverConfigSnapshot(), 1, tickRate);
+
+        Assert.That(BitConverter.SingleToInt32Bits(context.ThermalStepScale),
+            Is.EqualTo(BitConverter.SingleToInt32Bits(1f)));
+    }
 }

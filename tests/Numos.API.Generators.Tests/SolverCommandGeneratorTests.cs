@@ -362,8 +362,9 @@ public sealed class SolverCommandGeneratorTests
             Assert.That(
                 generated,
                 Does.Contain(
-                    "__numosPayload = __numosSink.WrittenSpan.ToArray(); } try { this.ApplyGo(amount); } catch { " +
-                    "__numosScope.CompleteThrown(" + id + ", __numosPayload); throw; } " +
+                    "__numosPayload = __numosSink.WrittenSpan.ToArray(); } try { this.ApplyGo(amount); } " +
+                    "catch (global::System.Exception __numosException) { " +
+                    "__numosScope.CompleteThrown(" + id + ", __numosPayload, __numosException); throw; } " +
                     "__numosScope.Complete(" + id + ", __numosPayload); }"));
 
             // The dispatch throws on a decode failure. Through the thrown parameter, it returns only the exception

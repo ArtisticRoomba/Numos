@@ -328,20 +328,37 @@ public sealed record InvokeAtmosSolverCommandOperation(string Solver, int Comman
 ///     The arguments of the command, in the solver state encoding. Each argument is a field with the name of its
 ///     parameter.
 /// </param>
+/// <param name="ExceptionType">The <see cref="Type.FullName" /> of the exception that <c>Apply{Name}</c> threw.</param>
+/// <param name="StateDigest">
+///     The <see cref="AtmosWorldStateHash.Digest" /> of the world state right after <c>Apply{Name}</c> threw. The
+///     digest covers the timeline position, which is the tick and the sequence of the operation before this one. It
+///     is <see langword="null" /> when Numos could not capture the world state after the throw.
+/// </param>
 /// <remarks>
 ///     <para>
 ///         The host calls that <c>Apply{Name}</c> made before the throw stay applied. Numos records the call, so replay
-///         does these host calls again. The fields are the same as in <see cref="InvokeAtmosSolverCommandOperation" />,
-///         and so is the wire encoding after the opcode.
-///     </para>
-///     <para>
-///         Replay runs <c>Apply{Name}</c> again and discards the exception that it throws. If <c>Apply{Name}</c>
-///         returns, replay throws <see cref="AtmosReplayCommandDivergedException" />. A missing stage, a stage without
-///         commands, an unknown id, or a payload that replay cannot decode causes the same exceptions as for
+///         does these host calls again. The first three fields and their wire encoding are the same as in
 ///         <see cref="InvokeAtmosSolverCommandOperation" />.
 ///     </para>
+///     <para>
+///         Replay runs <c>Apply{Name}</c> again and expects a throw of the same type. It then hashes the world at the
+///         same point and compares the digest, so a body that throws at another point also fails the replay. A return,
+///         another exception type, or another digest throws <see cref="AtmosReplayCommandDivergedException" />. The
+///         hash captures the whole world on both sides, so each thrown command costs one checkpoint capture live and
+///         one in replay. A missing stage, a stage without commands, an unknown id, or a payload that replay cannot
+///         decode causes the same exceptions as for <see cref="InvokeAtmosSolverCommandOperation" />.
+///     </para>
+///     <para>
+///         When <see cref="StateDigest" /> is <see langword="null" />, replay checks only the throw and the exception
+///         type, and takes no capture. So replay cannot then find a body that throws the same type at another point.
+///     </para>
 /// </remarks>
-public sealed record InvokeAtmosSolverCommandThrownOperation(string Solver, int Command, ReadOnlyMemory<byte> Payload)
+public sealed record InvokeAtmosSolverCommandThrownOperation(
+    string Solver,
+    int Command,
+    ReadOnlyMemory<byte> Payload,
+    string ExceptionType,
+    ulong? StateDigest)
     : AtmosWorldOperation
 {
     /// <inheritdoc />

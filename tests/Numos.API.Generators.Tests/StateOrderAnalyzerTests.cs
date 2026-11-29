@@ -127,8 +127,8 @@ public sealed class StateOrderAnalyzerTests
         new("_ = {D}.OrderBy(static entry => entry.Key, Comparer<int>.Default).ToArray();", false),
         new("_ = {D}.Count();", false),
         new("_ = {D}.Any(static entry => entry.Value > 0);", false),
-        new("_ = {D}.Min(static entry => entry.Value);", false),
-        new("_ = {D}.Max(static entry => entry.Value);", false),
+        new("_ = {D}.Min(static entry => entry.Key);", false),
+        new("_ = {D}.Max(static entry => entry.Key);", false),
         new("_ = {D}?.Count;", false),
         new("{D}.Add(1, 2f);", false, Needs.Mutable),
         new("_ = {D}.TryAdd(1, 2f);", false, Needs.Mutable),
@@ -441,6 +441,151 @@ public sealed class StateOrderAnalyzerTests
         ImmutableArray<Diagnostic> diagnostics = AnalyzerHarness.Run(new StateOrderAnalyzer(), [], StringHolder(use));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE042" }));
+    }
+
+    // Sorts and Min/Max whose comparer can rank two distinct elements equal. A stable sort keeps tied elements in the
+    // order that the set enumerates them, and Min/Max keep the first of them, so a restore can change the result.
+
+    [TestCase("_ = Gases.Min();")]
+    [TestCase("_ = Gases.Order().First();")]
+    [TestCase("_ = Gases.OrderBy(static gas => gas).ToArray();")]
+    [TestCase("_ = Labels.Min(static label => label.Name);")]
+    [TestCase("_ = Ranked.Order().ToArray();")]
+    [TestCase("_ = Ranked.Max();")]
+    [TestCase("_ = Ranked.Min(Comparer<Ranked>.Default);")]
+    [TestCase("_ = RankedRates.OrderBy(static entry => entry.Key).ToArray();")]
+    [TestCase("_ = Floats.Min(static value => value);")]
+    [TestCase("_ = Amounts.Max(static amount => amount);")]
+    [TestCase("_ = Rates.Min(static entry => entry.Value);")]
+    [TestCase("_ = Rates.Max(static entry => entry.Value);")]
+    [TestCase("_ = Names.Min();")]
+    [TestCase("_ = Tagged.Order().ToArray();")]
+    [TestCase("_ = Chunks.Order().ToArray();")]
+    [TestCase("_ = Cells.Min(Comparer<int>.Create(static (left, right) => right.CompareTo(left)));")]
+    public void SortOrMinWhereElementsCanTie_ReportsNumosState042(string use)
+    {
+        ImmutableArray<Diagnostic> diagnostics = AnalyzerHarness.Run(new StateOrderAnalyzer(), [], TieHolder(use));
+
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE042" }));
+        Assert.That(
+            diagnostics[0].GetMessage(),
+            Does.Contain("can compare equal").And.Contain("unique").And.Contain("SortedSet<T>"));
+    }
+
+    [TestCase("_ = Cells.Order().ToArray();")]
+    [TestCase("_ = Cells.Min(Comparer<int>.Default);")]
+    [TestCase("_ = Floats.Max();")]
+    [TestCase("_ = Amounts.Min();")]
+    [TestCase("_ = Letters.Max();")]
+    [TestCase("_ = Kinds.Min();")]
+    [TestCase("_ = Pairs.Order().ToArray();")]
+    [TestCase("_ = Optional.Min();")]
+    [TestCase("_ = Simulations.Order().ToArray();")]
+    [TestCase("_ = Mixtures.Min();")]
+    [TestCase("_ = CellRates.OrderBy(static entry => entry.Key).ToArray();")]
+    [TestCase("_ = Labels.Min(static label => label.Rank);")]
+    [TestCase("_ = Labels.Max(static label => label.Kind);")]
+    [TestCase("_ = Labels.Min(static label => (long?)label.Rank);")]
+    [TestCase("_ = Names.Max(StringComparer.Ordinal);")]
+    public void SortOrMinWhereElementsCannotTie_ReportsNothing(string use)
+    {
+        Assert.That(AnalyzerHarness.Run(new StateOrderAnalyzer(), [], TieHolder(use)), Is.Empty);
+    }
+
+    [Test]
+    public void CommandParameterMinOverStrings_ReportsNumosState042WithListAdvice()
+    {
+        const string source = """
+                              using System.Collections.Generic;
+                              using System.Linq;
+                              using Numos.API;
+
+                              namespace MyMod;
+
+                              public sealed partial class Host : IAtmosWorldSolver
+                              {
+                                  [SolverCommand]
+                                  public partial void Ignite(IReadOnlySet<string> names);
+
+                                  public void Solve(AtmosWorldSolverContext context)
+                                  {
+                                  }
+
+                                  private void ApplyIgnite(IReadOnlySet<string> names)
+                                  {
+                                      _ = names.Min();
+                                  }
+                              }
+                              """;
+
+        ImmutableArray<Diagnostic> diagnostics = AnalyzerHarness.RunStateOrder([], source);
+
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE042" }));
+        Assert.That(
+            diagnostics[0].GetMessage(),
+            Does.Contain("can compare equal").And.Contain("IReadOnlyList<T>").And.Not.Contain("SortedSet<T>"));
+    }
+
+    private static string TieHolder(string use)
+    {
+        return $$"""
+                 using System;
+                 using System.Collections.Generic;
+                 using System.Linq;
+                 using Numos.API;
+                 using Numos.CoreSim;
+                 using Numos.CoreSim.State;
+
+                 namespace MyMod;
+
+                 public enum Kind
+                 {
+                     Fuel,
+                     Oxidizer,
+                 }
+
+                 public sealed class Label
+                 {
+                     public string Name = "";
+                     public int Rank;
+                     public Kind Kind;
+                 }
+
+                 // Compares by name, with reference equality, so one set can hold two elements that tie.
+                 public sealed class Ranked : IComparable<Ranked>
+                 {
+                     public string Name = "";
+
+                     public int CompareTo(Ranked? other) => string.CompareOrdinal(Name, other?.Name);
+                 }
+
+                 public sealed class Holder
+                 {
+                     [NumosSerialize] public HashSet<GasProperties> Gases { get; } = [];
+                     [NumosSerialize] public HashSet<Label> Labels { get; } = [];
+                     [NumosSerialize] public HashSet<Ranked> Ranked { get; } = [];
+                     [NumosSerialize] public Dictionary<Ranked, float> RankedRates { get; } = new();
+                     [NumosSerialize] public HashSet<int> Cells { get; } = [];
+                     [NumosSerialize] public HashSet<float> Floats { get; } = [];
+                     [NumosSerialize] public HashSet<decimal> Amounts { get; } = [];
+                     [NumosSerialize] public HashSet<char> Letters { get; } = [];
+                     [NumosSerialize] public HashSet<Kind> Kinds { get; } = [];
+                     [NumosSerialize] public HashSet<(int, long)> Pairs { get; } = [];
+                     [NumosSerialize] public HashSet<(int, string)> Tagged { get; } = [];
+                     [NumosSerialize] public HashSet<int?> Optional { get; } = [];
+                     [NumosSerialize] public HashSet<string> Names { get; } = [];
+                     [NumosSerialize] public Dictionary<int, float> Rates { get; } = new();
+                     [NumosSerialize] public HashSet<AtmosSimulationId> Simulations { get; } = [];
+                     [NumosSerialize] public HashSet<GasMixtureId> Mixtures { get; } = [];
+                     [NumosSerialize] public Dictionary<AtmosCellRef, float> CellRates { get; } = new();
+                     [NumosSerialize] public HashSet<AtmosChunkHandle> Chunks { get; } = [];
+
+                     public void Use()
+                     {
+                         {{use}}
+                     }
+                 }
+                 """;
     }
 
     private static string StringHolder(string use)

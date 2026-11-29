@@ -197,12 +197,15 @@ internal static partial class AtmosWorldReplayCodec
         return new InvokeAtmosSolverCommandOperation(solver, command, payload);
     }
 
-    // The thrown operation has the same fields, so the opcode is the only difference between the two.
     private static void WriteInvokeAtmosSolverCommandThrownOperation(
         BinaryWriter writer,
         InvokeAtmosSolverCommandThrownOperation operation)
     {
         WriteSolverCommand(writer, operation.Solver, operation.Command, operation.Payload.Span);
+        AtmosReplayCodec.WriteString(writer, operation.ExceptionType);
+        writer.Write(operation.StateDigest.HasValue);
+        if (operation.StateDigest is { } digest)
+            writer.Write(digest);
     }
 
     private static InvokeAtmosSolverCommandThrownOperation ReadInvokeAtmosSolverCommandThrownOperation(
@@ -210,7 +213,12 @@ internal static partial class AtmosWorldReplayCodec
         int maxStringBytes)
     {
         var (solver, command, payload) = ReadSolverCommand(reader, maxStringBytes);
-        return new InvokeAtmosSolverCommandThrownOperation(solver, command, payload);
+        string exceptionType = AtmosReplayCodec.ReadString(reader, maxStringBytes);
+        if (string.IsNullOrWhiteSpace(exceptionType))
+            throw new InvalidDataException("A thrown solver command operation names a blank exception type.");
+
+        ulong? digest = reader.ReadBoolean() ? reader.ReadUInt64() : null;
+        return new InvokeAtmosSolverCommandThrownOperation(solver, command, payload, exceptionType, digest);
     }
 
     private static void WriteSolverCommand(BinaryWriter writer, string solver, int command, ReadOnlySpan<byte> payload)

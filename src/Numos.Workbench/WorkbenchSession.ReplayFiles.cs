@@ -198,8 +198,8 @@ public sealed partial class WorkbenchSession
             {
                 foreach (var (id, storedName) in storedNames)
                 {
-                    if (!string.IsNullOrWhiteSpace(storedName))
-                        _simulationNames[id] = storedName.Trim();
+                    if (NormalizeSimulationName(storedName) is { } normalized)
+                        _simulationNames[id] = normalized;
                 }
             }
 

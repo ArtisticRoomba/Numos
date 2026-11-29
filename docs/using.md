@@ -951,8 +951,12 @@ a replay puts the same instance back. Numos then resets its state:
 
 - The `[NumosSerialize]` members get the values they had right after the constructor ran. A restore then writes the
   checkpoint's state over them.
-- Numos resets the `[NumosScratch]` members and calls `OnRestored` once.
+- Numos resets the `[NumosScratch]` members and calls `OnRestored` once. The first `Add<T>` does this too.
 - The `[NumosIgnore]` members keep their values.
+
+Numos reads the constructor state with the world's gas registry, on the first `Add<T>` and on each reset. A restore
+reads it with the checkpoint's registry. A constructor that sets a `GasProperties` member must name a gas in that
+registry, or else the call throws `InvalidDataException`. The message names the stage and the gas.
 
 The world disposes the instance, if it is `IDisposable`, when the world is disposed. Removing the stage does not dispose
 it. `Add<T>`, `Remove<T>`, and `Unregister` of a catalog stage work while recording, because replay can add and remove
@@ -969,7 +973,7 @@ world.Solvers.Register("my-mod/fire", fire, after: AtmosBuiltInSolvers.Thermodyn
 order and checkpoint metadata are the same. The instance stays yours. Numos never clones or disposes it, and it cannot
 recreate it. Registering or removing such a stage is therefore rejected while recording or replaying, and a restore
 needs it registered already. An instance with `[NumosSerialize]` members or solver commands can be in one live world
-at a time.
+at a time, under one name. `Register` rejects an instance that `Add<T>` returned, also after you remove its stage.
 
 A class solver's fields come in three kinds:
 
@@ -983,9 +987,13 @@ A class solver's fields come in three kinds:
   scratch that the reset rules cannot reach. `OnRestored` resets that scratch by hand.
 
 Numos calls `OnRestored` on every class solver, enabled or not, after a checkpoint restore and before the first
-replayed tick. Numos also calls it when a removed catalog stage comes back with its kept instance. By then the marked
-members are restored and the scratch members are reset. One host call can trigger it more than once (a failed
-`ReplayTo` restores twice), so make it idempotent.
+replayed tick. Numos also calls it on each catalog stage that `Add<T>`, a layout, or a replayed layout operation
+inserts, new or kept. A live run and its replay thus make the same calls for the stages that their layout operations
+insert. By then the marked members are restored and the scratch members are reset. One host call can trigger it more
+than once (a failed `ReplayTo` restores twice), so make it idempotent.
+
+`OnRestored` resets the solver's own transient state and must not change world state. A hook that changes the solver
+layout gets `InvalidOperationException`, because a replay could not repeat the change.
 
 The examples on this page declare temperatures as `float`. A unit alias such as `Kelvin` works too, but only in a
 project that adds the `Magnitudo` and `Magnitudo.Analyzers` packages and its own `.magnitudo` catalog (see
@@ -1010,15 +1018,29 @@ to another method or variable. It applies to every `[NumosSerialize]` member wit
 `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or
 `FrozenDictionary<TKey, TValue>`, on any type.
 
-Lookups, `Count`, edits, set operations, and LINQ that ignores order (`Any`, `Min`, `Max`) are fine. A sort is fine
-when it has no ties: `Order()`, `OrderBy(x => x)` on a set, or `OrderBy(entry => entry.Key)` on a dictionary. Its
-comparer must be the default, `Comparer<T>.Default`, or `StringComparer.Ordinal`, because each one ranks distinct
-elements apart. Another key or comparer can rank two entries equal. A stable sort keeps those in the order the
-collection gave them, which a restore changes. To sort by your own key, sort by the element or key first, then by your
-own key: `set.Order().OrderBy(Score)`.
+Lookups, `Count`, edits, set operations, and LINQ that ignores order (`Any`, `All`, `Contains`) are fine. A sort is
+fine when it has no ties: `Order()`, `OrderBy(x => x)` on a set, or `OrderBy(entry => entry.Key)` on a dictionary.
+Another key or comparer can rank two entries equal. A stable sort keeps those in the order the collection gave them,
+which a restore changes. To sort by your own key, sort by the element or key first, then by your own key:
+`set.Order().OrderBy(Score)`.
 
-Sort strings with `StringComparer.Ordinal`. The default string comparer follows the current culture, so a replay on
-another machine can sort differently (`NUMOSSTATE043`). The
+The default comparer, or `Comparer<T>.Default`, has no ties only when two values that it ranks equal are equal values.
+A set cannot hold two such values. Numos accepts these element and key types:
+
+- Integral types, `char`, `bool`, enums, `float`, `double`, and `decimal`.
+- `AtmosSimulationId`, `AtmosCellRef`, and `GasMixtureId`.
+- A value tuple of the types in this list.
+
+Any other type reports, even one with a `CompareTo`. For example, a class that compares by name but uses reference
+equality can put two elements with the same name in one set. `Min()` and `Max()` follow the same rule, because a tie
+makes them return the first of the tied values. With a selector, the selected value must be an integral type, `char`,
+`bool`, or an enum. A selected `float` or `decimal` reports, because `-0.0` and `0.0`, or `1.0m` and `1.00m`, tie with
+different bits. The check reads only the element type. It cannot see a set built with an equality comparer looser than
+the default one, such as a `HashSet<int>` that treats values equal modulo 10.
+
+Sort strings with `StringComparer.Ordinal`, which has no ties. The default string comparer follows the current
+culture, so a replay on another machine can sort differently (`NUMOSSTATE043`). `Min()` and `Max()` on strings report
+`NUMOSSTATE042` unless you pass `StringComparer.Ordinal`. The
 [authoring diagnostics](atmospherics_technical_documentation.md#authoring-diagnostics) list every allowed use.
 
 The check follows the member itself, not a set or dictionary inside it. So a set or dictionary held as a list or array
@@ -1177,11 +1199,21 @@ An optional first parameter of type `AtmosWorld` receives the world that holds t
 Use it to reach simulations. `AtmosWorldReplayTimeline.Import`, or a restore into a world that never had the stage,
 creates a catalog stage from its constructor. That instance holds no reference of its own.
 
-Numos cannot undo the calls a body made before it threw. It records the call as thrown instead, then rethrows the same
-exception to the caller. Replay runs the body again, which repeats those calls, and expects the same throw. The throw
-must therefore depend only on the arguments and recorded state. If the replayed body returns where the recorded call
-threw, or throws where it returned, the replay fails with `AtmosReplayCommandDivergedException`. Validate before the
-first change, so a rejected call leaves the world as it was.
+Numos cannot undo the calls a body made before it threw. It records the call as thrown instead, with the exception type
+and a hash of the world state after the throw. Then it rethrows the same exception to the caller. Replay runs the body
+again, which repeats those calls, and expects the same throw at the same point. The throw must therefore depend only on
+the arguments and recorded state. The replay fails with `AtmosReplayCommandDivergedException` in these cases:
+
+- The replayed body returns where the recorded call threw, or throws where it returned.
+- The replayed body throws another exception type.
+- The replayed body throws the same type but leaves another world state, for example after fewer changes.
+
+Validate before the first change, so a rejected call leaves the world as it was.
+
+A `[NumosSerialize]` getter that throws can stop Numos from hashing the world state after the throw. Numos then
+records the call without a hash, and replay checks only the throw and its type. When the hash, the recording, or the
+baselines fail, the caller gets an `AggregateException` instead. Its first inner exception is the one the body threw,
+and each failure follows it in order. Numos still releases the world's gates, so later calls work.
 
 The body cannot tick, update, replay, restore, or dispose the world, change the solver layout, or start, stop, or
 resume recording. A checkpoint captured in the body has the body's changes but the position before the command, so a
@@ -1289,9 +1321,10 @@ exception message. A world whose replay file cannot hold its state, for example 
 lists `SaveLoad` in `result.Skipped` instead. A custom solver does not cause a skip, because the check restores the file
 into a world that `createWorld` built.
 
-A replayed solver command that returns where the recorded call threw, or throws where it returned, fails `RecordReplay`
-and `SaveLoad` at the command's position. Such a command read state that the recording does not hold. That failure lists
-no fields. Its message names the stage, the command, and both outcomes.
+A replayed solver command with another outcome than the recorded call fails `RecordReplay` and `SaveLoad` at the
+command's position. It returned where the recorded call threw, or the reverse, or it threw another type or at another
+point. Such a command read state that the recording does not hold. That failure lists no fields. Its message names the
+stage, the command, and both outcomes.
 
 > [!WARNING]
 > `SyncTest` only catches state that is non-default while one of its windows is open. By default a window covers 10

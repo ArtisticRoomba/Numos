@@ -694,9 +694,9 @@ internal sealed class AtmosSolverTickScope
     internal float DeltaTime { get; private set; }
 
     /// <summary>
-    ///     Gets the ticks since the running stage last ran.
+    ///     Gets the ticks since the running stage last ran. 0 until <see cref="BeginStage" /> runs.
     /// </summary>
-    internal long ElapsedTicks { get; private set; } = 1;
+    internal long ElapsedTicks { get; private set; }
 
     /// <summary>
     ///     Gets the number of default thermal intervals in the time step of the running stage, from

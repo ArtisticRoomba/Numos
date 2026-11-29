@@ -44,8 +44,8 @@ public interface IAtmosSolverCommands
 ///         Generated code uses this type. Do not call it by hand. A generated command method calls
 ///         <see cref="Enter" />, encodes its arguments when <see cref="Records" /> is <see langword="true" />,
 ///         and runs <c>Apply{Name}</c>. If <c>Apply{Name}</c> returns, the method calls <see cref="Complete" />.
-///         If <c>Apply{Name}</c> throws, the method calls <see cref="CompleteThrown" /> and throws the exception
-///         again. <see cref="Dispose" /> runs last.
+///         If <c>Apply{Name}</c> throws, the method passes the exception to <see cref="CompleteThrown" /> and
+///         throws it again. <see cref="Dispose" /> runs last.
 ///     </para>
 ///     <para>
 ///         If <see cref="Enter" /> or the encoding throws, Numos records nothing, because <c>Apply{Name}</c> did not
@@ -115,24 +115,39 @@ public readonly struct AtmosSolverCommandScope : IDisposable
     /// <param name="payload">The encoded arguments, or <see langword="null" /> when <see cref="Records" /> is not set.</param>
     public void Complete(int command, byte[]? payload)
     {
-        _world?.CompleteSolverCommand(_frame, command, payload, false);
+        _world?.CompleteSolverCommand(_frame, command, payload, null);
     }
 
     /// <summary>
     ///     Completes a command after its <c>Apply{Name}</c> throws, and records the command as thrown when
-    ///     <see cref="Records" /> is <see langword="true" />. The caller then throws the exception again.
+    ///     <see cref="Records" /> is <see langword="true" />. The caller then throws <paramref name="exception" />
+    ///     again.
     /// </summary>
     /// <param name="command">The command id.</param>
     /// <param name="payload">
     ///     The encoded arguments, or <see langword="null" /> when <see cref="Records" /> is <see langword="false" />.
     /// </param>
+    /// <param name="exception">The exception that <c>Apply{Name}</c> threw.</param>
     /// <remarks>
-    ///     Replay runs the command again, so the host calls before the throw occur again. If <c>Apply{Name}</c> does
-    ///     not throw on replay, the replay throws <see cref="AtmosReplayCommandDivergedException" />.
+    ///     <para>
+    ///         The recorded operation holds the exception's type name and a hash of the world state after the throw.
+    ///         Replay runs the command again, so the host calls before the throw occur again. If <c>Apply{Name}</c>
+    ///         returns on replay, or throws another type, or leaves another state, the replay throws
+    ///         <see cref="AtmosReplayCommandDivergedException" />.
+    ///     </para>
+    ///     <para>
+    ///         If the hash, the recording, or the new baselines throw, the later steps still run. This method then
+    ///         throws an <see cref="AggregateException" /> that holds <paramref name="exception" /> first, then each
+    ///         failure in the order it occurred. When only the hash fails, the recording holds the command without a
+    ///         hash.
+    ///     </para>
     /// </remarks>
-    public void CompleteThrown(int command, byte[]? payload)
+    /// <exception cref="ArgumentNullException"><paramref name="exception" /> is <see langword="null" />.</exception>
+    /// <exception cref="AggregateException">Numos could not complete the command after the throw.</exception>
+    public void CompleteThrown(int command, byte[]? payload, Exception exception)
     {
-        _world?.CompleteSolverCommand(_frame, command, payload, true);
+        ArgumentNullException.ThrowIfNull(exception);
+        _world?.CompleteSolverCommand(_frame, command, payload, exception);
     }
 
     /// <summary>
