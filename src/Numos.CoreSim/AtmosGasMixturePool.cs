@@ -687,7 +687,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
             _isTickExecuting = true;
             try
             {
-                _config.ValidateGasRegistry();
                 CurrentTickConfig.Capture(_config);
                 TickCount = tickCount;
             }

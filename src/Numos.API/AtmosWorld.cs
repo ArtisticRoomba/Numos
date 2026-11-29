@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using JetBrains.Annotations;
@@ -64,6 +65,9 @@ public sealed partial class AtmosWorld : IDisposable
     private long _linkSetCollectionRevision;
     [NumosIgnore]
     private AtmosSimulation[] _orderedSimulations = [];
+    // Wraps _orderedSimulations. Assign both through SetOrderedSimulations.
+    [NumosIgnore]
+    private ReadOnlyCollection<AtmosSimulation> _orderedSimulationsView = ReadOnlyCollection<AtmosSimulation>.Empty;
     // Only a solver callback queues a configuration, and the same tick applies it before it ends.
     [NumosIgnore]
     private AtmosConfigSnapshot? _pendingConfig;
@@ -411,7 +415,7 @@ public sealed partial class AtmosWorld : IDisposable
                 _simulationSlots.Clear();
                 _linkSlots.Clear();
                 _activeEdges = [];
-                _orderedSimulations = [];
+                SetOrderedSimulations([]);
                 _activeEdgesByChunk.Clear();
                 _linkSlotsByChunk.Clear();
                 _linkSlotsBySimulation.Clear();
@@ -1761,6 +1765,7 @@ public sealed partial class AtmosWorld : IDisposable
 
         _isTickExecuting = true;
         AtmosSimulation[] simulations = _orderedSimulations;
+        ReadOnlyCollection<AtmosSimulation> simulationsView = _orderedSimulationsView;
         int enteredGates = 0;
         int enteredSimulationGates = 0;
         int begunTicks = 0;
@@ -1822,7 +1827,7 @@ public sealed partial class AtmosWorld : IDisposable
                 GasMixtures.BeginTick(tick);
                 poolBegun = true;
 
-                solverScope = new AtmosSolverTickScope(this, simulations, Array.AsReadOnly(simulations), contexts, _config, tick);
+                solverScope = new AtmosSolverTickScope(this, simulations, simulationsView, contexts, _config, tick);
                 Solvers.Execute(worldSteps, solverScope);
 
                 if (_pendingConfig != null)
@@ -2841,7 +2846,13 @@ public sealed partial class AtmosWorld : IDisposable
                 simulations[destination++] = simulation;
         }
 
+        SetOrderedSimulations(simulations);
+    }
+
+    private void SetOrderedSimulations(AtmosSimulation[] simulations)
+    {
         _orderedSimulations = simulations;
+        _orderedSimulationsView = Array.AsReadOnly(simulations);
     }
 
     private void IncrementSimulationCollectionRevision()

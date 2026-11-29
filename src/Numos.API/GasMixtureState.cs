@@ -29,9 +29,9 @@ internal sealed class GasMixtureState
     internal float Temperature { get; set; }
 
     /// <summary>
-    ///     Maps each gas identifier to its non-zero amount in moles, in deterministic identifier order.
+    ///     Maps each gas identifier to its positive amount in moles, in ascending gas-ID order.
     /// </summary>
-    internal SortedDictionary<int, float> Moles { get; } = [];
+    internal GasMoleList Moles { get; } = new();
 
     /// <summary>
     ///     Gets the number of gas species that currently have an entry in <see cref="Moles" />.
@@ -62,7 +62,7 @@ internal sealed class GasMixtureState
         get
         {
             float total = 0f;
-            foreach (float moles in Moles.Values)
+            foreach ((_, float moles) in Moles)
                 total += moles;
 
             return total;
@@ -92,5 +92,89 @@ internal sealed class GasMixtureState
             gases[index++] = gas;
 
         return gases;
+    }
+}
+
+/// <summary>
+///     Holds gas amounts keyed by gas identifier, sorted by identifier.
+/// </summary>
+/// <remarks>
+///     A mixture holds few gases, so a sorted list with a binary search is enough. Its
+///     <see cref="GetEnumerator" /> returns the struct enumerator of <see cref="List{T}" />, so a <c>foreach</c>
+///     allocates nothing.
+/// </remarks>
+internal sealed class GasMoleList
+{
+    private readonly List<KeyValuePair<int, float>> _entries = [];
+
+    internal int Count => _entries.Count;
+
+    /// <summary>
+    ///     Sets the amount for a gas, and inserts the gas when it has no entry.
+    /// </summary>
+    internal float this[int gasId]
+    {
+        set
+        {
+            int index = IndexOf(gasId);
+            if (index >= 0)
+                _entries[index] = new KeyValuePair<int, float>(gasId, value);
+            else
+                _entries.Insert(~index, new KeyValuePair<int, float>(gasId, value));
+        }
+    }
+
+    /// <summary>
+    ///     Adds a gas that has no entry.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="gasId" /> already has an entry.</exception>
+    internal void Add(int gasId, float moles)
+    {
+        int index = IndexOf(gasId);
+        if (index >= 0)
+            throw new ArgumentException($"Gas {gasId} already has an entry.", nameof(gasId));
+
+        _entries.Insert(~index, new KeyValuePair<int, float>(gasId, moles));
+    }
+
+    internal float GetValueOrDefault(int gasId)
+    {
+        int index = IndexOf(gasId);
+        return index >= 0 ? _entries[index].Value : 0f;
+    }
+
+    internal KeyValuePair<int, float> EntryAt(int index) => _entries[index];
+
+    internal void SetValueAt(int index, float moles) =>
+        _entries[index] = new KeyValuePair<int, float>(_entries[index].Key, moles);
+
+    internal void RemoveAt(int index) => _entries.RemoveAt(index);
+
+    public List<KeyValuePair<int, float>>.Enumerator GetEnumerator() => _entries.GetEnumerator();
+
+    /// <summary>
+    ///     Finds the entry for a gas.
+    /// </summary>
+    /// <returns>
+    ///     The index of the entry, or the bitwise complement of the index where the gas would go.
+    /// </returns>
+    private int IndexOf(int gasId)
+    {
+        int low = 0;
+        int high = _entries.Count - 1;
+        while (low <= high)
+        {
+            int middle = low + ((high - low) >> 1);
+            int key = _entries[middle].Key;
+            if (key == gasId)
+                return middle;
+
+            if (key < gasId)
+                low = middle + 1;
+            else
+                high = middle - 1;
+        }
+
+        return ~low;
     }
 }

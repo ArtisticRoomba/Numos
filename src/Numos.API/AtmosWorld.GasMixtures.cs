@@ -451,18 +451,23 @@ public sealed partial class AtmosWorld
         return ExecuteTransfer(
             source,
             internalDestination,
-            state =>
+            static (state, requestedMoles) =>
             {
                 float totalMoles = state.CapturedTotalMoles;
-                return totalMoles > 0f ? MathF.Min(1f, moles / totalMoles) : 0f;
-            });
+                return totalMoles > 0f ? MathF.Min(1f, requestedMoles / totalMoles) : 0f;
+            },
+            moles);
     }
 
     internal float TransferMixtureRatio(IInternalGasMixture source, IGasMixture destination, float ratio)
     {
         ValidateFinite(ratio, nameof(ratio));
         var internalDestination = GetOwnedMixture(destination, nameof(destination));
-        return ExecuteTransfer(source, internalDestination, _ => Math.Clamp(ratio, 0f, 1f));
+        return ExecuteTransfer(
+            source,
+            internalDestination,
+            static (_, requestedRatio) => Math.Clamp(requestedRatio, 0f, 1f),
+            ratio);
     }
 
     internal GasMixture CloneMixture(IInternalGasMixture mixture)
@@ -545,7 +550,8 @@ public sealed partial class AtmosWorld
     private float ExecuteTransfer(
         IInternalGasMixture source,
         IInternalGasMixture destination,
-        Func<GasMixtureState, float> getRatio)
+        Func<GasMixtureState, float, float> getRatio,
+        float argument)
     {
         using var locks = EnterMixtureLocks(source, destination);
 
@@ -554,7 +560,7 @@ public sealed partial class AtmosWorld
         if (IsSameMixture(source, destination))
             return 0f;
 
-        float ratio = getRatio(sourceState);
+        float ratio = getRatio(sourceState, argument);
         if (ratio <= 0f || sourceState.ActiveGasCount == 0)
             return 0f;
 
@@ -827,25 +833,30 @@ public sealed partial class AtmosWorld
     {
         ratio = Math.Clamp(ratio, 0f, 1f);
         var removed = new GasMixtureState(source.Volume, source.Temperature);
-        foreach ((int gasId, float sourceMoles) in source.Moles.ToArray())
+        GasMoleList sourceMoles = source.Moles;
+        int index = 0;
+
+        // A removal shifts the next entry into this index, so the loop advances only past a kept entry.
+        while (index < sourceMoles.Count)
         {
-            float removedMoles = sourceMoles * ratio;
-            float remainingMoles = sourceMoles - removedMoles;
+            (int gasId, float moles) = sourceMoles.EntryAt(index);
+            float removedMoles = moles * ratio;
+            float remainingMoles = moles - removedMoles;
             if (removedMoles > 0f)
                 removed.Moles.Add(gasId, removedMoles);
 
-            SetStateMoles(source, gasId, remainingMoles);
+            if (remainingMoles > 0f)
+            {
+                sourceMoles.SetValueAt(index, remainingMoles);
+                index++;
+            }
+            else
+            {
+                sourceMoles.RemoveAt(index);
+            }
         }
 
         return removed;
-    }
-
-    private static void SetStateMoles(GasMixtureState state, int gasId, float moles)
-    {
-        if (moles > 0f)
-            state.Moles[gasId] = moles;
-        else
-            state.Moles.Remove(gasId);
     }
 
     private void ValidateState(GasMixtureState state)
