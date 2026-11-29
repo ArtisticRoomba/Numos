@@ -111,7 +111,9 @@ fastest front and the most substeps.
 `SimulationWorkload` builds every fixture. It takes a `TransportModel` and exposes the stages through named steps
 (`FlowStep`, `BoundaryFlowStep`, `ThermodynamicsStep`, and so on) and not positions, because the two models have
 different stage lists. The legacy model is the default, so a benchmark that does not pick a model measures what it
-always did.
+always did. Each step runs with the interval and time step that the default pipeline gives its stage. Thermodynamics
+results from runs after `cff0da498` whose fixture did not call `BeginStage` are not comparable, because those runs
+gave each thermal step half a default interval.
 
 ## Replay benchmark
 

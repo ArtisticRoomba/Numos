@@ -37,9 +37,10 @@ public sealed partial class AtmosWorldCheckpoint
     ///     stage's interval and schedule state. Version 16 adds the acoustic scaling settings to
     ///     <see cref="Numos.CoreSim.EulerFlow.EulerFlowConfig" />. Version 17 adds the gas mixture pool. Version 18 adds
     ///     <see cref="Numos.CoreSim.AtmosConfig.RandomSeed" /> to the configuration, <see cref="SimulationComponents" />,
-    ///     and the schema fingerprint of each solver state and simulation component entry.
+    ///     and the schema fingerprint of each solver state and simulation component entry. Version 19 hashes state with
+    ///     XxHash3 (64-bit, seed 0), so every stored state hash moved.
     /// </remarks>
-    public const int CurrentFormatVersion = 18;
+    public const int CurrentFormatVersion = 19;
 
     /// <summary>
     ///     The combined schema fingerprint of every generated state type in <c>Numos.CoreSim</c> and <c>Numos.API</c>

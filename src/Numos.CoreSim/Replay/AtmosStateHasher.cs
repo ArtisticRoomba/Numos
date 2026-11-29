@@ -1,28 +1,30 @@
+using System.Buffers.Binary;
+using System.IO.Hashing;
+
 namespace Numos.CoreSim.Replay;
 
-// The FNV-1a core behind StateHashSink, which is what state hashes should go through so they see the wire bytes.
-// Integers are little-endian and floats their raw IEEE bits. Never hash CLR identities or pool capacity.
-internal struct AtmosStateHasher
+// The XxHash3 (64-bit, seed 0) core behind StateHashSink, which is what state hashes should go through so they see the
+// wire bytes. Integers are little-endian and floats their raw IEEE bits. Never hash CLR identities or pool capacity.
+// The struct holds a reference to the running hash, so every copy of it feeds the same state.
+internal readonly struct AtmosStateHasher
 {
+    private readonly XxHash3 _hash;
+
     public AtmosStateHasher()
     {
-        Value = 14695981039346656037UL;
+        _hash = new XxHash3();
     }
 
-    internal ulong Value { get; private set; }
+    internal ulong Value => _hash.GetCurrentHashAsUInt64();
 
     internal void AddByte(byte value)
     {
-        Value = unchecked((Value ^ value) * 1099511628211UL);
+        _hash.Append([value]);
     }
 
     internal void AddBytes(ReadOnlySpan<byte> bytes)
     {
-        ulong value = Value;
-        foreach (byte part in bytes)
-            value = unchecked((value ^ part) * 1099511628211UL);
-
-        Value = value;
+        _hash.Append(bytes);
     }
 
     internal void Add(bool value)
@@ -37,14 +39,15 @@ internal struct AtmosStateHasher
 
     internal void Add(int value)
     {
-        uint bits = unchecked((uint)value);
-        for (int shift = 0; shift < 32; shift += 8)
-            AddByte((byte)(bits >> shift));
+        Span<byte> bytes = stackalloc byte[sizeof(int)];
+        BinaryPrimitives.WriteInt32LittleEndian(bytes, value);
+        _hash.Append(bytes);
     }
 
     internal void Add(ulong value)
     {
-        for (int shift = 0; shift < 64; shift += 8)
-            AddByte((byte)(value >> shift));
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, value);
+        _hash.Append(bytes);
     }
 }

@@ -42,8 +42,9 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     Version 4 goes with format 7: the momentum arrays are part of the hashed chunk state, so a version-3
     ///     digest can never match one computed here even for a world with no momentum anywhere. Version 5 goes with
     ///     format 11: the Euler settle count decides which ticks run the settle pass, so it is part of the hashed state.
+    ///     Version 6 hashes the grid with XxHash3 (64-bit, seed 0), so no version-5 digest matches one computed here.
     /// </remarks>
-    public const int CurrentCompatibilityVersion = 5;
+    public const int CurrentCompatibilityVersion = 6;
 
     // Every member is immutable once constructed, so the digest only needs computing once. The flag is written after
     // the digest so a reader that sees it set also sees the digest.
@@ -73,7 +74,7 @@ public sealed partial class AtmosSimulationCheckpoint
     /// <summary>
     ///     Computes a digest of this grid state without accessing a live simulation.
     /// </summary>
-    /// <returns>A non-cryptographic FNV-1a 64-bit digest, for divergence detection rather than authentication.</returns>
+    /// <returns>A non-cryptographic XxHash3 64-bit digest, for divergence detection rather than authentication.</returns>
     /// <remarks>
     ///     The digest covers grid state only, and is the hash of exactly the bytes the checkpoint saves as. Use the
     ///     owning world's state hash when timeline position, configuration, solver enablement, or topology must match

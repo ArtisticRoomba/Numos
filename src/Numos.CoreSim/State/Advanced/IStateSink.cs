@@ -139,13 +139,20 @@ public interface IStateSink
 }
 
 /// <summary>
-///     An <see cref="IStateSink" /> that folds everything it receives into a 64-bit FNV-1a state hash.
+///     An <see cref="IStateSink" /> that folds everything it receives into a 64-bit XxHash3 state hash with seed 0.
 /// </summary>
 /// <remarks>
-///     The hash sees exactly the bytes <see cref="StateBinarySink" /> writes, minus the field and object lengths.
-///     That means the same field ids, counts, and presence flags. Primitives are little-endian at their own width,
-///     floats are their raw bits, and strings are UTF-8 with a byte length. The lengths follow from the content, so
-///     leaving them out loses nothing. It also means hashing never has to buffer.
+///     <para>
+///         The hash sees exactly the bytes <see cref="StateBinarySink" /> writes, minus the field and object lengths.
+///         That means the same field ids, counts, and presence flags. Primitives are little-endian at their own width,
+///         floats are their raw bits, and strings are UTF-8 with a byte length. The lengths follow from the content, so
+///         leaving them out loses nothing. It also means the sink never holds a field back to learn its length.
+///     </para>
+///     <para>
+///         The sink holds a reference to its running hash, so a copy of the sink writes into the same hash. You cannot
+///         fork a hash by copying the sink. Create the sink with <c>new StateHashSink()</c>. A <see langword="default" />
+///         sink has no hash, so a write or a read of <see cref="Value" /> throws <see cref="NullReferenceException" />.
+///     </para>
 /// </remarks>
 /// <example>
 ///     <code>
@@ -160,7 +167,7 @@ public struct StateHashSink : IStateSink
     private AtmosStateHasher _hasher;
 
     /// <summary>
-    ///     Creates a sink at the FNV-1a offset basis.
+    ///     Creates a sink with an empty hash.
     /// </summary>
     public StateHashSink()
     {

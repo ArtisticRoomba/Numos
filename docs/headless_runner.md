@@ -533,7 +533,7 @@ tick directly, so a script runs the same number of solver steps on every machine
 While the timeline inspects history, every operation that edits the world fails with `operationRejected`. Call
 `returnToHead` and `continueBranch` first.
 
-`timelineInfo` reports the FNV-1a state hash as 16 hex digits. Two runs that end in the same state have the same hash.
+`timelineInfo` reports the XxHash3 state hash as 16 hex digits. Two runs that end in the same state have the same hash.
 
 `verifyDeterminism` checks that the world reaches the same state when it runs the same ticks twice. The first run is an
 ordinary recorded `tick`. The runner then restores the state from before that run and runs the ticks again without

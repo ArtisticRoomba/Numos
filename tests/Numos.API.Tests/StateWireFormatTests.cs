@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
+using System.IO.Hashing;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -76,6 +78,34 @@ public sealed partial class StateWireFormatTests
             Assert.That(readShorts, Is.EqualTo(shorts));
             Assert.That(atEnd, Is.True);
         });
+    }
+
+    [Test]
+    public void HashSink_IsXxHash3OfTheLittleEndianPayload()
+    {
+        // The state hash is XxHash3 with seed 0 over the wire payload without lengths. Object and field brackets add no
+        // bytes. If this fails, every stored state hash moves, so the checkpoint versions must move too.
+        ushort[] elements = [1, 2, 65535];
+        var sink = new StateHashSink();
+        sink.BeginObject();
+        sink.BeginField(0x12345678);
+        sink.WriteCount(elements.Length);
+        sink.WriteInt32(-7);
+        sink.WriteSingle(1.5f);
+        sink.WriteElements(System.Runtime.InteropServices.MemoryMarshal.AsBytes(elements.AsSpan()), sizeof(ushort));
+        sink.EndField();
+        sink.EndObject();
+
+        byte[] expected = new byte[4 * sizeof(int) + elements.Length * sizeof(ushort)];
+        Span<byte> span = expected;
+        BinaryPrimitives.WriteInt32LittleEndian(span, 0x12345678);
+        BinaryPrimitives.WriteInt32LittleEndian(span[4..], elements.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(span[8..], -7);
+        BinaryPrimitives.WriteInt32LittleEndian(span[12..], BitConverter.SingleToInt32Bits(1.5f));
+        for (int index = 0; index < elements.Length; index++)
+            BinaryPrimitives.WriteUInt16LittleEndian(span[(16 + index * sizeof(ushort))..], elements[index]);
+
+        Assert.That(sink.Value, Is.EqualTo(XxHash3.HashToUInt64(expected)));
     }
 
     [Test]

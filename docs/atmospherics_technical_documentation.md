@@ -204,15 +204,14 @@ Each gas species present in a chunk is represented by a `GasChannel`:
 ```
 struct GasChannel {
     int GasId;
-    float[] Moles;  // Length >= VoxelCount, rented from ArrayPool
+    float[] Moles;  // Length == VoxelCount, allocated per channel
 }
 ```
 
 - Lazy allocation. A channel is created the first time a gas is written to a chunk. A chunk containing only oxygen
   has one channel. A chunk containing oxygen, nitrogen, and plasma has three.
-- ArrayPool rental. `Moles` is rented from `ArrayPool<float>.Shared`, and the first `VoxelCount` entries are cleared.
-  The pool can hand back a longer array, but only the first `VoxelCount` entries are meaningful. `Release()` returns
-  the array.
+- Exact allocation. Each channel allocates its own `Moles` array of exactly `VoxelCount` entries, all zero.
+  `Release()` drops the array.
 - Growable channel table. `ActiveGases` starts with `AtmosChunkConstants.InitialGasChannelCapacity` slots (16). It
   doubles only when another distinct gas ID reaches the chunk. Existing per-gas arrays stay where they are, so the
   structure-of-arrays layout holds for any gas IDs and counts.
@@ -2663,10 +2662,10 @@ To implement this system in another engine or language, start from these pieces:
 At 16×16×16 with one gas:
 
 - Per chunk: about **140 KB** for `VoxelRoomMap`, `TotalPressure`, `Temperature`, `TotalHeatCapacity`,
-  `MomentumX/Y/Z`, `IsVacuum`, `ActiveAirIndices`, and one `GasChannel`, excluding smaller metadata and pool overhead.
+  `MomentumX/Y/Z`, `IsVacuum`, `ActiveAirIndices`, and one `GasChannel`, excluding smaller metadata.
   The three momentum arrays account for 48 KB of that.
 - Per additional gas: +16 KB.
-- 512 chunks (8×8×8 grid): about **70 MB** before pool overhead and metadata.
+- 512 chunks (8×8×8 grid): about **70 MB** before metadata.
 - Checkpoints copy the same per-voxel arrays, so each voxel costs 28 bytes of built-in chunk state there (12 of them
   momentum) plus 4 bytes per gas channel.
 - The Euler stage adds scratch per *active* chunk, pooled and reused across ticks rather than per chunk registered:
@@ -2674,5 +2673,5 @@ At 16×16×16 with one gas:
   4 bytes per voxel per gas row in each, so about 600 KB plus 32 KB per gas for a 16³ chunk, and two 4 KB face masks.
   A station with a few hundred chunks and a handful awake pays for the handful.
 
-Gas channels are rented from `ArrayPool`, so the real footprint depends on pool behavior. Arrays can be larger than
-requested and can stay in the pool after `Release()`.
+Gas channel arrays are exactly `VoxelCount` long, so these figures hold for the moles. A released channel's array
+stays in memory until the garbage collector reclaims it.

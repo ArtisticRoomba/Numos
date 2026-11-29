@@ -221,7 +221,7 @@ public static class NumosState
     /// </summary>
     /// <param name="value">The value to hash.</param>
     /// <typeparam name="T">A type with <see cref="NumosSerializeAttribute" /> members.</typeparam>
-    /// <returns>The value's state hash.</returns>
+    /// <returns>The value's 64-bit XxHash3 state hash, with seed 0.</returns>
     /// <remarks>
     ///     A solver configuration's generated <see cref="IAtmosSolverConfiguration.ComputeStateHash" /> also hashes its
     ///     key first, so the two results differ.

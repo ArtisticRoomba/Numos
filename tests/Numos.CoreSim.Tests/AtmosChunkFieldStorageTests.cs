@@ -269,10 +269,10 @@ public sealed class AtmosChunkFieldStorageTests
     [Test]
     public void SolverArrayHash_MatchesObjectKeyedFormat()
     {
-        // Pins the solver-array section of the state hash as of checkpoint format 9, where strings hash as UTF-8 like
-        // the wire. It first came from the object-keyed GetOrCreateSolverArray path this storage replaced. A change here
-        // breaks every saved state hash that includes rollback fields.
-        const ulong expected = 0x72BB19B0E7A60E0DUL;
+        // Pins the solver-array section of the state hash: XxHash3 with seed 0 over the wire bytes, strings as UTF-8.
+        // The bytes are the layout that the object-keyed GetOrCreateSolverArray path first wrote. A change here breaks
+        // every saved state hash that includes rollback fields.
+        const ulong expected = 0x76549048F535475EUL;
         var chunk = new AtmosChunk(2, 1, 1);
         chunk.GetOrCreateField(HashValueField)[0] = new HashValue { Flag = 3, Amount = 1.5f };
         chunk.GetOrCreateField(HashTotals)[1] = -3;

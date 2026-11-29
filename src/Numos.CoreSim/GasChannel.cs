@@ -1,4 +1,3 @@
-using System.Buffers;
 using Magnitudo;
 
 namespace Numos.CoreSim;
@@ -28,9 +27,8 @@ internal struct GasChannel
     ///     The amount of this gas in each voxel of the chunk, in moles (mol).
     /// </summary>
     /// <remarks>
-    ///     This field is not annotated as nullable, but it is null until <see cref="Initialize" /> runs. The array is
-    ///     rented from <see cref="ArrayPool{T}.Shared" />, so it can be longer than the chunk's voxel count.
-    ///     Only the first voxel-count entries are meaningful.
+    ///     This field is not annotated as nullable, but it is null until <see cref="Initialize" /> runs. Each channel
+    ///     allocates its own array, exactly as long as the chunk's voxel count.
     /// </remarks>
     [ElementQuantity("amount")]
     public Mole[] Moles;
@@ -51,19 +49,14 @@ internal struct GasChannel
     public void Initialize(int gasId, int voxelCount)
     {
         GasId = gasId;
-        Moles = ArrayPool<Mole>.Shared.Rent(voxelCount);
-        Array.Clear(Moles, 0, voxelCount);
+        Moles = new Mole[voxelCount];
     }
 
     /// <summary>
-    ///     Releases the resources used by the <see cref="GasChannel" />, returning the moles array to the shared array pool.
+    ///     Drops the moles array.
     /// </summary>
     public void Release()
     {
-        if (IsInitialized)
-        {
-            ArrayPool<Mole>.Shared.Return(Moles);
-            Moles = null!;
-        }
+        Moles = null!;
     }
 }

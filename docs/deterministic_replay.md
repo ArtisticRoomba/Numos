@@ -185,8 +185,8 @@ detached copies. The current implementation has no copy-on-write storage, delta 
 `AtmosSimulationCheckpoint.PayloadBytes` reports bytes in copied chunk and solver arrays. It excludes managed object
 headers and field names.
 
-The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 18. The grid schema inside it is format
-version 12, compatibility version 5. Replay is experimental, so Numos rejects older in-memory checkpoint schemas instead
+The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 19. The grid schema inside it is format
+version 12, compatibility version 6. Replay is experimental, so Numos rejects older in-memory checkpoint schemas instead
 of translating them. The version history is:
 
 - World 6 added the reference and per-gas molar masses to the configuration section.
@@ -222,6 +222,8 @@ of translating them. The version history is:
 - World 18 added `RandomSeed` to the configuration. It also added the `SimulationComponents` list and the
   `SetSimulationComponentState` (15) and `RemoveSimulationComponent` (16) world operations. Each solver state and
   component entry also carries the `SchemaFingerprint` of the type that wrote it.
+- World 19 and compatibility 6 hash state with XxHash3 (64-bit, seed 0). The wire layout is the same as World 18. No
+  older digest matches, so Numos rejects the older data.
 
 `AtmosWorldCheckpoint.BuiltInSchemaFingerprint`, next to `CurrentFormatVersion`, pins one combined fingerprint over
 every generated state type in `Numos.CoreSim` and `Numos.API` (see "Schema fingerprints flag state saved with another
@@ -716,7 +718,7 @@ that diverges. To check a replay, record a hash trail. `ReplayTo` then checks ea
 
 ## State hashes detect divergence
 
-`world.ComputeStateHash()` captures a coherent checkpoint. It returns the exact timeline position with an FNV-1a 64-bit
+`world.ComputeStateHash()` captures a coherent checkpoint. It returns the exact timeline position with an XxHash3 64-bit
 digest. `AtmosWorldCheckpoint.ComputeStateHash()` gives the same result without access to a live world. The hash is a
 fast regression and replay check. It is not a cryptographic authenticity mechanism.
 

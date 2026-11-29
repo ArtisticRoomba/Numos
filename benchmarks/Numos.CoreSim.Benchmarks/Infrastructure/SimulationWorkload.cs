@@ -68,11 +68,10 @@ internal sealed class SimulationWorkload : IDisposable
         for (int index = 0; index < positions.Length; index++)
             CreateChunk(options, positions[index], index, index < options.AwakeChunkCount);
 
-        ThermodynamicsStep = new BenchmarkSolverStep(BuiltInStageTable.Thermodynamics, _solvers.SolveThermodynamics);
-        ThermalBoundaryStep = new BenchmarkSolverStep(BuiltInStageTable.ThermalBoundary, _solvers.SolveThermalBoundary);
-        ReactionsStep = new BenchmarkSolverStep(BuiltInStageTable.GasReactions, _solvers.SolveGasReactions);
-        var vacuumCleanupStep =
-            new BenchmarkSolverStep(BuiltInStageTable.VacuumCleanup, DefaultAtmosSolvers.SolveVacuumCleanup);
+        ThermodynamicsStep = CreateStep(BuiltInStageTable.Thermodynamics, _solvers.SolveThermodynamics);
+        ThermalBoundaryStep = CreateStep(BuiltInStageTable.ThermalBoundary, _solvers.SolveThermalBoundary);
+        ReactionsStep = CreateStep(BuiltInStageTable.GasReactions, _solvers.SolveGasReactions);
+        var vacuumCleanupStep = CreateStep(BuiltInStageTable.VacuumCleanup, DefaultAtmosSolvers.SolveVacuumCleanup);
 
         switch (options.TransportModel)
         {
@@ -80,7 +79,7 @@ internal sealed class SimulationWorkload : IDisposable
                 // Advection reads the caches derived-refresh rebuilds, so the step times the two stages together.
                 // AtmosKernel.TickSimulation marks the awake chunks changed between these two stages too. Without that,
                 // the refreshed mole totals fail the revision check and advection sums the moles itself.
-                FlowStep = new BenchmarkSolverStep(
+                FlowStep = CreateStep(
                     BuiltInStageTable.Advection,
                     context =>
                     {
@@ -89,10 +88,10 @@ internal sealed class SimulationWorkload : IDisposable
                         _solvers.SolveAdvection(context);
                     });
 
-                _boundaryFlowStep = new BenchmarkSolverStep(BuiltInStageTable.BoundaryFlow, _solvers.SolveBoundaryFlow);
+                _boundaryFlowStep = CreateStep(BuiltInStageTable.BoundaryFlow, _solvers.SolveBoundaryFlow);
                 break;
             case AtmosTransportModel.Euler:
-                FlowStep = new BenchmarkSolverStep(
+                FlowStep = CreateStep(
                     BuiltInStageTable.EulerFlow,
                     context => LastFlowDiagnostics = _solvers.SolveEulerFlow(context));
 
@@ -396,10 +395,27 @@ internal sealed class SimulationWorkload : IDisposable
         return options.VoxelCount - interiorWidth * interiorHeight * interiorDepth;
     }
 
+    /// <summary>
+    ///     Wraps <paramref name="solver" /> so each call first gives the context the interval and time step that the
+    ///     default schedule gives the stage, as <see cref="AtmosKernel.Tick" /> does.
+    /// </summary>
+    private BenchmarkSolverStep CreateStep(string name, Action<AtmosSolverExecutionContext> solver)
+    {
+        int interval = BuiltInStageSchedule.GetInterval(name, Kernel.TickRate);
+        var deltaTime = BuiltInStageSchedule.GapTime(interval, Kernel.TickRate);
+        return new BenchmarkSolverStep(
+            name,
+            context =>
+            {
+                context.BeginStage(interval, interval, deltaTime);
+                solver(context);
+            });
+    }
+
     private void RefreshContext()
     {
         Chunks = Kernel.GetChunkPositions().Select(Kernel.GetChunkForDangerousAccess).ToArray();
-        Context = new AtmosSolverExecutionContext(Kernel, Chunks, Config, Kernel.TickCount + 1);
+        Context = new AtmosSolverExecutionContext(Kernel, Chunks, Config, Kernel.TickCount + 1, Kernel.TickRate);
     }
 }
 
