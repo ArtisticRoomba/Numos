@@ -79,6 +79,17 @@ public interface INumosState<TSelf> : INumosState where TSelf : INumosState<TSel
     ///     with the loaded assembly.
     /// </remarks>
     static abstract ulong SchemaFingerprint { get; }
+
+    /// <summary>
+    ///     Gets one descriptor per state member, in declaration order, so a tool can show the type's members and build
+    ///     changed copies without reflection.
+    /// </summary>
+    /// <remarks>
+    ///     A member a tool can edit has a <see cref="AtmosStateMember.WithValue" /> and no
+    ///     <see cref="AtmosStateMember.SetValue" />, because Numos copies these values instead of changing them in
+    ///     place. A generated checkpoint snapshot type returns an empty list.
+    /// </remarks>
+    static abstract IReadOnlyList<AtmosStateMember> StateMembers { get; }
 }
 
 /// <summary>
@@ -246,6 +257,20 @@ public static class NumosState
     public static ulong SchemaFingerprint<T>() where T : INumosState<T>
     {
         return T.SchemaFingerprint;
+    }
+
+    /// <summary>
+    ///     Gets the member descriptors of <typeparamref name="T" />, one per state member in declaration order.
+    /// </summary>
+    /// <typeparam name="T">A type with <see cref="NumosSerializeAttribute" /> members.</typeparam>
+    /// <returns>The descriptors. Every call returns the same list.</returns>
+    /// <remarks>
+    ///     Use <see cref="AtmosStateMember.WithValue" /> to get a changed copy. These types have no
+    ///     <see cref="AtmosStateMember.SetValue" />.
+    /// </remarks>
+    public static IReadOnlyList<AtmosStateMember> StateMembers<T>() where T : INumosState<T>
+    {
+        return T.StateMembers;
     }
 
     /// <summary>
@@ -420,11 +445,11 @@ public interface INumosBulkStateTarget
 public interface INumosScratchTarget
 {
     /// <summary>
-    ///     Resets every <see cref="NumosScratchAttribute" /> member to the state a new instance has.
+    ///     Resets every <see cref="NumosScratchAttribute" /> member.
     /// </summary>
     /// <remarks>
-    ///     A <see langword="readonly" /> member is cleared. Any other member with an initializer gets the initializer
-    ///     again, and the rest get <see langword="default" />.
+    ///     A <see langword="readonly" /> or get-only member is cleared, and any other member gets
+    ///     <see langword="default" />.
     /// </remarks>
     void ResetScratch();
 }

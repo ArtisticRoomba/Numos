@@ -1,9 +1,7 @@
-using System.Globalization;
 using System.Numerics;
 using ImGuiNET;
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.GasReactions;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
 using Numos.Workbench;
@@ -27,7 +25,6 @@ public partial class SimulationViewer
         IReadOnlyList<AtmosWorldSolverLayoutEntry>? pendingLayout = null;
         (string Name, bool Enabled)? pendingToggle = null;
         (string Name, int Interval)? pendingInterval = null;
-        string? pendingCatalogRemoval = null;
 
         ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(3f, ImGui.GetStyle().CellPadding.Y));
         using (var table = ImGuiExtensions.BeginTable(
@@ -51,7 +48,7 @@ public partial class SimulationViewer
                 for (int index = 0; index < steps.Count; index++)
                 {
                     var step = steps[index];
-                    bool builtIn = step.Kind == AtmosWorldSolverKind.BuiltIn;
+                    bool catalog = SolverPipelineEditor.IsCatalogStage(step);
                     ImGui.PushID(step.Name);
                     ImGui.TableNextRow();
 
@@ -74,12 +71,12 @@ public partial class SimulationViewer
                     if (step.IsEnabled)
                         ImGui.TextUnformatted(step.Name);
                     else
-                        ImGui.TextDisabled(step.Name);
+                        ImGuiExtensions.TextDisabledUnformatted(step.Name);
 
-                    if (!builtIn)
+                    if (!catalog)
                     {
                         ImGui.SameLine(0f, 6f);
-                        ImGui.TextDisabled(Locale.GetString("common-custom"));
+                        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("solver-kind-host"));
                     }
 
                     if (nameHovered)
@@ -112,21 +109,15 @@ public partial class SimulationViewer
                     ImGui.EndDisabled();
                     ImGuiExtensions.ItemTooltip(Locale.GetString("move-down"));
                     ImGui.SameLine();
-                    bool catalog = !builtIn && SolverPipelineEditor.IsCatalogStage(step);
-                    ImGui.BeginDisabled(inspecting || (!builtIn && !catalog));
+                    ImGui.BeginDisabled(inspecting || !catalog);
                     if (ImGui.Button("x", buttonBox))
-                    {
-                        if (catalog)
-                            pendingCatalogRemoval = step.Name;
-                        else
-                            pendingLayout = SolverPipelineEditor.Remove(steps, index);
-                    }
+                        pendingLayout = SolverPipelineEditor.Remove(steps, index);
 
                     ImGui.EndDisabled();
                     ImGuiExtensions.ItemTooltip(
-                        builtIn || catalog
+                        catalog
                             ? Locale.GetString("remove-stage")
-                            : Locale.GetString("custom-stage-removal-unavailable"));
+                            : Locale.GetString("host-stage-removal-unavailable"));
                     ImGui.PopStyleVar();
 
                     ImGui.PopID();
@@ -142,17 +133,15 @@ public partial class SimulationViewer
             RunSolverEdit(session => session.SetSolverEnabled(toggle.Name, toggle.Enabled));
         else if (pendingLayout is { } layoutChange)
             RunSolverEdit(session => session.SetSolverLayout(layoutChange));
-        else if (pendingCatalogRemoval is { } removal)
-            RunSolverEdit(session => session.RemoveSolver(removal));
 
         foreach (string warning in SolverPipelineEditor.GetWarnings(steps))
         {
             ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Caution);
-            ImGui.TextWrapped(warning);
+            ImGuiExtensions.TextWrappedUnformatted(warning);
             ImGui.PopStyleColor();
         }
 
-        ImGui.TextDisabled(Locale.GetString("select-stage-description-settings"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("select-stage-description-settings"));
 
         ImGui.Separator();
         RenderSolverAddStage(steps, inspecting, focusAddStage);
@@ -168,26 +157,17 @@ public partial class SimulationViewer
         ImGui.Separator();
         ImGui.TextUnformatted(name);
         ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]);
-        ImGui.TextWrapped(SolverPipelineEditor.Describe(name));
+        ImGuiExtensions.TextWrappedUnformatted(SolverPipelineEditor.Describe(name));
         ImGui.PopStyleColor();
 
-        ImGui.Indent();
-        switch (name)
-        {
-            case AtmosBuiltInSolvers.EulerFlow:
-                RenderEulerFlowSettings(inspecting);
-                break;
-            case AtmosBuiltInSolvers.GasReactions:
-                var reactions = AtmosConfigSettings.GetSolverConfiguration<GasReactionConfig>(_document.ConfigDraft.Value!);
-                int count = reactions == null ? 0 : reactions.LinearReactions.Count + reactions.StandardReactions.Count;
-                ImGui.TextUnformatted(Locale.GetString("configured-reactions",
-                    ("count", count.ToString(CultureInfo.InvariantCulture))));
-                break;
-        }
+        // A host stage with a catalog name runs host code, so the panel shows only the state of that stage.
+        bool host = _frame.SolverSteps.Any(step => step.Name == name && !SolverPipelineEditor.IsCatalogStage(step));
+        IReadOnlyList<string> configurations = !host && AtmosSolverCatalog.TryGet(name, out var descriptor)
+            ? descriptor.Configurations
+            : [];
 
-        ImGui.Unindent();
-        if (!AtmosWorldSolverPipeline.BuiltInStageNames.Contains(name))
-            RenderSolverState(name, inspecting);
+        RenderSolverConfigurations(configurations, inspecting);
+        RenderSolverState(name, inspecting, configurations.Count == 0);
     }
 
     /// <summary>
@@ -198,7 +178,7 @@ public partial class SimulationViewer
     {
         ImGui.Spacing();
         ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled(Locale.GetString("catalog-solvers"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("catalog-solvers"));
         ImGuiExtensions.QuestionTooltip(Locale.GetString("catalog-solvers-help"));
         ImGui.SameLine();
         RenderLoadSolversButton();
@@ -206,8 +186,8 @@ public partial class SimulationViewer
         var addable = SolverPipelineEditor.GetAddableCatalogSolvers(steps);
         if (addable.Count == 0)
         {
-            ImGui.TextDisabled(
-                AtmosSolverCatalog.Names.Count == 0
+            ImGuiExtensions.TextDisabledUnformatted(
+                SolverPipelineEditor.GetAddableCatalogSolvers([]).Count == 0
                     ? Locale.GetString("catalog-solvers-empty")
                     : Locale.GetString("catalog-solvers-all-added"));
 
@@ -261,9 +241,10 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the "Solver state" section: the stage's <c>[NumosSerialize]</c> members, with an editor for each one
-    ///     that a tool can write.
+    ///     that a tool can write. With <c>always</c> the section shows while the state loads and for a stage without
+    ///     state. Otherwise it appears only once the stage has members.
     /// </summary>
-    private void RenderSolverState(string stage, bool inspecting)
+    private void RenderSolverState(string stage, bool inspecting, bool always)
     {
         var draft = _document.SolverState;
         if (draft.TryBeginRefresh(stage, SolverStateVersion.From(_frame), ImGui.GetTime(), out int request))
@@ -279,19 +260,22 @@ public partial class SimulationViewer
                 });
         }
 
+        if (!always && (!draft.IsLoaded || !draft.HasState || draft.Members.Count == 0))
+            return;
+
         ImGui.Separator();
         ImGui.TextUnformatted(Locale.GetString("solver-state"));
         ImGuiExtensions.QuestionTooltip(Locale.GetString("solver-state-help"));
         DrawFeedback(draft.Feedback);
         if (!draft.IsLoaded)
         {
-            ImGui.TextDisabled(Locale.GetString("solver-state-loading"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("solver-state-loading"));
             return;
         }
 
         if (!draft.HasState || draft.Members.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("solver-state-none"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("solver-state-none"));
             return;
         }
 
@@ -318,58 +302,9 @@ public partial class SimulationViewer
 
             ImGui.TableSetColumnIndex(1);
             ImGui.SetNextItemWidth(-1f);
-            var editor = SolverStateDraft.GetEditor(member);
-            ImGui.BeginDisabled(inspecting && editor != SolverStateEditor.ReadOnly);
-            switch (editor)
-            {
-                case SolverStateEditor.Boolean:
-                    bool flag = member.Value is true;
-                    if (ImGui.Checkbox("##value", ref flag))
-                        pendingEdit = (member.Name, flag ? "true" : "false");
+            if (RenderStateMemberEditor(member, draft.TextDrafts, member.Name, inspecting, false, out string? value, out _))
+                pendingEdit = (member.Name, value);
 
-                    break;
-                case SolverStateEditor.Enum:
-                    string[] names = SolverStateDraft.GetEnumNames(member);
-                    if (ImGui.BeginCombo("##value", member.Text))
-                    {
-                        foreach (string option in names)
-                        {
-                            if (ImGui.Selectable(option, option == member.Text) && option != member.Text)
-                                pendingEdit = (member.Name, option);
-                        }
-
-                        ImGui.EndCombo();
-                    }
-
-                    break;
-                case SolverStateEditor.Number:
-                case SolverStateEditor.Text:
-                    string text = draft.TextDrafts.TryGetValue(member.Name, out string? typed) ? typed : member.Text;
-                    var flags = editor == SolverStateEditor.Number
-                        ? ImGuiInputTextFlags.CharsScientific
-                        : ImGuiInputTextFlags.None;
-
-                    if (ImGui.InputText("##value", ref text, 1024, flags))
-                        draft.TextDrafts[member.Name] = text;
-
-                    if (ImGui.IsItemDeactivatedAfterEdit())
-                    {
-                        draft.TextDrafts.Remove(member.Name);
-                        if (text != member.Text)
-                            pendingEdit = (member.Name, SolverStateDraft.ToValueText(member, text));
-                    }
-                    else if (!ImGui.IsItemActive())
-                    {
-                        draft.TextDrafts.Remove(member.Name);
-                    }
-
-                    break;
-                default:
-                    ImGui.TextDisabled(member.Text);
-                    break;
-            }
-
-            ImGui.EndDisabled();
             ImGui.PopID();
         }
 
@@ -386,11 +321,20 @@ public partial class SimulationViewer
             {
                 if (result.Exception is { } exception)
                 {
+                    _document.SolverFeedback = null;
                     draft.FailEdit(stage, DescribeFailure(exception));
                     return;
                 }
 
-                draft.ApplyEdit(stage, result.Value!);
+                var applied = result.Value!;
+                draft.ApplyEdit(stage, applied);
+                _document.SolverFeedback = new FeedbackMessage(
+                    Locale.GetString(
+                        "solver-state-set-feedback",
+                        ("member", applied.Name),
+                        ("stage", stage),
+                        ("value", applied.Unit is { } unit ? $"{applied.Text} ({unit})" : applied.Text)),
+                    false);
             });
     }
 
@@ -402,7 +346,7 @@ public partial class SimulationViewer
 
         if (addable.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("all-built-in-stages-in-pipeline"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("every-stage-in-pipeline"));
             return;
         }
 
@@ -423,7 +367,7 @@ public partial class SimulationViewer
                     _document.SolverAdd.StageName = name;
 
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
-                    ImGui.SetTooltip(SolverPipelineEditor.Describe(name));
+                    ImGuiExtensions.TooltipUnformatted(SolverPipelineEditor.Describe(name));
             }
 
             ImGui.EndCombo();
@@ -433,10 +377,12 @@ public partial class SimulationViewer
         ImGui.BeginDisabled(_document.SolverAdd.StageName == null);
         if (ImGui.Button(Locale.GetString("common-add")) && _document.SolverAdd.StageName != null)
         {
-            var layout = SolverPipelineEditor.Add(steps, _document.SolverAdd.StageName);
+            string stage = _document.SolverAdd.StageName;
             _document.SolverAdd.StageName = null;
-            if (layout != null)
-                RunSolverEdit(session => session.SetSolverLayout(layout));
+            RunSolverEdit(session =>
+                SolverPipelineEditor.Add(session.GetSolverSteps(), stage, session.LayoutName) is { } layout
+                    ? session.SetSolverLayout(layout)
+                    : new SolverEditResult(false, $"The pipeline already holds {stage}.", WorkbenchLogLevel.Warn));
         }
 
         ImGui.EndDisabled();
@@ -446,20 +392,24 @@ public partial class SimulationViewer
 
     private void RenderSolverPresets(IReadOnlyList<AtmosWorldSolverStep> steps, bool inspecting)
     {
-        var current = AtmosWorldSolverPipeline.DetectTransportModel(steps);
+        string? current = NumosToolDefaults.DetectLayout(steps)?.Name;
         var style = ImGui.GetStyle();
         ImGui.Spacing();
         ImGui.AlignTextToFramePadding();
-        ImGui.TextDisabled(Locale.GetString("transport"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("transport"));
 
         ImGui.BeginDisabled(inspecting);
-        SameLineOrWrap(Locale.GetString("euler"), style);
-        if (RenderPresetButton("Euler##solver-preset-euler", current == AtmosTransportModel.Euler))
-            RunSolverEdit(static session => session.ApplyTransportPreset(AtmosTransportModel.Euler));
-
-        SameLineOrWrap(Locale.GetString("legacy"), style);
-        if (RenderPresetButton("Legacy##solver-preset-legacy", current == AtmosTransportModel.Legacy))
-            RunSolverEdit(static session => session.ApplyTransportPreset(AtmosTransportModel.Legacy));
+        foreach (string layout in NumosToolDefaults.TransportPresetLayouts)
+        {
+            string label = ConfigLabels.GetLayoutLabel(layout);
+            SameLineOrWrap(label, style);
+            if (RenderPresetButton($"{label}##solver-preset-{layout}", layout == current))
+            {
+                RunSolverEdit(session => session.TryApplyTransportPreset(layout, out var result)
+                    ? result
+                    : new SolverEditResult(false, $"No transport preset is named {layout}.", WorkbenchLogLevel.Warn));
+            }
+        }
 
         SameLineOrWrap(Locale.GetString("common-reset-to-defaults"), style);
         if (ImGui.Button(Locale.GetString("common-reset-to-defaults")))

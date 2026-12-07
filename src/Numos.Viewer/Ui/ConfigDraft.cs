@@ -1,4 +1,5 @@
 using Numos.CoreSim;
+using Numos.CoreSim.State.Advanced;
 using Numos.Workbench;
 
 namespace Numos.Viewer.Ui;
@@ -126,12 +127,13 @@ internal sealed class ConfigDraft
     {
         ArgumentNullException.ThrowIfNull(source);
         var copy = new AtmosConfig();
-        AtmosConfigSettings.CopyScalarSettings(source, copy);
-        var registry = new GasRegistry();
-        foreach (var gas in source.GasRegistry)
-            registry.Add(gas);
+        foreach (var member in NumosState.StateMembers<AtmosConfig>())
+        {
+            if (member.WithValue is { } withValue)
+                copy = (AtmosConfig)withValue(copy, member.GetValue(source));
+        }
 
-        copy.GasRegistry = registry;
+        copy.GasRegistry = new GasRegistry(source.GasRegistry);
         copy.SolverConfigurations = source.SolverConfigurations.ToList();
         return copy;
     }

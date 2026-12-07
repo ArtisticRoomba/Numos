@@ -11,6 +11,8 @@ namespace Numos.Viewer;
 
 internal static partial class Locale
 {
+    private const string FallbackCulture = "en";
+
     /// <summary>
     ///     The directory that holds one subdirectory of <c>.ftl</c> files per culture.
     /// </summary>
@@ -51,6 +53,10 @@ internal static partial class Locale
     /// <summary>
     /// Switches the active localization culture.
     /// </summary>
+    /// <remarks>
+    ///     A message or attribute that the culture lacks shows the <c>en</c> text. Loading any other culture also
+    ///     loads <c>en</c>.
+    /// </remarks>
     public static void SetCulture(string culture = "en")
     {
         if (string.IsNullOrWhiteSpace(culture))
@@ -96,12 +102,13 @@ internal static partial class Locale
     /// <param name="culture">The culture directory name, such as <c>ru</c>.</param>
     /// <returns>The <c>locale-name</c> text, or <paramref name="culture" /> when the message is missing.</returns>
     /// <remarks>
-    ///     This loads the culture bundle into the cache. It does not change <see cref="CurrentCulture" />.
+    ///     This loads the culture bundle into the cache. It does not change <see cref="CurrentCulture" />. It reads
+    ///     only the culture's own files, because the <c>en</c> name would label the culture as English.
     /// </remarks>
     public static string GetCultureDisplayName(string culture)
     {
         var state = GetOrLoadState(CultureInfo.GetCultureInfo(culture));
-        string? name = state.Bundle.GetAttrMessage("locale-name");
+        state.Bundle.TryGetAttrMessage("locale-name", EmptyCache, out _, out string? name);
         return string.IsNullOrEmpty(name) ? culture : name;
     }
 
@@ -165,8 +172,40 @@ internal static partial class Locale
         }
 
         var thanks = ParseCredits(Path.Combine(LocaleDirectory, CreditsFileName), culture);
+        var fallback = culture.Name == FallbackCulture
+            ? null
+            : GetOrLoadState(CultureInfo.GetCultureInfo(FallbackCulture)).Bundle;
 
-        return new LocaleState(culture, bundle, thanks);
+        return new LocaleState(culture, bundle, fallback, thanks);
+    }
+
+    /// <summary>
+    ///     Formats a message from <paramref name="bundle" />, or from <paramref name="fallback" /> when
+    ///     <paramref name="bundle" /> lacks the message or the attribute.
+    /// </summary>
+    /// <param name="bundle">The bundle of the active culture.</param>
+    /// <param name="fallback">The <c>en</c> bundle, or <see langword="null" /> when the active culture is <c>en</c>.</param>
+    /// <param name="key">The message id, or <c>id.attribute</c> for an attribute.</param>
+    /// <param name="args">The argument names and values for the message.</param>
+    /// <returns>The formatted text, or <see langword="null" /> when neither bundle has the message.</returns>
+    internal static string? Format(
+        FluentBundle bundle,
+        FluentBundle? fallback,
+        string key,
+        IDictionary<string, IFluentType> args)
+    {
+        bundle.TryGetAttrMessage(key, args, out _, out string? result);
+        if (result is null && fallback is not null)
+            fallback.TryGetAttrMessage(key, args, out _, out result);
+
+        return result;
+    }
+
+    private static string Format(string key, IDictionary<string, IFluentType> args)
+    {
+        var state = GetState();
+        return Format(state.Bundle, state.Fallback, key, args) ??
+               throw new ArgumentException($"Locale key '{key}' returned a null value.", nameof(key));
     }
 
     private static Dictionary<string, IFluentType> GetArgumentCache()
@@ -209,5 +248,6 @@ internal static partial class Locale
     private sealed record LocaleState(
         CultureInfo Culture,
         FluentBundle Bundle,
+        FluentBundle? Fallback,
         IReadOnlyList<LocaleCredit> Thanks);
 }

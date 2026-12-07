@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
+        <NumosSolversTestSupport>true</NumosSolversTestSupport>
         <RootNamespace>Numos.API.Generators.Tests</RootNamespace>
         <NumosRoslynTestSupport>true</NumosRoslynTestSupport>
     </PropertyGroup>

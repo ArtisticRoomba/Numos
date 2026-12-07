@@ -73,7 +73,7 @@ internal readonly struct AtmosConfigSnapshotCodec : IStateCodec<AtmosConfigSnaps
     {
         // Read into a mutable AtmosConfig so the snapshot constructor normalizes it, exactly as for a live config.
         var config = NumosState.Read<AtmosConfig>(ref reader);
-        var types = reader.SolverConfigurations ?? SolverConfigurationTypes.BuiltIn;
+        var types = reader.SolverConfigurations ?? SolverConfigurationTypes.NoHostRegistrations;
         int count = reader.ReadCount();
         string? previousKey = null;
         for (int index = 0; index < count; index++)

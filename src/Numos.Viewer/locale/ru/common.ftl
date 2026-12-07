@@ -6,7 +6,6 @@ common-classification-values-description = 0 не назначен, -2 твёр�
 common-clear-gas = Очистить Газ
 common-close = Закрыть
 common-configure = Конфигурация
-common-custom = Кастомизировать
 common-gas = Газ
 common-inject-gas = Впрыснуть Газ
 common-inspecting-history = История осмотра

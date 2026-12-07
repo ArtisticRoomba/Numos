@@ -1,6 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -77,18 +78,17 @@ public sealed class AtmosSimulationContractTests
     {
         var config = new AtmosConfig
         {
-            BulkFlowCoefficient = 0.2f,
-            SleepDelay = 0.6f
+            SolverConfigurations = { new GasTransportConfig { BulkFlowCoefficient = 0.2f, SleepDelay = 0.6f } }
         };
 
         using var simulation = new AtmosSimulation(config, 2, 3, 4);
-        config.BulkFlowCoefficient = 0.4f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.4f });
 
         Assert.Multiple(() =>
         {
             Assert.That(simulation.Config, Is.Not.SameAs(config));
-            Assert.That(simulation.Config.BulkFlowCoefficient, Is.EqualTo(0.2f));
-            Assert.That(simulation.Config.SleepDelay, Is.EqualTo(0.6f));
+            Assert.That(simulation.Config.GetGasTransport().BulkFlowCoefficient, Is.EqualTo(0.2f));
+            Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.6f));
         });
     }
 
@@ -96,25 +96,25 @@ public sealed class AtmosSimulationContractTests
     public void Configuration_CanBeReplacedExplicitlyAndByUpdate()
     {
         var initial = new AtmosConfig();
-        var explicitReplacement = new AtmosConfig { SleepDelay = 0.4f };
-        var updateReplacement = new AtmosConfig { SleepDelay = 0.15f };
+        var explicitReplacement = new AtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 0.4f });
+        var updateReplacement = new AtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 0.15f });
         using var simulation = new AtmosSimulation(initial, 1, 1, 1);
 
         simulation.SetAtmosConfig(explicitReplacement);
-        Assert.That(simulation.Config.SleepDelay, Is.EqualTo(0.4f));
+        Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.4f));
 
         simulation.Update(0f, updateReplacement);
 
         Assert.Multiple(() =>
         {
-            Assert.That(simulation.Config.SleepDelay, Is.EqualTo(0.15f));
+            Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.15f));
             Assert.That(simulation.TickCount, Is.Zero);
             Assert.That(
                 () => simulation.SetAtmosConfig(null!),
                 Throws.TypeOf<ArgumentNullException>()
                     .With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("config"));
 
-            Assert.That(simulation.Config.SleepDelay, Is.EqualTo(0.15f));
+            Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.15f));
         });
     }
 
@@ -466,7 +466,8 @@ public sealed class AtmosSimulationContractTests
             ]
         };
 
-        config.GasRegistry.Add(TestGases.Create("Fallback"));
+        config.GasRegistry.AddGas(
+            TestGases.Create("Fallback"), diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
         using var simulation = new AtmosSimulation(config, 1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(7));
@@ -500,7 +501,8 @@ public sealed class AtmosSimulationContractTests
             ]
         };
 
-        config.GasRegistry.Add(TestGases.Create("Fallback"));
+        config.GasRegistry.AddGas(
+            TestGases.Create("Fallback"), diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
         using var simulation = new AtmosSimulation(config, 1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(7));
@@ -708,7 +710,6 @@ public sealed class AtmosSimulationContractTests
             Assert.That(simulation.Dispose, Throws.Nothing);
             Assert.That(() => { _ = simulation.ChunkCount; }, Throws.TypeOf<ObjectDisposedException>());
             Assert.That(() => { _ = simulation.TickCount; }, Throws.TypeOf<ObjectDisposedException>());
-            Assert.That(() => { _ = simulation.LastBoundaryTicks; }, Throws.TypeOf<ObjectDisposedException>());
             Assert.That(() => simulation.Update(0f), Throws.TypeOf<ObjectDisposedException>());
             Assert.That(() => simulation.Update(0f, new TestAtmosConfig()), Throws.TypeOf<ObjectDisposedException>());
             Assert.That(() => simulation.SetAtmosConfig(new TestAtmosConfig()), Throws.TypeOf<ObjectDisposedException>());

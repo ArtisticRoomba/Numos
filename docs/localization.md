@@ -18,6 +18,10 @@ in the form `path:line:column: severity rule: message`, so IDEs and CI can link 
 `ShippedLocales_HaveNoErrors` in `tests/Numos.LocaleLint.Tests` runs the linter on the real files. A plain `dotnet test`
 therefore fails on any error.
 
+`en` is the reference language, and every key that the viewer uses must exist there. Another language can leave
+messages or attributes out. The viewer then shows the `en` text, and LOC003 reports each gap as a warning. With
+`--strict`, a language with gaps fails the run.
+
 ## Rules
 
 The linter compares messages part by part. The value and each attribute are separate parts. A part's variables are the
@@ -27,9 +31,9 @@ union over all select variants, including selectors and function arguments.
 |--------|----------|--------------------------------------------------------------------------------------------------------------------------------------|
 | LOC001 | Error    | A Fluent parse error in any `.ftl` file, including `credits.ftl`.                                                                    |
 | LOC002 | Error    | A message or term is defined twice in one language.                                                                                  |
-| LOC003 | Error    | A message in `en` is missing from a language.                                                                                        |
+| LOC003 | Warning  | A message or attribute in `en` is missing from a language, so the viewer shows the `en` text.                                        |
 | LOC004 | Error    | A message in a language does not exist in `en`.                                                                                      |
-| LOC005 | Error    | A message's attributes, or whether it has a value, differ from `en`.                                                                 |
+| LOC005 | Error    | A message has an attribute that `en` lacks, or a value where `en` has none.                                                          |
 | LOC006 | Error    | A part's variable set differs from `en`.                                                                                             |
 | LOC007 | Error    | A reference to a message, attribute, or term that does not exist in that language.                                                   |
 | LOC008 | Error    | The ImGui `##id` suffix differs from `en`. One side having none counts.                                                              |

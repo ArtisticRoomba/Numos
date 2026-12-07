@@ -18,9 +18,7 @@ public sealed class SimulationStabilityTests
         bool expectedAwake)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.SleepDelay = 0f;
-        config.SleepEpsilon = 3.5f;
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { SleepDelay = 0f, SleepEpsilon = 3.5f, BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);
@@ -43,8 +41,7 @@ public sealed class SimulationStabilityTests
     public void StableChunk_SleepsAtConfiguredThresholdUntilExplicitlyWoken()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.SleepDelay = 0f;
-        config.SleepEpsilon = 0.1f;
+        config.WithGasTransport(t => new(t) { SleepDelay = 0f, SleepEpsilon = 0.1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);

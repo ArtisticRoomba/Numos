@@ -1,6 +1,7 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Serialization;
+using Numos.Solvers;
 using Numos.Testing;
 
 namespace FireMod.Tests;
@@ -80,7 +81,7 @@ public sealed class FireSolverTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(loaded.RequiredSolvers, Is.EqualTo(new[] { "fire-mod/fire" }));
+            Assert.That(loaded.RequiredSolvers, Does.Contain("fire-mod/fire").And.Contain(NumosStages.EulerFlow));
             Assert.That(fresh.ComputeStateHash(), Is.EqualTo(head));
             Assert.That(fresh.Solvers.Get<FireSolver>().IgnitionTemperature,
                 Is.EqualTo(FireStation.LoweredIgnitionTemperature));
@@ -146,6 +147,53 @@ public sealed class FireSolverTests
                 Is.LessThanOrEqualTo(solver.FlameTemperature + FlameTolerance));
             Assert.That(hottest, Is.LessThanOrEqualTo(solver.FlameTemperature * 1.05f));
         });
+    }
+
+    /// <summary>
+    /// The stage writes exposure in place and marks the chunk changed, so a conditional snapshot at the old version
+    /// copies the chunk again. The state hash and checkpoint read the field by content.
+    /// </summary>
+    [Test]
+    public void ExposureOnlyRun_ReachesSnapshotsTheStateHashAndCheckpoints()
+    {
+        using AtmosWorld world = FireStation.CreateThinOxygen();
+        world.Solvers.Get<FireSolver>().ExposureToBurn = 1000f;
+        AtmosSimulation simulation = world.Simulations[0];
+
+        // The uniform gas gives the flow nothing to write after the first runs.
+        for (int tick = 0; tick < FireStation.TickRate; tick++)
+            world.Tick();
+
+        AtmosChunkSnapshot before = simulation.GetChunkSnapshot(FireStation.HotChunk);
+        AtmosWorldStateHash hashBefore = world.ComputeStateHash();
+        for (int tick = 0; tick < FireStation.TickRate; tick++)
+            world.Tick();
+
+        var withArrays = new AtmosChunkSnapshotRequest(
+            FireStation.HotChunk.Position, before.Version,
+            AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays);
+        AtmosChunkSnapshotBatch changed = simulation.GetChangedChunkSnapshots([withArrays]);
+        AtmosChunkSnapshotBatch unchanged = simulation.GetChangedChunkSnapshots(
+            [withArrays with { KnownVersion = changed.ChangedChunks[0].Version }]);
+        float checkpointExposure = world.CaptureCheckpoint().Simulations[0].Checkpoint.Chunks.Single().SolverArrays
+            .Single(static array => array.Key == Fire.Fields.Exposure.Key).CopyValues<float>()[FireStation.CenterVoxel];
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(simulation.GetChunkSnapshot(FireStation.HotChunk).Version, Is.Not.EqualTo(before.Version));
+            Assert.That(Exposure(before), Is.EqualTo(1f).Within(0.01f));
+            Assert.That(changed.ChangedChunks, Has.Length.EqualTo(1));
+            Assert.That(unchanged.ChangedChunks, Is.Empty);
+            Assert.That(Exposure(changed.ChangedChunks[0]), Is.EqualTo(2f).Within(0.01f));
+            Assert.That(checkpointExposure, Is.EqualTo(Exposure(changed.ChangedChunks[0])));
+            Assert.That(world.ComputeStateHash(), Is.Not.EqualTo(hashBefore));
+        });
+
+        static float Exposure(in AtmosChunkSnapshot snapshot)
+        {
+            return snapshot.SolverArrays.Single(static array => array.Key == Fire.Fields.Exposure.Key)
+                .CopyValues<float>()[FireStation.CenterVoxel];
+        }
     }
 
     private static int BurnCount(AtmosSimulation station, AtmosChunkHandle chunk)

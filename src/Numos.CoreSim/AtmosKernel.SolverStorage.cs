@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State.Advanced;
@@ -33,6 +34,28 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
+    ///     Gets cached host solver data without the state lock when the caller is the thread running a world tick.
+    /// </summary>
+    /// <param name="descriptor">The slot's descriptor.</param>
+    /// <returns>
+    ///     The cached value, or <see langword="null" /> when the caller is not the tick thread or the slot is empty.
+    ///     On <see langword="null" />, use <see cref="GetSolverData{T,TState}" />.
+    /// </returns>
+    /// <remarks>
+    ///     The tick thread holds <see cref="StateGate" /> from <see cref="BeginWorldTick" /> to
+    ///     <see cref="CompleteWorldTick" />, and the tick configuration does not change in that window. A hit returns
+    ///     the value <see cref="GetSolverData{T,TState}" /> would return.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal object? TryGetTickSolverData(SolverDataDescriptor descriptor)
+    {
+        if (_worldTickThreadId != Environment.CurrentManagedThreadId)
+            return null;
+
+        return CurrentTickConfig.SolverData.TryGet(descriptor.Id);
+    }
+
+    /// <summary>
     ///     Drops all solver data without disposing it.
     /// </summary>
     private void ClearSolverData()
@@ -40,11 +63,25 @@ internal sealed partial class AtmosKernel
         CurrentTickConfig.SolverData.Clear();
     }
 
+    /// <summary>
+    ///     Gets a chunk's live storage for a field, creating it on first use. A rollback field also advances the
+    ///     chunk's revision.
+    /// </summary>
+    /// <remarks>
+    ///     The caller can write through the array, and nothing else tells a snapshot consumer, so every call for a
+    ///     rollback field marks the chunk changed. Snapshots leave transient fields out, so those calls do not. The
+    ///     mark runs under <see cref="StateGate" />, the lock a conditional snapshot takes.
+    /// </remarks>
     internal T[] GetOrCreateChunkField<T>(Int3 position, ChunkFieldDescriptor<T> field)
     {
         lock (StateGate)
         {
-            return GetChunk(position).GetOrCreateField(field);
+            AtmosChunk chunk = GetChunk(position);
+            T[] values = chunk.GetOrCreateField(field);
+            if (field.CaptureForRollback)
+                chunk.MarkChanged();
+
+            return values;
         }
     }
 
@@ -71,8 +108,8 @@ internal sealed partial class AtmosKernel
     /// </summary>
     /// <param name="op">The write. The kernel validates all of it before it changes any state.</param>
     /// <remarks>
-    ///     The write creates the storage when the chunk has none, which advances the chunk's revision once. The write
-    ///     itself neither wakes the chunk nor advances its revision. An empty run changes nothing and records nothing.
+    ///     The write creates the storage when the chunk has none. It advances the chunk's revision and does not wake
+    ///     the chunk. An empty run changes nothing and records nothing.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     No rollback field with the operation's element size is registered under its key.
@@ -105,6 +142,7 @@ internal sealed partial class AtmosKernel
             Span<byte> target = field.GetOrCreateBytes(chunk).Slice(op.Start * op.ElementSize, op.Values.Length);
             op.Values.Span.CopyTo(target);
             StateBinarySink.ReverseElements(target, op.ElementSize);
+            chunk.MarkChanged();
             if (ShouldRecord) RecordOperation(op);
         }
     }
@@ -114,8 +152,8 @@ internal sealed partial class AtmosKernel
     /// </summary>
     /// <param name="op">The fill. The kernel validates all of it before it changes any state.</param>
     /// <remarks>
-    ///     Chunks that do not exist are skipped. Every chunk the box touches gets the field's storage. Apart from
-    ///     creating that storage, the fill neither wakes a chunk nor advances its revision.
+    ///     Chunks that do not exist are skipped. Every chunk the box touches gets the field's storage and a new
+    ///     revision. The fill wakes no chunk.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     No per-voxel rollback field with the operation's element size is registered under its key.
@@ -171,6 +209,8 @@ internal sealed partial class AtmosKernel
             for (int x = x0; x <= x1; x++)
                 element.CopyTo(bytes.Slice((row + x) * size, size));
         }
+
+        chunk.MarkChanged();
     }
 
     /// <summary>

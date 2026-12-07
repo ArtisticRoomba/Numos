@@ -1,6 +1,7 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
+using Numos.Solvers;
 
 namespace Numos.Workbench.Tests;
 
@@ -80,17 +81,64 @@ public sealed class WorkbenchSolverStateTests
         Assert.Multiple(() =>
         {
             Assert.That(session.AddSolver("numos-workbench-tests/missing").Applied, Is.False);
-            Assert.That(session.AddSolver(WorkbenchStateSolver.Name, before: AtmosBuiltInSolvers.GasReactions).Applied, Is.True);
+            Assert.That(session.AddSolver(WorkbenchStateSolver.Name, before: NumosStages.GasReactions).Applied, Is.True);
             Assert.That(
                 session.GetSolverSteps().Select(static step => step.Name).SkipWhile(static name => name != WorkbenchStateSolver.Name).Skip(1).First(),
-                Is.EqualTo(AtmosBuiltInSolvers.GasReactions));
+                Is.EqualTo(NumosStages.GasReactions));
 
             Assert.That(() => session.AddSolver(WorkbenchStateSolver.Name), Throws.ArgumentException);
-            Assert.That(session.RemoveSolver(AtmosBuiltInSolvers.EulerFlow).Applied, Is.False);
             Assert.That(session.RemoveSolver(WorkbenchStateSolver.Name).Applied, Is.True);
             Assert.That(session.RemoveSolver(WorkbenchStateSolver.Name).Applied, Is.False);
             Assert.That(session.GetSolverSteps(), Has.Count.EqualTo(stages));
+
+            // A Numos stage is a catalog stage too, so the recording session can remove it.
+            Assert.That(session.RemoveSolver(NumosStages.EulerFlow).Applied, Is.True);
+            Assert.That(session.GetSolverSteps(), Has.Count.EqualTo(stages - 1));
         });
+    }
+
+    /// <summary>
+    ///     <see cref="WorkbenchSession.AddSolver" /> without an anchor added a Numos stage at the end, so
+    ///     thermodynamics ran after the thermal transport stages that read its output.
+    /// </summary>
+    [TestCase(AtmosTransportModel.Euler)]
+    [TestCase(AtmosTransportModel.Legacy)]
+    public void AddSolver_PutsANumosStageBackAtItsCanonicalPosition(AtmosTransportModel model)
+    {
+        using var session = new WorkbenchSession();
+        session.CreateProject(new WorkbenchProjectOptions("Test", 4, 4, 1, Layout: NumosLayouts.Get(model).Name, TickRate: 20));
+        var original = session.GetSolverSteps().Select(static step => step.Name).ToArray();
+
+        Assert.That(session.RemoveSolver(NumosStages.Thermodynamics).Applied, Is.True);
+        Assert.That(session.AddSolver(NumosStages.Thermodynamics).Applied, Is.True);
+        var names = session.GetSolverSteps().Select(static step => step.Name).ToList();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(names, Is.EqualTo(original));
+            Assert.That(
+                names.IndexOf(NumosStages.Thermodynamics),
+                Is.EqualTo(names.IndexOf(NumosStages.ExplicitThermalTransport) - 1));
+        });
+    }
+
+    /// <summary>
+    ///     The Euler layout does not list <c>boundary-flow</c>, and the world searched only its own layout and the
+    ///     default, so <see cref="WorkbenchSession.AddSolver" /> put the stage last. The <c>legacy</c> layout lists it
+    ///     after <c>explicit-gas-transport</c>.
+    /// </summary>
+    [Test]
+    public void AddSolver_PlacesAStageOnlyAnotherLayoutLists_ByThatLayout()
+    {
+        using var session = new WorkbenchSession();
+        session.CreateProject(new WorkbenchProjectOptions("Test", 4, 4, 1, Layout: NumosLayouts.Euler.Name, TickRate: 20));
+
+        Assert.That(session.AddSolver(NumosStages.BoundaryFlow).Applied, Is.True);
+        var names = session.GetSolverSteps().Select(static step => step.Name).ToList();
+
+        Assert.That(
+            names.IndexOf(NumosStages.BoundaryFlow),
+            Is.EqualTo(names.IndexOf(NumosStages.ExplicitGasTransport) + 1));
     }
 
     [Test]
@@ -151,10 +199,10 @@ public sealed class WorkbenchSolverStateTests
             Assert.That(() => session.SetSolverState(name, "Log", "4"), Throws.InvalidOperationException);
             Assert.That(() => session.SetSolverState(name, "Missing", "4"), Throws.TypeOf<KeyNotFoundException>());
             Assert.That(
-                () => session.SetSolverState(AtmosBuiltInSolvers.EulerFlow, "Rate", "4"),
+                () => session.SetSolverState(NumosStages.EulerFlow, "Rate", "4"),
                 Throws.TypeOf<KeyNotFoundException>());
 
-            Assert.That(session.TryGetSolverState(AtmosBuiltInSolvers.EulerFlow, out var none), Is.False);
+            Assert.That(session.TryGetSolverState(NumosStages.EulerFlow, out var none), Is.True);
             Assert.That(none, Is.Empty);
             Assert.That(solver.Rate, Is.EqualTo(1f));
             Assert.That(solver.Mode, Is.EqualTo(WorkbenchTestMode.Off));
@@ -220,8 +268,13 @@ public sealed class WorkbenchSolverStateTests
         {
             Assert.That(set.Value, Is.EqualTo(5));
             Assert.That(counter.Count, Is.EqualTo(5));
-            Assert.That(components.Single().Key, Is.EqualTo(WorkbenchCounter.Key));
-            Assert.That(components.Single().Members.Select(static member => member.Name), Is.EqualTo(new[] { "Count", "Items" }));
+            // The euler-flow stage keeps its counters in a component of its own.
+            Assert.That(
+                components.Select(static component => component.Key),
+                Is.EquivalentTo(new[] { WorkbenchCounter.Key, "numos/euler-flow/counters" }));
+            Assert.That(
+                components.Single(static component => component.Key == WorkbenchCounter.Key).Members.Select(static member => member.Name),
+                Is.EqualTo(new[] { "Count", "Items" }));
             Assert.That(
                 session.Timeline.Operations.Skip(operations).Select(static operation => operation.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.SetSimulationComponentState }));

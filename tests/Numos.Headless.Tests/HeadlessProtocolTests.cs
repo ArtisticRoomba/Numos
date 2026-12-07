@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Numos.Headless.Protocol;
+using Numos.Solvers;
 using static Numos.Headless.Tests.HeadlessTestSupport;
 
 namespace Numos.Headless.Tests;
@@ -42,7 +43,7 @@ public sealed class HeadlessProtocolTests
         var hello = run.Result("hello").GetProperty("hello");
         Assert.Multiple(() =>
         {
-            Assert.That(hello.GetProperty("protocol").GetInt32(), Is.EqualTo(2));
+            Assert.That(hello.GetProperty("protocol").GetInt32(), Is.EqualTo(3));
             Assert.That(hello.GetProperty("host").GetString(), Is.EqualTo("Numos.Headless"));
             Assert.That(hello.GetProperty("hostVersion").GetString(), Is.Not.Empty);
             Assert.That(hello.GetProperty("coreSimVersion").GetString(), Is.Not.Empty);
@@ -143,15 +144,16 @@ public sealed class HeadlessProtocolTests
     // from the table, so a typo in the command table causes a test failure.
 
     private static readonly string[] OperationsWithoutAProject =
-        ["hello", "getLog", "createProject", "closeProject", "loadReplay", "exit"];
+        ["hello", "getLog", "createProject", "listLayouts", "closeProject", "loadReplay", "exit"];
 
     private static readonly string[] OperationsNeedingAProject =
     [
         "addSimulation", "removeSimulation", "selectSimulation", "listSimulations", "addChunk", "removeChunk",
         "sealChunk", "wakeChunk", "sleepChunk", "fillChunk", "setVoxelClassification", "setVoxelTemperature",
-        "setVoxelMomentum", "injectGas", "clearVoxelGas", "editRegion", "sampleVoxels", "exportField", "renderSlice",
-        "addGas", "removeGas", "listGases", "updateConfig", "getConfig", "listSolvers", "setSolverEnabled",
-        "setSolverInterval", "resetSolvers", "setSolverLayout", "applyTransportPreset", "listSolverCatalog",
+        "setChunkField", "injectGas", "clearVoxelGas", "editRegion", "sampleVoxels", "exportField", "renderSlice",
+        "addGas", "removeGas", "updateGas", "listGases", "updateConfig", "getConfig", "describeConfig", "resetSolverConfig",
+        "listSolvers", "setSolverEnabled", "setSolverInterval", "resetSolvers", "setSolverLayout",
+        "applyTransportPreset", "listSolverCatalog",
         "addSolver", "removeSolver", "getSolverState", "setSolverState", "getSimulationComponents",
         "setSimulationComponentState", "createPortal", "createDock", "destroyLinkSet", "listLinkSets", "tick",
         "stepForward", "seekTick", "returnToHead", "createBranch", "selectBranch", "continueBranch", "listBranches",
@@ -425,23 +427,61 @@ public sealed class HeadlessProtocolTests
     [Test]
     public async Task GasAndConfigOperations_RoundTrip()
     {
+        const string Transport = "numos/gas/transport";
         var run = await RunAsync(
             CreateProject("create", 2, 1, 1),
-            Request("add", "addGas", "\"gas\":{\"name\":\"Second\",\"molarHeatCapacityAtConstantVolume\":2}"),
+            Request(
+                "add",
+                "addGas",
+                "\"gas\":{\"name\":\"Second\",\"molarHeatCapacityAtConstantVolume\":2," +
+                $"\"components\":{{\"{Transport}\":{{\"ThermalConductivity\":0.03}}}}}}"),
             Request("gases", "listGases"),
-            Request("update", "updateConfig", "\"config\":{\"bulkFlowCoefficient\":0.5}"),
-            Request("bad", "updateConfig", "\"config\":{\"bulkFlowCoefficient\":-1}"),
+            Request("update", "updateConfig", "\"solverConfig\":{\"numos/gas-transport\":{\"BulkFlowCoefficient\":0.5}}"),
+            Request("bad", "updateConfig", "\"solverConfig\":{\"numos/gas-transport\":{\"BulkFlowCoefficient\":-1}}"),
+            Request("unknownMember", "updateConfig", "\"solverConfig\":{\"numos/gas-transport\":{\"Bulk\":0.5}}"),
+            Request("unknownKey", "updateConfig", "\"solverConfig\":{\"numos/plasma\":{\"Bulk\":0.5}}"),
+            Request("objectValue", "updateConfig", "\"config\":{\"VoxelVolume\":{\"value\":1}}"),
+            Request("readOnly", "updateConfig", "\"config\":{\"GasRegistry\":1}"),
+            Request("empty", "updateConfig"),
+            Request(
+                "flame",
+                "updateConfig",
+                "\"solverConfig\":{\"numos/gas-reactions\":{\"FlameSpeedScale\":2,\"IgnitionTransferEnabled\":false}}"),
+            Request("scalar", "updateConfig", "\"config\":{\"GlobalTemperature\":250.5}"),
             Request("config", "getConfig"),
+            Request("badComponent", "addGas", "\"gas\":{\"name\":\"Third\",\"components\":{\"numos/gas/none\":{}}}"),
             Request("remove", "removeGas", "\"gasId\":1"),
             Request("missing", "removeGas", "\"gasId\":7"));
 
         var config = run.Result("config").GetProperty("config");
+        var solverConfig = config.GetProperty("solverConfig");
         Assert.Multiple(() =>
         {
             Assert.That(run.Result("add").GetProperty("gasId").GetInt32(), Is.EqualTo(1));
             Assert.That(run.Result("gases").GetProperty("gases").GetArrayLength(), Is.EqualTo(2));
-            Assert.That(config.GetProperty("bulkFlowCoefficient").GetSingle(), Is.EqualTo(0.5f));
+            Assert.That(
+                run.Result("gases").GetProperty("gases")[1].GetProperty("components").GetProperty(Transport)
+                    .GetProperty("ThermalConductivity").GetSingle(),
+                Is.EqualTo(0.03f));
+            Assert.That(
+                solverConfig.GetProperty("numos/gas-transport").GetProperty("BulkFlowCoefficient").GetSingle(),
+                Is.EqualTo(0.5f));
+            Assert.That(run.ErrorCode("bad"), Is.EqualTo("invalidValue"));
+            Assert.That(
+                run.Find("bad").GetProperty("error").GetProperty("message").GetString(),
+                Does.Contain("'BulkFlowCoefficient'").And.Contain("'numos/gas-transport'"));
+            Assert.That(run.ErrorCode("unknownMember"), Is.EqualTo("memberNotFound"));
+            Assert.That(run.ErrorCode("unknownKey"), Is.EqualTo("configNotFound"));
+            Assert.That(run.ErrorCode("objectValue"), Is.EqualTo("invalidRequest"));
+            Assert.That(run.ErrorCode("readOnly"), Is.EqualTo("memberReadOnly"));
+            Assert.That(run.ErrorCode("empty"), Is.EqualTo("missingProperty"));
+            var reactions = solverConfig.GetProperty("numos/gas-reactions");
+            Assert.That(reactions.GetProperty("FlameSpeedScale").GetSingle(), Is.EqualTo(2f));
+            Assert.That(reactions.GetProperty("IgnitionTransferEnabled").GetBoolean(), Is.False);
+            Assert.That(reactions.TryGetProperty("StandardReactions", out _), Is.False);
+            Assert.That(config.GetProperty("members").GetProperty("GlobalTemperature").GetSingle(), Is.EqualTo(250.5f));
             Assert.That(config.GetProperty("gases").GetArrayLength(), Is.EqualTo(2));
+            Assert.That(run.ErrorCode("badComponent"), Is.EqualTo("componentNotFound"));
             Assert.That(run.Find("remove").GetProperty("state").GetProperty("gasCount").GetInt32(), Is.EqualTo(1));
             Assert.That(run.ErrorCode("missing"), Is.EqualTo("gasNotFound"));
         });
@@ -453,27 +493,30 @@ public sealed class HeadlessProtocolTests
         var run = await RunAsync(
             CreateProject("create", 2, 1, 1),
             Request("before", "getConfig"),
-            Request("update", "updateConfig", "\"config\":{\"randomSeed\":18446744073709551615}"),
+            Request("update", "updateConfig", "\"config\":{\"RandomSeed\":18446744073709551615}"),
             Request("after", "getConfig"));
+
+        static ulong Seed(JsonElement result)
+        {
+            return result.GetProperty("config").GetProperty("members").GetProperty("RandomSeed").GetUInt64();
+        }
 
         Assert.Multiple(() =>
         {
-            Assert.That(run.Result("before").GetProperty("config").GetProperty("randomSeed").GetUInt64(), Is.Zero);
-            Assert.That(
-                run.Result("after").GetProperty("config").GetProperty("randomSeed").GetUInt64(),
-                Is.EqualTo(ulong.MaxValue));
+            Assert.That(Seed(run.Result("before")), Is.Zero);
+            Assert.That(Seed(run.Result("after")), Is.EqualTo(ulong.MaxValue));
         });
     }
 
     [Test]
-    public async Task UpdateConfig_RejectsEulerAndMolarMassValuesOutsideTheirDomain()
+    public async Task UpdateConfig_RejectsEulerAndMolarMassValuesOutsideTheirRange()
     {
         var run = await RunAsync(
             CreateProject("create", 2, 1, 1),
-            Request("courant", "updateConfig", "\"config\":{\"eulerFlow\":{\"courantNumber\":1.5}}"),
-            Request("substeps", "updateConfig", "\"config\":{\"eulerFlow\":{\"maxSubstepsPerSecond\":-1}}"),
-            Request("linkArea", "updateConfig", "\"config\":{\"eulerFlow\":{\"defaultLinkAreaFraction\":2}}"),
-            Request("molarMass", "updateConfig", "\"config\":{\"referenceMolarMassKgPerMol\":0}"),
+            Request("courant", "updateConfig", "\"solverConfig\":{\"numos/euler-flow\":{\"CourantNumber\":1.5}}"),
+            Request("substeps", "updateConfig", "\"solverConfig\":{\"numos/euler-flow\":{\"MaxSubstepsPerSecond\":-1}}"),
+            Request("linkArea", "updateConfig", "\"solverConfig\":{\"numos/gas-transport\":{\"DefaultLinkAreaFraction\":2}}"),
+            Request("molarMass", "updateConfig", "\"config\":{\"ReferenceMolarMass\":0}"),
             Request("config", "getConfig"));
 
         string ErrorMessage(string id)
@@ -483,13 +526,15 @@ public sealed class HeadlessProtocolTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(run.ErrorCode("courant"), Is.EqualTo("operationRejected"));
-            Assert.That(run.ErrorCode("substeps"), Is.EqualTo("operationRejected"));
-            Assert.That(run.ErrorCode("linkArea"), Is.EqualTo("operationRejected"));
-            Assert.That(run.ErrorCode("molarMass"), Is.EqualTo("operationRejected"));
-            Assert.That(ErrorMessage("courant"), Does.StartWith("Courant number must"));
-            Assert.That(ErrorMessage("molarMass"), Does.StartWith("Reference molar mass must"));
-            Assert.That(run.Result("config").GetProperty("config").TryGetProperty("eulerFlow", out _), Is.False);
+            Assert.That(run.ErrorCode("courant"), Is.EqualTo("invalidValue"));
+            Assert.That(run.ErrorCode("substeps"), Is.EqualTo("invalidValue"));
+            Assert.That(run.ErrorCode("linkArea"), Is.EqualTo("invalidValue"));
+            Assert.That(run.ErrorCode("molarMass"), Is.EqualTo("invalidValue"));
+            Assert.That(ErrorMessage("courant"), Does.Contain("'CourantNumber' of the solver configuration 'numos/euler-flow'"));
+            Assert.That(ErrorMessage("molarMass"), Does.Contain("'ReferenceMolarMass' of the atmosphere configuration"));
+            Assert.That(
+                run.Result("config").GetProperty("config").GetProperty("solverConfig").TryGetProperty("numos/euler-flow", out _),
+                Is.False);
         });
     }
 
@@ -561,9 +606,9 @@ public sealed class HeadlessProtocolTests
         var run = await RunAsync(
             CreateProject("create", 2, 1, 1),
             Request("off", "setSolverEnabled", "\"solver\":\"thermodynamics\",\"enabled\":false"),
-            Request("legacy", "applyTransportPreset", "\"transportModel\":\"legacy\""),
+            Request("legacy", "applyTransportPreset", "\"layout\":\"legacy\""),
             Request("list", "listSolvers"),
-            Request("bad", "applyTransportPreset", "\"transportModel\":\"plasma\""),
+            Request("bad", "applyTransportPreset", "\"layout\":\"plasma\""),
             Request("none", "applyTransportPreset"));
 
         var steps = run.Result("list").GetProperty("solvers").EnumerateArray()
@@ -573,8 +618,49 @@ public sealed class HeadlessProtocolTests
         {
             Assert.That(steps.Select(static step => step.Item1), Does.Contain("advection").And.Contain("boundary-flow").And.Not.Contain("euler-flow"));
             Assert.That(steps.Single(static step => step.Item1 == "thermodynamics").Item2, Is.False);
-            Assert.That(run.ErrorCode("bad"), Is.EqualTo("invalidTransportModel"));
+            Assert.That(run.ErrorCode("bad"), Is.EqualTo("unknownLayout"));
             Assert.That(run.ErrorCode("none"), Is.EqualTo("missingProperty"));
+        });
+    }
+
+    /// <summary>
+    ///     <c>createProject</c> and <c>resetSolvers</c> read a catalog layout name from <c>layout</c>. A reset without
+    ///     one installs the project's layout, not the model the stages run.
+    /// </summary>
+    [Test]
+    public async Task Layouts_PickTheStages()
+    {
+        string dimensions = $"\"chunkDimensions\":{C(2, 1, 1)}";
+        var run = await RunAsync(
+            Request("layouts", "listLayouts"),
+            Request("unknown", "createProject", $"\"layout\":\"no-such-layout\",{dimensions}"),
+            Request("create", "createProject", $"\"layout\":\"legacy\",{dimensions}"),
+            Request("created", "listSolvers"),
+            Request("toEuler", "resetSolvers", "\"layout\":\"euler\""),
+            Request("euler", "listSolvers"),
+            Request("project", "resetSolvers"),
+            Request("projectLayout", "listSolvers"),
+            Request("resetUnknown", "resetSolvers", "\"layout\":\"no-such-layout\""));
+
+        static string?[] Names(JsonElement result)
+        {
+            return result.GetProperty("solvers").EnumerateArray()
+                .Select(static step => step.GetProperty("name").GetString())
+                .ToArray();
+        }
+
+        var layouts = run.Result("layouts");
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                layouts.GetProperty("layouts").EnumerateArray().Select(static name => name.GetString()),
+                Does.Contain("euler").And.Contain("legacy"));
+            Assert.That(layouts.GetProperty("defaultLayout").GetString(), Is.EqualTo("euler"));
+            Assert.That(run.ErrorCode("unknown"), Is.EqualTo("unknownLayout"));
+            Assert.That(Names(run.Result("created")), Is.EqualTo(NumosLayouts.Legacy.Stages));
+            Assert.That(Names(run.Result("euler")), Is.EqualTo(NumosLayouts.Euler.Stages));
+            Assert.That(Names(run.Result("projectLayout")), Is.EqualTo(NumosLayouts.Legacy.Stages));
+            Assert.That(run.ErrorCode("resetUnknown"), Is.EqualTo("unknownLayout"));
         });
     }
 

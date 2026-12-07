@@ -1,3 +1,5 @@
+using Numos.Solvers;
+
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 
 public enum BoundaryTopology

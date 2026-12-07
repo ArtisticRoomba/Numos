@@ -26,31 +26,21 @@ public sealed partial class AtmosWorldCheckpoint
     ///     Identifies the in-memory world checkpoint schema.
     /// </summary>
     /// <remarks>
-    ///     Version 8 added the per-link area fraction to every explicit link, in link-set slots and in
-    ///     <see cref="CreateAtmosLinkSetOperation" /> payloads. Version 9 writes the configuration as a field-id state
-    ///     payload and hashes the world with the same encoding as the wire. Version 10 derives each field id from the
-    ///     member name. Version 11 adds the <c>[NumosSerialize]</c> state of class solvers.
-    ///     Version 12 generates the checkpoint from the world's <c>[NumosSerialize]</c> members. Version 13 writes
-    ///     <see cref="Numos.CoreSim.EulerFlow.EulerFlowConfig" /> through the state schema instead of a fixed layout.
-    ///     Version 14 adds the default and per-gas thermal conductivity, the ignition settings, the reaction ignition flag,
-    ///     and the <c>SetIgnitionSource</c> operation. Version 15 adds the tick rate and each solver
-    ///     stage's interval and schedule state. Version 16 adds the acoustic scaling settings to
-    ///     <see cref="Numos.CoreSim.EulerFlow.EulerFlowConfig" />. Version 17 adds the gas mixture pool. Version 18 adds
-    ///     <see cref="Numos.CoreSim.AtmosConfig.RandomSeed" /> to the configuration, <see cref="SimulationComponents" />,
-    ///     and the schema fingerprint of each solver state and simulation component entry. Version 19 hashes state with
-    ///     XxHash3 (64-bit, seed 0), so every stored state hash moved.
+    ///     The version history of the world and grid checkpoints is in <c>docs/deterministic_replay.md</c>, under
+    ///     "Checkpoints store continuation state".
     /// </remarks>
-    public const int CurrentFormatVersion = 19;
+    public const int CurrentFormatVersion = 20;
 
     /// <summary>
-    ///     The combined schema fingerprint of every generated state type in <c>Numos.CoreSim</c> and <c>Numos.API</c>
-    ///     when <see cref="CurrentFormatVersion" /> was last reviewed.
+    ///     The combined schema fingerprint of the generated state types in <c>Numos.CoreSim</c> and <c>Numos.API</c>
+    ///     when <see cref="CurrentFormatVersion" /> was last examined.
     /// </summary>
     /// <remarks>
-    ///     A test recomputes it and fails when a built-in checkpoint, configuration, or solver type changes shape.
+    ///     A test recomputes it and fails when a checkpoint or configuration type changes shape. The state types of solver
+    ///     assemblies are outside this pin.
     ///     Whoever updates it decides whether the change also moves <see cref="CurrentFormatVersion" />.
     /// </remarks>
-    internal const ulong BuiltInSchemaFingerprint = 0x60B05F3F777C7910UL;
+    internal const ulong SchemaFingerprint = 0x47CB713670E10BFBUL;
 
     // Immutable once captured or read, so the digest is computed once. See AtmosSimulationCheckpoint.
     [NumosIgnore]
@@ -61,6 +51,9 @@ public sealed partial class AtmosWorldCheckpoint
 
     [NumosIgnore]
     private IReadOnlyList<AtmosWorldLinkSetCheckpoint>? _linkSets;
+
+    [NumosIgnore]
+    private IReadOnlyList<AtmosSimulationComponentCheckpoint>? _simulationComponents;
 
     /// <summary>
     ///     Gets the checkpoint schema version.
@@ -106,11 +99,13 @@ public sealed partial class AtmosWorldCheckpoint
     ///     key.
     /// </summary>
     /// <remarks>
-    ///     Restoring writes each entry into the receiving simulation's component in place, creates a missing one from
-    ///     <see cref="SimulationComponentCatalog" />, and drops a component the checkpoint lacks. Every key must be
-    ///     registered.
+    ///     The list is a view of the <see cref="AtmosSimulationCheckpoint.SimulationComponents" /> of each grid in
+    ///     <see cref="Simulations" />. Restoring writes each entry into the receiving simulation's component in place,
+    ///     creates a missing one from <see cref="SimulationComponentCatalog" />, and drops a component the checkpoint
+    ///     lacks. Every key must be registered.
     /// </remarks>
-    public partial IReadOnlyList<AtmosSimulationComponentCheckpoint> SimulationComponents { get; }
+    public IReadOnlyList<AtmosSimulationComponentCheckpoint> SimulationComponents =>
+        _simulationComponents ??= CreateSimulationComponents(Simulations);
 
     /// <summary>
     ///     Gets non-free link sets, including topology mutations waiting for a tick boundary.
@@ -185,7 +180,7 @@ public sealed partial class AtmosWorldCheckpoint
     }
 
     /// <summary>
-    ///     Checks what a file holds beyond its framing: solver metadata, that solver states follow custom solvers in
+    ///     Checks what a file holds beyond its framing: solver metadata, that solver states follow their solvers in
     ///     pipeline order, that simulation components are ordered and registered, and link-set states.
     /// </summary>
     /// <exception cref="InvalidDataException">The checkpoint is inconsistent.</exception>
@@ -195,6 +190,8 @@ public sealed partial class AtmosWorldCheckpoint
         {
             if (string.IsNullOrWhiteSpace(solver.Name) ||
                 !Enum.IsDefined(solver.Kind) ||
+                solver.Kind == AtmosWorldSolverKind.Catalog && string.IsNullOrWhiteSpace(solver.SolverType) ||
+                solver.Kind == AtmosWorldSolverKind.Host && solver.SolverType != null ||
                 solver.NeighborSelectionKey != null && string.IsNullOrWhiteSpace(solver.NeighborSelectionKey) ||
                 solver.Interval < 1)
             {
@@ -209,29 +206,20 @@ public sealed partial class AtmosWorldCheckpoint
             while (next < Solvers.Count && Solvers[next].Name != state.Name)
                 next++;
 
-            if (next == Solvers.Count || Solvers[next].Kind != AtmosWorldSolverKind.Custom)
-                throw new InvalidDataException($"World solver state '{state.Name}' doesn't follow a custom solver in pipeline order.");
+            if (next == Solvers.Count)
+                throw new InvalidDataException($"World solver state '{state.Name}' doesn't follow its solver in pipeline order.");
 
             next++;
         }
 
         // Loading needs the class behind every key, so an unknown one fails here and not partway through a restore.
-        AtmosSimulationComponentCheckpoint? previous = null;
-        foreach (var component in SimulationComponents)
+        foreach (var simulation in Simulations)
         {
-            if (string.IsNullOrWhiteSpace(component.Key) ||
-                Simulations.All(simulation => simulation.Simulation != component.Simulation) ||
-                previous is { } prior && AtmosSimulationComponentCheckpoint.CompareOrder(prior, component) >= 0)
+            foreach (var component in simulation.Checkpoint.SimulationComponents)
             {
-                throw new InvalidDataException(
-                    "The world checkpoint's simulation components have a blank key, an unknown simulation, or the " +
-                    "wrong order.");
+                if (!SimulationComponentCatalog.Contains(component.Key))
+                    throw new InvalidDataException(SimulationComponentCatalog.DescribeUnknown(component.Key));
             }
-
-            if (!SimulationComponentCatalog.Contains(component.Key))
-                throw new InvalidDataException(SimulationComponentCatalog.DescribeUnknown(component.Key));
-
-            previous = component;
         }
 
         // The public view maps states lazily, so reject unknown ones while reading.
@@ -240,6 +228,25 @@ public sealed partial class AtmosWorldCheckpoint
             if (slot.State is not (0 or 1 or 2 or 3 or 4))
                 throw new InvalidDataException("The world checkpoint contains an invalid link-set state.");
         }
+    }
+
+    private static IReadOnlyList<AtmosSimulationComponentCheckpoint> CreateSimulationComponents(
+        IReadOnlyList<AtmosWorldSimulationCheckpoint> simulations)
+    {
+        var components = new List<AtmosSimulationComponentCheckpoint>();
+        foreach (var simulation in simulations)
+        {
+            foreach (var component in simulation.Checkpoint.SimulationComponents)
+            {
+                components.Add(
+                    new AtmosSimulationComponentCheckpoint(simulation.Simulation, component.Key, component.State)
+                    {
+                        SchemaFingerprint = component.SchemaFingerprint,
+                    });
+            }
+        }
+
+        return components.AsReadOnly();
     }
 
     // The public view shares each slot's definitions array; the read-only wrapper keeps it immutable.
@@ -274,7 +281,12 @@ public sealed partial class AtmosWorldCheckpoint
 ///     Captures the identity and enablement of one world solver stage.
 /// </summary>
 /// <param name="Name">The stable solver name.</param>
-/// <param name="Kind">Whether Numos or the host supplies the implementation.</param>
+/// <param name="Kind">Whether the stage came from the solver catalog or from a host registration.</param>
+/// <param name="SolverType">
+///     The full name of the <see cref="AtmosSolverDescriptor.SolverType" /> of a catalog stage, or
+///     <see langword="null" /> for a host stage. A restore requires the catalog entry of the same name to have this
+///     type.
+/// </param>
 /// <param name="Enabled">Whether the solver participates in ticks.</param>
 /// <param name="NeighborSelectionKey">The stable compiled-neighborhood policy key, or <see langword="null" />.</param>
 /// <param name="Interval">How many ticks pass between runs of the stage.</param>
@@ -283,6 +295,7 @@ public sealed partial class AtmosWorldCheckpoint
 public readonly partial record struct AtmosWorldSolverCheckpoint(
     [property: NumosSerialize] string Name,
     [property: NumosSerialize] AtmosWorldSolverKind Kind,
+    [property: NumosSerialize] string? SolverType,
     [property: NumosSerialize] bool Enabled,
     [property: NumosSerialize] string? NeighborSelectionKey,
     [property: NumosSerialize] int Interval,
@@ -314,7 +327,7 @@ public readonly partial record struct AtmosWorldSolverStateCheckpoint(
 }
 
 /// <summary>
-///     Holds the state of one simulation component as written by its generated state walker.
+///     Holds the state of one simulation component, with the simulation whose grid checkpoint holds it.
 /// </summary>
 /// <param name="Simulation">The simulation that holds the component.</param>
 /// <param name="Key">The <see cref="SimulationComponentAttribute" /> key.</param>
@@ -322,10 +335,10 @@ public readonly partial record struct AtmosWorldSolverStateCheckpoint(
 ///     The component's state payload: its marked members as field-id records, the same encoding solver state uses.
 ///     Opaque without the component class, so the world hash covers these bytes as they are.
 /// </param>
-public readonly partial record struct AtmosSimulationComponentCheckpoint(
-    [property: NumosSerialize] AtmosSimulationId Simulation,
-    [property: NumosSerialize] string Key,
-    [property: NumosSerialize] ReadOnlyMemory<byte> State)
+public readonly record struct AtmosSimulationComponentCheckpoint(
+    AtmosSimulationId Simulation,
+    string Key,
+    ReadOnlyMemory<byte> State)
 {
     /// <summary>
     ///     Gets the <see cref="INumosStateSchema.SchemaFingerprint" /> of the component class that wrote
@@ -336,17 +349,7 @@ public readonly partial record struct AtmosSimulationComponentCheckpoint(
     ///     does not stop the restore (see
     ///     <see cref="AtmosWorld.RestoreCheckpoint(AtmosWorldCheckpoint, AtmosSchemaCheck)" />).
     /// </remarks>
-    [NumosSerialize]
     public ulong SchemaFingerprint { get; init; }
-
-    /// <summary>
-    ///     Orders entries by simulation, then by ordinal key, the order a checkpoint lists them in.
-    /// </summary>
-    internal static int CompareOrder(AtmosSimulationComponentCheckpoint left, AtmosSimulationComponentCheckpoint right)
-    {
-        int simulation = left.Simulation.CompareTo(right.Simulation);
-        return simulation != 0 ? simulation : string.CompareOrdinal(left.Key, right.Key);
-    }
 }
 
 /// <summary>

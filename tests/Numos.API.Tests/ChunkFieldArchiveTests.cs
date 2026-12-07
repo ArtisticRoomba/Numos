@@ -1,5 +1,6 @@
 using Numos.API.Dangerous;
 using Numos.CoreSim;
+using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Serialization;
 
@@ -7,15 +8,14 @@ namespace Numos.API.Tests;
 
 // The registry is process-wide, so every key here is namespaced to this file. Keys that the tamper tests swap in for
 // one another have the same UTF-8 length, so a swap leaves every other byte where it was.
-internal static partial class ArchivedFireData
+[ChunkComponent("tests/chunk-field-archive")]
+internal partial struct ArchivedFire
 {
     public const string Prefix = "tests/chunk-field-archive/";
 
-    [ChunkData(Prefix + "heat")]
-    public static partial ChunkField<float> Heat { get; }
+    [NumosSerialize("heat")] public float Heat;
 
-    [ChunkData(Prefix + "scratch", Transient = true)]
-    public static partial ChunkField<float> ArchiveScratch { get; }
+    [NumosScratch] public float ArchiveScratch;
 }
 
 /// <summary>
@@ -24,9 +24,9 @@ internal static partial class ArchivedFireData
 [TestFixture]
 public sealed class ChunkFieldArchiveTests
 {
-    private const string Prefix = ArchivedFireData.Prefix;
+    private const string Prefix = ArchivedFire.Prefix;
 
-    // Registered by hand rather than through [ChunkData(Transient = true)], the other way downstreams declare fields.
+    // Registered by hand rather than through a [ChunkComponent], the other way downstreams declare fields.
     private static readonly ChunkField<int> Counters = ChunkField<int>.Register(Prefix + "counts", rollback: true, length: 2);
     private static readonly ChunkField<Phase> Phases = ChunkField<Phase>.Register(Prefix + "phase", rollback: true);
 
@@ -58,7 +58,7 @@ public sealed class ChunkFieldArchiveTests
         var chunk = simulation.GetChunkHandles().Single();
         Assert.Multiple(() =>
         {
-            Assert.That(simulation.Dangerous().GetChunkField(chunk, ArchivedFireData.Heat).AsSpan().ToArray(), Is.EqualTo(new[] { 1.5f, -2f, float.NaN, 4f }));
+            Assert.That(simulation.Dangerous().GetChunkField(chunk, ArchivedFire.Fields.Heat).AsSpan().ToArray(), Is.EqualTo(new[] { 1.5f, -2f, float.NaN, 4f }));
             Assert.That(simulation.Dangerous().GetChunkField(chunk, Counters).AsSpan().ToArray(), Is.EqualTo(new[] { 7, -9 }));
             Assert.That(simulation.Dangerous().GetChunkField(chunk, Phases).AsSpan().ToArray(), Is.EqualTo(new[] { Phase.Cold, Phase.Burning, Phase.Cold, Phase.Ash }));
         });
@@ -75,7 +75,7 @@ public sealed class ChunkFieldArchiveTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(IndexOf(bytes, Utf8(ArchivedFireData.ArchiveScratch.Key)), Is.EqualTo(-1));
+            Assert.That(IndexOf(bytes, Utf8(ArchivedFire.Fields.ArchiveScratch.Key)), Is.EqualTo(-1));
             Assert.That(
                 RoundTrip(archive).InitialCheckpoint.Simulations.Single().Checkpoint.Chunks.Single().SolverArrays.Select(static array => array.Key),
                 Is.EqualTo(new[] { Prefix + "counts", Prefix + "heat", Prefix + "phase" }));
@@ -153,12 +153,12 @@ public sealed class ChunkFieldArchiveTests
         simulation.AddGasToVoxel(chunk, 0, 0, 5f, 300f);
 
         float[] heat = [1.5f, -2f, float.NaN, 4f];
-        heat.CopyTo(simulation.Dangerous().GetChunkField(chunk, ArchivedFireData.Heat).AsSpan());
+        heat.CopyTo(simulation.Dangerous().GetChunkField(chunk, ArchivedFire.Fields.Heat).AsSpan());
         simulation.Dangerous().GetChunkField(chunk, Counters).AsSpan()[0] = 7;
         simulation.Dangerous().GetChunkField(chunk, Counters).AsSpan()[1] = -9;
         Phase[] phases = [Phase.Cold, Phase.Burning, Phase.Cold, Phase.Ash];
         phases.CopyTo(simulation.Dangerous().GetChunkField(chunk, Phases).AsSpan());
-        simulation.Dangerous().GetChunkField(chunk, ArchivedFireData.ArchiveScratch).AsSpan().Fill(3f);
+        simulation.Dangerous().GetChunkField(chunk, ArchivedFire.Fields.ArchiveScratch).AsSpan().Fill(3f);
         extra?.Invoke(simulation);
 
         var timeline = new AtmosWorldReplayTimeline(world, 0.05);

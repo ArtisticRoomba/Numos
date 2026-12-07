@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Numos.CoreSim.EulerFlow;
-using Numos.CoreSim.Solvers;
+using System.Diagnostics.CodeAnalysis;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -9,28 +8,13 @@ using Numos.Maths;
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Owns one simulation's chunk storage, grid checkpoints, and built-in solver stages.
+///     Owns one simulation's chunk storage and grid checkpoints.
 /// </summary>
 internal sealed partial class AtmosKernel : IDisposable
 {
-    private readonly DefaultAtmosSolvers _defaultSolvers;
     // Reused before minting a new id, so DenseId stays bounded by peak concurrent chunk count rather
     // than growing forever. See AtmosChunk.DenseId's remarks on why recycling ids is safe.
     private readonly Stack<int> _freeChunkDenseIds = new();
-
-    /// <summary>
-    ///     High-resolution timestamp ticks spent processing boundary flow since the latest elapsed-time update.
-    /// </summary>
-    [NumosIgnore]
-    internal long LastBoundaryTicks;
-
-    /// <summary>
-    ///     The diagnostics of the last run of the <c>euler-flow</c> stage. The value stays the same on the ticks
-    ///     between runs. It is all zeros before the first run, after a run that has no active chunk, and after Numos
-    ///     installs a checkpoint.
-    /// </summary>
-    [NumosIgnore]
-    internal AtmosFlowDiagnostics LastFlowDiagnostics;
 
     /// <summary>
     ///     Number of completed fixed ticks on the owning world timeline.
@@ -38,24 +22,14 @@ internal sealed partial class AtmosKernel : IDisposable
     [NumosIgnore]
     internal long TickCount;
 
-    /// <summary>
-    ///     Which built-in transport stages <see cref="Tick" /> runs when the kernel is ticked on its own, outside a
-    ///     world pipeline. Benchmarks set it directly. World ticks ignore it, because the world's pipeline decides
-    ///     which stages run.
-    /// </summary>
-    [NumosIgnore]
-    internal AtmosTransportModel TransportModel { get; set; } = AtmosTransportModel.Euler;
-
-    /// <summary>
-    ///     Ticks per second used when the kernel ticks on its own. A world tick ignores it and passes the world's
-    ///     rate to <see cref="BeginWorldTick" />. This stays at 20 and does not follow
-    ///     <c>AtmosWorld.DefaultTickRate</c>: the kernel's tests and benchmarks pin numbers taken at 50 ms ticks.
-    /// </summary>
-    [NumosIgnore]
-    internal int TickRate { get; set; } = 20;
-
     [NumosIgnore]
     private long _chunkCollectionRevision;
+
+    /// <summary>
+    ///     Gets the revision that advances when a chunk is registered or unregistered, and on every restore. Read it on
+    ///     the tick thread or under <see cref="StateGate" />.
+    /// </summary>
+    internal long ChunkCollectionRevision => _chunkCollectionRevision;
     [NumosIgnore]
     private OrderedChunkCache? _orderedChunks;
     [NumosIgnore]
@@ -64,18 +38,29 @@ internal sealed partial class AtmosKernel : IDisposable
     private AtmosConfigSnapshot _config = new AtmosConfig().CreateSnapshot();
     [NumosIgnore]
     private bool _isTickExecuting;
+    // The managed thread running a world tick, or 0 outside one. Only that thread holds StateGate while it is set,
+    // and no thread has id 0, so a thread that reads its own id here is the tick thread.
+    [NumosIgnore]
+    private int _worldTickThreadId;
     [NumosIgnore]
     private int _nextChunkDenseId;
 
     internal AtmosKernel(
         int chunkWidth = AtmosChunkConstants.DefaultWidth,
         int chunkHeight = AtmosChunkConstants.DefaultHeight,
-        int chunkDepth = AtmosChunkConstants.DefaultDepth)
+        int chunkDepth = AtmosChunkConstants.DefaultDepth,
+        ChunkLifecycleClock? lifecycleClock = null)
     {
         _dimensions = new Int3(chunkWidth, chunkHeight, chunkDepth);
-        _defaultSolvers = new DefaultAtmosSolvers(chunkWidth, chunkHeight, chunkDepth);
+        LifecycleClock = lifecycleClock ?? new ChunkLifecycleClock();
         CurrentTickConfig.Capture(_config);
     }
+
+    /// <summary>
+    ///     Gets the clock that this kernel's chunks advance. The world passes its own, so every simulation of a world
+    ///     shares one.
+    /// </summary>
+    internal ChunkLifecycleClock LifecycleClock { get; }
 
     /// <summary>
     ///     Gets the state gate used by a containing world to make a multi-kernel tick externally atomic.
@@ -83,7 +68,7 @@ internal sealed partial class AtmosKernel : IDisposable
     internal object StateGate { get; } = new();
 
     /// <summary>
-    ///     Gets the normalized configuration captured by the most recent kernel tick.
+    ///     Gets the solver data and the applied configuration that it was built from.
     /// </summary>
     internal AtmosSolverConfigSnapshot CurrentTickConfig { get; } = new();
 
@@ -98,7 +83,6 @@ internal sealed partial class AtmosKernel : IDisposable
             _chunkMap.Clear();
             _orderedChunks = null;
             ClearSolverData();
-            _defaultSolvers.Dispose();
         }
     }
 
@@ -112,57 +96,22 @@ internal sealed partial class AtmosKernel : IDisposable
     /// </summary>
     /// <param name="chunkPosition">The owning chunk's grid position.</param>
     /// <param name="localVoxelIndex">The flat local voxel index.</param>
-    /// <param name="endpoint">The resolved solver endpoint.</param>
+    /// <param name="chunk">The chunk that holds the cell.</param>
     /// <returns><see langword="true" /> when the chunk and voxel still exist.</returns>
     internal bool TryResolveExplicitEndpoint(
         Int3 chunkPosition,
         ushort localVoxelIndex,
-        out ExplicitTransportEndpoint endpoint)
+        [NotNullWhen(true)] out AtmosChunk? chunk)
     {
         lock (StateGate)
         {
-            if (!_chunkMap.TryGetValue(chunkPosition, out var chunk) ||
-                localVoxelIndex >= chunk.VoxelCount)
+            if (!_chunkMap.TryGetValue(chunkPosition, out chunk) || localVoxelIndex >= chunk.VoxelCount)
             {
-                endpoint = default;
+                chunk = null;
                 return false;
             }
 
-            endpoint = new ExplicitTransportEndpoint(chunk, localVoxelIndex);
             return true;
-        }
-    }
-
-    private void TickSimulation(AtmosChunk[] chunks)
-    {
-        var context = BeginTickSimulation(chunks, checked(TickCount + 1L), TickRate);
-        try
-        {
-            // Runs the world's default layout for the model, minus the explicit-link stages a lone kernel has no
-            // topology for. A stage runs when the tick count is a multiple of its interval, which is the cadence a
-            // world gives a stage that never changes interval. As in the world, a stage that does not mark its own
-            // writes first marks the awake chunks changed.
-            var layout = BuiltInStageTable.GetLayout(
-                TransportModel == AtmosTransportModel.Euler ? AtmosTransportModel.Euler : AtmosTransportModel.Legacy);
-            foreach (BuiltInStage stage in layout)
-            {
-                if (stage.SolveKernel is null)
-                    continue;
-
-                int interval = BuiltInStageSchedule.IntervalFor(stage.RunsPerSecond, TickRate);
-                if (context.TickCount % interval != 0)
-                    continue;
-
-                context.BeginStage(interval, interval, BuiltInStageSchedule.GapTime(interval, TickRate));
-                if (!stage.MarksOwnChanges)
-                    context.MarkAwakeChunksChanged();
-
-                stage.SolveKernel(this, context);
-            }
-        }
-        finally
-        {
-            CompleteWorldTick();
         }
     }
 
@@ -176,7 +125,9 @@ internal sealed partial class AtmosKernel : IDisposable
     {
         lock (StateGate)
         {
-            return BeginTickSimulation(OrderedChunks(), tick, tickRate);
+            var context = BeginTickSimulation(OrderedChunks(), tick, tickRate);
+            _worldTickThreadId = Environment.CurrentManagedThreadId;
+            return context;
         }
     }
 
@@ -207,6 +158,7 @@ internal sealed partial class AtmosKernel : IDisposable
     {
         lock (StateGate)
         {
+            _worldTickThreadId = 0;
             _isTickExecuting = false;
         }
     }
@@ -220,7 +172,7 @@ internal sealed partial class AtmosKernel : IDisposable
             CurrentTickConfig.Capture(_config);
             TickCount = tick;
 
-            var context = new AtmosSolverExecutionContext(this, chunks, CurrentTickConfig, TickCount, tickRate);
+            var context = new AtmosSolverExecutionContext(this, chunks, TickCount, tickRate);
             return context;
         }
         catch
@@ -228,48 +180,6 @@ internal sealed partial class AtmosKernel : IDisposable
             _isTickExecuting = false;
             throw;
         }
-    }
-
-    internal void SolveDerivedRefresh(AtmosSolverExecutionContext context)
-    {
-        DefaultAtmosSolvers.SolveDerivedRefresh(context);
-    }
-
-    internal void SolveAdvection(AtmosSolverExecutionContext context)
-    {
-        _defaultSolvers.SolveAdvection(context);
-    }
-
-    internal void SolveEulerFlow(AtmosSolverExecutionContext context)
-    {
-        LastFlowDiagnostics = _defaultSolvers.SolveEulerFlow(context);
-    }
-
-    internal void SolveVacuumCleanup(AtmosSolverExecutionContext context)
-    {
-        DefaultAtmosSolvers.SolveVacuumCleanup(context);
-    }
-
-    internal void SolveBoundaryFlow(AtmosSolverExecutionContext context)
-    {
-        long startedAt = Stopwatch.GetTimestamp();
-        _defaultSolvers.SolveBoundaryFlow(context);
-        LastBoundaryTicks += Stopwatch.GetTimestamp() - startedAt;
-    }
-
-    internal void SolveThermodynamics(AtmosSolverExecutionContext context)
-    {
-        _defaultSolvers.SolveThermodynamics(context);
-    }
-
-    internal void SolveThermalBoundary(AtmosSolverExecutionContext context)
-    {
-        _defaultSolvers.SolveThermalBoundary(context);
-    }
-
-    internal void SolveGasReactions(AtmosSolverExecutionContext context)
-    {
-        _defaultSolvers.SolveGasReactions(context);
     }
 
     private void ThrowIfTickExecuting(string operation)

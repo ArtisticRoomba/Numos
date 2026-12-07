@@ -67,9 +67,15 @@ public ref struct StateReader
 
     /// <summary>
     ///     Gets the registry that resolves solver configuration keys when the data holds a configuration snapshot, or
-    ///     <see langword="null" /> for the built-in registrations.
+    ///     <see langword="null" /> to use only the module initializer registrations.
     /// </summary>
     public SolverConfigurationTypes? SolverConfigurations { get; init; }
+
+    /// <summary>
+    ///     Gets the registry that resolves gas component keys when the data holds a gas registry, or
+    ///     <see langword="null" /> to use only the module initializer registrations.
+    /// </summary>
+    public GasComponentTypes? GasComponents { get; init; }
 
     /// <summary>
     ///     Gets whether every byte has been consumed.

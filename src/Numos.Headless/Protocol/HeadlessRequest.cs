@@ -1,7 +1,5 @@
 using System.Text.Json;
 using Numos.CoreSim;
-using Numos.CoreSim.EulerFlow;
-using Numos.Workbench;
 
 namespace Numos.Headless.Protocol;
 
@@ -24,13 +22,25 @@ internal sealed class HeadlessRequest
     public Coordinate? ChunkDimensions { get; init; }
     public bool? IncludeDefaultGases { get; init; }
     public bool? Activate { get; init; }
-    public ConfigurationPatch? Config { get; init; }
+
+    /// <summary>
+    ///     <c>AtmosConfig</c> member values by declared member name, for `createProject` and `updateConfig`.
+    /// </summary>
+    public Dictionary<string, JsonElement>? Config { get; init; }
+
+    /// <summary>
+    ///     Solver configuration member values for `createProject` and `updateConfig`. The outer key is the solver
+    ///     configuration key, the inner key the declared member name.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, JsonElement>?>? SolverConfig { get; init; }
+
     public GasDefinition[]? Gases { get; init; }
 
     /// <summary>
-    ///     `euler` (default) or `legacy`. `createProject`, `resetSolvers`, and `applyTransportPreset` read it.
+    ///     The ordinal name of an <c>AtmosSolverLayoutCatalog</c> layout. `createProject`, `resetSolvers` and
+    ///     `applyTransportPreset` read it.
     /// </summary>
-    public string? TransportModel { get; init; }
+    public string? Layout { get; init; }
 
     /// <summary>
     ///     Ticks per second of atmospheric time. `createProject` reads it.
@@ -49,6 +59,16 @@ internal sealed class HeadlessRequest
 
     // Gas operations.
     public int? GasId { get; init; }
+
+    /// <summary>
+    ///     The gas components that `updateGas` sets, by component key. Each holds member values by declared member name.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, JsonElement>?>? Components { get; init; }
+
+    /// <summary>
+    ///     The keys of the gas components that `updateGas` removes.
+    /// </summary>
+    public string[]? RemoveComponents { get; init; }
     public float? Moles { get; init; }
     public float? TemperatureK { get; init; }
     public float? GasTemperatureK { get; init; }
@@ -57,11 +77,6 @@ internal sealed class HeadlessRequest
     ///     Makes `injectGas` use vent semantics, so the gas carries its enthalpy. Missing means false.
     /// </summary>
     public bool? Vent { get; init; }
-
-    // Momentum writes, in kg·m/s.
-    public float? MomentumX { get; init; }
-    public float? MomentumY { get; init; }
-    public float? MomentumZ { get; init; }
 
     // Regions, sampling, and links. Region and sample coordinates are global voxels.
     public Coordinate? Min { get; init; }
@@ -111,7 +126,8 @@ internal sealed class HeadlessRequest
     public string? After { get; init; }
 
     /// <summary>
-    ///     The simulation component key for `setSimulationComponentState`.
+    ///     The simulation component key for `setSimulationComponentState`, the chunk field key for `setChunkField`, or
+    ///     the solver configuration key for `resetSolverConfig`.
     /// </summary>
     public string? Key { get; init; }
 
@@ -122,7 +138,7 @@ internal sealed class HeadlessRequest
 
     /// <summary>
     ///     The value that `setSolverState` and `setSimulationComponentState` write: a number, a boolean, a string, or
-    ///     null.
+    ///     null. `setChunkField` takes one number or boolean, or an array of them.
     /// </summary>
     /// <remarks>
     ///     Not nullable, so an explicit JSON null arrives as a <see cref="JsonValueKind.Null" /> element and a missing
@@ -291,14 +307,17 @@ internal sealed class GasDefinition
 {
     public string? Name { get; init; }
     public float? MolarHeatCapacityAtConstantVolume { get; init; }
-    public float? BoilingPointK { get; init; }
-    public bool? CondensationEnabled { get; init; }
-    public float? MolarEnthalpyOfVaporization { get; init; }
     public int? LiquidId { get; init; }
-    public float? DiffusionCoefficient { get; init; }
     public float? MolarMassKgPerMol { get; init; }
 
-    internal GasProperties ToGasProperties()
+    /// <summary>
+    ///     The gas components to attach, by component key. Each holds member values by declared member name. A member
+    ///     the object leaves out keeps the registered default of the component type.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, JsonElement>?>? Components { get; init; }
+
+    /// <exception cref="HeadlessRequestException">The name is missing or blank.</exception>
+    internal GasProperties ToProperties()
     {
         if (string.IsNullOrWhiteSpace(Name))
             throw new HeadlessRequestException("invalidGas", "Every gas requires a non-empty name.");
@@ -307,240 +326,8 @@ internal sealed class GasDefinition
         {
             Name = Name.Trim(),
             MolarHeatCapacityAtConstantVolume = MolarHeatCapacityAtConstantVolume ?? 0f,
-            BoilingPoint = BoilingPointK ?? 0f,
-            CondensationEnabled = CondensationEnabled ?? false,
-            MolarEnthalpyOfVaporization = MolarEnthalpyOfVaporization ?? 0f,
             LiquidId = LiquidId ?? -1,
-            DiffusionCoefficient = DiffusionCoefficient ?? 0f,
             MolarMass = MolarMassKgPerMol ?? 0f
         };
     }
-}
-
-/// <summary>
-///     Optional configuration values. Missing properties preserve the current Numos default or live value.
-/// </summary>
-internal sealed class ConfigurationPatch
-{
-    public float? GlobalTemperatureK { get; init; }
-    public float? DefaultTemperatureFallbackK { get; init; }
-    public float? DefaultMolarHeatCapacityAtConstantVolume { get; init; }
-    public float? VoxelVolumeM3 { get; init; }
-    public float? SaturationReferencePressurePa { get; init; }
-    public float? DefaultDiffusionCoefficient { get; init; }
-    public float? DefaultThermalConductivity { get; init; }
-    public float? SpaceTemperatureK { get; init; }
-    public float? BulkFlowCoefficient { get; init; }
-    public float? VacuumThresholdPa { get; init; }
-    public float? SleepDelay { get; init; }
-    public float? SleepEpsilonPercent { get; init; }
-    public float? ThermalConductance { get; init; }
-    public float? CondensationRateFactor { get; init; }
-    public float? MaxPressureTransferFractionPerNeighbor { get; init; }
-    public float? AccumulatorWakeThresholdPa { get; init; }
-    public int? AccumulatorMaxAliveTicks { get; init; }
-    public float? ReferenceMolarMassKgPerMol { get; init; }
-    public EulerFlowPatch? EulerFlow { get; init; }
-    public float? FlameSpeedScale { get; init; }
-    public float? MinimumFlameSpeed { get; init; }
-    public bool? IgnitionTransferEnabled { get; init; }
-    public float? TransferSeedFraction { get; init; }
-    public ulong? RandomSeed { get; init; }
-    /// <summary>
-    ///     Rejects a value that lies outside the <see cref="AtmosConfigFieldInfo.Domain" /> of its field.
-    /// </summary>
-    /// <exception cref="ArgumentException">A value is not finite or is outside its range.</exception>
-    internal void Validate()
-    {
-        Check(AtmosConfigFields.GlobalTemperature, GlobalTemperatureK);
-        Check(AtmosConfigFields.DefaultTemperatureFallback, DefaultTemperatureFallbackK);
-        Check(AtmosConfigFields.DefaultMolarHeatCapacityAtConstantVolume, DefaultMolarHeatCapacityAtConstantVolume);
-        Check(AtmosConfigFields.VoxelVolume, VoxelVolumeM3);
-        Check(AtmosConfigFields.SaturationReferencePressure, SaturationReferencePressurePa);
-        Check(AtmosConfigFields.DefaultDiffusionCoefficient, DefaultDiffusionCoefficient);
-        Check(AtmosConfigFields.DefaultThermalConductivity, DefaultThermalConductivity);
-        Check(AtmosConfigFields.SpaceTemperature, SpaceTemperatureK);
-        Check(AtmosConfigFields.BulkFlowCoefficient, BulkFlowCoefficient);
-        Check(AtmosConfigFields.VacuumThreshold, VacuumThresholdPa);
-        Check(AtmosConfigFields.SleepEpsilon, SleepEpsilonPercent);
-        Check(AtmosConfigFields.ThermalConductance, ThermalConductance);
-        Check(AtmosConfigFields.CondensationRateFactor, CondensationRateFactor);
-        Check(AtmosConfigFields.MaxPressureTransferFractionPerNeighbor, MaxPressureTransferFractionPerNeighbor);
-        Check(AtmosConfigFields.AccumulatorWakeThreshold, AccumulatorWakeThresholdPa);
-        Check(AtmosConfigFields.SleepDelay, SleepDelay);
-        Check(AtmosConfigFields.AccumulatorMaxAliveTicks, AccumulatorMaxAliveTicks);
-        Check(AtmosConfigFields.ReferenceMolarMass, ReferenceMolarMassKgPerMol);
-        Check(AtmosConfigFields.FlameSpeedScale, FlameSpeedScale);
-        Check(AtmosConfigFields.MinimumFlameSpeed, MinimumFlameSpeed);
-        Check(AtmosConfigFields.TransferSeedFraction, TransferSeedFraction);
-        EulerFlow?.Validate();
-   }
-
-    /// <summary>
-    ///     Checks one patched value against the domain of its field. A missing value passes.
-    /// </summary>
-    /// <exception cref="ArgumentException">The value is outside the domain of the field.</exception>
-    internal static void Check(AtmosConfigFieldInfo field, float? value)
-    {
-        if (value is { } present && AtmosConfigSettings.ValidateConfigValue(field, present) is { } message)
-            throw new ArgumentException(message);
-    }
-
-    internal void ApplyTo(AtmosConfig config)
-    {
-        ArgumentNullException.ThrowIfNull(config);
-
-        if (GlobalTemperatureK.HasValue)
-            config.GlobalTemperature = GlobalTemperatureK.Value;
-
-        if (DefaultTemperatureFallbackK.HasValue)
-            config.DefaultTemperatureFallback = DefaultTemperatureFallbackK.Value;
-
-        if (DefaultMolarHeatCapacityAtConstantVolume.HasValue)
-            config.DefaultMolarHeatCapacityAtConstantVolume = DefaultMolarHeatCapacityAtConstantVolume.Value;
-
-        if (VoxelVolumeM3.HasValue)
-            config.VoxelVolume = VoxelVolumeM3.Value;
-
-        if (SaturationReferencePressurePa.HasValue)
-            config.SaturationReferencePressure = SaturationReferencePressurePa.Value;
-
-        if (DefaultDiffusionCoefficient.HasValue)
-            config.DefaultDiffusionCoefficient = DefaultDiffusionCoefficient.Value;
-
-        if (DefaultThermalConductivity.HasValue)
-            config.DefaultThermalConductivity = DefaultThermalConductivity.Value;
-
-        if (SpaceTemperatureK.HasValue)
-            config.SpaceTemperature = SpaceTemperatureK.Value;
-
-        if (BulkFlowCoefficient.HasValue)
-            config.BulkFlowCoefficient = BulkFlowCoefficient.Value;
-
-        if (VacuumThresholdPa.HasValue)
-            config.VacuumThreshold = VacuumThresholdPa.Value;
-
-        if (SleepDelay.HasValue)
-            config.SleepDelay = SleepDelay.Value;
-
-        if (SleepEpsilonPercent.HasValue)
-            config.SleepEpsilon = SleepEpsilonPercent.Value;
-
-        if (ThermalConductance.HasValue)
-            config.ThermalConductance = ThermalConductance.Value;
-
-        if (CondensationRateFactor.HasValue)
-            config.CondensationRateFactor = CondensationRateFactor.Value;
-
-        if (MaxPressureTransferFractionPerNeighbor.HasValue)
-            config.MaxPressureTransferFractionPerNeighbor = MaxPressureTransferFractionPerNeighbor.Value;
-
-        if (AccumulatorWakeThresholdPa.HasValue)
-            config.AccumulatorWakeThreshold = AccumulatorWakeThresholdPa.Value;
-
-        if (AccumulatorMaxAliveTicks.HasValue)
-            config.AccumulatorMaxAliveTicks = AccumulatorMaxAliveTicks.Value;
-
-        if (ReferenceMolarMassKgPerMol.HasValue)
-            config.ReferenceMolarMass = ReferenceMolarMassKgPerMol.Value;
-
-        if (FlameSpeedScale.HasValue)
-            config.FlameSpeedScale = FlameSpeedScale.Value;
-
-        if (MinimumFlameSpeed.HasValue)
-            config.MinimumFlameSpeed = MinimumFlameSpeed.Value;
-
-        if (IgnitionTransferEnabled.HasValue)
-            config.IgnitionTransferEnabled = IgnitionTransferEnabled.Value;
-
-        if (TransferSeedFraction.HasValue)
-            config.TransferSeedFraction = TransferSeedFraction.Value;
-
-        if (RandomSeed.HasValue)
-            config.RandomSeed = RandomSeed.Value;
-
-        EulerFlow?.ApplyTo(config);
-    }
-}
-
-/// <summary>
-///     Optional Euler transport settings. Missing properties keep the value of the <see cref="EulerFlowConfig" />
-///     already in the configuration, or the library default when there is none.
-/// </summary>
-internal sealed class EulerFlowPatch
-{
-    public float? CourantNumber { get; init; }
-    public int? MaxSubstepsPerSecond { get; init; }
-    public float? SettlePeriod { get; init; }
-    public float? VelocityFloorMps { get; init; }
-    public float? SleepSpeedMps { get; init; }
-    public float? MaxVelocityMps { get; init; }
-    public float? WakePressureDeltaPa { get; init; }
-    public bool? AllMachCorrection { get; init; }
-    public string? Reconstruction { get; init; }
-    public float? MomentumDampingPerSecond { get; init; }
-    public float? DefaultLinkAreaFraction { get; init; }
-    public float? MaxSoundSpeedReduction { get; init; }
-    public float? FullSpeedPressureJumpPa { get; init; }
-    public float? FullSpeedVelocityMps { get; init; }
-
-    /// <summary>
-    ///     Rejects a value that lies outside the <see cref="AtmosConfigFieldInfo.Domain" /> of its field.
-    /// </summary>
-    /// <exception cref="ArgumentException">A value is not finite or is outside its range.</exception>
-    internal void Validate()
-    {
-        ConfigurationPatch.Check(AtmosConfigFields.EulerCourantNumber, CourantNumber);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerMaxSubstepsPerSecond, MaxSubstepsPerSecond);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerSettlePeriod, SettlePeriod);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerVelocityFloor, VelocityFloorMps);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerSleepSpeed, SleepSpeedMps);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerMaxVelocity, MaxVelocityMps);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerWakePressureDelta, WakePressureDeltaPa);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerMomentumDamping, MomentumDampingPerSecond);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerDefaultLinkAreaFraction, DefaultLinkAreaFraction);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerMaxSoundSpeedReduction, MaxSoundSpeedReduction);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerFullSpeedPressureJump, FullSpeedPressureJumpPa);
-        ConfigurationPatch.Check(AtmosConfigFields.EulerFullSpeedVelocity, FullSpeedVelocityMps);
-    }
-
-    /// <summary>
-    ///     Replaces the configuration's <see cref="EulerFlowConfig" /> entry with one that applies this patch.
-    /// </summary>
-    internal void ApplyTo(AtmosConfig config)
-    {
-        var current = AtmosConfigSettings.GetSolverConfiguration(config, EulerFlowConfig.Default);
-        var patched = new EulerFlowConfig
-        {
-            CourantNumber = CourantNumber ?? current.CourantNumber,
-            MaxSubstepsPerSecond = MaxSubstepsPerSecond ?? current.MaxSubstepsPerSecond,
-            SettlePeriod = SettlePeriod ?? current.SettlePeriod,
-            VelocityFloor = VelocityFloorMps ?? current.VelocityFloor,
-            SleepSpeed = SleepSpeedMps ?? current.SleepSpeed,
-            MaxVelocity = MaxVelocityMps ?? current.MaxVelocity,
-            WakePressureDelta = WakePressureDeltaPa ?? current.WakePressureDelta,
-            AllMachCorrection = AllMachCorrection ?? current.AllMachCorrection,
-            Reconstruction = ParseReconstruction(Reconstruction) ?? current.Reconstruction,
-            MomentumDamping = MomentumDampingPerSecond ?? current.MomentumDamping,
-            DefaultLinkAreaFraction = DefaultLinkAreaFraction ?? current.DefaultLinkAreaFraction,
-            MaxSoundSpeedReduction = MaxSoundSpeedReduction ?? current.MaxSoundSpeedReduction,
-            FullSpeedPressureJump = FullSpeedPressureJumpPa ?? current.FullSpeedPressureJump,
-            FullSpeedVelocity = FullSpeedVelocityMps ?? current.FullSpeedVelocity
-        };
-
-        AtmosConfigSettings.SetSolverConfiguration(config, patched);
-    }
-
-    private static EulerReconstruction? ParseReconstruction(string? value)
-    {
-        if (value == null)
-            return null;
-
-        if (Enum.TryParse(value, true, out EulerReconstruction reconstruction) && Enum.IsDefined(reconstruction))
-            return reconstruction;
-
-        throw new HeadlessRequestException(
-            "invalidConfig",
-            $"Unknown Euler reconstruction '{value}'. Use 'firstOrder'.");
-   }
 }

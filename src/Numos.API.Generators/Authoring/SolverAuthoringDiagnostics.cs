@@ -35,15 +35,15 @@ internal static class SolverAuthoringDiagnostics
     public static readonly DiagnosticDescriptor ViewStoredInMember = new(
         "NUMOSSOLVER004",
         "Solver view is stored in a field or property",
-        "'{0}' stores a {1}, which is valid only during the tick that handed it out; keep it in a local or a " +
-        "parameter",
+        "'{0}' stores a {1}, which is valid only during the tick that handed it out; keep it in a local, a " +
+        "parameter, or an instance field of a struct",
         Category,
         DiagnosticSeverity.Warning,
         true);
 
     public static readonly DiagnosticDescriptor DangerousAccessOutsideSolver = new(
         "NUMOSSOLVER005",
-        "Dangerous chunk view used outside solver code",
+        "Dangerous chunk storage used outside solver code",
         "AtmosDangerousApi.{0} hands out live chunk storage, and writes through it bypass recording, so a replay " +
         "reaches a different state; from host code, write with SetChunkData or WriteChunkData, or send a " +
         "[SolverCommand] that the solver applies",

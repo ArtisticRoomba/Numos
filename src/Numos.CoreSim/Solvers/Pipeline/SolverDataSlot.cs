@@ -1,8 +1,8 @@
 namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
-///     Identifies one piece of solver data. Built-in slots and public keys both hold one.
-///     They share one id space, so they can live in the same <see cref="SolverDataStorage" />.
+///     Identifies one piece of solver data. Every public key holds one, so keys share one id space and can live in the
+///     same <see cref="SolverDataStorage" />.
 /// </summary>
 /// <remarks>
 ///     Ids follow static-initialization order and differ between processes. They index storage and nothing else.
@@ -25,30 +25,4 @@ internal sealed class SolverDataDescriptor
 
     internal int Id { get; }
     internal string Name { get; }
-}
-
-/// <summary>
-///     Names one piece of shared solver data used by a built-in stage.
-/// </summary>
-/// <typeparam name="T">The stored reference type.</typeparam>
-/// <remarks>
-///     Identity is the slot instance, so keep slots in <see langword="static readonly" /> fields. The factory runs on
-///     the tick thread the first time the slot is read for a simulation, or after the storage was cleared.
-/// </remarks>
-internal sealed class SolverDataSlot<T> where T : class
-{
-    /// <summary>
-    ///     Creates a slot with its own id.
-    /// </summary>
-    /// <param name="name">A diagnostic name, used in error messages only.</param>
-    /// <param name="factory">Builds the value from the current tick's inputs. Must not return null.</param>
-    internal SolverDataSlot(string name, Func<AtmosSolverExecutionContext, T> factory)
-    {
-        ArgumentNullException.ThrowIfNull(factory);
-        Descriptor = new SolverDataDescriptor(name);
-        Factory = factory;
-    }
-
-    internal SolverDataDescriptor Descriptor { get; }
-    internal Func<AtmosSolverExecutionContext, T> Factory { get; }
 }

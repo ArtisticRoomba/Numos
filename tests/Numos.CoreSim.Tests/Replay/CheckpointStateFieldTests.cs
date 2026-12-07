@@ -24,9 +24,6 @@ public sealed class CheckpointStateFieldTests
         chunk.TotalPressure[1] = 0f;
         chunk.TotalHeatCapacity[0] = 12f;
         chunk.TotalHeatCapacity[1] = 13f;
-        chunk.MomentumX[0] = 1.5f;
-        chunk.MomentumY[0] = -2.5f;
-        chunk.MomentumZ[1] = 3.5f;
 
         var checkpoint = AtmosChunkCheckpoint.Capture(chunk);
 
@@ -36,9 +33,6 @@ public sealed class CheckpointStateFieldTests
             Assert.That(checkpoint.Temperatures, Is.EqualTo(new[] { 301f, 302f }));
             Assert.That(checkpoint.Pressures, Is.EqualTo(new[] { 100f, 0f }));
             Assert.That(checkpoint.HeatCapacities, Is.EqualTo(new[] { 12f, 13f }));
-            Assert.That(checkpoint.MomentumX, Is.EqualTo(new[] { 1.5f, 0f }));
-            Assert.That(checkpoint.MomentumY, Is.EqualTo(new[] { -2.5f, 0f }));
-            Assert.That(checkpoint.MomentumZ, Is.EqualTo(new[] { 0f, 3.5f }));
         });
     }
 
@@ -54,9 +48,6 @@ public sealed class CheckpointStateFieldTests
         chunk.TotalPressure[1] = 0f;
         chunk.TotalHeatCapacity[0] = 12f;
         chunk.TotalHeatCapacity[1] = 13f;
-        chunk.MomentumX[0] = 1.5f;
-        chunk.MomentumY[0] = -2.5f;
-        chunk.MomentumZ[1] = 3.5f;
         var checkpoint = AtmosChunkCheckpoint.Capture(chunk);
 
         var restored = checkpoint.Materialize();
@@ -71,9 +62,6 @@ public sealed class CheckpointStateFieldTests
             Assert.That(restored.TotalPressure[1], Is.EqualTo(0f));
             Assert.That(restored.TotalHeatCapacity[0], Is.EqualTo(12f));
             Assert.That(restored.TotalHeatCapacity[1], Is.EqualTo(13f));
-            Assert.That(restored.MomentumX[0], Is.EqualTo(1.5f));
-            Assert.That(restored.MomentumY[0], Is.EqualTo(-2.5f));
-            Assert.That(restored.MomentumZ[1], Is.EqualTo(3.5f));
 
             // IsVacuum is derived from Pressures, not captured directly. This checks that the hand-written line next to the
             // generated per-voxel restore still runs against the restored values.
@@ -104,7 +92,7 @@ public sealed class CheckpointStateFieldTests
         chunk.TotalPressure[0] = 100f;
         chunk.TotalHeatCapacity[1] = 13f;
         chunk.IsAwake = true;
-        chunk.SleepTimer = 4;
+        chunk.SleepStamp = 4;
         var checkpoint = AtmosChunkCheckpoint.Capture(chunk);
 
         var sink = new StateBinarySink();
@@ -116,53 +104,8 @@ public sealed class CheckpointStateFieldTests
             Assert.That(NumosState.StateEquals(read, checkpoint), Is.True);
             Assert.That(NumosState.ComputeHash(read), Is.EqualTo(NumosState.ComputeHash(checkpoint)));
             Assert.That(read.Classifications, Is.EqualTo(new[] { 0, 7 }));
-            Assert.That(read.SleepTimer, Is.EqualTo(4));
+            Assert.That(read.SleepStamp, Is.EqualTo(4));
         });
-    }
-
-    [Test]
-    public void ChunkCheckpoint_KeepsEulerMomentumScaleAcrossTheWire()
-    {
-        var chunk = new AtmosChunk(2, 1, 1) { EulerMomentumScale = 8f };
-        var checkpoint = AtmosChunkCheckpoint.Capture(chunk);
-        var sink = new StateBinarySink();
-        NumosState.Write(ref sink, checkpoint);
-        var read = Read(sink.WrittenSpan.ToArray());
-
-        var restored = new AtmosChunk(2, 1, 1);
-        read.RestoreInto(restored);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(read.EulerMomentumScale, Is.EqualTo(8f));
-            Assert.That(restored.EulerMomentumScale, Is.EqualTo(8f));
-            Assert.That(NumosState.ComputeHash(read), Is.EqualTo(NumosState.ComputeHash(checkpoint)));
-            Assert.That(
-                NumosState.ComputeHash(AtmosChunkCheckpoint.Capture(new AtmosChunk(2, 1, 1))),
-                Is.Not.EqualTo(NumosState.ComputeHash(checkpoint)));
-        });
-    }
-
-    [Test]
-    public void ChunkCheckpoint_ReadsAMissingEulerMomentumScaleAsOne()
-    {
-        var checkpoint = AtmosChunkCheckpoint.Capture(new AtmosChunk(2, 1, 1) { EulerMomentumScale = 8f });
-        var sink = new StateBinarySink();
-        NumosState.Write(ref sink, checkpoint);
-
-        // Cut the field record out, as a file written before the field existed would lack it.
-        byte[] bytes = sink.WrittenSpan.ToArray();
-        int position = 0;
-        while (BitConverter.ToInt32(bytes, position) != NumosState.FieldId(nameof(AtmosChunkCheckpoint.EulerMomentumScale)))
-            position += 8 + BitConverter.ToInt32(bytes, position + 4);
-
-        int length = 8 + BitConverter.ToInt32(bytes, position + 4);
-        byte[] stripped = [.. bytes[..position], .. bytes[(position + length)..]];
-
-        var restored = new AtmosChunk(2, 1, 1) { EulerMomentumScale = 4f };
-        Read(stripped).RestoreInto(restored);
-
-        Assert.That(restored.EulerMomentumScale, Is.EqualTo(1f));
     }
 
     [Test]
@@ -193,7 +136,7 @@ public sealed class CheckpointStateFieldTests
         source.TotalPressure[0] = 100f;
         source.TotalHeatCapacity[1] = 13f;
         source.IsAwake = true;
-        source.SleepTimer = 4;
+        source.SleepStamp = 4;
         source.ActiveAirIndices[0] = 1;
         source.ActiveAirCount = 1;
         source.ActiveGases[source.GetOrCreateGasChannel(2)].Moles[1] = 5f;
@@ -259,7 +202,7 @@ public sealed class CheckpointStateFieldTests
     }
 
     [Test]
-    public void ChunkFieldsHash_ChangesWhenMomentumChanges()
+    public void ChunkFieldsHash_ChangesWhenAPerVoxelArrayChanges()
     {
         var baseline = new AtmosChunk(2, 1, 1);
         baseline.VoxelRoomMap[0] = 5;
@@ -274,10 +217,10 @@ public sealed class CheckpointStateFieldTests
             changed.TotalPressure[0] = 100f;
             (axis switch
             {
-                0 => changed.MomentumX,
-                1 => changed.MomentumY,
-                _ => changed.MomentumZ
-            })[0] = 0.25f;
+                0 => changed.Temperature,
+                1 => changed.TotalPressure,
+                _ => changed.TotalHeatCapacity
+            })[1] = 0.25f;
 
             changedHashes[axis] = NumosState.ComputeHash(AtmosChunkCheckpoint.Capture(changed));
         }
@@ -285,15 +228,15 @@ public sealed class CheckpointStateFieldTests
         Assert.Multiple(() =>
         {
             Assert.That(changedHashes, Has.None.EqualTo(baselineHash));
-            Assert.That(changedHashes, Is.Unique, "Each axis must land in its own hash slot.");
+            Assert.That(changedHashes, Is.Unique, "Each array must land in its own hash slot.");
         });
     }
 
     [Test]
     public void ConfigHash_ChangesWhenASerializedScalarChanges()
     {
-        var baseline = new AtmosConfig { ThermalConductance = 0.1f }.CreateSnapshot();
-        var changed = new AtmosConfig { ThermalConductance = 0.2f }.CreateSnapshot();
+        var baseline = new AtmosConfig { SaturationReferencePressure = 1000f }.CreateSnapshot();
+        var changed = new AtmosConfig { SaturationReferencePressure = 2000f }.CreateSnapshot();
 
         var baselineHash = new StateHashSink();
         AtmosConfigSnapshotCodec.Write(ref baselineHash, baseline);
@@ -329,8 +272,10 @@ public sealed class CheckpointStateFieldTests
     [Test]
     public void GasHash_ChangesWhenASerializedFieldChanges()
     {
-        ulong baseline = NumosState.ComputeHash(new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f });
-        ulong changed = NumosState.ComputeHash(new GasProperties { Name = "Air", DiffusionCoefficient = 0.05f });
+        ulong baseline =
+            NumosState.ComputeHash(new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20f });
+        ulong changed =
+            NumosState.ComputeHash(new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 25f });
 
         Assert.That(baseline, Is.Not.EqualTo(changed));
     }

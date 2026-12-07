@@ -73,9 +73,8 @@ namespace Numos.API;
 ///     </list>
 ///     <para>
 ///         <see cref="AtmosSolverGasMixturePage" /> gets the same <c>GetFire</c>, <c>TryGetFire</c>, and
-///         <c>HasFire</c>. A module initializer registers the fields when the assembly loads, as for
-///         <see cref="ChunkDataAttribute" />. A component field and a <see cref="ChunkDataAttribute" /> property
-///         with the same key are the same field.
+///         <c>HasFire</c>. A module initializer registers the fields when the assembly loads. A field that
+///         <see cref="ChunkField{T}.Register" /> registers with the same key and definition is the same field.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -119,11 +118,47 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
     public bool ClearOnSleep { get; set; }
 
     /// <summary>
+    ///     Gets or sets whether every field of the component resets to default values when the chunk wakes.
+    /// </summary>
+    /// <remarks>
+    ///     A chunk wakes through <see cref="AtmosSimulation.WakeChunk" />, through any gas or temperature write of the
+    ///     host, through a stage's <see cref="AtmosSolverChunk.RequestWake" />, and when a writer or a transfer changes a
+    ///     sleeping chunk. A wake of an awake chunk resets the field as well, so a stage can keep a timer here that
+    ///     restarts on every host write.
+    /// </remarks>
+    public bool ClearOnWake { get; set; }
+
+    /// <summary>
     ///     Gets or sets whether vacuuming resets the values of every field of the component.
     /// </summary>
     /// <remarks>
-    ///     Vacuuming one voxel resets only that voxel's element of each per-voxel field. Vacuuming a whole chunk resets
-    ///     every field, including a <see cref="PerChunkAttribute" /> one.
+    ///     <para>
+    ///         Each of these events resets one voxel's element of each per-voxel field:
+    ///     </para>
+    ///     <list type="bullet">
+    ///         <item>
+    ///             <description>
+    ///                 The voxel becomes a vacuum, for example through <see cref="AtmosChunkWriter.ClearToVacuum" />.
+    ///             </description>
+    ///         </item>
+    ///         <item>
+    ///             <description>
+    ///                 A write through <see cref="VoxelGasMixture" /> or <see cref="GasMixture" /> leaves the voxel
+    ///                 or the mixture without gas. A temperature or volume write to an empty one counts.
+    ///             </description>
+    ///         </item>
+    ///         <item>
+    ///             <description>
+    ///                 A <see cref="AtmosSimulation.EditVoxelBox" /> edit with
+    ///                 <see cref="AtmosVoxelBoxEdit.ClearGas" /> covers the voxel, even when the same edit adds gas
+    ///                 back.
+    ///             </description>
+    ///         </item>
+    ///     </list>
+    ///     <para>
+    ///         A <see cref="PerChunkAttribute" /> field keeps its values on these events. Vacuuming a whole chunk
+    ///         resets every field, including a per-chunk one.
+    ///     </para>
     /// </remarks>
     public bool ClearOnVacuum { get; set; }
 
@@ -143,7 +178,7 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
 ///     one value per voxel.
 /// </summary>
 /// <remarks>
-///     The field becomes a fixed-length <see cref="ChunkField{T}" />, as <see cref="ChunkDataAttribute.Length" /> does.
+///     The field becomes a <see cref="ChunkField{T}" /> registered with this length.
 ///     On a mixture page it holds <see cref="Length" /> values per page.
 /// </remarks>
 [PublicAPI]

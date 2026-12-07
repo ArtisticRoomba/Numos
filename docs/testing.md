@@ -22,7 +22,18 @@ no baseline has nothing else to fail on.
 A test that only needs replay determinism does not need a baseline. `AtmosReplayCheck.Run` in `Numos.Testing` records
 a scripted run and compares it with a replay, a restored rerun, a saved and reloaded file, and a second world. It fails
 with the first differing tick and the differing fields. The tests in `tests/Numos.Testing.Tests` show a passing solver
-and each kind of failure. [Test a custom solver](using.md#test-a-custom-solver) describes the checks.
+and each kind of failure. `tests/Numos.Engine.Tests` runs the engine with its own stages and no `Numos.Solvers`
+reference. [Test a custom solver](using.md#test-a-custom-solver) describes the checks.
+
+`Numos.Solvers.Tests` uses no engine internals. It sets the process-wide worker limit and layout catalog through
+`AtmosWorkerCountScope` and `AtmosSolverLayoutCatalogScope` from `Numos.Testing`, the same as a mod's tests would. A
+fixture that uses either scope is `[NonParallelizable]`. Tests of `Numos.CoreSim` internals, such as the two loops of
+the chunk writer, live in `Numos.CoreSim.Tests` and `Numos.CoreSim.IntegrationTests`.
+
+`Numos.Solvers` keeps copies of a few small engine helpers (`GapTime`, `DivideRoundUp`, the grains per worker, and the
+thermal interval). `tests/Shared/HelperCopyTables.cs` holds their expected results. The engine copy is checked against
+it in `Numos.CoreSim.Tests` and the Numos copy in `Numos.Solvers.Tests`. Change a table entry only together with both
+copies.
 
 ## Writing a baseline test
 
@@ -57,7 +68,7 @@ change.
 Each baseline file starts with the exact command that rewrites it:
 
 ```bash
-NUMOS_UPDATE_BASELINES=1 dotnet test tests/Numos.CoreSim.Tests/Numos.CoreSim.Tests.csproj \
+NUMOS_UPDATE_BASELINES=1 dotnet test tests/Numos.Solvers.Tests/Numos.Solvers.Tests.csproj \
   --filter "FullyQualifiedName~GasReactionTests.RandomReactionMatrix"
 ```
 
@@ -74,10 +85,11 @@ Two wire-format pins live in source instead of a baseline file, so `NUMOS_UPDATE
 
 - `ReplayWireFormatGoldenTests` pins the bytes of replay files as base64 constants. Its `[Explicit]`
   `PrintGoldenBytes` test prints new ones.
-- `SchemaFingerprintTests.BuiltInSchemas_MatchThePinnedFingerprint` pins
-  `AtmosWorldCheckpoint.BuiltInSchemaFingerprint`, one value over the shape of every built-in state type. Each
-  type's fingerprint comes from its source alone, so the pin has no per-architecture value. The failure message gives
-  the new value.
+- `SchemaFingerprintTests.EngineSchemas_MatchThePinnedFingerprint` pins
+  `AtmosWorldCheckpoint.SchemaFingerprint`, one value over the shape of every state type in `Numos.CoreSim` and
+  `Numos.API`. `SolversSchemaFingerprintTests.SolverSchemas_MatchThePinnedFingerprint` pins the same kind of value
+  over the state types in `Numos.Solvers`. Each type's fingerprint comes from its source alone, so the pins have no
+  per-architecture value. The failure message gives the new value.
   [Checkpoints store continuation state](deterministic_replay.md#checkpoints-store-continuation-state) says what to
   decide before you update it.
 

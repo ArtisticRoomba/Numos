@@ -3,27 +3,6 @@ using Numos.API.Generators.Common;
 namespace Numos.API.Generators.State;
 
 /// <summary>
-///     How a marked live member stores its value.
-/// </summary>
-internal enum LiveStorage
-{
-    /// <summary>
-    ///     A field.
-    /// </summary>
-    Field,
-
-    /// <summary>
-    ///     An auto-property, or any property with a backing field.
-    /// </summary>
-    AutoProperty,
-
-    /// <summary>
-    ///     A property with a hand-written getter. Its value is taken as returned, and given back to its setter.
-    /// </summary>
-    Adapter,
-}
-
-/// <summary>
 ///     The collection a live member keeps a list of live children in.
 /// </summary>
 internal enum LiveCollection
@@ -106,7 +85,10 @@ internal enum RestoreMode
 /// <param name="Name">The snapshot member and wire name.</param>
 /// <param name="Id">The wire id, hashed from <paramref name="Name" />.</param>
 /// <param name="Accessibility">The generated member's accessibility keyword.</param>
-/// <param name="Storage">How the live member stores its value.</param>
+/// <param name="IsAdapter">
+///     Whether the live member is a property with no backing field. Its value is taken as returned, and given back to
+///     its setter.
+/// </param>
 /// <param name="Assignable">Whether the snapshot can assign the live member.</param>
 /// <param name="Shape">The member type's shape, used when it's copied by value.</param>
 /// <param name="Immutable">Whether the member type is provably immutable.</param>
@@ -132,7 +114,7 @@ internal sealed record LiveMemberDeclaration(
     string Name,
     int Id,
     string Accessibility,
-    LiveStorage Storage,
+    bool IsAdapter,
     bool Assignable,
     StateShape Shape,
     bool Immutable,
@@ -191,7 +173,7 @@ internal sealed record SnapshotDeclaration(
 /// <param name="Id">The wire id, hashed from the unescaped snapshot member name.</param>
 /// <param name="Accessibility">The generated member's accessibility keyword.</param>
 /// <param name="Kind">How the member is captured.</param>
-/// <param name="Storage">How the live member stores its value.</param>
+/// <param name="IsAdapter">Whether the live member is a property with no backing field.</param>
 /// <param name="Shape">The snapshot member's shape, which also names its codec.</param>
 /// <param name="ElementType">The list element type for list members, or empty.</param>
 /// <param name="IsReference">Whether the snapshot member needs a non-null initializer.</param>
@@ -208,7 +190,7 @@ internal sealed record SnapshotMemberModel(
     int Id,
     string Accessibility,
     SnapshotMemberKind Kind,
-    LiveStorage Storage,
+    bool IsAdapter,
     StateShape Shape,
     string ElementType,
     bool IsReference,
@@ -243,11 +225,6 @@ internal sealed record SnapshotModel(
     EquatableArray<SnapshotMemberModel> Members,
     StateTypeModel State)
 {
-    /// <summary>
-    ///     Gets whether every member can be put back, so the real <c>RestoreInto</c> is generated.
-    /// </summary>
-    public bool Restorable => CaptureOnlyReason is null;
-
     /// <summary>
     ///     Gets the snapshot type to reopen.
     /// </summary>

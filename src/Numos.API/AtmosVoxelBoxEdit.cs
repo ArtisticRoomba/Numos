@@ -1,4 +1,3 @@
-using System.Numerics;
 using JetBrains.Annotations;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
@@ -12,21 +11,19 @@ namespace Numos.API;
 /// <remarks>
 ///     <para>
 ///         Every part is optional. Numos applies the selected parts to each chunk in this order: classification, gas
-///         removal, voxel temperature, gas injection, velocity.
+///         removal, voxel temperature, gas injection.
 ///     </para>
 ///     <para>
-///         Gas removal and gas injection skip solid and void voxels. Velocity skips solid and void voxels and voxels
-///         without gas.
+///         Gas removal and gas injection skip solid and void voxels.
 ///     </para>
 /// </remarks>
 /// <example>
-///     Fill a box with air at 293.15 K and set it moving at 2 m/s along x:
+///     Fill a box with air at 293.15 K:
 ///     <code>
 ///     simulation.EditVoxelBox(min, max, new AtmosVoxelBoxEdit
 ///     {
 ///         Gases = [new AtmosGasAmount(airId, 0.04f)],
-///         GasTemperatureK = 293.15f,
-///         Velocity = new Vector3(2f, 0f, 0f)
+///         GasTemperatureK = 293.15f
 ///     });
 ///     </code>
 /// </example>
@@ -37,7 +34,8 @@ public readonly record struct AtmosVoxelBoxEdit
     ///     Gets the classification to assign to every voxel, or <see langword="null" /> to keep the classification.
     /// </summary>
     /// <remarks>
-    ///     A solid or void classification removes the gas and momentum of the voxel.
+    ///     A solid or void classification removes the gas of the voxel and resets its element of every field that clears
+    ///     on vacuum (<see cref="ChunkField{T}.ClearOnVacuum" />).
     /// </remarks>
     public VoxelClassification? Classification { get; init; }
 
@@ -45,7 +43,8 @@ public readonly record struct AtmosVoxelBoxEdit
     ///     Gets whether to remove the gas from every air voxel before Numos adds any.
     /// </summary>
     /// <remarks>
-    ///     Removal keeps the stored temperature and zeroes the momentum.
+    ///     Removal keeps the stored temperature. It resets the voxel's element of every field that clears on vacuum
+    ///     (<see cref="ChunkField{T}.ClearOnVacuum" />), even when the same edit adds gas back.
     /// </remarks>
     public bool ClearGas { get; init; }
 
@@ -75,16 +74,6 @@ public readonly record struct AtmosVoxelBoxEdit
     ///     The value must be finite and at least 0.
     /// </remarks>
     public float? GasTemperatureK { get; init; }
-
-    /// <summary>
-    ///     Gets the bulk velocity, in metres per second, for the gas of every air voxel, or <see langword="null" /> to
-    ///     keep the momentum.
-    /// </summary>
-    /// <remarks>
-    ///     Numos stores momentum equal to the voxel's gas mass times the velocity, after all other changes. A voxel
-    ///     whose momentum would not be finite keeps its momentum. All components must be finite.
-    /// </remarks>
-    public Vector3? Velocity { get; init; }
 }
 
 /// <summary>
@@ -93,10 +82,8 @@ public readonly record struct AtmosVoxelBoxEdit
 /// <param name="VoxelsEdited">Voxels of the box inside an existing chunk. Solid voxels count.</param>
 /// <param name="VoxelsSkipped">Voxels of the box outside every chunk.</param>
 /// <param name="ChunksTouched">Existing chunks that intersect the box.</param>
-/// <param name="VelocityVoxels">Voxels that received momentum.</param>
 [PublicAPI]
 public readonly record struct AtmosVoxelBoxEditResult(
     long VoxelsEdited,
     long VoxelsSkipped,
-    int ChunksTouched,
-    long VelocityVoxels);
+    int ChunksTouched);

@@ -22,12 +22,12 @@ internal static class DeterminismScenarios
         {
             gasNames[gas] ??= $"{namePrefix}{gas}";
             if (gas >= config.GasRegistry.Count)
-                config.GasRegistry.Add(TestGases.Create(gasNames[gas], 0.01f + gas * diffusionStep));
+                config.GasRegistry.Add(TestGases.Create(gasNames[gas]));
 
             var properties = config.GasRegistry[gas];
-            properties.DiffusionCoefficient = 0.01f + gas * diffusionStep;
             properties.MolarHeatCapacityAtConstantVolume = baseHeatCapacity + gas;
             config.GasRegistry.Replace(gas, properties);
+            config.GasRegistry.SetTransport(gas, 0.01f + gas * diffusionStep);
         }
 
         return gasNames;

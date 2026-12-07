@@ -1,11 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
+        <NumosSolversTestSupport>true</NumosSolversTestSupport>
         <RootNamespace>Numos.Workbench.Tests</RootNamespace>
     </PropertyGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\..\src\Numos.Workbench\Numos.Workbench.csproj"/>
+        <ProjectReference Include="..\..\src\Numos.Testing\Numos.Testing.csproj"/>
         <!-- Test solvers and components need their generated state, descriptors, and catalog entries. -->
         <ProjectReference Include="..\..\src\Numos.API.Generators\Numos.API.Generators.csproj"
                           OutputItemType="Analyzer"

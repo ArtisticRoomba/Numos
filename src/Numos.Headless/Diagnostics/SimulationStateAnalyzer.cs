@@ -1,10 +1,13 @@
+using System.Text.Json;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.CoreSim.EulerFlow;
+using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 using Numos.Headless.Protocol;
 using Numos.Maths;
+using Numos.SimDrawer;
 using Numos.Workbench;
 
 namespace Numos.Headless.Diagnostics;
@@ -14,10 +17,15 @@ namespace Numos.Headless.Diagnostics;
 /// </summary>
 public static class SimulationStateAnalyzer
 {
+    private static readonly SolverConfigurationTypes ConfigurationTypes = new();
+
     /// <summary>
     ///     Snapshots every selected chunk and builds a report with chunks ordered by X, then Y, then Z.
     /// </summary>
-    /// <param name="simulation">The simulation to observe. Only detached snapshots are read from it.</param>
+    /// <param name="simulation">
+    ///     The simulation to observe. The analyzer reads detached snapshots from it, and the molar masses for the
+    ///     velocity from its <see cref="AtmosSimulation.Config" />.
+    /// </param>
     /// <param name="config">The live configuration, used for gas names, heat capacities, and the config section.</param>
     /// <param name="options">Scope and detail controls; <see langword="null" /> uses the defaults.</param>
     /// <returns>A detached report that doesn't reference live simulation storage.</returns>
@@ -50,6 +58,7 @@ public static class SimulationStateAnalyzer
             .ToArray();
 
         var batch = simulation.GetChangedChunkSnapshots(requests);
+        AtmosConfigSnapshot capturedConfig = simulation.Config;
         AtmosChunkSnapshot[] snapshots = batch.ChangedChunks
             .OrderBy(static snapshot => snapshot.GridPosition.X)
             .ThenBy(static snapshot => snapshot.GridPosition.Y)
@@ -69,23 +78,26 @@ public static class SimulationStateAnalyzer
             selectedVoxels.TryGetValue(snapshot.GridPosition, out HashSet<int>? selectedIndices);
 
             int voxelCount = GetVoxelCount(snapshot.Dimensions);
+            var velocity = new Velocity(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
+            NumosToolDefaults.TryGetVelocity(in snapshot, capturedConfig, velocity.X, velocity.Y, velocity.Z);
             for (int localIndex = 0; localIndex < voxelCount; localIndex++)
             {
                 var localPosition = GetCoordinates(localIndex, snapshot.Dimensions);
                 var voxel = chunkSummary.AddVoxel(
                     snapshot,
+                    velocity,
                     localIndex,
                     localPosition,
                     issues);
 
-                global.AddVoxel(snapshot, localIndex, localPosition, null);
+                global.AddVoxel(snapshot, velocity, localIndex, localPosition, null);
 
                 bool explicitlySelected = selectedIndices?.Contains(localIndex) == true;
                 bool includeFromFullScan = options.IncludeVoxels &&
                                            (!options.OnlyGasBearingVoxels || voxel.IsGasBearing);
 
                 if (explicitlySelected || includeFromFullScan)
-                    voxelReports.Add(CreateVoxelReport(snapshot, localIndex, localPosition, voxel, config));
+                    voxelReports.Add(CreateVoxelReport(snapshot, velocity, localIndex, localPosition, voxel, config));
             }
 
             chunkReports[chunkIndex] = new ChunkStateReport(
@@ -94,7 +106,6 @@ public static class SimulationStateAnalyzer
                 snapshot.Version.Generation,
                 snapshot.Version.Revision,
                 snapshot.IsAwake,
-                snapshot.SleepTimer,
                 snapshot.ActiveAirCount,
                 snapshot.ActiveGasCount,
                 chunkSummary.ToChunkReport(),
@@ -111,7 +122,7 @@ public static class SimulationStateAnalyzer
             simulation.ChunkCount,
             CreateConfigurationReport(config),
             simulation.World.Solvers.Steps.Select(CreateSolverReport).ToArray(),
-            CreateFlowReport(simulation.LastFlowDiagnostics),
+            CreateFlowReport(NumosToolDefaults.GetStageDiagnostics(simulation)),
             global.ToGlobalReport(),
             chunkReports,
             issues.Items.ToArray(),
@@ -193,98 +204,48 @@ public static class SimulationStateAnalyzer
         for (int gasId = 0; gasId < gases.Length; gasId++)
         {
             var gas = config.GasRegistry[gasId];
+            var components = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.Ordinal);
+            foreach (var entry in config.GasRegistry.GetComponents(gasId))
+                components[entry.Key] = StateValueJson.Scalars(entry.Value, entry.Members);
+
             gases[gasId] = new GasConfigurationReport(
                 gasId,
                 gas.Name,
                 gas.MolarHeatCapacityAtConstantVolume,
-                gas.BoilingPoint,
-                gas.CondensationEnabled,
-                gas.MolarEnthalpyOfVaporization,
                 gas.LiquidId,
-                gas.DiffusionCoefficient,
-                gas.MolarMass);
+                gas.MolarMass,
+                components);
+        }
+
+        var solverConfig = new Dictionary<string, IReadOnlyDictionary<string, JsonElement>>(StringComparer.Ordinal);
+        foreach (var entry in config.SolverConfigurations)
+        {
+            solverConfig[entry.Key] = ConfigurationTypes.TryGetMembers(entry.Key, out var members)
+                ? StateValueJson.Scalars(entry, members)
+                : new Dictionary<string, JsonElement>();
         }
 
         return new SimulationConfigurationReport(
-            config.GlobalTemperature,
-            config.DefaultTemperatureFallback,
-            config.DefaultMolarHeatCapacityAtConstantVolume,
-            config.VoxelVolume,
-            config.SaturationReferencePressure,
-            config.DefaultDiffusionCoefficient,
-            config.DefaultThermalConductivity,
-            config.SpaceTemperature,
-            config.BulkFlowCoefficient,
-            config.VacuumThreshold,
-            config.SleepDelay,
-            config.SleepEpsilon,
-            config.ThermalConductance,
-            config.CondensationRateFactor,
-            config.MaxPressureTransferFractionPerNeighbor,
-            config.AccumulatorWakeThreshold,
-            config.AccumulatorMaxAliveTicks,
-            config.ReferenceMolarMass,
-            config.FlameSpeedScale,
-            config.MinimumFlameSpeed,
-            config.IgnitionTransferEnabled,
-            config.TransferSeedFraction,
-            config.RandomSeed,
-            gases,
-            CreateEulerFlowReport(config));
+            StateValueJson.Scalars(config, NumosState.StateMembers<AtmosConfig>()),
+            solverConfig,
+            gases);
     }
 
-    private static EulerFlowConfigurationReport? CreateEulerFlowReport(AtmosConfig config)
+    private static IReadOnlyDictionary<string, JsonElement> CreateFlowReport(IReadOnlyList<WorkbenchStageDiagnostic> diagnostics)
     {
-        var euler = AtmosConfigSettings.GetSolverConfiguration<EulerFlowConfig>(config);
-        if (euler == null)
-            return null;
+        var values = new Dictionary<string, JsonElement>(diagnostics.Count, StringComparer.Ordinal);
+        foreach (var diagnostic in diagnostics)
+            values[diagnostic.Key] = StateValueJson.From(diagnostic.Value);
 
-        string reconstruction = euler.Reconstruction switch
-        {
-            EulerReconstruction.FirstOrder => "firstOrder",
-            _ => throw new ArgumentOutOfRangeException(nameof(config))
-        };
-
-        return new EulerFlowConfigurationReport(
-            euler.CourantNumber,
-            euler.MaxSubstepsPerSecond,
-            euler.SettlePeriod,
-            euler.VelocityFloor,
-            euler.SleepSpeed,
-            euler.MaxVelocity,
-            euler.WakePressureDelta,
-            euler.AllMachCorrection,
-            reconstruction,
-            euler.MomentumDamping,
-            euler.DefaultLinkAreaFraction,
-            euler.MaxSoundSpeedReduction,
-            euler.FullSpeedPressureJump,
-            euler.FullSpeedVelocity);
+        return values;
     }
-
-    private static FlowDiagnosticsReport CreateFlowReport(AtmosFlowDiagnostics flow)
-    {
-        return new FlowDiagnosticsReport(
-            flow.Substeps,
-            flow.SimulatedSeconds,
-            flow.SubstepCapEngaged,
-            flow.MaxCourantNumber,
-            flow.MaxSignalSpeed,
-            flow.ClampedVelocityCount,
-            flow.NegativeInternalEnergyCount,
-            flow.NegativeMolesCount,
-            flow.NonFiniteCellCount,
-            flow.SoundSpeedReduction,
-            flow.FlowGroups,
-            flow.SlowedChunks);
-   }
 
     private static SolverStepReport CreateSolverReport(AtmosWorldSolverStep step)
     {
         string kind = step.Kind switch
         {
-            AtmosWorldSolverKind.BuiltIn => "builtIn",
-            AtmosWorldSolverKind.Custom => "custom",
+            AtmosWorldSolverKind.Catalog => "catalog",
+            AtmosWorldSolverKind.Host => "host",
             _ => throw new ArgumentOutOfRangeException(nameof(step))
         };
 
@@ -293,6 +254,7 @@ public static class SimulationStateAnalyzer
 
     private static VoxelStateReport CreateVoxelReport(
         AtmosChunkSnapshot snapshot,
+        Velocity velocity,
         int localIndex,
         Coordinate localPosition,
         VoxelAnalysis voxel,
@@ -314,15 +276,19 @@ public static class SimulationStateAnalyzer
             voxel.IsGasBearing,
             snapshot.TotalPressure[localIndex],
             snapshot.Temperature[localIndex],
-            new FloatVector(
-                snapshot.VelocityX[localIndex],
-                snapshot.VelocityY[localIndex],
-                snapshot.VelocityZ[localIndex]),
+            new FloatVector(velocity.X[localIndex], velocity.Y[localIndex], velocity.Z[localIndex]),
             voxel.Speed,
             voxel.TotalMoles,
             voxel.SensibleEnergy,
             gases);
     }
+
+    /// <summary>
+    ///     The velocity of every voxel of one chunk, in metres per second, from
+    ///     <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfigSnapshot, Span{float},
+    ///     Span{float}, Span{float})" />.
+    /// </summary>
+    private sealed record Velocity(float[] X, float[] Y, float[] Z);
 
     private static string? GetGasName(AtmosConfig config, int gasId)
     {
@@ -390,6 +356,7 @@ public static class SimulationStateAnalyzer
 
         internal VoxelAnalysis AddVoxel(
             AtmosChunkSnapshot snapshot,
+            Velocity velocity,
             int localIndex,
             Coordinate localPosition,
             IssueCollector? issues)
@@ -413,9 +380,9 @@ public static class SimulationStateAnalyzer
             InspectScalar(pressure, "Pressure", snapshot, localPosition, localIndex, null, issues);
             InspectScalar(temperature, "Temperature", snapshot, localPosition, localIndex, null, issues);
 
-            float velocityX = snapshot.VelocityX[localIndex];
-            float velocityY = snapshot.VelocityY[localIndex];
-            float velocityZ = snapshot.VelocityZ[localIndex];
+            float velocityX = velocity.X[localIndex];
+            float velocityY = velocity.Y[localIndex];
+            float velocityZ = velocity.Z[localIndex];
             float speed = FlowFieldMath.Speed(velocityX, velocityY, velocityZ);
             _speed.Add(speed);
             // Velocity components are signed, so only non-finite values are anomalies; the speed is what gets reported.

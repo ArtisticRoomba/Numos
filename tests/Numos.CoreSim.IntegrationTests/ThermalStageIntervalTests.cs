@@ -1,5 +1,6 @@
 using Numos.API;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -22,9 +23,9 @@ public sealed class ThermalStageIntervalTests
 
     private static readonly string[] ThermalStages =
     [
-        AtmosBuiltInSolvers.Thermodynamics,
-        AtmosBuiltInSolvers.ExplicitThermalTransport,
-        AtmosBuiltInSolvers.ThermalBoundary
+        NumosStages.Thermodynamics,
+        NumosStages.ExplicitThermalTransport,
+        NumosStages.ThermalBoundary
     ];
 
     [TestCase(48, 1f)]
@@ -101,7 +102,7 @@ public sealed class ThermalStageIntervalTests
 
     private static (float Hot, float Cold) RunPortal(int interval)
     {
-        using var world = new AtmosWorld(CreateConductionConfig(), AtmosTransportModel.Legacy, TickRate);
+        using var world = new AtmosWorld(CreateConductionConfig(), NumosLayouts.Legacy, TickRate);
         SetThermalInterval(world, interval);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
@@ -124,20 +125,17 @@ public sealed class ThermalStageIntervalTests
     private static float RunCondensation(int interval)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.CondensationRateFactor = 0.2f;
+        config.WithThermal(t => new(t) { CondensationRateFactor = 0.2f });
         config.GasRegistry =
         [
             new GasProperties
             {
                 Name = CondensableGasName,
                 MolarHeatCapacityAtConstantVolume = 5f,
-                BoilingPoint = 200f,
-                CondensationEnabled = true,
-                MolarEnthalpyOfVaporization = AtmosPhysicalConstants.MolarGasConstant * 200f + 10f,
-                LiquidId = 12,
-                DiffusionCoefficient = 0f
+                LiquidId = 12
             }
         ];
+        config.WithPhaseChange(0, 200f, AtmosPhysicalConstants.MolarGasConstant * 200f + 10f);
 
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1, TickRate);
         SetThermalInterval(simulation.World, interval);
@@ -157,8 +155,8 @@ public sealed class ThermalStageIntervalTests
     private static AtmosConfig CreateConductionConfig()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.ThermalConductance = 0.05f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new(t) { ThermalConductance = 0.05f });
         return config;
     }
 

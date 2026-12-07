@@ -248,7 +248,7 @@ public sealed partial class AtmosWorld
     {
         var registration = Solvers.Find(stage);
         string command = NumosState.GetFieldName(id);
-        if (registration?.CustomSolver is not IAtmosSolverCommands commands)
+        if (registration?.Solver is not IAtmosSolverCommands commands)
         {
             string reason = registration is null ? "no stage has that name" : "the stage has no solver commands";
             throw new InvalidOperationException(
@@ -264,7 +264,7 @@ public sealed partial class AtmosWorld
             {
                 throw new InvalidOperationException(
                     $"The recorded solver command '{command}' targets stage '{stage}', but " +
-                    $"{registration.CustomSolver.GetType().FullName} has no command with id {id}.");
+                    $"{registration.Solver.GetType().FullName} has no command with id {id}.");
             }
         }
         finally

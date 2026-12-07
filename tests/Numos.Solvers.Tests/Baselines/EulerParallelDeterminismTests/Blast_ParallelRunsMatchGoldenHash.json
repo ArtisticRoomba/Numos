@@ -1,0 +1,10 @@
+{
+  "regenerate": "NUMOS_UPDATE_BASELINES=1 dotnet test tests/Numos.Solvers.Tests/Numos.Solvers.Tests.csproj --filter \"FullyQualifiedName~EulerParallelDeterminismTests.Blast_ParallelRunsMatchGoldenHash\"",
+  "entries": {
+    "stateHash": {
+      "kind": "digest",
+      "arm64": "0x58B8484E9E9CBF2F",
+      "x64": "0xE277A7B6A2E468A7"
+    }
+  }
+}

@@ -1,7 +1,9 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.EulerFlow;
 using Numos.Maths;
+using Numos.Solvers.Euler;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -61,7 +63,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void InterSimulationPortal_ActivatesAtTickBoundaryAndConservesGas()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(first);
@@ -142,7 +144,7 @@ public sealed class AtmosWorldTests
     public void MultiplePortalsFromOneCell_CannotOverdrawAnySpecies()
     {
         var config = CreateConfig();
-        config.BulkFlowCoefficient = 0.5f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.5f });
         using var world = new AtmosWorld(config);
         var simulation = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(simulation);
@@ -172,7 +174,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void HalfAreaPortal_MovesHalfTheGasOfAFullAreaPortal()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         var fullSource = CreateOpenChunk(simulation);
         var fullTarget = CreateOpenChunk(simulation, new Int3(2, 0, 0));
@@ -220,12 +222,13 @@ public sealed class AtmosWorldTests
         });
     }
 
-    [Test]
-    public void UnsizedPortal_FollowsTheConfiguredDefaultAreaFraction()
+    [TestCase(AtmosTransportModel.Euler)]
+    [TestCase(AtmosTransportModel.Legacy)]
+    public void UnsizedPortal_FollowsTheConfiguredDefaultAreaFraction(AtmosTransportModel model)
     {
         var config = CreateConfig();
-        config.SolverConfigurations.Add(new EulerFlowConfig { DefaultLinkAreaFraction = 0.5f });
-        using var world = new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        config.WithGasTransport(t => new(t) { DefaultLinkAreaFraction = 0.5f });
+        using var world = new AtmosWorld(config, NumosLayouts.Get(model), 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         var defaultSource = CreateOpenChunk(simulation);
         var defaultTarget = CreateOpenChunk(simulation, new Int3(2, 0, 0));
@@ -250,10 +253,39 @@ public sealed class AtmosWorldTests
     }
 
     [Test]
+    public void UnsizedPortal_OnTheLegacyModel_ScalesWithTheGasTransportDefault()
+    {
+        float Delivered(float fraction)
+        {
+            var config = CreateConfig();
+            config.WithGasTransport(t => new(t) { DefaultLinkAreaFraction = fraction });
+            using var world = new AtmosWorld(config, NumosLayouts.Legacy, 20);
+            var simulation = world.CreateSimulation(1, 1, 1);
+            var source = CreateOpenChunk(simulation);
+            var target = CreateOpenChunk(simulation, new Int3(2, 0, 0));
+            simulation.AddGasToVoxel(source, 0, GasName, 1f, 300f);
+            world.CreatePortal(simulation.GetCellRef(source, 0), simulation.GetCellRef(target, 0));
+            world.Tick();
+            return SimMetrics.TotalMoles(simulation, target);
+        }
+
+        float full = Delivered(1f);
+        float half = Delivered(0.5f);
+        float closed = Delivered(0f);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(full, Is.GreaterThan(0f));
+            Assert.That(half, Is.GreaterThan(0f).And.LessThan(full));
+            Assert.That(closed, Is.Zero);
+        });
+    }
+
+    [Test]
     public void SeveralHalfAreaPortalsFromOneCell_StillCannotOverdraw()
     {
         var config = CreateConfig();
-        config.BulkFlowCoefficient = 0.5f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.5f });
         using var world = new AtmosWorld(config);
         var simulation = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(simulation);
@@ -393,7 +425,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void WorldCheckpoint_RestoresTopologyHandlesAndSimulationState()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(first);
@@ -429,7 +461,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void WorldCheckpoint_RestoresPendingLinkActivation()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(first);
@@ -538,7 +570,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void PortalAndOrdinaryNeighbor_DoNotOverdrawTheirSharedSource()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var local = world.CreateSimulation(2, 1, 1);
         var remote = world.CreateSimulation(1, 1, 1);
         var localChunk = local.CreateAndRegisterChunk(default);
@@ -569,7 +601,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void DockBatch_TransfersAcrossEveryPairAndUndocksAsOneUnit()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(2, 1, 1);
         var second = world.CreateSimulation(2, 1, 1);
         var firstChunk = first.CreateAndRegisterChunk(default);
@@ -633,7 +665,7 @@ public sealed class AtmosWorldTests
     [Test]
     public void ExplicitTransport_RunsAtTheSharedAdvectionBarrierBeforeLaterStages()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(first);
@@ -648,7 +680,7 @@ public sealed class AtmosWorldTests
         world.Solvers.Register(
             "observe-explicit-flow",
             _ => observedMoles = SimMetrics.TotalMoles(second, target),
-            after: AtmosBuiltInSolvers.ExplicitGasTransport);
+            after: NumosStages.ExplicitGasTransport);
 
         world.Tick();
 
@@ -659,9 +691,9 @@ public sealed class AtmosWorldTests
     public void ThermalOnlyPortal_UsesThermodynamicsCadenceAndConservesEnergy()
     {
         var config = CreateConfig();
-        config.ThermalConductance = 1f;
-        config.BulkFlowCoefficient = 0f;
-        using var world = new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        config.WithThermal(t => new(t) { ThermalConductance = 1f });
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        using var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var firstChunk = CreateOpenChunk(first);
@@ -702,8 +734,8 @@ public sealed class AtmosWorldTests
     public void DisabledExplicitThermalTransport_StopsThermalPortalTransport()
     {
         var config = CreateConfig();
-        config.ThermalConductance = 1f;
-        config.BulkFlowCoefficient = 0f;
+        config.WithThermal(t => new(t) { ThermalConductance = 1f });
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var world = new AtmosWorld(config);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
@@ -718,7 +750,7 @@ public sealed class AtmosWorldTests
             second.GetCellRef(secondChunk, 0),
             ExplicitLinkFlags.ThermalTransport);
 
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.ExplicitThermalTransport, false);
+        world.Solvers.SetEnabled(NumosStages.ExplicitThermalTransport, false);
 
         world.Tick();
         world.Tick();
@@ -734,9 +766,9 @@ public sealed class AtmosWorldTests
     public void DisabledThermodynamics_DoesNotStopThermalPortalTransport()
     {
         var config = CreateConfig();
-        config.ThermalConductance = 1f;
-        config.BulkFlowCoefficient = 0f;
-        using var world = new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        config.WithThermal(t => new(t) { ThermalConductance = 1f });
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        using var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var firstChunk = CreateOpenChunk(first);
@@ -751,7 +783,7 @@ public sealed class AtmosWorldTests
             ExplicitLinkFlags.ThermalTransport);
 
         // Portal thermal transport is its own stage, so disabling intra-chunk thermodynamics must leave it running.
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.Thermodynamics, false);
+        world.Solvers.SetEnabled(NumosStages.Thermodynamics, false);
 
         world.Tick();
         world.Tick();
@@ -767,16 +799,16 @@ public sealed class AtmosWorldTests
     {
         var config = new TestAtmosConfig
         {
-            ThermalConductance = 0f,
-            DefaultDiffusionCoefficient = 0f,
-            BulkFlowCoefficient = 0.25f
+            SolverConfigurations =
+            {
+                new GasTransportConfig { DefaultDiffusionCoefficient = 0f, BulkFlowCoefficient = 0.25f },
+                new ThermalConfig { ThermalConductance = 0f }
+            }
         };
 
         for (int gasId = 0; gasId < config.GasRegistry.Count; gasId++)
         {
-            var properties = config.GasRegistry[gasId];
-            properties.DiffusionCoefficient = 0f;
-            config.GasRegistry.Replace(gasId, properties);
+            config.GasRegistry.SetTransport(gasId, 0f);
         }
 
         return config;

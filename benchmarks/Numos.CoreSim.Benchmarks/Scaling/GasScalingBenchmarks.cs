@@ -43,7 +43,7 @@ public class GasScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Advection_GasScaling_SteadyState()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 
     /// <summary>
@@ -52,7 +52,7 @@ public class GasScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup(Target = nameof(Advection_GasScaling_Transient))]
     public void ResetTransient()
     {
-        Workload.Reset();
+        LegacyFlow.Reset();
     }
 
     /// <summary>
@@ -61,6 +61,6 @@ public class GasScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Advection_GasScaling_Transient()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 }

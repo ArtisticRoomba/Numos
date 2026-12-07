@@ -81,7 +81,7 @@ public partial class SimulationViewer
                 ImGuiTableFlags.SizingStretchSame))
         {
             ImGui.TableNextColumn();
-            ImGui.TextDisabled(Locale.GetString("timeline-selected-tick"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-selected-tick"));
             ImGui.SetNextItemWidth(-1f);
             if (InputTick("##timeline-selected-tick", ref selectedTick, 1, 10))
             {
@@ -93,7 +93,7 @@ public partial class SimulationViewer
             }
 
             ImGui.TableNextColumn();
-            ImGui.TextDisabled(Locale.GetString("timeline-visible-window"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-visible-window"));
             ImGui.SetNextItemWidth(-1f);
             float maximumSeconds = MathF.Max(
                 TimelineTiming.DefaultVisibleSeconds,
@@ -116,7 +116,7 @@ public partial class SimulationViewer
         if (_keepTimelinePlayheadCentered)
             CenterTimelinePlayhead(timeline);
 
-        ImGui.TextDisabled(Locale.GetString("timeline-first-visible-tick"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-first-visible-tick"));
         ImGui.SetNextItemWidth(-1f);
         ImGui.BeginDisabled(_keepTimelinePlayheadCentered);
         SliderTick(
@@ -174,9 +174,9 @@ public partial class SimulationViewer
         }
 
         ImGui.TableNextColumn();
-        ImGui.TextDisabled(Locale.GetString("timeline-branch"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-branch"));
         ImGui.TextUnformatted(branch.Name);
-        ImGui.TextDisabled(Locale.GetString("timeline-fork-tick", ("tick", branch.Fork.Tick)));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-fork-tick", ("tick", branch.Fork.Tick)));
         ImGui.TableNextColumn();
         DrawTimelinePositionField(Locale.GetString("timeline-start"), timeline.Start);
         ImGui.TableNextColumn();
@@ -184,15 +184,15 @@ public partial class SimulationViewer
         ImGui.TableNextColumn();
         DrawTimelinePositionField(Locale.GetString("timeline-selected"), timeline.Position);
         ImGui.TableNextColumn();
-        ImGui.TextDisabled(Locale.GetString("timeline-mode"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-mode"));
         if (timeline.IsInspecting)
         {
             ImGui.TextUnformatted(Locale.GetString("common-inspecting-history"));
-            ImGui.TextDisabled(Locale.GetString("timeline-read-only"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-read-only"));
         }
         else
         {
-            ImGui.TextColored(ViewerTheme.Running, Locale.GetString("timeline-live-recording"));
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, Locale.GetString("timeline-live-recording"));
         }
 
         ImGui.EndTable();
@@ -225,9 +225,9 @@ public partial class SimulationViewer
 
                 float forkX = rowStartX + nameWidth + columnGap;
                 ImGui.SameLine(forkX);
-                ImGui.TextDisabled(FormatForkTick(branch));
+                ImGuiExtensions.TextDisabledUnformatted(FormatForkTick(branch));
                 ImGui.SameLine(forkX + forkWidth + columnGap);
-                ImGui.TextDisabled(Locale.GetString("timeline-head-tick", ("tick", branch.Head.Tick)));
+                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-head-tick", ("tick", branch.Head.Tick)));
 
                 if (clicked)
                     SelectTimelineBranch(branch.Id);
@@ -259,9 +259,9 @@ public partial class SimulationViewer
 
     private static void DrawTimelinePositionField(string label, AtmosTimelinePosition position)
     {
-        ImGui.TextDisabled(label);
+        ImGuiExtensions.TextDisabledUnformatted(label);
         ImGui.TextUnformatted(Locale.GetString("timeline-tick", ("tick", position.Tick)));
-        ImGui.TextDisabled(Locale.GetString("timeline-through-operation", ("sequence", position.OperationSequence)));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-through-operation", ("sequence", position.OperationSequence)));
     }
 
     private void DrawTimelineTransport(WorkbenchTimelineFrame timeline)
@@ -352,9 +352,9 @@ public partial class SimulationViewer
                 ViewerTheme.SecondaryText)
         };
 
-        ImGui.TextDisabled(Locale.GetString("timeline-verification"));
-        ImGui.TextColored(stateColor, state);
-        ImGui.TextDisabled(explanation);
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-verification"));
+        ImGuiExtensions.TextColoredUnformatted(stateColor, state);
+        ImGuiExtensions.TextDisabledUnformatted(explanation);
     }
 
     private void DrawTimelineOperations(WorkbenchTimelineFrame timeline)
@@ -366,7 +366,7 @@ public partial class SimulationViewer
 
         ImGui.SeparatorText(Locale.GetString("timeline-done-in-tick", ("tick", timeline.Position.Tick), ("count", tickOperationCount)));
         if (tickOperationCount == 0)
-            ImGui.TextDisabled(Locale.GetString("timeline-no-external-operations-recorded"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-no-external-operations-recorded"));
         else
             DrawTickOperationList(group, tickOperationCount);
 
@@ -387,7 +387,7 @@ public partial class SimulationViewer
                 ImGui.EndTable();
             }
 
-            ImGui.TextWrapped(selected.Operation.ToString());
+            ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
             if (selected.Operation is AtmosWorldSimulationOperation { Operation: SetVoxelMixtureOperation mixture })
                 DrawRecordedMixture(mixture);
 
@@ -423,9 +423,9 @@ public partial class SimulationViewer
         }
 
         const float operationColumn = 72f;
-        ImGui.TextDisabled(Locale.GetString("timeline-order"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-order"));
         ImGui.SameLine(operationColumn);
-        ImGui.TextDisabled(Locale.GetString("timeline-operation"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-operation"));
         ImGui.Separator();
         float firstRowY = ImGui.GetCursorPosY();
 
@@ -437,7 +437,7 @@ public partial class SimulationViewer
         for (int index = first; index < last; index++)
         {
             var operation = _operationIndex.GetOperation(group, index);
-            ImGui.TextDisabled($"{index + 1}");
+            ImGuiExtensions.TextDisabledUnformatted($"{index + 1}");
             ImGui.SameLine(operationColumn);
             if (ImGui.Selectable(
                     $"{DescribeOperation(operation)}##operation-{operation.Sequence}",
@@ -456,7 +456,7 @@ public partial class SimulationViewer
     {
         if (mixture.Gases.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("timeline-recorded-mixture-empty"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-recorded-mixture-empty"));
             return;
         }
 
@@ -477,7 +477,7 @@ public partial class SimulationViewer
 
             // The cell is rounded for reading; replay compares the exact recorded value.
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
-                ImGui.SetTooltip(Locale.GetString("timeline-recorded-amount", ("amount", FormatRecordedFloat(gas.Moles))));
+                ImGuiExtensions.TooltipUnformatted(Locale.GetString("timeline-recorded-amount", ("amount", FormatRecordedFloat(gas.Moles))));
         }
     }
 
@@ -503,9 +503,9 @@ public partial class SimulationViewer
             .Select(static solver => new SolverStageRow(
                 solver.Name,
                 solver.Enabled,
-                solver.Kind == AtmosWorldSolverKind.BuiltIn
-                    ? Locale.GetString("timeline-built-in")
-                    : Locale.GetString("common-custom")))
+                solver.Kind == AtmosWorldSolverKind.Catalog
+                    ? Locale.GetString("solver-kind-catalog")
+                    : Locale.GetString("solver-kind-host")))
             .ToArray();
 
         DrawSolverStageTable("InitialSolvers##replay", rows);
@@ -547,7 +547,7 @@ public partial class SimulationViewer
         {
             ImGui.TableNextRow();
             ImGui.TableSetColumnIndex(0);
-            ImGui.TextDisabled((i + 1).ToString(CultureInfo.InvariantCulture));
+            ImGuiExtensions.TextDisabledUnformatted((i + 1).ToString(CultureInfo.InvariantCulture));
             ImGui.TableSetColumnIndex(1);
             ImGui.TextUnformatted(rows[i].Name);
             if (showKind)
@@ -561,33 +561,11 @@ public partial class SimulationViewer
         }
     }
 
-    private static void DrawRecordedConfiguration(AtmosConfigSnapshot config)
+    private static void DrawRecordedConfiguration(AtmosConfigSnapshot snapshot)
     {
         if (!ImGui.TreeNode(Locale.GetString("replay-applied-configuration"))) return;
 
-        (AtmosConfigFieldInfo Field, string Value)[] settings =
-        [
-            (AtmosConfigFields.GlobalTemperature, FormatRecordedFloat(config.GlobalTemperature)),
-            (AtmosConfigFields.DefaultTemperatureFallback, FormatRecordedFloat(config.DefaultTemperatureFallback)),
-            (AtmosConfigFields.DefaultMolarHeatCapacityAtConstantVolume,
-                FormatRecordedFloat(config.DefaultMolarHeatCapacityAtConstantVolume)),
-            (AtmosConfigFields.VoxelVolume, FormatRecordedFloat(config.VoxelVolume)),
-            (AtmosConfigFields.SaturationReferencePressure, FormatRecordedPressure(config.SaturationReferencePressure)),
-            (AtmosConfigFields.DefaultDiffusionCoefficient, FormatRecordedFloat(config.DefaultDiffusionCoefficient)),
-            (AtmosConfigFields.SpaceTemperature, FormatRecordedFloat(config.SpaceTemperature)),
-            (AtmosConfigFields.BulkFlowCoefficient, FormatRecordedFloat(config.BulkFlowCoefficient)),
-            (AtmosConfigFields.VacuumThreshold, FormatRecordedPressure(config.VacuumThreshold)),
-            (AtmosConfigFields.SleepDelay, FormatRecordedFloat(config.SleepDelay)),
-            (AtmosConfigFields.SleepEpsilon, FormatRecordedFloat(config.SleepEpsilon)),
-            (AtmosConfigFields.ThermalConductance, FormatRecordedFloat(config.ThermalConductance)),
-            (AtmosConfigFields.CondensationRateFactor, FormatRecordedFloat(config.CondensationRateFactor)),
-            (AtmosConfigFields.MaxPressureTransferFractionPerNeighbor,
-                FormatRecordedFloat(config.MaxPressureTransferFractionPerNeighbor)),
-            (AtmosConfigFields.AccumulatorWakeThreshold, FormatRecordedPressure(config.AccumulatorWakeThreshold)),
-            (AtmosConfigFields.AccumulatorMaxAliveTicks,
-                config.AccumulatorMaxAliveTicks.ToString(CultureInfo.InvariantCulture))
-        ];
-
+        var config = new AtmosConfig(snapshot);
         using (var configTable = ImGuiExtensions.BeginTable("RecordedConfig##replay", 3, ReplayRecordTableFlags))
         {
             if (configTable.IsVisible)
@@ -596,74 +574,31 @@ public partial class SimulationViewer
                 ImGui.TableSetupColumn(Locale.GetString("replay-configuration-column-value"));
                 ImGui.TableSetupColumn(Locale.GetString("replay-configuration-column-unit"));
                 ImGui.TableHeadersRow();
-                foreach ((var field, string value) in settings)
-                {
-                    ImGui.TableNextRow();
-                    ImGui.TableSetColumnIndex(0);
-                    ImGui.TextUnformatted(field.Label);
-                    ImGui.TableSetColumnIndex(1);
-                    ImGuiExtensions.TextRightAligned(value);
-                    ImGui.TableSetColumnIndex(2);
-                    ImGui.TextDisabled(field.Unit);
-                }
+                DrawRecordedMembers(ConfigLabels.AtmosKey, AtmosConfigEditor.GetAtmosConfigMembers(config));
+                foreach (var configuration in AtmosConfigEditor.GetSolverConfigurations(config))
+                    DrawRecordedMembers(configuration.Key, configuration.Members);
             }
         }
 
-        ImGui.TextDisabled(Locale.GetString("replay-gas-registry"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("replay-gas-registry"));
         if (config.GasRegistry.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("replay-no-gases-registered"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("replay-no-gases-registered"));
         }
         else
         {
-            using var registryTable = ImGuiExtensions.BeginTable(
-                "RecordedGasRegistry##replay",
-                8,
-                ReplayRecordTableFlags);
-
-            if (registryTable.IsVisible)
-            {
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-id"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-name"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-heat-capacity"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-diffusion"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-boiling-point"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-condensation"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-latent-heat"));
-                ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-liquid-id"));
-                ImGui.TableHeadersRow();
-                for (int id = 0; id < config.GasRegistry.Count; id++)
-                {
-                    var gas = config.GasRegistry[id];
-                    ImGui.TableNextRow();
-                    ImGui.TableSetColumnIndex(0);
-                    ImGuiExtensions.TextRightAligned(id.ToString(CultureInfo.InvariantCulture));
-                    ImGui.TableSetColumnIndex(1);
-                    ImGui.TextUnformatted(gas.Name);
-                    ImGui.TableSetColumnIndex(2);
-                    ImGuiExtensions.TextRightAligned(FormatRecordedFloat(gas.MolarHeatCapacityAtConstantVolume));
-                    ImGui.TableSetColumnIndex(3);
-                    ImGuiExtensions.TextRightAligned(FormatRecordedFloat(gas.DiffusionCoefficient));
-                    ImGui.TableSetColumnIndex(4);
-                    ImGuiExtensions.TextRightAligned(FormatRecordedFloat(gas.BoilingPoint));
-                    ImGui.TableSetColumnIndex(5);
-                    ImGui.TextUnformatted(gas.CondensationEnabled ? Locale.GetString("common-yes") : Locale.GetString("common-no"));
-                    ImGui.TableSetColumnIndex(6);
-                    ImGuiExtensions.TextRightAligned(FormatRecordedFloat(gas.MolarEnthalpyOfVaporization));
-                    ImGui.TableSetColumnIndex(7);
-                    ImGuiExtensions.TextRightAligned(gas.LiquidId.ToString(CultureInfo.InvariantCulture));
-                }
-            }
+            DrawRecordedGases(config.GasRegistry);
+            DrawRecordedGasComponents(config);
         }
 
         using (var solverTable = ImGuiExtensions.BeginDefinitionTable("RecordedSolvers##replay"))
         {
             if (solverTable.IsVisible)
             {
-                if (config.SolverConfigurations.Count == 0)
+                if (snapshot.SolverConfigurations.Count == 0)
                     ImGuiExtensions.DefinitionRow(Locale.GetString("replay-solver-configurations"), Locale.GetString("common-none"));
 
-                foreach (var solverConfiguration in config.SolverConfigurations)
+                foreach (var solverConfiguration in snapshot.SolverConfigurations)
                     ImGuiExtensions.DefinitionRow(Locale.GetString("replay-solver-configuration"), solverConfiguration.Key);
             }
         }
@@ -672,14 +607,103 @@ public partial class SimulationViewer
     }
 
     /// <summary>
+    ///     Draws one setting, value, and unit row per member, labelled with the section title and the member label.
+    /// </summary>
+    private static void DrawRecordedMembers(string key, IReadOnlyList<WorkbenchStateMember> members)
+    {
+        string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, key);
+        foreach (var member in members)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.TextUnformatted(title + ": " + ConfigLabels.GetLabel(ConfigLabelKind.Config, key, member));
+            ImGui.TableSetColumnIndex(1);
+            ImGuiExtensions.TextRightAligned(FormatRecordedMember(member));
+            ImGui.TableSetColumnIndex(2);
+            ImGuiExtensions.TextDisabledUnformatted(ConfigLabels.GetUnit(member) ?? string.Empty);
+        }
+    }
+
+    private static void DrawRecordedGases(GasRegistry registry)
+    {
+        using var registryTable = ImGuiExtensions.BeginTable("RecordedGasRegistry##replay", 4, ReplayRecordTableFlags);
+        if (!registryTable.IsVisible)
+            return;
+
+        ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-id"));
+        ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-name"));
+        ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-heat-capacity"));
+        ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-liquid-id"));
+        ImGui.TableHeadersRow();
+        for (int id = 0; id < registry.Count; id++)
+        {
+            var gas = registry[id];
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGuiExtensions.TextRightAligned(id.ToString(CultureInfo.InvariantCulture));
+            ImGui.TableSetColumnIndex(1);
+            ImGui.TextUnformatted(gas.Name);
+            ImGui.TableSetColumnIndex(2);
+            ImGuiExtensions.TextRightAligned(FormatRecordedFloat(gas.MolarHeatCapacityAtConstantVolume));
+            ImGui.TableSetColumnIndex(3);
+            ImGuiExtensions.TextRightAligned(gas.LiquidId.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>
+    ///     Draws one row per member of each component of each gas.
+    /// </summary>
+    private static void DrawRecordedGasComponents(AtmosConfig config)
+    {
+        using var componentTable = ImGuiExtensions.BeginTable("RecordedGasComponents##replay", 4, ReplayRecordTableFlags);
+        if (!componentTable.IsVisible)
+            return;
+
+        ImGui.TableSetupColumn(Locale.GetString("replay-gas-column-id"));
+        ImGui.TableSetupColumn(Locale.GetString("replay-configuration-column-setting"));
+        ImGui.TableSetupColumn(Locale.GetString("replay-configuration-column-value"));
+        ImGui.TableSetupColumn(Locale.GetString("replay-configuration-column-unit"));
+        ImGui.TableHeadersRow();
+        bool any = false;
+        for (int id = 0; id < config.GasRegistry.Count; id++)
+        {
+            foreach (var component in AtmosConfigEditor.GetGasComponents(config, id))
+            {
+                string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, component.Key);
+                foreach (var member in component.Members)
+                {
+                    any = true;
+                    ImGui.TableNextRow();
+                    ImGui.TableSetColumnIndex(0);
+                    ImGuiExtensions.TextRightAligned(id.ToString(CultureInfo.InvariantCulture));
+                    ImGui.TableSetColumnIndex(1);
+                    ImGui.TextUnformatted(title + ": " + ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, component.Key, member));
+                    ImGui.TableSetColumnIndex(2);
+                    ImGuiExtensions.TextRightAligned(FormatRecordedMember(member));
+                    ImGui.TableSetColumnIndex(3);
+                    ImGuiExtensions.TextDisabledUnformatted(ConfigLabels.GetUnit(member) ?? string.Empty);
+                }
+            }
+        }
+
+        if (any)
+            return;
+
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(1);
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("replay-no-gas-components"));
+    }
+
+    // Member text is invariant and round-trips a float, so rounding cannot hide a mismatch.
+    private static string FormatRecordedMember(WorkbenchStateMember member)
+    {
+        return member.ItemCount is { } count ? Locale.GetString("config-item-count", ("count", count)) : member.Text;
+    }
+
+    /// <summary>
     ///     Shortest text that parses back to the same float, for views of recorded state where rounding could hide a
     ///     mismatch.
     /// </summary>
-    private static string FormatRecordedPressure(float pascals)
-    {
-        return (pascals * (double)QuantityFormat.KilopascalsPerPascal).ToString("R", CultureInfo.InvariantCulture);
-    }
-
     private static string FormatRecordedFloat(float value)
     {
         return value.ToString("R", CultureInfo.InvariantCulture);
@@ -768,7 +792,7 @@ public partial class SimulationViewer
                 mouse.Y >= origin.Y + plotBottom - 4f &&
                 mouse.Y <= origin.Y + plotBottom + 4f)
             {
-                ImGui.SetTooltip(
+                ImGuiExtensions.TooltipUnformatted(
                     Locale.GetString(
                         "replay-restorable-tick-range-tooltip",
                         ("startTick", timeline.Start.Tick),
@@ -808,7 +832,7 @@ public partial class SimulationViewer
                 ImGui.GetMousePos().Y < origin.Y + plotBottom)
             {
                 var first = _operationIndex.GetFirstOperation(visibleGroup);
-                ImGui.SetTooltip(
+                ImGuiExtensions.TooltipUnformatted(
                     operationCount == 1
                         ? Locale.GetString("replay-single-operation-tooltip", ("code", first.Code), ("tick", operationTick))
                         : Locale.GetString("replay-multiple-operations-tooltip", ("count", operationCount), ("tick", operationTick)));
@@ -853,7 +877,7 @@ public partial class SimulationViewer
                 if (divergent)
                     tooltip += "\n" + Locale.GetString("replay-divergent-checkpoint-tooltip");
 
-                ImGui.SetTooltip(tooltip);
+                ImGuiExtensions.TooltipUnformatted(tooltip);
                 if (ImGui.IsMouseClicked(ImGuiMouseButton.Left)) checkpointTarget = point.Hash.Position;
             }
         }
@@ -1053,7 +1077,7 @@ public partial class SimulationViewer
             if (mouse.Y >= origin.Y + headerHeight && (uint)hoveredRow < (uint)branches.Count)
             {
                 var hoveredBranch = branches[hoveredRow];
-                ImGui.SetTooltip(
+                ImGuiExtensions.TooltipUnformatted(
                     Locale.GetString(
                         "replay-branch-history-tooltip",
                         ("name", hoveredBranch.Name),

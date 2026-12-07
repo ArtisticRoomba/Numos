@@ -23,6 +23,7 @@
     -->
     <ItemGroup>
         <ProjectReference Include="..\FireMod\FireMod.csproj"/>
+        <ProjectReference Include="..\..\..\src\Numos.Solvers\Numos.Solvers.csproj"/>
         <ProjectReference Include="..\..\..\src\Numos.Testing\Numos.Testing.csproj"/>
         <ProjectReference Include="..\..\..\src\Numos.API.Generators\Numos.API.Generators.csproj"
                           OutputItemType="Analyzer"

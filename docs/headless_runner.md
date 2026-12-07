@@ -10,8 +10,11 @@ compact JSON response on standard output. The session log works like the output 
 runner writes it to standard error and also serves it through the `getLog` operation. You can parse or diff stdout
 directly.
 
-This is protocol version 2. It replaces version 1, which could drive only one `AtmosSimulation`. Version 2 works on a
-project with a world, several simulations, a timeline, and replay files.
+This is protocol version 3. It works on a project with a world, several simulations, a timeline, and replay files.
+Momentum is the `numos/euler-flow/momentum` chunk component, so a client writes it with the generic `setChunkField`
+operation, as it writes any other chunk field. Configuration values, solver configurations, and gas components are
+addressed by their keys and declared member names, so a solver package's settings work the same way as the Numos ones.
+`listSolvers` reports each stage's `kind` as `"catalog"` or `"host"`. `listSolverCatalog` lists the built-in stages too.
 
 ## Running the runner
 
@@ -109,10 +112,10 @@ The command line prints each response. Its exit code is 1 when any response has 
 Every request needs a version, an id, and an operation:
 
 ```json
-{"protocolVersion":2,"id":"create","op":"createProject","chunkDimensions":{"x":2,"y":1,"z":1}}
+{"protocolVersion":3,"id":"create","op":"createProject","chunkDimensions":{"x":2,"y":1,"z":1}}
 ```
 
-- `protocolVersion` must be `2`.
+- `protocolVersion` must be `3`.
 - `id` is a nonblank string. The runner copies it to the response.
 - `op` selects an operation from the tables below.
 - `simulation` is a name or a numeric id. It is optional on the chunk and voxel operations, `editRegion`,
@@ -156,23 +159,23 @@ An unreadable script also produces one error response with code `scriptUnavailab
 | --- | --- |
 | `invalidJson` | The line is not valid JSON. |
 | `invalidRequest` | The JSON does not match the schema, or it holds a property the operation does not take. |
-| `unsupportedProtocol` | `protocolVersion` is not `2`. |
+| `unsupportedProtocol` | `protocolVersion` is not `3`. |
 | `missingProperty` | A required property is missing. |
 | `unknownOperation` | `op` is not an operation name. |
 | `simulationNotCreated` | The operation needs a project or an active simulation. |
 | `simulationNotFound` | The `simulation` name or id matches nothing. |
 | `invalidGas` | A gas definition is invalid. |
-| `invalidTransportModel` | `transportModel` is neither `euler` nor `legacy`. |
-| `invalidConfig` | A configuration patch holds a value the protocol cannot map, such as an unknown `eulerFlow.reconstruction`. |
+| `unknownLayout` | No solver layout in the layout catalog has the `layout` name. |
+| `configNotFound` | No solver configuration type is registered under the key. |
 | `gasNotFound` | A gas id is not in the registry. |
-| `fieldNotFound` | A field name is unknown. |
+| `fieldNotFound` | A field name is unknown, or `setChunkField` names no registered chunk field with a number or boolean element type. |
 | `invalidRegion` | A region has `max` below `min`. |
 | `invalidTickCount` | `tick` has both or neither of `count` and `seconds`, or the tick count of `tick` or `verifyDeterminism` is outside 1 to 1000000. |
 | `solverNotFound` | No solver stage has that name, or no class solver for the state commands. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name. |
-| `memberNotFound` | The class solver or simulation component has no state member with that name. |
+| `memberNotFound` | The class solver, simulation component, configuration, or gas component has no state member with that name. |
 | `memberReadOnly` | Tools cannot write that state member. |
-| `invalidValue` | A state member value does not parse for the member's type. |
-| `componentNotFound` | The simulation holds no simulation component with that key. |
+| `invalidValue` | A state member value does not parse for the member's type or is outside its range, or a `setChunkField` value does not fit the field's element type. |
+| `componentNotFound` | The simulation holds no simulation component with that key, no gas component type is registered under it, or `updateGas` removes a component that the gas does not hold. |
 | `branchNotFound` | No branch has that id. |
 | `ioError` | A file operation failed, such as saving over an existing replay. |
 | `operationRejected` | Numos rejected the operation or its arguments. |
@@ -200,19 +203,24 @@ second and velocity is in metres per second.
 | --- | --- | --- |
 | `hello` | None | Returns the protocol number, the host name and version (with the commit), and the CoreSim version. |
 | `getLog` | optional `afterSequence`, `maxEntries`, `minLevel` | Returns session log entries. |
-| `createProject` | `name`, `chunkDimensions`, `includeDefaultGases` (default `false`), `config`, `gases`, `transportModel`, `tickRate` (default 960) | Replaces the open project with an empty one at tick zero. |
+| `createProject` | `name`, `chunkDimensions`, `includeDefaultGases` (default `false`), `config`, `solverConfig`, `gases`, `layout`, `tickRate` (default 960) | Replaces the open project with an empty one at tick zero. |
+| `listLayouts` | None | Returns `layouts`, the names in the layout catalog in ordinal order, and `defaultLayout`, the name a new project gets without `layout`. |
 | `closeProject` | None | Closes the project. |
 | `exit` | None | Closes the project, responds, and stops reading input. In socket mode it stops the server. |
 
-`createProject` builds the new project first. The old project stays open if the new one fails.
+`createProject` builds the new project first. The old project stays open if a value fails its checks or the new world
+cannot be built.
 
-`transportModel` picks which built-in stages move gas. `"euler"` (the default) is compressible Euler flow. `"legacy"` is
-the pressure-relaxation stages `derived-refresh`, `advection`, and `boundary-flow`. `createProject` and `resetSolvers` read it. Any other
-value fails with `invalidTransportModel`. The model is part of the recorded stage list, so a script that pins legacy
-numbers must say `"legacy"` and not rely on the default.
+`layout` names the `AtmosSolverLayoutCatalog` layout that fills the stage list. The match is ordinal. Without it the
+project gets the catalog default, `"euler"` unless the host set a different one. A name that the catalog does not hold
+fails with `unknownLayout`. `listLayouts` gives the names. `Numos.Solvers` registers two layouts. `"euler"` is
+compressible Euler flow (`NumosLayouts.Euler`). `"legacy"` is the pressure-relaxation stages `advection` and
+`boundary-flow` (`NumosLayouts.Legacy`). A solver package that the host loads can register more. The stage list is
+recorded, so a script that pins legacy numbers must say `"legacy"` and not rely on the default.
 
 `tickRate` is the number of ticks per second of atmospheric time. The default is 960. It must be a multiple of 20 from 20
-to 100000. Any other value fails with `invalidRequest`.
+to 100000, so stage rates of 10 and 20 runs per second get whole tick intervals. Any other value fails with
+`invalidRequest`.
 
 `getLog` returns entries in sequence order. `afterSequence` (default `0`) skips entries up to that sequence number.
 `maxEntries` (default 200, maximum 5000) caps the reply, and `more` is `true` when entries remain. `minLevel` is
@@ -244,16 +252,26 @@ The default gases add a `GasReactionConfig` solver configuration. A replay file 
 | `fillChunk` | `position`, `classification` | Sets every voxel of a chunk. |
 | `setVoxelClassification` | `position`, local `voxel`, `classification` | Sets one voxel. |
 | `setVoxelTemperature` | `position`, local `voxel`, `temperatureK` | Sets the stored temperature. |
-| `setVoxelMomentum` | `position`, local `voxel`, `momentumX`, `momentumY`, `momentumZ` | Sets the total momentum of the voxel's gas in kg·m/s. |
+| `setChunkField` | `position`, `key`, local `voxel` or element `index`, `value` | Writes one element or a run of elements of a registered rollback chunk field. |
 | `injectGas` | `position`, local `voxel`, `gasId`, `moles`, `temperatureK`, optional `vent` | Adds gas to an air voxel. |
 | `clearVoxelGas` | `position`, local `voxel` | Removes the gas from one voxel. |
 
 All of these take the optional `simulation`.
 
-`setVoxelMomentum` stores momentum, not velocity. The reported velocity is that momentum divided by the gas mass in the
-voxel (moles times `molarMassKgPerMol`, or `referenceMolarMassKgPerMol` for gases without one). Inject gas first, then
-multiply the velocity you want by that mass. The call has no effect on solid, void, or empty voxels. The runner rejects
-non-finite components with `operationRejected`.
+`setChunkField` finds the field by its key. The element type must be a number type or `bool`. `voxel` gives the first
+element as local voxel coordinates, and `index` gives it as an element index. `value` is one JSON value, or an array
+that fills consecutive elements. The write is recorded and advances the chunk's revision. The runner then wakes the
+chunk, so a sleeping chunk runs again.
+
+Momentum is the `numos/euler-flow/momentum` chunk component, one field per axis: `numos/euler-flow/momentum/X`, `/Y`,
+and `/Z`. Each holds the total momentum of the voxel's gas in kg·m/s, not a velocity. The reported velocity is that
+momentum divided by the gas mass in the voxel (moles times `molarMassKgPerMol`, or `referenceMolarMassKgPerMol` for
+gases without one). Inject gas first, then multiply the velocity you want by that mass. `euler-flow` treats momentum on
+a solid, void, or empty voxel as zero, and the same for a non-finite value.
+
+```json
+{"protocolVersion":3,"id":"push","op":"setChunkField","position":{"x":0,"y":0,"z":0},"key":"numos/euler-flow/momentum/X","voxel":{"x":0,"y":0,"z":0},"value":0.06}
+```
 
 `injectGas` adds the gas with its internal energy by default. Set `vent` to `true` to add it as a vent does, with its
 enthalpy. An empty voxel then settles at gamma times `temperatureK`. Use `vent` for pressurized sources, because a
@@ -324,7 +342,7 @@ and void voxels. The velocity fields are zero in a voxel with no gas.
 The runner reads the density over the region plus a one-voxel halo, and the halo can lie in a neighboring chunk. A
 voxel on a chunk border therefore gets the same gradient as one inside a chunk. Each axis uses a central difference when
 both neighbors have air. It uses a one-sided difference when a neighbor is solid, void, or missing. It uses zero when
-neither has air. The voxel edge is the cube root of `voxelVolumeM3`.
+neither has air. The voxel edge is the cube root of `VoxelVolume`.
 
 `schlieren` is `exp(-k * g / g_ref)`, where `g` is `densityGradient` and `k` is 15 by default. Values of `k` from 10 to
 20 draw shocks as thin dark lines. The reference `g_ref` is the largest gradient inside the exported region or slice.
@@ -363,13 +381,13 @@ The files use NumPy format version 1.0, little-endian `float32`. Load one with `
 `result.export.files` has the `path`, the `shape`, the `unit`, and the `min` and `max` of the finite values.
 
 ```json
-{"protocolVersion":2,"id":"p","op":"exportField","fields":["pressure","temperature"],"region":{"min":{"x":0,"y":0,"z":0},"max":{"x":2399,"y":149,"z":0}},"path":"out/duct-{field}.npy"}
+{"protocolVersion":3,"id":"p","op":"exportField","fields":["pressure","temperature"],"region":{"min":{"x":0,"y":0,"z":0},"max":{"x":2399,"y":149,"z":0}},"path":"out/duct-{field}.npy"}
 ```
 
 `tick` accepts a `probes` object. It takes an optional `schlierenReference` for `schlieren` columns:
 
 ```json
-{"protocolVersion":2,"id":"run","op":"tick","count":2000,"probes":{"points":[{"name":"wall1","voxel":{"x":100,"y":1,"z":0}}],"fields":["pressure"],"path":"out/probes.csv","every":10}}
+{"protocolVersion":3,"id":"run","op":"tick","count":2000,"probes":{"points":[{"name":"wall1","voxel":{"x":100,"y":1,"z":0}}],"fields":["pressure"],"path":"out/probes.csv","every":10}}
 ```
 
 The file is a CSV with the columns `tick`, `timeSeconds`, and then `name.field` for each probe and field, in the order
@@ -398,48 +416,86 @@ without a chunk are black.
 | --- | --- | --- |
 | `addGas` | `gas` definition | Appends a gas. `result.gasId` is its id. |
 | `removeGas` | `gasId` | Removes a gas that no chunk has used yet. |
+| `updateGas` | `gasId`, `components`, `removeComponents` | Adds, changes, and removes the gas components of a registered gas. |
 | `listGases` | None | Lists the registry. |
-| `updateConfig` | `config` patch | Applies a configuration change. |
+| `updateConfig` | `config`, `solverConfig` | Sets the given members. |
 | `getConfig` | None | Returns the configuration and the registry. |
+| `describeConfig` | None | Lists every configuration member, solver configuration, and gas component type with its members. |
+| `resetSolverConfig` | `key` | Removes one solver configuration entry, so its stages use their defaults. |
 
-A gas definition has a `name` and the fields `molarHeatCapacityAtConstantVolume`, `boilingPointK`,
-`condensationEnabled`, `molarEnthalpyOfVaporization`, `liquidId`, `diffusionCoefficient`, and `molarMassKgPerMol`. Gas ids
-follow insertion order and stay stable. A molar mass of 0 or an omitted one means unknown. Such a gas weighs
-`referenceMolarMassKgPerMol`.
+A configuration has three parts, and each is addressed by name. `config` holds `AtmosConfig` members by declared
+name. `solverConfig` holds solver configurations by key, and each one holds members by declared name. A gas
+definition's `components` holds gas components the same way. A solver package's configurations and components appear
+here as soon as its assembly runs, with no runner change.
 
-A configuration patch accepts these fields. Omitted fields keep their value. The runner rejects a value outside the
-domain of its field, such as a negative `bulkFlowCoefficient`.
+```json
+{"protocolVersion":3,"id":"create","op":"createProject","layout":"legacy","chunkDimensions":{"x":2,"y":1,"z":1},
+ "config":{"VoxelVolume":8.31446262,"DefaultTemperatureFallback":300},
+ "solverConfig":{"numos/gas-transport":{"BulkFlowCoefficient":0.25,"SleepDelay":1e9},"numos/thermal":{"ThermalConductance":0.05}},
+ "gases":[{"name":"Air","molarHeatCapacityAtConstantVolume":20.786,"molarMassKgPerMol":0.02897,
+           "components":{"numos/gas/transport":{"DiffusionCoefficient":0.02,"ThermalConductivity":0.024}}}]}
+{"protocolVersion":3,"id":"faster","op":"updateConfig","solverConfig":{"numos/euler-flow":{"MaxSubstepsPerSecond":20000}}}
+```
 
-`globalTemperatureK`, `defaultTemperatureFallbackK`, `defaultMolarHeatCapacityAtConstantVolume`, `voxelVolumeM3`,
-`saturationReferencePressurePa`, `defaultDiffusionCoefficient`, `spaceTemperatureK`, `bulkFlowCoefficient`,
-`vacuumThresholdPa`, `sleepDelay`, `sleepEpsilonPercent`, `thermalConductance`, `condensationRateFactor`,
-`maxPressureTransferFractionPerNeighbor`, `accumulatorWakeThresholdPa`, `accumulatorMaxAliveTicks`, `referenceMolarMassKgPerMol`,
-`randomSeed`.
+The example wraps the first request for reading. A script puts each request on one line.
 
-`randomSeed` is the seed of `AtmosWorldSolverContext.Random`. It takes any unsigned 64-bit integer. `getConfig` and
-the observation's `config` report it under the same name.
+A value is a JSON number, boolean, string, or `null`, as in `setSolverState`. Numbers keep their exact digits, an enum
+takes one of its names, and `null` works only on a nullable member. A member outside its declared `[Range]` fails with
+`invalidValue`. An unknown key fails with `configNotFound` or `componentNotFound`, and an unknown member with
+`memberNotFound`. Collection members, such as the reaction lists of `numos/gas-reactions`, are read-only to tools and
+fail with `memberReadOnly`. Each error message names the key and the member.
 
-The `eulerFlow` object holds the Euler transport settings: `courantNumber`, `maxSubstepsPerSecond`, `velocityFloorMps`,
-`sleepSpeedMps`, `settlePeriod`, `maxVelocityMps`, `wakePressureDeltaPa`, `allMachCorrection`, `reconstruction`
-(`"firstOrder"`), `momentumDampingPerSecond`, `defaultLinkAreaFraction`, `maxSoundSpeedReduction`, `fullSpeedPressureJumpPa`, and
-`fullSpeedVelocityMps`. A patch replaces the `EulerFlowConfig` entry
-with a copy that applies the given fields. Omitted fields keep the entry's value, or the library default when the session has no entry.
-The runner rejects an `eulerFlow` value outside the domain of its field, such as a `courantNumber` above 1.
-The observation reports `config.eulerFlow` with the same names. It is absent while the session has no entry. The solver
-then runs with its defaults.
+The runner checks every value of a request before it applies any. `updateConfig` and `updateGas` then apply all of
+their edits as one recorded configuration change, in request order. If the world rejects the result, nothing changes.
+`createProject` sets `config` and `solverConfig` before the new world exists, so they record no configuration change.
+If the world rejects them, the old project stays open.
 
-Defaults change between versions. Set every field a study depends on.
+A solver configuration that the configuration does not hold runs with its registered default. Setting one member adds
+the default with that member changed. `resetSolverConfig` removes the entry and reports `changed`. It fails with
+`configNotFound` for a key that is neither registered nor held.
+
+A gas definition has a `name`, `molarHeatCapacityAtConstantVolume`, `liquidId`, `molarMassKgPerMol`, and optional
+`components`. A component takes the tool default of `NumosToolDefaults.TryCreateGasComponent` for each member the
+object leaves out, the same default as `updateGas`. Gas ids follow insertion
+order and stay stable. A molar mass of 0 or an omitted one means unknown. Such a gas weighs `ReferenceMolarMass`.
+`numos/gas/transport` holds `DiffusionCoefficient` and `ThermalConductivity`. `numos/gas/phase-change` holds
+`BoilingPoint`, `CondensationEnabled`, and `MolarEnthalpyOfVaporization`. A gas without a component behaves the same
+as one whose members are all 0.
+
+`updateGas` changes the components of the gas with id `gasId`. `components` has the shape of a gas definition's
+`components`. A key that the gas holds gets the given members. A key that the gas does not hold is added with the
+tool default of `NumosToolDefaults.TryCreateGasComponent`, then gets the given members, so `{}` adds the default. `removeComponents` is an array of keys to
+remove. The request needs one of the two. A key in both fails with `invalidRequest`, and a removed key that the gas
+does not hold fails with `componentNotFound`. The result has `changed`.
+
+```json
+{"protocolVersion":3,"id":"components","op":"updateGas","gasId":0,"components":{"numos/gas/transport":{"ThermalConductivity":0.03}},"removeComponents":["numos/gas/phase-change"]}
+```
+
+`getConfig`, `listGases`, and the observation report the configuration in the same shape. `config.members` holds the
+scalar `AtmosConfig` members, and `config.solverConfig` the scalar members of each entry the configuration holds. A key
+without an entry is absent. Each gas lists its `components` by key. `RandomSeed` is the seed of
+`AtmosWorldSolverContext.Random` and takes any unsigned 64-bit integer.
+
+`describeConfig` returns `configMembers`, `solverConfigs`, and `gasComponentTypes`. Each solver configuration has
+`key`, `present`, and `members`, which show the registered default while `present` is `false`. Each gas component type
+has `key` and `members` with the tool default values. A member has the fields of a solver state member (see the next
+section) and, when the declaration gives them, `description`, `minimum`, `maximum`, `minimumExclusive`,
+`maximumExclusive`, and `itemCount`. A bound at the largest `double` is left out. `listSolverCatalog` lists the keys each
+stage reads in `configurations`.
+
+Defaults change between versions. Set every member a study depends on.
 
 ### Solvers and topology
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
-| `listSolvers` | None | Lists the stages in execution order. Each entry has `name`, `isEnabled`, `kind`, and `interval` in ticks. |
+| `listSolvers` | None | Lists the stages in execution order. Each entry has `name`, `isEnabled`, `kind` (`"catalog"` or `"host"`), and `interval` in ticks. |
 | `setSolverEnabled` | `solver`, `enabled` | Enables or disables a stage. |
 | `setSolverInterval` | `solver`, `interval` | Sets how many ticks pass between runs of a stage. |
 | `setSolverLayout` | `stages` (array of `name`, `enabled`, optional `interval`) | Sets the order, enabled flags, and intervals of every stage in one step. |
-| `applyTransportPreset` | `transportModel` | Swaps the transport stages and keeps every other stage as it is. |
-| `resetSolvers` | optional `transportModel` | Restores the stage defaults of one transport model, or of the current one. |
+| `applyTransportPreset` | `layout` (`euler` or `legacy`) | Swaps the transport stages and keeps every other stage as it is. |
+| `resetSolvers` | optional `layout` | Restores the stage defaults of one layout, or of the project's layout. |
 | `createPortal` | `first`, `second`, optional `flags` and `areaFraction` | Links two voxels, possibly in different simulations. |
 | `createDock` | `first`, `second`, `rotation`, `flipU`, `flipV`, `flags`, optional `areaFraction` | Links two chunk faces voxel by voxel. |
 | `destroyLinkSet` | `linkSet` (`index`, `generation`) | Queues a portal or dock for removal. |
@@ -447,26 +503,31 @@ Defaults change between versions. Set every field a study depends on.
 
 The built-in stages, in default order, are `euler-flow`, `vacuum-cleanup`, `explicit-gas-transport`,
 `thermodynamics`, `explicit-thermal-transport`, `thermal-boundary`, and `gas-reactions`. The legacy model runs
-`derived-refresh`, `advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, and then the same last
-four. At 960 Hz `euler-flow` runs every 16 ticks by
+`advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, and then the same last four. At 960 Hz `euler-flow` runs every 16 ticks by
 default. Send `setSolverInterval` with an `interval` of 1 to run it on every tick.
 
-`setSolverLayout` lists every stage, and no name repeats. Each name is a built-in stage, a solver in the catalog
-(`AtmosSolverCatalog`), or a stage the world holds. Numos creates a built-in or catalog stage that the world does not
-hold. It drops a built-in or catalog stage that the list omits. A stage registered with `Register` must still appear.
+`setSolverLayout` lists every stage, and no name repeats. Each name is a solver in the catalog (`AtmosSolverCatalog`) or
+a stage the world holds. The built-in stages are catalog solvers. Numos creates a catalog stage that the world does not
+hold. It drops a catalog stage that the list omits. A host stage, which the host registered with `Register`, must still
+appear.
 A bad list fails with `operationRejected` and changes nothing. A project always records, and the world
-records a layout change, so a replay reproduces it. `applyTransportPreset` replaces `euler-flow` with `derived-refresh`, `advection`, and
-`boundary-flow` (or the reverse) at the same positions. `transportModel` is required there. Both commands report
+records a layout change, so a replay reproduces it. `applyTransportPreset` replaces `euler-flow` with `advection` and
+`boundary-flow` (or the reverse) at the same positions. `layout` is required there, and a layout other than `euler`
+or `legacy` fails with `unknownLayout`. Both commands report
 `changed: false` when the layout already matches. An `interval` of zero or a missing `interval` keeps the current
-interval of a registered stage and gives a new built-in stage its default. Give `derived-refresh`, `advection`, and `boundary-flow` one
+interval of a registered stage and gives a new catalog stage its default. Give `advection` and `boundary-flow` one
 interval, and give `thermodynamics` and `thermal-boundary` one interval. The stages hand data over within a tick.
 
-`resetSolvers` installs the default layout when the world holds only built-in stages. When it holds a catalog stage or
-a stage registered with `Register`, `resetSolvers` enables every stage, leaves the order alone, and returns
-`changed: false`. To drop a catalog stage, send `setSolverLayout` without it.
+When the world holds only catalog stages, `resetSolvers` installs the layout that `layout` names.
+Without it, it installs the layout that `createProject` used, even after `applyTransportPreset` changed the
+transport stages. A project from `loadReplay` has no such layout, so the reset uses the Numos layout of the transport
+model that the stage list runs, or the catalog default when the list runs neither model or both. Each stage gets its
+default interval, and `resetSolvers` drops each catalog stage outside that layout. When the
+world holds a host stage, `resetSolvers` enables every stage, leaves the order and the intervals alone, and returns
+`changed: false`.
 
 `areaFraction` is the open area of each link as a fraction of one voxel face, from 0 to 1. Without it the link follows
-`defaultLinkAreaFraction` from the configuration, and `listLinkSets` omits the field.
+`DefaultLinkAreaFraction` of `numos/gas-transport`, and `listLinkSets` omits the field.
 
 A portal endpoint is `{simulation, position, voxel}`. A dock endpoint is `{simulation, position, face}`, where `face`
 is `negativeX`, `positiveX`, `negativeY`, `positiveY`, `negativeZ`, or `positiveZ`. `flags` is `all` (default), `gas`,
@@ -482,7 +543,7 @@ replay reproduces it.
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
-| `listSolverCatalog` | None | Lists the catalog solvers with `name`, `added`, and any declared `before`, `after`, `runsPerSecond`, or `interval`. |
+| `listSolverCatalog` | None | Lists the catalog solvers, the built-in stages included, with `name`, `added`, and any declared `before`, `after`, `runsPerSecond`, `interval`, `configurations`, or `description`. |
 | `addSolver` | `name`, optional `before`, `after`, and `interval` | Adds a catalog solver's stage. The world creates the instance the first time and reuses it after `removeSolver`. |
 | `removeSolver` | `name` | Removes a catalog solver's stage. |
 | `getSolverState` | `solver` | Lists the state members of the class solver that a stage holds. |
@@ -491,8 +552,11 @@ replay reproduces it.
 | `setSimulationComponentState` | `key`, `member`, `value`, optional `simulation` | Writes one state member of a simulation component. |
 
 `addSolver` and `removeSolver` return `changed` and the new stage list in `solvers`. Without `before` and `after`, the
-stage takes the placement its class declares. An `interval` of zero or a missing `interval` keeps the declared rate.
-`removeSolver` accepts only catalog solvers and reports `changed: false` when the pipeline does not hold the stage.
+stage goes where `AtmosSolverLayoutCatalog.GetInsertionIndex` puts it. The first registered layout that lists the
+stage decides, starting with the project's layout and then the catalog default. The stage goes next to its nearest
+neighbor from that layout, or last when no layout lists it. An `interval` of zero or a missing `interval` keeps the declared rate. `removeSolver` accepts only catalog
+solvers, the built-in stages included, and reports `changed: false` when the pipeline does not hold the stage.
+`getSolverState` returns an empty `members` list for a class solver that declares no `[NumosSerialize]` members.
 
 Each state member has `name`, `wireName`, `type` (C# spelling, such as `float` or `List<int>`), `unit` (the quantity
 alias, such as `Kelvin`, when there is one), `canWrite`, `scalar`, and `value`. A scalar is a number, boolean, string,
@@ -505,9 +569,9 @@ member after the write in `member`. A member marked `[NumosSerialize(HostEditabl
 because the recording boundary does not hash it. Change it through a solver command.
 
 ```json
-{"protocolVersion":2,"id":"add","op":"addSolver","name":"my-mod/fire","before":"gas-reactions"}
-{"protocolVersion":2,"id":"rate","op":"setSolverState","solver":"my-mod/fire","member":"SpreadRate","value":0.5}
-{"protocolVersion":2,"id":"read","op":"getSolverState","solver":"my-mod/fire"}
+{"protocolVersion":3,"id":"add","op":"addSolver","name":"my-mod/fire","before":"gas-reactions"}
+{"protocolVersion":3,"id":"rate","op":"setSolverState","solver":"my-mod/fire","member":"SpreadRate","value":0.5}
+{"protocolVersion":3,"id":"read","op":"getSolverState","solver":"my-mod/fire"}
 ```
 
 ### Time and timeline
@@ -559,7 +623,8 @@ was current when you saved. Call `continueBranch` to keep ticking. With `"atHead
 the next `tick` extends the branch.
 
 `saveReplay` fails with `ioError` when the file exists, unless `overwrite` is `true`. `loadReplay` fails with
-`operationRejected` when the replay needs custom solvers that the solver catalog lacks. The message lists them.
+`operationRejected` when the replay needs host stages, or catalog solvers that the solver catalog lacks. The message
+lists them.
 
 `saveReplay` stores the simulation names, and `loadReplay` restores them. A script can then address a loaded simulation
 by name, such as `"simulation":"Deck"`.
@@ -571,14 +636,14 @@ these parts:
 
 - `tick`, `simulationRate`, `tickRate`, `simulatedTime`, and `simulationChunkCount`. `simulationRate` and `tickRate` both
   hold the world's tick rate. New scripts read `tickRate`.
-- `config`, including the gas registry and, once the session has them, the `eulerFlow` settings.
+- `config`, in the shape that `getConfig` returns.
 - `solverPipeline` in execution order.
-- `flow`, what `euler-flow` did on its latest run: `substepsLastTick`, `simulatedSeconds`, `substepCapEngaged`,
+- `flow`, what `euler-flow` did on its latest run, as `NumosToolDefaults.GetStageDiagnostics` lists it: `substepsLastTick`, `simulatedSeconds`, `substepCapEngaged`,
   `maxCourantNumber`, `maxSignalSpeedMps`, `clampedVelocityCount`, `negativeInternalEnergyCount`,
   `negativeMolesCount`, `nonFiniteCellCount`, `soundSpeedReduction` (the largest acoustic scaling factor, 1 when off), `flowGroups`, and
   `slowedChunks`. The values stay the same on the ticks between runs. All values are zero before the first run and under
   the legacy model.
-  Alert on `substepCapEngaged` and the four counts. The rest are for tuning `eulerFlow`.
+  Alert on `substepCapEngaged` and the four counts. The rest are for tuning `numos/euler-flow`.
 - `global`, with topology counts, total moles, estimated sensible energy, pressure, temperature, and speed statistics, totals by
   gas, and anomaly counts.
 - `chunks`, sorted by `(x, y, z)`, each with its own summary and optional `voxels`.
@@ -647,7 +712,7 @@ voxel thick in `z`:
 
 For a moving shock, fill the shocked region with `clearGas`, `partialPressurePa`, `gasTemperatureK`, and `velocity` in one
 `editRegion`. The Euler solver substeps inside each run. Its default `maxSubstepsPerSecond` can stop a call early on
-a fine grid, so check `flow.substepCapEngaged` and raise `eulerFlow.maxSubstepsPerSecond` when it is set.
+a fine grid, so check `flow.substepCapEngaged` and raise `MaxSubstepsPerSecond` of `numos/euler-flow` when it is set.
 
 `editRegion` records one replay operation for the whole box, plus one chunk operation for each chunk that `createChunks`
 creates. A large region therefore adds little to the replay file.

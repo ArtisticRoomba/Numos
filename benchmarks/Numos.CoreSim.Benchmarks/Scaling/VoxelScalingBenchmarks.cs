@@ -1,7 +1,5 @@
 using BenchmarkDotNet.Attributes;
 using Numos.CoreSim.Benchmarks.Infrastructure;
-using Numos.CoreSim.Datatypes.Events;
-using Numos.CoreSim.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
@@ -11,9 +9,6 @@ namespace Numos.CoreSim.Benchmarks.Scaling;
 [BenchmarkCategory("PR", "VoxelScaling")]
 public class VoxelScalingBenchmarks : ScalingBenchmarkBase
 {
-    private readonly ThermalDiffusionSolver _thermal = new();
-    private ThermalBoundaryEvent[] _events = [];
-
     /// <summary>
     ///     Gets or sets each side of a cubic chunk.
     /// </summary>
@@ -31,30 +26,25 @@ public class VoxelScalingBenchmarks : ScalingBenchmarkBase
         RegisteredChunkCount = 4, AwakeChunkCount = 4, GasCount = 8
     };
 
-    /// <inheritdoc />
-    public override void Setup()
-    {
-        base.Setup();
-        _events = new ThermalBoundaryEvent[VoxelCount];
-    }
-
     /// <summary>
     ///     Measures allocated-voxel and gas-vector work in advection.
     /// </summary>
     [Benchmark]
     public void Advection_VoxelScaling()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 
     /// <summary>
-    ///     Measures allocated-voxel work in thermal diffusion.
+    ///     Measures allocated-voxel work in thermal diffusion, through one run of the <c>thermodynamics</c> stage.
     /// </summary>
+    /// <remarks>
+    ///     The workload has no condensing gas, so phase change returns at once.
+    /// </remarks>
     [Benchmark]
     public void ThermalDiffusion_VoxelScaling()
     {
-        foreach (var chunk in Workload.Chunks)
-            _thermal.Solve(chunk, Workload.Config, _events, int.MaxValue);
+        Thermal.Run();
     }
 }
 
@@ -86,6 +76,6 @@ public class OccupancyScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Advection_OccupancyScaling()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 }

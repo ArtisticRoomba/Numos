@@ -1,6 +1,4 @@
-﻿using Linguini.Bundle;
-
-namespace Numos.Viewer;
+﻿namespace Numos.Viewer;
 
 internal static partial class Locale
 {
@@ -9,15 +7,10 @@ internal static partial class Locale
     /// </summary>
     /// <param name="key">The key of the string to get.</param>
     /// <returns>Localized fluent string.</returns>
-    /// <exception cref="ArgumentException">Locale key doesn't exist.</exception>
+    /// <exception cref="ArgumentException">Neither the current culture nor <c>en</c> has the key.</exception>
     public static string GetString(string key)
     {
-        var bundle = GetState().Bundle;
-
-        bundle.TryGetAttrMessage(key, EmptyCache, out _, out var result);
-        return result ?? throw new ArgumentException(
-                   $"Locale key '{key}' returned a null value.",
-                   nameof(key));
+        return Format(key, EmptyCache);
     }
     
     /// <summary>
@@ -32,15 +25,10 @@ internal static partial class Locale
         string key,
         (string, T1?) arg1)
     {
-        var bundle = GetState().Bundle;
-        
         var argumentCache = GetArgumentCache();
         argumentCache.Add(arg1.Item1, FluentFromObject(arg1.Item2));
         
-        bundle.TryGetAttrMessage(key, argumentCache, out _, out var result);
-        return result ?? throw new ArgumentException(
-            $"Locale key '{key}' returned a null value.",
-            nameof(key));
+        return Format(key, argumentCache);
     }
     
     /// <summary>
@@ -58,16 +46,11 @@ internal static partial class Locale
         (string, T1?) arg1,
         (string, T2?) arg2)
     {
-        var bundle = GetState().Bundle;
-        
         var argumentCache = GetArgumentCache();
         argumentCache.Add(arg1.Item1, FluentFromObject(arg1.Item2));
         argumentCache.Add(arg2.Item1, FluentFromObject(arg2.Item2));
         
-        bundle.TryGetAttrMessage(key, argumentCache, out _, out var result);
-        return result ?? throw new ArgumentException(
-            $"Locale key '{key}' returned a null value.",
-            nameof(key));
+        return Format(key, argumentCache);
     }
     
     /// <summary>
@@ -88,17 +71,12 @@ internal static partial class Locale
         (string, T2?) arg2,
         (string, T3?) arg3)
     {
-        var bundle = GetState().Bundle;
-        
         var argumentCache = GetArgumentCache();
         argumentCache.Add(arg1.Item1, FluentFromObject(arg1.Item2));
         argumentCache.Add(arg2.Item1, FluentFromObject(arg2.Item2));
         argumentCache.Add(arg3.Item1, FluentFromObject(arg3.Item2));
         
-        bundle.TryGetAttrMessage(key, argumentCache, out _, out var result);
-        return result ?? throw new ArgumentException(
-            $"Locale key '{key}' returned a null value.",
-            nameof(key));
+        return Format(key, argumentCache);
     }
     
     /// <summary>
@@ -116,15 +94,11 @@ internal static partial class Locale
         string key,
         params (string, object?)[] args)
     {
-        var bundle = GetState().Bundle;
         var argumentCache = GetArgumentCache();
         foreach (var (name, obj) in args)
         {
             argumentCache.Add(name, FluentFromObject(obj));
         }
-        bundle.TryGetAttrMessage(key, argumentCache, out _, out var result);
-        return result ?? throw new ArgumentException(
-            $"Locale key '{key}' returned a null value.",
-            nameof(key));
+        return Format(key, argumentCache);
     }
 }

@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Globalization;
 using System.Text.Json;
 using Numos.API;
 using Numos.Headless.Protocol;
@@ -21,7 +19,9 @@ internal sealed partial class HeadlessOperations
                 After = entry.After,
                 RunsPerSecond = entry.RunsPerSecond > 0 ? entry.RunsPerSecond : null,
                 Interval = entry.Interval > 0 ? entry.Interval : null,
-                Added = entry.IsAdded
+                Added = entry.IsAdded,
+                Configurations = entry.Configurations.Count > 0 ? [..entry.Configurations] : null,
+                Description = entry.Description
             })
             .ToArray();
 
@@ -66,7 +66,7 @@ internal sealed partial class HeadlessOperations
     private CommandExecution GetSimulationComponents(HeadlessRequest request)
     {
         var components = _session.GetSimulationComponents(RequireTarget(request.Simulation).Id)
-            .Select(static component => new SimulationComponentInfo
+            .Select(static component => new ComponentInfo
             {
                 Key = component.Key,
                 Members = component.Members.Select(MemberInfo).ToArray()
@@ -162,27 +162,16 @@ internal sealed partial class HeadlessOperations
         }
     }
 
-    /// <summary>
-    ///     Turns a JSON value into the invariant text the session parses. A number keeps its exact digits.
-    /// </summary>
     private static string? ValueText(JsonElement value)
     {
-        return value.ValueKind switch
-        {
-            JsonValueKind.Undefined => throw Missing("value"),
-            JsonValueKind.Null => null,
-            JsonValueKind.True => "true",
-            JsonValueKind.False => "false",
-            JsonValueKind.Number => value.GetRawText(),
-            JsonValueKind.String => value.GetString(),
-            _ => throw new HeadlessRequestException(
-                "invalidRequest",
-                "value must be a number, a boolean, a string, or null.")
-        };
+        return value.ValueKind == JsonValueKind.Undefined ? throw Missing("value") : StateValueJson.ToText(value, "value");
     }
 
+    // A bound at double.MinValue or double.MaxValue only rules out infinity, so the response leaves it out.
     private static StateMemberInfo MemberInfo(WorkbenchStateMember member)
     {
+        double? minimum = member.Minimum is { } low && low > double.MinValue ? low : null;
+        double? maximum = member.Maximum is { } high && high < double.MaxValue ? high : null;
         return new StateMemberInfo
         {
             Name = member.Name,
@@ -191,46 +180,13 @@ internal sealed partial class HeadlessOperations
             Unit = member.Unit,
             CanWrite = member.CanWrite,
             Scalar = member.IsScalar,
-            Value = ValueJson(member)
+            Value = StateValueJson.From(member),
+            Description = member.Description,
+            Minimum = minimum,
+            Maximum = maximum,
+            MinimumExclusive = minimum is not null && member.MinimumIsExclusive ? true : null,
+            MaximumExclusive = maximum is not null && member.MaximumIsExclusive ? true : null,
+            ItemCount = member.ItemCount
         };
-    }
-
-    /// <summary>
-    ///     Writes a scalar as its JSON value and anything else as its summary text. A float that is not finite becomes
-    ///     a string, as everywhere else in the protocol.
-    /// </summary>
-    private static JsonElement ValueJson(WorkbenchStateMember member)
-    {
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            switch (member.IsScalar ? member.Value : member.Text)
-            {
-                case null:
-                    writer.WriteNullValue();
-                    break;
-                case bool flag:
-                    writer.WriteBooleanValue(flag);
-                    break;
-                case float single when float.IsFinite(single):
-                    writer.WriteNumberValue(single);
-                    break;
-                case double real when double.IsFinite(real):
-                    writer.WriteNumberValue(real);
-                    break;
-                case ulong unsigned:
-                    writer.WriteNumberValue(unsigned);
-                    break;
-                case byte or sbyte or short or ushort or int or uint or long:
-                    writer.WriteNumberValue(Convert.ToInt64(member.Value, CultureInfo.InvariantCulture));
-                    break;
-                default:
-                    writer.WriteStringValue(member.Text);
-                    break;
-            }
-        }
-
-        using var document = JsonDocument.Parse(buffer.WrittenMemory);
-        return document.RootElement.Clone();
     }
 }

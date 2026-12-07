@@ -1,10 +1,10 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using JetBrains.Annotations;
 using Numos.CoreSim;
+using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -21,10 +21,10 @@ namespace Numos.API;
 ///         the next tick.
 ///     </para>
 ///     <para>
-///         Numos can recreate a built-in stage from its name, and a catalog stage from its
-///         <see cref="AtmosSolverCatalog" /> entry. The order and enabled state of these stages are recorded world
-///         state. During recording, you can call <see cref="SetLayout" />, <see cref="SetEnabled" />,
-///         <see cref="Add{T}" />, and a method that removes a catalog stage. A checkpoint restore uses the layout of
+///         Numos can recreate a catalog stage from its <see cref="AtmosSolverCatalog" /> entry. The Numos stages are
+///         catalog stages too. The order and enabled state of these stages are recorded world state. During
+///         recording, you can call <see cref="SetLayout" />, <see cref="SetEnabled" />, <see cref="Add{T}" />, and a
+///         method that removes a catalog stage. A checkpoint restore uses the layout of
 ///         the checkpoint. It adds the catalog stages that are in the checkpoint and removes the catalog stages that
 ///         are not in it.
 ///     </para>
@@ -55,6 +55,31 @@ public sealed class AtmosWorldSolverPipeline
     private WorldSolverRegistration[] _enabledSteps = [];
     private WorldSolverRegistration[] _statefulSteps = [];
     private IAtmosWorldSolver[] _ownedInstances = [];
+    private bool _checkedCommits = AppContext.TryGetSwitch("Numos.CheckedCommits", out bool on) && on;
+
+    /// <summary>
+    ///     The writers that opened in the running stage and have not closed. Writers open and close on any worker.
+    /// </summary>
+    /// <remarks>
+    ///     This, <see cref="StageCommits" />, and <see cref="RunningStageName" /> live here and not on the tick scope,
+    ///     because the world makes a new scope on every tick and the fields would grow that allocation.
+    /// </remarks>
+    internal int OpenWriters;
+
+    /// <summary>
+    ///     The name of the running stage, for the messages of checked commits.
+    /// </summary>
+    internal string RunningStageName = "";
+
+    /// <summary>
+    ///     The totals of every writer that closed in the running stage. Writers close on any worker.
+    /// </summary>
+    internal CommitCounts StageCommits;
+
+    /// <summary>
+    ///     The world's transfer batch engine, made by the first <see cref="AtmosWorldSolverContext.BeginTransfers" />.
+    /// </summary>
+    internal TransferEngine? Transfers;
 
     // The world dependency epoch every registration in _enabledSteps was injected at, or -1. Republishing the steps
     // clears it, so enabling a solver that sat out an epoch change gets it injected before it runs.
@@ -65,197 +90,37 @@ public sealed class AtmosWorldSolverPipeline
     // the list.
     private readonly List<CatalogInstance> _catalogInstances = [];
 
-    // BuiltInStageTable lists the built-in stages. These lookups add the world method that runs each one.
-    private static readonly Dictionary<string, BuiltInWorldStage> BuiltInStages = CreateBuiltInStages();
+    // The layout the constructor or the last ResetToLayout installed. Add places a stage with no placement by this
+    // layout's order. It is not part of a checkpoint, because Add records the layout it produces.
+    private AtmosSolverLayout _layout;
 
-    private static readonly ReadOnlyCollection<string> BuiltInNames =
-        Array.AsReadOnly(BuiltInStageTable.All.Select(static stage => stage.Name).ToArray());
-
-    private static readonly ReadOnlyCollection<string> EulerLayout = CreateDefaultLayout(AtmosTransportModel.Euler);
-
-    private static readonly ReadOnlyCollection<string> LegacyLayout = CreateDefaultLayout(AtmosTransportModel.Legacy);
-
-    internal AtmosWorldSolverPipeline(AtmosWorld world, AtmosTransportModel model)
+    /// <remarks>
+    ///     If the constructor cannot build a stage, it disposes each catalog instance that it made, because the caller
+    ///     does not get a world to dispose.
+    /// </remarks>
+    internal AtmosWorldSolverPipeline(AtmosWorld world, AtmosSolverLayout layout)
     {
         _world = world;
-        AddDefaults(model);
+        _layout = layout;
+        try
+        {
+            _steps.AddRange(CreateLayoutStages(layout));
+        }
+        catch (Exception exception)
+        {
+            try
+            {
+                DisposeAll(CollectCatalogSolvers());
+            }
+            catch (Exception disposeException)
+            {
+                throw new AggregateException(exception, disposeException);
+            }
+
+            throw;
+        }
+
         PublishSteps();
-    }
-
-    /// <summary>
-    ///     Gets the name of every built-in stage, in canonical order.
-    /// </summary>
-    /// <remarks>
-    ///     The list covers both transport models, so it includes <c>euler-flow</c> and the legacy-only
-    ///     <c>derived-refresh</c>, <c>advection</c>, and <c>boundary-flow</c> stages. Numos can recreate any of these
-    ///     by name, which is why <see cref="SetLayout" /> accepts them without a registration.
-    /// </remarks>
-    [PublicAPI]
-    public static IReadOnlyList<string> BuiltInStageNames => BuiltInNames;
-
-    /// <summary>
-    ///     Returns the stage names that <see cref="ResetToDefaults(AtmosTransportModel)" /> installs for a model.
-    /// </summary>
-    /// <param name="model">Which built-in stages carry gas between voxels.</param>
-    /// <returns>The built-in stage names in execution order. Every stage is enabled by default.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="model" /> is not a defined model.</exception>
-    /// <example>
-    ///     <code>
-    ///     var layout = AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Legacy)
-    ///         .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
-    ///         .ToArray();
-    ///     world.Solvers.SetLayout(layout);
-    ///     </code>
-    /// </example>
-    [PublicAPI]
-    public static IReadOnlyList<string> GetDefaultLayout(AtmosTransportModel model)
-    {
-        return model switch
-        {
-            AtmosTransportModel.Euler => EulerLayout,
-            AtmosTransportModel.Legacy => LegacyLayout,
-            _ => throw new ArgumentOutOfRangeException(nameof(model), model, "Unknown transport model.")
-        };
-    }
-
-    /// <summary>
-    ///     Returns a layout that runs the given transport model, leaving every other stage where it is.
-    /// </summary>
-    /// <param name="layout">The layout to convert, typically from <see cref="Steps" />.</param>
-    /// <param name="model">The transport model the result runs.</param>
-    /// <returns>A new layout. Stages outside the transport set keep their order and enabled flags.</returns>
-    /// <remarks>
-    ///     <para>
-    ///         Converting to <see cref="AtmosTransportModel.Legacy" /> replaces <c>euler-flow</c> with
-    ///         <c>advection</c> at the same position. It adds <c>boundary-flow</c> after
-    ///         <c>explicit-gas-transport</c>. When that stage is absent, <c>boundary-flow</c> goes after the later of
-    ///         <c>advection</c> and <c>vacuum-cleanup</c>. The new stages inherit the enabled flag of the stage they
-    ///         replace. A layout without <c>derived-refresh</c> gains it right before <c>advection</c>, with the
-    ///         enabled flag and interval of the <c>advection</c> entry.
-    ///     </para>
-    ///     <para>
-    ///         Converting to <see cref="AtmosTransportModel.Euler" /> removes <c>derived-refresh</c>. It replaces
-    ///         <c>advection</c> and <c>boundary-flow</c> with one <c>euler-flow</c> at the position of the first of
-    ///         them. A transport stage that the target model already has stays as it is. A layout with no transport
-    ///         stage at all gains the target model's stages at the front.
-    ///     </para>
-    ///     <para>
-    ///         Both models run <c>vacuum-cleanup</c>, so a conversion keeps it in place and never adds it.
-    ///     </para>
-    ///     <para>
-    ///         This method only builds a list. Pass the result to <see cref="SetLayout" /> to apply it.
-    ///     </para>
-    /// </remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="layout" /> is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="model" /> is not a defined model.</exception>
-    [PublicAPI]
-    public static IReadOnlyList<AtmosWorldSolverLayoutEntry> ConvertTransportModel(
-        IReadOnlyList<AtmosWorldSolverLayoutEntry> layout,
-        AtmosTransportModel model)
-    {
-        ArgumentNullException.ThrowIfNull(layout);
-        if (!Enum.IsDefined(model))
-            throw new ArgumentOutOfRangeException(nameof(model), model, "Unknown transport model.");
-
-        var result = new List<AtmosWorldSolverLayoutEntry>(layout.Count + 2);
-        bool hasEuler = layout.Any(static e => e.Name == AtmosBuiltInSolvers.EulerFlow);
-        bool hasAdvection = layout.Any(static e => e.Name == AtmosBuiltInSolvers.Advection);
-        bool hasBoundary = layout.Any(static e => e.Name == AtmosBuiltInSolvers.BoundaryFlow);
-        bool anchorEnabled = true;
-        if (model == AtmosTransportModel.Legacy)
-        {
-            bool placed = hasAdvection;
-            foreach (var entry in layout)
-            {
-                if (entry.Name != AtmosBuiltInSolvers.EulerFlow)
-                {
-                    result.Add(entry);
-                    continue;
-                }
-
-                anchorEnabled = entry.Enabled;
-                if (!placed)
-                {
-                    result.Add(new AtmosWorldSolverLayoutEntry(AtmosBuiltInSolvers.Advection, entry.Enabled));
-                    placed = true;
-                }
-            }
-
-            if (!placed)
-                result.Insert(0, new AtmosWorldSolverLayoutEntry(AtmosBuiltInSolvers.Advection, true));
-
-            if (!result.Any(static e => e.Name == AtmosBuiltInSolvers.DerivedRefresh))
-            {
-                // The two stages hand data over within a tick, so the new stage takes the interval of advection too.
-                int advection = result.FindIndex(static e => e.Name == AtmosBuiltInSolvers.Advection);
-                result.Insert(advection, result[advection] with { Name = AtmosBuiltInSolvers.DerivedRefresh });
-            }
-
-            if (!hasBoundary)
-            {
-                int after = result.FindIndex(static e => e.Name == AtmosBuiltInSolvers.ExplicitGasTransport);
-                if (after < 0)
-                {
-                    after = Math.Max(
-                        result.FindIndex(static e => e.Name == AtmosBuiltInSolvers.Advection),
-                        result.FindIndex(static e => e.Name == AtmosBuiltInSolvers.VacuumCleanup));
-                }
-
-                result.Insert(after + 1, new AtmosWorldSolverLayoutEntry(AtmosBuiltInSolvers.BoundaryFlow, anchorEnabled));
-            }
-
-            return result;
-        }
-
-        bool emitted = hasEuler;
-        foreach (var entry in layout)
-        {
-            if (entry.Name == AtmosBuiltInSolvers.DerivedRefresh)
-                continue;
-
-            if (entry.Name is not (AtmosBuiltInSolvers.Advection or AtmosBuiltInSolvers.BoundaryFlow))
-            {
-                result.Add(entry);
-                continue;
-            }
-
-            if (!emitted)
-            {
-                result.Add(new AtmosWorldSolverLayoutEntry(AtmosBuiltInSolvers.EulerFlow, entry.Enabled));
-                emitted = true;
-            }
-        }
-
-        if (!emitted)
-            result.Insert(0, new AtmosWorldSolverLayoutEntry(AtmosBuiltInSolvers.EulerFlow, true));
-
-        return result;
-    }
-
-    /// <summary>
-    ///     Reads the transport model from the stages that move gas between voxels.
-    /// </summary>
-    /// <param name="steps">The stages to inspect, typically from <see cref="Steps" />.</param>
-    /// <returns>
-    ///     <see cref="AtmosTransportModel.Euler" /> when only <c>euler-flow</c> is present and
-    ///     <see cref="AtmosTransportModel.Legacy" /> when only <c>advection</c> is present. <see langword="null" />
-    ///     when both or neither is present.
-    /// </returns>
-    /// <remarks>
-    ///     The enabled flag does not matter, because <see cref="ConvertTransportModel" /> keeps it. Callers that need
-    ///     a default write <c>DetectTransportModel(steps) ?? AtmosTransportModel.Euler</c>.
-    /// </remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="steps" /> is <see langword="null" />.</exception>
-    [PublicAPI]
-    public static AtmosTransportModel? DetectTransportModel(IReadOnlyList<AtmosWorldSolverStep> steps)
-    {
-        ArgumentNullException.ThrowIfNull(steps);
-        bool hasEuler = steps.Any(static step => step.Name == AtmosBuiltInSolvers.EulerFlow);
-        bool hasAdvection = steps.Any(static step => step.Name == AtmosBuiltInSolvers.Advection);
-        if (hasEuler == hasAdvection)
-            return null;
-
-        return hasEuler ? AtmosTransportModel.Euler : AtmosTransportModel.Legacy;
     }
 
     /// <summary>
@@ -285,8 +150,8 @@ public sealed class AtmosWorldSolverPipeline
     ///     Gets the class solvers with <c>[NumosSerialize]</c> members, enabled or not, in pipeline order.
     /// </summary>
     /// <remarks>
-    ///     Usually empty, which is what lets a world without stateful solvers skip every state hash. Replaced, never
-    ///     mutated, like <see cref="EnabledSteps" />.
+    ///     The array is empty when no stage holds a class solver with state, and then the world calculates no solver
+    ///     state hash. A change replaces the array and does not change its items, as for <see cref="EnabledSteps" />.
     /// </remarks>
     internal WorldSolverRegistration[] StatefulSteps => _statefulSteps;
 
@@ -307,7 +172,7 @@ public sealed class AtmosWorldSolverPipeline
     {
         foreach (var step in _steps)
         {
-            if (ReferenceEquals(step.CustomSolver, solver))
+            if (ReferenceEquals(step.Solver, solver))
                 return step.Name;
         }
 
@@ -330,7 +195,7 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
-    ///     Registers a custom stage.
+    ///     Registers a host stage.
     /// </summary>
     /// <param name="name">A nonempty name unique within the pipeline.</param>
     /// <param name="solver">The caller-owned callback.</param>
@@ -346,8 +211,10 @@ public sealed class AtmosWorldSolverPipeline
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         Without <paramref name="before" /> or <paramref name="after" />, the stage is appended to the end of the
-    ///         pipeline. At most one of them may be given.
+    ///         At most one of <paramref name="before" /> and <paramref name="after" /> may be given. Without either,
+    ///         the stage goes to the end of the pipeline, unless a layout lists <paramref name="name" />. Then it goes
+    ///         where <see cref="AtmosSolverLayoutCatalog.GetInsertionIndex" /> puts it, with the world's layout tried
+    ///         first.
     ///     </para>
     ///     <para>
     ///         Pass <paramref name="neighbors" /> whenever the solver reads <see cref="AtmosWorldSolverContext.Topology" />.
@@ -368,15 +235,15 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="InvalidOperationException">
     ///     The world is recording or replaying, because Numos cannot recreate a host-registered stage on replay.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
-    ///     world.Solvers.Register("my-mod/decay", context => Decay(context), after: AtmosBuiltInSolvers.Thermodynamics);
+    ///     world.Solvers.Register("my-mod/decay", context => Decay(context), after: "my-mod/heat");
     ///     world.Solvers.Register(
     ///         "my-mod/vents",
     ///         context => Vent(context),
     ///         neighbors: new AtmosNeighborSelection("my-mod/vents-v1", includeCartesian: false, static _ => true),
-    ///         before: AtmosBuiltInSolvers.BoundaryFlow);
+    ///         before: "my-mod/flow");
     ///     </code>
     /// </example>
     [PublicAPI]
@@ -393,7 +260,7 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
-    ///     Registers a custom class solver.
+    ///     Registers a host class solver.
     /// </summary>
     /// <param name="name">A nonempty name unique within the pipeline.</param>
     /// <param name="solver">The caller-owned solver instance.</param>
@@ -432,7 +299,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     solver commands and is registered in another world that is not disposed, or under another name in this
     ///     world. Or <paramref name="solver" /> is a catalog instance of this world.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public void Register(
         string name,
@@ -463,9 +330,17 @@ public sealed class AtmosWorldSolverPipeline
     ///     <para>
     ///         The stage takes its name and neighbor selection from <typeparamref name="T" />'s
     ///         <see cref="AtmosSolverDescriptor" />. Passing <paramref name="before" /> or <paramref name="after" />
-    ///         replaces the declared placement. A stage with no placement is appended to the end of the pipeline. A
-    ///         declared <see cref="AtmosSolverDescriptor.RunsPerSecond" /> converts to ticks at the world's
-    ///         <see cref="AtmosWorld.TickRate" />. A declaration with no rate runs every tick.
+    ///         replaces the declared placement. A declared <see cref="AtmosSolverDescriptor.RunsPerSecond" /> converts
+    ///         to ticks at the world's <see cref="AtmosWorld.TickRate" />. A declaration with no rate runs every tick.
+    ///     </para>
+    ///     <para>
+    ///         A stage with no placement takes its place from the first layout that lists it, as
+    ///         <see cref="AtmosSolverLayoutCatalog.GetInsertionIndex" /> describes. The order is the layout that the
+    ///         world was created with or that <see cref="ResetToLayout" /> last installed, then
+    ///         <see cref="AtmosSolverLayoutCatalog.Default" />, then the other registered layouts. The stage goes
+    ///         directly after the nearest stage before it in that layout that the pipeline holds, or else directly
+    ///         before the nearest one after it. When no layout lists the stage, or the pipeline holds none of the
+    ///         layout's other stages, the stage goes last.
     ///     </para>
     ///     <para>
     ///         The call also adds the descriptor to <see cref="AtmosSolverCatalog" />, so replay and
@@ -499,8 +374,8 @@ public sealed class AtmosWorldSolverPipeline
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The stage name is a built-in stage name or already registered, or both <paramref name="before" /> and
-    ///     <paramref name="after" /> are given, or one of them is blank.
+    ///     The stage name is already registered, or both <paramref name="before" /> and <paramref name="after" /> are
+    ///     given, or one of them is blank.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="interval" /> is negative.</exception>
     /// <exception cref="KeyNotFoundException">The placement anchor is not registered.</exception>
@@ -512,11 +387,11 @@ public sealed class AtmosWorldSolverPipeline
     ///     The constructor state names a gas that the world's gas registry does not contain. The message names the
     ///     stage and the gas. The pipeline does not change, and a first call keeps no instance.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
     ///     FireSolver fire = world.Solvers.Add&lt;FireSolver&gt;();
-    ///     world.Solvers.Add&lt;VentSolver&gt;(before: AtmosBuiltInSolvers.GasReactions, interval: 96);
+    ///     world.Solvers.Add&lt;VentSolver&gt;(before: "my-mod/fire", interval: 96);
     ///     </code>
     /// </example>
     [PublicAPI]
@@ -548,8 +423,8 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
-    ///     <paramref name="name" /> is blank, a built-in stage name, or already registered. Or both
-    ///     <paramref name="before" /> and <paramref name="after" /> are given, or one of them is blank.
+    ///     <paramref name="name" /> is blank or already registered. Or both <paramref name="before" /> and
+    ///     <paramref name="after" /> are given, or one of them is blank.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="interval" /> is negative.</exception>
     /// <exception cref="KeyNotFoundException">
@@ -561,7 +436,7 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="InvalidDataException">
     ///     The constructor state names a gas that the world's gas registry does not contain.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public IAtmosWorldSolver Add(string name, string? before = null, string? after = null, int interval = 0)
     {
@@ -587,7 +462,7 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No stage holds an instance of <typeparamref name="T" />.</exception>
     /// <exception cref="InvalidOperationException">Two or more instances of <typeparamref name="T" /> are registered.</exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public T Get<T>() where T : class, IAtmosWorldSolver
     {
@@ -608,7 +483,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     It counts one instance that is registered with two names one time.
     /// </remarks>
     /// <exception cref="InvalidOperationException">Two or more instances of <typeparamref name="T" /> are registered.</exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public bool TryGet<T>([NotNullWhen(true)] out T? solver) where T : class, IAtmosWorldSolver
     {
@@ -616,7 +491,7 @@ public sealed class AtmosWorldSolverPipeline
         {
             _world.ThrowIfDisposedForPipeline();
             List<int> indices = IndicesOfType(typeof(T));
-            solver = indices.Count == 0 ? null : (T)_steps[indices[0]].CustomSolver!;
+            solver = indices.Count == 0 ? null : (T)_steps[indices[0]].Solver;
             return solver is not null;
         }
     }
@@ -631,8 +506,8 @@ public sealed class AtmosWorldSolverPipeline
     ///     and when the method returns false.
     /// </param>
     /// <returns>
-    ///     <see langword="true" /> when the stage exists and holds a class solver. A built-in stage or a delegate stage
-    ///     returns <see langword="false" />.
+    ///     <see langword="true" /> when the stage exists and holds a class solver. A delegate stage returns
+    ///     <see langword="false" />.
     /// </returns>
     /// <remarks>
     ///     Read and write the members from host code between ticks. Numos records a write at the next recording
@@ -640,7 +515,7 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
     ///     if (world.Solvers.TryGetState("my-mod/fire", out object? fire, out var members))
@@ -658,15 +533,15 @@ public sealed class AtmosWorldSolverPipeline
         lock (_world.Gate)
         {
             _world.ThrowIfDisposedForPipeline();
-            if (Find(name)?.CustomSolver is not { } custom || custom is DelegateWorldSolver)
+            if (Find(name)?.Solver is not { } instance || instance is DelegateWorldSolver)
             {
                 solver = null;
                 members = [];
                 return false;
             }
 
-            solver = custom;
-            members = (custom as INumosStateDescribed)?.StateMembers ?? [];
+            solver = instance;
+            members = (instance as INumosStateDescribed)?.StateMembers ?? [];
             return true;
         }
     }
@@ -689,7 +564,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     stage is a host-registered stage and the world is recording. Or the stage is a catalog stage and the call
     ///     comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public bool Remove<T>() where T : class, IAtmosWorldSolver
     {
@@ -714,7 +589,7 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
-    ///     Removes a stage by name, including a built-in stage.
+    ///     Removes a stage by name.
     /// </summary>
     /// <param name="name">The registered stage name.</param>
     /// <returns>
@@ -723,22 +598,22 @@ public sealed class AtmosWorldSolverPipeline
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         When you remove a built-in stage, that physics stops for all later ticks.
+    ///         When you remove a Numos stage, that physics stops for all later ticks.
     ///         <see cref="ResetToDefaults()" /> or <see cref="SetLayout" /> puts it back.
     ///     </para>
     ///     <para>
-    ///         You can remove a catalog stage from <see cref="Add{T}" /> during recording. Numos records one solver
-    ///         layout operation and keeps the instance for a later <see cref="Add{T}" />. During recording, all other
-    ///         removals throw <see cref="InvalidOperationException" />.
+    ///         You can remove a catalog stage during recording. Numos records one solver layout operation and keeps the
+    ///         instance for a later <see cref="Add{T}" /> or layout. During recording, the removal of a host stage
+    ///         throws <see cref="InvalidOperationException" />.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is replaying history, or it is recording and the stage is not a catalog stage. Or the stage is a
+    ///     The world is replaying history, or it is recording and the stage is a host stage. Or the stage is a
     ///     catalog stage and the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public bool Unregister(string name)
     {
@@ -773,7 +648,7 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public bool SetEnabled(string name, bool enabled)
     {
@@ -812,10 +687,10 @@ public sealed class AtmosWorldSolverPipeline
     ///         the real elapsed time.
     ///     </para>
     ///     <para>
-    ///         Producer and consumer stages must share an interval. <c>derived-refresh</c> and <c>advection</c> hand
-    ///         data over within a tick. So do <c>advection</c> and <c>boundary-flow</c>, and <c>thermodynamics</c>
-    ///         and <c>thermal-boundary</c>. Numos does not
-    ///         check this, because a host can replace the producer.
+    ///         Producer and consumer stages must share an interval, because a producer gives data to its consumer
+    ///         within a tick. A consumer gives the name of its producer in
+    ///         <see cref="AtmosSolverDescriptor.SharesIntervalWith" />. Numos does not make sure that the intervals
+    ///         agree, because a host can replace the producer.
     ///     </para>
     ///     <para>
     ///         Unlike registration, this works during recording. A change records one solver layout operation that
@@ -829,11 +704,11 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="InvalidOperationException">
     ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
-    ///     world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 4);
-    ///     world.Solvers.SetInterval(AtmosBuiltInSolvers.ThermalBoundary, 4);
+    ///     world.Solvers.SetInterval("my-mod/heat", 4);
+    ///     world.Solvers.SetInterval("my-mod/heat-boundary", 4);
     ///     </code>
     /// </example>
     [PublicAPI]
@@ -859,21 +734,61 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
+    ///     Gets the interval that a catalog stage gets at this world's tick rate when a layout entry or an
+    ///     <see cref="Add(string, string, string, int)" /> call gives none.
+    /// </summary>
+    /// <param name="name">The stage name of an <see cref="AtmosSolverCatalog" /> entry.</param>
+    /// <returns>
+    ///     The interval in ticks. This is <see cref="AtmosSolverDescriptor.Interval" /> if it is more than zero, or the
+    ///     interval for <see cref="AtmosSolverDescriptor.RunsPerSecond" /> if that is more than zero. If the two values
+    ///     are zero, the interval is one.
+    /// </returns>
+    /// <remarks>
+    ///     The method reads the value from the catalog entry, not from a registered stage, so
+    ///     <see cref="SetInterval" /> does not change it. To put a stage back on its declared rate, give this value in
+    ///     its <see cref="AtmosWorldSolverLayoutEntry" />. An entry with an interval of zero keeps the interval of a
+    ///     stage that the world holds.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
+    /// <exception cref="KeyNotFoundException">The catalog has no solver named <paramref name="name" />.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
+    /// <example>
+    ///     <code>
+    ///     world.Solvers.SetLayout(stationLayout.Stages
+    ///         .Select(name => new AtmosWorldSolverLayoutEntry(name, true, world.Solvers.GetDefaultInterval(name)))
+    ///         .ToArray());
+    ///     </code>
+    /// </example>
+    [PublicAPI]
+    public int GetDefaultInterval(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        lock (_world.Gate)
+        {
+            _world.ThrowIfDisposedForPipeline();
+            if (!AtmosSolverCatalog.TryGet(name, out AtmosSolverDescriptor? descriptor))
+                throw new KeyNotFoundException($"The solver catalog has no solver named '{name}'.");
+
+            return DefaultInterval(descriptor);
+        }
+    }
+
+    /// <summary>
     ///     Replaces the order and enabled flags of the stage list in one step.
     /// </summary>
     /// <param name="stages">
     ///     Every stage in the new execution order, with its enabled flag and interval. An interval of zero keeps the
-    ///     current interval of a registered stage and gives a new built-in or catalog stage its default.
+    ///     current interval of a registered stage and gives a new catalog stage its default.
     /// </param>
     /// <returns><see langword="true" /> when the layout changed, <see langword="false" /> when it already matched.</returns>
     /// <remarks>
     ///     <para>
-    ///         Numos resolves each name in this order: a registered stage, a built-in stage name (see
-    ///         <see cref="BuiltInStageNames" />), then an <see cref="AtmosSolverCatalog" /> entry. Numos adds a
-    ///         built-in or catalog stage that is not registered. It removes a built-in or catalog stage that is not in
-    ///         the list. Each stage that the host registered with <c>Register</c> must be in the list, because
-    ///         only <see cref="Unregister" /> removes it. Registered custom stages keep their solver instance,
-    ///         topology, and injected dependencies.
+    ///         Numos resolves each name to a registered stage first, then to an <see cref="AtmosSolverCatalog" />
+    ///         entry. Numos adds a catalog stage that is not registered. It removes a catalog stage that is not in the
+    ///         list. Each stage that the host registered with <c>Register</c> must be in the list, because only
+    ///         <see cref="Unregister" /> removes it. A stage that stays in the list keeps its registration, solver
+    ///         instance, topology, and injected dependencies.
     ///     </para>
     ///     <para>
     ///         The instance of a removed catalog stage stays with the world. A later layout that includes the stage
@@ -892,8 +807,8 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="stages" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
-    ///     A name is blank or listed twice, a name is neither a registered stage, a built-in stage, nor a catalog entry,
-    ///     a stage registered with <c>Register</c> is missing, or an interval is negative.
+    ///     A name is blank or listed twice, a name is neither a registered stage nor a catalog entry, a stage
+    ///     registered with <c>Register</c> is missing, or an interval is negative.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
@@ -902,20 +817,14 @@ public sealed class AtmosWorldSolverPipeline
     ///     The constructor state of a catalog stage that the layout inserts names a gas that the world's gas registry
     ///     does not contain.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
     ///     world.Solvers.SetLayout(
     ///     [
-    ///         new(AtmosBuiltInSolvers.DerivedRefresh, true),
-    ///         new(AtmosBuiltInSolvers.Advection, true),
-    ///         new(AtmosBuiltInSolvers.VacuumCleanup, true),
-    ///         new(AtmosBuiltInSolvers.ExplicitGasTransport, true),
-    ///         new(AtmosBuiltInSolvers.BoundaryFlow, true),
-    ///         new(AtmosBuiltInSolvers.Thermodynamics, true),
-    ///         new(AtmosBuiltInSolvers.ExplicitThermalTransport, true),
-    ///         new(AtmosBuiltInSolvers.ThermalBoundary, true),
-    ///         new(AtmosBuiltInSolvers.GasReactions, false)
+    ///         new("my-mod/flow", true),
+    ///         new("my-mod/heat", true),
+    ///         new("my-mod/fire", false)
     ///     ]);
     ///     </code>
     /// </example>
@@ -942,9 +851,10 @@ public sealed class AtmosWorldSolverPipeline
     ///     after the layout.
     /// </param>
     /// <param name="notifyInserted">
-    ///     <see langword="true" /> to reset the scratch members of each catalog stage that the layout inserts, and to
-    ///     call its <see cref="IAtmosWorldSolver.OnRestored" />. A checkpoint restore gives <see langword="false" />,
-    ///     because its own notification pass gets to each stage after the restored state is installed.
+    ///     <see langword="true" /> to reset the scratch members of each stage with a solver instance that the layout
+    ///     inserts, and to call its <see cref="IAtmosWorldSolver.OnRestored" />. A checkpoint restore gives
+    ///     <see langword="false" />, because its own notification pass gets to each stage after the restored state is
+    ///     installed.
     /// </param>
     /// <remarks>
     ///     Replay and checkpoint restore call this. The caller holds <see cref="AtmosWorld.Gate" />. Validation and the
@@ -999,8 +909,8 @@ public sealed class AtmosWorldSolverPipeline
         _world.IsRunningRestoreHooks = true;
         try
         {
-            foreach (var registration in registrations)
-                registration.NotifyRestored();
+            for (int index = 0; index < registrations.Count; index++)
+                registrations[index].NotifyRestored();
         }
         finally
         {
@@ -1009,8 +919,8 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
-    ///     Installs a layout. <paramref name="inserted" /> gets the registrations of the catalog stages that the layout
-    ///     inserted, and the caller calls their hooks.
+    ///     Installs a layout. <paramref name="inserted" /> gets the catalog stages that the layout inserted, in layout
+    ///     order, and the caller calls their hooks.
     /// </summary>
     private bool ApplyLayout(
         IReadOnlyList<AtmosWorldSolverLayoutEntry> stages,
@@ -1018,6 +928,9 @@ public sealed class AtmosWorldSolverPipeline
         out List<WorldSolverRegistration>? inserted)
     {
         inserted = null;
+        if (IsCurrentLayout(stages))
+            return false;
+
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var next = new WorldSolverRegistration[stages.Count];
         var intervals = new int[stages.Count];
@@ -1041,14 +954,6 @@ public sealed class AtmosWorldSolverPipeline
                 next[index] = _steps[existing];
                 intervals[index] = stages[index].Interval == 0 ? next[index].Interval : stages[index].Interval;
             }
-            else if (BuiltInStages.TryGetValue(name, out var builtIn))
-            {
-                intervals[index] = stages[index].Interval == 0
-                    ? BuiltInStageSchedule.GetInterval(name, _world.TickRate)
-                    : stages[index].Interval;
-                next[index] = WorldSolverRegistration.CreateBuiltIn(builtIn, intervals[index]);
-                created[index] = true;
-            }
             else if (AtmosSolverCatalog.TryGet(name, out AtmosSolverDescriptor? descriptor))
             {
                 // Created below, once the whole layout has passed validation.
@@ -1059,18 +964,17 @@ public sealed class AtmosWorldSolverPipeline
             else
             {
                 throw new ArgumentException(
-                    $"The layout names '{name}', which is neither a registered stage, a built-in stage, nor a solver " +
-                    "catalog entry.",
+                    $"The layout names '{name}', which is neither a registered stage nor a solver catalog entry.",
                     nameof(stages));
             }
         }
 
         foreach (var step in _steps)
         {
-            if (step.Kind == AtmosWorldSolverKind.Custom && step.Descriptor is null && !seen.Contains(step.Name))
+            if (step.Kind == AtmosWorldSolverKind.Host && !seen.Contains(step.Name))
             {
                 throw new ArgumentException(
-                    $"The layout omits custom stage '{step.Name}'. Call Unregister to remove a custom stage.",
+                    $"The layout omits host stage '{step.Name}'. Call Unregister to remove a host stage.",
                     nameof(stages));
             }
         }
@@ -1087,7 +991,13 @@ public sealed class AtmosWorldSolverPipeline
             return false;
 
         if (catalog is not null)
-            inserted = CreateCatalogStages(catalog, intervals, next, gases);
+            CreateCatalogStages(catalog, intervals, next, gases);
+
+        for (int index = 0; index < next.Length; index++)
+        {
+            if (created[index])
+                (inserted ??= []).Add(next[index]);
+        }
 
         for (int index = 0; index < next.Length; index++)
         {
@@ -1111,55 +1021,132 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
+    ///     Gets whether <paramref name="stages" /> lists the current stages in order, each with its enabled flag and
+    ///     with its interval or zero. <see cref="ApplyLayout" /> would then change nothing and throw nothing.
+    /// </summary>
+    private bool IsCurrentLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages)
+    {
+        if (stages.Count != _steps.Count)
+            return false;
+
+        for (int index = 0; index < stages.Count; index++)
+        {
+            AtmosWorldSolverLayoutEntry entry = stages[index];
+            WorldSolverRegistration step = _steps[index];
+            if (!string.Equals(entry.Name, step.Name, StringComparison.Ordinal) ||
+                entry.Enabled != step.IsEnabled ||
+                entry.Interval != 0 && entry.Interval != step.Interval)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     ///     Builds the registration and topology of each catalog entry in a layout. An entry gets the world's
     ///     kept instance, or a new instance the first time that the world needs one.
     /// </summary>
-    /// <returns>The registrations that the method built, in layout order.</returns>
     /// <remarks>
     ///     <para>
     ///         This method runs host code (the constructor, the <c>[NumosSerialize]</c> accessors, and the neighbor
     ///         selector) before the layout changes anything. If the host code throws, the caller does not use
-    ///         <paramref name="next" />. An instance that the method made before the exception stays with the world,
-    ///         the same as an instance that a layout removed.
+    ///         <paramref name="next" />. Each instance that a stage holds then has the state that it had before the
+    ///         call.
+    ///         An instance that the method made before the exception stays with the world, the same as an instance
+    ///         that a layout removed.
     ///     </para>
     ///     <para>
-    ///         A kept instance gets its constructor state back before this method builds its topology and state-hash
-    ///         baseline. The topology and the baseline thus use the same values as for a new instance.
+    ///         The method makes the new instances first, so a constructor that throws stops the call before a kept
+    ///         instance changes. It then gives each kept instance its constructor state back, before it builds the
+    ///         instance's topology and state-hash baseline. The topology and the baseline thus use the same values as
+    ///         for a new instance.
+    ///     </para>
+    ///     <para>
+    ///         Before that reset, the method captures the state of each kept instance that a stage holds. If a later
+    ///         step throws, it writes each captured state back with <paramref name="gases" />. It captures no other
+    ///         kept instance, because the next reuse resets that instance. Also, the state of that instance can hold
+    ///         the name of a gas that <paramref name="gases" /> does not contain.
     ///     </para>
     /// </remarks>
-    private List<WorldSolverRegistration> CreateCatalogStages(
+    private void CreateCatalogStages(
         AtmosSolverDescriptor?[] catalog, int[] intervals, WorldSolverRegistration[] next, IGasRegistry gases)
     {
-        IReadOnlyList<ExplicitLinkDefinition>? links = null;
-        IReadOnlyDictionary<AtmosSimulationId, Int3>? chunkDimensions = null;
-        var inserted = new List<WorldSolverRegistration>();
+        var solvers = new IAtmosWorldSolver?[catalog.Length];
+        var kept = new CatalogInstance?[catalog.Length];
         for (int index = 0; index < catalog.Length; index++)
         {
             if (catalog[index] is not { } descriptor)
                 continue;
 
-            CatalogInstance? kept = FindCatalogInstance(descriptor.Name);
-            IAtmosWorldSolver solver = kept?.ResetToConstructorState(gases) ?? CreateCatalogInstance(descriptor, gases);
-            var registration = WorldSolverRegistration.CreateCustom(
-                descriptor.Name, solver, descriptor.Neighbors, intervals[index], descriptor);
-
-            links ??= _world.GetActiveLinksCore();
-            chunkDimensions ??= _world.GetChunkDimensionsCore();
-            registration.InstallTopology(registration.BuildTopology(_world, links, chunkDimensions));
-
-            // This is the baseline of the solver-state boundary. A stage that the host adds during recording also
-            // starts from its constructor state on replay, so that state is not a host edit.
-            if (registration.State is not null)
-            {
-                registration.StateHash = registration.ComputeStateHash();
-                StateEditBaseline.RefreshBulk(registration.State, ref registration.BulkHashes);
-            }
-
-            inserted.Add(registration);
-            next[index] = registration;
+            kept[index] = FindCatalogInstance(descriptor.Name);
+            if (kept[index] is null)
+                solvers[index] = CreateCatalogInstance(descriptor, gases);
         }
 
-        return inserted;
+        var captured = new byte[]?[catalog.Length];
+        try
+        {
+            IReadOnlyList<ExplicitLinkDefinition>? links = null;
+            IReadOnlyDictionary<AtmosSimulationId, Int3>? chunkDimensions = null;
+            for (int index = 0; index < catalog.Length; index++)
+            {
+                if (catalog[index] is not { } descriptor)
+                    continue;
+
+                if (kept[index] is { } instance)
+                {
+                    if (instance.Solver is INumosStateTarget state && IsStageInstance(instance.Solver))
+                    {
+                        var sink = new StateBinarySink();
+                        captured[index] = StateEditBaseline.Capture(state, ref sink);
+                    }
+
+                    solvers[index] = instance.ResetToConstructorState(gases);
+                }
+
+                var registration = WorldSolverRegistration.CreateCatalog(descriptor, solvers[index]!, intervals[index]);
+
+                links ??= _world.GetActiveLinksCore();
+                chunkDimensions ??= _world.GetChunkDimensionsCore();
+                registration.InstallTopology(registration.BuildTopology(_world, links, chunkDimensions));
+
+                // This is the baseline of the solver-state boundary. A stage that the host adds during recording also
+                // starts from its constructor state on replay, so that state is not a host edit.
+                if (registration.State is not null)
+                {
+                    registration.StateHash = registration.ComputeStateHash();
+                    StateEditBaseline.RefreshBulk(registration.State, ref registration.BulkHashes);
+                }
+
+                next[index] = registration;
+            }
+        }
+        catch (Exception exception)
+        {
+            List<Exception>? failures = null;
+            for (int index = 0; index < catalog.Length; index++)
+            {
+                if (captured[index] is not { } payload)
+                    continue;
+
+                try
+                {
+                    StateEditBaseline.Restore(
+                        (INumosStateTarget)kept[index]!.Solver, payload, gases, "world solver", kept[index]!.Name);
+                }
+                catch (Exception restoreException)
+                {
+                    (failures ??= [exception]).Add(restoreException);
+                }
+            }
+
+            if (failures is not null)
+                throw new AggregateException(failures);
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -1224,6 +1211,20 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
+    ///     Gets <see langword="true" /> if a stage of the pipeline holds <paramref name="solver" />.
+    /// </summary>
+    private bool IsStageInstance(IAtmosWorldSolver solver)
+    {
+        foreach (var step in _steps)
+        {
+            if (ReferenceEquals(step.Solver, solver))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     ///     Finds the instance that the world made for a catalog stage name, also when no stage holds it.
     /// </summary>
     /// <remarks>The caller holds <see cref="AtmosWorld.Gate" />.</remarks>
@@ -1246,7 +1247,7 @@ public sealed class AtmosWorldSolverPipeline
         if (descriptor.Interval > 0)
             return descriptor.Interval;
 
-        return descriptor.RunsPerSecond > 0 ? BuiltInStageSchedule.IntervalFor(descriptor.RunsPerSecond, _world.TickRate) : 1;
+        return descriptor.RunsPerSecond > 0 ? StageSchedule.IntervalFor(descriptor.RunsPerSecond, _world.TickRate) : 1;
     }
 
     /// <summary>
@@ -1273,13 +1274,10 @@ public sealed class AtmosWorldSolverPipeline
         {
             _world.ThrowIfDisposedForPipeline();
             _world.EnsureCanChangeSolverLayout();
-            if (BuiltInStages.ContainsKey(name))
-                throw new ArgumentException($"'{name}' is a built-in stage name.", nameof(descriptor));
-
             if (IndexOf(name) >= 0)
                 throw new ArgumentException($"A world solver named '{name}' is already registered.", nameof(descriptor));
 
-            int insertionIndex = _steps.Count;
+            int insertionIndex;
             if (anchor != null)
             {
                 int anchorIndex = IndexOf(anchor);
@@ -1287,6 +1285,10 @@ public sealed class AtmosWorldSolverPipeline
                     throw new KeyNotFoundException($"No world solver named '{anchor}' is registered.");
 
                 insertionIndex = before != null ? anchorIndex : anchorIndex + 1;
+            }
+            else
+            {
+                insertionIndex = LayoutInsertionIndex(name);
             }
 
             var layout = new List<AtmosWorldSolverLayoutEntry>(ResolveLayout());
@@ -1296,6 +1298,20 @@ public sealed class AtmosWorldSolverPipeline
             ApplyAndRecordLayout(layout);
             return FindCatalogInstance(name)!.Solver;
         }
+    }
+
+    /// <summary>
+    ///     Gets where a stage with no placement goes, by
+    ///     <see cref="AtmosSolverLayoutCatalog.GetInsertionIndex" /> with <see cref="_layout" /> tried first.
+    /// </summary>
+    /// <remarks>The caller holds <see cref="AtmosWorld.Gate" />.</remarks>
+    private int LayoutInsertionIndex(string name)
+    {
+        var stages = new string[_steps.Count];
+        for (int index = 0; index < stages.Length; index++)
+            stages[index] = _steps[index].Name;
+
+        return AtmosSolverLayoutCatalog.GetInsertionIndex(stages, name, _layout);
     }
 
     /// <summary>
@@ -1321,8 +1337,8 @@ public sealed class AtmosWorldSolverPipeline
         IAtmosWorldSolver? found = null;
         for (int index = 0; index < _steps.Count; index++)
         {
-            IAtmosWorldSolver? solver = _steps[index].CustomSolver;
-            if (solver is null || solver.GetType() != type)
+            IAtmosWorldSolver solver = _steps[index].Solver;
+            if (solver.GetType() != type)
                 continue;
 
             if (found is not null && !ReferenceEquals(found, solver))
@@ -1421,8 +1437,9 @@ public sealed class AtmosWorldSolverPipeline
                 result[index] = new AtmosWorldSolverCheckpoint(
                     step.Name,
                     step.Kind,
+                    step.Descriptor?.SolverType.FullName,
                     step.IsEnabled,
-                    step.Selection?.Key,
+                    step.SelectionKey,
                     step.Interval,
                     step.NextDueTick,
                     step.LastRunTick);
@@ -1438,9 +1455,14 @@ public sealed class AtmosWorldSolverPipeline
     /// <remarks>The caller holds <see cref="AtmosWorld.Gate" /> and has validated that every name is registered.</remarks>
     internal void RestoreSchedules(IReadOnlyList<AtmosWorldSolverCheckpoint> saved)
     {
-        foreach (var entry in saved)
+        for (int index = 0; index < saved.Count; index++)
         {
-            var step = Find(entry.Name)!;
+            AtmosWorldSolverCheckpoint entry = saved[index];
+
+            // The layout puts the stages in checkpoint order, so the stage at the same index is the usual match.
+            WorldSolverRegistration step = index < _steps.Count && _steps[index].Name == entry.Name
+                ? _steps[index]
+                : Find(entry.Name)!;
             step.Interval = entry.Interval;
             step.NextDueTick = entry.NextDueTick;
             step.LastRunTick = entry.LastRunTick;
@@ -1487,67 +1509,78 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
-    ///     Restores the built-in stages in their default order and enabled state, discarding any custom
-    ///     registrations.
+    ///     Installs <see cref="AtmosSolverLayoutCatalog.Default" />, the layout a new world starts with, and discards
+    ///     every other stage.
     /// </summary>
     /// <remarks>
-    ///     Installs the <see cref="AtmosTransportModel.Euler" /> stages, the same set a new world starts with. Use
-    ///     <see cref="ResetToDefaults(AtmosTransportModel)" /> to install the legacy pressure-relaxation stages
-    ///     instead.
+    ///     See <see cref="ResetToLayout" />.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The world is recording or replaying.</exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The world is recording or replaying, no default layout is registered, or a stage of the layout has no
+    ///     <see cref="AtmosSolverCatalog" /> entry.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public void ResetToDefaults()
     {
-        ResetToDefaults(AtmosTransportModel.Euler);
+        ResetToLayout(AtmosSolverLayoutCatalog.RequireDefault());
     }
 
     /// <summary>
-    ///     Restores the built-in stages of one transport model in their default order and enabled state,
-    ///     discarding any custom registrations.
+    ///     Installs the stages of a layout in its order, each enabled at its default interval, and discards every
+    ///     other stage.
     /// </summary>
-    /// <param name="model">Which built-in stages carry gas between voxels.</param>
+    /// <param name="layout">The layout to install.</param>
     /// <remarks>
     ///     <para>
-    ///         <see cref="AtmosTransportModel.Euler" />, the default, installs <c>euler-flow</c>,
-    ///         <c>vacuum-cleanup</c>, <c>explicit-gas-transport</c>, <c>thermodynamics</c>,
-    ///         <c>explicit-thermal-transport</c>, <c>thermal-boundary</c>, and <c>gas-reactions</c>.
-    ///         <see cref="AtmosTransportModel.Legacy" /> replaces <c>euler-flow</c> with <c>derived-refresh</c> and
-    ///         <c>advection</c>. It also adds <c>boundary-flow</c> after <c>explicit-gas-transport</c>.
-    ///     </para>
-    ///     <para>
-    ///         A restore adopts the checkpoint's stage layout, so restoring a legacy archive needs no call to this
-    ///         method. To change the model during recording, call <see cref="SetLayout" /> with
-    ///         <see cref="GetDefaultLayout" /> instead. This method discards custom stages, so it is rejected then.
+    ///         A restore adopts the checkpoint's stage list, so restoring an archive needs no call to this method. To
+    ///         change the stages during recording, pass the layout's stages to <see cref="SetLayout" /> instead. This
+    ///         method discards host stages, so it is rejected then.
     ///     </para>
     ///     <para>
     ///         The world keeps the instances of the catalog stages that this method removes, as
-    ///         <see cref="Remove{T}" /> does.
+    ///         <see cref="Remove{T}" /> does. Each stage of the layout starts from its constructor state, gets its
+    ///         default interval, and gets <see cref="IAtmosWorldSolver.OnRestored" />.
+    ///     </para>
+    ///     <para>
+    ///         If the method cannot make or reset a stage of the layout, it throws and changes no stage. Each stage
+    ///         keeps its solver state. This is also true for a stage that the layout lists.
     ///     </para>
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="model" /> is not a defined model.</exception>
-    /// <exception cref="InvalidOperationException">The world is recording or replaying.</exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="layout" /> is <see langword="null" />.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The world is recording or replaying, or a stage of the layout has no <see cref="AtmosSolverCatalog" />
+    ///     entry.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
-    /// simulation.World.Solvers.ResetToDefaults(AtmosTransportModel.Legacy);
+    ///     var stationLayout = new AtmosSolverLayout("my-mod/station", ["my-mod/flow", "my-mod/heat", "my-mod/fire"]);
+    ///     simulation.World.Solvers.ResetToLayout(stationLayout);
     ///     </code>
     /// </example>
     [PublicAPI]
-    public void ResetToDefaults(AtmosTransportModel model)
+    public void ResetToLayout(AtmosSolverLayout layout)
     {
-        if (!Enum.IsDefined(model))
-            throw new ArgumentOutOfRangeException(nameof(model), model, "Unknown transport model.");
+        ArgumentNullException.ThrowIfNull(layout);
 
         lock (_world.Gate)
         {
             _world.ThrowIfDisposedForPipeline();
             _world.EnsureCanChangeWorldSolverDefinition();
+            List<WorldSolverRegistration> stages = CreateLayoutStages(layout);
+            _layout = layout;
             _steps.Clear();
-            AddDefaults(model);
+            _steps.AddRange(stages);
             _world.InvalidateSolverDependencies();
             PublishSteps();
+            NotifyAll(stages);
         }
     }
 
@@ -1569,7 +1602,7 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="InvalidOperationException">
     ///     A dependency is missing or ambiguous, or this is called from a solver during a tick.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
     ///     <code>
     ///     world.Services.Register&lt;IFireEvents&gt;(bus);
@@ -1602,18 +1635,18 @@ public sealed class AtmosWorldSolverPipeline
         (string Name, IAtmosWorldSolver Solver)[]? candidates = null;
         foreach (var step in steps)
         {
-            if (step.CustomSolver is not IAtmosSolverDependencies dependent)
+            if (step.Solver is not IAtmosSolverDependencies dependent)
                 continue;
 
             if (!force && step.InjectedEpoch == epoch)
                 continue;
 
             candidates ??= _steps
-                .Where(static candidate => candidate.CustomSolver is not null and not DelegateWorldSolver)
-                .Select(static candidate => (candidate.Name, candidate.CustomSolver!))
+                .Where(static candidate => candidate.Solver is not DelegateWorldSolver)
+                .Select(static candidate => (candidate.Name, candidate.Solver))
                 .ToArray();
 
-            dependent.InjectDependencies(new AtmosSolverDependencyResolver(_world, step.Name, step.CustomSolver, candidates));
+            dependent.InjectDependencies(new AtmosSolverDependencyResolver(_world, step.Name, step.Solver, candidates));
             step.InjectedEpoch = epoch;
         }
 
@@ -1648,14 +1681,12 @@ public sealed class AtmosWorldSolverPipeline
     ///         run.
     ///     </para>
     ///     <para>
-    ///         Before a due stage runs, every awake chunk of every simulation advances its revision, unless the stage
-    ///         marks its own writes (<see cref="WorldSolverRegistration.MarksOwnChanges" />). Custom stages always
-    ///         get the bump, because Numos cannot see which chunks they write.
+    ///         A stage advances the revision of each chunk it writes through a writer or a transfer batch.
+    ///         A chunk the stage leaves alone keeps its revision.
     ///     </para>
     ///     <para>
-    ///         After each stage, also one that throws, Numos repairs the chunks and mixture pages that the stage opened
-    ///         with <see cref="AtmosSolverChunk.Edit" /> or <see cref="AtmosSolverGasMixturePage.Edit" />. A stage that
-    ///         opened none pays one flag read.
+    ///         After each stage, also one that throws, Numos runs the wakes and sleeps the stage asked for. A stage that
+    ///         asked for none pays one flag read.
     ///     </para>
     /// </remarks>
     internal void Execute(WorldSolverRegistration[] steps, AtmosSolverTickScope scope)
@@ -1668,21 +1699,91 @@ public sealed class AtmosWorldSolverPipeline
                 continue;
 
             long elapsedTicks = tick - step.LastRunTick;
-            float deltaTime = BuiltInStageSchedule.GapTime(elapsedTicks, tickRate);
-            scope.BeginStage(step.Interval, elapsedTicks, deltaTime, step.NameHash);
+            float deltaTime = StageSchedule.GapTime(elapsedTicks, tickRate);
+            scope.BeginStage(step.Interval, elapsedTicks, deltaTime, step.NameHash, step.Name);
             step.NextDueTick = tick + step.Interval;
             step.LastRunTick = tick;
-            if (!step.MarksOwnChanges)
-                scope.MarkAwakeChunksChanged();
-
+            int writersLeftOpen;
+            bool transfersLeftOpen;
             try
             {
                 step.Execute(scope);
             }
             finally
             {
-                scope.RepairSolverEdits();
+                transfersLeftOpen = Transfers?.EndStage() ?? false;
+                step.LastCommits = scope.EndStageWrites(out writersLeftOpen);
             }
+
+            if (writersLeftOpen != 0)
+            {
+                throw new InvalidOperationException(
+                    $"The solver stage '{step.Name}' returned with {writersLeftOpen} chunk writer(s) open. Call " +
+                    "AtmosChunkWriter.Complete on every writer before the stage returns.");
+            }
+
+            if (transfersLeftOpen)
+            {
+                throw new InvalidOperationException(
+                    $"The solver stage '{step.Name}' returned with a transfer batch open. Call " +
+                    "AtmosTransferBatch.Apply before the stage returns.");
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Gets or sets whether a chunk writer throws when a commit needs a repair beyond float rounding.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Off, a writer repairs and counts every bad value (see <see cref="AtmosCommitRepairs" />). On, the same
+    ///         repairs still run, but a value that rounding cannot explain throws <see cref="InvalidOperationException" />
+    ///         from the commit, naming the stage, chunk, voxel, and gas. Rounding means a relative error up to 2⁻¹⁹,
+    ///         about 16 float ulps. A value that is not finite always throws.
+    ///     </para>
+    ///     <para>
+    ///         The default is the <c>Numos.CheckedCommits</c> <see cref="AppContext" /> switch when the world is
+    ///         created, and off without it. Test suites turn the switch on, so a solver bug fails the test that hits
+    ///         it.
+    ///     </para>
+    ///     <para>
+    ///         The switch is not state. Checkpoints, recordings, and the state hash leave it out, and a run that
+    ///         throws nowhere gives the same bits with it on or off. Each writer reads it when it opens.
+    ///     </para>
+    /// </remarks>
+    public bool CheckedCommits
+    {
+        get => Volatile.Read(ref _checkedCommits);
+        set => Volatile.Write(ref _checkedCommits, value);
+    }
+
+    /// <summary>
+    ///     Returns what the chunk writers of a stage committed in the stage's most recent run.
+    /// </summary>
+    /// <param name="stageName">The stage name, as in <see cref="Steps" />.</param>
+    /// <returns>
+    ///     The sum over every writer the stage completed in its latest run, the commits of its transfer batches
+    ///     included. <see cref="AtmosCommitDiagnostics.DebitsScaled" /> is always zero, so read the overdraw counts
+    ///     from <see cref="AtmosTransferBatch.Apply" />. A stage that has not run, or that opened no writer, gives
+    ///     <see langword="default" />.
+    /// </returns>
+    /// <remarks>
+    ///     Read it outside a tick or from the tick thread. The amounts are summed in the order the writers complete,
+    ///     which can differ between runs, so their last bits are not deterministic. They are diagnostics, not state.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="stageName" /> is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentException">No stage of the pipeline has the name.</exception>
+    /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
+    public AtmosCommitDiagnostics GetCommitDiagnostics(string stageName)
+    {
+        ArgumentNullException.ThrowIfNull(stageName);
+        lock (_world.Gate)
+        {
+            _world.ThrowIfDisposedForPipeline();
+            WorldSolverRegistration step = Find(stageName) ??
+                throw new ArgumentException($"No solver stage is named '{stageName}'.", nameof(stageName));
+
+            return AtmosCommitDiagnostics.From(step.LastCommits);
         }
     }
 
@@ -1786,8 +1887,7 @@ public sealed class AtmosWorldSolverPipeline
     internal readonly record struct StepSchedule(bool IsEnabled, int Interval, long NextDueTick, long LastRunTick);
 
     /// <summary>
-    ///     Calls <see cref="IAtmosWorldSolver.OnRestored" /> on every custom class solver, enabled or not, in pipeline
-    ///     order.
+    ///     Calls <see cref="IAtmosWorldSolver.OnRestored" /> on every class solver, enabled or not, in pipeline order.
     /// </summary>
     /// <remarks>
     ///     Iterates a snapshot, so a solver that edits the pipeline from its hook does not break the loop. The first
@@ -1795,6 +1895,9 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     internal void NotifyRestored()
     {
+        // Each kernel restore advances the clock too. This covers a restore that installs no chunk, since a stage that
+        // keeps the sleep revision must see every restore.
+        _world.LifecycleClock.Advance();
         WorldSolverRegistration[] steps;
         lock (_world.Gate)
         {
@@ -1830,7 +1933,7 @@ public sealed class AtmosWorldSolverPipeline
                 throw new ArgumentException($"A world solver named '{name}' is already registered.", nameof(name));
 
             ThrowIfAlreadyInThisWorld(solver);
-            int insertionIndex = _steps.Count;
+            int insertionIndex;
             if (anchor != null)
             {
                 int anchorIndex = IndexOf(anchor);
@@ -1839,8 +1942,12 @@ public sealed class AtmosWorldSolverPipeline
 
                 insertionIndex = before != null ? anchorIndex : anchorIndex + 1;
             }
+            else
+            {
+                insertionIndex = LayoutInsertionIndex(name);
+            }
 
-            var registration = WorldSolverRegistration.CreateCustom(name, solver, selection, interval);
+            var registration = WorldSolverRegistration.CreateHost(name, solver, selection, interval);
             AlignSchedule(registration);
             registration.InstallTopology(
                 registration.BuildTopology(_world, _world.GetActiveLinksCore(), _world.GetChunkDimensionsCore()));
@@ -1946,58 +2053,70 @@ public sealed class AtmosWorldSolverPipeline
         return false;
     }
 
-    private static Dictionary<string, BuiltInWorldStage> CreateBuiltInStages()
+    private int IndexOf(string name)
     {
-        var stages = new Dictionary<string, BuiltInWorldStage>(BuiltInStageTable.All.Length, StringComparer.Ordinal);
-        foreach (BuiltInStage stage in BuiltInStageTable.All)
-            stages[stage.Name] = new BuiltInWorldStage(stage, GetWorldSolver(stage.Name));
+        for (int index = 0; index < _steps.Count; index++)
+        {
+            if (string.Equals(_steps[index].Name, name, StringComparison.Ordinal))
+                return index;
+        }
 
-        return stages;
+        return -1;
     }
 
     /// <summary>
-    ///     Gets the world method that runs a built-in stage across every simulation.
+    ///     Builds the catalog stages of a layout, each on its schedule grid, without changing the pipeline.
     /// </summary>
-    /// <exception cref="UnreachableException"><paramref name="name" /> is a table entry without a world method.</exception>
-    private static Action<AtmosSolverTickScope> GetWorldSolver(string name)
+    /// <remarks>
+    ///     A stage gets the world's kept instance, reset to its constructor state, or a new instance the first time.
+    ///     If the method cannot build a stage, each instance that a stage of the pipeline holds keeps its state. The
+    ///     caller holds <see cref="AtmosWorld.Gate" />, or is the constructor.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">No solver implements a stage of the layout.</exception>
+    private List<WorldSolverRegistration> CreateLayoutStages(AtmosSolverLayout layout)
     {
-        return name switch
+        IReadOnlyList<string> names = layout.Stages;
+        var catalog = new AtmosSolverDescriptor?[names.Count];
+        var intervals = new int[names.Count];
+        for (int index = 0; index < names.Count; index++)
         {
-            AtmosBuiltInSolvers.DerivedRefresh => static scope => scope.World.SolveDerivedRefreshStage(scope),
-            AtmosBuiltInSolvers.EulerFlow => static scope => scope.World.SolveEulerFlowStage(scope),
-            AtmosBuiltInSolvers.Advection => static scope => scope.World.SolveAdvectionStage(scope),
-            AtmosBuiltInSolvers.VacuumCleanup => static scope => scope.World.SolveVacuumCleanupStage(scope),
-            AtmosBuiltInSolvers.ExplicitGasTransport => static scope => scope.World.SolveExplicitGasTransportStage(scope),
-            AtmosBuiltInSolvers.BoundaryFlow => static scope => scope.World.SolveBoundaryFlowStage(scope),
-            AtmosBuiltInSolvers.Thermodynamics => static scope => scope.World.SolveThermodynamicsStage(scope),
-            AtmosBuiltInSolvers.ExplicitThermalTransport =>
-                static scope => scope.World.SolveExplicitThermalTransportStage(scope),
-            AtmosBuiltInSolvers.ThermalBoundary => static scope => scope.World.SolveThermalBoundaryStage(scope),
-            AtmosBuiltInSolvers.GasReactions => static scope => scope.World.SolveGasReactionsStage(scope),
-            _ => throw new UnreachableException($"Built-in stage '{name}' has no world method.")
-        };
-    }
+            if (!AtmosSolverCatalog.TryGet(names[index], out AtmosSolverDescriptor? descriptor))
+                throw MissingLayoutStage(layout, names[index]);
 
-    private static ReadOnlyCollection<string> CreateDefaultLayout(AtmosTransportModel model)
-    {
-        return Array.AsReadOnly(BuiltInStageTable.GetLayout(model).Select(static stage => stage.Name).ToArray());
-    }
-
-    private int IndexOf(string name)
-    {
-        return _steps.FindIndex(step => string.Equals(step.Name, name, StringComparison.Ordinal));
-    }
-
-    private void AddDefaults(AtmosTransportModel model)
-    {
-        foreach (string name in GetDefaultLayout(model))
-        {
-            var step = WorldSolverRegistration.CreateBuiltIn(
-                BuiltInStages[name],
-                BuiltInStageSchedule.GetInterval(name, _world.TickRate));
-            AlignSchedule(step);
-            _steps.Add(step);
+            catalog[index] = descriptor;
+            intervals[index] = DefaultInterval(descriptor);
         }
+
+        var next = new WorldSolverRegistration[names.Count];
+        CreateCatalogStages(catalog, intervals, next, _world.CheckpointConfig.GasRegistry);
+        foreach (var step in next)
+            AlignSchedule(step);
+
+        return [..next];
+    }
+
+    /// <summary>
+    ///     Checks that every stage of a layout has a solver, before a world exists to hold them.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    ///     A stage of the layout has no <see cref="AtmosSolverCatalog" /> entry. The message names the stage and the
+    ///     layout.
+    /// </exception>
+    internal static void ThrowIfLayoutUnresolved(AtmosSolverLayout layout)
+    {
+        foreach (string name in layout.Stages)
+        {
+            if (!AtmosSolverCatalog.TryGet(name, out _))
+                throw MissingLayoutStage(layout, name);
+        }
+    }
+
+    private static InvalidOperationException MissingLayoutStage(AtmosSolverLayout layout, string name)
+    {
+        return new InvalidOperationException(
+            $"No solver implements stage '{name}' of solver layout '{layout.Name}'. Before you install the layout, " +
+            "load the assembly that declares the stage, or call that assembly's generated " +
+            "NumosModule.EnsureRegistered().");
     }
 
     private void PublishSteps()
@@ -2018,8 +2137,8 @@ public sealed class AtmosWorldSolverPipeline
         var owned = new List<IAtmosWorldSolver>();
         foreach (var step in _steps)
         {
-            if (IsOwned(step.CustomSolver))
-                owned.Add(step.CustomSolver);
+            if (IsOwned(step.Solver))
+                owned.Add(step.Solver);
         }
 
         foreach (var instance in _catalogInstances)
@@ -2075,7 +2194,7 @@ public sealed class AtmosWorldSolverPipeline
         {
             try
             {
-                StateEditBaseline.Restore(state, constructorState, gases, $"world solver '{name}'");
+                StateEditBaseline.Restore(state, constructorState, gases, "world solver", name);
             }
             catch (InvalidDataException exception)
             {
@@ -2088,38 +2207,30 @@ public sealed class AtmosWorldSolverPipeline
     }
 }
 
-/// <summary>
-///     A <see cref="BuiltInStageTable" /> entry with the world method that runs it.
-/// </summary>
-/// <param name="Stage">The table entry.</param>
-/// <param name="Solve">Runs the stage on every simulation of the world.</param>
-internal sealed record BuiltInWorldStage(BuiltInStage Stage, Action<AtmosSolverTickScope> Solve);
-
 internal sealed class WorldSolverRegistration
 {
-    private readonly Action<AtmosSolverTickScope>? _builtInSolver;
     private AtmosWorldNeighborTopology _topology = AtmosWorldNeighborTopology.Empty;
+
+    // Made on the first run and bound again before each run, so a stage allocates no context per tick. Bind leaves
+    // it pointing at the closed scope after the run, which is why NUMOSSOLVER004 does not apply here.
+#pragma warning disable NUMOSSOLVER004
+    private AtmosWorldSolverContext? _context;
+#pragma warning restore NUMOSSOLVER004
 
     private WorldSolverRegistration(
         string name,
-        AtmosWorldSolverKind kind,
-        Action<AtmosSolverTickScope>? builtInSolver,
-        IAtmosWorldSolver? customSolver,
+        IAtmosWorldSolver solver,
         AtmosNeighborSelection? selection,
         int interval,
-        AtmosSolverDescriptor? descriptor,
-        bool marksOwnChanges)
+        AtmosSolverDescriptor? descriptor)
     {
         Interval = interval;
         Name = name;
         NameHash = AtmosRandom.HashStageName(name);
-        Kind = kind;
         Descriptor = descriptor;
-        MarksOwnChanges = marksOwnChanges;
-        _builtInSolver = builtInSolver;
-        CustomSolver = customSolver;
+        Solver = solver;
         Selection = selection;
-        State = customSolver as INumosStateTarget;
+        State = solver as INumosStateTarget;
     }
 
     internal string Name { get; }
@@ -2130,32 +2241,18 @@ internal sealed class WorldSolverRegistration
     /// </summary>
     internal ulong NameHash { get; }
 
-    internal AtmosWorldSolverKind Kind { get; }
+    internal AtmosWorldSolverKind Kind => Descriptor is null ? AtmosWorldSolverKind.Host : AtmosWorldSolverKind.Catalog;
     internal AtmosNeighborSelection? Selection { get; }
+    internal string? SelectionKey => Selection?.Key;
     internal bool IsEnabled { get; set; } = true;
 
     /// <summary>
-    ///     Gets the catalog descriptor the stage was created from, or <see langword="null" /> for a built-in stage or a
-    ///     host registration.
+    ///     Gets the catalog descriptor the stage was created from, or <see langword="null" /> for a host registration.
     /// </summary>
     /// <remarks>
-    ///     A stage with a descriptor is a catalog stage. The world owns its instance, and replay can recreate it by name.
+    ///     The world owns the instance of a stage with a descriptor, and replay can recreate the stage by name.
     /// </remarks>
     internal AtmosSolverDescriptor? Descriptor { get; }
-
-    /// <summary>
-    ///     Gets whether the stage advances the revision of every chunk it writes, so the pipeline can skip the
-    ///     revision bump of every awake chunk before it runs.
-    /// </summary>
-    /// <remarks>
-    ///     <see cref="BuiltInStage.MarksOwnChanges" /> sets it, so only <c>euler-flow</c> and <c>vacuum-cleanup</c>
-    ///     have it. Custom stages never do. A chunk that
-    ///     <c>euler-flow</c> skips as static keeps its revision, so a renderer does not copy it again. That stage
-    ///     also reuses its static test of a chunk while the revision holds, so a blanket bump would force a rescan of
-    ///     every awake chunk on every call. <c>vacuum-cleanup</c> advances the revision of each chunk it empties
-    ///     voxels in and of each sleeping chunk whose timer it clears. It leaves the rest alone for the same reason.
-    /// </remarks>
-    internal bool MarksOwnChanges { get; }
 
     /// <summary>
     ///     Gets or sets how many ticks pass between runs.
@@ -2178,9 +2275,15 @@ internal sealed class WorldSolverRegistration
     internal int InjectedEpoch { get; set; } = -1;
 
     /// <summary>
-    ///     Gets the class solver instance, or the delegate adapter, for a custom stage.
+    ///     Gets or sets the totals of the chunk writers in the latest run, for
+    ///     <see cref="AtmosWorldSolverPipeline.GetCommitDiagnostics" />.
     /// </summary>
-    internal IAtmosWorldSolver? CustomSolver { get; }
+    internal CommitCounts LastCommits { get; set; }
+
+    /// <summary>
+    ///     Gets the class solver instance, or the delegate adapter of a host delegate stage.
+    /// </summary>
+    internal IAtmosWorldSolver Solver { get; }
 
     /// <summary>
     ///     Gets the class solver's generated state, or <see langword="null" /> when it has no
@@ -2222,49 +2325,44 @@ internal sealed class WorldSolverRegistration
     /// </summary>
     internal void RestoreState(ReadOnlySpan<byte> payload, IGasRegistry gases)
     {
-        StateEditBaseline.Restore(State!, payload, gases, $"world solver '{Name}'");
+        StateEditBaseline.Restore(State!, payload, gases, "world solver", Name);
     }
 
-    internal static WorldSolverRegistration CreateBuiltIn(BuiltInWorldStage stage, int interval)
+    internal static WorldSolverRegistration CreateHost(
+        string name, IAtmosWorldSolver solver, AtmosNeighborSelection? selection, int interval)
     {
-        return new WorldSolverRegistration(
-            stage.Stage.Name, AtmosWorldSolverKind.BuiltIn, stage.Solve, null, null, interval, null,
-            stage.Stage.MarksOwnChanges);
+        return new WorldSolverRegistration(name, solver, selection, interval, null);
     }
 
-    internal static WorldSolverRegistration CreateCustom(
-        string name,
-        IAtmosWorldSolver solver,
-        AtmosNeighborSelection? selection,
-        int interval,
-        AtmosSolverDescriptor? descriptor = null)
+    internal static WorldSolverRegistration CreateCatalog(
+        AtmosSolverDescriptor descriptor, IAtmosWorldSolver solver, int interval)
     {
-        return new WorldSolverRegistration(
-            name, AtmosWorldSolverKind.Custom, null, solver, selection, interval, descriptor, false);
+        return new WorldSolverRegistration(descriptor.Name, solver, descriptor.Neighbors, interval, descriptor);
     }
 
     internal void Execute(AtmosSolverTickScope scope)
     {
-        if (CustomSolver != null)
-        {
-            CustomSolver.Solve(new AtmosWorldSolverContext(scope, _topology));
-            return;
-        }
+        AtmosWorldSolverContext? context = _context;
+        if (context is null)
+            _context = context = new AtmosWorldSolverContext(scope, _topology);
+        else
+            context.Bind(scope, _topology);
 
-        _builtInSolver!(scope);
+        Solver.Solve(context);
     }
 
     internal void NotifyRestored()
     {
         // Delegates have nowhere to keep state of their own, so the default no-op is skipped without a virtual call.
-        if (CustomSolver is null or DelegateWorldSolver)
+        IAtmosWorldSolver solver = Solver;
+        if (solver is DelegateWorldSolver)
             return;
 
         // Scratch resets first, so OnRestored sees each scratch member as a new instance holds it.
-        if (CustomSolver is INumosScratchTarget scratch)
+        if (solver is INumosScratchTarget scratch)
             scratch.ResetScratch();
 
-        CustomSolver.OnRestored();
+        solver.OnRestored();
     }
 
     internal AtmosWorldNeighborTopology BuildTopology(
@@ -2284,7 +2382,7 @@ internal sealed class WorldSolverRegistration
 
     internal AtmosWorldSolverStep ToPublic()
     {
-        return new AtmosWorldSolverStep(Name, Kind, IsEnabled, Selection?.Key, Interval);
+        return new AtmosWorldSolverStep(Name, Kind, IsEnabled, SelectionKey, Interval);
     }
 }
 

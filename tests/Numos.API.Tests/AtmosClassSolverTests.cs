@@ -1,6 +1,7 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -20,17 +21,17 @@ public sealed partial class AtmosClassSolverTests
         world.Solvers.Register(
             "class-after-euler-flow",
             new RecordingSolver("class-after-euler-flow", order),
-            after: AtmosBuiltInSolvers.EulerFlow);
+            after: NumosStages.EulerFlow);
 
         world.Solvers.Register(
             "class-first",
             new RecordingSolver("class-first", order),
-            before: AtmosBuiltInSolvers.EulerFlow);
+            before: NumosStages.EulerFlow);
 
         world.Tick();
 
         string[] customNames = world.Solvers.Steps
-            .Where(static step => step.Kind == AtmosWorldSolverKind.Custom)
+            .Where(static step => step.Kind == AtmosWorldSolverKind.Host)
             .Select(static step => step.Name)
             .ToArray();
 
@@ -88,14 +89,14 @@ public sealed partial class AtmosClassSolverTests
             "custom-neighbors",
             _ => { },
             AtmosNeighborSelection.All("tests/metadata-v1"),
-            after: AtmosBuiltInSolvers.EulerFlow);
+            after: NumosStages.EulerFlow);
 
         delegateWorld.Solvers.Register("custom-tail", _ => { });
         classWorld.Solvers.Register(
             "custom-neighbors",
             new RecordingSolver("unused", []),
             AtmosNeighborSelection.All("tests/metadata-v1"),
-            after: AtmosBuiltInSolvers.EulerFlow);
+            after: NumosStages.EulerFlow);
 
         classWorld.Solvers.Register("custom-tail", new RecordingSolver("unused", []));
 
@@ -312,9 +313,9 @@ public sealed partial class AtmosClassSolverTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(solver.SeenOnRestore, Is.EqualTo((0, 5, (string?)null)));
+            Assert.That(solver.SeenOnRestore, Is.EqualTo((0, 0, (string?)null)));
             Assert.That(solver.Hot, Is.Empty);
-            Assert.That(checkpoint.SolverStates, Is.Empty);
+            Assert.That(checkpoint.SolverStates.Select(static entry => entry.Name), Has.No.Member("scratch"));
             Assert.That(solver, Is.Not.InstanceOf<Numos.CoreSim.State.Advanced.INumosStateTarget>());
         });
     }
@@ -364,12 +365,12 @@ public sealed partial class AtmosClassSolverTests
     }
 
     /// <summary>
-    ///     Has one scratch member for each reset rule, and records what OnRestored sees.
+    ///     Has a cleared collection and two members reset to default, and records what OnRestored sees.
     /// </summary>
     private sealed partial class ScratchSolver : IAtmosWorldSolver
     {
         [NumosScratch] private readonly List<int> _hot = [];
-        [NumosScratch] private int _cursor = 5;
+        [NumosScratch] private int _cursor;
         [NumosScratch] private string? _last;
 
         internal IReadOnlyList<int> Hot => _hot;

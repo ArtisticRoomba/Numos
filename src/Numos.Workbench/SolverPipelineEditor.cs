@@ -43,22 +43,20 @@ public static class SolverPipelineEditor
     }
 
     /// <summary>
-    ///     Returns the layout without the built-in stage at <paramref name="index" />.
+    ///     Returns the layout without the catalog stage at <paramref name="index" />.
     /// </summary>
     /// <param name="steps">The current stages in execution order.</param>
     /// <param name="index">The stage to remove.</param>
     /// <returns>
-    ///     The new layout, or <see langword="null" /> when the index is out of range or the stage is custom.
+    ///     The new layout, or <see langword="null" /> when the index is out of range or the stage is a host stage.
     /// </returns>
     /// <remarks>
-    ///     The editor removes only built-in stages, the ones that <see cref="Add" /> can put back. A layout can also
-    ///     omit an <see cref="AtmosSolverCatalog" /> stage to remove it. A stage registered with
-    ///     <c>AtmosWorldSolverPipeline.Register</c> must stay in the layout.
+    ///     A stage registered with <c>AtmosWorldSolverPipeline.Register</c> must stay in the layout.
     /// </remarks>
     public static IReadOnlyList<AtmosWorldSolverLayoutEntry>? Remove(IReadOnlyList<AtmosWorldSolverStep> steps, int index)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        if ((uint)index >= (uint)steps.Count || steps[index].Kind != AtmosWorldSolverKind.BuiltIn)
+        if ((uint)index >= (uint)steps.Count || !IsCatalogStage(steps[index]))
             return null;
 
         var result = ToLayout(steps);
@@ -67,19 +65,22 @@ public static class SolverPipelineEditor
     }
 
     /// <summary>
-    ///     Lists the built-in stage names that the pipeline does not contain, in canonical order.
+    ///     Lists the <see cref="AtmosSolverCatalog" /> solvers that the pipeline does not contain, in the catalog's
+    ///     order.
     /// </summary>
     /// <param name="steps">The current stages in execution order.</param>
+    /// <returns>Names to pass to <see cref="Add" /> or <see cref="WorkbenchSession.AddSolver" />.</returns>
     public static IReadOnlyList<string> GetAddableStages(IReadOnlyList<AtmosWorldSolverStep> steps)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        return AtmosWorldSolverPipeline.BuiltInStageNames
+        return AtmosSolverCatalog.Names
             .Where(name => steps.All(step => step.Name != name))
             .ToArray();
     }
 
     /// <summary>
-    ///     Lists the <see cref="AtmosSolverCatalog" /> solvers that the pipeline does not contain, in ordinal order.
+    ///     Lists the <see cref="AtmosSolverCatalog" /> solvers that the pipeline does not contain and that no
+    ///     <see cref="AtmosSolverLayoutCatalog" /> layout lists, in the catalog's order.
     /// </summary>
     /// <param name="steps">The current stages in execution order.</param>
     /// <returns>Names to pass to <see cref="WorkbenchSession.AddSolver" />.</returns>
@@ -89,7 +90,8 @@ public static class SolverPipelineEditor
     }
 
     /// <summary>
-    ///     Lists the names of <paramref name="catalog" /> that the pipeline does not contain, in the catalog's order.
+    ///     Lists the names of <paramref name="catalog" /> that the pipeline does not contain and that no
+    ///     <see cref="AtmosSolverLayoutCatalog" /> layout lists, in the catalog's order.
     /// </summary>
     /// <param name="steps">The current stages in execution order.</param>
     /// <param name="catalog">Catalog stage names, such as a snapshot of <see cref="AtmosSolverCatalog.Names" />.</param>
@@ -99,51 +101,64 @@ public static class SolverPipelineEditor
     {
         ArgumentNullException.ThrowIfNull(steps);
         ArgumentNullException.ThrowIfNull(catalog);
-        return catalog.Where(name => steps.All(step => step.Name != name)).ToArray();
+        var layoutStages = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string layoutName in AtmosSolverLayoutCatalog.Names)
+        {
+            if (AtmosSolverLayoutCatalog.TryGet(layoutName, out var layout))
+                layoutStages.UnionWith(layout.Stages);
+        }
+
+        return catalog
+            .Where(name => !layoutStages.Contains(name) && steps.All(step => step.Name != name))
+            .ToArray();
     }
 
     /// <summary>
-    ///     Gets whether a stage holds a solver from <see cref="AtmosSolverCatalog" />, so that
-    ///     <see cref="WorkbenchSession.RemoveSolver" /> can take it out.
+    ///     Gets whether a stage holds a solver from <see cref="AtmosSolverCatalog" />, so that <see cref="Remove" />
+    ///     and <see cref="WorkbenchSession.RemoveSolver" /> can take it out. The Numos stages are catalog stages.
     /// </summary>
     /// <param name="step">A stage of the pipeline.</param>
     public static bool IsCatalogStage(AtmosWorldSolverStep step)
     {
-        return step.Kind == AtmosWorldSolverKind.Custom && step.Name != null && AtmosSolverCatalog.TryGet(step.Name, out _);
+        return step.Kind == AtmosWorldSolverKind.Catalog;
     }
 
     /// <summary>
-    ///     Returns the layout with an enabled built-in stage inserted at its canonical position.
+    ///     Returns the layout with an enabled <see cref="AtmosSolverCatalog" /> stage inserted at its layout position.
     /// </summary>
     /// <param name="steps">The current stages in execution order.</param>
-    /// <param name="name">A built-in stage name from <see cref="AtmosWorldSolverPipeline.BuiltInStageNames" />.</param>
-    /// <returns>The new layout, or <see langword="null" /> when the name is unknown or already present.</returns>
+    /// <param name="name">A stage name from <see cref="AtmosSolverCatalog" />.</param>
+    /// <param name="preferredLayout">
+    ///     The name of the layout to place the stage by first, such as <see cref="WorkbenchSession.LayoutName" />, or
+    ///     <see langword="null" />. A name the catalog does not hold counts as <see langword="null" />.
+    /// </param>
+    /// <returns>The new layout, or <see langword="null" /> when the name is not in the catalog or already present.</returns>
     /// <remarks>
-    ///     The stage goes before the first existing built-in stage that follows it in the canonical order. When none
-    ///     follows it, the stage goes last. Custom stages never decide the position, so the result does not depend on
-    ///     where the host registered them.
+    ///     <see cref="AtmosSolverLayoutCatalog.GetInsertionIndex" /> picks the position, starting with
+    ///     <paramref name="preferredLayout" />, then <see cref="AtmosSolverLayoutCatalog.Default" />.
+    ///     <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" /> uses the same rule with the world's
+    ///     own layout as the preferred one.
     /// </remarks>
-    public static IReadOnlyList<AtmosWorldSolverLayoutEntry>? Add(IReadOnlyList<AtmosWorldSolverStep> steps, string name)
+    public static IReadOnlyList<AtmosWorldSolverLayoutEntry>? Add(
+        IReadOnlyList<AtmosWorldSolverStep> steps, string name, string? preferredLayout = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         ArgumentNullException.ThrowIfNull(name);
-        var canonical = AtmosWorldSolverPipeline.BuiltInStageNames;
-        int rank = IndexOf(canonical, name);
-        if (rank < 0 || steps.Any(step => step.Name == name))
+        if (!AtmosSolverCatalog.TryGet(name, out _) || steps.Any(step => step.Name == name))
             return null;
 
         var result = ToLayout(steps);
-        int position = result.Count;
-        for (int i = 0; i < steps.Count; i++)
-        {
-            if (steps[i].Kind == AtmosWorldSolverKind.BuiltIn && IndexOf(canonical, steps[i].Name) > rank)
-            {
-                position = i;
-                break;
-            }
-        }
+        var names = new string[steps.Count];
+        for (int index = 0; index < names.Length; index++)
+            names[index] = steps[index].Name;
 
-        result.Insert(position, new AtmosWorldSolverLayoutEntry(name, true));
+        AtmosSolverLayout? preferred = null;
+        if (preferredLayout != null)
+            AtmosSolverLayoutCatalog.TryGet(preferredLayout, out preferred);
+
+        result.Insert(
+            AtmosSolverLayoutCatalog.GetInsertionIndex(names, name, preferred),
+            new AtmosWorldSolverLayoutEntry(name, true));
         return result;
     }
 
@@ -153,42 +168,47 @@ public static class SolverPipelineEditor
     /// <param name="steps">The current stages in execution order.</param>
     /// <returns>One sentence per problem, or an empty list.</returns>
     /// <remarks>
-    ///     A disabled stage does not run, so the checks count only enabled stages.
+    ///     <para>
+    ///         A disabled stage does not run, so the checks count only enabled stages. A catalog stage whose
+    ///         <see cref="AtmosSolverDescriptor.SharesIntervalWith" /> names another enabled stage must have that
+    ///         stage's interval. A host stage with a catalog name runs its own code, so the descriptor of that name is
+    ///         not applicable to it.
+    ///     </para>
+    ///     <para>
+    ///         The transport checks come from <see cref="NumosToolDefaults" /> and run only when the list holds one of
+    ///         the transport stages that it knows, enabled or not. A list without one can move gas with a stage that
+    ///         the checks do not know.
+    ///     </para>
     /// </remarks>
     public static IReadOnlyList<string> GetWarnings(IReadOnlyList<AtmosWorldSolverStep> steps)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        bool euler = IsRunning(steps, AtmosBuiltInSolvers.EulerFlow);
-        bool advection = IsRunning(steps, AtmosBuiltInSolvers.Advection);
-        bool boundary = IsRunning(steps, AtmosBuiltInSolvers.BoundaryFlow);
         var warnings = new List<string>();
-        if (!euler && !advection)
-            warnings.Add("No enabled stage moves gas between voxels. Enable euler-flow or advection.");
+        NumosToolDefaults.AddTransportWarnings(steps, warnings);
+        foreach (var consumer in steps)
+            WarnOnMismatch(steps, consumer, warnings);
 
-        if (euler && advection)
-            warnings.Add("Both euler-flow and advection are enabled. Gas moves twice per tick.");
-
-        if (boundary && !advection)
-            warnings.Add("boundary-flow is enabled without advection. Euler-flow already crosses chunk faces.");
-
-        WarnOnMismatch(steps, AtmosBuiltInSolvers.DerivedRefresh, AtmosBuiltInSolvers.Advection, warnings);
-        WarnOnMismatch(steps, AtmosBuiltInSolvers.Advection, AtmosBuiltInSolvers.BoundaryFlow, warnings);
-        WarnOnMismatch(steps, AtmosBuiltInSolvers.Thermodynamics, AtmosBuiltInSolvers.ThermalBoundary, warnings);
         return warnings;
     }
 
     private static void WarnOnMismatch(
         IReadOnlyList<AtmosWorldSolverStep> steps,
-        string producer,
-        string consumer,
+        AtmosWorldSolverStep consumer,
         List<string> warnings)
     {
+        if (!consumer.IsEnabled ||
+            consumer.Kind != AtmosWorldSolverKind.Catalog ||
+            !AtmosSolverCatalog.TryGet(consumer.Name, out var descriptor) ||
+            descriptor.SharesIntervalWith is not { } producer)
+        {
+            return;
+        }
+
         var first = steps.FirstOrDefault(step => step.Name == producer && step.IsEnabled);
-        var second = steps.FirstOrDefault(step => step.Name == consumer && step.IsEnabled);
-        if (first.Name != null && second.Name != null && first.Interval != second.Interval)
+        if (first.Name != null && first.Interval != consumer.Interval)
         {
             warnings.Add(
-                $"{producer} runs every {first.Interval} ticks and {consumer} every {second.Interval}. " +
+                $"{producer} runs every {first.Interval} ticks and {consumer.Name} every {consumer.Interval}. " +
                 "The two stages hand data over within a tick, so give them one interval.");
         }
     }
@@ -198,36 +218,15 @@ public static class SolverPipelineEditor
     /// </summary>
     /// <param name="name">A stage name.</param>
     /// <returns>
-    ///     The description of a built-in stage, a line for an <see cref="AtmosSolverCatalog" /> solver, or a generic
-    ///     line for any other name.
+    ///     The <see cref="AtmosSolverDescriptor.Description" /> of an <see cref="AtmosSolverCatalog" /> solver, a
+    ///     generic line for a catalog solver without one, or a generic line for any other name.
     /// </returns>
     public static string Describe(string name)
     {
-        return name switch
-        {
-            AtmosBuiltInSolvers.EulerFlow =>
-                "Compressible Euler gas transport inside and between chunks, with CFL substeps.",
-            AtmosBuiltInSolvers.DerivedRefresh =>
-                "Rebuilds pressure, heat capacity, and vacuum flags from the gas. Pairs with advection.",
-            AtmosBuiltInSolvers.Advection =>
-                "Legacy pressure-relaxation gas advection inside each chunk.",
-            AtmosBuiltInSolvers.VacuumCleanup =>
-                "Empties voxels below the vacuum threshold when every air neighbor is below it too.",
-            AtmosBuiltInSolvers.ExplicitGasTransport =>
-                "Gas transport across portals, docks, and other explicit links.",
-            AtmosBuiltInSolvers.BoundaryFlow =>
-                "Legacy gas transport across chunk faces. Pairs with advection.",
-            AtmosBuiltInSolvers.Thermodynamics =>
-                "Thermal diffusion and phase changes inside each chunk.",
-            AtmosBuiltInSolvers.ExplicitThermalTransport =>
-                "Heat transport across portals, docks, and other explicit links.",
-            AtmosBuiltInSolvers.ThermalBoundary =>
-                "Heat transport across chunk faces.",
-            AtmosBuiltInSolvers.GasReactions =>
-                "Per-voxel gas reactions from the reaction configuration.",
-            _ when AtmosSolverCatalog.TryGet(name, out _) => "A catalog solver from a loaded assembly.",
-            _ => "A stage registered by the host."
-        };
+        if (!AtmosSolverCatalog.TryGet(name, out var descriptor))
+            return "A stage registered by the host.";
+
+        return descriptor.Description ?? "A catalog solver from a loaded assembly.";
     }
 
     private static IReadOnlyList<AtmosWorldSolverLayoutEntry>? Swap(
@@ -254,21 +253,5 @@ public static class SolverPipelineEditor
             result.Add(new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled, step.Interval));
 
         return result;
-    }
-
-    private static bool IsRunning(IReadOnlyList<AtmosWorldSolverStep> steps, string name)
-    {
-        return steps.Any(step => step.Name == name && step.IsEnabled);
-    }
-
-    private static int IndexOf(IReadOnlyList<string> names, string name)
-    {
-        for (int i = 0; i < names.Count; i++)
-        {
-            if (names[i] == name)
-                return i;
-        }
-
-        return -1;
     }
 }

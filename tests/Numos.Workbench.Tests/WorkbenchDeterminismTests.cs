@@ -129,7 +129,11 @@ public sealed class WorkbenchDeterminismTests
             foreach (var simulation in context.Simulations)
             {
                 foreach (var chunk in context.Chunks(simulation))
-                    chunk.Edit().Moles(0)[1] += 0.25f * runs;
+                {
+                    AtmosChunkWriter writer = chunk.BeginWrite([0]);
+                    writer.ApplyVoxel(1, 0, 0.25f * runs, 0d);
+                    writer.Complete();
+                }
             }
         }
     }

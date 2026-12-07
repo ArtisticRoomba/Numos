@@ -107,7 +107,7 @@ internal static class StateBinding
             if (value is null)
             {
                 failure = "constructor parameter '" + parameter.Name + "' has type '" + parameter.TypeDisplay +
-                          "', which can't take '" + field.Name + "' of type '" + Describe(field.Shape) + "'";
+                          "', which can't take '" + field.Name + "' of type '" + field.Shape.DescribeDeclared() + "'";
 
                 return null;
             }
@@ -173,7 +173,7 @@ internal static class StateBinding
     /// <returns>The expression, or null when the parameter can't take the field.</returns>
     private static string? Convert(StateShape field, StateShape parameter, string value)
     {
-        if (field == parameter)
+        if (IsDirect(field, parameter))
             return value;
 
         if (parameter.Kind == StateShapeKind.NullableReference)
@@ -192,11 +192,7 @@ internal static class StateBinding
         if (!IsCollection(field) || !IsCollection(parameter) || !field.Arguments.Equals(parameter.Arguments))
             return null;
 
-        string from = ContainerName(field);
         string to = ContainerName(parameter);
-        if (Implements.TryGetValue(from, out string[]? direct) && direct.Contains(to))
-            return value;
-
         string elements = string.Join(", ", field.Arguments.Select(static argument => argument.TypeExpression));
         if (field.Kind == StateShapeKind.Dictionary)
         {
@@ -268,10 +264,5 @@ internal static class StateBinding
     private static string DefaultValue(StateShape shape)
     {
         return "global::Numos.CoreSim.State.Advanced.StateCodecs.DefaultValue<" + shape.TypeExpression + ", " + shape.CodecExpression + ">()";
-    }
-
-    private static string Describe(StateShape shape)
-    {
-        return shape.TypeExpression.Replace("global::", "");
     }
 }

@@ -1,4 +1,5 @@
-using Numos.CoreSim.Solvers;
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Magnitudo;
@@ -20,7 +21,7 @@ namespace Numos.CoreSim;
 ///         constructor, and a snapshot property of the same name and type.
 ///     </para>
 /// </remarks>
-public partial class AtmosConfig : IAtmosConfig
+public partial class AtmosConfig
 {
     /// <summary>
     ///     Creates a configuration with no registered gases and every setting at its <see cref="AtmosConfigDefaults" />
@@ -38,9 +39,7 @@ public partial class AtmosConfig : IAtmosConfig
     public AtmosConfig(AtmosConfigSnapshot source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        GasRegistry = new GasRegistry();
-        foreach (var gas in source.GasRegistry)
-            GasRegistry.Add(gas);
+        GasRegistry = new GasRegistry(source.GasRegistry);
 
         SolverConfigurations = source.SolverConfigurations.ToList();
         GlobalTemperature = source.GlobalTemperature;
@@ -48,23 +47,7 @@ public partial class AtmosConfig : IAtmosConfig
         DefaultMolarHeatCapacityAtConstantVolume = source.DefaultMolarHeatCapacityAtConstantVolume;
         VoxelVolume = source.VoxelVolume;
         SaturationReferencePressure = source.SaturationReferencePressure;
-        DefaultDiffusionCoefficient = source.DefaultDiffusionCoefficient;
-        DefaultThermalConductivity = source.DefaultThermalConductivity;
-        SpaceTemperature = source.SpaceTemperature;
-        BulkFlowCoefficient = source.BulkFlowCoefficient;
-        VacuumThreshold = source.VacuumThreshold;
-        SleepDelay = source.SleepDelay;
-        SleepEpsilon = source.SleepEpsilon;
-        ThermalConductance = source.ThermalConductance;
-        CondensationRateFactor = source.CondensationRateFactor;
-        MaxPressureTransferFractionPerNeighbor = source.MaxPressureTransferFractionPerNeighbor;
-        AccumulatorWakeThreshold = source.AccumulatorWakeThreshold;
-        AccumulatorMaxAliveTicks = source.AccumulatorMaxAliveTicks;
         ReferenceMolarMass = source.ReferenceMolarMass;
-        FlameSpeedScale = source.FlameSpeedScale;
-        MinimumFlameSpeed = source.MinimumFlameSpeed;
-        IgnitionTransferEnabled = source.IgnitionTransferEnabled;
-        TransferSeedFraction = source.TransferSeedFraction;
         RandomSeed = source.RandomSeed;
     }
 
@@ -78,15 +61,13 @@ public partial class AtmosConfig : IAtmosConfig
     ///     Gets or sets solver-owned settings, captured through each implementation's immutable snapshot contract.
     /// </summary>
     /// <remarks>
-    ///     Keys must be unique and nonempty. Register a <c>GasReactionConfig</c> here to configure reactions,
-    ///     or supply an <see cref="IAtmosSolverConfiguration" /> for a custom solver without changing Numos.
+    ///     Keys must be unique and nonempty. Add an <see cref="IAtmosSolverConfiguration" /> here for each solver that
+    ///     reads settings from the config. A stage reads its entry by key from the config snapshot.
     /// </remarks>
     // Saved and hashed after the schema fields, as keyed sections: entries are polymorphic, so the codec needs the key
     // to find each one's type (see AtmosConfigSnapshotCodec).
     [NumosIgnore]
     public List<IAtmosSolverConfiguration> SolverConfigurations { get; set; } = [];
-
-    IReadOnlyList<IAtmosSolverConfiguration> IAtmosConfig.SolverConfigurations => SolverConfigurations;
 
     /// <summary>
     ///     Reference ambient temperature, in kelvins (K).
@@ -94,6 +75,8 @@ public partial class AtmosConfig : IAtmosConfig
     /// <remarks>Non-finite and nonpositive values are normalized to <see cref="AtmosConfigDefaults.GlobalTemperature" />.</remarks>
     [Quantity("temperature")]
     [NumosSerialize]
+    [Description("Reference ambient temperature.")]
+    [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public Kelvin GlobalTemperature { get; set; } = AtmosConfigDefaults.GlobalTemperature;
 
     /// <summary>
@@ -108,6 +91,8 @@ public partial class AtmosConfig : IAtmosConfig
     /// </remarks>
     [Quantity("temperature")]
     [NumosSerialize]
+    [Description("Temperature used for a gas-bearing voxel whose stored temperature is zero, negative, or not a number.")]
+    [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public Kelvin DefaultTemperatureFallback { get; set; } = AtmosConfigDefaults.DefaultTemperatureFallback;
 
     /// <summary>
@@ -121,6 +106,8 @@ public partial class AtmosConfig : IAtmosConfig
     /// </remarks>
     [Quantity("molarHeatCapacity")]
     [NumosSerialize]
+    [Description("Molar heat capacity at constant volume used for unregistered gases or gases without a valid value.")]
+    [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public JoulePerMoleKelvin DefaultMolarHeatCapacityAtConstantVolume { get; set; } =
         AtmosConfigDefaults.DefaultMolarHeatCapacityAtConstantVolume;
 
@@ -133,170 +120,37 @@ public partial class AtmosConfig : IAtmosConfig
     /// </remarks>
     [Quantity("volume")]
     [NumosSerialize]
+    [Description("Physical volume represented by each voxel. Pressure uses P = nRT/V.")]
+    [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public CubicMetre VoxelVolume { get; set; } = AtmosConfigDefaults.VoxelVolume;
 
     /// <summary>
-    ///     Saturation pressure associated with <see cref="GasProperties.BoilingPoint" />, in pascals (Pa).
+    ///     Reference pressure of per-gas data, in pascals (Pa).
     /// </summary>
     /// <remarks>
-    ///     The default is one standard atmosphere. Non-finite and nonpositive values are normalized to that
-    ///     default by the phase-change solver.
+    ///     A gas component states its pressure-dependent values, such as a boiling point, at this pressure. The default is one standard atmosphere.
+    ///     <see cref="CreateSnapshot" /> replaces a non-finite or nonpositive value with that default.
     /// </remarks>
     [Quantity("pressure")]
     [NumosSerialize]
+    [Description("Pressure at which each gas's configured boiling point applies.")]
+    [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public Pascal SaturationReferencePressure { get; set; } =
         AtmosConfigDefaults.SaturationReferencePressure;
-
-    /// <summary>
-    ///     Reference diffusivity used for gas IDs missing from <see cref="GasRegistry" />.
-    /// </summary>
-    /// <remarks>
-    ///     In square metres per second (m²/s), scaled the same way as <see cref="GasProperties.DiffusionCoefficient" />.
-    ///     Negative values clamp to zero. Non-finite values disable fallback diffusion.
-    /// </remarks>
-    [Quantity("diffusivity")]
-    [NumosSerialize]
-    public SquareMetrePerSecond DefaultDiffusionCoefficient { get; set; } =
-        AtmosConfigDefaults.DefaultDiffusionCoefficient;
-
-    /// <summary>
-    ///     Reference thermal conductivity used for gas IDs missing from <see cref="GasRegistry" />, in watts per
-    ///     metre-kelvin (W/(m·K)).
-    /// </summary>
-    /// <remarks>Non-finite and nonpositive values are normalized to <see cref="AtmosConfigDefaults.DefaultThermalConductivity" />.</remarks>
-    [Quantity("wattsPerMeterKelvin")]
-    [NumosSerialize]
-    public WattsPerMeterKelvin DefaultThermalConductivity { get; set; } = AtmosConfigDefaults.DefaultThermalConductivity;
-
-    /// <summary>
-    ///     Modeled temperature of space, in kelvins (K).
-    /// </summary>
-    /// <remarks>Non-finite and nonpositive values are normalized to <see cref="AtmosConfigDefaults.SpaceTemperature" />.</remarks>
-    [Quantity("temperature")]
-    [NumosSerialize]
-    public Kelvin SpaceTemperature { get; set; } = AtmosConfigDefaults.SpaceTemperature;
-
-    /// <summary>
-    ///     Dimensionless fraction of a pressure delta requested as bulk flow per simulation tick.
-    /// </summary>
-    /// <remarks>
-    ///     Values are clamped to [0, 1]. Non-finite values disable large-delta bulk flow. The solvers cap the
-    ///     effective coefficient at 0.5.
-    /// </remarks>
-    [NumosSerialize]
-    public Scalar BulkFlowCoefficient { get; set; } = AtmosConfigDefaults.BulkFlowCoefficient;
-
-    /// <summary>
-    ///     Pressure below which a voxel is eligible for vacuum cleanup, in pascals (Pa).
-    /// </summary>
-    /// <remarks>
-    ///     Cleanup removes the voxel's gas only when every orthogonally adjacent air voxel is also below this
-    ///     threshold. Non-finite and negative values are normalized to zero.
-    /// </remarks>
-    [Quantity("pressure")]
-    [NumosSerialize]
-    public Pascal VacuumThreshold { get; set; } = AtmosConfigDefaults.VacuumThreshold;
-
-    /// <summary>
-    ///     Time below <see cref="SleepEpsilon" /> before a chunk goes to sleep, in seconds (s).
-    /// </summary>
-    /// <remarks>
-    ///     The solvers convert this to ticks with the world's tick rate when each tick starts, so the delay in
-    ///     simulated time does not change with the rate. Positive infinity means chunks never sleep. NaN and negative
-    ///     values are normalized to zero.
-    /// </remarks>
-    [Quantity("seconds")]
-    [NumosSerialize]
-    public Second SleepDelay { get; set; } = AtmosConfigDefaults.SleepDelay;
-
-    /// <summary>
-    ///     Maximum relative pressure difference considered "at rest", as a percentage of the higher neighboring
-    ///     pressure.
-    /// </summary>
-    /// <remarks>
-    ///     For example, <c>3.5</c> allows a neighboring pressure difference below 3.5%. Non-finite and negative values
-    ///     are normalized to zero.
-    /// </remarks>
-    [NumosSerialize]
-    public Scalar SleepEpsilon { get; set; } = AtmosConfigDefaults.SleepEpsilon;
-
-    /// <summary>
-    ///     The effective thermal conductance between adjacent voxels, in joules per kelvin (J/K) for each tenth of a
-    ///     second.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         A tenth of a second is the default thermal interval. A stage that runs at a different interval scales
-    ///         the conductance by its time step. Then the heat that moves in each second agrees with the default
-    ///         interval to first order. After the scaling, the heat-capacity cap sets the limit for each edge.
-    ///     </para>
-    ///     <para>
-    ///         The simulation moves equal and opposite quantities of energy, so it conserves sensible energy. A limit
-    ///         on each movement makes each updated gas-bearing temperature a convex combination of the temperatures in
-    ///         the solve. This prevents negative temperatures and new temperature extrema. A non-finite value, or a
-    ///         value of zero or less, disables thermal diffusion.
-    ///     </para>
-    /// </remarks>
-    [Quantity("heatCapacity")]
-    [NumosSerialize]
-    public JoulePerKelvin ThermalConductance { get; set; } = AtmosConfigDefaults.ThermalConductance;
-
-    /// <summary>
-    ///     The dimensionless fraction of the heat-coupled equilibrium quantity of condensation that the
-    ///     <c>thermodynamics</c> stage applies in each tenth of a second.
-    /// </summary>
-    /// <remarks>
-    ///     A tenth of a second is the default interval of the <c>thermodynamics</c> stage. A run that includes
-    ///     <c>s</c> default intervals condenses the fraction <c>1 - (1 - f)^s</c>, so the decay in each second is the
-    ///     same at all intervals. Numos keeps the value in the range [0, 1]. A non-finite value disables
-    ///     condensation.
-    /// </remarks>
-    [NumosSerialize]
-    public Scalar CondensationRateFactor { get; set; } = AtmosConfigDefaults.CondensationRateFactor;
-
-    /// <summary>
-    ///     Maximum fraction of a source voxel's pressure used by the bulk-advection term for one neighbor per tick.
-    /// </summary>
-    /// <remarks>
-    ///     Values are clamped to [0, 1]. Passive Fickian diffusion is calculated separately and is not capped by this
-    ///     value. The built-in solvers do not read this setting, but Numos still captures, hashes, and records it.
-    /// </remarks>
-    [NumosSerialize]
-    public Scalar MaxPressureTransferFractionPerNeighbor { get; set; } =
-        AtmosConfigDefaults.MaxPressureTransferFractionPerNeighbor;
-
-    /// <summary>
-    ///     Minimum accumulated pressure activity required to wake a sleeping chunk, in pascals (Pa).
-    /// </summary>
-    /// <remarks>
-    ///     Non-finite and negative values are normalized to zero. The built-in solvers do not read this
-    ///     setting, but Numos still captures, hashes, and records it.
-    /// </remarks>
-    [Quantity("pressure")]
-    [NumosSerialize]
-    public Pascal AccumulatorWakeThreshold { get; set; } = AtmosConfigDefaults.AccumulatorWakeThreshold;
-
-    /// <summary>
-    ///     Maximum number of ticks that an accumulated activity value remains alive.
-    /// </summary>
-    /// <remarks>
-    ///     Negative values are normalized to zero. The built-in solvers do not read this setting, but Numos still
-    ///     captures, hashes, and records it.
-    /// </remarks>
-    [NumosSerialize]
-    public int AccumulatorMaxAliveTicks { get; set; } = AtmosConfigDefaults.AccumulatorMaxAliveTicks;
 
     /// <summary>
     ///     Molar mass assumed for gases whose <see cref="GasProperties.MolarMass" /> is unset, in kilograms per mole
     ///     (kg/mol).
     /// </summary>
     /// <remarks>
-    ///     The compressible transport solver needs a mass for every gas it moves, so a gas without one weighs this
-    ///     much. Non-finite and nonpositive values are normalized to
+    ///     <see cref="GetMolarMass" /> returns this value for a gas without a valid
+    ///     <see cref="GasProperties.MolarMass" />. A non-finite or nonpositive value gives
     ///     <see cref="AtmosConfigDefaults.ReferenceMolarMass" />, dry air.
     /// </remarks>
     [Quantity("molarMass")]
     [NumosSerialize]
+    [Description("Molar mass assumed for gases that don't declare one.")]
+    [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public KilogramPerMole ReferenceMolarMass { get; set; } = AtmosConfigDefaults.ReferenceMolarMass;
 
     /// <summary>
@@ -304,37 +158,6 @@ public partial class AtmosConfig : IAtmosConfig
     /// </summary>
     public PascalPerMoleKelvin PressurePerMoleKelvin =>
         AtmosPhysicalConstants.MolarGasConstant / GetVoxelVolume();
-
-    /// <summary>
-    ///     Dimensionless multiplier on the speed of every flame kernel.
-    /// </summary>
-    /// <remarks>Negative values are normalized to zero.</remarks>
-    [NumosSerialize]
-    public Scalar FlameSpeedScale { get; set; } = AtmosConfigDefaults.FlameSpeedScale;
-
-    /// <summary>
-    ///     Slowest flame speed that still sustains a flame. Below it a flame kernel recedes, and a voxel that
-    ///     burns across its whole volume stops counting as ignited. The gas itself keeps reacting normally.
-    /// </summary>
-    /// <remarks>Negative values are normalized to zero.</remarks>
-    [Quantity("velocity")]
-    [NumosSerialize]
-    public MetrePerSecond MinimumFlameSpeed { get; set; } = AtmosConfigDefaults.MinimumFlameSpeed;
-
-    /// <summary>
-    ///     Whether a fully ignited voxel may start a flame kernel in its face neighbors. Heat transfer is
-    ///     the main way fire spreads between voxels; this is only a supplement.
-    /// </summary>
-    [NumosSerialize]
-    public bool IgnitionTransferEnabled { get; set; } = AtmosConfigDefaults.IgnitionTransferEnabled;
-
-    /// <summary>
-    ///     Fraction of a voxel that a transferred flame kernel starts with. After that the kernel grows or
-    ///     recedes by the same flame speed rules as any other flame.
-    /// </summary>
-    /// <remarks>Negative values are normalized to zero.</remarks>
-    [NumosSerialize]
-    public Scalar TransferSeedFraction { get; set; } = AtmosConfigDefaults.TransferSeedFraction;
 
     /// <summary>
     ///     Seed of the random numbers that stages draw with <c>AtmosWorldSolverContext.Random</c>.
@@ -357,7 +180,7 @@ public partial class AtmosConfig : IAtmosConfig
     /// </returns>
     public Kelvin GetValidatedTemp(Kelvin storedTemperature)
     {
-        return FloatMath.IsFinitePositive(storedTemperature) ? storedTemperature : DefaultTemperatureFallback;
+        return AtmosConfigSnapshot.ValidateTemperature(storedTemperature, DefaultTemperatureFallback);
     }
 
     /// <summary>
@@ -380,14 +203,14 @@ public partial class AtmosConfig : IAtmosConfig
     /// </returns>
     public JoulePerMoleKelvin GetMolarHeatCapacityAtConstantVolume(int gasId)
     {
-        JoulePerMoleKelvin fallback = AtmosSolverMath.IsFinitePositive(DefaultMolarHeatCapacityAtConstantVolume)
+        JoulePerMoleKelvin fallback = FloatMath.IsFinitePositive(DefaultMolarHeatCapacityAtConstantVolume)
             ? DefaultMolarHeatCapacityAtConstantVolume
             : AtmosConfigDefaults.DefaultMolarHeatCapacityAtConstantVolume;
 
         if ((uint)gasId < (uint)GasRegistry.Count)
         {
             JoulePerMoleKelvin configured = GasRegistry[gasId].MolarHeatCapacityAtConstantVolume;
-            if (AtmosSolverMath.IsFinitePositive(configured))
+            if (FloatMath.IsFinitePositive(configured))
                 return configured;
         }
 
@@ -414,40 +237,6 @@ public partial class AtmosConfig : IAtmosConfig
         return FloatMath.IsFinitePositive(ReferenceMolarMass)
             ? ReferenceMolarMass
             : AtmosConfigDefaults.ReferenceMolarMass;
-    }
-
-    /// <summary>
-    ///     Resolves the reference diffusivity for a gas in m²/s, clamped to zero or greater.
-    /// </summary>
-    /// <param name="gasId">The gas ID. Unregistered IDs use <see cref="DefaultDiffusionCoefficient" />.</param>
-    public SquareMetrePerSecond GetDiffusionCoefficient(int gasId)
-    {
-        return (uint)gasId < (uint)GasRegistry.Count
-            ? FloatMath.GetNonnegativeFinite(GasRegistry[gasId].DiffusionCoefficient)
-            : FloatMath.GetNonnegativeFinite(DefaultDiffusionCoefficient);
-    }
-
-    /// <summary>
-    ///     Gets the reference thermal conductivity for a gas, in W/(m·K).
-    /// </summary>
-    /// <param name="gasId">The gas ID. An ID that is not in the gas registry is permitted.</param>
-    /// <returns>
-    ///     The configured value of the gas, if it is finite and more than zero. If the gas has no such value, the
-    ///     method returns <see cref="DefaultThermalConductivity" /> if that value is finite and more than zero. In all
-    ///     other conditions, the method returns the built-in default.
-    /// </returns>
-    public WattsPerMeterKelvin GetThermalConductivity(int gasId)
-    {
-        if ((uint)gasId < (uint)GasRegistry.Count)
-        {
-            WattsPerMeterKelvin configured = GasRegistry[gasId].ThermalConductivity;
-            if (FloatMath.IsFinitePositive(configured))
-                return configured;
-        }
-
-        return FloatMath.IsFinitePositive(DefaultThermalConductivity)
-            ? DefaultThermalConductivity
-            : AtmosConfigDefaults.DefaultThermalConductivity;
     }
 
     /// <summary>
@@ -480,7 +269,10 @@ public partial class AtmosConfig : IAtmosConfig
     /// <exception cref="InvalidOperationException">
     ///     <see cref="GasRegistry" /> contains duplicate names, or a solver configuration snapshot changed its key.
     /// </exception>
-    /// <exception cref="ArgumentException">Solver configuration keys are empty or not unique.</exception>
+    /// <exception cref="ArgumentException">
+    ///     Solver configuration keys are empty or not unique, or two gases hold different component types under one
+    ///     key.
+    /// </exception>
     public AtmosConfigSnapshot CreateSnapshot()
     {
         return new AtmosConfigSnapshot(this);

@@ -96,9 +96,53 @@ internal static class ImGuiExtensions
         (renderText ?? ImGui.TextUnformatted)(text);
     }
 
+    /// <summary>
+    ///     Draws text in the disabled style without treating it as a printf format.
+    /// </summary>
+    /// <param name="text">The text to draw.</param>
+    public static void TextDisabledUnformatted(string text)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]);
+        ImGui.TextUnformatted(text);
+        ImGui.PopStyleColor();
+    }
+
+    /// <summary>
+    ///     Draws colored text without treating it as a printf format.
+    /// </summary>
+    /// <param name="color">The text color.</param>
+    /// <param name="text">The text to draw.</param>
+    public static void TextColoredUnformatted(Vector4 color, string text)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, color);
+        ImGui.TextUnformatted(text);
+        ImGui.PopStyleColor();
+    }
+
+    /// <summary>
+    ///     Draws text that wraps at the window edge without treating it as a printf format.
+    /// </summary>
+    /// <param name="text">The text to draw.</param>
+    public static void TextWrappedUnformatted(string text)
+    {
+        ImGui.PushTextWrapPos(0f);
+        ImGui.TextUnformatted(text);
+        ImGui.PopTextWrapPos();
+    }
+
+    /// <summary>
+    ///     Shows a tooltip without treating the text as a printf format. A later call in the same frame replaces
+    ///     the tooltip.
+    /// </summary>
+    /// <param name="text">The tooltip text.</param>
+    public static void TooltipUnformatted(string text)
+    {
+        ImGui.SetTooltip(text.Replace("%", "%%"));
+    }
+
     public static void StatusField(string label, string value)
     {
-        ImGui.TextDisabled(label);
+        TextDisabledUnformatted(label);
         ImGui.TextUnformatted(value);
     }
 
@@ -153,7 +197,7 @@ internal static class ImGuiExtensions
         // actually showing.
         bool keyboardFocused = ImGui.IsItemFocused() && ImGui.GetIO().NavVisible;
         if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip) || keyboardFocused)
-            ImGui.SetTooltip(tooltip);
+            TooltipUnformatted(tooltip);
 
         ImGui.PopID();
     }
@@ -257,7 +301,7 @@ internal static class ImGuiExtensions
     {
         ImGui.TableNextRow();
         ImGui.TableSetColumnIndex(0);
-        ImGui.TextDisabled(label);
+        TextDisabledUnformatted(label);
         ImGui.TableSetColumnIndex(1);
         ImGui.TextUnformatted(value);
     }
@@ -266,7 +310,7 @@ internal static class ImGuiExtensions
     {
         ImGui.TableNextRow();
         ImGui.TableSetColumnIndex(0);
-        ImGui.TextDisabled(label);
+        TextDisabledUnformatted(label);
         ImGui.TableSetColumnIndex(1);
         ImGui.PushStyleColor(ImGuiCol.Text, valueColor);
         ImGui.TextUnformatted(value);
@@ -315,7 +359,7 @@ internal static class ImGuiExtensions
             return;
 
         ImGui.PushStyleColor(ImGuiCol.Text, isError ? ViewerTheme.Error : ViewerTheme.Running);
-        ImGui.TextWrapped(message);
+        TextWrappedUnformatted(message);
         ImGui.PopStyleColor();
     }
 
@@ -324,7 +368,7 @@ internal static class ImGuiExtensions
     /// </summary>
     public static void ReadOnlyNotice(string message)
     {
-        ImGui.TextWrapped(message);
+        TextWrappedUnformatted(message);
         ImGui.Separator();
     }
 

@@ -64,7 +64,7 @@ internal static class SnapshotEmitter
         writer.Line("partial void OnDecoded();");
         writer.Line();
 
-        StateEmitter.EmitWalker(writer, model.State, stateInterface, walker => EmitReadState(walker, model, stateInterface));
+        StateEmitter.EmitWalker(writer, model.State, stateInterface, walker => EmitReadState(walker, model, stateInterface), false);
 
         writer.CloseTypeChain(model.Type);
         writer.CloseNamespace(model.Type);
@@ -166,7 +166,7 @@ internal static class SnapshotEmitter
                     writer.Line(Store("snapshot", member, member.Nested + ".Capture(" + source + ")"));
                     break;
                 case SnapshotMemberKind.Array:
-                    if (member.Storage == LiveStorage.Adapter && !member.IsFlatArray && member.Count is null)
+                    if (member.IsAdapter && !member.IsFlatArray && member.Count is null)
                     {
                         // An adapter's getter hands over a fresh array, so the snapshot can own it without a copy.
                         writer.Line(Store("snapshot", member, source));
@@ -398,10 +398,7 @@ internal static class SnapshotEmitter
     private static void EmitReadState(CodeWriter writer, SnapshotModel model, string stateInterface)
     {
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(
-            "static " + model.TypeName + " " + stateInterface +
-            ".ReadState(ref global::Numos.CoreSim.State.Advanced.StateReader reader, global::Numos.CoreSim.IGasRegistry? gases)");
-
+        writer.Line("static " + model.TypeName + " " + stateInterface + ".ReadState" + StateEmitter.ReaderParameters);
         writer.Open();
         StateEmitter.EmitReadFields(writer, model.State);
         StateFieldModel[] initOnly = model.State.Fields.Where(static field => field.InitOnly).ToArray();

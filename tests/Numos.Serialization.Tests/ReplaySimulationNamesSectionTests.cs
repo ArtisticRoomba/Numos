@@ -249,7 +249,7 @@ public sealed class ReplaySimulationNamesSectionTests
 
     private static NumosWorldReplayDocument Document(int hashInterval = 0)
     {
-        var config = new AtmosConfig { GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }] };
+        var config = new AtmosConfig { GasRegistry = [new GasProperties { Name = "Air" }] }.WithTransport(0, 0.02f);
         using var world = new AtmosWorld(config);
         var simulation = world.CreateSimulation(2, 2, 1);
         var chunk = simulation.CreateAndRegisterChunk(Int3.Zero);

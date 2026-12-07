@@ -41,6 +41,7 @@ public partial class SimulationViewer : IDisposable
     private readonly HashSet<VoxelAddress> _paintedCells = [];
     private readonly HashSet<VoxelAddress> _selectedCells = [];
     private readonly HashSet<Int3> _liveChunkPositions = [];
+    private readonly UiTextDump? _uiTextDump = UiTextDump.FromEnvironment();
 
     /// <summary>
     ///     Chunk handles of the active simulation, from the latest frame. <see cref="_liveChunkPositions" /> holds the
@@ -780,6 +781,7 @@ public partial class SimulationViewer : IDisposable
             UpdateImGuiFrameDemand();
 
             rlImGui.End();
+            _uiTextDump?.Capture();
             AutosaveLayout();
             ApplyFramePacing();
         }
@@ -1189,7 +1191,7 @@ public partial class SimulationViewer : IDisposable
     {
         var fields = _document.FrameBuilder?.GetRequiredSnapshotFields(_currentVisualizationId) ?? AtmosChunkSnapshotFields.All;
         if (_show3DVelocityArrows || _show2DVelocityArrows)
-            fields |= AtmosChunkSnapshotFields.Velocity;
+            fields |= SimulationFrameBuilder.VelocitySnapshotFields;
 
         return fields;
     }

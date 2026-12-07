@@ -15,8 +15,8 @@ public readonly partial record struct AtmosTimelinePosition(
 ///     Stable codes for replayable semantic simulation operations.
 /// </summary>
 /// <remarks>
-///     Values are wire-format opcodes. Opcodes 1 and 11 belonged to configuration and solver-enablement operations.
-///     The world records those now, so leave 1 and 11 unassigned.
+///     Values are wire-format opcodes. Opcodes 1, 11, 13, and 15 belonged to retired operations. Leave
+///     them unassigned.
 /// </remarks>
 public enum AtmosOperationCode : ushort
 {
@@ -49,7 +49,7 @@ public enum AtmosOperationCode : ushort
     /// </summary>
     AddGasToVoxel = 8,
     /// <summary>
-    ///     Wake a chunk and reset its sleep timer.
+    ///     Wake a chunk and reset its clear-on-wake fields.
     /// </summary>
     WakeChunk = 9,
     /// <summary>
@@ -62,18 +62,9 @@ public enum AtmosOperationCode : ushort
     SetVoxelMixture = 12,
 
     /// <summary>
-    ///     Store a gas-bearing voxel's total momentum vector.
-    /// </summary>
-    SetVoxelMomentum = 13,
-    /// <summary>
     ///     Edit a box of voxels across chunks in one operation.
     /// </summary>
     EditVoxelBox = 14,
-
-    /// <summary>
-    ///     Ignite a voxel for one tick.
-    /// </summary>
-    SetIgnitionSource = 15,
 
     /// <summary>
     ///     Vent gas into a voxel, adding its enthalpy.

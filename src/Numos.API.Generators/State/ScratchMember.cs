@@ -1,5 +1,4 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Numos.API.Generators.Common;
 
@@ -10,11 +9,6 @@ namespace Numos.API.Generators.State;
 /// </summary>
 internal enum ScratchResetKind
 {
-    /// <summary>
-    ///     Assigns a copy of the member's initializer.
-    /// </summary>
-    Initializer,
-
     /// <summary>
     ///     Calls the parameterless <c>Clear()</c> of the instance the member holds.
     /// </summary>
@@ -28,23 +22,12 @@ internal enum ScratchResetKind
 
 /// <param name="MemberName">The escaped member to reset.</param>
 /// <param name="Kind">How to reset it.</param>
-/// <param name="Initializer">
-///     The initializer's source text for <see cref="ScratchResetKind.Initializer" />, otherwise null.
-/// </param>
-/// <param name="NeedsBlock">
-///     Whether the initializer declares a variable, such as an <c>out var</c>. The assignment then gets its own block,
-///     so two copied initializers can't declare the same local in one method.
-/// </param>
-internal sealed record ScratchResetModel(string MemberName, ScratchResetKind Kind, string? Initializer, bool NeedsBlock);
+internal sealed record ScratchResetModel(string MemberName, ScratchResetKind Kind);
 
 /// <summary>
 ///     A class solver's generated <c>INumosScratchTarget</c>, or the scratch hook of a class in a chain.
 /// </summary>
 /// <param name="Type">The solver to reopen.</param>
-/// <param name="FileUsings">
-///     The non-global using directives of each file whose initializer is copied, so the copies bind as they do there.
-/// </param>
-/// <param name="NamespaceUsings">The using directives declared inside the namespace of those files.</param>
 /// <param name="Resets">The resets in member declaration order.</param>
 /// <param name="Hook">
 ///     How the class takes part in the <c>ResetNumosScratch</c> hook. With <see cref="StateHookKind.None" />, the
@@ -53,8 +36,6 @@ internal sealed record ScratchResetModel(string MemberName, ScratchResetKind Kin
 /// <param name="ImplementsInterface">Whether the class implements <c>INumosScratchTarget</c>, because no base class does.</param>
 internal sealed record ScratchTypeModel(
     PartialTypeModel Type,
-    EquatableArray<string> FileUsings,
-    EquatableArray<string> NamespaceUsings,
     EquatableArray<ScratchResetModel> Resets,
     StateHookKind Hook = StateHookKind.None,
     bool ImplementsInterface = true);
@@ -95,19 +76,18 @@ internal static class ScratchMember
     /// </param>
     /// <param name="classSolver">Whether <paramref name="owner" /> is a class solver.</param>
     /// <param name="location">Where diagnostics about the member point.</param>
-    /// <param name="semanticModel">A model of any tree in the compilation. Each initializer is bound in its own tree.</param>
-    /// <param name="usings">Receives the using directives each copied initializer needs.</param>
+    /// <param name="compilation">The compilation that declares <paramref name="owner" />.</param>
     /// <param name="diagnostics">Receives the diagnostic when there is no reset.</param>
     /// <param name="cancellationToken">The token to observe.</param>
     /// <returns>The reset, or null after a diagnostic.</returns>
     /// <remarks>
-    ///     The rules, in order: an assignable member with an initializer gets the initializer again. A member that
-    ///     can't be assigned is cleared, when its type is a class with a parameterless <c>Clear()</c>. Any other
-    ///     assignable member gets <c>default</c>.
+    ///     The rules: an assignable member gets <c>default</c>, and an initializer on it is an error, because the reset
+    ///     would not repeat it. A member that can't be assigned is cleared, when its type is a class with a
+    ///     parameterless <c>Clear()</c>.
     /// </remarks>
     public static ScratchResetModel? TryParse(
-        INamedTypeSymbol owner, ISymbol member, bool classSolver, LocationInfo? location, SemanticModel semanticModel,
-        ScratchUsings usings, List<DiagnosticInfo> diagnostics, CancellationToken cancellationToken)
+        INamedTypeSymbol owner, ISymbol member, bool classSolver, LocationInfo? location, Compilation compilation,
+        List<DiagnosticInfo> diagnostics, CancellationToken cancellationToken)
     {
         string displayName = owner.ToDisplayString() + "." + member.Name;
         AttributeData? serialize = StateSymbols.FindSerialize(member);
@@ -126,80 +106,34 @@ internal static class ScratchMember
             _ => (false, null!),
         };
 
-        if (FindInitializer(member, cancellationToken) is { } initializer && assignable)
+        if (assignable && HasInitializer(member, cancellationToken))
         {
-            SemanticModel model = initializer.SyntaxTree == semanticModel.SyntaxTree
-                ? semanticModel
-                : semanticModel.Compilation.GetSemanticModel(initializer.SyntaxTree);
-
-            if (RejectInitializer(owner, initializer, model, cancellationToken) is { } reason)
-            {
-                diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.ScratchInitializer, location, displayName, reason));
-                return null;
-            }
-
-            usings.AddFrom(initializer);
-            string text = initializer.ToString().Replace("\r\n", "\n");
-            bool needsBlock = initializer.DescendantNodesAndSelf().OfType<VariableDesignationSyntax>().Any();
-            return new ScratchResetModel(memberName, ScratchResetKind.Initializer, text, needsBlock);
+            diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.ScratchInitializer, location, displayName));
+            return null;
         }
 
         if (assignable)
-            return new ScratchResetModel(memberName, ScratchResetKind.Default, null, false);
+            return new ScratchResetModel(memberName, ScratchResetKind.Default);
 
-        if (HasClear(type, owner, semanticModel.Compilation))
-            return new ScratchResetModel(memberName, ScratchResetKind.Clear, null, false);
+        if (HasClear(type, owner, compilation))
+            return new ScratchResetModel(memberName, ScratchResetKind.Clear);
 
         diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.ScratchNotResettable, location, displayName, type.ToDisplayString()));
         return null;
     }
 
-    private static ExpressionSyntax? FindInitializer(ISymbol member, CancellationToken cancellationToken)
+    private static bool HasInitializer(ISymbol member, CancellationToken cancellationToken)
     {
         foreach (SyntaxReference reference in member.DeclaringSyntaxReferences)
         {
-            switch (reference.GetSyntax(cancellationToken))
+            if (reference.GetSyntax(cancellationToken) is VariableDeclaratorSyntax { Initializer: not null }
+                or PropertyDeclarationSyntax { Initializer: not null })
             {
-                case VariableDeclaratorSyntax { Initializer: { } initializer }:
-                    return initializer.Value;
-                case PropertyDeclarationSyntax { Initializer: { } initializer }:
-                    return initializer.Value;
+                return true;
             }
         }
 
-        return null;
-    }
-
-    /// <summary>
-    ///     Gets why <paramref name="initializer" /> can't be copied into a method body, or null when it can.
-    /// </summary>
-    /// <remarks>
-    ///     A primary constructor parameter is the case that matters. An initializer reads it once, but a method that
-    ///     names it makes the compiler capture it in a hidden field. The reset would then read that captured copy,
-    ///     which the solver may have changed since.
-    /// </remarks>
-    private static string? RejectInitializer(
-        INamedTypeSymbol owner, ExpressionSyntax initializer, SemanticModel model, CancellationToken cancellationToken)
-    {
-        if (initializer.ContainsDirectives)
-            return "contains a preprocessor directive";
-
-        if (initializer is InitializerExpressionSyntax)
-            return "is an array initializer, which only a declaration accepts";
-
-        foreach (IdentifierNameSyntax identifier in initializer.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
-        {
-            if (model.GetSymbolInfo(identifier, cancellationToken).Symbol is IParameterSymbol
-                {
-                    ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor,
-                } parameter &&
-                SymbolEqualityComparer.Default.Equals(constructor.ContainingType, owner))
-            {
-                return "reads the primary constructor parameter '" + parameter.Name + "'";
-            }
-        }
-
-        return null;
+        return false;
     }
 
     /// <summary>
@@ -253,48 +187,5 @@ internal static class ScratchMember
         }
 
         return false;
-    }
-}
-
-/// <summary>
-///     Collects the using directives that the copied initializers of one solver need, without duplicates.
-/// </summary>
-internal sealed class ScratchUsings
-{
-    private readonly List<string> _file = [];
-    private readonly List<string> _namespace = [];
-
-    /// <summary>
-    ///     Gets the directives that go at the top of the generated file.
-    /// </summary>
-    public EquatableArray<string> File => _file.ToEquatableArray();
-
-    /// <summary>
-    ///     Gets the directives that go inside the generated namespace.
-    /// </summary>
-    public EquatableArray<string> Namespace => _namespace.ToEquatableArray();
-
-    /// <summary>
-    ///     Adds the directives in scope at <paramref name="node" />.
-    /// </summary>
-    /// <remarks>
-    ///     Global usings are skipped, because they already apply to the generated file.
-    /// </remarks>
-    public void AddFrom(SyntaxNode node)
-    {
-        if (node.SyntaxTree.GetRoot() is CompilationUnitSyntax unit)
-            Add(_file, unit.Usings);
-
-        foreach (BaseNamespaceDeclarationSyntax declaration in node.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse())
-            Add(_namespace, declaration.Usings);
-    }
-
-    private static void Add(List<string> target, SyntaxList<UsingDirectiveSyntax> usings)
-    {
-        foreach (UsingDirectiveSyntax directive in usings)
-        {
-            if (directive.GlobalKeyword.IsKind(SyntaxKind.None) && !target.Contains(directive.ToString()))
-                target.Add(directive.ToString());
-        }
     }
 }

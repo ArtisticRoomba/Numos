@@ -1,6 +1,7 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -18,9 +19,9 @@ public sealed class VacuumCleanupStageTests
         AtmosTransportModel model, bool cleanupEnabled, float expectedMoles)
     {
         var config = SimTestHelpers.CreateDeterministicConfig();
-        config.VacuumThreshold = 1f;
-        using var simulation = new AtmosSimulation(config, 1, 1, 1, model, SimTestHelpers.PinnedTickRate);
-        Assert.That(simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.VacuumCleanup, cleanupEnabled), Is.True);
+        config.WithGasTransport(t => new(t) { VacuumThreshold = 1f });
+        using var simulation = new AtmosSimulation(config, 1, 1, 1, NumosLayouts.Get(model), SimTestHelpers.PinnedTickRate);
+        Assert.That(simulation.World.Solvers.SetEnabled(NumosStages.VacuumCleanup, cleanupEnabled), Is.True);
         var chunk = SimTestHelpers.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.SetVoxelTemperature(chunk, 0, 0, 0, 300f);
         simulation.AddGasToVoxel(chunk, 0, 0, 0, SimTestHelpers.FirstGasName, 0.003f, 300f);
@@ -62,8 +63,8 @@ public sealed class VacuumCleanupStageTests
                 molesBeforeCleanup = SimTestHelpers.TotalMoles(snapshot);
                 versionBeforeCleanup = snapshot.Version;
             },
-            before: AtmosBuiltInSolvers.VacuumCleanup,
-            interval: world.Solvers.Steps.Single(static step => step.Name == AtmosBuiltInSolvers.VacuumCleanup).Interval);
+            before: NumosStages.VacuumCleanup,
+            interval: world.Solvers.Steps.Single(static step => step.Name == NumosStages.VacuumCleanup).Interval);
 
         AtmosChunkSnapshot after;
         int tick = 0;
@@ -85,7 +86,7 @@ public sealed class VacuumCleanupStageTests
     }
 
     /// <summary>
-    ///     The sleep timer that tells <c>vacuum-cleanup</c> a chunk fell asleep is checkpointed. A world restored
+    ///     The flag that tells <c>vacuum-cleanup</c> a chunk fell asleep is checkpointed. A world restored
     ///     between the sleep decision and the cleanup run reaches the same state as one that never restored.
     /// </summary>
     [TestCase(AtmosTransportModel.Legacy)]
@@ -96,7 +97,7 @@ public sealed class VacuumCleanupStageTests
         var world = simulation.World;
 
         // The transport stage decides sleep on tick 48. The cleanup first runs on tick 96.
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.VacuumCleanup, 96);
+        world.Solvers.SetInterval(NumosStages.VacuumCleanup, 96);
         TickTo(simulation, 60);
         var asleep = simulation.GetChunkSnapshot(chunk);
         var midway = world.CaptureCheckpoint();
@@ -128,10 +129,8 @@ public sealed class VacuumCleanupStageTests
             ? SimTestHelpers.CreateEulerConfig()
             : SimTestHelpers.CreateDeterministicConfig();
         float moles = model == AtmosTransportModel.Euler ? SimTestHelpers.MolesFor(config, 50f, temperature) : 0.1f;
-        config.SleepDelay = 0.01f;
-        config.SleepEpsilon = 101f;
-        config.VacuumThreshold = 1e6f;
-        var simulation = new AtmosSimulation(config, size, size, 1, model, 960);
+        config.WithGasTransport(t => new(t) { SleepDelay = 0.01f, SleepEpsilon = 101f, VacuumThreshold = 1e6f });
+        var simulation = new AtmosSimulation(config, size, size, 1, NumosLayouts.Get(model), 960);
         chunk = SimTestHelpers.CreateOpenChunk(simulation, default);
         string gas = model == AtmosTransportModel.Euler ? SimTestHelpers.EulerAirGasName : SimTestHelpers.FirstGasName;
         for (int y = 0; y < size; y++)

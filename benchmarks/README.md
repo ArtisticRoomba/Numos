@@ -93,9 +93,10 @@ python3 benchmarks/analysis/analyze_scaling.py \
 
 ## Select one solver group
 
-`SolverBenchmarks` contains nested benchmark classes for ticks, advection, Euler flow, thermodynamics, reactions, direct thermal
+`SolverBenchmarks` contains nested benchmark classes for ticks, advection, Euler flow, thermodynamics, reactions, thermal
 diffusion, and phase change. Selecting one nested class runs only that group's cases and fixture setup. Advection and
-thermodynamics expose the producer alone and a producer/consumer case.
+thermodynamics expose the producer alone and a producer/consumer case. The thermal diffusion case has no condensing gas,
+and the phase change case starts every voxel at one temperature, so each one isolates its part of the stage.
 
 Boundary flow and thermal boundary consume transient events. Called repeatedly without their producers, they measure
 nothing useful. Their cases therefore measure advection plus boundary flow, and thermodynamics plus thermal boundary.
@@ -108,12 +109,23 @@ and not transport. `EulerFlow` restores a chunk that a central blast has rung th
 pulse at the centre before every solve. `EulerFlow_Transient` restores the fresh blast, which is the tick with the
 fastest front and the most substeps.
 
-`SimulationWorkload` builds every fixture. It takes a `TransportModel` and exposes the stages through named steps
-(`FlowStep`, `BoundaryFlowStep`, `ThermodynamicsStep`, and so on) and not positions, because the two models have
-different stage lists. The legacy model is the default, so a benchmark that does not pick a model measures what it
-always did. Each step runs with the interval and time step that the default pipeline gives its stage. Thermodynamics
-results from runs after `cff0da498` whose fixture did not call `BeginStage` are not comparable, because those runs
-gave each thermal step half a default interval.
+Every built-in stage lives in `Numos.Solvers` and runs only inside a world tick. `WorldLegacyWorkload` builds a
+legacy-layout world at 20 Hz with a chosen set of gas stages on: `advection` for the advection cases, `advection` and
+`boundary-flow` for the boundary cases, and every Cartesian gas stage (`vacuum-cleanup` too) for the tick cases. Every gas stage runs on every tick at 20 Hz, so each measured call is one tick. `boundary-flow` reads
+only the events that `advection` wrote in the same tick, so the boundary cases include the producer.
+`WorldEulerWorkload` builds a world at 20 Hz with only `euler-flow` on, and `EulerFlowBenchmarks` and the Euler scaling
+cases use it. Its interval at 20 Hz is one tick, so each measured call is one tick. `SimulationWorkload` builds a standalone
+kernel with the same chunks for the micro benchmarks.
+
+The thermal stages live in `Numos.Solvers` and run only inside a world tick, so `WorldThermalWorkload` builds a world
+with the same chunks and gas and disables every other stage. The world runs at 20 Hz, and each measured call ticks
+twice: one tick runs the thermal stages at their default interval, and the other is an empty tick of a few
+microseconds. `thermal-boundary` reads only the events that `thermodynamics` wrote in the same tick, so its cases
+include the producer. A result that timed a kernel stage call alone is not comparable with these. That holds for the
+advection and boundary cases too.
+
+`gas-reactions` also lives in `Numos.Solvers`. `WorldReactionWorkload` builds the same kind of world with only that stage
+on. At 20 Hz its interval is one tick, so each measured call is one tick.
 
 ## Replay benchmark
 
@@ -126,9 +138,8 @@ dotnet run --project benchmarks/Numos.Replay.Benchmarks -c Release
 dotnet run --project benchmarks/Numos.Replay.Benchmarks -c Release -- --quick
 ```
 
-The momentum arrays joined the grid checkpoint with the Euler solver. `checkpoint_payload_bytes` grew by 12 bytes per
-allocated voxel (three `float` arrays) relative to earlier runs, and capture, restore, and hash each touch that much
-more memory. Keep this in mind when you compare against an older baseline.
+Momentum is a rollback chunk field, so `checkpoint_payload_bytes` counts it as 12 bytes per voxel (three `float`
+fields) only in chunks where `euler-flow` has moved gas. A chunk at rest from the start carries no momentum storage.
 
 ## Run from a clean worktree
 

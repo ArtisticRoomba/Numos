@@ -1,10 +1,15 @@
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.CoreSim.Tests;
 
 [TestFixture]
 public sealed class AtmosChunkInjectionTests
 {
+    private static readonly ChunkFieldDescriptor<int> WakeCleared =
+        ChunkFieldRegistry.Register<int>($"{typeof(AtmosChunkInjectionTests).FullName}/wake-cleared", true, 1,
+            clearOnWake: true);
+
     [TearDown]
     public void TearDown()
     {
@@ -39,7 +44,8 @@ public sealed class AtmosChunkInjectionTests
     public void InjectGasToVoxel_FirstInjectionCreatesChannelAndUpdatesVoxelState()
     {
         var chunk = CreateAwakeChunk(1);
-        chunk.SleepTimer = 9;
+        int[] wakeCleared = chunk.GetOrCreateField(WakeCleared);
+        wakeCleared[0] = 9;
 
         chunk.InjectGasToVoxel(0, 3, 2f, 300f, 1f, 1f);
 
@@ -51,7 +57,7 @@ public sealed class AtmosChunkInjectionTests
             Assert.That(chunk.ActiveGases[0].Moles[0], Is.EqualTo(2f));
             Assert.That(chunk.Temperature[0], Is.EqualTo(300f));
             Assert.That(chunk.TotalPressure[0], Is.EqualTo(600f));
-            Assert.That(chunk.SleepTimer, Is.Zero);
+            Assert.That(wakeCleared[0], Is.Zero, "the injection resets the clear-on-wake fields of an awake chunk");
         });
     }
 
@@ -124,76 +130,6 @@ public sealed class AtmosChunkInjectionTests
             Assert.That(
                 chunk.ActiveGases.Take(chunk.ActiveGasCount).Select(static gas => gas.GasId),
                 Is.EqualTo(Enumerable.Range(0, initialCapacity + 1)));
-        });
-    }
-
-    [Test]
-    public void InjectGasToVoxel_KeepsStoredMomentum()
-    {
-        var chunk = CreateAwakeChunk(1);
-        chunk.InjectGasToVoxel(0, 3, 2f, 300f, 1f, 1f);
-        chunk.MomentumX[0] = 1f;
-        chunk.MomentumY[0] = 2f;
-        chunk.MomentumZ[0] = 3f;
-
-        chunk.InjectGasToVoxel(0, 3, 2f, 300f, 1f, 1f);
-
-        Assert.That(
-            new[] { chunk.MomentumX[0], chunk.MomentumY[0], chunk.MomentumZ[0] },
-            Is.EqualTo(new[] { 1f, 2f, 3f }));
-    }
-
-    [Test]
-    public void SetVoxelToVacuum_ZeroesMomentumOfThatVoxelOnly()
-    {
-        var chunk = CreateAwakeChunk(2);
-        for (ushort voxel = 0; voxel < 2; voxel++)
-        {
-            chunk.InjectGasToVoxel(voxel, 3, 2f, 300f, 1f, 1f);
-            chunk.MomentumX[voxel] = 1f;
-            chunk.MomentumY[voxel] = 2f;
-            chunk.MomentumZ[voxel] = 3f;
-        }
-
-        chunk.SetVoxelToVacuum(0);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(new[] { chunk.MomentumX[0], chunk.MomentumY[0], chunk.MomentumZ[0] }, Is.All.Zero);
-            Assert.That(new[] { chunk.MomentumX[1], chunk.MomentumY[1], chunk.MomentumZ[1] }, Is.EqualTo(new[] { 1f, 2f, 3f }));
-        });
-    }
-
-    [TestCase(VoxelClassification.RoomSolid)]
-    [TestCase(VoxelClassification.RoomVoid)]
-    public void SetVoxelClassification_ToSolidOrVoid_ZeroesMomentum(int classification)
-    {
-        var chunk = CreateAwakeChunk(1);
-        chunk.InjectGasToVoxel(0, 3, 2f, 300f, 1f, 1f);
-        chunk.MomentumX[0] = 1f;
-        chunk.MomentumY[0] = 2f;
-        chunk.MomentumZ[0] = 3f;
-
-        chunk.SetVoxelClassification(0, classification);
-
-        Assert.That(new[] { chunk.MomentumX[0], chunk.MomentumY[0], chunk.MomentumZ[0] }, Is.All.Zero);
-    }
-
-    [Test]
-    public void SetChunkToVacuum_ZeroesEveryMomentumComponent()
-    {
-        var chunk = CreateAwakeChunk(2);
-        chunk.MomentumX.Fill(1f);
-        chunk.MomentumY.Fill(2f);
-        chunk.MomentumZ.Fill(3f);
-
-        chunk.SetChunkToVacuum();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(chunk.MomentumX.ToArray(), Is.All.Zero);
-            Assert.That(chunk.MomentumY.ToArray(), Is.All.Zero);
-            Assert.That(chunk.MomentumZ.ToArray(), Is.All.Zero);
         });
     }
 

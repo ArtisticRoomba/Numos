@@ -3,6 +3,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace FireMod.Tests;
 
@@ -42,20 +43,23 @@ internal static class FireStation
         {
             Name = "Oxygen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.032f,
-            DiffusionCoefficient = 0.02f
+            MolarMass = 0.032f
         });
+        config.GasRegistry.SetComponent(
+            config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+        config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new Oxidizer { Strength = 1f });
         config.GasRegistry.Add(new GasProperties
         {
             Name = "Nitrogen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.028f,
-            DiffusionCoefficient = 0.02f
+            MolarMass = 0.028f
         });
+        config.GasRegistry.SetComponent(
+            config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
 
         int oxygen = config.GasRegistry.GasIdToIndex("Oxygen");
         int nitrogen = config.GasRegistry.GasIdToIndex("Nitrogen");
-        var world = new AtmosWorld(config, AtmosTransportModel.Euler, TickRate);
+        var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         AtmosSimulation station = world.CreateSimulation(8, 8, 1);
         foreach (AtmosChunkHandle chunk in (ReadOnlySpan<AtmosChunkHandle>)[HotChunk, ColdChunk])
         {
@@ -94,12 +98,14 @@ internal static class FireStation
         {
             Name = "Oxygen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.032f,
-            DiffusionCoefficient = 0.02f
+            MolarMass = 0.032f
         });
+        config.GasRegistry.SetComponent(
+            config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+        config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new Oxidizer { Strength = 1f });
 
         int oxygen = config.GasRegistry.GasIdToIndex("Oxygen");
-        var world = new AtmosWorld(config, AtmosTransportModel.Euler, TickRate);
+        var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         AtmosSimulation simulation = world.CreateSimulation(8, 8, 1);
         simulation.CreateAndRegisterChunk(HotChunk.Position);
         simulation.SetChunkClassification(HotChunk, new VoxelClassification(1));

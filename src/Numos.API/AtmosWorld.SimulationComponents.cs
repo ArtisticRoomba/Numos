@@ -1,3 +1,5 @@
+using Numos.CoreSim;
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
@@ -6,72 +8,35 @@ namespace Numos.API;
 public sealed partial class AtmosWorld
 {
     /// <summary>
-    ///     Every simulation component, by simulation in stable simulation-ID order, then by ordinal key.
-    /// </summary>
-    [NumosSerialize("SimulationComponents")]
-    internal IReadOnlyList<AtmosSimulationComponentCheckpoint> SimulationComponentCheckpoints => CaptureSimulationComponents();
-
-    private AtmosSimulationComponentCheckpoint[] CaptureSimulationComponents()
-    {
-        List<AtmosSimulationComponentCheckpoint>? entries = null;
-        StateBinarySink sink = default;
-        foreach (var simulation in _orderedSimulations)
-        {
-            if (!simulation.HasComponents)
-                continue;
-
-            if (entries is null)
-            {
-                entries = [];
-                sink = new StateBinarySink();
-            }
-
-            foreach (var slot in simulation.CopyComponentSlots())
-            {
-                entries.Add(
-                    new AtmosSimulationComponentCheckpoint(
-                        simulation.Id,
-                        slot.Key,
-                        StateEditBaseline.Capture(slot.Instance, ref sink))
-                    {
-                        SchemaFingerprint = SchemaReport.FingerprintOf(slot.Instance),
-                    });
-            }
-        }
-
-        return entries?.ToArray() ?? [];
-    }
-
-    /// <summary>
-    ///     Checks each component entry before the restore changes anything: its simulation is in the checkpoint, the
-    ///     entries are in order without duplicates, the key is registered, and the payload is a well-formed record.
+    ///     Checks the component entries of every grid in the checkpoint before the restore changes anything.
     /// </summary>
     private static void ValidateSimulationComponents(AtmosWorldCheckpoint checkpoint)
     {
-        AtmosSimulationComponentCheckpoint? previous = null;
-        foreach (var saved in checkpoint.SimulationComponents)
+        foreach (var saved in checkpoint.Simulations)
+            ValidateComponentEntries(saved.Checkpoint.SimulationComponents, "world checkpoint", nameof(checkpoint));
+    }
+
+    /// <summary>
+    ///     Checks that each key is registered and each payload is a well-formed record.
+    /// </summary>
+    /// <param name="entries">The component entries of one grid checkpoint.</param>
+    /// <param name="checkpointKind">The checkpoint as the messages name it.</param>
+    /// <param name="parameterName">The parameter the exception names.</param>
+    /// <remarks>
+    ///     The grid checkpoint rejects a blank, duplicate, or out-of-order key when it is decoded, and capture never
+    ///     writes one.
+    /// </remarks>
+    /// <exception cref="ArgumentException">An entry fails a check.</exception>
+    private static void ValidateComponentEntries(
+        IReadOnlyList<AtmosComponentCheckpoint> entries, string checkpointKind, string parameterName)
+    {
+        foreach (var saved in entries)
         {
-            if (string.IsNullOrWhiteSpace(saved.Key) ||
-                checkpoint.Simulations.All(simulation => simulation.Simulation != saved.Simulation))
-            {
-                throw new ArgumentException(
-                    "The world checkpoint holds a simulation component with a blank key or for a simulation it " +
-                    "doesn't list.",
-                    nameof(checkpoint));
-            }
-
-            if (previous is { } prior && AtmosSimulationComponentCheckpoint.CompareOrder(prior, saved) >= 0)
-            {
-                throw new ArgumentException(
-                    "The world checkpoint lists its simulation components twice or out of order.",
-                    nameof(checkpoint));
-            }
-
             if (!SimulationComponentCatalog.Contains(saved.Key))
             {
                 throw new ArgumentException(
-                    "The world checkpoint can't be restored. " + SimulationComponentCatalog.DescribeUnknown(saved.Key),
-                    nameof(checkpoint));
+                    $"The {checkpointKind} can't be restored. " + SimulationComponentCatalog.DescribeUnknown(saved.Key),
+                    parameterName);
             }
 
             try
@@ -81,19 +46,20 @@ public sealed partial class AtmosWorld
             catch (InvalidDataException exception)
             {
                 throw new ArgumentException(
-                    $"The world checkpoint's state for simulation component '{saved.Key}' is malformed.",
-                    nameof(checkpoint),
+                    $"The {checkpointKind}'s state for simulation component '{saved.Key}' is malformed.",
+                    parameterName,
                     exception);
             }
-
-            previous = saved;
         }
     }
 
     /// <summary>
-    ///     Builds the component set of every simulation the checkpoint keeps or adds. This is part of the restore phase
-    ///     that can fail.
+    ///     Builds the component set of every prepared grid from its checkpoint's entries. This is part of the restore
+    ///     phase that can fail.
     /// </summary>
+    /// <param name="grids">The grids of the restore, each with its prepared checkpoint.</param>
+    /// <param name="gases">The gas registry of the configuration the world has once the restore finishes.</param>
+    /// <param name="schemas">The schema report of the restore.</param>
     /// <remarks>
     ///     <para>
     ///         An instance the simulation already holds is restored in place, so host references to it stay valid. A
@@ -104,8 +70,7 @@ public sealed partial class AtmosWorld
     ///         A failure writes the earlier state back into every instance it restored in place, then rethrows.
     ///     </para>
     /// </remarks>
-    private PreparedComponents PrepareComponents(
-        AtmosWorldCheckpoint checkpoint, List<PreparedGrid> grids, SchemaReport schemas)
+    private PreparedComponents PrepareComponents(List<PreparedGrid> grids, IGasRegistry gases, SchemaReport schemas)
     {
         var prepared = new PreparedComponents();
         var sink = new StateBinarySink();
@@ -115,30 +80,27 @@ public sealed partial class AtmosWorld
             {
                 var slots = new SortedList<string, SimulationComponentSlot>(StringComparer.Ordinal);
                 prepared.Sets.Add((grid.Simulation, slots));
-                foreach (var saved in checkpoint.SimulationComponents)
+                foreach (var saved in grid.Checkpoint!.Source.SimulationComponents)
                 {
-                    if (saved.Simulation != grid.Simulation.Id)
-                        continue;
-
-                    string owner = $"simulation component '{saved.Key}'";
-                    INumosStateTarget? instance = grid.IsNew ? null : grid.Simulation.FindComponentSlot(saved.Key)?.Instance;
+                    INumosStateTarget? instance =
+                        grid.IsNew ? null : grid.Simulation.FindPublishedComponent(saved.Key)?.Instance;
                     if (instance is not null)
                     {
-                        schemas.Check(instance, saved.SchemaFingerprint, saved.Key, owner, true);
+                        schemas.Check(instance, saved.SchemaFingerprint, saved.Key, true);
 
                         // Listed first, so a setter that throws partway is still rolled back.
-                        prepared.Restored.Add((instance, StateEditBaseline.Capture(instance, ref sink), owner));
+                        prepared.Restored.Add((instance, StateEditBaseline.Capture(instance, ref sink), saved.Key));
                     }
                     else if (SimulationComponentCatalog.TryCreate(saved.Key, out instance))
                     {
-                        schemas.Check(instance!, saved.SchemaFingerprint, saved.Key, owner, true);
+                        schemas.Check(instance!, saved.SchemaFingerprint, saved.Key, true);
                     }
                     else
                     {
-                        throw new ArgumentException(SimulationComponentCatalog.DescribeUnknown(saved.Key), nameof(checkpoint));
+                        throw new ArgumentException(SimulationComponentCatalog.DescribeUnknown(saved.Key), "checkpoint");
                     }
 
-                    StateEditBaseline.Restore(instance!, saved.State.Span, checkpoint.Config.GasRegistry, owner);
+                    StateEditBaseline.Restore(instance!, saved.State.Span, gases, "simulation component", saved.Key);
                     slots.Add(saved.Key, new SimulationComponentSlot(saved.Key, instance!));
                 }
             }
@@ -162,11 +124,11 @@ public sealed partial class AtmosWorld
     /// </remarks>
     private void RollBackComponents(PreparedComponents prepared)
     {
-        foreach ((INumosStateTarget instance, byte[] previous, string owner) in prepared.Restored)
+        foreach ((INumosStateTarget instance, byte[] previous, string key) in prepared.Restored)
         {
             try
             {
-                StateEditBaseline.Restore(instance, previous, _config.GasRegistry, owner);
+                StateEditBaseline.Restore(instance, previous, _config.GasRegistry, "simulation component", key);
             }
             catch (Exception)
             {
@@ -180,15 +142,15 @@ public sealed partial class AtmosWorld
     private void ResetComponentScratch()
     {
         foreach (var simulation in _orderedSimulations)
-        {
-            if (!simulation.HasComponents)
-                continue;
+            ResetComponentScratch(simulation);
+    }
 
-            foreach (var slot in simulation.CopyComponentSlots())
-            {
-                if (slot.Instance is INumosScratchTarget scratch)
-                    scratch.ResetScratch();
-            }
+    private static void ResetComponentScratch(AtmosSimulation simulation)
+    {
+        foreach (var slot in simulation.PublishedComponentSlots)
+        {
+            if (slot.Instance is INumosScratchTarget scratch)
+                scratch.ResetScratch();
         }
     }
 
@@ -200,10 +162,7 @@ public sealed partial class AtmosWorld
     {
         foreach (var simulation in _orderedSimulations)
         {
-            if (!simulation.HasComponents)
-                continue;
-
-            foreach (var slot in simulation.CopyComponentSlots())
+            foreach (var slot in simulation.PublishedComponentSlots)
             {
                 ulong hash = StateEditBaseline.HashHostEditable(slot.Instance);
                 if (slot.HasBaseline)
@@ -238,10 +197,7 @@ public sealed partial class AtmosWorld
     {
         foreach (var simulation in _orderedSimulations)
         {
-            if (!simulation.HasComponents)
-                continue;
-
-            foreach (var slot in simulation.CopyComponentSlots())
+            foreach (var slot in simulation.PublishedComponentSlots)
             {
                 slot.StateHash = StateEditBaseline.HashHostEditable(slot.Instance);
                 slot.HasBaseline = true;
@@ -290,7 +246,7 @@ public sealed partial class AtmosWorld
     /// </summary>
     private sealed class PreparedComponents
     {
-        public List<(INumosStateTarget Instance, byte[] Previous, string Owner)> Restored { get; } = [];
+        public List<(INumosStateTarget Instance, byte[] Previous, string Key)> Restored { get; } = [];
 
         public List<(AtmosSimulation Simulation, SortedList<string, SimulationComponentSlot> Slots)> Sets { get; } = [];
     }

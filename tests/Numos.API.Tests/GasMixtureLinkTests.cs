@@ -2,6 +2,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Serialization;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -615,7 +616,7 @@ public sealed class GasMixtureLinkTests
     // The tests count ticks at 20 Hz, where explicit gas transport runs every tick.
     private static AtmosWorld CreateWorld(AtmosConfig config)
     {
-        return new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        return new AtmosWorld(config, NumosLayouts.Euler, 20);
     }
 
     private static AtmosConfig CreateConfig(float voxelVolume = 1f)
@@ -624,6 +625,6 @@ public sealed class GasMixtureLinkTests
         {
             GasRegistry = [SolverConfigurationArchiveTests.Air, SolverConfigurationArchiveTests.Fuel],
             VoxelVolume = voxelVolume
-        };
+        }.WithTransport(0, 0.02f).WithTransport(1, 0.05f);
     }
 }

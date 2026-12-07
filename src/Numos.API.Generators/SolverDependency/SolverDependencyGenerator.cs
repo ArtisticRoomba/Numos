@@ -18,10 +18,9 @@ namespace Numos.API.Generators.SolverDependency;
 ///         is inferred from its <c>[SolverDependency]</c> properties. It can also be in metadata.
 ///     </para>
 ///     <para>
-///         Every check runs in the attribute transform, which sees one property at a time and reruns for every property on each
-///         compilation change. The checks that walk the base chain only run for the type's first <c>[SolverDependency]</c>
-///         property. The grouping step after <c>Collect</c> splits diagnostics from one location-free model per type, so a file
-///         is only rewritten when that type's output changes.
+///         Every check runs in the attribute transform, which sees one property at a time. The grouping step after
+///         <c>Collect</c> splits diagnostics from one location-free model per type, so a file is only rewritten when that
+///         type's output changes.
 ///     </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]
@@ -173,10 +172,13 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                     "has a nullable type but is required; set Optional = true or remove the '?'"));
         }
 
-        INamedTypeSymbol? attributeType = attribute.AttributeClass;
-        DependencyTypeAnalysis? typeAnalysis = IsFirstDependency(property, type, attributeType)
-            ? AnalyzeType(type, context.SemanticModel.Compilation, attributeType, typeDisplayName)
-            : null;
+        DependencyHookModel hook = AnalyzeType(
+            type,
+            context.SemanticModel.Compilation,
+            attribute.AttributeClass,
+            typeDisplayName,
+            typeLocation,
+            typeDiagnostics);
 
         var model = new SolverDependencyPropertyModel(
             property.Name,
@@ -191,75 +193,45 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
             PartialTypeModel.From(type),
             model,
             location,
-            typeLocation,
             diagnostics.ToEquatableArray(),
             typeDiagnostics.ToEquatableArray(),
-            typeAnalysis);
+            hook);
     }
 
-    /// <summary>
-    ///     Gets whether <paramref name="property" /> is the first <c>[SolverDependency]</c> property on its type.
-    /// </summary>
-    /// <remarks>
-    ///     The transform reruns for every property on each compilation change, and the type-level checks walk the
-    ///     base chain and bind attributes on base members. Gating them on one property keeps that to once per type.
-    ///     Indexers are skipped because the syntax predicate never sees them.
-    /// </remarks>
-    private static bool IsFirstDependency(
-        IPropertySymbol property, INamedTypeSymbol type,
-        INamedTypeSymbol? attributeType)
-    {
-        IPropertySymbol definition = property.PartialDefinitionPart ?? property;
-        foreach (ISymbol member in type.GetMembers())
-        {
-            if (member is IPropertySymbol { IsIndexer: false } candidate && HasAttribute(candidate, attributeType))
-                return SymbolEqualityComparer.Default.Equals(candidate, definition);
-        }
-
-        return true;
-    }
-
-    private static DependencyTypeAnalysis AnalyzeType(
+    private static DependencyHookModel AnalyzeType(
         INamedTypeSymbol type, Compilation compilation,
-        INamedTypeSymbol? attributeType, string typeDisplayName)
+        INamedTypeSymbol? attributeType, string typeDisplayName,
+        LocationInfo? typeLocation, List<DiagnosticInfo> typeDiagnostics)
     {
         if (type.TypeKind != TypeKind.Class)
-        {
-            return new DependencyTypeAnalysis(
-                new DependencyHookModel(false, "private", false),
-                EquatableArray<DiagnosticInfo>.Empty);
-        }
+            return new DependencyHookModel(false, "private", false);
 
         INamedTypeSymbol? dependenciesInterface = compilation.GetTypeByMetadataName(DependenciesInterfaceMetadataName);
         INamedTypeSymbol? worldSolver = compilation.GetTypeByMetadataName(WorldSolverMetadataName);
         INamedTypeSymbol? resolver = compilation.GetTypeByMetadataName(ResolverMetadataName);
-        var diagnostics = new List<DiagnosticInfo>();
 
         if (!type.IsAbstract &&
             worldSolver is not null &&
             !type.AllInterfaces.Contains(worldSolver, SymbolEqualityComparer.Default))
         {
-            diagnostics.Add(DiagnosticInfo.Create(SolverDependencyDiagnostics.NotWorldSolver, null, typeDisplayName));
+            typeDiagnostics.Add(
+                DiagnosticInfo.Create(SolverDependencyDiagnostics.NotWorldSolver, typeLocation, typeDisplayName));
         }
 
         if (dependenciesInterface is not null && DeclaresOwnInjection(type, dependenciesInterface))
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(
-                    SolverDependencyDiagnostics.AlreadyImplemented,
-                    null,
-                    typeDisplayName));
+            typeDiagnostics.Add(
+                DiagnosticInfo.Create(SolverDependencyDiagnostics.AlreadyImplemented, typeLocation, typeDisplayName));
         }
 
-        DependencyHookModel hook = FindHook(
+        return FindHook(
             type,
             dependenciesInterface,
             resolver,
             attributeType,
             typeDisplayName,
-            diagnostics);
-
-        return new DependencyTypeAnalysis(hook, diagnostics.ToEquatableArray());
+            typeLocation,
+            typeDiagnostics);
     }
 
     /// <summary>
@@ -274,15 +246,27 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
     private static DependencyHookModel FindHook(
         INamedTypeSymbol type, INamedTypeSymbol? dependenciesInterface,
         INamedTypeSymbol? resolver, INamedTypeSymbol? attributeType, string typeDisplayName,
-        List<DiagnosticInfo> typeDiagnostics)
+        LocationInfo? typeLocation, List<DiagnosticInfo> typeDiagnostics)
     {
+        DependencyHookModel NotOverridable(INamedTypeSymbol current)
+        {
+            typeDiagnostics.Add(
+                DiagnosticInfo.Create(
+                    SolverDependencyDiagnostics.BaseNotOverridable,
+                    typeLocation,
+                    current.ToDisplayString(),
+                    typeDisplayName));
+
+            return new DependencyHookModel(true, "protected", false);
+        }
+
         for (INamedTypeSymbol? current = type.BaseType;
              current is not null && current.SpecialType != SpecialType.System_Object;
              current = current.BaseType)
         {
             IMethodSymbol? method = FindOverridableHook(current, type, resolver);
             if (method is not null)
-                return new DependencyHookModel(true, OverrideAccessibility(method, type), !method.IsAbstract);
+                return new DependencyHookModel(true, method.OverrideAccessibility(type), !method.IsAbstract);
 
             // A hook that exists but can't be overridden (sealed, private, non-virtual) on a class that injects
             // means the chain is closed here, even if a class further up still has a virtual one.
@@ -292,16 +276,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                                            SymbolEqualityComparer.Default);
 
             if (implementsInterface && !current.GetMembers(HookName).IsEmpty)
-            {
-                typeDiagnostics.Add(
-                    DiagnosticInfo.Create(
-                        SolverDependencyDiagnostics.BaseNotOverridable,
-                        null,
-                        current.ToDisplayString(),
-                        typeDisplayName));
-
-                return new DependencyHookModel(true, "protected", false);
-            }
+                return NotOverridable(current);
 
             if (attributeType is not null && HasSourceDependencies(current, attributeType))
                 return new DependencyHookModel(true, "protected", true);
@@ -309,14 +284,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
             if (dependenciesInterface is not null &&
                 current.Interfaces.Contains(dependenciesInterface, SymbolEqualityComparer.Default))
             {
-                typeDiagnostics.Add(
-                    DiagnosticInfo.Create(
-                        SolverDependencyDiagnostics.BaseNotOverridable,
-                        null,
-                        current.ToDisplayString(),
-                        typeDisplayName));
-
-                return new DependencyHookModel(true, "protected", false);
+                return NotOverridable(current);
             }
         }
 
@@ -343,36 +311,11 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                 continue;
             }
 
-            bool sameAssembly = SymbolEqualityComparer.Default.Equals(
-                baseType.ContainingAssembly,
-                derived.ContainingAssembly);
-
-            bool visible = method.DeclaredAccessibility switch
-            {
-                Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
-                Accessibility.Internal or Accessibility.ProtectedAndInternal => sameAssembly,
-                _ => false,
-            };
-
-            if (visible)
+            if (method.IsVisibleFromDerived(derived))
                 return method;
         }
 
         return null;
-    }
-
-    private static string OverrideAccessibility(IMethodSymbol method, INamedTypeSymbol derived)
-    {
-        bool sameAssembly = SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, derived.ContainingAssembly);
-        return method.DeclaredAccessibility switch
-        {
-            Accessibility.Public => "public",
-            Accessibility.Internal => "internal",
-            Accessibility.ProtectedAndInternal => "private protected",
-            // Overriding a protected internal member from another assembly has to drop the internal part.
-            Accessibility.ProtectedOrInternal => sameAssembly ? "protected internal" : "protected",
-            _ => "protected",
-        };
     }
 
     private static bool HasSourceDependencies(INamedTypeSymbol type, INamedTypeSymbol attributeType)
@@ -382,18 +325,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
 
         foreach (ISymbol member in type.GetMembers())
         {
-            if (member is IPropertySymbol { IsStatic: false } property && HasAttribute(property, attributeType))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool HasAttribute(IPropertySymbol property, INamedTypeSymbol? attributeType)
-    {
-        foreach (AttributeData attribute in property.GetAttributes())
-        {
-            if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType))
+            if (member is IPropertySymbol { IsStatic: false } property && property.HasAttribute(attributeType))
                 return true;
         }
 
@@ -438,26 +370,12 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                 .ThenBy(static declaration => declaration.Property.PropertyName, StringComparer.Ordinal)
                 .ToArray();
 
-            DependencyTypeAnalysis? analysis = members
-                .Select(static declaration => declaration.TypeAnalysis)
-                .FirstOrDefault(static analysis => analysis is not null);
-
             var reportedTypeDiagnostics = new HashSet<(DiagnosticDescriptor, EquatableArray<string>)>();
             bool typeHasErrors = false;
             var valid = new List<SolverDependencyPropertyModel>();
-            for (int i = 0; i < members.Length; i++)
+            foreach (SolverDependencyDeclaration declaration in members)
             {
-                SolverDependencyDeclaration declaration = members[i];
-                IEnumerable<DiagnosticInfo> typeDiagnostics = declaration.TypeDiagnostics;
-                if (i == 0 && analysis is not null)
-                {
-                    LocationInfo? typeLocation = declaration.TypeLocation;
-                    typeDiagnostics = typeDiagnostics.Concat(
-                        analysis.Diagnostics
-                            .Select(diagnostic => diagnostic with { Location = typeLocation }));
-                }
-
-                foreach (DiagnosticInfo diagnostic in typeDiagnostics)
+                foreach (DiagnosticInfo diagnostic in declaration.TypeDiagnostics)
                 {
                     if (!reportedTypeDiagnostics.Add((diagnostic.Descriptor, diagnostic.Arguments)))
                         continue;
@@ -477,11 +395,10 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                     valid.Add(declaration.Property);
             }
 
-            // The analysis rides on the type's first [SolverDependency] property, which is always among the members.
-            if (typeHasErrors || valid.Count == 0 || analysis is null)
+            if (typeHasErrors || valid.Count == 0)
                 continue;
 
-            types.Add(new SolverDependencyTypeModel(members[0].Type, analysis.Hook, valid.ToEquatableArray()));
+            types.Add(new SolverDependencyTypeModel(members[0].Type, members[0].Hook, valid.ToEquatableArray()));
         }
 
         return new GeneratorOutput<SolverDependencyTypeModel>(diagnostics.ToEquatableArray(), types.ToEquatableArray());

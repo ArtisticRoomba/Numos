@@ -3,6 +3,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers;
 using Numos.Tests;
 
 namespace Numos.API.Tests;
@@ -96,11 +97,11 @@ public sealed class AtmosSolverRestoreTests
     public void Restore_RejectsANeighborSelectionKeyTheCatalogDoesNotDeclare()
     {
         using var source = CreateWorld();
-        source.Solvers.Register(
-            PipelineFireSolver.Name,
-            new PlainSolver(),
-            AtmosNeighborSelection.All("numos-tests/restore/other-key"));
+        source.Solvers.Add<PipelineFireSolver>();
         var checkpoint = source.CaptureCheckpoint();
+        Span<AtmosWorldSolverCheckpoint> solvers = AtmosWorldSolverLayoutTests.WritableSolvers(checkpoint);
+        int index = solvers.ToArray().ToList().FindIndex(static solver => solver.Name == PipelineFireSolver.Name);
+        solvers[index] = solvers[index] with { NeighborSelectionKey = "numos-tests/restore/other-key" };
 
         using var target = new AtmosWorld(new TestAtmosConfig());
         var steps = target.Solvers.Steps;
@@ -116,14 +117,23 @@ public sealed class AtmosSolverRestoreTests
     [Test]
     public void FailedRestore_PutsTheRemovedStageBackAndKeepsTheCreatedOne()
     {
-        // A stateless host stage under the name and key of a stateful catalog solver. The restore only finds out
-        // that the checkpoint has no state for it after the layout created the catalog instance.
+        // A catalog entry for a stateful catalog solver with no state, made from a stateless host stage under the
+        // solver's name and key. The restore only finds out that the checkpoint has no state for it after the layout
+        // created the catalog instance.
         using var source = CreateWorld();
         source.Solvers.Register(
             RestoreProbeSolver.Name,
             new PlainSolver(),
             new AtmosNeighborSelection(RestoreProbeSolver.Name + "#cartesian", true, static _ => false));
         var checkpoint = source.CaptureCheckpoint();
+        Span<AtmosWorldSolverCheckpoint> solvers = AtmosWorldSolverLayoutTests.WritableSolvers(checkpoint);
+        int index = solvers.Length - 1;
+        Assert.That(solvers[index].Name, Is.EqualTo(RestoreProbeSolver.Name));
+        solvers[index] = solvers[index] with
+        {
+            Kind = AtmosWorldSolverKind.Catalog,
+            SolverType = typeof(RestoreProbeSolver).FullName
+        };
 
         using var target = CreateWorld();
         var fire = target.Solvers.Add<PipelineFireSolver>();
@@ -218,7 +228,7 @@ public sealed class AtmosSolverRestoreTests
     public void CatalogStageRemovedDuringATick_IsKeptUntilTheWorldIsDisposed()
     {
         var world = CreateWorld();
-        world.Solvers.Add<TickRemoverSolver>(before: AtmosBuiltInSolvers.EulerFlow);
+        world.Solvers.Add<TickRemoverSolver>(before: NumosStages.EulerFlow);
         var victim = world.Solvers.Add<TickVictimSolver>();
 
         world.Tick();
@@ -256,7 +266,9 @@ public sealed class AtmosSolverRestoreTests
         Assert.Multiple(() =>
         {
             Assert.That(archive.UnsupportedFeatures, Is.Empty);
-            Assert.That(archive.RequiredSolvers, Is.EqualTo(new[] { PipelineCounterSolver.Name, RestoreProbeSolver.Name }));
+            Assert.That(
+                archive.RequiredSolvers,
+                Is.EqualTo(WithDefaultStages(PipelineCounterSolver.Name, RestoreProbeSolver.Name)));
         });
 
         using var importedWorld = new AtmosWorld(new TestAtmosConfig());
@@ -283,10 +295,12 @@ public sealed class AtmosSolverRestoreTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(archive.RequiredSolvers, Is.EqualTo(new[] { PipelineFireSolver.Name, "numos-tests/restore/host" }));
+            Assert.That(
+                archive.RequiredSolvers,
+                Is.EqualTo(WithDefaultStages(PipelineFireSolver.Name, "numos-tests/restore/host")));
             Assert.That(
                 archive.UnsupportedFeatures,
-                Is.EqualTo(new[] { "custom world solver 'numos-tests/restore/host' (not in the solver catalog)" }));
+                Is.EqualTo(new[] { "host world solver 'numos-tests/restore/host' (registered with Register)" }));
             Assert.That(archive.EnsurePortable, Throws.TypeOf<NotSupportedException>());
         });
 
@@ -294,6 +308,18 @@ public sealed class AtmosSolverRestoreTests
         Assert.That(
             () => AtmosWorldReplayTimeline.Import(importedWorld, archive, 0.05),
             Throws.TypeOf<NotSupportedException>());
+    }
+
+    /// <summary>
+    ///     Lists the stages of the default Euler layout and <paramref name="names" /> in ordinal order, as
+    ///     <see cref="AtmosWorldReplayArchive.RequiredSolvers" /> lists them.
+    /// </summary>
+    private static string[] WithDefaultStages(params string[] names)
+    {
+        return NumosLayouts.Get(AtmosTransportModel.Euler).Stages
+            .Concat(names)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
     }
 
     private static AtmosWorld CreateWorld()

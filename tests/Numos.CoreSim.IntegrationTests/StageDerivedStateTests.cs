@@ -1,8 +1,9 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers.GasReactions;
 using Numos.CoreSim.Solvers;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -31,8 +32,8 @@ public sealed class StageDerivedStateTests
     public void EveryStage_LeavesDerivedStateCurrent(AtmosTransportModel model)
     {
         var config = CreateConfig();
-        using var simulation = new AtmosSimulation(config, ChunkSize, ChunkSize, ChunkSize, model, TickRate);
-        var stages = AtmosWorldSolverPipeline.GetDefaultLayout(model);
+        using var simulation = new AtmosSimulation(config, ChunkSize, ChunkSize, ChunkSize, NumosLayouts.Get(model), TickRate);
+        var stages = NumosLayouts.Get(model).Stages;
         var recorder = new Recorder();
         var runs = new Dictionary<string, int>();
         var world = simulation.World;
@@ -48,7 +49,7 @@ public sealed class StageDerivedStateTests
                 {
                     runs[name]++;
                     foreach (var probed in context.Simulations)
-                        Check(config, probed, name, recorder);
+                        Check(context.Config, probed, name, recorder);
                 },
                 after: name,
                 interval: steps[name].Interval);
@@ -79,296 +80,14 @@ public sealed class StageDerivedStateTests
                 foreach (string field in Fields)
                 {
                     var (maxUlp, mismatches, _) = recorder.Get(stage, field);
-                    Assert.That(maxUlp, Is.LessThanOrEqualTo(ToleranceUlp(model, stage, field)),
+                    Assert.That(maxUlp, Is.Zero,
                         $"{model} {stage} left {field} stale or inexact ({mismatches} voxels differ)");
                 }
             }
         });
     }
 
-    /// <summary>
-    ///     <c>advection</c> needs only current caches, not the <c>derived-refresh</c> stage itself. From caches that
-    ///     match a fresh refresh, a legacy world without the stage reaches the same state after one gas run.
-    /// </summary>
-    [Test]
-    public void Legacy_WithoutDerivedRefresh_MatchesFromConsistentCaches()
-    {
-        var config = CreateConfig();
-        using var refreshed = CreateLegacy(config, true);
-        using var unrefreshed = CreateLegacy(config, false);
-        int gasInterval = refreshed.World.Solvers.Steps
-            .Single(static step => step.Name == AtmosBuiltInSolvers.DerivedRefresh).Interval;
-
-        for (int tick = 0; tick < gasInterval; tick++)
-        {
-            refreshed.Tick();
-            unrefreshed.Tick();
-        }
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(
-                unrefreshed.CaptureCheckpoint().ComputeStateHash(),
-                Is.EqualTo(refreshed.CaptureCheckpoint().ComputeStateHash()),
-                "grid state hash");
-
-            foreach (var handle in refreshed.GetChunkHandles())
-            {
-                var expected = refreshed.Kernel.GetChunkForDangerousAccess(handle.Position);
-                var actual = unrefreshed.Kernel.GetChunkForDangerousAccess(handle.Position);
-                for (int index = 0; index < expected.VoxelCount; index++)
-                {
-                    Assert.That(
-                        BitConverter.SingleToInt32Bits(actual.TotalPressure[index]),
-                        Is.EqualTo(BitConverter.SingleToInt32Bits(expected.TotalPressure[index])),
-                        $"pressure of voxel {index} in {handle.Position}");
-                    Assert.That(
-                        BitConverter.SingleToInt32Bits(actual.TotalHeatCapacity[index]),
-                        Is.EqualTo(BitConverter.SingleToInt32Bits(expected.TotalHeatCapacity[index])),
-                        $"heat capacity of voxel {index} in {handle.Position}");
-                    Assert.That(
-                        actual.IsVacuum[index], Is.EqualTo(expected.IsVacuum[index]),
-                        $"vacuum flag of voxel {index} in {handle.Position}");
-                }
-            }
-        });
-
-        static AtmosSimulation CreateLegacy(AtmosConfig config, bool refreshEnabled)
-        {
-            var simulation = new AtmosSimulation(config, ChunkSize, ChunkSize, ChunkSize, AtmosTransportModel.Legacy, TickRate);
-            simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.DerivedRefresh, refreshEnabled);
-            Populate(simulation);
-
-            // Pin the caches to what the stage computes, so the premise does not depend on how population keeps them.
-            var snapshot = new AtmosSolverConfigSnapshot();
-            snapshot.Capture(simulation.Kernel.GetAtmosConfig());
-            foreach (var handle in simulation.GetChunkHandles())
-                DerivedStateRefresh.RefreshChunk(simulation.Kernel.GetChunkForDangerousAccess(handle.Position), snapshot);
-
-            return simulation;
-        }
-    }
-
-    /// <summary>
-    ///     <c>derived-refresh</c> rebuilds caches that something outside the solvers left wrong.
-    /// </summary>
-    [Test]
-    public void DerivedRefresh_CorrectsStaleCaches()
-    {
-        var config = CreateConfig();
-        using var simulation = new AtmosSimulation(config, ChunkSize, ChunkSize, ChunkSize, AtmosTransportModel.Legacy, TickRate);
-        var world = simulation.World;
-        var stale = new Recorder();
-        var recorder = new Recorder();
-        int runs = 0;
-        world.Solvers.Register(
-            ProbePrefix + AtmosBuiltInSolvers.DerivedRefresh,
-            context =>
-            {
-                runs++;
-                foreach (var probed in context.Simulations)
-                    Check(config, probed, AtmosBuiltInSolvers.DerivedRefresh, recorder);
-            },
-            after: AtmosBuiltInSolvers.DerivedRefresh,
-            interval: world.Solvers.Steps.Single(static step => step.Name == AtmosBuiltInSolvers.DerivedRefresh).Interval);
-
-        Populate(simulation);
-        foreach (var handle in simulation.GetChunkHandles())
-        {
-            var chunk = simulation.Kernel.GetChunkForDangerousAccess(handle.Position);
-            for (int active = 0; active < chunk.ActiveAirCount; active++)
-            {
-                ushort index = chunk.ActiveAirIndices[active];
-                chunk.TotalPressure[index] = 12_345f;
-                chunk.TotalHeatCapacity[index] = 1f;
-                chunk.IsVacuum[index] = !chunk.IsVacuum[index];
-            }
-        }
-
-        Check(config, simulation, "stale", stale);
-        while (runs == 0)
-            simulation.Tick();
-
-        Assert.Multiple(() =>
-        {
-            foreach (string field in Fields)
-            {
-                Assert.That(stale.Get("stale", field).Mismatches, Is.GreaterThan(0), $"{field} was staled");
-                var (maxUlp, mismatches, _) = recorder.Get(AtmosBuiltInSolvers.DerivedRefresh, field);
-                Assert.That(maxUlp, Is.Zero, $"derived-refresh left {field} stale ({mismatches} voxels differ)");
-            }
-        });
-    }
-
-    [TearDown]
-    public void RestoreSwitches()
-    {
-        AdvectionSolver.UseRefreshedTotals = true;
-    }
-
-    /// <summary>
-    ///     In the default legacy layout <c>advection</c> takes the mole totals <c>derived-refresh</c> kept, and the
-    ///     result matches summing them again on every run.
-    /// </summary>
-    [Test]
-    public void Legacy_RefreshedTotals_AreUsedAndChangeNoBit()
-    {
-        var config = CreateConfig();
-        using var handOff = CreateLegacyAtPinnedRate(config);
-        using var summing = CreateLegacyAtPinnedRate(config);
-        int chunkCount = handOff.GetChunkHandles().Length;
-
-        for (int tick = 1; tick <= 20; tick++)
-        {
-            TickPair(handOff, summing);
-            Assert.That(AdvectionSolver.LastRefreshedChunkCount, Is.GreaterThan(0).And.LessThanOrEqualTo(chunkCount),
-                $"hand-off used on tick {tick}");
-            Assert.That(handOff.World.ComputeStateHash(), Is.EqualTo(summing.World.ComputeStateHash()), $"tick {tick}");
-        }
-    }
-
-    /// <summary>
-    ///     A restore drops the kept totals. Ticking on from the restored state matches the run that never restored.
-    /// </summary>
-    [Test]
-    public void Legacy_RestoreMidRun_MatchesUnbrokenRun()
-    {
-        var config = CreateConfig();
-        using var simulation = CreateLegacyAtPinnedRate(config);
-        var world = simulation.World;
-        for (int tick = 0; tick < 5; tick++)
-            simulation.Tick();
-
-        var midway = world.CaptureCheckpoint();
-        for (int tick = 0; tick < 10; tick++)
-            simulation.Tick();
-
-        var unbroken = world.ComputeStateHash();
-        world.RestoreCheckpoint(midway);
-        simulation.Tick();
-        Assert.That(AdvectionSolver.LastRefreshedChunkCount, Is.GreaterThan(0), "hand-off used after the restore");
-        for (int tick = 1; tick < 10; tick++)
-            simulation.Tick();
-
-        Assert.That(world.ComputeStateHash(), Is.EqualTo(unbroken));
-    }
-
-    /// <summary>
-    ///     When moles can have changed since <c>derived-refresh</c>, or it did not run on this tick, <c>advection</c>
-    ///     sums the moles itself. The result then matches a world that never takes the kept totals.
-    /// </summary>
-    /// <param name="variation">What breaks the hand-off after a few normal ticks.</param>
-    [TestCase("stage-edits-moles")]
-    [TestCase("stage-between")]
-    [TestCase("refresh-disabled")]
-    [TestCase("refresh-interval")]
-    public void Legacy_InvalidHandOff_FallsBackToSumming(string variation)
-    {
-        var config = CreateConfig();
-        using var handOff = CreateLegacyAtPinnedRate(config);
-        using var summing = CreateLegacyAtPinnedRate(config);
-        for (int tick = 0; tick < 3; tick++)
-            TickPair(handOff, summing);
-
-        Apply(handOff);
-        Apply(summing);
-        bool everySkipped = true;
-        for (int tick = 1; tick <= 12; tick++)
-        {
-            TickPair(handOff, summing);
-            Assert.That(handOff.World.ComputeStateHash(), Is.EqualTo(summing.World.ComputeStateHash()), $"tick {tick}");
-            if (variation != "refresh-interval")
-                Assert.That(AdvectionSolver.LastRefreshedChunkCount, Is.Zero, $"hand-off refused on tick {tick}");
-            else
-                everySkipped &= AdvectionSolver.LastRefreshedChunkCount == 0;
-        }
-
-        if (variation == "refresh-interval")
-            Assert.That(everySkipped, Is.False, "ticks on which both stages run still use the hand-off");
-
-        void Apply(AtmosSimulation simulation)
-        {
-            var solvers = simulation.World.Solvers;
-            switch (variation)
-            {
-                case "stage-edits-moles":
-                    var snapshot = new AtmosSolverConfigSnapshot();
-                    snapshot.Capture(simulation.Kernel.GetAtmosConfig());
-                    solvers.Register("test/add-moles", context =>
-                    {
-                        // A raw write that refreshes the caches but never calls MarkChanged. Only the pipeline's
-                        // revision bump before this stage tells advection the kept totals are stale.
-                        foreach (var probed in context.Simulations)
-                        foreach (var handle in probed.GetChunkHandles())
-                        {
-                            var chunk = probed.Kernel.GetChunkForDangerousAccess(handle.Position);
-                            if (!chunk.IsAwake || chunk.ActiveGasCount == 0)
-                                continue;
-
-                            for (int active = 0; active < chunk.ActiveAirCount; active += 3)
-                                chunk.ActiveGases[0].Moles[chunk.ActiveAirIndices[active]] += 4f;
-
-                            DerivedStateRefresh.RefreshChunk(chunk, snapshot);
-                        }
-                    }, after: AtmosBuiltInSolvers.DerivedRefresh);
-                    break;
-                case "stage-between":
-                    solvers.Register("test/no-op", static _ => { }, after: AtmosBuiltInSolvers.DerivedRefresh);
-                    break;
-                case "refresh-disabled":
-                    solvers.SetEnabled(AtmosBuiltInSolvers.DerivedRefresh, false);
-                    break;
-                case "refresh-interval":
-                    solvers.SetInterval(AtmosBuiltInSolvers.DerivedRefresh, 3);
-                    break;
-            }
-        }
-    }
-
-    private static AtmosSimulation CreateLegacyAtPinnedRate(AtmosConfig config)
-    {
-        // At the pinned rate every gas stage runs on every tick.
-        var simulation = new AtmosSimulation(
-            config, ChunkSize, ChunkSize, ChunkSize, AtmosTransportModel.Legacy, SimTestHelpers.PinnedTickRate);
-        Populate(simulation);
-        return simulation;
-    }
-
-    /// <summary>
-    ///     Ticks <paramref name="handOff" /> with the hand-off allowed, then <paramref name="summing" /> without it.
-    ///     <see cref="AdvectionSolver.LastRefreshedChunkCount" /> then describes the hand-off world's tick.
-    /// </summary>
-    private static void TickPair(AtmosSimulation handOff, AtmosSimulation summing)
-    {
-        AdvectionSolver.UseRefreshedTotals = false;
-        summing.Tick();
-        AdvectionSolver.UseRefreshedTotals = true;
-        handOff.Tick();
-    }
-
-    /// <summary>
-    ///     The allowed ULP difference. Zero means bit-exact. Each nonzero entry is the largest difference measured for
-    ///     that stage and field. The gaps are a few ULP, so they come from summation order and not from a stale cache.
-    /// </summary>
-    private static long ToleranceUlp(AtmosTransportModel model, string stage, string field)
-    {
-        return (model, stage, field) switch
-        {
-            // The reaction stage changes moles per voxel and patches the pressure cache.
-            (AtmosTransportModel.Euler, AtmosBuiltInSolvers.GasReactions, "pressure") => 3,
-            (AtmosTransportModel.Legacy, AtmosBuiltInSolvers.GasReactions, "pressure") => 3,
-            (AtmosTransportModel.Legacy, AtmosBuiltInSolvers.GasReactions, "heat-capacity") => 3,
-            // Legacy stages after advection patch the heat capacity cache while they move moles. The result differs
-            // from a fresh sum only in the last bits.
-            (AtmosTransportModel.Legacy, AtmosBuiltInSolvers.BoundaryFlow, "heat-capacity") => 4,
-            (AtmosTransportModel.Legacy, AtmosBuiltInSolvers.Thermodynamics, "heat-capacity") => 4,
-            (AtmosTransportModel.Legacy, AtmosBuiltInSolvers.ExplicitThermalTransport, "heat-capacity") => 4,
-            (AtmosTransportModel.Legacy, AtmosBuiltInSolvers.ThermalBoundary, "heat-capacity") => 3,
-            _ => 0
-        };
-    }
-
-    private static void Check(AtmosConfig config, AtmosSimulation simulation, string stage, Recorder recorder)
+    private static void Check(AtmosConfigSnapshot config, AtmosSimulation simulation, string stage, Recorder recorder)
     {
         foreach (var handle in simulation.GetChunkHandles())
         {
@@ -450,44 +169,29 @@ public sealed class StageDerivedStateTests
         {
             Name = "Hydrogen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            BoilingPoint = 20.4f,
-            MolarEnthalpyOfVaporization = 904f,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.002016f,
-            ThermalConductivity = 0.168f
+            MolarMass = 0.002016f
         };
 
         var oxygen = new GasProperties
         {
             Name = "Oxygen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            BoilingPoint = 90.2f,
-            MolarEnthalpyOfVaporization = 6_820f,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.031998f,
-            ThermalConductivity = 0.024f
+            MolarMass = 0.031998f
         };
 
         var nitrogen = new GasProperties
         {
             Name = "Nitrogen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.028014f,
-            ThermalConductivity = 0.024f
+            MolarMass = 0.028014f
         };
 
         var water = new GasProperties
         {
             Name = "Water Vapour",
             MolarHeatCapacityAtConstantVolume = 28f,
-            BoilingPoint = 373.15f,
-            CondensationEnabled = true,
-            MolarEnthalpyOfVaporization = 40_657f,
             LiquidId = 0,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.018015f,
-            ThermalConductivity = 0.0245f
+            MolarMass = 0.018015f
         };
 
         var hydrogenFire = new StandardGasReaction(
@@ -501,10 +205,16 @@ public sealed class StageDerivedStateTests
 
         return new AtmosConfig
         {
-            CondensationRateFactor = 0.5f,
             GasRegistry = [hydrogen, oxygen, nitrogen, water],
             SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
-        };
+        }
+            .WithTransport(0, 0.02f, 0.168f)
+            .WithPhaseChange(0, 20.4f, 904f, condensation: false)
+            .WithTransport(1, 0.02f, 0.024f)
+            .WithPhaseChange(1, 90.2f, 6_820f, condensation: false)
+            .WithTransport(2, 0.02f, 0.024f)
+            .WithTransport(3, 0.02f, 0.0245f)
+            .WithPhaseChange(3, 373.15f, 40_657f);
     }
 
     private sealed class Recorder

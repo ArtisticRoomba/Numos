@@ -32,7 +32,11 @@ internal sealed record SolverCommandModel(
 ///     implementing the interface.
 /// </param>
 /// <param name="Accessibility">The dispatch method's accessibility, as C# modifiers.</param>
-internal sealed record SolverCommandHookModel(bool IsOverride, string Accessibility);
+/// <param name="CallsBase">
+///     Whether an id the class does not know falls back to the base dispatch. <see langword="false" /> when the base
+///     dispatch is abstract.
+/// </param>
+internal sealed record SolverCommandHookModel(bool IsOverride, string Accessibility, bool CallsBase);
 
 /// <summary>
 ///     A command a base class declares, which a command of the derived class must not share an id with.
@@ -56,7 +60,6 @@ internal sealed record SolverCommandParameterDeclaration(SolverCommandParameterM
 /// <param name="Command">The command, with unresolved parameter shapes. Null when a check ruled it out.</param>
 /// <param name="Parameters">The parameters with their display names, before alias resolution.</param>
 /// <param name="Location">The method's identifier.</param>
-/// <param name="TypeLocation">The identifier of the type declaration that contains the method.</param>
 /// <param name="Diagnostics">Problems with the method itself.</param>
 /// <param name="TypeDiagnostics">Problems with the containing types, reported once per type.</param>
 /// <param name="Hook">How the class's dispatch relates to its base classes.</param>
@@ -69,7 +72,6 @@ internal sealed record SolverCommandDeclaration(
     SolverCommandModel? Command,
     EquatableArray<SolverCommandParameterDeclaration> Parameters,
     LocationInfo? Location,
-    LocationInfo? TypeLocation,
     EquatableArray<DiagnosticInfo> Diagnostics,
     EquatableArray<DiagnosticInfo> TypeDiagnostics,
     SolverCommandHookModel Hook,

@@ -11,6 +11,7 @@ public sealed class AtmosReplayCheckOptions
     private readonly int _maxDifferences = 16;
     private readonly int _syncDistance = 10;
     private readonly int _syncInterval = 50;
+    private readonly IReadOnlyList<int> _workerCounts = [];
 
     /// <summary>
     ///     Gets the number of ticks between the starts of two sync tests. The default is 50.
@@ -89,6 +90,38 @@ public sealed class AtmosReplayCheckOptions
     ///     run. The default is <see langword="true" />.
     /// </summary>
     public bool CheckSecondWorld { get; init; } = true;
+
+    /// <summary>
+    ///     Gets the worker limits that <see cref="AtmosReplayCheckKind.WorkerCount" /> runs the world at. The default is
+    ///     empty, which skips that check.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         For each count in order, the check builds a new world and runs it like the recorded run inside an
+    ///         <see cref="AtmosWorkerCountScope" />. It compares the state with the recorded run at each hashed tick and
+    ///         stops at the first count that differs. The recorded run uses the worker limit that is in effect when
+    ///         <see cref="AtmosReplayCheck.Run" /> starts.
+    ///     </para>
+    ///     <para>
+    ///         The worker limit is process-wide, so a check with worker counts must not run at the same time as another
+    ///         test that ticks a world.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">The value is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A count is less than 1.</exception>
+    public IReadOnlyList<int> WorkerCounts
+    {
+        get => _workerCounts;
+        init
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            int[] counts = value.ToArray();
+            foreach (int count in counts)
+                ArgumentOutOfRangeException.ThrowIfLessThan(count, 1, nameof(WorkerCounts));
+
+            _workerCounts = Array.AsReadOnly(counts);
+        }
+    }
 
     /// <summary>
     ///     Gets the most differences that one failure lists. The default is 16.

@@ -2,6 +2,8 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -243,7 +245,7 @@ public sealed class AtmosChunkVersionTests
     public void TryGetChunkSnapshot_EulerTickMovingGas_AdvancesRevision()
     {
         using var simulation = CreateEulerOnlySimulation(out var chunk);
-        simulation.SetVoxelMomentum(chunk, 0, 1f, 0f, 0f);
+        EulerSetup.SetMomentum(simulation, chunk, 0, 1f, 0f, 0f);
         var before = simulation.GetChunkSnapshot(chunk);
 
         simulation.Tick();
@@ -263,7 +265,7 @@ public sealed class AtmosChunkVersionTests
     }
 
     [Test]
-    public void TryGetChunkSnapshot_CustomStageTick_AdvancesEveryAwakeChunk()
+    public void TryGetChunkSnapshot_CustomStageThatWritesNothing_KeepsRevision()
     {
         using var simulation = CreateEulerOnlySimulation(out var chunk);
         simulation.World.Solvers.Register("test/no-op", static _ => { });
@@ -271,7 +273,7 @@ public sealed class AtmosChunkVersionTests
 
         simulation.Tick();
 
-        Assert.That(simulation.TryGetChunkSnapshot(chunk, before.Version, out _), Is.True);
+        Assert.That(simulation.TryGetChunkSnapshot(chunk, before.Version, out _), Is.False);
     }
 
     /// <summary>
@@ -280,7 +282,7 @@ public sealed class AtmosChunkVersionTests
     private static AtmosSimulation CreateEulerOnlySimulation(out AtmosChunkHandle chunk)
     {
         var simulation = new AtmosSimulation(new TestAtmosConfig(), 1, 1, 1);
-        simulation.World.Solvers.SetInterval(AtmosBuiltInSolvers.EulerFlow, 1);
+        simulation.World.Solvers.SetInterval(NumosStages.EulerFlow, 1);
         chunk = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
         simulation.SetChunkClassification(chunk, new VoxelClassification(1));
         simulation.AddGasToVoxel(chunk, 0, "TestGas0", 1f, 293.15f);
@@ -304,14 +306,17 @@ public sealed class AtmosChunkVersionTests
     {
         var config = new TestAtmosConfig
         {
-            ThermalConductance = 0.1f,
-            VacuumThreshold = 0.1f
+            SolverConfigurations =
+            {
+                new GasTransportConfig { VacuumThreshold = 0.1f },
+                new ThermalConfig { ThermalConductance = 0.1f }
+            }
         };
 
         // Legacy transport: equal pressure keeps advection from waking the neighbor, and the wake asserted below
         // comes from legacy boundary diffusion. euler-flow would deliver the heat but leave the chunk asleep a tick
         // longer.
-        using var simulation = new AtmosSimulation(config, 1, 1, 1, AtmosTransportModel.Legacy, tickRate: 20);
+        using var simulation = new AtmosSimulation(config, 1, 1, 1, NumosLayouts.Legacy, tickRate: 20);
         var hot = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
         var cold = simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
         simulation.SetChunkClassification(hot, new VoxelClassification(1));

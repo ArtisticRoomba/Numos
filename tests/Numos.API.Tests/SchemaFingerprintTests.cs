@@ -124,7 +124,7 @@ public sealed class SchemaFingerprintTests
         var checkpoint = world.CaptureCheckpoint();
         Assert.Multiple(() =>
         {
-            Assert.That(checkpoint.SolverStates.Single().SchemaFingerprint, Is.EqualTo(FingerprintOf(solver)).And.Not.Zero);
+            Assert.That(checkpoint.SolverStates.Single(static entry => entry.Name == Name).SchemaFingerprint, Is.EqualTo(FingerprintOf(solver)).And.Not.Zero);
             Assert.That(checkpoint.SimulationComponents.Single().SchemaFingerprint, Is.EqualTo(FingerprintOf(pipes)).And.Not.Zero);
             Assert.That(FingerprintOf(new SchemaSolverRenamed()), Is.EqualTo(FingerprintOf(solver)));
             Assert.That(FingerprintOf(new SchemaSolverV2()), Is.Not.EqualTo(FingerprintOf(solver)));
@@ -261,78 +261,31 @@ public sealed class SchemaFingerprintTests
     }
 
     /// <summary>
-    ///     A built-in checkpoint, configuration, or solver type changed shape. The pinned value sits next to
-    ///     <see cref="AtmosWorldCheckpoint.CurrentFormatVersion" />.
+    ///     A checkpoint, configuration, or state type in <c>Numos.CoreSim</c> or <c>Numos.API</c> changed shape. The
+    ///     pinned value sits next to <see cref="AtmosWorldCheckpoint.CurrentFormatVersion" />. The built-in solver
+    ///     types have their own pin in <c>Numos.Solvers.Tests</c>.
     /// </summary>
     [Test]
-    public void BuiltInSchemas_MatchThePinnedFingerprint()
+    public void EngineSchemas_MatchThePinnedFingerprint()
     {
-        Assembly[] assemblies = [typeof(AtmosConfig).Assembly, typeof(AtmosWorld).Assembly];
-        var types = assemblies
-            .SelectMany(static assembly => assembly.GetTypes())
-            .Where(static type => typeof(INumosStateSchema).IsAssignableFrom(type) && !type.IsInterface)
-            .Select(static type => (Type: type, Fingerprint: GeneratedFingerprint(type)))
-            .OrderBy(static entry => entry.Fingerprint)
-            .ThenBy(static entry => entry.Type.FullName, StringComparer.Ordinal)
-            .ToArray();
+        var (combined, types) = SchemaFingerprints.Combine(typeof(AtmosConfig).Assembly, typeof(AtmosWorld).Assembly);
 
         Assert.That(types.Select(static entry => entry.Type), Does.Contain(typeof(AtmosWorldCheckpoint)));
         Assert.That(types.Select(static entry => entry.Type), Does.Contain(typeof(AtmosConfig)));
 
-        // Type names stay out, so renaming a type without touching its fields keeps the value.
-        ulong combined = 14695981039346656037;
-        Span<byte> bytes = stackalloc byte[8];
-        foreach (var entry in types)
-        {
-            BinaryPrimitives.WriteUInt64LittleEndian(bytes, entry.Fingerprint);
-            foreach (byte value in bytes)
-            {
-                combined ^= value;
-                combined *= 1099511628211;
-            }
-        }
-
         ulong pinned = (ulong)typeof(AtmosWorldCheckpoint)
-            .GetField("BuiltInSchemaFingerprint", BindingFlags.NonPublic | BindingFlags.Static)!
+            .GetField("SchemaFingerprint", BindingFlags.NonPublic | BindingFlags.Static)!
             .GetRawConstantValue()!;
 
         if (combined != pinned)
-        {
-            foreach (var entry in types.OrderBy(static entry => entry.Type.FullName, StringComparer.Ordinal))
-                TestContext.Out.WriteLine($"0x{entry.Fingerprint:X16}  {entry.Type.FullName}");
-        }
+            SchemaFingerprints.Print(types);
 
         Assert.That(
             combined,
             Is.EqualTo(pinned),
-            $"The built-in state schema changed. Set AtmosWorldCheckpoint.BuiltInSchemaFingerprint to 0x{combined:X16}, " +
+            $"The state schema changed. Set AtmosWorldCheckpoint.SchemaFingerprint to 0x{combined:X16}, " +
             "and decide whether AtmosWorldCheckpoint.CurrentFormatVersion must move. The test output lists each type's " +
             "fingerprint.");
-    }
-
-    /// <summary>
-    ///     Reads the full fingerprint of a type, and does not run a constructor. The full fingerprint includes the
-    ///     nested types from a different assembly, and the generated constant does not.
-    /// </summary>
-    private static ulong GeneratedFingerprint(Type type)
-    {
-        var field = type.GetField("__numosSchemaFingerprint", BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.That(field, Is.Not.Null, $"{type.FullName} implements INumosStateSchema without the generated constant.");
-
-        ulong fingerprint = ((INumosStateSchema)RuntimeHelpers.GetUninitializedObject(type)).SchemaFingerprint;
-        if (type.GetInterfaces().Any(candidate =>
-                candidate.IsGenericType &&
-                candidate.GetGenericTypeDefinition() == typeof(INumosState<>) &&
-                candidate.GetGenericArguments()[0] == type))
-        {
-            ulong fromType = (ulong)typeof(NumosState).GetMethod(nameof(NumosState.SchemaFingerprint))!
-                .MakeGenericMethod(type)
-                .Invoke(null, null)!;
-
-            Assert.That(fromType, Is.EqualTo(fingerprint), $"{type.FullName}: the static and instance fingerprints differ.");
-        }
-
-        return fingerprint;
     }
 
     /// <summary>

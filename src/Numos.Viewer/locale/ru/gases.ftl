@@ -2,29 +2,16 @@ blank-gas-registry = Пустой регистр газов. Добавьте г
 add-gas-definition = Добавить определение газа
 new-gas-name = Имя##new-gas
 new-gas-molar-cv = Молярная теплоёмкость (J/(mol·K))##new-gas
-new-gas-boiling-point = Точка кипения (K)##new-gas
-new-gas-boiling-point-tooltip = Температура кипения при эталонном давлении насыщения в Атмос Конфигурации.
-new-gas-condensation-enabled = Включить конденсацию##new-gas
-new-gas-vaporization-enthalpy = Энтальпия испарения (J/mol)##new-gas
 new-gas-liquid-id = ID Жидкости##new-gas
 new-gas-liquid-id-tooltip = Зарезервированно для кастомной интеграции жидкостей; встроенный решатель игнорирует значение. -1 является заполнителем для отсутствия жидкости.
-new-gas-diffusion-coefficient = Коэффициент диффузии##new-gas
-new-gas-diffusion-coefficient-tooltip = Безразмерная доля мольного дисбаланса этого газа в смеси каждый тик, от 0 до 1. Решатель возвращает значения выше до 1.
 new-gas-molar-mass = Молярная масса (kg/mol)##new-gas
 new-gas-molar-mass-tooltip = Масса одного моля этого газа в килограммах. 0 означает неизвестную массу - в таком случае будет использоваться номинальная молярная масса.
 add-gas = Добавить Газ
 gas-id-column = ID
 gas-name-column = Имя
 gas-cv-column = Cv (J/(mol·K))
-gas-boiling-column = Кипение (K)
 remove = Удалить
 gas-removal-tooltip = Удаление разрешено пока ID существующего газа, присутствующего внутри чанка, не будет сдвинуто.
-gas-details = { $name }
-    Конденсация: { $condensation }
-    Энтальпия испарения: { $vaporization-enthalpy }
-    ID Жидкости: { $liquid-id }
-    Коэффициент диффузии: { $diffusion-coefficient }
-    Молярная масса: { $molar-mass }
 enabled = включено
 disabled = выключено
 use-selected-cell = Использовать выбранную клетку
@@ -49,3 +36,9 @@ message-project-inject-gas-failed = Не удалось впрыснуть га�
 message-project-ignite-source-success = Подожжён воксель ({ $pos }) чанка { $chunk } при { $temperature } K.
 
 simulation-new-gas-name = Новый Газ
+
+gas-component-numos_gas_transport-diffusion-coefficient = Коэффициент диффузии
+gas-component-numos_gas_transport-thermal-conductivity = Теплопроводность
+gas-component-numos_gas_phase-change-boiling-point = Точка кипения
+    .tooltip = Температура кипения при эталонном давлении насыщения в Атмос Конфигурации.
+gas-component-numos_gas_phase-change-molar-enthalpy-of-vaporization = Энтальпия испарения

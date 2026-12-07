@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
 
@@ -255,9 +254,12 @@ public sealed record WorkbenchSimulationFrame
     public required long SnapshotTickCount { get; init; }
 
     /// <summary>
-    ///     A copy of <see cref="AtmosSimulation.LastFlowDiagnostics" />.
+    ///     What the stages reported about their most recent runs, from <see cref="NumosToolDefaults.GetStageDiagnostics" />.
     /// </summary>
-    public required AtmosFlowDiagnostics FlowDiagnostics { get; init; }
+    /// <remarks>
+    ///     The list is reused by reference while its values stay the same.
+    /// </remarks>
+    public required IReadOnlyList<WorkbenchStageDiagnostic> StageDiagnostics { get; init; }
 }
 
 /// <summary>

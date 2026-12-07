@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+        Exercises the engine with no content package. NumosSolversTestSupport and NumosSharedApiTestSupport both
+        reference Numos.Solvers, so this project sets neither and links the shared files it needs one by one.
+    -->
+    <PropertyGroup>
+        <RootNamespace>Numos.Engine.Tests</RootNamespace>
+        <NumosSharedTestSupport>true</NumosSharedTestSupport>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="..\Shared\Api\SimMetrics.Api.cs" Link="Shared/Api/SimMetrics.Api.cs"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\src\Numos.API\Numos.API.csproj"/>
+        <ProjectReference Include="..\..\src\Numos.Serialization\Numos.Serialization.csproj"/>
+        <ProjectReference Include="..\..\src\Numos.Testing\Numos.Testing.csproj"/>
+        <ProjectReference Include="..\..\src\Numos.API.Generators\Numos.API.Generators.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"
+                          GlobalPropertiesToRemove="PublishAot;PublishTrimmed;RuntimeIdentifier;SelfContained"/>
+    </ItemGroup>
+
+</Project>

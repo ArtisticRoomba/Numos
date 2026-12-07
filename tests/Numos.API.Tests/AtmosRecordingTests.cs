@@ -1,5 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Replay;
+using Numos.Solvers.Transport;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -9,7 +11,7 @@ public sealed class AtmosRecordingTests
     [Test]
     public void Update_DoesNotRecordHostFrameTimingAndRestoreResetsClockPhase()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         world.StartRecording();
         world.Update(0.025f);
@@ -32,12 +34,12 @@ public sealed class AtmosRecordingTests
         world.StartRecording();
         world.Tick();
 
-        var config = new AtmosConfig(world.Config) { SleepDelay = 0.5f };
+        var config = new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.5f });
         Assert.That(world.SetAtmosConfig(config), Is.True);
         Assert.That(world.SetAtmosConfig(new AtmosConfig(world.Config)), Is.False);
 
         world.Tick();
-        config.SleepDelay = 1f;
+        config.WithGasTransport(t => new(t) { SleepDelay = 1f });
         Assert.That(world.SetAtmosConfig(config), Is.True);
 
         var recording = world.StopRecording();
@@ -57,9 +59,9 @@ public sealed class AtmosRecordingTests
         var second = (SetAtmosWorldConfigOperation)recording.Operations[1].Operation;
         Assert.Multiple(() =>
         {
-            Assert.That(first.Config.SleepDelay, Is.EqualTo(0.5f));
-            Assert.That(second.Config.SleepDelay, Is.EqualTo(1f));
-            Assert.That(simulation.Config.SleepDelay, Is.EqualTo(1f));
+            Assert.That(first.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.5f));
+            Assert.That(second.Config.GetGasTransport().SleepDelay, Is.EqualTo(1f));
+            Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(1f));
         });
     }
 
@@ -68,7 +70,7 @@ public sealed class AtmosRecordingTests
     {
         using var world = new AtmosWorld();
         var simulation = world.CreateSimulation(1, 1, 1);
-        var replacement = new AtmosConfig(world.Config) { SleepDelay = 0.85f };
+        var replacement = new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.85f });
         world.Solvers.Register(
             "set-config",
             _ =>
@@ -83,7 +85,7 @@ public sealed class AtmosRecordingTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(simulation.Config.SleepDelay, Is.EqualTo(0.85f));
+            Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.85f));
             Assert.That(recording.Head, Is.EqualTo(new AtmosTimelinePosition(1, 0)));
             Assert.That(recording.Operations, Is.Empty);
         });
@@ -94,17 +96,17 @@ public sealed class AtmosRecordingTests
     {
         var builder = new AtmosConfig
         {
-            SleepDelay = 0.2f,
-            GasRegistry = [new GasProperties { Name = "Initial" }]
+            GasRegistry = [new GasProperties { Name = "Initial" }],
+            SolverConfigurations = { new GasTransportConfig { SleepDelay = 0.2f } }
         };
 
         using var simulation = new AtmosSimulation(builder, 1, 1, 1);
-        builder.SleepDelay = 0.45f;
+        builder.WithGasTransport(t => new(t) { SleepDelay = 0.45f });
         builder.GasRegistry.Add(new GasProperties { Name = "Later" });
 
         Assert.Multiple(() =>
         {
-            Assert.That(simulation.Config.SleepDelay, Is.EqualTo(0.2f));
+            Assert.That(simulation.Config.GetGasTransport().SleepDelay, Is.EqualTo(0.2f));
             Assert.That(simulation.Config.GasRegistry, Has.Count.EqualTo(1));
             Assert.That(simulation.Config.GasRegistry[0].Name, Is.EqualTo("Initial"));
         });
@@ -116,16 +118,16 @@ public sealed class AtmosRecordingTests
         using var world = new AtmosWorld();
         var simulation = world.CreateSimulation(1, 1, 1);
         world.StartRecording();
-        var config = new AtmosConfig(world.Config) { ThermalConductance = float.NaN };
+        var config = new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = float.NaN });
 
         Assert.That(world.SetAtmosConfig(config), Is.True);
-        config.ThermalConductance = -10f;
+        config.WithThermal(t => new(t) { ThermalConductance = -10f });
         Assert.That(world.SetAtmosConfig(config), Is.False);
 
         var recording = world.StopRecording();
         Assert.Multiple(() =>
         {
-            Assert.That(simulation.Config.ThermalConductance, Is.Zero);
+            Assert.That(simulation.Config.GetThermal().ThermalConductance, Is.Zero);
             Assert.That(recording.Operations, Has.Count.EqualTo(1));
         });
     }

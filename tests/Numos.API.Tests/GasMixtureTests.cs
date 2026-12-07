@@ -7,6 +7,75 @@ namespace Numos.API.Tests;
 [TestFixture]
 public sealed class GasMixtureTests
 {
+    private static readonly ChunkField<float> VacuumCleared =
+        ChunkField<float>.Register("tests/gas-mixture/vacuum-cleared", rollback: true, clearOnVacuum: true);
+
+    private static readonly ChunkField<float> VacuumKept =
+        ChunkField<float>.Register("tests/gas-mixture/vacuum-kept", rollback: true);
+
+    [Test]
+    public void VoxelMixtureWriteThatLeavesNoGas_ResetsVacuumFieldsAndReplaysTheSame()
+    {
+        using var simulation = new AtmosSimulation(CreateSimulationConfig(), 3, 1, 1);
+        var world = simulation.World;
+        foreach (var step in world.Solvers.Steps.ToArray())
+            world.Solvers.SetEnabled(step.Name, false);
+
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        var cleared = simulation.GetVoxelGasMixture(chunk, 0);
+        var empty = simulation.GetVoxelGasMixture(chunk, 1);
+        var refilled = simulation.GetVoxelGasMixture(chunk, 2);
+        cleared.SetMoles(0, 1f);
+        refilled.SetMoles(0, 1f);
+        float[] seenCleared = [];
+        float[] seenKept = [];
+
+        // Writes on the first tick and reads on the second, so replay repeats exactly what the live run did.
+        world.Solvers.Register(
+            "tests/gas-mixture/vacuum-fields",
+            context =>
+            {
+                var view = context.Chunks(simulation)[0];
+                Span<float> clearedValues = view.Get(VacuumCleared).AsSpan();
+                Span<float> keptValues = view.Get(VacuumKept).AsSpan();
+                if (world.TickCount == 0)
+                {
+                    clearedValues.Fill(5f);
+                    keptValues.Fill(5f);
+                }
+                else
+                {
+                    seenCleared = clearedValues.ToArray();
+                    seenKept = keptValues.ToArray();
+                }
+            });
+
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick();
+
+        // Voxel 1 never held gas, so its temperature write leaves it empty too. Voxel 2 keeps gas.
+        cleared.Clear();
+        empty.Temperature = 280f;
+        refilled.SetMoles(0, 2f);
+        world.Tick();
+        var recording = world.StopRecording();
+        var head = world.ComputeStateHash();
+        float[] liveCleared = seenCleared;
+        float[] liveKept = seenKept;
+
+        world.ReplayTo(start, recording.Operations, head.Position);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(liveCleared, Is.EqualTo(new[] { 0f, 0f, 5f }));
+            Assert.That(liveKept, Is.EqualTo(new[] { 5f, 5f, 5f }));
+            Assert.That(seenCleared, Is.EqualTo(liveCleared));
+            Assert.That(seenKept, Is.EqualTo(liveKept));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        });
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void NamedMixtureOperations_ResolveRegisteredGases(bool useVoxel)

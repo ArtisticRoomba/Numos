@@ -4,8 +4,11 @@ using System.Runtime.InteropServices;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+Numos.Solvers.NumosModule.EnsureRegistered();
 bool quick = args.Contains("--quick", StringComparer.Ordinal);
 int iterations = quick ? 3 : 7;
 Console.WriteLine(
@@ -14,16 +17,17 @@ Console.WriteLine(
 Console.WriteLine("chunks,voxels,operation,median_ms,allocated_bytes_per_run,checkpoint_payload_bytes,checkpoint_retained_bytes");
 foreach (int chunkCount in quick ? new[] { 1, 8 } : new[] { 1, 8, 32 })
 {
-    using var world = new AtmosWorld(
-        new AtmosConfig
-        {
-            GasRegistry =
-            [
-                new GasProperties { Name = "A", DiffusionCoefficient = 0.02f, MolarMass = 0.028f },
-                new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f, MolarMass = 0.044f }
-            ],
-            SleepDelay = float.MaxValue
-        });
+    var config = new AtmosConfig
+    {
+        GasRegistry =
+        [
+            new GasProperties { Name = "A", MolarMass = 0.028f },
+            new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f, MolarMass = 0.044f }
+        ],
+        SolverConfigurations = { new GasTransportConfig { SleepDelay = float.MaxValue } }
+    };
+    config.GasRegistry.SetComponent(0, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+    using var world = new AtmosWorld(config);
 
     var simulation = world.CreateSimulation(8, 8, 4);
 

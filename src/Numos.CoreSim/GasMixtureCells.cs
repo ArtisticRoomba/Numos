@@ -1,14 +1,12 @@
-using System.Diagnostics;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Solvers;
 
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Cached totals that accompany one mixture write: summed moles, heat capacity, and pressure.
+///     Cached totals that accompany one mixture write: heat capacity and pressure.
 /// </summary>
 internal readonly record struct GasMixtureCellTotals(
-    Mole TotalMoles,
     JoulePerKelvin HeatCapacity,
     Pascal Pressure);
 
@@ -17,7 +15,7 @@ internal readonly record struct GasMixtureCellTotals(
 /// </summary>
 /// <remarks>
 ///     Every pressure comes from the caller's <c>R / V</c> coefficient. A grid voxel passes the configured
-///     <see cref="IAtmosConfig.PressurePerMoleKelvin" />. A pool cell passes the coefficient of its own volume.
+///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />. A pool cell passes the coefficient of its own volume.
 ///     The methods take no locks and do not wake chunks. Callers own both.
 /// </remarks>
 internal static class GasMixtureCells
@@ -118,7 +116,7 @@ internal static class GasMixtureCells
     /// </summary>
     /// <exception cref="InvalidOperationException">A total overflows the float range.</exception>
     internal static GasMixtureCellTotals CalculateTotals(
-        IAtmosConfig config,
+        AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk chunk,
         ushort localVoxelIndex,
@@ -141,13 +139,15 @@ internal static class GasMixtureCells
                 continue;
 
             totalMoles += moles;
-            totalHeatCapacity += moles * config.GetMolarHeatCapacityAtConstantVolume(gasId);
+            totalHeatCapacity = GasPhysics.AddHeatCapacity(
+                totalHeatCapacity, moles, config.GetMolarHeatCapacityAtConstantVolume(gasId));
         }
 
         if (!foundOverride && overrideGasId >= 0 && overrideMoles > 0f)
         {
             totalMoles += overrideMoles;
-            totalHeatCapacity += overrideMoles * config.GetMolarHeatCapacityAtConstantVolume(overrideGasId);
+            totalHeatCapacity = GasPhysics.AddHeatCapacity(
+                totalHeatCapacity, overrideMoles, config.GetMolarHeatCapacityAtConstantVolume(overrideGasId));
         }
 
         if (!float.IsFinite(totalMoles))
@@ -160,26 +160,50 @@ internal static class GasMixtureCells
         if (!float.IsFinite(pressure))
             throw new InvalidOperationException("The mixture's pressure exceeds the supported range.");
 
-        return new GasMixtureCellTotals(
-            totalMoles,
-            totalHeatCapacity,
-            pressure);
+        return new GasMixtureCellTotals(totalHeatCapacity, pressure);
     }
 
     /// <summary>
-    ///     Writes calculated mixture caches and marks the containing chunk changed. A write that leaves the voxel
-    ///     without gas also zeroes its momentum. The mixture API is the only external path that can empty a voxel
-    ///     without going through <see cref="AtmosChunk.SetVoxelToVacuum" />.
+    ///     Writes calculated mixture caches, calls <see cref="ClearIfEmpty" />, and marks the containing chunk
+    ///     changed.
     /// </summary>
     internal static void ApplyTotals(AtmosChunk chunk, ushort localVoxelIndex, GasMixtureCellTotals totals)
     {
         chunk.TotalHeatCapacity[localVoxelIndex] = totals.HeatCapacity;
         chunk.TotalPressure[localVoxelIndex] = totals.Pressure;
         chunk.IsVacuum[localVoxelIndex] = totals.Pressure <= 0f;
-        if (totals.TotalMoles <= 0f)
-            chunk.ZeroMomentum(localVoxelIndex);
-
+        ClearIfEmpty(chunk, localVoxelIndex);
         chunk.MarkChanged();
+    }
+
+    /// <summary>
+    ///     Resets the vacuum-cleared fields of a voxel that holds no gas.
+    /// </summary>
+    /// <remarks>
+    ///     Every mixture write calls this after it writes the gas amounts. A recorded mixture write carries the
+    ///     amounts but no chunk fields. Replay calls <see cref="HoldsGas" /> on the recorded amounts
+    ///     to decide whether to reset the fields, so this method must make the same decision.
+    /// </remarks>
+    internal static void ClearIfEmpty(AtmosChunk chunk, ushort localVoxelIndex)
+    {
+        if (HoldsGas(chunk, localVoxelIndex))
+            return;
+
+        chunk.ClearVacuumFields(localVoxelIndex);
+    }
+
+    /// <summary>
+    ///     Tells whether any gas channel holds a positive amount at a voxel.
+    /// </summary>
+    internal static bool HoldsGas(AtmosChunk chunk, ushort localVoxelIndex)
+    {
+        for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
+        {
+            if (chunk.ActiveGases[gas].Moles[localVoxelIndex] > 0f)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -187,7 +211,7 @@ internal static class GasMixtureCells
     /// </summary>
     /// <exception cref="InvalidOperationException">The voxel is solid or void, or a total overflows.</exception>
     internal static void SetMoles(
-        IAtmosConfig config,
+        AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk chunk,
         ushort localVoxelIndex,
@@ -213,7 +237,7 @@ internal static class GasMixtureCells
     /// </summary>
     /// <exception cref="InvalidOperationException">The voxel is solid or void, or a total overflows.</exception>
     internal static void AdjustMoles(
-        IAtmosConfig config,
+        AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk chunk,
         ushort localVoxelIndex,
@@ -248,7 +272,7 @@ internal static class GasMixtureCells
     /// </remarks>
     /// <exception cref="InvalidOperationException">The voxel is solid or void, or a total overflows.</exception>
     internal static void AddGas(
-        IAtmosConfig config,
+        AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk chunk,
         ushort localVoxelIndex,
@@ -313,27 +337,17 @@ internal static class GasMixtureCells
     ///     Replaces the complete mixture of an eligible voxel from a detached list of gas amounts.
     /// </summary>
     /// <remarks>
-    ///     The caller has validated the amounts. This method only asserts that they are finite.
+    ///     The caller has validated the amounts. The totals are summed in channel order after the write, as
+    ///     <see cref="CalculateTotals" /> sums them for every other mixture write.
     /// </remarks>
     internal static void Replace(
-        IAtmosConfig config,
+        AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk chunk,
         ushort localVoxelIndex,
         Kelvin temperature,
         KeyValuePair<int, Mole>[] gases)
     {
-        Mole totalMoles = 0f;
-        JoulePerKelvin totalHeatCapacity = 0f;
-        foreach ((int gasId, Mole moles) in gases)
-        {
-            totalMoles += moles;
-            totalHeatCapacity += moles * config.GetMolarHeatCapacityAtConstantVolume(gasId);
-        }
-
-        Debug.Assert(float.IsFinite(totalMoles));
-        Debug.Assert(float.IsFinite(totalHeatCapacity));
-
         for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
             chunk.ActiveGases[gas].Moles[localVoxelIndex] = 0f;
 
@@ -347,20 +361,31 @@ internal static class GasMixtureCells
         ApplyTotals(
             chunk,
             localVoxelIndex,
-            new GasMixtureCellTotals(
-                totalMoles,
-                totalHeatCapacity,
-                AtmosSolverMath.CalculatePressure(config, totalMoles, temperature, pressurePerMoleKelvin)));
+            CalculateTotals(config, pressurePerMoleKelvin, chunk, localVoxelIndex, temperature));
+    }
+
+    /// <summary>
+    ///     Recomputes the cached heat capacity, pressure, and vacuum flag of every allocated cell of a page, each from
+    ///     its own volume.
+    /// </summary>
+    /// <param name="config">The configuration whose heat capacities and temperature fallback apply.</param>
+    /// <param name="page">The page. Its active-air index lists the allocated cells.</param>
+    /// <param name="volumes">The volume of every cell of the page, indexed by cell.</param>
+    internal static void RefreshPage(AtmosConfigSnapshot config, AtmosChunk page, CubicMetre[] volumes)
+    {
+        for (int active = 0; active < page.ActiveAirCount; active++)
+        {
+            ushort cell = page.ActiveAirIndices[active];
+            PascalPerMoleKelvin pressurePerMoleKelvin = AtmosPhysicalConstants.MolarGasConstant / volumes[cell];
+            RefreshCaches(config, pressurePerMoleKelvin, page, cell);
+        }
     }
 
     /// <summary>
     ///     Recomputes the cached heat capacity, pressure, and vacuum flag from a voxel's moles and temperature.
     /// </summary>
-    /// <remarks>
-    ///     A voxel without gas is cleared through <see cref="AtmosChunk.SetVoxelToVacuum" />.
-    /// </remarks>
     internal static void RefreshCaches(
-        IAtmosConfig config,
+        AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk chunk,
         ushort localVoxelIndex)

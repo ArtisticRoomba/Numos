@@ -203,9 +203,9 @@ public sealed partial class WorkbenchSession
     ///     exists.
     /// </returns>
     /// <remarks>
-    ///     The world records an actual change. Keep the interval of <c>advection</c> equal to that of
-    ///     <c>boundary-flow</c>, and <c>thermodynamics</c> equal to <c>thermal-boundary</c>.
-    ///     <see cref="SolverPipelineEditor.GetWarnings" /> reports a mismatch.
+    ///     The world records an actual change. Keep the interval of a stage equal to that of the stage that its
+    ///     <see cref="AtmosSolverDescriptor.SharesIntervalWith" /> names. <see cref="SolverPipelineEditor.GetWarnings" />
+    ///     reports a mismatch.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public SolverEditResult SetSolverInterval(string name, int interval)
@@ -244,63 +244,42 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Switches the transport stages to one model and keeps every other stage as it is.
-    /// </summary>
-    /// <param name="model">The transport model to run.</param>
-    /// <returns>
-    ///     The logged message. <see cref="SolverEditResult.Applied" /> is <see langword="true" /> when the layout
-    ///     changed and <see langword="false" /> when it already matched.
-    /// </returns>
-    /// <remarks>
-    ///     See <see cref="AtmosWorldSolverPipeline.ConvertTransportModel" /> for how the stages move.
-    /// </remarks>
-    /// <exception cref="ArgumentException">
-    ///     <paramref name="model" /> is not a defined model, or the world rejected the resulting layout.
-    /// </exception>
-    /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
-    public SolverEditResult ApplyTransportPreset(AtmosTransportModel model)
-    {
-        return Guard(
-            "Could not apply the transport preset",
-            () =>
-            {
-                var world = RequireWorld();
-                var current = SolverPipelineEditor.ToLayout(world.Solvers.Steps);
-                return ApplySolverLayout(AtmosWorldSolverPipeline.ConvertTransportModel(current, model));
-            });
-    }
-
-    /// <summary>
-    ///     Restores the built-in solver stages, order, and enabled flags.
+    ///     Sets the stages, order, intervals, and enabled flags back to those of an
+    ///     <see cref="AtmosSolverLayoutCatalog" /> layout.
     /// </summary>
     /// <returns>
     ///     The logged message. <see cref="SolverEditResult.Applied" /> is <see langword="true" /> when the pipeline
     ///     is back to its defaults and <see langword="false" /> when only the enabled flags could be restored.
     /// </returns>
-    /// <param name="transportModel">
-    ///     The built-in transport stages to install, or <see langword="null" /> to keep the model the stage list runs now.
+    /// <param name="layoutName">
+    ///     The name of the catalog layout to install, or <see langword="null" /> for the project's layout. The
+    ///     project's layout is <see cref="LayoutName" /> when the catalog holds it. If not, it is the Numos layout of
+    ///     the transport model that the stage list runs. If the stage list runs neither model or both, it is
+    ///     <see cref="AtmosSolverLayoutCatalog.Default" />.
     /// </param>
     /// <remarks>
-    ///     A world without custom stages gets the default layout through <see cref="AtmosWorldSolverPipeline.SetLayout" />,
-    ///     which also works while recording. The world cannot discard custom stages while it records, and a project
-    ///     timeline always records. In that case the session enables every stage and leaves the order and the custom
-    ///     stages alone.
+    ///     A world without host stages gets the layout through <see cref="AtmosWorldSolverPipeline.SetLayout" />,
+    ///     which the world also accepts while it records. Each stage gets its default interval, and <c>SetLayout</c>
+    ///     removes each catalog stage outside that layout. The world cannot discard host stages while it records, and
+    ///     a project timeline always records. If the world records and holds a host stage, the session enables each
+    ///     stage and keeps the order, the intervals, and the other stages.
     /// </remarks>
-    public SolverEditResult ResetSolvers(AtmosTransportModel? transportModel = null)
+    /// <exception cref="ArgumentException">
+    ///     The catalog has no layout named <paramref name="layoutName" />. The pipeline stays unchanged.
+    /// </exception>
+    public SolverEditResult ResetSolvers(string? layoutName = null)
     {
         return Guard(
             "Could not reset the solvers",
             () =>
             {
                 var world = RequireWorld();
-                var model = transportModel ??
-                            AtmosWorldSolverPipeline.DetectTransportModel(world.Solvers.Steps) ??
-                            AtmosTransportModel.Euler;
-                if (world.Solvers.Steps.All(static step => step.Kind == AtmosWorldSolverKind.BuiltIn))
+                var layout = ResolveLayout(layoutName) ?? ProjectLayout(world);
+                if (world.Solvers.Steps.All(static step => step.Kind == AtmosWorldSolverKind.Catalog))
                 {
                     ThrowIfInspecting();
-                    world.Solvers.SetLayout(AtmosWorldSolverPipeline.GetDefaultLayout(model)
-                        .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
+                    world.Solvers.SetLayout(layout.Stages
+                        .Select(name => new AtmosWorldSolverLayoutEntry(name, true, world.Solvers.GetDefaultInterval(name)))
                         .ToArray());
 
                     return SolverEdited(true, "Reset the solver pipeline to its defaults.");
@@ -308,7 +287,7 @@ public sealed partial class WorkbenchSession
 
                 try
                 {
-                    world.Solvers.ResetToDefaults(model);
+                    world.Solvers.ResetToLayout(layout);
                     return SolverEdited(true, "Reset the solver pipeline to its defaults.");
                 }
                 catch (InvalidOperationException)
@@ -325,6 +304,18 @@ public sealed partial class WorkbenchSession
                         WorkbenchLogLevel.Warn);
                 }
             });
+    }
+
+    private AtmosSolverLayout ProjectLayout(AtmosWorld world)
+    {
+        if (LayoutName != null && AtmosSolverLayoutCatalog.TryGet(LayoutName, out var layout))
+            return layout;
+
+        if (NumosToolDefaults.DetectLayout(world.Solvers.Steps) is { } detected)
+            return detected;
+
+        return AtmosSolverLayoutCatalog.Default ??
+               throw new InvalidOperationException("No default solver layout is registered.");
     }
 
     private SolverEditResult ApplySolverLayout(IReadOnlyList<AtmosWorldSolverLayoutEntry> stages)

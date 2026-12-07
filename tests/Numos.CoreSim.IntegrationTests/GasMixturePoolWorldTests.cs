@@ -1,9 +1,10 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers.GasReactions;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State.Advanced;
+using Numos.Solvers;
 using Numos.Tests;
 
 namespace Numos.CoreSim.IntegrationTests;
@@ -24,44 +25,29 @@ public sealed class GasMixturePoolWorldTests
             MolarHeatCapacityAtConstantVolume = hydrogenHeatCapacity > 0f
                 ? hydrogenHeatCapacity
                 : AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            BoilingPoint = 20.4f,
-            MolarEnthalpyOfVaporization = 904f,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.002016f,
-            ThermalConductivity = 0.168f
+            MolarMass = 0.002016f
         };
 
         var oxygen = new GasProperties
         {
             Name = "Oxygen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            BoilingPoint = 90.2f,
-            MolarEnthalpyOfVaporization = 6_820f,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.031998f,
-            ThermalConductivity = 0.024f
+            MolarMass = 0.031998f
         };
 
         var nitrogen = new GasProperties
         {
             Name = "Nitrogen",
             MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.028014f,
-            ThermalConductivity = 0.024f
+            MolarMass = 0.028014f
         };
 
         var water = new GasProperties
         {
             Name = "Water Vapour",
             MolarHeatCapacityAtConstantVolume = 28f,
-            BoilingPoint = 373.15f,
-            CondensationEnabled = true,
-            MolarEnthalpyOfVaporization = 40_657f,
             LiquidId = 0,
-            DiffusionCoefficient = 0.02f,
-            MolarMass = 0.018015f,
-            ThermalConductivity = 0.0245f
+            MolarMass = 0.018015f
         };
 
         var hydrogenFire = new StandardGasReaction(
@@ -75,16 +61,22 @@ public sealed class GasMixturePoolWorldTests
 
         return new AtmosConfig
         {
-            CondensationRateFactor = 0.5f,
             GasRegistry = [hydrogen, oxygen, nitrogen, water],
             SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
-        };
+        }
+            .WithTransport(0, 0.02f, 0.168f)
+            .WithPhaseChange(0, 20.4f, 904f, condensation: false)
+            .WithTransport(1, 0.02f, 0.024f)
+            .WithPhaseChange(1, 90.2f, 6_820f, condensation: false)
+            .WithTransport(2, 0.02f, 0.024f)
+            .WithTransport(3, 0.02f, 0.0245f)
+            .WithPhaseChange(3, 373.15f, 40_657f);
     }
 
     // The tests count ticks at 20 Hz, where the reaction stage runs every tick and thermodynamics every other tick.
     private static AtmosWorld CreateWorld(AtmosConfig config)
     {
-        return new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        return new AtmosWorld(config, NumosLayouts.Euler, 20);
     }
 
     private static (int Slot, uint Generation) AllocateHotFuel(AtmosGasMixturePool pool)
@@ -157,7 +149,7 @@ public sealed class GasMixturePoolWorldTests
         using var world = CreateWorld(CreateConfig());
         var cell = AllocateHotFuel(world.GasMixtures);
         float hydrogen = world.GasMixtures.GetMoles(cell.Slot, cell.Generation, Hydrogen);
-        Assert.That(world.Solvers.SetEnabled(AtmosBuiltInSolvers.GasReactions, false), Is.True);
+        Assert.That(world.Solvers.SetEnabled(NumosStages.GasReactions, false), Is.True);
 
         for (int tick = 0; tick < 10; tick++)
             world.Tick();
@@ -165,7 +157,7 @@ public sealed class GasMixturePoolWorldTests
         Assert.That(world.GasMixtures.GetMoles(cell.Slot, cell.Generation, Hydrogen), Is.EqualTo(hydrogen));
         Assert.That(world.GasMixtures.GetMoles(cell.Slot, cell.Generation, Water), Is.Zero);
 
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.GasReactions, true);
+        world.Solvers.SetEnabled(NumosStages.GasReactions, true);
         world.Tick();
 
         Assert.That(world.GasMixtures.GetMoles(cell.Slot, cell.Generation, Hydrogen), Is.LessThan(hydrogen));
@@ -176,7 +168,7 @@ public sealed class GasMixturePoolWorldTests
     {
         using var world = CreateWorld(CreateConfig());
         Assert.That(
-            BuiltInStageSchedule.IntervalFor(BuiltInStageSchedule.ThermalRunsPerSecond, world.TickRate),
+            StageSchedule.IntervalFor(NumosStages.ThermalRunsPerSecond, world.TickRate),
             Is.EqualTo(2));
         var pool = world.GasMixtures;
         var cell = pool.Allocate(1f, 330f);
@@ -205,7 +197,7 @@ public sealed class GasMixturePoolWorldTests
         var cell = pool.Allocate(1f, 330f);
         pool.AddGas(cell.Slot, cell.Generation, Water, 30f, 330f);
         float initial = pool.GetMoles(cell.Slot, cell.Generation, Water);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.Thermodynamics, false);
+        world.Solvers.SetEnabled(NumosStages.Thermodynamics, false);
 
         for (int tick = 0; tick < 8; tick++)
             world.Tick();

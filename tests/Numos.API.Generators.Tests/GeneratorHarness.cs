@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Numos.API.Generators.ChunkData;
+using Numos.API.Generators.Chunks;
 using Numos.API.Generators.Common;
 using Numos.API.Generators.SolverDependency;
 using Numos.API.Generators.State;
@@ -123,27 +123,26 @@ internal static class GeneratorHarness
     }
 
     /// <summary>
-    ///     Runs the chunk data generator together with the state generator, which has to stay out of its way on
+    ///     Runs the chunk component generator together with the state generator, which has to stay out of its way on
     ///     <c>[ChunkComponent]</c> structs.
     /// </summary>
     public static GeneratorRunResult[] RunComponents(
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
         LanguageVersion version = LanguageVersion.CSharp14, params string[] sources)
     {
-        return RunChunkData(out output, out diagnostics, null, version, sources);
+        return RunComponentsWithCatalog(out output, out diagnostics, null, version, sources);
     }
 
     /// <summary>
     ///     Runs the generators that <see cref="RunComponents" /> runs, with an optional units catalog as an additional
-    ///     file. Tests use it for <c>[ChunkData]</c> properties and <c>[ChunkComponent]</c> structs with a quantity
-    ///     alias.
+    ///     file. Tests use it for <c>[ChunkComponent]</c> structs with a quantity alias.
     /// </summary>
     /// <remarks>
     ///     Magnitudo's generator does not run here, so the alias stays an unknown type in <paramref name="output" />.
     ///     A test must examine the generator diagnostics and the generated source, not the errors of the output
-    ///     compilation. <c>results[0]</c> is the result of the chunk data generator.
+    ///     compilation. <c>results[0]</c> is the result of the chunk component generator.
     /// </remarks>
-    public static GeneratorRunResult[] RunChunkData(
+    public static GeneratorRunResult[] RunComponentsWithCatalog(
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
         string? unitsCatalog, LanguageVersion version = LanguageVersion.CSharp14, params string[] sources)
     {
@@ -154,7 +153,7 @@ internal static class GeneratorHarness
             : [new InMemoryAdditionalText("Test.magnitudo", unitsCatalog)];
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new ChunkDataGenerator().AsSourceGenerator(), new StateGenerator().AsSourceGenerator()],
+            [new ChunkComponentGenerator().AsSourceGenerator(), new StateGenerator().AsSourceGenerator()],
             additionalTexts,
             parseOptions);
 
@@ -167,7 +166,7 @@ internal static class GeneratorHarness
         IIncrementalGenerator? generator = null)
     {
         return CSharpGeneratorDriver.Create(
-            [(generator ?? new ChunkDataGenerator()).AsSourceGenerator()],
+            [(generator ?? new ChunkComponentGenerator()).AsSourceGenerator()],
             parseOptions: parseOptions,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackSteps));
     }

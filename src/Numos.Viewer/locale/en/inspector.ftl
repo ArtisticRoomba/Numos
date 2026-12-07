@@ -35,10 +35,23 @@ total-voxels = Total voxels
 active-voxels = Active voxels
 active-gases = Active gases
 simulation-state-label = State
-sleep-timer = Sleep timer
 max-pressure = Max pressure
 average-pressure-non-zero-voxels = Avg pressure (non-zero voxels)
 not-captured-current-visualization = Not captured for the current visualization
 min-temperature-non-zero-voxels = Min temperature (non-zero voxels)
 max-temperature = Max temperature
 flow = Flow
+
+# Rows of the Flow readout. The key is diagnostic- and the diagnostic key in kebab case (Ui/StageDiagnosticsReadout.cs).
+diagnostic-substeps-last-tick = Substeps
+diagnostic-simulated-seconds = Simulated time
+diagnostic-substep-cap-engaged = Substep cap engaged
+diagnostic-max-courant-number = Max Courant number
+diagnostic-max-signal-speed-mps = Max signal speed
+diagnostic-clamped-velocity-count = Clamped velocities
+diagnostic-negative-internal-energy-count = Negative energies
+diagnostic-negative-moles-count = Negative moles
+diagnostic-non-finite-cell-count = Non-finite cells
+diagnostic-sound-speed-reduction = Sound speed reduction
+diagnostic-flow-groups = Flow groups
+diagnostic-slowed-chunks = Slowed chunks

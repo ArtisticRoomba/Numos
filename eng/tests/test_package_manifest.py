@@ -50,6 +50,7 @@ class PackageManifestTests(unittest.TestCase):
         self.assertTrue(package_manifest.carries_analyzers("Numos.Viewer"))
         self.assertFalse(package_manifest.carries_analyzers("Numos.CoreSim"))
         self.assertFalse(package_manifest.carries_analyzers("Numos.SimDrawer"))
+        self.assertTrue(package_manifest.carries_analyzers("Numos.Workbench"))
 
 
 if __name__ == "__main__":

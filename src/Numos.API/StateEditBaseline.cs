@@ -19,13 +19,15 @@ internal static class StateEditBaseline
     /// </summary>
     public static ulong HashHostEditable(INumosStateTarget state)
     {
-        var sink = new StateHashSink();
+        var sink = StateHashSink.Rent();
         if (state is INumosBulkStateTarget bulk)
             bulk.WriteHostEditableState(ref sink);
         else
             state.WriteState(ref sink);
 
-        return sink.Value;
+        ulong hash = sink.Value;
+        sink.Return();
+        return hash;
     }
 
     /// <summary>
@@ -42,12 +44,14 @@ internal static class StateEditBaseline
     ///     Reads a payload from <see cref="Capture" /> into <paramref name="state" />.
     /// </summary>
     /// <exception cref="InvalidDataException">The payload is malformed or has trailing data.</exception>
-    public static void Restore(INumosStateTarget state, ReadOnlySpan<byte> payload, Numos.CoreSim.IGasRegistry gases, string owner)
+    public static void Restore(
+        INumosStateTarget state, ReadOnlySpan<byte> payload, Numos.CoreSim.IGasRegistry gases, string ownerKind,
+        string ownerName)
     {
         var reader = new StateReader(payload);
         state.ReadStateInto(ref reader, gases);
         if (!reader.IsAtEnd)
-            throw new InvalidDataException($"The state for {owner} has trailing data.");
+            throw new InvalidDataException($"The state for {ownerKind} '{ownerName}' has trailing data.");
     }
 
     /// <summary>

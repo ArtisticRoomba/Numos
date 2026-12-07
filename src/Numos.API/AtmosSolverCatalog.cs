@@ -22,7 +22,9 @@ namespace Numos.API;
 public static class AtmosSolverCatalog
 {
     private static readonly Lock Gate = new();
-    private static readonly Dictionary<string, AtmosSolverDescriptor> ByName = new(StringComparer.Ordinal);
+
+    // Replaced, never mutated, so a lookup reads it without the gate. Register copies it under the gate.
+    private static Dictionary<string, AtmosSolverDescriptor> _byName = new(StringComparer.Ordinal);
     private static ReadOnlyCollection<string> _names = ReadOnlyCollection<string>.Empty;
 
     /// <summary>
@@ -48,7 +50,7 @@ public static class AtmosSolverCatalog
 
         lock (Gate)
         {
-            if (ByName.TryGetValue(descriptor.Name, out AtmosSolverDescriptor? existing))
+            if (_byName.TryGetValue(descriptor.Name, out AtmosSolverDescriptor? existing))
             {
                 if (existing.SolverType == descriptor.SolverType)
                     return;
@@ -58,9 +60,14 @@ public static class AtmosSolverCatalog
                     $"be registered again by {descriptor.SolverType.FullName}.");
             }
 
-            ByName.Add(descriptor.Name, descriptor);
-            string[] names = [..ByName.Keys];
+            var byName = new Dictionary<string, AtmosSolverDescriptor>(_byName, StringComparer.Ordinal)
+            {
+                { descriptor.Name, descriptor },
+            };
+
+            string[] names = [..byName.Keys];
             Array.Sort(names, StringComparer.Ordinal);
+            Volatile.Write(ref _byName, byName);
             Volatile.Write(ref _names, Array.AsReadOnly(names));
         }
     }
@@ -76,7 +83,6 @@ public static class AtmosSolverCatalog
     {
         ArgumentNullException.ThrowIfNull(name);
 
-        lock (Gate)
-            return ByName.TryGetValue(name, out descriptor);
+        return Volatile.Read(ref _byName).TryGetValue(name, out descriptor);
     }
 }

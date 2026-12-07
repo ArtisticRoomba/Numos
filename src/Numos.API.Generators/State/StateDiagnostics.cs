@@ -317,9 +317,9 @@ internal static class StateDiagnostics
 
     public static readonly DiagnosticDescriptor ScratchInitializer = new(
         "NUMOSSTATE038",
-        "Scratch initializer can't be repeated",
-        "The initializer of '{0}' {1}, so the generated reset can't repeat it; reset the member in OnRestored and " +
-        "mark it [NumosIgnore]",
+        "Assignable scratch member has an initializer",
+        "'{0}' has an initializer, but the generated reset sets an assignable scratch member to default; remove the " +
+        "initializer, or reset the member in OnRestored and mark it [NumosIgnore]",
         Category,
         DiagnosticSeverity.Error,
         true);
@@ -374,5 +374,54 @@ internal static class StateDiagnostics
         "'{0}' {1}; {2}",
         Category,
         DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor GasComponentShape = new(
+        "NUMOSSTATE045",
+        "Gas component has the wrong shape",
+        "Gas component '{0}' {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor BlankGasComponentKey = new(
+        "NUMOSSTATE046",
+        "Gas component key is blank",
+        "Gas component '{0}' passes a blank key to [GasComponent]; use a namespaced name such as \"my-mod/radiation\"",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor GasComponentMemberType = new(
+        "NUMOSSTATE047",
+        "Gas component member type is not allowed",
+        "'{0}' has type '{1}'; a gas component member must be a primitive, enum, quantity alias, string, or Int3, " +
+        "or a nullable one of those",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor GasComponentNoState = new(
+        "NUMOSSTATE048",
+        "Gas component has no state",
+        "Gas component '{0}' has no [NumosSerialize] member, so it would save nothing; mark its data members",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor DuplicateGasComponentKey = new(
+        "NUMOSSTATE049",
+        "Two gas components use the same key",
+        "Gas component '{0}' uses key '{1}', which '{2}' already uses; give each gas component its own key",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
+    public static readonly DiagnosticDescriptor RangeNotNumber = new(
+        "NUMOSSTATE050",
+        "[Range] is on a member that is not a number",
+        "'{0}' has [Range] but is not a number or quantity alias, so its member descriptor has no range",
+        Category,
+        DiagnosticSeverity.Warning,
         true);
 }

@@ -9,7 +9,7 @@ public partial class LocaleKeyTests
     private static partial Regex GetStringLiteral();
 
     [Test]
-    public void EveryCulture_HasTheSameMessageIdsAsEnglish()
+    public void EveryCulture_HasOnlyMessageIdsThatEnglishHas()
     {
         var english = LocaleFiles.ReadMessageIds("en");
         var failures = new List<string>();
@@ -21,11 +21,7 @@ public partial class LocaleKeyTests
                 continue;
 
             var ids = LocaleFiles.ReadMessageIds(culture);
-            string[] missing = english.Except(ids).Order(StringComparer.Ordinal).ToArray();
             string[] extra = ids.Except(english).Order(StringComparer.Ordinal).ToArray();
-
-            if (missing.Length > 0)
-                failures.Add($"{culture} is missing: {string.Join(", ", missing)}");
             if (extra.Length > 0)
                 failures.Add($"{culture} has extra: {string.Join(", ", extra)}");
         }

@@ -281,9 +281,9 @@ public partial class SimulationViewer
         if (!modal.IsVisible)
             return;
 
-        ImGui.TextWrapped(Locale.GetString("keep-resolution-prompt"));
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("keep-resolution-prompt"));
         ImGui.Spacing();
-        ImGui.TextColored(
+        ImGuiExtensions.TextColoredUnformatted(
             ViewerTheme.Caution,
             Locale.GetString("reverting-in-seconds", ("seconds", secondsRemaining)));
 
@@ -331,7 +331,7 @@ public partial class SimulationViewer
             ImGuiWindowFlags.NoNav;
 
         ImGui.Begin("Performance##performance-overlay", flags);
-        ImGui.TextDisabled($"{ImGui.GetIO().Framerate:F1} FPS");
+        ImGuiExtensions.TextDisabledUnformatted($"{ImGui.GetIO().Framerate:F1} FPS");
         ImGui.End();
     }
 }

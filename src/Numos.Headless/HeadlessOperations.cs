@@ -150,8 +150,9 @@ internal sealed partial class HeadlessOperations
         Add("getLog", ["afterSequence", "maxEntries", "minLevel"], static (o, r) => o.GetLog(r));
         Add(
             "createProject",
-            ["name", "chunkDimensions", "includeDefaultGases", "config", "gases", "transportModel", "tickRate"],
+            ["name", "chunkDimensions", "includeDefaultGases", "config", "solverConfig", "gases", "layout", "tickRate"],
             static (o, r) => o.CreateProject(r));
+        Add("listLayouts", [], static (_, _) => ListLayouts());
         Add("closeProject", [], static (o, _) => o.CloseProject());
         Add("loadReplay", ["path", "atHead"], static (o, r) => o.LoadReplay(r));
         Add("exit", [], static (o, _) => o.Exit());
@@ -176,9 +177,9 @@ internal sealed partial class HeadlessOperations
             ["simulation", "position", "voxel", "temperatureK"],
             static (o, r) => o.SetVoxelTemperature(r));
         AddProject(
-            "setVoxelMomentum",
-            ["simulation", "position", "voxel", "momentumX", "momentumY", "momentumZ"],
-            static (o, r) => o.SetVoxelMomentum(r));
+            "setChunkField",
+            ["simulation", "position", "key", "voxel", "index", "value"],
+            static (o, r) => o.SetChunkField(r));
         AddProject(
             "injectGas",
             ["simulation", "position", "voxel", "gasId", "moles", "temperatureK", "vent"],
@@ -205,15 +206,18 @@ internal sealed partial class HeadlessOperations
             static (o, r) => o.RenderSlice(r));
         AddProject("addGas", ["gas"], static (o, r) => o.AddGas(r));
         AddProject("removeGas", ["gasId"], static (o, r) => o.RemoveGas(r));
+        AddProject("updateGas", ["gasId", "components", "removeComponents"], static (o, r) => o.UpdateGas(r));
         AddProject("listGases", [], static (o, _) => o.ListGases());
-        AddProject("updateConfig", ["config"], static (o, r) => o.UpdateConfig(r));
+        AddProject("updateConfig", ["config", "solverConfig"], static (o, r) => o.UpdateConfig(r));
         AddProject("getConfig", [], static (o, _) => o.GetConfig());
+        AddProject("describeConfig", [], static (o, _) => o.DescribeConfig());
+        AddProject("resetSolverConfig", ["key"], static (o, r) => o.ResetSolverConfig(r));
         AddProject("listSolvers", [], static (o, _) => o.ListSolvers());
         AddProject("setSolverEnabled", ["solver", "enabled"], static (o, r) => o.SetSolverEnabled(r));
         AddProject("setSolverInterval", ["solver", "interval"], static (o, r) => o.SetSolverInterval(r));
-        AddProject("resetSolvers", ["transportModel"], static (o, r) => o.ResetSolvers(r));
+        AddProject("resetSolvers", ["layout"], static (o, r) => o.ResetSolvers(r));
         AddProject("setSolverLayout", ["stages"], static (o, r) => o.SetSolverLayout(r));
-        AddProject("applyTransportPreset", ["transportModel"], static (o, r) => o.ApplyTransportPreset(r));
+        AddProject("applyTransportPreset", ["layout"], static (o, r) => o.ApplyTransportPreset(r));
         AddProject("listSolverCatalog", [], static (o, _) => o.ListSolverCatalog());
         AddProject("addSolver", ["name", "before", "after", "interval"], static (o, r) => o.AddSolver(r));
         AddProject("removeSolver", ["name"], static (o, r) => o.RemoveSolver(r));
@@ -362,24 +366,32 @@ internal sealed partial class HeadlessOperations
             dimensions.Y,
             dimensions.Z,
             request.IncludeDefaultGases ?? false,
-            ParseTransportModel(request.TransportModel) ?? AtmosTransportModel.Euler,
+            ParseLayout(request),
             ParseTickRate(request.TickRate) ?? AtmosWorld.DefaultTickRate);
 
+        var edits = ReadConfigEdits(request);
+        var gases = new List<(GasProperties Gas, GasComponentEntry[] Components)>();
+        foreach (var gas in request.Gases ?? [])
+        {
+            if (gas == null)
+                throw new HeadlessRequestException("invalidGas", "The gases array cannot contain null entries.");
+
+            var properties = gas.ToProperties();
+            gases.Add((properties, ReadGasComponents(gas, properties.Name)));
+        }
+
+        // The edits change the configuration before the world first applies it, so the timeline records no change.
         _session.CreateProject(
             options,
             config =>
             {
-                request.Config?.Validate();
-                request.Config?.ApplyTo(config);
-                if (request.Gases == null)
-                    return;
-
-                foreach (var gas in request.Gases)
+                AtmosConfigEditor.Apply(config, edits);
+                foreach ((GasProperties properties, GasComponentEntry[] components) in gases)
                 {
-                    if (gas == null)
-                        throw new HeadlessRequestException("invalidGas", "The gases array cannot contain null entries.");
-
-                    config.GasRegistry.Add(gas.ToGasProperties());
+                    int gasId = config.GasRegistry.Count;
+                    config.GasRegistry.Add(properties);
+                    foreach (GasComponentEntry component in components)
+                        config.GasRegistry.SetComponent(gasId, component);
                 }
             });
 
@@ -397,22 +409,30 @@ internal sealed partial class HeadlessOperations
         return rate;
     }
 
-    /// <summary>
-    ///     Maps the protocol's `transportModel` names onto <see cref="AtmosTransportModel" />.
-    /// </summary>
-    /// <returns>The model, or <see langword="null" /> when the request names none.</returns>
-    /// <exception cref="HeadlessRequestException">The name is not `euler` or `legacy`.</exception>
-    private static AtmosTransportModel? ParseTransportModel(string? value)
+    /// <returns>A registered layout name, or <see langword="null" /> when the request names none.</returns>
+    /// <exception cref="HeadlessRequestException">No layout has the name.</exception>
+    private static string? ParseLayout(HeadlessRequest request)
     {
-        return value?.Trim().ToLowerInvariant() switch
+        if (request.Layout is not { } name)
+            return null;
+
+        if (!AtmosSolverLayoutCatalog.TryGet(name, out _))
         {
-            null or "" => null,
-            "euler" => AtmosTransportModel.Euler,
-            "legacy" => AtmosTransportModel.Legacy,
-            _ => throw new HeadlessRequestException(
-                "invalidTransportModel",
-                $"Unknown transport model '{value}'. Use 'euler' or 'legacy'.")
-        };
+            throw new HeadlessRequestException(
+                "unknownLayout",
+                $"No solver layout named '{name}' is registered. Send listLayouts for the names.");
+        }
+
+        return name;
+    }
+
+    private static CommandExecution ListLayouts()
+    {
+        return Result(new CommandResult
+        {
+            Layouts = [..AtmosSolverLayoutCatalog.Names],
+            DefaultLayout = AtmosSolverLayoutCatalog.Default?.Name
+        });
     }
 
     private CommandExecution CloseProject()
@@ -542,19 +562,6 @@ internal sealed partial class HeadlessOperations
     {
         var cell = Cell(request);
         _session.SetVoxelTemperature(cell, Require(request.TemperatureK, "temperatureK"), ResolveSimulation(request.Simulation));
-        return new CommandExecution();
-    }
-
-    private CommandExecution SetVoxelMomentum(HeadlessRequest request)
-    {
-        var cell = Cell(request);
-        _session.SetVoxelMomentum(
-            cell,
-            Require(request.MomentumX, "momentumX"),
-            Require(request.MomentumY, "momentumY"),
-            Require(request.MomentumZ, "momentumZ"),
-            ResolveSimulation(request.Simulation));
-
         return new CommandExecution();
     }
 
@@ -855,7 +862,8 @@ internal sealed partial class HeadlessOperations
         var definition = element.Deserialize(HeadlessJsonContext.Default.GasDefinition) ??
                          throw new HeadlessRequestException("invalidGas", "The 'gas' property must be an object.");
 
-        int gasId = _session.AddGas(definition.ToGasProperties());
+        var gas = definition.ToProperties();
+        int gasId = _session.AddGas(gas, ReadGasComponents(definition, gas.Name));
         return Result(new CommandResult { GasId = gasId });
     }
 
@@ -870,14 +878,6 @@ internal sealed partial class HeadlessOperations
     private CommandExecution ListGases()
     {
         return Result(new CommandResult { Gases = SimulationStateAnalyzer.CreateConfigurationReport(_session.Config!).Gases });
-    }
-
-    private CommandExecution UpdateConfig(HeadlessRequest request)
-    {
-        var patch = Require(request.Config, "config");
-        patch.Validate();
-        _session.ApplyConfigChange(patch.ApplyTo, "apply the configuration patch");
-        return new CommandExecution();
     }
 
     private CommandExecution GetConfig()
@@ -898,7 +898,7 @@ internal sealed partial class HeadlessOperations
             .Select(static step => new SolverStepReport(
                 step.Name,
                 step.IsEnabled,
-                step.Kind == AtmosWorldSolverKind.BuiltIn ? "builtIn" : "custom",
+                step.Kind == AtmosWorldSolverKind.Catalog ? "catalog" : "host",
                 step.Interval))
             .ToArray();
     }
@@ -943,7 +943,7 @@ internal sealed partial class HeadlessOperations
 
     private CommandExecution ResetSolvers(HeadlessRequest request)
     {
-        bool full = _session.ResetSolvers(ParseTransportModel(request.TransportModel)).Applied;
+        bool full = _session.ResetSolvers(ParseLayout(request)).Applied;
         return Result(new CommandResult { Changed = full });
     }
 
@@ -970,8 +970,12 @@ internal sealed partial class HeadlessOperations
 
     private CommandExecution ApplyTransportPreset(HeadlessRequest request)
     {
-        var model = ParseTransportModel(request.TransportModel) ?? throw Missing("transportModel");
-        return Result(new CommandResult { Changed = _session.ApplyTransportPreset(model).Applied });
+        string layout = ParseLayout(request) ?? throw Missing("layout");
+        if (_session.TryApplyTransportPreset(layout, out var result))
+            return Result(new CommandResult { Changed = result.Applied });
+
+        string names = string.Join(" or ", NumosToolDefaults.TransportPresetLayouts.Select(static name => $"'{name}'"));
+        throw new HeadlessRequestException("unknownLayout", $"applyTransportPreset takes the {names} layout, not '{layout}'.");
     }
 
     private AtmosCellRef CellRef(LinkEndpoint endpoint, string property)

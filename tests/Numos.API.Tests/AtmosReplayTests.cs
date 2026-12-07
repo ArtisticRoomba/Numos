@@ -1,8 +1,11 @@
+using Numos.Solvers.Transport;
+using System.Numerics;
 using System.Collections.Concurrent;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -47,11 +50,11 @@ public sealed class AtmosReplayTests
             {
                 GasRegistry =
                 [
-                    new GasProperties { Name = "A", DiffusionCoefficient = 0.02f },
+                    new GasProperties { Name = "A" },
                     new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 32f }
                 ],
-                SleepDelay = 0.5f
-            },
+                SolverConfigurations = { new GasTransportConfig { SleepDelay = 0.5f } }
+            }.WithTransport(0, 0.02f),
             4,
             4,
             1);
@@ -63,7 +66,7 @@ public sealed class AtmosReplayTests
         using var simulation = CreateSimulation();
         var world = simulation.World;
         // Gas has to cross into the second chunk within two ticks.
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.EulerFlow, 1);
+        world.Solvers.SetInterval(NumosStages.EulerFlow, 1);
         var first = simulation.CreateAndRegisterChunk(default);
         var second = simulation.CreateAndRegisterChunk(Int3.PosX);
         simulation.AddGasToVoxel(first, 3, 1, 0, 1, 2.25f, 420f);
@@ -78,7 +81,7 @@ public sealed class AtmosReplayTests
             if (tick == 6) simulation.WakeChunk(second);
             if (tick == 8) simulation.SetChunkBoundaryClassification(first, VoxelClassification.RoomSolid);
             if (tick == 10) simulation.SetVoxelClassification(first, 3, 1, 0, VoxelClassification.RoomUnassigned);
-            if (tick == 12) world.SetAtmosConfig(new AtmosConfig(world.Config) { ThermalConductance = 0.3f });
+            if (tick == 12) world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.3f }));
             if (tick == 14) simulation.UnregisterChunk(second);
             if (tick == 16) second = simulation.CreateAndRegisterChunk(Int3.PosX);
             world.Tick();
@@ -182,15 +185,15 @@ public sealed class AtmosReplayTests
         world.StartRecording();
         var hashes = new List<AtmosWorldStateHash>();
 
-        simulation.SetVoxelMomentum(chunk, 0, 1.5f, -2.5f, 3.5f);
+        EulerSetup.SetMomentum(simulation, chunk, 0, 1.5f, -2.5f, 3.5f);
         hashes.Add(world.ComputeStateHash());
-        simulation.SetVoxelMomentum(chunk, 1, 0, 0, 4f, 5f, 6f);
+        EulerSetup.SetMomentum(simulation, chunk, 1, 0, 0, 4f, 5f, 6f);
         hashes.Add(world.ComputeStateHash());
 
         // Rejected writes leave no trace: a solid voxel and a voxel with no gas both stay at zero momentum.
         var beforeRejected = world.ComputeStateHash();
-        simulation.SetVoxelMomentum(chunk, 2, 9f, 9f, 9f);
-        simulation.SetVoxelMomentum(chunk, 3, 9f, 9f, 9f);
+        EulerSetup.SetMomentum(simulation, chunk, 2, 9f, 9f, 9f);
+        EulerSetup.SetMomentum(simulation, chunk, 3, 9f, 9f, 9f);
         Assert.That(world.ComputeStateHash(), Is.EqualTo(beforeRejected));
 
         // Adding gas keeps momentum. A mixture write that removes the last mole drops it.
@@ -207,16 +210,16 @@ public sealed class AtmosReplayTests
             recording.Operations
                 .Select(static op => op.Operation)
                 .OfType<AtmosWorldSimulationOperation>()
-                .Count(static op => op.Operation.Code == AtmosOperationCode.SetVoxelMomentum),
-            Is.EqualTo(2),
-            "Only accepted momentum writes are recorded.");
+                .Select(static op => op.Operation)
+                .OfType<WriteChunkFieldOperation>()
+                .Count(static op => op.Key.StartsWith("numos/euler-flow/momentum/", StringComparison.Ordinal)),
+            Is.EqualTo(6),
+            "Only accepted momentum writes are recorded, one per axis.");
 
-        var emptied = simulation.CaptureCheckpoint().Chunks.Single();
         Assert.Multiple(() =>
         {
-            Assert.That(emptied.MomentumX.Take(2), Is.All.Zero);
-            Assert.That(emptied.MomentumY.Take(2), Is.All.Zero);
-            Assert.That(emptied.MomentumZ.Take(2), Is.All.Zero);
+            Assert.That(EulerSetup.Momentum(simulation, chunk, 0), Is.EqualTo(Vector3.Zero));
+            Assert.That(EulerSetup.Momentum(simulation, chunk, 1), Is.EqualTo(Vector3.Zero));
         });
 
         foreach (var hash in hashes)
@@ -226,40 +229,10 @@ public sealed class AtmosReplayTests
         }
 
         world.ReplayTo(initial, recording.Operations, hashes[2].Position);
-        var replayed = simulation.CaptureCheckpoint().Chunks.Single();
         Assert.Multiple(() =>
         {
-            Assert.That(replayed.MomentumX[0], Is.EqualTo(1.5f));
-            Assert.That(replayed.MomentumY[0], Is.EqualTo(-2.5f));
-            Assert.That(replayed.MomentumZ[0], Is.EqualTo(3.5f));
-            Assert.That(replayed.MomentumX[1], Is.EqualTo(4f));
-            Assert.That(replayed.MomentumY[1], Is.EqualTo(5f));
-            Assert.That(replayed.MomentumZ[1], Is.EqualTo(6f));
-        });
-    }
-
-    [Test]
-    public void SetVoxelMomentum_RejectsNonFiniteComponentsWithoutRecording()
-    {
-        using var simulation = CreateSimulation();
-        var world = simulation.World;
-        var chunk = simulation.CreateAndRegisterChunk(default);
-        simulation.AddGasToVoxel(chunk, 0, 0, 2f, 300f);
-        world.StartRecording();
-        var before = world.ComputeStateHash();
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(() => simulation.SetVoxelMomentum(chunk, 0, float.NaN, 0f, 0f), Throws.TypeOf<ArgumentOutOfRangeException>());
-            Assert.That(() => simulation.SetVoxelMomentum(chunk, 0, 0f, float.PositiveInfinity, 0f), Throws.TypeOf<ArgumentOutOfRangeException>());
-            Assert.That(() => simulation.SetVoxelMomentum(chunk, 0, 0, 0, 0f, 0f, float.NegativeInfinity), Throws.TypeOf<ArgumentOutOfRangeException>());
-        });
-
-        var recording = world.StopRecording();
-        Assert.Multiple(() =>
-        {
-            Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
-            Assert.That(recording.Operations, Is.Empty);
+            Assert.That(EulerSetup.Momentum(simulation, chunk, 0), Is.EqualTo(new Vector3(1.5f, -2.5f, 3.5f)));
+            Assert.That(EulerSetup.Momentum(simulation, chunk, 1), Is.EqualTo(new Vector3(4f, 5f, 6f)));
         });
     }
 
@@ -451,7 +424,7 @@ public sealed class AtmosReplayTests
         var world = simulation.World;
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.AddGasToVoxel(chunk, 0, 0, 2f, 320f);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
         simulation.GetVoxelGasMixture(chunk, 0).Temperature = 280f;
         var checkpoint = world.CaptureCheckpoint();
         var oldVersion = simulation.GetChunkSnapshot(chunk).Version;
@@ -472,8 +445,8 @@ public sealed class AtmosReplayTests
         simulation.AddGasToVoxel(chunk, 0, 0, 2f, 320f);
         var grid = simulation.CaptureCheckpoint();
         world.Tick();
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
-        world.SetAtmosConfig(new AtmosConfig(world.Config) { ThermalConductance = 0.4f });
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
+        world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.4f }));
         simulation.SetVoxelTemperature(chunk, 0, 400f);
 
         simulation.RestoreCheckpoint(grid);
@@ -483,8 +456,8 @@ public sealed class AtmosReplayTests
             Assert.That(simulation.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(grid.ComputeStateHash()));
             Assert.That(world.TickCount, Is.EqualTo(1));
             Assert.That(simulation.TickCount, Is.EqualTo(1));
-            Assert.That(world.Config.ThermalConductance, Is.EqualTo(0.4f));
-            Assert.That(world.Solvers.Steps.Single(step => step.Name == AtmosBuiltInSolvers.EulerFlow).IsEnabled, Is.False);
+            Assert.That(world.Config.GetThermal().ThermalConductance, Is.EqualTo(0.4f));
+            Assert.That(world.Solvers.Steps.Single(step => step.Name == NumosStages.EulerFlow).IsEnabled, Is.False);
         });
     }
 }

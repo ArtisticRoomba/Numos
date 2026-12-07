@@ -1,6 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -239,7 +240,7 @@ public sealed partial class AtmosSolverDependencyTests
 
         world.Tick();
         world.Tick();
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
         world.Tick();
 
         Assert.That(consumer.Injections, Is.EqualTo(1));
@@ -467,7 +468,7 @@ public sealed partial class AtmosSolverDependencyTests
             new AtmosConfig
             {
                 GasRegistry = [new GasProperties { Name = "TestGas", MolarHeatCapacityAtConstantVolume = 20f }]
-            }, AtmosTransportModel.Euler, 20);
+            }, NumosLayouts.Euler, 20);
 
         var simulation = world.CreateSimulation(2, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);

@@ -181,28 +181,28 @@ public partial class SimulationViewer
             stateWidth = Math.Max(stateWidth, ImGui.CalcTextSize(busyText).X);
         }
 
-        ImGui.TextDisabled(Locale.GetString("common-state-heading"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("common-state-heading"));
         ImGui.SameLine();
         float stateX = ImGui.GetCursorPosX();
         if (!hasProject)
-            ImGui.TextDisabled(noValue);
+            ImGuiExtensions.TextDisabledUnformatted(noValue);
         else if (IsBusy)
-            ImGui.TextColored(ViewerTheme.Caution, FormatBusyState(Locale.GetString(HostJobLabels.GetLocaleKey(_frame.BusyLabel)), _frame.BusyProgress));
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, FormatBusyState(Locale.GetString(HostJobLabels.GetLocaleKey(_frame.BusyLabel)), _frame.BusyProgress));
         else if (inspecting)
             ImGui.TextUnformatted(inspectingText);
         else if (IsPaused)
             ImGui.TextUnformatted(pausedText);
         else
-            ImGui.TextColored(ViewerTheme.Running, runningText);
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, runningText);
 
         ImGui.SameLine(stateX + stateWidth + ToolbarGroupSpacing);
-        ImGui.TextDisabled(Locale.GetString("toolbar-tick"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("toolbar-tick"));
         ImGui.SameLine();
         float tickX = ImGui.GetCursorPosX();
         if (hasProject)
             ImGui.TextUnformatted(_frame.TickCount.ToString(CultureInfo.InvariantCulture));
         else
-            ImGui.TextDisabled(noValue);
+            ImGuiExtensions.TextDisabledUnformatted(noValue);
 
         // Room for nine digits, which is about 12 days at 960 Hz.
         ImGui.SameLine(tickX + ImGui.CalcTextSize("000000000").X);
@@ -231,7 +231,7 @@ public partial class SimulationViewer
     /// </summary>
     private void RenderToolbarRealtimeFactor(string noValue)
     {
-        ImGui.TextDisabled(Locale.GetString("toolbar-realtime"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("toolbar-realtime"));
         ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
         ImGui.SameLine();
         double factor = _frame.RealtimeFactor;
@@ -239,13 +239,13 @@ public partial class SimulationViewer
         {
             string text = factor.ToString("0.00", CultureInfo.InvariantCulture) + "x";
             if (factor < 1d)
-                ImGui.TextColored(ViewerTheme.Caution, text);
+                ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, text);
             else
                 ImGui.TextUnformatted(text);
         }
         else
         {
-            ImGui.TextDisabled(noValue);
+            ImGuiExtensions.TextDisabledUnformatted(noValue);
         }
 
         ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
@@ -351,7 +351,7 @@ public partial class SimulationViewer
                 if (_voxelClassificationDraft <= 0)
                 {
                     ImGui.SameLine(0f, style.ItemInnerSpacing.X);
-                    ImGui.TextDisabled(FormatRoomId(_voxelClassificationDraft));
+                    ImGuiExtensions.TextDisabledUnformatted(FormatRoomId(_voxelClassificationDraft));
                 }
 
                 break;
@@ -386,7 +386,7 @@ public partial class SimulationViewer
     {
         if (Gases.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("no-gas-registered"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("no-gas-registered"));
             return false;
         }
 
@@ -437,7 +437,7 @@ public partial class SimulationViewer
         bool changed = ImGui.InputFloat(id, ref value, 0f, 0f, format);
         ImGuiExtensions.ItemTooltip(Locale.GetString(nameKey));
         ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
-        ImGui.TextDisabled(unit);
+        ImGuiExtensions.TextDisabledUnformatted(unit);
         return changed;
     }
 

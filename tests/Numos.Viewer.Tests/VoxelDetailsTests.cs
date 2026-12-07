@@ -1,5 +1,10 @@
+using System.Numerics;
+using Numos.API;
+using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers.Euler;
 using Numos.Viewer.Ui;
 
 namespace Numos.Viewer.Tests;
@@ -7,6 +12,31 @@ namespace Numos.Viewer.Tests;
 [TestFixture]
 public sealed class VoxelDetailsTests
 {
+    private static readonly AtmosConfig Config = CreateConfig();
+    private static readonly AtmosConfigSnapshot CapturedConfig = Config.CreateSnapshot();
+
+    // Every gas weighs 1 kg/mol, so the velocity of a voxel is its momentum over its moles.
+    private static AtmosConfig CreateConfig(float molarMass = 1f)
+    {
+        var config = new AtmosConfig();
+        for (int gas = 0; gas < 4; gas++)
+            config.GasRegistry.Add(new GasProperties { Name = $"Gas{gas}", MolarMass = molarMass });
+
+        return config;
+    }
+
+    // The solver arrays come from a real simulation, because only Numos builds them.
+    private static IReadOnlyList<AtmosSolverArraySnapshot> MomentumArrays()
+    {
+        using var simulation = new AtmosSimulation(Config, 2, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+        simulation.WriteChunkData(chunk, EulerMomentum.Fields.X, [0f, 5f]);
+        simulation.WriteChunkData(chunk, EulerMomentum.Fields.Y, [0f, 10f]);
+        simulation.WriteChunkData(chunk, EulerMomentum.Fields.Z, [0f, 15f]);
+        return simulation.GetChunkSnapshot(chunk).SolverArrays;
+    }
+
     private static AtmosChunkSnapshot CreateSnapshot(AtmosChunkSnapshotFields fields)
     {
         return new AtmosChunkSnapshot
@@ -15,9 +45,7 @@ public sealed class VoxelDetailsTests
             Dimensions = new Int3(2, 1, 1),
             TotalPressure = [100f, 200f],
             Temperature = [290f, 300f],
-            VelocityX = [0f, 1f],
-            VelocityY = [0f, 2f],
-            VelocityZ = [0f, 3f],
+            SolverArrays = MomentumArrays(),
             VoxelRoomMap = [1, 4],
             Gases =
             [
@@ -34,7 +62,7 @@ public sealed class VoxelDetailsTests
     {
         var snapshot = CreateSnapshot(VoxelDetails.RequiredFields);
 
-        Assert.That(VoxelDetails.TryRead(snapshot, 1, out var voxel), Is.True);
+        Assert.That(VoxelDetails.TryRead(snapshot, 1, CapturedConfig, out var voxel, out var velocity), Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(voxel.ChunkPosition, Is.EqualTo(new Int3(1, 2, 0)));
@@ -42,22 +70,44 @@ public sealed class VoxelDetailsTests
             Assert.That(voxel.RoomId, Is.EqualTo(4));
             Assert.That(voxel.Pressure, Is.EqualTo(200f));
             Assert.That(voxel.Temperature, Is.EqualTo(300f));
-            Assert.That((voxel.VelocityX, voxel.VelocityY, voxel.VelocityZ), Is.EqualTo((1f, 2f, 3f)));
+            Assert.That(velocity, Is.EqualTo(new Vector3(1f, 2f, 3f)));
             Assert.That(voxel.Gases, Is.EqualTo(new[] { new VoxelGasSnapshot(0, 0f), new VoxelGasSnapshot(3, 5f) }));
+        });
+    }
+
+    /// <summary>
+    ///     The velocity depends on the molar masses of the configuration. A read of the same snapshot with a
+    ///     different configuration must not return the velocity cached for the first one.
+    /// </summary>
+    [Test]
+    public void TryRead_RecomputesTheVelocityWhenTheConfigChanges()
+    {
+        var snapshot = CreateSnapshot(VoxelDetails.RequiredFields);
+        var heavy = CreateConfig(molarMass: 2f);
+
+        VoxelDetails.TryRead(snapshot, 1, CapturedConfig, out _, out var light);
+        VoxelDetails.TryRead(snapshot, 1, heavy.CreateSnapshot(), out _, out var heavier);
+        VoxelDetails.TryRead(snapshot, 1, CapturedConfig, out _, out var lightAgain);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(light, Is.EqualTo(new Vector3(1f, 2f, 3f)));
+            Assert.That(heavier, Is.EqualTo(new Vector3(0.5f, 1f, 1.5f)));
+            Assert.That(lightAgain, Is.EqualTo(light));
         });
     }
 
     [Test]
     public void TryRead_FailsWhenAFieldIsMissing()
     {
-        var snapshot = CreateSnapshot(VoxelDetails.RequiredFields & ~AtmosChunkSnapshotFields.Velocity);
-        Assert.That(VoxelDetails.TryRead(snapshot, 0, out _), Is.False);
+        var snapshot = CreateSnapshot(VoxelDetails.RequiredFields & ~AtmosChunkSnapshotFields.SolverArrays);
+        Assert.That(VoxelDetails.TryRead(snapshot, 0, CapturedConfig, out _, out _), Is.False);
     }
 
     [Test]
     public void TryRead_FailsOutsideTheChunk()
     {
         var snapshot = CreateSnapshot(VoxelDetails.RequiredFields);
-        Assert.That(VoxelDetails.TryRead(snapshot, 2, out _), Is.False);
+        Assert.That(VoxelDetails.TryRead(snapshot, 2, CapturedConfig, out _, out _), Is.False);
     }
 }

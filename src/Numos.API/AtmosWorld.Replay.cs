@@ -93,13 +93,12 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Gets how many Dangerous views were handed to host code since the current recording interval started.
+    ///     Gets how many Dangerous field arrays were handed to host code since the current recording interval started.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The count covers <c>Dangerous().GetChunk</c> and <c>Dangerous().GetChunkField</c> calls made while the
-    ///         world records, outside a tick, and outside replay. It counts views handed out, not writes, so a
-    ///         read-only use also counts. Access from a solver callback is solver work and does not count.
+    ///         The count covers <c>Dangerous().GetChunkField</c> calls made while the world records, outside a tick,
+    ///         and outside replay. It counts arrays handed out, not writes, so a read-only use also counts. Access from a solver callback is solver work and does not count.
     ///     </para>
     ///     <para>
     ///         A nonzero value means replay of this recording may not match the original run, because Numos does
@@ -121,7 +120,7 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Counts one Dangerous view handed to host code, when a live recording could miss writes through it.
+    ///     Counts one Dangerous field array handed to host code, when a live recording could miss writes through it.
     /// </summary>
     internal void NoteDangerousAccess()
     {
@@ -197,7 +196,7 @@ public sealed partial class AtmosWorld
     ///     Starts a fresh interval of globally ordered world operation recording.
     /// </summary>
     /// <remarks>
-    ///     Recording covers simulation creation and destruction, shared configuration, the built-in solver layout,
+    ///     Recording covers simulation creation and destruction, shared configuration, the solver layout,
     ///     topology, and supported grid mutations on every registered simulation. Stages registered with
     ///     <c>Register</c> cannot change until recording stops. This overload records no state hashes.
     /// </remarks>
@@ -813,7 +812,7 @@ public sealed partial class AtmosWorld
 
     internal void Apply(SetAtmosWorldConfigOperation config)
     {
-        ApplyConfig(config.Config);
+        ApplyConfigChange(config.Config);
     }
 
     internal void Apply(CreateAtmosSimulationOperation create)

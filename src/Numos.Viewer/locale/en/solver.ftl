@@ -2,20 +2,21 @@
 move-down = Move down
 remove-stage = Remove stage
 solver-interval-tooltip = Ticks between runs of this stage.
-custom-stage-removal-unavailable = The host registered this stage, so the viewer cannot remove it.
+host-stage-removal-unavailable = The host registered this stage, so the viewer cannot remove it.
+solver-kind-catalog = Catalog
+solver-kind-host = Host
 select-stage-description-settings = Select a stage to see its description and settings.
-configured-reactions = Configured reactions: { $count }
-all-built-in-stages-in-pipeline = Every built-in stage is in the pipeline.
+every-stage-in-pipeline = Every built-in stage is in the pipeline.
 add-stage-placeholder = Add stage...
-add-stage-help = Adds the stage enabled, at its canonical position. It goes before the first built-in stage that normally runs after it, or last when none does. Custom stages never change the position.
+add-stage-help = Adds the stage enabled. It goes after the nearest stage before it in the project's layout, or in the first registered layout that lists it, and last when no layout lists it.
 transport = Transport:
-euler = Euler
-legacy = Legacy
-transport-presets-help = Euler and Legacy swap the stages that move gas and keep every other stage. Reset to defaults restores the built-in order for the current model and enables every stage. It cannot discard custom stages.
+layout-euler = Euler
+layout-legacy = Legacy
+transport-presets-help = Euler and Legacy swap the stages that move gas and keep every other stage. Reset to defaults restores the layout that the project started with and enables every stage. It cannot discard custom stages.
 
 catalog-solvers = Catalog solvers:
 catalog-solvers-help = Solvers from loaded assemblies that the pipeline does not hold. Add puts the solver at its declared position and rate. The world records the change, so a replay adds it at the same tick.
-catalog-solvers-empty = The solver catalog is empty. Load a solver assembly to add custom solvers.
+catalog-solvers-empty = The catalog has no solvers besides the layout stages. Load a solver assembly to add custom solvers.
 catalog-solvers-all-added = Every catalog solver is in the pipeline.
 catalog-solver-before = Runs before { $stage }.
 catalog-solver-after = Runs after { $stage }.
@@ -36,6 +37,7 @@ solver-state = Solver state
 solver-state-help = The solver's saved members. Edits apply at the next tick, and the world records them like any other edit.
 solver-state-loading = Reading the solver state...
 solver-state-none = This stage has no saved members.
+solver-state-set-feedback = Set { $member } of { $stage } to { $value }.
 
 load-solvers-menu = Load Solvers...
 load-solvers-title = Load Solvers

@@ -1,7 +1,10 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers.GasReactions;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
+using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -134,19 +137,15 @@ public sealed class LegacyTickRateEquivalenceTests
 
     private static Scene BuildScene(int tickRate)
     {
-        var air = new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20f, DiffusionCoefficient = 0.02f };
+        var air = new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20f };
         var vapor = new GasProperties
         {
             Name = "Vapor",
-            MolarHeatCapacityAtConstantVolume = 33f,
-            BoilingPoint = 320f,
-            CondensationEnabled = true,
-            MolarEnthalpyOfVaporization = 40_650f,
-            DiffusionCoefficient = 0.01f
+            MolarHeatCapacityAtConstantVolume = 33f
         };
-        var fuel = new GasProperties { Name = "Fuel", MolarHeatCapacityAtConstantVolume = 25f, DiffusionCoefficient = 0.02f };
-        var oxidizer = new GasProperties { Name = "Oxidizer", MolarHeatCapacityAtConstantVolume = 25f, DiffusionCoefficient = 0.02f };
-        var product = new GasProperties { Name = "Product", MolarHeatCapacityAtConstantVolume = 30f, DiffusionCoefficient = 0.02f };
+        var fuel = new GasProperties { Name = "Fuel", MolarHeatCapacityAtConstantVolume = 25f };
+        var oxidizer = new GasProperties { Name = "Oxidizer", MolarHeatCapacityAtConstantVolume = 25f };
+        var product = new GasProperties { Name = "Product", MolarHeatCapacityAtConstantVolume = 30f };
         var reaction = new LinearGasReaction(
             new Dictionary<GasProperties, float> { [fuel] = 1f, [oxidizer] = 1f },
             new Dictionary<GasProperties, float> { [product] = 2f },
@@ -161,14 +160,22 @@ public sealed class LegacyTickRateEquivalenceTests
             true);
         var config = new AtmosConfig
         {
-            BulkFlowCoefficient = 0.25f,
-            ThermalConductance = 0.5f,
-            SleepDelay = 0.5f,
             GasRegistry = [air, vapor, fuel, oxidizer, product],
-            SolverConfigurations = [new GasReactionConfig(linearReactions: [reaction])]
-        };
+            SolverConfigurations =
+            [
+                new GasReactionConfig(linearReactions: [reaction]),
+                new GasTransportConfig { BulkFlowCoefficient = 0.25f, SleepDelay = 0.5f },
+                new ThermalConfig { ThermalConductance = 0.5f }
+            ]
+        }
+            .WithTransport(0, 0.02f)
+            .WithTransport(1, 0.01f)
+            .WithPhaseChange(1, 320f, 40_650f)
+            .WithTransport(2, 0.02f)
+            .WithTransport(3, 0.02f)
+            .WithTransport(4, 0.02f);
 
-        var world = new AtmosWorld(config, AtmosTransportModel.Legacy, tickRate);
+        var world = new AtmosWorld(config, NumosLayouts.Legacy, tickRate);
         var main = world.CreateSimulation(4, 2, 2);
         var other = world.CreateSimulation(4, 2, 2);
         var chunks = new List<(AtmosSimulation, AtmosChunkHandle)>();
@@ -260,7 +267,7 @@ public sealed class LegacyTickRateEquivalenceTests
                 gases,
                 snapshot.VoxelRoomMap.ToArray(),
                 snapshot.IsAwake,
-                snapshot.SleepTimer,
+                snapshot.SleepTimer(),
                 snapshot.ActiveAirCount));
         }
 

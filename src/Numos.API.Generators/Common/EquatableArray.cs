@@ -15,14 +15,12 @@ internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>, IRea
 {
     private readonly T[]? _items;
 
+    /// <remarks>
+    ///     An empty array is stored as <see langword="null" />, like <see langword="default" />, so the two hash alike.
+    /// </remarks>
     public EquatableArray(T[] items)
     {
-        _items = items;
-    }
-
-    public EquatableArray(ImmutableArray<T> items)
-    {
-        _items = items.IsDefaultOrEmpty ? null : items.ToArray();
+        _items = items.Length == 0 ? null : items;
     }
 
     public static EquatableArray<T> Empty => default;
@@ -95,5 +93,17 @@ internal static class EquatableArray
         where T : IEquatable<T>
     {
         return new EquatableArray<T>(items.ToArray());
+    }
+
+    /// <summary>
+    ///     Gets each distinct name once, in ordinal order, so the output does not depend on the order the driver
+    ///     produced the names.
+    /// </summary>
+    public static EquatableArray<string> SortedDistinct(this IEnumerable<string> names)
+    {
+        return names
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToEquatableArray();
     }
 }

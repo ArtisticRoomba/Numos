@@ -77,6 +77,11 @@ public sealed class StateDescriptorGeneratorTests
         return descriptors;
     }
 
+    /// <summary>
+    ///     Collapses each run of whitespace to one space, so an assertion can span the lines of one constructor call.
+    /// </summary>
+    private static string Flat(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ");
+
     [Test]
     public void EveryMemberKind_GetsADescriptorThatCompilesWithoutWarnings()
     {
@@ -105,10 +110,10 @@ public sealed class StateDescriptorGeneratorTests
 
             Assert.That(descriptors.Keys, Is.EquivalentTo(writable.Concat(readOnly)));
             foreach (string name in writable)
-                Assert.That(descriptors[name], Does.Contain("static (target, value) => ((global::MyMod.FireSolver)target)."), name);
+                Assert.That(descriptors[name], Does.Contain("setValue: static (target, value) => ((global::MyMod.FireSolver)target)."), name);
 
             foreach (string name in readOnly)
-                Assert.That(descriptors[name], Does.EndWith("null)"), name);
+                Assert.That(descriptors[name], Does.Not.Contain("setValue:"), name);
 
             Assert.That(descriptors["Float"], Does.Contain("typeof(float)").And.Contain("= (float)(value ?? throw"));
             Assert.That(descriptors["Mode"], Does.Contain("typeof(global::MyMod.Mode)"));
@@ -174,7 +179,7 @@ public sealed class StateDescriptorGeneratorTests
         var descriptors = Descriptors(GeneratorHarness.GeneratedSource(result, Hint));
         Assert.Multiple(() =>
         {
-            Assert.That(descriptors["Ignition"], Does.Contain("typeof(float),").And.Contain("\"Kelvin\","));
+            Assert.That(descriptors["Ignition"], Does.Contain("typeof(float),").And.Contain("unit: \"Kelvin\","));
             Assert.That(descriptors["Ignition"], Does.Contain("= (float)(value ?? throw"));
             Assert.That(descriptors["Plain"], Does.Contain("typeof(float),").And.Not.Contain("Kelvin"));
         });
@@ -212,8 +217,8 @@ public sealed class StateDescriptorGeneratorTests
         Assert.Multiple(() =>
         {
             Assert.That(pipes, Does.Contain(", global::Numos.CoreSim.State.INumosStateDescribed"));
-            Assert.That(descriptors["NextId"], Does.Contain("static (target, value) =>"));
-            Assert.That(descriptors["Nodes"], Does.EndWith("null)"));
+            Assert.That(descriptors["NextId"], Does.Contain("setValue: static (target, value) =>"));
+            Assert.That(descriptors["Nodes"], Does.Not.Contain("setValue:"));
             Assert.That(
                 GeneratorHarness.GeneratedSource(result, "MyMod.Empty.NumosState.g.cs"),
                 Does.Not.Contain("INumosStateDescribed"));
@@ -221,22 +226,185 @@ public sealed class StateDescriptorGeneratorTests
     }
 
     [Test]
-    public void StateBuiltFromData_GetsNoDescriptors()
+    public void ConfigWithInitMembers_GetsCopyDescriptorsAndNoWriters()
     {
         const string source = """
+                              using System.Collections.Generic;
+                              using System.ComponentModel;
+                              using System.ComponentModel.DataAnnotations;
+                              using Numos.CoreSim;
                               using Numos.CoreSim.State;
 
                               namespace MyMod;
 
-                              public partial struct Settings
+                              public sealed partial class FireSettings : IAtmosSolverConfiguration
                               {
-                                  [NumosSerialize] public float Rate;
+                                  public FireSettings(float rate) => Rate = rate;
+
+                                  public string Key => "my-mod/fire";
+
+                                  [NumosSerialize]
+                                  [Description("How fast \"fire\" spreads.")]
+                                  [Range(0, double.MaxValue, MinimumIsExclusive = true)]
+                                  public float Rate { get; }
+
+                                  [NumosSerialize, Range(0, 1)] public double Fraction { get; init; }
+                                  [NumosSerialize] public string? Label { get; init; }
+                                  [NumosSerialize] public float Ignition { get; set; }
+                                  [NumosSerialize] public IReadOnlyList<string> Names { get; init; } = [];
+                              }
+                              """;
+
+        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        Assert.That(diagnostics, Is.Empty);
+
+        string generated = GeneratorHarness.GeneratedSource(result, "MyMod.FireSettings.NumosState.g.cs");
+        var descriptors = Descriptors(generated);
+        Assert.Multiple(() =>
+        {
+            Assert.That(generated, Does.Not.Contain("INumosStateDescribed"));
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "static global::System.Collections.Generic.IReadOnlyList<global::Numos.CoreSim.State.AtmosStateMember> " +
+                    "global::Numos.CoreSim.State.Advanced.INumosState<global::MyMod.FireSettings>.StateMembers =>"));
+
+            Assert.That(descriptors.Keys, Is.EqualTo(new[] { "Rate", "Fraction", "Label", "Ignition", "Names" }));
+            foreach (string name in new[] { "Rate", "Fraction", "Label", "Ignition" })
+            {
+                Assert.That(Flat(descriptors[name]), Does.Contain("target)." + name + ", withValue: static (target, value) =>"), name);
+                Assert.That(descriptors[name], Does.Contain("static (target, value) => __NumosWithStateMember(target, "), name);
+            }
+
+            Assert.That(descriptors["Names"], Does.Not.Contain("withValue:"));
+            Assert.That(
+                Flat(descriptors["Rate"]),
+                Does.EndWith(
+                    "value), description: \"How fast \\\"fire\\\" spreads.\", minimum: 0d, maximum: 1.7976931348623157E+308d, " +
+                    "minimumIsExclusive: true)"));
+
+            Assert.That(Flat(descriptors["Fraction"]), Does.EndWith("value), minimum: 0d, maximum: 1d)"));
+
+            // The copy builds through the bound constructor and the initializers, as ReadState does.
+            Assert.That(generated, Does.Contain("private static object __NumosWithStateMember(object target, int id, object? value)"));
+            Assert.That(generated, Does.Contain("var current = (global::MyMod.FireSettings)target;"));
+            Assert.That(generated, Does.Contain(" = (string?)value;"));
+            Assert.That(generated, Does.Contain(" = (float)(value ?? throw new global::System.ArgumentNullException(\"value\"));"));
+            Assert.That(generated, Does.Contain("var result = new global::MyMod.FireSettings("));
+            Assert.That(generated, Does.Contain("result.Ignition = "));
+        });
+
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        Assert.That(output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Warning), Is.Empty);
+    }
+
+    [Test]
+    public void RecordStructGasComponent_GetsCopyDescriptors()
+    {
+        const string source = """
+                              using System.ComponentModel;
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              public enum Band { Infrared, Ultraviolet }
+
+                              [GasComponent("my-mod/radiation")]
+                              public partial record struct Radiation
+                              {
+                                  [NumosSerialize, Description("Fraction absorbed per metre.")] public float Absorption;
+                                  [NumosSerialize] public Band Band;
+                                  [NumosSerialize] public int? Order { get; init; }
                               }
                               """;
 
         GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
-        Assert.That(GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs"), Does.Not.Contain("AtmosStateMember"));
+        Assert.That(output.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Warning), Is.Empty);
+
+        string generated = GeneratorHarness.GeneratedSource(result, "MyMod.Radiation.NumosState.g.cs");
+        var descriptors = Descriptors(generated);
+        Assert.Multiple(() =>
+        {
+            Assert.That(descriptors.Keys, Is.EqualTo(new[] { "Absorption", "Band", "Order" }));
+            Assert.That(descriptors["Absorption"], Does.Contain("description: \"Fraction absorbed per metre.\""));
+            Assert.That(descriptors["Band"], Does.Contain("typeof(global::MyMod.Band)").And.Contain("__NumosWithStateMember"));
+            Assert.That(descriptors["Order"], Does.Contain("typeof(int?)").And.Contain("__NumosWithStateMember"));
+            Assert.That(generated, Does.Contain("var current = (global::MyMod.Radiation)target;"));
+            Assert.That(generated, Does.Contain(" = (int?)value;"));
+        });
+    }
+
+    [Test]
+    public void InPlaceMember_GetsItsDescriptionAndRangeAndKeepsItsWriter()
+    {
+        const string source = """
+                              using System.ComponentModel;
+                              using System.ComponentModel.DataAnnotations;
+                              using Numos.API;
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              public sealed partial class FireSolver : IAtmosWorldSolver
+                              {
+                                  [NumosSerialize, Description("Spread rate."), Range(typeof(double), "-0.5", "2.5", MaximumIsExclusive = true)]
+                                  public float Rate;
+
+                                  [NumosSerialize] public float Plain;
+
+                                  public void Solve(AtmosWorldSolverContext context) { }
+                              }
+                              """;
+
+        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+
+        var descriptors = Descriptors(GeneratorHarness.GeneratedSource(result, Hint));
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                descriptors["Rate"],
+                Does.Contain("static (target, value) => ((global::MyMod.FireSolver)target).Rate = "));
+
+            Assert.That(Flat(descriptors["Rate"]), Does.EndWith("value\")), description: \"Spread rate.\", minimum: -0.5d, maximum: 2.5d, maximumIsExclusive: true)"));
+
+            Assert.That(
+                descriptors["Plain"],
+                Does.Not.Contain("__NumosWithStateMember").And.Not.Contain("description:").And.Not.Contain("minimum:"));
+        });
+    }
+
+    [Test]
+    public void RangeOnAMemberThatIsNotANumber_WarnsAndGetsNoRange()
+    {
+        const string source = """
+                              using System.ComponentModel.DataAnnotations;
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              public partial struct Settings
+                              {
+                                  [NumosSerialize, Range(0, 1)] public string Name;
+                                  [NumosSerialize, Range(0, 1)] public bool Enabled;
+                                  [NumosSerialize, Range(0, 1)] public float? Rate;
+                              }
+                              """;
+
+        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE050", "NUMOSSTATE050" }));
+        Assert.That(diagnostics.Select(static d => d.Severity), Is.All.EqualTo(DiagnosticSeverity.Warning));
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+
+        var descriptors = Descriptors(GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(Flat(descriptors["Name"]), Does.EndWith("value))"));
+            Assert.That(Flat(descriptors["Enabled"]), Does.EndWith("value))"));
+            Assert.That(Flat(descriptors["Rate"]), Does.EndWith("value), minimum: 0d, maximum: 1d)"));
+        });
     }
 }

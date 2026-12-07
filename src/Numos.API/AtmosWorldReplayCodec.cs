@@ -70,6 +70,7 @@ internal static partial class AtmosWorldReplayCodec
             var state = new StateReader(payload.AsSpan(0, length), maxStringBytes)
             {
                 SolverConfigurations = (reader as ReplayReader)?.SolverConfigurations,
+                GasComponents = (reader as ReplayReader)?.GasComponents,
             };
 
             checkpoint = NumosState.Read<AtmosWorldCheckpoint>(ref state);
@@ -92,12 +93,7 @@ internal static partial class AtmosWorldReplayCodec
         writer.Write(operation.Temperature);
         writer.Write(operation.Pressure);
         writer.Write(operation.HeatCapacity);
-        writer.Write(operation.Gases.Count);
-        foreach (var gas in operation.Gases)
-        {
-            writer.Write(gas.GasId);
-            writer.Write(gas.Moles);
-        }
+        AtmosReplayCodec.WriteGasAmounts(writer, operation.Gases);
     }
 
     private static SetGasMixtureOperation ReadSetGasMixtureOperation(BinaryReader reader)
@@ -107,15 +103,7 @@ internal static partial class AtmosWorldReplayCodec
         float temperature = reader.ReadSingle();
         float pressure = reader.ReadSingle();
         float capacity = reader.ReadSingle();
-        int count = AtmosReplayCodec.ReadCount(reader, 1_000_000, "mixture gas");
-        var gases = new AtmosGasAmount[count];
-        for (int index = 0; index < count; index++)
-        {
-            int gasId = reader.ReadInt32();
-            float moles = reader.ReadSingle();
-            gases[index] = new AtmosGasAmount(gasId, moles);
-        }
-
+        var gases = AtmosReplayCodec.ReadGasAmounts(reader, "mixture gas");
         return new SetGasMixtureOperation(slot, generation, temperature, pressure, capacity, gases);
     }
 
@@ -237,16 +225,6 @@ internal static partial class AtmosWorldReplayCodec
         int command = reader.ReadInt32();
         byte[] payload = AtmosReplayCodec.ReadPayload(reader, AtmosReplayCodec.ReadCount(reader, int.MaxValue, "solver command byte"));
         return (solver, command, payload);
-    }
-
-    private static void WriteSetAtmosWorldConfigOperation(BinaryWriter writer, SetAtmosWorldConfigOperation operation)
-    {
-        AtmosReplayCodec.WriteConfig(writer, operation.Config);
-    }
-
-    private static SetAtmosWorldConfigOperation ReadSetAtmosWorldConfigOperation(BinaryReader reader, int maxStringBytes)
-    {
-        return new SetAtmosWorldConfigOperation(AtmosReplayCodec.ReadConfig(reader, maxStringBytes));
     }
 
     private static void WriteCreateAtmosLinkSetOperation(BinaryWriter writer, CreateAtmosLinkSetOperation operation)

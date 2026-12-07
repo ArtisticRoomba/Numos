@@ -296,13 +296,13 @@ public partial class SimulationViewer
     {
         if (!_frame.HasProject)
         {
-            ImGui.TextDisabled(Locale.GetString("pane-no-project"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("pane-no-project"));
             return true;
         }
 
         if (needsSimulation && _simulation == null)
         {
-            ImGui.TextDisabled(Locale.GetString("pane-no-simulation"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("pane-no-simulation"));
             return true;
         }
 
@@ -400,7 +400,7 @@ public partial class SimulationViewer
         if (!modal.IsVisible)
             return;
 
-        ImGui.TextWrapped(Locale.GetString("layout-reset-confirmation"));
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("layout-reset-confirmation"));
 
         ImGui.Spacing();
         if (ImGui.Button(Locale.GetString("layout-reset-confirm"), new Vector2(140, 0)))

@@ -119,9 +119,7 @@ internal static class NestedSchemas
                type.TypeKind != TypeKind.Error &&
                SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly) &&
                StateSymbols.HasSerializedMembers(type) &&
-               !type.GetAttributes().Any(static attribute =>
-                   attribute.AttributeClass is { } attributeClass &&
-                   PartialTypeModel.GetMetadataName(attributeClass) == SnapshotGenerator.SnapshotOfMetadataName);
+               !type.HasAttribute(SnapshotGenerator.SnapshotOfMetadataName);
     }
 
     /// <summary>

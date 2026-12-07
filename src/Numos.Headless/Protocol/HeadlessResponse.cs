@@ -67,9 +67,14 @@ internal sealed class CommandResult
     public LogInfo? Log { get; init; }
     public DeterminismInfo? Determinism { get; init; }
     public CatalogSolverInfo[]? SolverCatalog { get; init; }
+    public string[]? Layouts { get; init; }
+    public string? DefaultLayout { get; init; }
     public StateMemberInfo[]? Members { get; init; }
     public StateMemberInfo? Member { get; init; }
-    public SimulationComponentInfo[]? Components { get; init; }
+    public ComponentInfo[]? Components { get; init; }
+    public StateMemberInfo[]? ConfigMembers { get; init; }
+    public SolverConfigInfo[]? SolverConfigs { get; init; }
+    public ComponentInfo[]? GasComponentTypes { get; init; }
 }
 
 /// <summary>
@@ -83,10 +88,17 @@ internal sealed class CatalogSolverInfo
     public int? RunsPerSecond { get; init; }
     public int? Interval { get; init; }
     public required bool Added { get; init; }
+
+    /// <summary>
+    ///     The solver configuration keys the stage reads. Left out when it reads none.
+    /// </summary>
+    public string[]? Configurations { get; init; }
+
+    public string? Description { get; init; }
 }
 
 /// <summary>
-///     One state member of a class solver or a simulation component.
+///     One state member of a class solver, a simulation component, a configuration, or a gas component.
 /// </summary>
 internal sealed class StateMemberInfo
 {
@@ -102,11 +114,58 @@ internal sealed class StateMemberInfo
     ///     such as `3 items`.
     /// </summary>
     public required JsonElement Value { get; init; }
+
+    public string? Description { get; init; }
+
+    /// <summary>
+    ///     The lower bound of the member's range, in the member's unit. Left out when the member has none.
+    /// </summary>
+    public double? Minimum { get; init; }
+
+    /// <summary>
+    ///     The upper bound of the member's range, in the member's unit. Left out when the member has none.
+    /// </summary>
+    public double? Maximum { get; init; }
+
+    /// <summary>
+    ///     <see langword="true" /> when <see cref="Minimum" /> itself is out of range. Left out otherwise.
+    /// </summary>
+    public bool? MinimumExclusive { get; init; }
+
+    /// <summary>
+    ///     <see langword="true" /> when <see cref="Maximum" /> itself is out of range. Left out otherwise.
+    /// </summary>
+    public bool? MaximumExclusive { get; init; }
+
+    /// <summary>
+    ///     The element count of a collection member, which tools show read-only. Left out for any other member.
+    /// </summary>
+    public int? ItemCount { get; init; }
 }
 
-internal sealed class SimulationComponentInfo
+/// <summary>
+///     A simulation component of getSimulationComponents, or a gas component type of describeConfig with its
+///     default values.
+/// </summary>
+internal sealed class ComponentInfo
 {
     public required string Key { get; init; }
+    public required StateMemberInfo[] Members { get; init; }
+}
+
+/// <summary>
+///     One solver configuration key of describeConfig.
+/// </summary>
+internal sealed class SolverConfigInfo
+{
+    public required string Key { get; init; }
+
+    /// <summary>
+    ///     Whether the configuration holds an entry under the key. Without one, <see cref="Members" /> shows the
+    ///     registered default, which the stages use.
+    /// </summary>
+    public required bool Present { get; init; }
+
     public required StateMemberInfo[] Members { get; init; }
 }
 

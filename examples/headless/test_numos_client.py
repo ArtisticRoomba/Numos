@@ -65,7 +65,7 @@ class NumosClientTests(unittest.TestCase):
             response = client.call("tick", count=3)
         self.assertEqual(response["result"]["echo"], "tick")
         self.assertEqual([r["id"] for r in self.server.requests], ["1", "2"])
-        self.assertEqual(self.server.requests[1]["protocolVersion"], 2)
+        self.assertEqual(self.server.requests[1]["protocolVersion"], 3)
         self.assertEqual(self.server.requests[1]["count"], 3)
 
     def test_call_raises_numos_error_with_code(self) -> None:
@@ -95,7 +95,7 @@ class NumosClientTests(unittest.TestCase):
     def test_cli_runs_a_script_and_reports_failures(self) -> None:
         script = os.path.join(self._directory.name, "s.jsonl")
         with open(script, "w", encoding="utf-8") as handle:
-            handle.write('{"protocolVersion":2,"id":"a","op":"hello"}\n\n{"protocolVersion":2,"id":"b","op":"fail"}\n')
+            handle.write('{"protocolVersion":3,"id":"a","op":"hello"}\n\n{"protocolVersion":3,"id":"b","op":"fail"}\n')
         self.assertEqual(numos_client.main(["--socket", self.path, "--script", script]), 1)
         self.assertEqual([r["op"] for r in self.server.requests], ["hello", "fail"])
 

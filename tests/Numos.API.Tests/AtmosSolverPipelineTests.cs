@@ -1,5 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -10,12 +12,23 @@ public sealed class AtmosWorldPipelineTests
     [TestCase(AtmosTransportModel.Legacy)]
     public void Defaults_AreTheBuiltInStagesOfTheTransportModel(AtmosTransportModel model)
     {
-        using var world = new AtmosWorld(new AtmosConfig(), model, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Get(model), 20);
 
         Assert.That(
             world.Solvers.Steps,
             Is.EqualTo(ExpectedBuiltInSteps(model)
-                .Select(static step => new AtmosWorldSolverStep(step.Name, step.Kind, step.IsEnabled, null, step.Name is AtmosBuiltInSolvers.Thermodynamics or AtmosBuiltInSolvers.ExplicitThermalTransport or AtmosBuiltInSolvers.ThermalBoundary ? 2 : 1))));
+                .Select(static step => new AtmosWorldSolverStep(
+                    step.Name,
+                    step.Kind,
+                    step.IsEnabled,
+                    AtmosSolverCatalog.TryGet(step.Name, out AtmosSolverDescriptor? descriptor)
+                        ? descriptor.Neighbors?.Key
+                        : null,
+                    step.Name is NumosStages.Thermodynamics
+                        or NumosStages.ExplicitThermalTransport
+                        or NumosStages.ThermalBoundary
+                        ? 2
+                        : 1))));
     }
 
     [Test]
@@ -35,19 +48,19 @@ public sealed class AtmosWorldPipelineTests
         world.CreateSimulation(1, 1, 1);
         int calls = 0;
 
-        Assert.That(world.Solvers.Unregister(AtmosBuiltInSolvers.EulerFlow), Is.True);
+        Assert.That(world.Solvers.Unregister(NumosStages.EulerFlow), Is.True);
         world.Solvers.Register(
-            AtmosBuiltInSolvers.EulerFlow,
+            NumosStages.EulerFlow,
             _ => calls++,
-            before: AtmosBuiltInSolvers.VacuumCleanup);
+            before: NumosStages.VacuumCleanup);
 
         world.Tick();
 
         Assert.Multiple(() =>
         {
             Assert.That(calls, Is.EqualTo(1));
-            Assert.That(world.Solvers.Steps[0].Name, Is.EqualTo(AtmosBuiltInSolvers.EulerFlow));
-            Assert.That(world.Solvers.Steps[0].Kind, Is.EqualTo(AtmosWorldSolverKind.Custom));
+            Assert.That(world.Solvers.Steps[0].Name, Is.EqualTo(NumosStages.EulerFlow));
+            Assert.That(world.Solvers.Steps[0].Kind, Is.EqualTo(AtmosWorldSolverKind.Host));
         });
     }
 
@@ -62,8 +75,8 @@ public sealed class AtmosWorldPipelineTests
                 () => world.Solvers.Register(
                     "both",
                     _ => { },
-                    before: AtmosBuiltInSolvers.Thermodynamics,
-                    after: AtmosBuiltInSolvers.EulerFlow),
+                    before: NumosStages.Thermodynamics,
+                    after: NumosStages.EulerFlow),
                 Throws.ArgumentException);
 
             Assert.That(
@@ -81,7 +94,7 @@ public sealed class AtmosWorldPipelineTests
 
         // Euler flow and explicit-gas-transport are independent stages: disabling grid transport must not silently
         // take portal transport down with it.
-        Assert.That(world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false), Is.True);
+        Assert.That(world.Solvers.SetEnabled(NumosStages.EulerFlow, false), Is.True);
 
         world.Tick();
 
@@ -92,7 +105,7 @@ public sealed class AtmosWorldPipelineTests
     public void DisabledExplicitGasTransport_StopsPortalFlowOnly()
     {
         using var world = CreateTransportWorld(out var source, out var target);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.ExplicitGasTransport, false);
+        world.Solvers.SetEnabled(NumosStages.ExplicitGasTransport, false);
 
         world.Tick();
 
@@ -130,11 +143,11 @@ public sealed class AtmosWorldPipelineTests
     public void ResetToDefaults_RemovesCustomStagesAndRestoresBuiltIns(AtmosTransportModel model)
     {
         using var world = new AtmosWorld();
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
-        world.Solvers.Unregister(AtmosBuiltInSolvers.Thermodynamics);
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
+        world.Solvers.Unregister(NumosStages.Thermodynamics);
         world.Solvers.Register("custom", _ => { });
 
-        world.Solvers.ResetToDefaults(model);
+        world.Solvers.ResetToLayout(NumosLayouts.Get(model));
 
         Assert.That(
             world.Solvers.Steps.Select(static step => (step.Name, step.Kind, step.IsEnabled)),
@@ -144,7 +157,7 @@ public sealed class AtmosWorldPipelineTests
     [Test]
     public void ResetToDefaults_WithoutAModel_InstallsTheEulerStages()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Legacy);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Legacy);
         world.Solvers.Register("custom", _ => { });
 
         world.Solvers.ResetToDefaults();
@@ -155,19 +168,14 @@ public sealed class AtmosWorldPipelineTests
     }
 
     [Test]
-    public void TransportModel_RejectsUndefinedValues()
+    public void Layout_RejectsNull()
     {
         using var world = new AtmosWorld();
 
         Assert.Multiple(() =>
         {
-            Assert.That(
-                () => new AtmosWorld(new AtmosConfig(), (AtmosTransportModel)42),
-                Throws.TypeOf<ArgumentOutOfRangeException>());
-
-            Assert.That(
-                () => world.Solvers.ResetToDefaults((AtmosTransportModel)42),
-                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(() => new AtmosWorld(new AtmosConfig(), null!), Throws.ArgumentNullException);
+            Assert.That(() => world.Solvers.ResetToLayout(null!), Throws.ArgumentNullException);
         });
     }
 
@@ -177,28 +185,27 @@ public sealed class AtmosWorldPipelineTests
         string[] names = model == AtmosTransportModel.Euler
             ?
             [
-                AtmosBuiltInSolvers.EulerFlow,
-                AtmosBuiltInSolvers.VacuumCleanup,
-                AtmosBuiltInSolvers.ExplicitGasTransport,
-                AtmosBuiltInSolvers.Thermodynamics,
-                AtmosBuiltInSolvers.ExplicitThermalTransport,
-                AtmosBuiltInSolvers.ThermalBoundary,
-                AtmosBuiltInSolvers.GasReactions
+                NumosStages.EulerFlow,
+                NumosStages.VacuumCleanup,
+                NumosStages.ExplicitGasTransport,
+                NumosStages.Thermodynamics,
+                NumosStages.ExplicitThermalTransport,
+                NumosStages.ThermalBoundary,
+                NumosStages.GasReactions
             ]
             :
             [
-                AtmosBuiltInSolvers.DerivedRefresh,
-                AtmosBuiltInSolvers.Advection,
-                AtmosBuiltInSolvers.VacuumCleanup,
-                AtmosBuiltInSolvers.ExplicitGasTransport,
-                AtmosBuiltInSolvers.BoundaryFlow,
-                AtmosBuiltInSolvers.Thermodynamics,
-                AtmosBuiltInSolvers.ExplicitThermalTransport,
-                AtmosBuiltInSolvers.ThermalBoundary,
-                AtmosBuiltInSolvers.GasReactions
+                NumosStages.Advection,
+                NumosStages.VacuumCleanup,
+                NumosStages.ExplicitGasTransport,
+                NumosStages.BoundaryFlow,
+                NumosStages.Thermodynamics,
+                NumosStages.ExplicitThermalTransport,
+                NumosStages.ThermalBoundary,
+                NumosStages.GasReactions
             ];
 
-        return names.Select(static name => (name, AtmosWorldSolverKind.BuiltIn, true)).ToArray();
+        return names.Select(static name => (name, AtmosWorldSolverKind.Catalog, true)).ToArray();
     }
 
     private static AtmosWorld CreateTransportWorld(
@@ -207,13 +214,15 @@ public sealed class AtmosWorldPipelineTests
     {
         var config = new AtmosConfig
         {
-            BulkFlowCoefficient = 0.25f,
-            DefaultDiffusionCoefficient = 0f,
-            ThermalConductance = 0f,
-            GasRegistry = [new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20f }]
+            GasRegistry = [new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20f }],
+            SolverConfigurations =
+            {
+                new GasTransportConfig { BulkFlowCoefficient = 0.25f, DefaultDiffusionCoefficient = 0f },
+                new ThermalConfig { ThermalConductance = 0f }
+            }
         };
 
-        var world = new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         var firstChunk = first.CreateAndRegisterChunk(default);

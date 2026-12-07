@@ -1,6 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers;
+using Numos.Solvers.GasReactions;
 
 namespace Numos.Workbench;
 
@@ -9,123 +10,130 @@ namespace Numos.Workbench;
 /// </summary>
 public static class DefaultGases
 {
-    public readonly static GasProperties Hydrogen = new()
-    {
-        Name = "Hydrogen",
-        MolarHeatCapacityAtConstantVolume =
-            AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-        BoilingPoint = 20.4f,
-        CondensationEnabled = true,
-        MolarEnthalpyOfVaporization = 904f,
-        LiquidId = 0,
-        DiffusionCoefficient = 0.02f,
-        MolarMass = 0.002016f,
-        ThermalConductivity = 0.168f
-    };
+    public readonly static GasPreset Hydrogen = Preset(
+        new GasProperties
+        {
+            Name = "Hydrogen",
+            MolarHeatCapacityAtConstantVolume =
+                AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+            LiquidId = 0,
+            MolarMass = 0.002016f
+        },
+        0.02f, 0.168f, 20.4f, 904f);
 
-    public readonly static GasProperties Oxygen = new()
-    {
-        Name = "Oxygen",
-        MolarHeatCapacityAtConstantVolume =
-            AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-        BoilingPoint = 90.2f,
-        CondensationEnabled = true,
-        MolarEnthalpyOfVaporization = 6_820f,
-        LiquidId = 0,
-        DiffusionCoefficient = 0.02f,
-        MolarMass = 0.031998f,
-        ThermalConductivity = 0.024f
-    };
+    public readonly static GasPreset Oxygen = Preset(
+        new GasProperties
+        {
+            Name = "Oxygen",
+            MolarHeatCapacityAtConstantVolume =
+                AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+            LiquidId = 0,
+            MolarMass = 0.031998f
+        },
+        0.02f, 0.024f, 90.2f, 6_820f);
 
-    public readonly static GasProperties Nitrogen = new()
-    {
-        Name = "Nitrogen",
-        MolarHeatCapacityAtConstantVolume =
-            AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-        BoilingPoint = 77.34f,
-        CondensationEnabled = true,
-        MolarEnthalpyOfVaporization = 5_600f,
-        LiquidId = 1,
-        DiffusionCoefficient = 0.02f,
-        MolarMass = 0.028014f,
-        ThermalConductivity = 0.024f
-    };
+    public readonly static GasPreset Nitrogen = Preset(
+        new GasProperties
+        {
+            Name = "Nitrogen",
+            MolarHeatCapacityAtConstantVolume =
+                AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+            LiquidId = 1,
+            MolarMass = 0.028014f
+        },
+        0.02f, 0.024f, 77.34f, 5_600f);
 
-    public readonly static GasProperties CarbonDioxide = new()
-    {
-        Name = "Carbon Dioxide",
-        MolarHeatCapacityAtConstantVolume = 28.2f,
-        BoilingPoint = 194.7f,
-        CondensationEnabled = true,
-        MolarEnthalpyOfVaporization = 9800f,
-        LiquidId = 0,
-        DiffusionCoefficient = 0.02f,
-        MolarMass = 0.04401f,
-        ThermalConductivity = 0.016f
-    };
+    public readonly static GasPreset CarbonDioxide = Preset(
+        new GasProperties
+        {
+            Name = "Carbon Dioxide",
+            MolarHeatCapacityAtConstantVolume = 28.2f,
+            LiquidId = 0,
+            MolarMass = 0.04401f
+        },
+        0.02f, 0.016f, 194.7f, 9800f);
 
-    public readonly static GasProperties NitrousOxide = new()
-    {
-        Name = "Nitrous Oxide",
-        MolarHeatCapacityAtConstantVolume = 30.3f,
-        BoilingPoint = 184.71f,
-        CondensationEnabled = true,
-        MolarEnthalpyOfVaporization = 16_540f,
-        LiquidId = 0,
-        DiffusionCoefficient = 0.02f,
-        MolarMass = 0.044013f,
-        ThermalConductivity = 0.016f
-    };
+    public readonly static GasPreset NitrousOxide = Preset(
+        new GasProperties
+        {
+            Name = "Nitrous Oxide",
+            MolarHeatCapacityAtConstantVolume = 30.3f,
+            LiquidId = 0,
+            MolarMass = 0.044013f
+        },
+        0.02f, 0.016f, 184.71f, 16_540f);
 
-    public readonly static GasProperties Water = new()
-    {
-        Name = "Water Vapour",
-        MolarHeatCapacityAtConstantVolume = 28f,
-        BoilingPoint = 373.15f,
-        CondensationEnabled = true,
-        MolarEnthalpyOfVaporization = 40_657f,
-        LiquidId = 0,
-        DiffusionCoefficient = 0.02f,
-        MolarMass = 0.018015f,
-        ThermalConductivity = 0.0245f
-    };
+    public readonly static GasPreset Water = Preset(
+        new GasProperties
+        {
+            Name = "Water Vapour",
+            MolarHeatCapacityAtConstantVolume = 28f,
+            LiquidId = 0,
+            MolarMass = 0.018015f
+        },
+        0.02f, 0.0245f, 373.15f, 40_657f);
 
 
     /// <summary>
-    ///     Appends the six preset gases and the hydrogen combustion reaction to <paramref name="config" />.
+    ///     The six preset gases in gas-ID order.
+    /// </summary>
+    public readonly static IReadOnlyList<GasPreset> Presets =
+        [Hydrogen, Oxygen, Nitrogen, CarbonDioxide, NitrousOxide, Water];
+
+    /// <summary>
+    ///     Appends the six <see cref="Presets" /> and the hydrogen combustion reaction to <paramref name="config" />.
     /// </summary>
     /// <param name="config">The configuration to extend. Its gas registry should be empty so gas IDs start at 0.</param>
     /// <remarks>
-    ///     The preset <see cref="GasProperties" /> instances are shared by every project that uses them.
+    ///     Each project that uses the presets shares their <see cref="GasPreset.Gas" /> instances. Each gas also
+    ///     gets a <see cref="GasTransportProperties" /> and a <see cref="GasPhaseChange" /> with condensation enabled.
     /// </remarks>
     public static void Apply(AtmosConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
 
-        config.GasRegistry.Add(Hydrogen);
-        config.GasRegistry.Add(Oxygen);
-        config.GasRegistry.Add(Nitrogen);
-        config.GasRegistry.Add(CarbonDioxide);
-        config.GasRegistry.Add(NitrousOxide);
-        config.GasRegistry.Add(Water);
+        foreach (GasPreset preset in Presets)
+            preset.AddTo(config.GasRegistry);
 
         var hydrogenFire = new StandardGasReaction(
             new Dictionary<GasProperties, float>
-                { { Hydrogen, 2 }, { Oxygen, 1 } },
+                { { Hydrogen.Gas, 2 }, { Oxygen.Gas, 1 } },
             new Dictionary<GasProperties, float>
             {
-                { Water, 2 }
+                { Water.Gas, 2 }
             },
             UnitConversions.FromKilojoulePerMole(483.6f),
             1.8e13f,
             UnitConversions.FromKilojoulePerMole(256f),
             new Dictionary<GasProperties, float>
             {
-                { Hydrogen, 1 },
-                { Oxygen, 0.5f }
+                { Hydrogen.Gas, 1 },
+                { Oxygen.Gas, 0.5f }
             },
             true);
 
         config.SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])];
+    }
+
+    // The floats after the gas are the diffusion coefficient, the thermal conductivity, the boiling point, and the
+    // enthalpy of vaporization.
+    private static GasPreset Preset(
+        GasProperties gas, float diffusionCoefficient, float thermalConductivity, float boilingPoint,
+        float molarEnthalpyOfVaporization)
+    {
+        return new GasPreset(
+            gas,
+            [
+                GasComponentEntry.Create(new GasTransportProperties
+                {
+                    DiffusionCoefficient = diffusionCoefficient, ThermalConductivity = thermalConductivity
+                }),
+                GasComponentEntry.Create(new GasPhaseChange
+                {
+                    BoilingPoint = boilingPoint,
+                    CondensationEnabled = true,
+                    MolarEnthalpyOfVaporization = molarEnthalpyOfVaporization
+                })
+            ]);
     }
 }

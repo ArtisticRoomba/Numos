@@ -2,6 +2,10 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Euler;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers.Transport;
 
 namespace Numos.Workbench.Tests;
 
@@ -28,6 +32,17 @@ public sealed class WorkbenchSessionTests
         var session = new WorkbenchSession();
         session.CreateProject(new WorkbenchProjectOptions("Test", 4, 4, 1, includeGases, TickRate: 20));
         return session;
+    }
+
+    private static SolverEditResult Preset(WorkbenchSession session, string layout)
+    {
+        Assert.That(session.TryApplyTransportPreset(layout, out var result), Is.True, layout);
+        return result;
+    }
+
+    private static T? FindSolverConfiguration<T>(AtmosConfig config) where T : class, IAtmosSolverConfiguration
+    {
+        return config.SolverConfigurations.OfType<T>().FirstOrDefault();
     }
 
     [Test]
@@ -215,12 +230,183 @@ public sealed class WorkbenchSessionTests
     {
         using var session = CreateSession();
         session.Config!.GasRegistry.RemoveAt(1);
-        session.ApplyConfigChange(c => c.GasRegistry.Add(DefaultGases.Oxygen), "restore");
+        session.ApplyConfigChange(c => c.GasRegistry.Add(DefaultGases.Oxygen.Gas), "restore");
 
         Assert.Throws<ConfigurationRejectedException>(() =>
             session.ApplyConfigChange(c => c.GasRegistry.RemoveAt(0), "remove hydrogen"));
 
         Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(6));
+    }
+
+    /// <summary>
+    ///     A solver configuration edit made in place must roll back with the rest of a rejected change. The default
+    ///     reactions need hydrogen, so removing it makes the world reject the change.
+    /// </summary>
+    [Test]
+    public void ApplyConfigChange_RestoresSolverConfigurationsWhenRejected()
+    {
+        using var session = CreateSession();
+        var before = session.Config!.SolverConfigurations.ToList();
+
+        Assert.Throws<ConfigurationRejectedException>(() => session.ApplyConfigChange(
+            c =>
+            {
+                AtmosConfigSettings.SetSolverConfiguration(c, new GasTransportConfig { SleepDelay = 1f });
+                AtmosConfigSettings.SetSolverConfiguration(c, new EulerFlowConfig { CourantNumber = 0.3f });
+                c.GasRegistry.RemoveAt(0);
+            },
+            "remove hydrogen"));
+
+        Assert.That(session.Config.SolverConfigurations, Is.EqualTo(before));
+    }
+
+    /// <summary>
+    ///     Copying the applied configuration back into <see cref="WorkbenchSession.Config" /> keeps the gas transport
+    ///     entry. <see cref="WorkbenchSession.SyncConfigFromWorld" /> hands the copy's list to the session config
+    ///     before it copies the scalars, so a copy that removed the entry first lost it.
+    /// </summary>
+    [Test]
+    public void SyncConfigFromWorld_KeepsTheGasTransportEntry()
+    {
+        using var session = CreateSession();
+        var candidate = new AtmosConfig(session.World!.Config);
+        AtmosConfigSettings.SetSolverConfiguration(candidate, new GasTransportConfig { SleepDelay = 1f });
+
+        Assert.That(session.TryApplyConfiguration(candidate, out string? error), Is.True, error);
+        float applied = FindSolverConfiguration<GasTransportConfig>(session.Config!)?.SleepDelay ?? -1f;
+        session.SyncConfigFromWorld();
+        float synced = FindSolverConfiguration<GasTransportConfig>(session.Config!)?.SleepDelay ?? -1f;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(applied, Is.EqualTo(1f));
+            Assert.That(synced, Is.EqualTo(1f));
+        });
+    }
+
+    /// <summary>
+    ///     Reset removes the gas transport and Euler settings, which tools can edit in full, and keeps the reactions.
+    /// </summary>
+    [Test]
+    public void ResetConfiguration_RemovesScalarSolverConfigurationsAndKeepsTheReactions()
+    {
+        using var session = CreateSession();
+        var euler = new EulerFlowConfig { CourantNumber = 0.3f };
+        session.ApplyConfigChange(c =>
+        {
+            c.GlobalTemperature = 310f;
+            AtmosConfigSettings.SetSolverConfiguration(c, new GasTransportConfig { SleepDelay = 1f });
+            AtmosConfigSettings.SetSolverConfiguration(c, euler);
+        });
+        var reactions = FindSolverConfiguration<GasReactionConfig>(session.Config!);
+
+        session.ResetConfiguration();
+
+        var config = session.Config!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(config.GlobalTemperature, Is.EqualTo(AtmosConfigDefaults.GlobalTemperature));
+            Assert.That(FindSolverConfiguration<GasTransportConfig>(config), Is.Null);
+            Assert.That(
+                session.World!.Config.TryGetSolverConfiguration(GasTransportConfig.ConfigurationKey, out GasTransportConfig? _),
+                Is.False);
+            Assert.That(FindSolverConfiguration<EulerFlowConfig>(config), Is.Null);
+            Assert.That(reactions, Is.Not.Null);
+            Assert.That(
+                FindSolverConfiguration<GasReactionConfig>(config)!.StandardReactions,
+                Is.EqualTo(reactions!.StandardReactions));
+        });
+    }
+
+    /// <summary>
+    ///     Reset puts the thermal settings back to their defaults, the same as the scalar settings.
+    /// </summary>
+    [Test]
+    public void ResetConfiguration_ResetsThermalSettings()
+    {
+        using var session = CreateSession();
+        session.ApplyConfigChange(c =>
+            AtmosConfigSettings.SetSolverConfiguration(c, new ThermalConfig { ThermalConductance = 0.4f }));
+
+        session.ResetConfiguration();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(FindSolverConfiguration<ThermalConfig>(session.Config!), Is.Null);
+            Assert.That(
+                session.World!.Config.TryGetSolverConfiguration(ThermalConfig.ConfigurationKey, out ThermalConfig? _),
+                Is.False);
+        });
+    }
+
+    /// <summary>
+    ///     Reset puts the flame and conductivity settings back to their defaults and keeps the reactions.
+    /// </summary>
+    [Test]
+    public void ResetConfiguration_ResetsFlameSettingsAndKeepsTheReactions()
+    {
+        using var session = CreateSession();
+        var current = FindSolverConfiguration<GasReactionConfig>(session.Config!)!;
+        int reactionCount = current.Count;
+        session.ApplyConfigChange(c => AtmosConfigSettings.SetSolverConfiguration(
+            c,
+            new GasReactionConfig(current) { FlameSpeedScale = 2f, DefaultThermalConductivity = 0.3f }));
+
+        session.ResetConfiguration();
+
+        var applied = session.World!.Config.TryGetSolverConfiguration(
+            GasReactionConfig.ConfigurationKey,
+            out GasReactionConfig? reactions)
+            ? reactions
+            : null;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reactionCount, Is.GreaterThan(0));
+            Assert.That(applied, Is.Not.Null);
+            Assert.That(applied!.Count, Is.EqualTo(reactionCount));
+            Assert.That(applied.FlameSpeedScale, Is.EqualTo(GasReactionConfig.Default.FlameSpeedScale));
+            Assert.That(applied.DefaultThermalConductivity, Is.EqualTo(GasReactionConfig.Default.DefaultThermalConductivity));
+        });
+    }
+
+    /// <summary>
+    ///     An edit that touches only the flame settings leaves the reactions of the applied entry alone.
+    /// </summary>
+    [Test]
+    public void ApplyConfigChange_FlameEditKeepsTheReactions()
+    {
+        using var session = CreateSession();
+        var current = FindSolverConfiguration<GasReactionConfig>(session.Config!)!;
+
+        session.ApplyConfigChange(c => AtmosConfigSettings.SetSolverConfiguration(
+            c,
+            new GasReactionConfig(current) { IgnitionTransferEnabled = false }));
+
+        var applied = FindSolverConfiguration<GasReactionConfig>(session.Config!)!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(applied.Count, Is.EqualTo(current.Count));
+            Assert.That(applied.IgnitionTransferEnabled, Is.False);
+        });
+    }
+
+    /// <summary>
+    ///     Copying the applied configuration back into <see cref="WorkbenchSession.Config" /> keeps the thermal entry.
+    /// </summary>
+    [Test]
+    public void SyncConfigFromWorld_KeepsTheThermalEntry()
+    {
+        using var session = CreateSession();
+        var candidate = new AtmosConfig(session.World!.Config);
+        AtmosConfigSettings.SetSolverConfiguration(candidate, new ThermalConfig { ThermalConductance = 0.4f });
+
+        Assert.That(session.TryApplyConfiguration(candidate, out string? error), Is.True, error);
+        session.SyncConfigFromWorld();
+
+        Assert.That(
+            FindSolverConfiguration<ThermalConfig>(session.Config!)?.ThermalConductance,
+            Is.EqualTo(0.4f));
     }
 
     [Test]
@@ -251,27 +437,27 @@ public sealed class WorkbenchSessionTests
     }
 
     [Test]
-    public void ApplyTransportPreset_SwapsTransportStagesAndKeepsTheRest()
+    public void TryApplyTransportPreset_SwapsTransportStagesAndKeepsTheRest()
     {
         using var session = CreateSession();
         session.SetSolverEnabled("thermodynamics", false);
 
-        Assert.That(session.ApplyTransportPreset(AtmosTransportModel.Legacy).Applied, Is.True);
-        Assert.That(session.ApplyTransportPreset(AtmosTransportModel.Legacy).Applied, Is.False);
+        Assert.That(Preset(session, NumosLayouts.Legacy.Name).Applied, Is.True);
+        Assert.That(Preset(session, NumosLayouts.Legacy.Name).Applied, Is.False);
         var legacy = session.GetSolverSteps();
-        Assert.That(session.ApplyTransportPreset(AtmosTransportModel.Euler).Applied, Is.True);
+        Assert.That(Preset(session, NumosLayouts.Euler.Name).Applied, Is.True);
         var euler = session.GetSolverSteps();
 
         Assert.Multiple(() =>
         {
             Assert.That(
                 legacy.Select(static step => step.Name),
-                Is.EqualTo(AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Legacy)));
+                Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Legacy).Stages));
 
             Assert.That(legacy.Single(static step => step.Name == "thermodynamics").IsEnabled, Is.False);
             Assert.That(
                 euler.Select(static step => step.Name),
-                Is.EqualTo(AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Euler)));
+                Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Euler).Stages));
 
             Assert.That(euler.Single(static step => step.Name == "thermodynamics").IsEnabled, Is.False);
         });
@@ -323,7 +509,7 @@ public sealed class WorkbenchSessionTests
             session.AddChunk(default);
             session.AddVoxelGas(session.GetCell(default, 0, 0, 0), 0, 5f, 300f);
             session.Tick(3);
-            session.ApplyTransportPreset(AtmosTransportModel.Legacy);
+            session.TryApplyTransportPreset(NumosLayouts.Legacy.Name, out _);
             session.Tick(5);
             expected = session.World!.ComputeStateHash();
             session.SaveReplay(path);
@@ -543,7 +729,7 @@ public sealed class WorkbenchSessionTests
     {
         using var session = CreateSession();
         session.Config!.GasRegistry.RemoveAt(1);
-        session.ApplyConfigChange(c => c.GasRegistry.Add(DefaultGases.Oxygen), "restore");
+        session.ApplyConfigChange(c => c.GasRegistry.Add(DefaultGases.Oxygen.Gas), "restore");
         var live = session.Config;
 
         var accepted = new AtmosConfig(session.World!.Config) { GlobalTemperature = 305f };
@@ -583,11 +769,11 @@ public sealed class WorkbenchSessionTests
         Assert.Multiple(() =>
         {
             Assert.That(operations, Is.GreaterThan(0));
+            // An ignition records a wake and one write each for the source temperature and the source volume.
+            var last = session.Timeline.Operations[operations - 1].Operation as AtmosWorldSimulationOperation;
             Assert.That(
-                session.Timeline.Operations[operations - 1].Operation,
-                Is.TypeOf<AtmosWorldSimulationOperation>()
-                    .With.Property(nameof(AtmosWorldSimulationOperation.Operation))
-                    .TypeOf<SetIgnitionSourceOperation>());
+                (last?.Operation as WriteChunkFieldOperation)?.Key,
+                Is.EqualTo(ReactionIgnition.Fields.SourceVolume.Key));
 
             Assert.That(() => session.IgniteVoxel(cell, 900f, 0.01f), Throws.InvalidOperationException);
         });

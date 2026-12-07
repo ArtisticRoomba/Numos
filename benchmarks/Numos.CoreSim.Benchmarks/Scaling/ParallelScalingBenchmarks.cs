@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using Numos.CoreSim.Benchmarks.Infrastructure;
 using Numos.CoreSim.Solvers.Pipeline;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
@@ -24,7 +25,7 @@ public class ParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        LegacyFlow.Reset();
     }
 
     /// <summary>
@@ -33,7 +34,7 @@ public class ParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Advection_MultiChunkParallelWorkerScaling_Transient()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 }
 
@@ -51,21 +52,25 @@ public class BoundaryParallelScalingBenchmarks : ScalingBenchmarkBase
     };
 
     /// <summary>
-    ///     Restores state and produces boundary events outside the measurement.
+    ///     Restores the initial state outside the measurement.
     /// </summary>
     [IterationSetup]
-    public void PrepareBoundaryEvents()
+    public void ResetTransient()
     {
-        Workload.Reset(Workload.BoundaryFlowStep);
+        LegacyBoundary.Reset();
     }
 
     /// <summary>
-    ///     Measures transient boundary flow across 128 dense 8×8×8 chunks with 32 gases.
+    ///     Measures transient advection and boundary flow across 128 dense 8×8×8 chunks with 32 gases.
     /// </summary>
+    /// <remarks>
+    ///     <c>boundary-flow</c> reads only events that <c>advection</c> wrote in the same tick, so the producer runs
+    ///     in the measurement. Subtract <see cref="ParallelScalingBenchmarks" /> to isolate the consumer.
+    /// </remarks>
     [Benchmark]
     public void Boundary_MultiChunkParallelWorkerScaling_Transient()
     {
-        Workload.BoundaryFlowStep.Solver(Workload.Context);
+        LegacyBoundary.Run();
     }
 }
 
@@ -89,7 +94,7 @@ public class DenseChunkParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        LegacyFlow.Reset();
     }
 
     /// <summary>
@@ -98,7 +103,7 @@ public class DenseChunkParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Advection_DenseChunkParallelWorkerScaling_Transient()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 }
 
@@ -109,7 +114,8 @@ public class DenseChunkParallelScalingBenchmarks : ScalingBenchmarkBase
 /// <remarks>
 ///     As advection does, the Euler stage sets its schedule from <see cref="ParallelPhase.WorkerCount" />. Thus the
 ///     <c>DOTNET_PROCESSOR_COUNT</c> jobs set the thread count and also the selection between full chunks and tiles.
-///     This benchmark does not set <see cref="ParallelPhase.WorkerCountOverride" />. Each chunk starts with the
+///     This benchmark does not set <see cref="ParallelPhase.WorkerCountOverride" />. The stage runs in a world
+///     (<see cref="WorldEulerWorkload" />). Each chunk starts with the
 ///     pressure and temperature checkerboard of the workload, so all of the grid is active.
 /// </remarks>
 [ParallelScalingConfig]
@@ -129,7 +135,7 @@ public class EulerParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Euler.Reset();
     }
 
     /// <summary>
@@ -138,7 +144,7 @@ public class EulerParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void EulerFlow_MultiChunkParallelWorkerScaling_Transient()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        Euler.Run();
     }
 }
 
@@ -163,7 +169,7 @@ public class DenseChunkEulerParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Euler.Reset();
     }
 
     /// <summary>
@@ -172,7 +178,7 @@ public class DenseChunkEulerParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void EulerFlow_DenseChunkParallelWorkerScaling_Transient()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        Euler.Run();
     }
 }
 
@@ -196,7 +202,7 @@ public class ThermodynamicsParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Thermal.Reset();
     }
 
     /// <summary>
@@ -205,7 +211,7 @@ public class ThermodynamicsParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Thermodynamics_MultiChunkParallelWorkerScaling_Transient()
     {
-        Workload.ThermodynamicsStep.Solver(Workload.Context);
+        Thermal.Run();
     }
 }
 
@@ -230,7 +236,7 @@ public class DenseChunkThermodynamicsParallelScalingBenchmarks : ScalingBenchmar
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Thermal.Reset();
     }
 
     /// <summary>
@@ -239,7 +245,7 @@ public class DenseChunkThermodynamicsParallelScalingBenchmarks : ScalingBenchmar
     [Benchmark]
     public void Thermodynamics_DenseChunkParallelWorkerScaling_Transient()
     {
-        Workload.ThermodynamicsStep.Solver(Workload.Context);
+        Thermal.Run();
     }
 }
 
@@ -263,7 +269,7 @@ public class ReactionParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Reaction.Reset();
     }
 
     /// <summary>
@@ -272,7 +278,7 @@ public class ReactionParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Reactions_MultiChunkParallelWorkerScaling_Transient()
     {
-        Workload.ReactionsStep.Solver(Workload.Context);
+        Reaction.Run();
     }
 }
 
@@ -297,7 +303,7 @@ public class DenseChunkReactionParallelScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Reaction.Reset();
     }
 
     /// <summary>
@@ -306,6 +312,6 @@ public class DenseChunkReactionParallelScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Reactions_DenseChunkParallelWorkerScaling_Transient()
     {
-        Workload.ReactionsStep.Solver(Workload.Context);
+        Reaction.Run();
     }
 }

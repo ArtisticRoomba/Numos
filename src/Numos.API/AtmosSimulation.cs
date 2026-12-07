@@ -2,7 +2,6 @@ using JetBrains.Annotations;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -37,25 +36,32 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunkWidth">The number of voxels along each chunk's local x-axis.</param>
     /// <param name="chunkHeight">The number of voxels along each chunk's local y-axis.</param>
     /// <param name="chunkDepth">The number of voxels along each chunk's local z-axis.</param>
-    /// <param name="transportModel">
-    ///     Which built-in stages the private world runs to move gas between voxels. See
-    ///     <see cref="AtmosWorld(AtmosConfig, AtmosTransportModel)" />.
+    /// <param name="layout">
+    ///     The stages the private world starts with, or <see langword="null" /> for
+    ///     <see cref="AtmosSolverLayoutCatalog.Default" />.
     /// </param>
     /// <param name="tickRate">
     ///     Ticks per second of the private world. See <see cref="AtmosWorld.TickRate" />.
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     A chunk dimension is zero or negative, the combined voxel count exceeds
-    ///     <see cref="ushort.MaxValue" />, <paramref name="transportModel" /> is not a defined model, or
-    ///     <paramref name="tickRate" /> is not a multiple of 20 from 20 to 100000.
+    ///     <see cref="ushort.MaxValue" />, or <paramref name="tickRate" /> is not a multiple of 20 from 20 to 100000.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <paramref name="layout" /> is <see langword="null" /> and no default layout is registered, because the
+    ///     generated <c>NumosModule.EnsureRegistered()</c> of the assembly that registers it has not run. Or a stage of
+    ///     the layout has no <see cref="AtmosSolverCatalog" /> entry.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
     /// </exception>
     public AtmosSimulation(
         int chunkWidth = AtmosChunkConstants.DefaultWidth,
         int chunkHeight = AtmosChunkConstants.DefaultHeight,
         int chunkDepth = AtmosChunkConstants.DefaultDepth,
-        AtmosTransportModel transportModel = AtmosTransportModel.Euler,
+        AtmosSolverLayout? layout = null,
         int tickRate = AtmosWorld.DefaultTickRate)
-        : this(new AtmosConfig(), chunkWidth, chunkHeight, chunkDepth, transportModel, tickRate)
+        : this(new AtmosConfig(), chunkWidth, chunkHeight, chunkDepth, layout, tickRate)
     {
     }
 
@@ -69,9 +75,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunkWidth">The number of voxels along each chunk's local x-axis.</param>
     /// <param name="chunkHeight">The number of voxels along each chunk's local y-axis.</param>
     /// <param name="chunkDepth">The number of voxels along each chunk's local z-axis.</param>
-    /// <param name="transportModel">
-    ///     Which built-in stages the private world runs to move gas between voxels. See
-    ///     <see cref="AtmosWorld(AtmosConfig, AtmosTransportModel)" />.
+    /// <param name="layout">
+    ///     The stages the private world starts with, or <see langword="null" /> for
+    ///     <see cref="AtmosSolverLayoutCatalog.Default" />.
     /// </param>
     /// <param name="tickRate">
     ///     Ticks per second of the private world. See <see cref="AtmosWorld.TickRate" />.
@@ -79,17 +85,29 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     A chunk dimension is zero or negative, the combined voxel count exceeds
-    ///     <see cref="ushort.MaxValue" />, <paramref name="transportModel" /> is not a defined model, or
-    ///     <paramref name="tickRate" /> is not a multiple of 20 from 20 to 100000.
+    ///     <see cref="ushort.MaxValue" />, or <paramref name="tickRate" /> is not a multiple of 20 from 20 to 100000.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <paramref name="layout" /> is <see langword="null" /> and no default layout is registered, because the
+    ///     generated <c>NumosModule.EnsureRegistered()</c> of the assembly that registers it has not run. Or a stage of
+    ///     the layout has no <see cref="AtmosSolverCatalog" /> entry.
+    /// </exception>
+    /// <exception cref="InvalidDataException">
+    ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
     /// </exception>
     public AtmosSimulation(
         AtmosConfig config,
         int chunkWidth = AtmosChunkConstants.DefaultWidth,
         int chunkHeight = AtmosChunkConstants.DefaultHeight,
         int chunkDepth = AtmosChunkConstants.DefaultDepth,
-        AtmosTransportModel transportModel = AtmosTransportModel.Euler,
+        AtmosSolverLayout? layout = null,
         int tickRate = AtmosWorld.DefaultTickRate)
-        : this(new AtmosWorld(config, transportModel, tickRate), true, chunkWidth, chunkHeight, chunkDepth)
+        : this(
+            CreateOwnedWorld(config, chunkWidth, chunkHeight, chunkDepth, layout, tickRate),
+            true,
+            chunkWidth,
+            chunkHeight,
+            chunkDepth)
     {
     }
 
@@ -113,7 +131,8 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </summary>
     /// <remarks>
     ///     Without registration, <paramref name="requestedRegistration" /> must hold the identifier the world will
-    ///     give the simulation when it takes the slot itself.
+    ///     give the simulation when it takes the slot itself. When <paramref name="ownsWorld" /> is set and the
+    ///     constructor throws, it disposes <paramref name="world" />, because the caller gets no simulation that could.
     /// </remarks>
     private AtmosSimulation(
         AtmosWorld world,
@@ -125,37 +144,86 @@ public sealed partial class AtmosSimulation : IDisposable
         bool register)
     {
         ArgumentNullException.ThrowIfNull(world);
+        try
+        {
+            ValidateChunkDimensions(chunkWidth, chunkHeight, chunkDepth);
+
+            _chunkWidth = chunkWidth;
+            _chunkHeight = chunkHeight;
+            _chunkDepth = chunkDepth;
+            _ownsWorld = ownsWorld;
+            World = world;
+            _kernel = new AtmosKernel(chunkWidth, chunkHeight, chunkDepth, world.LifecycleClock);
+            _kernel.SetAtmosConfig(world.Config);
+            Id = register ? world.RegisterSimulation(this, requestedRegistration) : requestedRegistration!.Value;
+        }
+        catch (Exception constructionFailure)
+        {
+            if (!ownsWorld)
+                throw;
+
+            try
+            {
+                world.Dispose();
+            }
+            catch (Exception disposeFailure)
+            {
+                throw new AggregateException(constructionFailure, disposeFailure);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    ///     Validates the arguments, then creates the world that the simulation will own.
+    /// </summary>
+    /// <remarks>
+    ///     The checks run before the world exists, so a bad argument creates no world and no stage instance. They
+    ///     also run before the default layout lookup, so a bad argument is reported first even when no default exists.
+    /// </remarks>
+    private static AtmosWorld CreateOwnedWorld(
+        AtmosConfig config,
+        int chunkWidth,
+        int chunkHeight,
+        int chunkDepth,
+        AtmosSolverLayout? layout,
+        int tickRate)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ValidateChunkDimensions(chunkWidth, chunkHeight, chunkDepth);
+        AtmosWorld.ValidateTickRate(tickRate, nameof(tickRate));
+        return new AtmosWorld(config, layout ?? AtmosSolverLayoutCatalog.RequireDefault(), tickRate);
+    }
+
+    private static void ValidateChunkDimensions(int chunkWidth, int chunkHeight, int chunkDepth)
+    {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkWidth);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkHeight);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(chunkDepth);
-        if (chunkWidth > AtmosChunkConstants.MaximumVoxelCount ||
-            chunkHeight > AtmosChunkConstants.MaximumVoxelCount ||
-            chunkDepth > AtmosChunkConstants.MaximumVoxelCount)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(chunkWidth),
-                chunkWidth,
-                $"No chunk dimension may exceed {AtmosChunkConstants.MaximumVoxelCount}.");
-        }
+        ThrowIfOverMaximum(chunkWidth, nameof(chunkWidth));
+        ThrowIfOverMaximum(chunkHeight, nameof(chunkHeight));
+        ThrowIfOverMaximum(chunkDepth, nameof(chunkDepth));
 
         long voxelCount = (long)chunkWidth * chunkHeight * chunkDepth;
         if (voxelCount > AtmosChunkConstants.MaximumVoxelCount)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(chunkWidth),
-                chunkWidth,
-                $"Chunk dimensions contain {voxelCount} voxels, but at most " +
-                $"{AtmosChunkConstants.MaximumVoxelCount} are supported.");
+                $"{nameof(chunkWidth)} {chunkWidth}, {nameof(chunkHeight)} {chunkHeight}, and {nameof(chunkDepth)} " +
+                $"{chunkDepth} give {voxelCount} voxels, but at most {AtmosChunkConstants.MaximumVoxelCount} are supported.");
         }
+    }
 
-        _chunkWidth = chunkWidth;
-        _chunkHeight = chunkHeight;
-        _chunkDepth = chunkDepth;
-        _ownsWorld = ownsWorld;
-        World = world;
-        _kernel = new AtmosKernel(chunkWidth, chunkHeight, chunkDepth);
-        _kernel.SetAtmosConfig(world.Config);
-        Id = register ? world.RegisterSimulation(this, requestedRegistration) : requestedRegistration!.Value;
+    private static void ThrowIfOverMaximum(int dimension, string parameterName)
+    {
+        if (dimension > AtmosChunkConstants.MaximumVoxelCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                parameterName,
+                dimension,
+                $"No chunk dimension may exceed {AtmosChunkConstants.MaximumVoxelCount}.");
+        }
     }
 
     /// <summary>
@@ -212,10 +280,18 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     The simulation-owned grid state: chunk data and rollback solver arrays.
+    ///     The simulation-owned grid state: chunk data, rollback solver arrays, and simulation components.
     /// </summary>
     [NumosSerialize("Checkpoint")]
-    internal AtmosSimulationCheckpoint KernelCheckpoint => _kernel.CaptureCheckpoint();
+    internal AtmosSimulationCheckpoint GridCheckpoint
+    {
+        get
+        {
+            var checkpoint = _kernel.CaptureCheckpoint();
+            checkpoint.SimulationComponents = CaptureComponentCheckpoints();
+            return checkpoint;
+        }
+    }
 
     /// <summary>
     ///     Kernel accessor for the dangerous API.
@@ -293,59 +369,6 @@ public sealed partial class AtmosSimulation : IDisposable
         {
             ThrowIfDisposed();
             return _kernel.TickCount;
-        }
-    }
-
-    /// <summary>
-    ///     Gets the timestamp ticks spent on cross-chunk boundary flow during the latest call to
-    ///     <see cref="Update(float)" />.
-    /// </summary>
-    /// <remarks>
-    ///     This profiling counter comes from <see cref="System.Diagnostics.Stopwatch.GetTimestamp" />. It is neither a
-    ///     simulation-tick count nor a duration in <see cref="TimeSpan" /> ticks. Convert it using
-    ///     <see cref="System.Diagnostics.Stopwatch.Frequency" />. The value is the total across all fixed steps in
-    ///     that update. Direct <see cref="Tick" /> calls add to it until the next update resets it.
-    /// </remarks>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    [PublicAPI]
-    public long LastBoundaryTicks
-    {
-        get
-        {
-            ThrowIfDisposed();
-            return _kernel.LastBoundaryTicks;
-        }
-    }
-
-    /// <summary>
-    ///     Gets what the <see cref="AtmosBuiltInSolvers.EulerFlow" /> stage did to this simulation during its latest
-    ///     run.
-    /// </summary>
-    /// <remarks>
-    ///     A measurement for profiling and tuning, not simulation state: it is not checkpointed, a restore resets it
-    ///     to all zeros, and it stays all zeros while the pipeline runs the legacy transport model
-    ///     (<see cref="AtmosTransportModel.Legacy" />) or the stage is disabled. The substep count is the number to
-    ///     watch: it scales with the fastest signal in the simulation, and
-    ///     <see cref="AtmosFlowDiagnostics.SubstepCapEngaged" /> says when
-    ///     <see cref="EulerFlowConfig.MaxSubstepsPerSecond" /> cut a run short. The stage runs every 16 ticks at
-    ///     960 Hz by default, and the value stays the same on the ticks between runs.
-    /// </remarks>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    /// <example>
-    ///     <code>
-    /// simulation.Tick();
-    /// AtmosFlowDiagnostics flow = simulation.LastFlowDiagnostics;
-    /// if (flow.SubstepCapEngaged)
-    ///     Log($"flow fell behind: {flow.Substeps} substeps covered {flow.SimulatedSeconds:F4} s");
-    ///     </code>
-    /// </example>
-    [PublicAPI]
-    public AtmosFlowDiagnostics LastFlowDiagnostics
-    {
-        get
-        {
-            ThrowIfDisposed();
-            return _kernel.LastFlowDiagnostics;
         }
     }
 
@@ -581,17 +604,7 @@ public sealed partial class AtmosSimulation : IDisposable
 
     private static AtmosChunkHandle[] CreateSortedHandles(Int3[] positions)
     {
-        Array.Sort(
-            positions,
-            static (left, right) =>
-            {
-                int x = left.X.CompareTo(right.X);
-                if (x != 0)
-                    return x;
-
-                int y = left.Y.CompareTo(right.Y);
-                return y != 0 ? y : left.Z.CompareTo(right.Z);
-            });
+        Array.Sort(positions, Int3.CompareXYZ);
 
         var handles = new AtmosChunkHandle[positions.Length];
         for (int index = 0; index < positions.Length; index++)
@@ -664,73 +677,12 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Returns the bulk velocity of the gas in one voxel addressed by its flat local index.
-    /// </summary>
-    /// <param name="chunk">The chunk containing the voxel.</param>
-    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
-    /// <returns>The voxel's velocity in metres per second (m/s), or zero for a vacuum voxel.</returns>
-    /// <remarks>
-    ///     <para>
-    ///         Velocity is not stored. It is the voxel's total momentum (see
-    ///         <see cref="SetVoxelMomentum(AtmosChunkHandle, ushort, float, float, float)" />) divided by the mass of
-    ///         the gas currently in it, where each gas weighs its registered <see cref="GasProperties.MolarMass" /> or
-    ///         <see cref="AtmosConfig.ReferenceMolarMass" /> when none is set. Adding gas at rest therefore lowers
-    ///         the velocity without any momentum write.
-    ///     </para>
-    ///     <para>
-    ///         The read happens under the simulation state gate, so it is consistent with the voxel's gas amounts at
-    ///         that instant. For a whole chunk, request <see cref="AtmosChunkSnapshotFields.Velocity" /> through
-    ///         <see cref="TryGetChunkSnapshot(AtmosChunkHandle, AtmosChunkVersion, AtmosChunkSnapshotFields, out AtmosChunkSnapshot)" />
-    ///         instead of calling this per voxel.
-    ///     </para>
-    /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    /// <example>
-    ///     Read back a velocity set through momentum:
-    ///     <code>
-    /// simulation.AddGasToVoxel(chunk, 0, "Air", 10f, 293.15f);
-    /// float mass = 10f * airMolarMass; // kg, from the registry's kg/mol
-    /// simulation.SetVoxelMomentum(chunk, 0, mass * 2f, 0f, 0f);
-    /// AtmosVoxelVelocity velocity = simulation.GetVoxelVelocity(chunk, 0); // (2, 0, 0) m/s
-    ///     </code>
-    /// </example>
-    [PublicAPI]
-    public AtmosVoxelVelocity GetVoxelVelocity(AtmosChunkHandle chunk, ushort localVoxelIndex)
-    {
-        ThrowIfDisposed();
-        _kernel.GetVoxelVelocity(chunk.Position, localVoxelIndex, out float x, out float y, out float z);
-        return new AtmosVoxelVelocity(x, y, z);
-    }
-
-    /// <summary>
-    ///     Returns the bulk velocity of the gas in one voxel addressed by local coordinates.
-    /// </summary>
-    /// <param name="chunk">The chunk containing the voxel.</param>
-    /// <param name="x">The zero-based local x-coordinate.</param>
-    /// <param name="y">The zero-based local y-coordinate.</param>
-    /// <param name="z">The zero-based local z-coordinate.</param>
-    /// <returns>The voxel's velocity in metres per second (m/s), or zero for a vacuum voxel.</returns>
-    /// <remarks>Same contract as <see cref="GetVoxelVelocity(AtmosChunkHandle, ushort)" />.</remarks>
-    /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    [PublicAPI]
-    public AtmosVoxelVelocity GetVoxelVelocity(AtmosChunkHandle chunk, int x, int y, int z)
-    {
-        ThrowIfDisposed();
-        _kernel.GetVoxelVelocity(chunk.Position, x, y, z, out float velocityX, out float velocityY, out float velocityZ);
-        return new AtmosVoxelVelocity(velocityX, velocityY, velocityZ);
-    }
-
-    /// <summary>
-    ///     Returns a detached snapshot when a chunk changed or holds rollback chunk field storage.
+    ///     Returns a detached snapshot when a chunk's version differs from a known one.
     /// </summary>
     /// <remarks>
-    ///     Writes to <see cref="ChunkField{T}" /> storage cannot advance chunk revisions. Numos therefore copies chunks
-    ///     that hold rollback fields on every request. The field-selecting overload keeps revision filtering for
-    ///     physical fields.
+    ///     The snapshot holds every field, the rollback <see cref="ChunkField{T}" /> storage included. A stage that
+    ///     writes a rollback field marks the chunk changed (<see cref="AtmosSolverChunk.MarkChanged" />), so an
+    ///     unchanged version means unchanged solver arrays too.
     /// </remarks>
     /// <param name="chunk">A handle identifying the chunk to inspect.</param>
     /// <param name="knownVersion">The version held by the caller, or <see langword="default" /> for no version.</param>
@@ -749,14 +701,13 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Returns selected detached fields when a chunk changed or the request includes captured solver arrays.
+    ///     Returns selected detached fields when a chunk's version differs from a known one.
     /// </summary>
     /// <remarks>
     ///     Version comparison and field copies are serialized with simulation ticks and direct API mutations. A
     ///     successful result is therefore a consistent snapshot for the returned version. Pass a default known
-    ///     version when expanding a cached snapshot with more fields.
-    ///     A request that includes <see cref="AtmosChunkSnapshotFields.SolverArrays" /> copies chunks holding rollback
-    ///     <see cref="ChunkField{T}" /> storage on every call, because field writes cannot update chunk revisions.
+    ///     version when expanding a cached snapshot with more fields. The version also covers the rollback
+    ///     <see cref="ChunkField{T}" /> storage that <see cref="AtmosChunkSnapshotFields.SolverArrays" /> copies.
     /// </remarks>
     /// <param name="chunk">A handle identifying the chunk to inspect.</param>
     /// <param name="knownVersion">The version held by the caller, or <see langword="default" /> for no version.</param>
@@ -783,8 +734,6 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <remarks>
     ///     Version checks and requested field copies run under one state gate. The result omits handles that were
     ///     unregistered after a detached handle enumeration. Duplicate positions are rejected.
-    ///     Requests that include rollback chunk field storage are copied even when the known version matches,
-    ///     because field writes cannot advance chunk revisions.
     /// </remarks>
     /// <param name="requests">Conditional per-chunk field requests.</param>
     /// <returns>The coherent tick count and changed detached chunk snapshots.</returns>
@@ -925,86 +874,6 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Stores the total momentum of the gas in one voxel addressed by its flat local index and wakes its chunk.
-    /// </summary>
-    /// <param name="chunk">A handle identifying the target chunk.</param>
-    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
-    /// <param name="momentumX">Total x-momentum of the voxel's gas, in kilogram metres per second (kg·m/s).</param>
-    /// <param name="momentumY">Total y-momentum of the voxel's gas, in kilogram metres per second (kg·m/s).</param>
-    /// <param name="momentumZ">Total z-momentum of the voxel's gas, in kilogram metres per second (kg·m/s).</param>
-    /// <remarks>
-    ///     <para>
-    ///         The value is the momentum of everything in the voxel, not a velocity: to set a velocity, multiply it
-    ///         by the voxel's gas mass. Adding gas later keeps the stored momentum and lowers the implied velocity.
-    ///     </para>
-    ///     <para>
-    ///         A write to a solid or void voxel, or to a voxel that currently holds no gas, is ignored and not
-    ///         recorded, because an empty voxel always reads as zero momentum. Inject gas first, then set momentum.
-    ///         Removing the last of a voxel's gas later zeroes its momentum again.
-    ///     </para>
-    ///     <para>
-    ///         Non-finite components are rejected before any of that, like a non-finite amount passed to
-    ///         <see cref="AddGasToVoxel(AtmosChunkHandle, ushort, int, float, float)" />: NaN or infinite momentum
-    ///         would poison every voxel the flow solver pushes it into.
-    ///     </para>
-    ///     <para>
-    ///         While the world is recording, a successful write is recorded as an external operation. A call made
-    ///         from inside a solver callback is applied but not recorded, since it is derived work that replay
-    ///         regenerates.
-    ///     </para>
-    /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or a momentum component is NaN or infinite.
-    /// </exception>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    /// <example>
-    ///     Give 10 mol of air in voxel 0 a velocity of 2 m/s along +x:
-    ///     <code>
-    /// simulation.AddGasToVoxel(chunk, 0, "Air", 10f, 293.15f);
-    /// float mass = 10f * airMolarMass; // kg, from the registry's kg/mol
-    /// simulation.SetVoxelMomentum(chunk, 0, mass * 2f, 0f, 0f);
-    ///     </code>
-    /// </example>
-    [PublicAPI]
-    public void SetVoxelMomentum(
-        AtmosChunkHandle chunk, ushort localVoxelIndex,
-        float momentumX, float momentumY, float momentumZ)
-    {
-        ThrowIfDisposed();
-        _kernel.SetVoxelMomentum(chunk.Position, localVoxelIndex, momentumX, momentumY, momentumZ);
-    }
-
-    /// <summary>
-    ///     Stores the total momentum of the gas in one voxel addressed by local coordinates and wakes its chunk.
-    /// </summary>
-    /// <param name="chunk">A handle identifying the target chunk.</param>
-    /// <param name="x">The zero-based local x-coordinate.</param>
-    /// <param name="y">The zero-based local y-coordinate.</param>
-    /// <param name="z">The zero-based local z-coordinate.</param>
-    /// <param name="momentumX">Total x-momentum of the voxel's gas, in kilogram metres per second (kg·m/s).</param>
-    /// <param name="momentumY">Total y-momentum of the voxel's gas, in kilogram metres per second (kg·m/s).</param>
-    /// <param name="momentumZ">Total z-momentum of the voxel's gas, in kilogram metres per second (kg·m/s).</param>
-    /// <remarks>
-    ///     Same contract as <see cref="SetVoxelMomentum(AtmosChunkHandle, ushort, float, float, float)" />: writes to
-    ///     solid, void, or gasless voxels are ignored and not recorded, non-finite components are rejected, and
-    ///     successful writes outside a solver tick are recorded as external operations.
-    /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is outside the chunk, or a momentum component is NaN or infinite.
-    /// </exception>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    [PublicAPI]
-    public void SetVoxelMomentum(
-        AtmosChunkHandle chunk, int x, int y, int z,
-        float momentumX, float momentumY, float momentumZ)
-    {
-        ThrowIfDisposed();
-        _kernel.SetVoxelMomentum(chunk.Position, x, y, z, momentumX, momentumY, momentumZ);
-    }
-
-    /// <summary>
     ///     Adds gas to one voxel addressed by its flat local index and wakes its chunk.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
@@ -1109,44 +978,6 @@ public sealed partial class AtmosSimulation : IDisposable
         lock (_mixtureGate)
         {
             AddGasToVoxel(chunk, localVoxelIndex, ResolveGasName(gasName), moles, temperature);
-        }
-    }
-
-    /// <summary>
-    ///     Adds an ignition source to a voxel and wakes its chunk. The source lasts until the next <c>gas-reactions</c> pass.
-    /// </summary>
-    /// <param name="chunk">The target chunk.</param>
-    /// <param name="x">The zero-based local x-coordinate.</param>
-    /// <param name="y">The zero-based local y-coordinate.</param>
-    /// <param name="z">The zero-based local z-coordinate.</param>
-    /// <param name="temperature">The temperature of the ignition source</param>
-    /// <param name="volume">The volume of the ignition source</param>
-    [PublicAPI]
-    public void IgniteVoxel(
-        AtmosChunkHandle chunk, int x, int y, int z, float temperature, float volume)
-    {
-        lock (_mixtureGate)
-        {
-            ThrowIfDisposed();
-            _kernel.IgniteVoxel(chunk.Position, x, y, z, temperature, volume);
-        }
-    }
-
-    /// <summary>
-    ///     Adds an ignition source to a voxel and wakes its chunk. The source lasts until the next <c>gas-reactions</c> pass.
-    /// </summary>
-    /// <param name="chunk">The target chunk.</param>
-    /// <param name="localVoxelIndex">The voxel's zero-based flat index.</param>
-    /// <param name="temperature">The temperature of the ignition source</param>
-    /// <param name="volume">The volume of the ignition source</param>
-    [PublicAPI]
-    public void IgniteVoxel(
-        AtmosChunkHandle chunk, ushort localVoxelIndex, float temperature, float volume)
-    {
-        lock (_mixtureGate)
-        {
-            ThrowIfDisposed();
-            _kernel.IgniteVoxel(chunk.Position, localVoxelIndex, temperature, volume);
         }
     }
 

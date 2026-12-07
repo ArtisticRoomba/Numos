@@ -3,6 +3,8 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 using Numos.Viewer.Workspace;
 using Numos.Workbench;
 
@@ -308,9 +310,12 @@ public sealed class SimulationTreeTests
             {
                 Name = "Tree gas",
                 MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-                LiquidId = -1,
-                DiffusionCoefficient = AtmosConfigDefaults.DefaultDiffusionCoefficient
-            }));
+                LiquidId = -1
+            },
+            [GasComponentEntry.Create(new GasTransportProperties
+            {
+                DiffusionCoefficient = GasTransportConfig.Default.DefaultDiffusionCoefficient
+            })]));
 
         Run(session => session.SetSolverEnabled(stage, false));
         Assert.That(tree.Refresh(NextFrame(), Culture), Is.True);

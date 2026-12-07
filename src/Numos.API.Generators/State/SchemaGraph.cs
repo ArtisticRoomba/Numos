@@ -44,10 +44,9 @@ internal readonly struct SchemaTerm
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The contribution of a nested type is its own fingerprint: its field entries, then the contribution of each
-///         nested type that it holds. The graph calculates the contribution of each type in it here, at build time.
-///         A type that is not in the graph is from a different assembly, or is a snapshot that
-///         <see cref="StateGenerator" /> cannot read. Generated code reads its fingerprint at run time through
+///         The graph calculates the contribution of each type in it at build time (the rule is on
+///         <c>INumosStateSchema</c>). A type that is not in the graph is from a different assembly, or is a snapshot
+///         that <see cref="StateGenerator" /> cannot read. Generated code reads its fingerprint at run time through
 ///         <c>NumosState.SchemaFingerprint&lt;T&gt;()</c>. That code does not call into a type that the graph
 ///         contains, so the run-time reads cannot make a cycle.
 ///     </para>
@@ -76,14 +75,19 @@ internal sealed class SchemaGraph
     public static SchemaGraph From(EquatableArray<NestedSchema> nested, EquatableArray<QuantityAlias> aliases)
     {
         var graph = new SchemaGraph();
-        foreach (NestedSchema schema in nested)
-        {
-            graph.Add(
-                schema.TypeName,
-                schema.Fields.Select(field => (field.Id, field.WireName, field.Shape.Resolve(aliases))));
-        }
-
+        graph.AddNested(nested, aliases);
         return graph;
+    }
+
+    /// <summary>
+    ///     Adds the nested types that a declaration collected, as <see cref="Add" /> does.
+    /// </summary>
+    /// <param name="nested">The nested types, with shapes before alias resolution.</param>
+    /// <param name="aliases">The units catalog.</param>
+    public void AddNested(EquatableArray<NestedSchema> nested, EquatableArray<QuantityAlias> aliases)
+    {
+        foreach (NestedSchema schema in nested)
+            Add(schema.TypeName, schema.Fields.Select(field => (field.Id, field.WireName, field.Shape.Resolve(aliases))));
     }
 
     /// <summary>

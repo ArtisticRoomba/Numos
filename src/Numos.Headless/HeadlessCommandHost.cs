@@ -11,7 +11,7 @@ namespace Numos.Headless;
 /// </summary>
 internal sealed class HeadlessCommandHost : IDisposable
 {
-    internal const int ProtocolVersion = 2;
+    internal const int ProtocolVersion = 3;
 
     private readonly TextWriter _error;
     private readonly bool _quiet;

@@ -19,17 +19,14 @@ public sealed class WorkspaceLocaleKeyTests
     }
 
     [Test]
-    public void TreeKindAndPaneKeys_ExistInEveryCulture()
+    public void TreeKindAndPaneKeys_ExistInEnglish()
     {
         var failures = new List<string>();
-        foreach (string culture in LocaleFiles.Cultures)
+        var ids = LocaleFiles.ReadMessageIds("en");
+        foreach (string key in TableKeys().Distinct())
         {
-            var ids = LocaleFiles.ReadMessageIds(culture);
-            foreach (string key in TableKeys().Distinct())
-            {
-                if (!ids.Contains(key))
-                    failures.Add($"{culture}: {key}");
-            }
+            if (!ids.Contains(key))
+                failures.Add(key);
         }
 
         Assert.That(failures, Is.Empty, string.Join(Environment.NewLine, failures));

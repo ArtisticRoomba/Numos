@@ -32,7 +32,7 @@ public class SleepingChunkScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Tick_RegisteredChunkScaling()
     {
-        Workload.Kernel.Tick();
+        LegacyTick.Run();
     }
 }
 
@@ -60,6 +60,6 @@ public class AwakeWithinRegisteredScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Tick_AwakeWithinRegisteredScaling()
     {
-        Workload.Kernel.Tick();
+        LegacyTick.Run();
     }
 }

@@ -1,4 +1,6 @@
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
+using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -47,6 +49,9 @@ public sealed class AtmosChunkFieldStorageTests
 
     private static readonly ChunkFieldDescriptor<long> VacuumFixed =
         ChunkFieldRegistry.Register<long>(Key("vacuum/fixed"), true, 3, clearOnVacuum: true);
+
+    private static readonly ChunkFieldDescriptor<int> WakeOnly =
+        ChunkFieldRegistry.Register<int>(Key("wake/only"), true, 1, clearOnWake: true);
 
     private static readonly ChunkFieldDescriptor<int> SleepOnly =
         ChunkFieldRegistry.Register<int>(Key("sleep/only"), true, null, clearOnSleep: true);
@@ -164,6 +169,31 @@ public sealed class AtmosChunkFieldStorageTests
 
             Assert.That(chunk.CaptureSolverArrays(), Has.Length.EqualTo(fields.Length));
         }
+    }
+
+    [Test]
+    public void CaptureSolverArrays_SeesFieldsCreatedOrRestoredAfterAnEarlierCapture()
+    {
+        // A capture caches the chunk's field order, so a new or restored field has to drop that cache.
+        var chunk = new AtmosChunk(1, 1, 1);
+        chunk.GetOrCreateField(Zeta);
+        Assert.That(chunk.CaptureSolverArrays().Select(static array => array.Key), Is.EqualTo(new[] { Key("order/zeta") }));
+
+        chunk.GetOrCreateField(Lower)[0] = 5;
+        Assert.That(
+            chunk.CaptureSolverArrays().Select(static array => array.Key),
+            Is.EqualTo(new[] { Key("order/alpha"), Key("order/zeta") }));
+
+        var source = new AtmosChunk(1, 1, 1);
+        source.GetOrCreateField(Upper)[0] = 9;
+        chunk.RestoreSolverArrays(source.SolverArrays);
+        var restored = chunk.CaptureSolverArrays();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(restored.Select(static array => array.Key), Is.EqualTo(new[] { Key("order/Alpha") }));
+            Assert.That(restored[0].CopyValues<int>(), Is.EqualTo(new[] { 9 }));
+        });
     }
 
     [Test]
@@ -346,6 +376,53 @@ public sealed class AtmosChunkFieldStorageTests
             clearOnVacuum: false));
 
         Assert.That(ex!.Message, Does.Contain("cleared on vacuum").And.Contain("kept on vacuum"));
+    }
+
+    [Test]
+    public void Register_DifferentClearOnWake_Throws()
+    {
+        ChunkFieldRegistry.Register<int>(Key("conflict/wake"), clearOnWake: true);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => ChunkFieldRegistry.Register<int>(
+            Key("conflict/wake"),
+            clearOnWake: false));
+
+        Assert.That(ex!.Message, Does.Contain("cleared on wake").And.Contain("kept on wake"));
+    }
+
+    /// <summary>
+    ///     Every wake resets a clear-on-wake field, also on an awake chunk, so a stage can keep a sleep timer in one that
+    ///     restarts on every host write. <see cref="AtmosChunk.KeepAwake" /> does the same without rebuilding the
+    ///     active-air list. Sleep leaves the field alone.
+    /// </summary>
+    [Test]
+    public void WakeAndKeepAwake_ResetClearOnWakeFields_AndSleepKeepsThem()
+    {
+        var chunk = new AtmosChunk(2, 1, 1);
+        chunk.Wake();
+        int[] values = chunk.GetOrCreateField(WakeOnly);
+        int[] kept = chunk.GetOrCreateField(Captured);
+        values[0] = 7;
+        kept[0] = 7;
+        chunk.Wake();
+        int afterWake = values[0];
+
+        values[0] = 8;
+        long topology = chunk.AirTopologyVersion;
+        chunk.KeepAwake();
+        int afterKeepAwake = values[0];
+
+        values[0] = 9;
+        chunk.Sleep();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(afterWake, Is.Zero, "a wake of an awake chunk resets the field");
+            Assert.That(afterKeepAwake, Is.Zero);
+            Assert.That(chunk.AirTopologyVersion, Is.EqualTo(topology), "an awake chunk keeps its active-air list");
+            Assert.That(values[0], Is.EqualTo(9), "sleep keeps the field");
+            Assert.That(kept[0], Is.EqualTo(7), "a field without the flag keeps its values");
+        });
     }
 
     [Test]

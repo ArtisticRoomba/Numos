@@ -22,7 +22,7 @@ internal static class AtmosSolverEmitter
         writer.OpenTypeChain(model.Type, " : " + DefinitionType + "<" + model.TypeDisplay + ">");
 
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line("private static " + DescriptorType + "? " + FieldName + ";");
         writer.Line();
         writer.Line("/// <summary>");
@@ -65,6 +65,20 @@ internal static class AtmosSolverEmitter
                 ")");
         }
 
+        if (model.Description is not null)
+            arguments.Add("description: " + Literal(model.Description));
+
+        if (model.SharesIntervalWith is not null)
+            arguments.Add("sharesIntervalWith: " + Literal(model.SharesIntervalWith));
+
+        if (model.Configurations.Count > 0)
+        {
+            arguments.Add(
+                "configurations: new string[] { " +
+                string.Join(", ", model.Configurations.Select(static key => Literal(key))) +
+                " }");
+        }
+
         for (int i = 0; i < arguments.Count; i++)
             writer.Line("            " + arguments[i] + (i == arguments.Count - 1 ? "));" : ","));
 
@@ -95,9 +109,7 @@ internal static class AtmosSolverEmitter
         foreach (string type in typeDisplays)
             writer.Line("global::Numos.API.AtmosSolverCatalog.Register(" + type + ".Descriptor);");
 
-        writer.Close();
-        writer.Close();
-        writer.Close();
+        writer.CloseModuleInitializer();
         return writer.ToString();
     }
 

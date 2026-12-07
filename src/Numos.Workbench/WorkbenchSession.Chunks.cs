@@ -216,29 +216,45 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Sets the total momentum of the gas in one voxel, in kilogram metres per second.
+    ///     Writes a run of elements into a chunk's storage for a rollback chunk field, then wakes the chunk.
     /// </summary>
+    /// <typeparam name="T">The field's element type.</typeparam>
+    /// <param name="chunk">The chunk's grid position.</param>
+    /// <param name="field">The field. It must be registered with rollback.</param>
+    /// <param name="values">The elements to write.</param>
+    /// <param name="start">
+    ///     The index of the first element. For a per-voxel field it is the flat local voxel index.
+    /// </param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     Momentum is ignored for solid, void, and empty voxels. See
-    ///     <see cref="AtmosSimulation.SetVoxelMomentum(AtmosChunkHandle, ushort, float, float, float)" />.
+    ///     The write does not wake a sleeping chunk, so the session wakes the chunk after it. Both steps are recorded:
+    ///     <see cref="AtmosSimulation.WriteChunkData{T}" /> and <see cref="AtmosSimulation.WakeChunk" />. A write that
+    ///     fails records and wakes nothing. The values go in as given. A stage that owns the field decides what it
+    ///     accepts.
     /// </remarks>
-    public void SetVoxelMomentum(
-        VoxelCell cell,
-        float momentumX,
-        float momentumY,
-        float momentumZ,
+    public void SetChunkField<T>(
+        Int3 chunk,
+        ChunkField<T> field,
+        IReadOnlyList<T> values,
+        int start,
         AtmosSimulationId? simulation = null)
     {
-        EditVoxels(
-            [cell],
-            simulation,
-            "Set momentum for",
-            (target, voxel) => target.SetVoxelMomentum(
-                new AtmosChunkHandle(voxel.ChunkPosition),
-                voxel.LocalIndex,
-                momentumX,
-                momentumY,
-                momentumZ));
+        ArgumentNullException.ThrowIfNull(field);
+        ArgumentNullException.ThrowIfNull(values);
+        Guard(
+            "Could not write the chunk field",
+            () =>
+            {
+                ThrowIfInspecting();
+                var target = RequireSimulation(simulation);
+                var handle = new AtmosChunkHandle(chunk);
+                T[] copy = [..values];
+                target.WriteChunkData(handle, field, copy, start);
+                target.WakeChunk(handle);
+                Info($"Wrote {copy.Length} element{(copy.Length == 1 ? string.Empty : "s")} of {field.Key} in chunk " +
+                     $"{FormatChunk(chunk)} from index {start}.");
+                return copy.Length;
+            });
     }
 
     /// <summary>
@@ -353,8 +369,9 @@ public sealed partial class WorkbenchSession
     /// <param name="volume">The volume of the ignition source, in cubic metres.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The source lasts until the next <c>gas-reactions</c> pass. Solid and void voxels ignore it. The world
-    ///     records the ignition, so it replays at the same position.
+    ///     The session adds the source through <see cref="NumosToolDefaults" />. The source lasts until the next run of
+    ///     the reaction stage, and solid and void voxels ignore it. The world records the ignition, so it replays at the
+    ///     same position.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The voxel index is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
@@ -366,8 +383,9 @@ public sealed partial class WorkbenchSession
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation)
-                    .IgniteVoxel(new AtmosChunkHandle(cell.ChunkPosition), cell.LocalIndex, temperature, volume);
+                NumosToolDefaults.IgniteVoxel(
+                    RequireSimulation(simulation), new AtmosChunkHandle(cell.ChunkPosition), cell.LocalIndex,
+                    temperature, volume);
 
                 Info($"Ignited voxel {cell.LocalIndex} of chunk {FormatChunk(cell.ChunkPosition)} at {temperature:G4} K.");
             });

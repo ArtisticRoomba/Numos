@@ -31,7 +31,7 @@ public sealed record LoadedReplay(
 }
 
 /// <summary>
-///     Thrown when a replay file needs custom solvers that <see cref="AtmosSolverCatalog" /> lacks.
+///     Thrown when a replay file needs host stages, or catalog solvers that <see cref="AtmosSolverCatalog" /> lacks.
 /// </summary>
 /// <remarks>
 ///     The session checks <see cref="AtmosWorldReplayArchive.RequiredSolvers" /> before it rebuilds the world, so the
@@ -44,7 +44,7 @@ public sealed class MissingSolversException : InvalidOperationException
     ///     Creates the exception.
     /// </summary>
     /// <param name="path">The replay file.</param>
-    /// <param name="missingSolvers">The stage names that the catalog lacks, in ordinal order.</param>
+    /// <param name="missingSolvers">The stage names that the session cannot create, in ordinal order.</param>
     public MissingSolversException(string path, IReadOnlyList<string> missingSolvers)
         : base(
             $"The replay '{System.IO.Path.GetFileName(path)}' needs solvers that are not loaded: " +
@@ -60,7 +60,8 @@ public sealed class MissingSolversException : InvalidOperationException
     public string Path { get; }
 
     /// <summary>
-    ///     Gets the required solver names that <see cref="AtmosSolverCatalog" /> lacks, in ordinal order.
+    ///     Gets the required solver names that <see cref="AtmosSolverCatalog" /> lacks, and the names of the host
+    ///     stages in the replay's initial checkpoint, in ordinal order.
     /// </summary>
     public IReadOnlyList<string> MissingSolvers { get; }
 }
@@ -109,7 +110,7 @@ public sealed partial class WorkbenchSession
     ///     This method reads no session state, so it can run on a worker thread while the session ticks.
     /// </remarks>
     /// <exception cref="MissingSolversException">
-    ///     The replay needs custom solvers that <see cref="AtmosSolverCatalog" /> lacks.
+    ///     The replay needs host stages, or catalog solvers that <see cref="AtmosSolverCatalog" /> lacks.
     /// </exception>
     public LoadedReplay LoadReplay(
         string path,
@@ -124,7 +125,14 @@ public sealed partial class WorkbenchSession
         {
             var document = NumosReplayFile.Load(fullPath);
             var replay = document.Replay;
-            string[] missing = replay.RequiredSolvers.Where(static name => !AtmosSolverCatalog.TryGet(name, out _)).ToArray();
+            // A host stage can have a name that the catalog holds, and the session has no host to register it.
+            var hostStages = replay.InitialCheckpoint.Solvers
+                .Where(static solver => solver.Kind == AtmosWorldSolverKind.Host)
+                .Select(static solver => solver.Name)
+                .ToHashSet(StringComparer.Ordinal);
+            string[] missing = replay.RequiredSolvers
+                .Where(name => hostStages.Contains(name) || !AtmosSolverCatalog.TryGet(name, out _))
+                .ToArray();
             if (missing.Length > 0)
                 throw new MissingSolversException(fullPath, missing);
 

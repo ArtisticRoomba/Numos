@@ -151,9 +151,11 @@ public sealed partial class WorkbenchSession
     ///         call adds one operation to the replay for the whole region. The session writes one summary line to the log.
     ///     </para>
     ///     <para>
-    ///         A velocity sets the momentum of each air voxel to its gas mass times the velocity. The mass is
-    ///         <c>sum(n_k M_k)</c> over the gases in the voxel after the other changes. Solid and void voxels and voxels
-    ///         without gas ignore the velocity.
+    ///         A velocity sets the momentum of each air voxel to its gas mass times the velocity. The
+    ///         mass is <c>sum(n_k M_k)</c> over the gases in the voxel after the other changes. Solid and void voxels and
+    ///         voxels without gas ignore the velocity. Each chunk that gets momentum is woken, then gets one recorded
+    ///         <see cref="AtmosSimulation.WriteChunkData{T}" /> per axis over the span of voxel indices the box covers
+    ///         in it. Voxels of that span outside the box keep their values.
     ///     </para>
     ///     <para>
     ///         The session validates the edit before it changes anything. A failure while it creates chunks leaves the
@@ -222,14 +224,13 @@ public sealed partial class WorkbenchSession
                         .Where(static gas => gas.Moles > 0f)
                         .Select(static gas => new AtmosGasAmount(gas.GasId, gas.Moles))
                         .ToArray(),
-                    GasTemperatureK = plan.GasTemperature,
-                    Velocity = plan.Velocity
+                    GasTemperatureK = plan.GasTemperature
                 };
 
                 var applied = target.EditVoxelBox(box.Min, box.Max, boxEdit);
                 long edited = applied.VoxelsEdited;
                 long skipped = applied.VoxelsSkipped;
-                long velocityVoxels = applied.VelocityVoxels;
+                long velocityVoxels = plan.Velocity is { } velocity ? NumosToolDefaults.ApplyVelocity(target, box, velocity) : 0;
                 int touched = applied.ChunksTouched;
 
                 var result = new RegionEditResult(

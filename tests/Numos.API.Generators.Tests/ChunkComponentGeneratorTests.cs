@@ -3,7 +3,7 @@ using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Numos.API.Generators.ChunkData;
+using Numos.API.Generators.Chunks;
 
 namespace Numos.API.Generators.Tests;
 
@@ -320,26 +320,6 @@ public sealed class ChunkComponentGeneratorTests
     }
 
     [Test]
-    public void OldLanguageVersionWithChunkData_ReportsOnlyTheChunkDataError()
-    {
-        const string data = """
-                            public static partial class Data
-                            {
-                                [Numos.API.ChunkData(Transient = true)]
-                                public static partial Numos.API.ChunkField<float> Value { get; }
-                            }
-                            """;
-
-        GeneratorHarness.RunComponents(
-            out _,
-            out var diagnostics,
-            version: LanguageVersion.CSharp13,
-            sources: [FireSource, data]);
-
-        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK013" }));
-    }
-
-    [Test]
     public void DocumentedProject_GetsNoMissingDocWarningsFromGeneratedCode()
     {
         const string source = """
@@ -372,55 +352,41 @@ public sealed class ChunkComponentGeneratorTests
     }
 
     [Test]
-    public void ComponentAndChunkDataWithTheSameKey_FollowTheKeyChecks()
+    public void TwoComponentsWithOneFieldKey_FollowTheKeyChecks()
     {
         const string identical = """
-                                 public static partial class Data
-                                 {
-                                     [Numos.API.ChunkData("my-mod/fire/Exposure", ClearOnVacuum = true)]
-                                     public static partial Numos.API.ChunkField<float> Exposure { get; }
-                                 }
+                                 using Numos.API;
+                                 using Numos.CoreSim.State;
+
+                                 [ChunkComponent("my-mod/fire", ClearOnVacuum = true)]
+                                 public partial struct Twin { [NumosSerialize] public float Exposure; }
                                  """;
 
-        GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [FireSource, identical]);
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(
+            out Compilation output,
+            out var diagnostics,
+            sources: [FireSource, identical]);
+
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK012" }));
-        Assert.That(diagnostics[0].GetMessage(), Does.Contain("Data.Exposure").And.Contain("Fire.Exposure"));
-        Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
-
-        const string conflicting = """
-                                   public static partial class Data
-                                   {
-                                       [Numos.API.ChunkData("my-mod/fire/Exposure")]
-                                       public static partial Numos.API.ChunkField<int> Exposure { get; }
-                                   }
-                                   """;
-
-        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out _, out diagnostics, sources: [FireSource, conflicting]);
-        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK011", "NUMOSCHUNK011" }));
-        Assert.That(results[0].GeneratedSources.Select(static source => source.HintName), Has.None.EqualTo("MyMod.Fire.ChunkComponent.g.cs"));
-    }
-
-    [Test]
-    public void ChunkDataAccessorNamedLikeAComponentAccessor_Collides()
-    {
-        const string data = """
-                            namespace MyMod;
-
-                            public static partial class Data
-                            {
-                                [Numos.API.ChunkData(Transient = true)]
-                                public static partial Numos.API.ChunkField<float> HasFire { get; }
-                            }
-                            """;
-
-        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [FireSource, data]);
-
-        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMPONENT010" }));
-        Assert.That(diagnostics[0].GetMessage(), Does.Contain("HasFire").And.Contain("Data.HasFire"));
+        Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Warning));
+        Assert.That(diagnostics[0].GetMessage(), Does.Contain("Twin.Exposure").And.Contain("Fire.Exposure"));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
         Assert.That(
-            GeneratorHarness.GeneratedSource(results[0], "MyMod.Fire.ChunkComponent.g.cs"),
-            Does.Not.Contain("extension("));
+            results[0].GeneratedSources.Select(static source => source.HintName),
+            Does.Contain("MyMod.Fire.ChunkComponent.g.cs").And.Contain("Twin.ChunkComponent.g.cs"));
+
+        const string conflicting = """
+                                   using Numos.API;
+                                   using Numos.CoreSim.State;
+
+                                   [ChunkComponent("my-mod/fire")]
+                                   public partial struct Twin { [NumosSerialize] public int Exposure; }
+                                   """;
+
+        results = GeneratorHarness.RunComponents(out _, out diagnostics, sources: [FireSource, conflicting]);
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK011", "NUMOSCHUNK011" }));
+        Assert.That(diagnostics.All(static d => d.Severity == DiagnosticSeverity.Error), Is.True);
+        Assert.That(results[0].GeneratedSources.Select(static source => source.HintName), Has.None.EqualTo("MyMod.Fire.ChunkComponent.g.cs"));
     }
 
     [Test]
@@ -499,20 +465,70 @@ public sealed class ChunkComponentGeneratorTests
         driver = driver.RunGenerators(edited);
 
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
-        var outputs = result.TrackedSteps[ChunkDataGenerator.ComponentDeclarationsStepName]
-            .SelectMany(static run => run.Outputs)
-            .Select(static output => output.Reason)
-            .ToArray();
+        string[] steps =
+        [
+            ChunkComponentGenerator.ComponentDeclarationsStepName,
+            ChunkComponentGenerator.LanguageVersionStepName,
+            ChunkComponentGenerator.ViewInfoStepName,
+        ];
 
-        Assert.That(outputs, Is.Not.Empty);
-        Assert.That(
-            outputs,
-            Is.All.Matches<IncrementalStepRunReason>(static reason =>
-                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+        foreach (string step in steps)
+        {
+            IncrementalStepRunReason[] outputs = GeneratorHarness.StepReasons(result, step);
+            Assert.That(outputs, Is.Not.Empty, step);
+            Assert.That(
+                outputs,
+                Is.All.Matches<IncrementalStepRunReason>(static reason =>
+                    reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged),
+                step);
+        }
 
         Assert.That(
             GeneratorHarness.SourceOutputReasons(result),
             Is.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
+    [Test]
+    public void ShiftedDeclarations_LeaveGeneratedFileCached()
+    {
+        // C# 13 so the compilation also gets a located diagnostic, which has to follow the declaration while the
+        // file itself stays cached.
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions(LanguageVersion.CSharp13);
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, FireSource);
+        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true);
+        driver = driver.RunGenerators(compilation);
+
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+            tree,
+            CSharpSyntaxTree.ParseText("// moved\n\n" + FireSource, parseOptions, path: tree.FilePath));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(
+            GeneratorHarness.StepReasons(result, ChunkComponentGenerator.ComponentDeclarationsStepName),
+            Has.Some.EqualTo(IncrementalStepRunReason.Modified));
+
+        Assert.That(
+            GeneratorHarness.StepReasons(result, ChunkComponentGenerator.ComponentsStepName),
+            Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        Diagnostic languageVersion = result.Diagnostics.Single(static diagnostic => diagnostic.Id == "NUMOSCOMPONENT012");
+        Assert.That(languageVersion.Location.GetLineSpan().StartLinePosition.Line, Is.EqualTo(8));
+    }
+
+    [Test]
+    public void NoComponents_EmitsNoModuleInitializer()
+    {
+        GeneratorRunResult result = GeneratorHarness.Run(
+            out _,
+            out var diagnostics,
+            sources: ["namespace MyMod; internal static class Plain { }"]);
+
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(result.GeneratedSources, Is.Empty);
     }
 
     [Test]
@@ -585,6 +601,60 @@ public sealed class ChunkComponentGeneratorTests
                     ChunkField<float>.Register("generator-tests/component-smoke/Density", rollback: true),
                     Is.SameAs(density));
             });
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [Test]
+    public void ConflictingRegistration_ReportsTheComponentFromTheModuleInitializer()
+    {
+        ChunkField<int>.Register("generator-tests/conflict/Taken", rollback: true);
+        const string source = """
+                              using Numos.API;
+                              using Numos.CoreSim.State;
+
+                              namespace Conflict;
+
+                              [ChunkComponent("generator-tests/conflict")]
+                              public partial struct Burn
+                              {
+                                  [NumosSerialize] public float Taken;
+                              }
+
+                              public static class Other
+                              {
+                                  public static void Touch()
+                                  {
+                                  }
+                              }
+                              """;
+
+        GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        Assert.That(diagnostics, Is.Empty);
+
+        using var stream = new MemoryStream();
+        var emit = output.Emit(stream);
+        Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
+
+        var context = new AssemblyLoadContext("ChunkComponentConflict", isCollectible: true);
+        try
+        {
+            stream.Position = 0;
+            Assembly assembly = context.LoadFromStream(stream);
+            MethodInfo touch = assembly.GetType("Conflict.Other", throwOnError: true)!.GetMethod("Touch")!;
+
+            // The runtime wraps a module initializer failure in a TypeInitializationException for <Module>. The
+            // generated code puts the component and the reason of the registry in the inner exception.
+            var thrown = Assert.Throws<TargetInvocationException>(() => touch.Invoke(null, null));
+            Assert.That(thrown!.InnerException, Is.TypeOf<TypeInitializationException>());
+            Exception? inner = thrown.InnerException!.InnerException;
+            Assert.That(inner, Is.TypeOf<InvalidOperationException>());
+            Assert.That(
+                inner!.Message,
+                Does.Contain("Conflict.Burn").And.Contain("'generator-tests/conflict/Taken' is already registered"));
         }
         finally
         {

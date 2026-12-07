@@ -17,12 +17,14 @@
         <Project Path="tests\Numos.Collections.Tests\Numos.Collections.Tests.csproj"/>
         <Project Path="tests\Numos.CoreSim.IntegrationTests\Numos.CoreSim.IntegrationTests.csproj"/>
         <Project Path="tests\Numos.CoreSim.Tests\Numos.CoreSim.Tests.csproj"/>
+        <Project Path="tests\Numos.Engine.Tests\Numos.Engine.Tests.csproj"/>
         <Project Path="tests\Numos.Headless.Tests\Numos.Headless.Tests.csproj"/>
         <Project Path="tests\Numos.LocaleLint.Tests\Numos.LocaleLint.Tests.csproj"/>
         <Project Path="tests\Numos.Maths.Tests\Numos.Maths.Tests.csproj"/>
         <Project Path="tests\Numos.Replay.Generators.Tests\Numos.Replay.Generators.Tests.csproj"/>
         <Project Path="tests\Numos.Serialization.Tests\Numos.Serialization.Tests.csproj"/>
         <Project Path="tests\Numos.SimDrawer.Tests\Numos.SimDrawer.Tests.csproj"/>
+        <Project Path="tests\Numos.Solvers.Tests\Numos.Solvers.Tests.csproj"/>
         <Project Path="tests\Numos.Testing.Tests\Numos.Testing.Tests.csproj"/>
         <Project Path="tests\Numos.Viewer.Tests\Numos.Viewer.Tests.csproj"/>
         <Project Path="tests\Numos.Workbench.Tests\Numos.Workbench.Tests.csproj"/>
@@ -39,6 +41,7 @@
     <Project Path="src\Numos.SimDrawer\Numos.SimDrawer.csproj"/>
     <Project Path="src\Numos.Serialization\Numos.Serialization.csproj"/>
     <Project Path="src\Numos.Serialization.FileSystem\Numos.Serialization.FileSystem.csproj"/>
+    <Project Path="src\Numos.Solvers\Numos.Solvers.csproj"/>
     <Project Path="src\Numos.Testing\Numos.Testing.csproj"/>
     <Project Path="src\Numos.Viewer\Numos.Viewer.csproj"/>
     <Project Path="src\Numos.Workbench\Numos.Workbench.csproj"/>

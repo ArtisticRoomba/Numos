@@ -8,22 +8,21 @@ namespace Numos.API.Generators.Module;
 
 /// <summary>
 ///     Emits <c>NumosModule.EnsureRegistered()</c>, the call that makes an assembly's module initializer run, once per
-///     assembly that has chunk fields, solver configurations, <c>[AtmosSolver]</c> classes, or
-///     <c>[SimulationComponent]</c> classes to register.
+///     assembly that has chunk fields, solver configurations, <c>[AtmosSolver]</c> classes,
+///     <c>[SimulationComponent]</c> classes, or <c>[GasComponent]</c> structs to register.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The chunk data, state, and solver generators each emit their own module initializer, and none of them can see
-///         the others' output. This generator decides on its own whether the assembly has registrations, so the type is
-///         emitted exactly once.
+///         The chunk component, state, and solver generators each emit their own module initializer, and none of them
+///         can see the others' output. This generator decides on its own whether the assembly has registrations, so the
+///         type is emitted exactly once.
 ///     </para>
 ///     <para>
-///         The decision is a little looser than the generators' own. A <c>[ChunkData]</c> property or a
-///         <c>[ChunkComponent]</c> struct counts even when the chunk data generator rejects it. A
-///         <c>[NumosSerialize]</c> member counts when its type implements <c>IAtmosSolverConfiguration</c>, even
-///         without a constant key. An <c>[AtmosSolver]</c> or <c>[SimulationComponent]</c> class counts even
-///         when its generator rejects it. In those cases the type exists and does nothing, and a diagnostic
-///         already points at the cause.
+///         The decision is a little looser than the generators' own. A <c>[ChunkComponent]</c> struct counts even
+///         when the chunk component generator rejects it. A <c>[NumosSerialize]</c> member counts when its type
+///         implements <c>IAtmosSolverConfiguration</c>, even without a constant key. An <c>[AtmosSolver]</c> or <c>[SimulationComponent]</c> class or a
+///         <c>[GasComponent]</c> struct counts even when its generator rejects it. In those cases the type exists and
+///         does nothing, and a diagnostic points at the cause.
 ///     </para>
 ///     <para>
 ///         The assembly that declares <c>IAtmosSolverConfiguration</c> gets no type, because any load path already runs
@@ -38,69 +37,37 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
     internal const string FallbackNamespace = "NumosGenerated";
     internal const string NamespaceStepName = "NumosModuleNamespace";
 
-    private const string ChunkDataMetadataName = "Numos.API.ChunkDataAttribute";
     private const string ChunkComponentMetadataName = "Numos.API.ChunkComponentAttribute";
     private const string SolverMetadataName = "Numos.API.AtmosSolverAttribute";
     private const string SimulationComponentMetadataName = "Numos.API.SimulationComponentAttribute";
+    private const string GasComponentMetadataName = "Numos.CoreSim.State.GasComponentAttribute";
     private const string SerializeMetadataName = "Numos.CoreSim.State.NumosSerializeAttribute";
     private const string SolverConfigurationMetadataName = "Numos.CoreSim.IAtmosSolverConfiguration";
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        IncrementalValueProvider<bool> hasChunkFields = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                ChunkDataMetadataName,
-                static (node, _) => node is PropertyDeclarationSyntax,
-                static (_, _) => true)
-            .Collect()
-            .Select(static (matches, _) => !matches.IsEmpty);
-
-        IncrementalValueProvider<bool> hasChunkComponents = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                ChunkComponentMetadataName,
-                static (node, _) => node is TypeDeclarationSyntax,
-                static (_, _) => true)
-            .Collect()
-            .Select(static (matches, _) => !matches.IsEmpty);
-
-        IncrementalValueProvider<bool> hasSolverConfigurations = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
+        IncrementalValueProvider<bool> hasRegistrations = Or(
+            AnyMarked(context, ChunkComponentMetadataName, static node => node is TypeDeclarationSyntax),
+            AnyMarked(
+                context,
                 SerializeMetadataName,
-                static (node, _) => node is FieldDeclarationSyntax or PropertyDeclarationSyntax or ParameterSyntax,
-                static (attributeContext, _) => IsInSolverConfiguration(attributeContext.TargetSymbol))
-            .Collect()
-            .Select(static (matches, _) => matches.Contains(true));
-
-        IncrementalValueProvider<bool> hasSolvers = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
-                SolverMetadataName,
-                static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
-                static (_, _) => true)
-            .Collect()
-            .Select(static (matches, _) => !matches.IsEmpty);
-
-        IncrementalValueProvider<bool> hasSimulationComponents = context.SyntaxProvider
-            .ForAttributeWithMetadataName(
+                static node => node is FieldDeclarationSyntax or PropertyDeclarationSyntax or ParameterSyntax,
+                IsInSolverConfiguration),
+            AnyMarked(context, SolverMetadataName, static node => node is ClassDeclarationSyntax or RecordDeclarationSyntax),
+            AnyMarked(
+                context,
                 SimulationComponentMetadataName,
-                static (node, _) => node is ClassDeclarationSyntax or RecordDeclarationSyntax,
-                static (_, _) => true)
-            .Collect()
-            .Select(static (matches, _) => !matches.IsEmpty);
+                static node => node is ClassDeclarationSyntax or RecordDeclarationSyntax),
+            AnyMarked(
+                context,
+                GasComponentMetadataName,
+                static node => node is StructDeclarationSyntax or RecordDeclarationSyntax));
 
         // Runs on every compilation change, but only the namespace flows on, so the output is cached through that.
         IncrementalValueProvider<string?> moduleNamespace = context.CompilationProvider
             .Select(static (compilation, _) => GetNamespace(compilation))
             .WithTrackingName(NamespaceStepName);
-
-        IncrementalValueProvider<bool> hasRegistrations = hasChunkFields
-            .Combine(hasChunkComponents)
-            .Combine(hasSolverConfigurations)
-            .Combine(hasSolvers)
-            .Combine(hasSimulationComponents)
-            .Select(static (input, _) =>
-                input.Left.Left.Left.Left || input.Left.Left.Left.Right || input.Left.Left.Right || input.Left.Right ||
-                input.Right);
 
         IncrementalValueProvider<string?> target = hasRegistrations
             .Combine(moduleNamespace)
@@ -115,6 +82,34 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
             });
     }
 
+    /// <summary>
+    ///     Gets whether any declaration that <paramref name="predicate" /> accepts has the attribute. When
+    ///     <paramref name="counts" /> is given, the declared symbol must pass it too.
+    /// </summary>
+    private static IncrementalValueProvider<bool> AnyMarked(
+        IncrementalGeneratorInitializationContext context,
+        string metadataName,
+        Func<SyntaxNode, bool> predicate,
+        Func<ISymbol, bool>? counts = null)
+    {
+        return context.SyntaxProvider
+            .ForAttributeWithMetadataName(
+                metadataName,
+                (node, _) => predicate(node),
+                (attributeContext, _) => counts?.Invoke(attributeContext.TargetSymbol) ?? true)
+            .Collect()
+            .Select(static (matches, _) => matches.Contains(true));
+    }
+
+    private static IncrementalValueProvider<bool> Or(params IncrementalValueProvider<bool>[] providers)
+    {
+        IncrementalValueProvider<bool> result = providers[0];
+        for (int index = 1; index < providers.Length; index++)
+            result = result.Combine(providers[index]).Select(static (pair, _) => pair.Left || pair.Right);
+
+        return result;
+    }
+
     private static bool IsInSolverConfiguration(ISymbol target)
     {
         INamedTypeSymbol? type = target switch
@@ -123,16 +118,7 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
             _ => target.ContainingType,
         };
 
-        if (type is null)
-            return false;
-
-        foreach (INamedTypeSymbol candidate in type.AllInterfaces)
-        {
-            if (PartialTypeModel.GetMetadataName(candidate) == SolverConfigurationMetadataName)
-                return true;
-        }
-
-        return false;
+        return type is not null && type.Implements(SolverConfigurationMetadataName);
     }
 
     /// <summary>
@@ -184,8 +170,8 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
         writer.Open();
         writer.Line("/// <summary>");
         writer.Line(
-            "/// Forces this assembly's Numos registrations (chunk fields, solver configurations, solvers, and simulation " +
-            "components) to run.");
+            "/// Forces this assembly's Numos registrations (chunk fields, solver configurations, solvers, simulation " +
+            "components, and gas components) to run.");
         writer.Line("/// </summary>");
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("public static class " + TypeName);

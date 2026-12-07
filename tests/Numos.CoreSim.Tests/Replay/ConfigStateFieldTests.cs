@@ -138,22 +138,6 @@ public sealed class ConfigStateFieldTests
     }
 
     [Test]
-    public void SignedZero_ComparesUnequalLikeTheHash()
-    {
-        // float.Equals treats 0f and -0f as equal, but their bits (and so their hashes) differ. Equality follows the
-        // bits. BoilingPoint isn't normalized, so -0f reaches the snapshot as-is.
-        var positive = WithFirstGas(static gas => gas with { BoilingPoint = 0f });
-        var negative = WithFirstGas(static gas => gas with { BoilingPoint = -0f });
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(NumosState.StateEquals(positive.GasRegistry[0], negative.GasRegistry[0]), Is.False);
-
-            AssertDifferent(positive, negative);
-        });
-    }
-
-    [Test]
     public void IdenticalConfigs_AreEqualAndHashEqual()
     {
         var first = new TestAtmosConfig().CreateSnapshot();

@@ -1,7 +1,9 @@
 using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
 using Numos.Workbench;
 
@@ -15,7 +17,7 @@ public partial class SimulationViewer
         int chunkHeight,
         int chunkDepth,
         bool includeDefaultGases,
-        AtmosTransportModel transportModel = AtmosTransportModel.Euler,
+        string? layoutName = null,
         int tickRate = AtmosWorld.DefaultTickRate)
     {
         var options = new WorkbenchProjectOptions(
@@ -24,7 +26,7 @@ public partial class SimulationViewer
             chunkHeight,
             chunkDepth,
             includeDefaultGases,
-            transportModel,
+            layoutName,
             tickRate);
 
         _createProjectPending = true;
@@ -164,7 +166,7 @@ public partial class SimulationViewer
                 ("message", message)));
     }
 
-    private void AddProjectGas(GasProperties gas)
+    private void AddProjectGas(GasProperties gas, GasComponentEntry[] components)
     {
         if (!_frame.HasProject)
             return;
@@ -172,7 +174,7 @@ public partial class SimulationViewer
         var configDraft = _document.ConfigDraft;
         int token = configDraft.BeginExternalApply();
         Send(
-            session => session.AddGas(gas),
+            session => session.AddGas(gas, components),
             result =>
             {
                 configDraft.EndApply(token, result.Succeeded);
@@ -204,6 +206,149 @@ public partial class SimulationViewer
                 _document.GasRegistryFeedback = result.Exception is { } exception
                     ? new FeedbackMessage(DescribeFailure(exception), true)
                     : new FeedbackMessage(Locale.GetString("message-project-remove-gas", ("name", name)), false);
+            });
+    }
+
+    /// <summary>
+    ///     The gas id that stands for the add-gas form in the component editor. Its components sit on gas 0 of
+    ///     <see cref="GasDraft.NewComponents" />.
+    /// </summary>
+    private const int NewGasId = -1;
+
+    /// <summary>
+    ///     Stores one component member of a gas. The edit runs on the configuration draft first, so a value the
+    ///     member rejects stays in the field with the error under it. A registered gas then gets the same edit from
+    ///     the host as one recorded change.
+    /// </summary>
+    /// <returns>Whether the member took the value.</returns>
+    private bool SetGasComponentMember(int gasId, string key, WorkbenchStateMember member, string draftId, string? value)
+    {
+        var draft = _document.Gas;
+        if (GetGasComponentConfig(gasId) is not { } config)
+            return false;
+
+        if (ConfigLabels.Validate(ConfigLabelKind.GasComponent, key, member, value) is { } invalid)
+        {
+            draft.TextDrafts[draftId] = value!;
+            draft.FieldErrors[draftId] = invalid;
+            return false;
+        }
+
+        WorkbenchStateMember result;
+        try
+        {
+            result = AtmosConfigEditor.SetGasComponentMember(config, Math.Max(gasId, 0), key, member.Name, value);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        {
+            if (value != null)
+                draft.TextDrafts[draftId] = value;
+
+            draft.FieldErrors[draftId] = DescribeEditFailure(exception);
+            return false;
+        }
+
+        draft.TextDrafts.Remove(draftId);
+        draft.FieldErrors.Remove(draftId);
+        if (gasId == NewGasId)
+            return true;
+
+        string gas = Gases[gasId].Name;
+        string label = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, key) + ": " + ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, key, member);
+        SendGasComponentEdit(
+            session => session.SetGasComponentMember(gasId, key, member.Name, value),
+            Locale.GetString(
+                "message-gas-component-set",
+                ("gas", gas),
+                ("field", label),
+                ("value", FormatMemberValue(result))));
+
+        return true;
+    }
+
+    /// <returns>Whether the gas took the component.</returns>
+    private bool AddGasComponent(int gasId, string key)
+    {
+        if (GetGasComponentConfig(gasId) is not { } config)
+            return false;
+
+        try
+        {
+            AtmosConfigEditor.AddGasComponent(config, Math.Max(gasId, 0), key);
+        }
+        catch (Exception exception) when (exception is ArgumentException or KeyNotFoundException)
+        {
+            SetGasComponentFeedback(gasId, new FeedbackMessage(DescribeEditFailure(exception), true));
+            return false;
+        }
+
+        if (gasId == NewGasId)
+            return true;
+
+        string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, key);
+        SendGasComponentEdit(
+            session => session.AddGasComponent(gasId, key),
+            Locale.GetString("message-gas-component-added", ("gas", Gases[gasId].Name), ("component", title)));
+
+        return true;
+    }
+
+    /// <returns>Whether the gas held the component.</returns>
+    private bool RemoveGasComponent(int gasId, string key, string title)
+    {
+        if (GetGasComponentConfig(gasId) is not { } config ||
+            !AtmosConfigEditor.RemoveGasComponent(config, Math.Max(gasId, 0), key))
+            return false;
+
+        string prefix = GasDraft.GetMemberDraftId(gasId, key, string.Empty);
+        foreach (string draftId in _document.Gas.TextDrafts.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            _document.Gas.TextDrafts.Remove(draftId);
+
+        foreach (string draftId in _document.Gas.FieldErrors.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            _document.Gas.FieldErrors.Remove(draftId);
+
+        if (gasId == NewGasId)
+            return true;
+
+        SendGasComponentEdit(
+            session => session.RemoveGasComponent(gasId, key),
+            Locale.GetString("message-gas-component-removed", ("gas", Gases[gasId].Name), ("component", title)));
+
+        return true;
+    }
+
+    // The add-gas form edits its own placeholder configuration. A registered gas edits the configuration draft, which
+    // the next sync after the host's apply replaces.
+    private AtmosConfig? GetGasComponentConfig(int gasId)
+    {
+        if (gasId == NewGasId)
+            return _document.Gas.NewComponents;
+
+        return _frame.HasProject && _document.ConfigDraft.Value is { } config && gasId < config.GasRegistry.Count
+            ? config
+            : null;
+    }
+
+    private void SetGasComponentFeedback(int gasId, FeedbackMessage feedback)
+    {
+        if (gasId == NewGasId)
+            _document.NewGasFeedback = feedback;
+        else
+            _document.GasRegistryFeedback = feedback;
+    }
+
+    private void SendGasComponentEdit<T>(Func<WorkbenchSession, T> work, string success)
+    {
+        var configDraft = _document.ConfigDraft;
+        int token = configDraft.BeginExternalApply();
+        Send(
+            work,
+            result =>
+            {
+                configDraft.EndApply(token, result.Succeeded);
+                _document.GasRegistryFeedback = result.Exception is { } exception
+                    ? new FeedbackMessage(DescribeFailure(exception), true)
+                    : new FeedbackMessage(success, false);
             });
     }
 

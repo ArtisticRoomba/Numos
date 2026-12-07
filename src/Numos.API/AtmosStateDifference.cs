@@ -80,7 +80,6 @@ internal sealed class AtmosStateDiffer
         ConfigId,
         SolversId,
         SolverStatesId,
-        SimulationComponentsId,
         SimulationsId,
         NumosState.FieldId("SimulationGenerations"),
         NumosState.FieldId("TopologyVersion"),
@@ -217,10 +216,7 @@ internal sealed class AtmosStateDiffer
             case Scope.World when id == SolverStatesId:
                 CompareKeyed(path, left, right, NameKey, Scope.SolverState);
                 return;
-            case Scope.World when id == SimulationComponentsId:
-                // A component payload has the same shape as a solver state payload.
-                CompareKeyed(path, left, right, ComponentKey, Scope.SolverState);
-                return;
+
             case Scope.World when id == ConfigId:
                 CompareConfig(path, left, right);
                 return;
@@ -233,6 +229,10 @@ internal sealed class AtmosStateDiffer
                 return;
             case Scope.Grid when id == ChunksId:
                 CompareKeyed(path, left, right, PositionKey, Scope.Chunk);
+                return;
+            case Scope.Grid when id == SimulationComponentsId:
+                // A component payload has the same shape as a solver state payload.
+                CompareKeyed(path, left, right, ComponentKey, Scope.SolverState);
                 return;
             case Scope.MixturePool when id == PagesId:
                 CompareValues(path, left, right, Scope.Chunk);
@@ -598,10 +598,7 @@ internal sealed class AtmosStateDiffer
 
     private static string? ComponentKey(StateTraceObject component)
     {
-        return SimulationKey(component) is { } simulation &&
-               component.Find(KeyId) is { Values: [{ Kind: StateTraceKind.String } key] }
-            ? simulation + Separator + key.Text
-            : null;
+        return component.Find(KeyId) is { Values: [{ Kind: StateTraceKind.String } key] } ? key.Text : null;
     }
 
     private static string? NameKey(StateTraceObject value)

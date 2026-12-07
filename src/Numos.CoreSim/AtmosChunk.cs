@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using JetBrains.Annotations;
 using Magnitudo;
 using Numos.Collections;
@@ -72,15 +73,25 @@ internal class AtmosChunk
     internal long AirTopologyVersion;
 
     /// <summary>
-    ///     Is not zero from the time a solver chunk editor opens this chunk until Numos repairs it.
+    ///     The state of the chunk's open writer, or <see langword="null" />. A writer sets it with an interlocked
+    ///     compare when it opens, so a second open on the chunk fails.
     /// </summary>
-    /// <remarks>
-    ///     A worker that opens an editor on this chunk sets the value, and parallel workers can set it at the same
-    ///     time. The pipeline reads and clears it on the tick thread after the stage returns, so it is always zero
-    ///     between stages.
-    /// </remarks>
     [NumosIgnore]
-    internal int PendingSolverEdit;
+    internal ChunkCommit? OpenWriter;
+
+    /// <summary>
+    ///     Is not zero from the time a writer that closed on a worker asks to wake this chunk until the tick thread
+    ///     wakes it, after the stage returns.
+    /// </summary>
+    [NumosIgnore]
+    internal int PendingWriterWake;
+
+    /// <summary>
+    ///     Is not zero from the time a stage asks this chunk to sleep until the tick thread puts it to sleep, after the
+    ///     stage returns.
+    /// </summary>
+    [NumosIgnore]
+    internal int PendingSleep;
 
     /// <summary>
     ///     Gas channels currently present in this chunk.
@@ -125,9 +136,8 @@ internal class AtmosChunk
     public int Height;
 
     /// <summary>
-    ///     Whether this chunk is eligible to be processed by the simulation.
-    ///     A sleeping chunk is skipped during simulation ticks, except for one <c>vacuum-cleanup</c> run after it
-    ///     falls asleep (see <see cref="SleepTimer" />).
+    ///     Whether this chunk is eligible to be processed by the simulation. Stages do not process a sleeping chunk
+    ///     during simulation ticks, but a stage that compares <see cref="SleepStamp" /> can find one to process again.
     /// </summary>
     [NumosSerialize]
     public bool IsAwake;
@@ -136,42 +146,35 @@ internal class AtmosChunk
     ///     Whether each voxel currently represents vacuum.
     /// </summary>
     /// <remarks>
-    ///     The <c>vacuum-cleanup</c> stage derives this state from the complete pressure field before it empties a
-    ///     voxel. Every pressure refresh also sets it for a voxel without gas and clears it for a voxel with gas.
-    ///     Consumers should use it instead of interpreting a vacuum voxel's temperature.
+    ///     Every pressure refresh and solver commit sets it for a voxel without gas and clears it for a voxel with gas,
+    ///     and <see cref="SetVoxelToVacuum" /> sets it. Consumers should use it instead of interpreting a vacuum voxel's
+    ///     temperature.
     /// </remarks>
     [NumosIgnore]
     public FlatArray<bool> IsVacuum;
 
     /// <summary>
-    ///     Number of simulation ticks for which this chunk has remained below the sleep epsilon.
+    ///     Advances to the next even value each time <see cref="Sleep" /> puts this chunk to sleep while it was awake,
+    ///     and to the next odd value each time <see cref="StampWrittenAsleep" /> records a write that left it asleep.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         A stage that runs every <c>n</c> ticks adds <c>n</c> per run. The chunk sleeps when the count exceeds
-    ///         the sleep delay converted to ticks.
-    ///     </para>
-    ///     <para>
-    ///         <see cref="Sleep" /> keeps the count, so a sleeping chunk with a positive count has fallen asleep since
-    ///         <c>vacuum-cleanup</c> last covered it. That stage covers the chunk once and sets the count to zero.
-    ///     </para>
+    ///     A stage that must see a sleeping chunk again after either event stores the stamp it last saw and compares it
+    ///     with the current stamp. An odd stamp says that a write reached the chunk since it last fell asleep. The
+    ///     stamp never resets and wraps around, which keeps its parity, so compare it only for equality.
     /// </remarks>
-    /// <seealso cref="AtmosConfig.SleepDelay" />
     [NumosSerialize]
-    public int SleepTimer;
+    public int SleepStamp;
 
     /// <summary>
-    ///     The acoustic scaling factor α the Euler solver last wrote this chunk's momentum with. 1 means real momentum.
+    ///     The world clock that <see cref="SleepStamp" /> advances, or <see langword="null" /> outside a kernel.
     /// </summary>
     /// <remarks>
-    ///     Stored momentum is always real. The solver needs this value to decide how much of a scaled velocity to carry
-    ///     when the factor changes between calls. Data saved before this field existed reads as 1. A structural reset
-    ///     sets it to 1. Waking, sleeping, and injecting gas leave it alone, because the carried velocity is still
-    ///     there.
+    ///     The owning kernel sets it when it registers or restores the chunk and clears it when it unregisters the
+    ///     chunk. Mixture pages never sleep and have none.
     /// </remarks>
-    /// <seealso cref="EulerFlow.EulerFlowConfig.MaxSoundSpeedReduction" />
-    [NumosSerialize]
-    public float EulerMomentumScale = 1f;
+    [NumosIgnore]
+    internal ChunkLifecycleClock? LifecycleClock;
+
 
     /// <summary>
     ///     Temperature for each voxel, in kelvins (K), indexed by flat voxel index or local coordinate.
@@ -180,36 +183,6 @@ internal class AtmosChunk
     [ElementQuantity("temperature")]
     [NumosSerialize("Temperatures")]
     public FlatArray<Kelvin> Temperature;
-
-    /// <summary>
-    ///     Total x-momentum of the gas in each voxel, in kilogram metres per second (kg·m/s), indexed by flat voxel
-    ///     index or local coordinate.
-    /// </summary>
-    /// <remarks>
-    ///     This is the momentum of the voxel's whole gas content, not a velocity, so adding gas at rest lowers the
-    ///     implied velocity without touching the stored value. It is zero whenever the voxel holds no gas: every path
-    ///     that empties a voxel (<see cref="SetVoxelToVacuum" />, a classification change, a mixture write that
-    ///     removes the last mole) zeroes it, so a vacuum voxel never carries stale momentum into a later tick.
-    /// </remarks>
-    [ElementQuantity("momentum")]
-    [NumosSerialize("MomentumX")]
-    public FlatArray<KilogramMetrePerSecond> MomentumX;
-
-    /// <summary>
-    ///     Total y-momentum of the gas in each voxel, in kilogram metres per second (kg·m/s). Shares the contract of
-    ///     <see cref="MomentumX" />.
-    /// </summary>
-    [ElementQuantity("momentum")]
-    [NumosSerialize("MomentumY")]
-    public FlatArray<KilogramMetrePerSecond> MomentumY;
-
-    /// <summary>
-    ///     Total z-momentum of the gas in each voxel, in kilogram metres per second (kg·m/s). Shares the contract of
-    ///     <see cref="MomentumX" />.
-    /// </summary>
-    [ElementQuantity("momentum")]
-    [NumosSerialize("MomentumZ")]
-    public FlatArray<KilogramMetrePerSecond> MomentumZ;
 
     /// <summary>
     ///     Cached total heat capacity for each voxel, in joules per kelvin (J/K).
@@ -269,6 +242,11 @@ internal class AtmosChunk
     [NumosIgnore]
     private SolverArrayStorage?[]? _fields;
 
+    // The rollback storages of _fields in ordinal key order, which a capture walks. Built on the first capture after
+    // the set changes. Writers hold _fieldGate and reset it to null whenever they add or replace a rollback field.
+    [NumosIgnore]
+    private SolverArrayStorage[]? _rollbackFields;
+
     [NumosIgnore]
     private long _generation;
     [NumosIgnore]
@@ -303,7 +281,10 @@ internal class AtmosChunk
     /// <summary>
     ///     Identity and revision used by conditional snapshot consumers.
     /// </summary>
-    public AtmosChunkVersion Version => new(_generation, Interlocked.Read(ref _revision));
+    /// <remarks>
+    ///     The read is atomic, so a worker can read it while another worker marks the chunk changed.
+    /// </remarks>
+    public AtmosChunkVersion Version => new(_generation, Volatile.Read(ref _revision));
 
     /// <summary>
     ///     The number of voxels along each axis.
@@ -356,12 +337,14 @@ internal class AtmosChunk
     [NumosSerialize(Codec = typeof(SolverArraysCodec))]
     public IReadOnlyList<AtmosSolverArraySnapshot> SolverArrays
     {
-        get => StateArray.Wrap(CaptureSolverArrays());
-        set
+        get
         {
-            ResetFields();
-            RestoreSolverArrays(value);
+            AtmosSolverArraySnapshot[] captured = CaptureSolverArrays();
+            return captured.Length == 0
+                ? StateArray<AtmosSolverArraySnapshot>.Empty
+                : new StateArray<AtmosSolverArraySnapshot>(captured);
         }
+        set => RestoreSolverArrays(value);
     }
 
     /// <summary>
@@ -383,9 +366,6 @@ internal class AtmosChunk
         EnsureInitialized(ref TotalPressure, dimensions);
         EnsureInitialized(ref TotalHeatCapacity, dimensions);
         EnsureInitialized(ref Temperature, dimensions);
-        EnsureInitialized(ref MomentumX, dimensions);
-        EnsureInitialized(ref MomentumY, dimensions);
-        EnsureInitialized(ref MomentumZ, dimensions);
         EnsureInitialized(ref IsVacuum, dimensions);
         if (ActiveGases == null)
             ActiveGases = new GasChannel[AtmosChunkConstants.InitialGasChannelCapacity];
@@ -403,7 +383,7 @@ internal class AtmosChunk
     ///     <see cref="AtmosChunkConstants.MaximumVoxelCount" />.
     /// </exception>
     /// <remarks>
-    ///     Initialization puts the chunk to sleep and resets all active counts and timers. It clears
+    ///     Initialization puts the chunk to sleep and resets all active counts and lifecycle counts. It clears
     ///     the per-voxel and gas-channel data and detaches solver arrays.
     /// </remarks>
     [PublicAPI]
@@ -426,8 +406,7 @@ internal class AtmosChunk
 
         ActiveAirCount = 0;
         ActiveGasCount = 0;
-        SleepTimer = 0;
-        EulerMomentumScale = 1f;
+        SleepStamp = 0;
 
         VoxelRoomMap.Clear();
         AirTopologyVersion++;
@@ -435,9 +414,6 @@ internal class AtmosChunk
         TotalPressure.Clear();
         TotalHeatCapacity.Clear();
         Temperature.Clear();
-        MomentumX.Clear();
-        MomentumY.Clear();
-        MomentumZ.Clear();
         IsVacuum.Fill(true);
         Array.Clear(ActiveGases, 0, ActiveGases.Length);
 
@@ -460,9 +436,10 @@ internal class AtmosChunk
     ///     Marks the externally observable state as potentially changed.
     /// </summary>
     /// <remarks>
-    ///     Every write to the chunk outside a solver stage must call this. Inside a tick the pipeline calls it on
-    ///     every awake chunk before each stage, except <c>euler-flow</c>, which calls it for each chunk it writes
-    ///     (see <see cref="AtmosChunkVersion" />).
+    ///     Every write to the chunk's checkpointed state must call this, rollback chunk fields included. Inside a
+    ///     tick, a chunk writer and a transfer batch call it for each chunk they change (see
+    ///     <see cref="AtmosChunkVersion" />). A stage that writes a rollback field in place calls it through
+    ///     <c>AtmosSolverChunk.MarkChanged</c>. Safe from parallel workers.
     /// </remarks>
     public void MarkChanged()
     {
@@ -521,6 +498,34 @@ internal class AtmosChunk
         return array != null;
     }
 
+    /// <summary>
+    ///     Reads the first element of an int field by its slot, or zero when the chunk has no storage for it. Never
+    ///     allocates.
+    /// </summary>
+    /// <remarks>
+    ///     The caller passes the slot of a fixed-length int field with at least one element. Safe from parallel
+    ///     workers.
+    /// </remarks>
+    internal int ReadFirstInt(int slot)
+    {
+        SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
+        return fields != null && (uint)slot < (uint)fields.Length && fields[slot] is SolverArrayStorage<int> storage
+            ? storage.Values[0]
+            : 0;
+    }
+
+    /// <summary>
+    ///     Advances <see cref="SleepStamp" /> for a write that changed the chunk while it slept and left it asleep.
+    /// </summary>
+    /// <remarks>
+    ///     Only the chunk's writer calls it, as it closes, and a chunk has one writer at a time.
+    /// </remarks>
+    internal void StampWrittenAsleep()
+    {
+        SleepStamp = unchecked(SleepStamp + 1) | 1;
+        LifecycleClock?.Advance();
+    }
+
     private static SolverArrayStorage<T>? FindField<T>(SolverArrayStorage?[]? fields, ChunkFieldDescriptor<T> field)
     {
         int slot = field.Slot;
@@ -538,6 +543,7 @@ internal class AtmosChunk
             PublishField(field.Slot, storage);
             if (field.CaptureForRollback)
             {
+                Volatile.Write(ref _rollbackFields, null);
                 Interlocked.Increment(ref _capturedFieldCount);
                 MarkChanged();
             }
@@ -567,63 +573,123 @@ internal class AtmosChunk
         lock (_fieldGate)
         {
             Volatile.Write(ref _fields, null);
+            Volatile.Write(ref _rollbackFields, null);
             Volatile.Write(ref _capturedFieldCount, 0);
         }
     }
 
     internal AtmosSolverArraySnapshot[] CaptureSolverArrays()
     {
-        SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
-        List<AtmosSolverArraySnapshot>? captured = null;
-        if (fields != null)
+        if (Volatile.Read(ref _fields) == null)
+            return [];
+
+        SolverArrayStorage[] ordered = Volatile.Read(ref _rollbackFields) ?? OrderRollbackFields();
+        if (ordered.Length == 0)
+            return [];
+
+        var captured = new AtmosSolverArraySnapshot[ordered.Length];
+        for (int index = 0; index < ordered.Length; index++)
+            captured[index] = AtmosSolverArraySnapshot.Copy(ordered[index]);
+
+        return captured;
+    }
+
+    private SolverArrayStorage[] OrderRollbackFields()
+    {
+        lock (_fieldGate)
         {
-            foreach (var storage in fields)
+            if (_rollbackFields is { } current)
+                return current;
+
+            // Key order, never slot order: slots follow static initialization order, which must not reach
+            // checkpoints or hashes.
+            SolverArrayStorage?[]? fields = _fields;
+            var ordered = new List<SolverArrayStorage>();
+            if (fields != null)
             {
-                if (storage is { CaptureForRollback: true })
-                    (captured ??= []).Add(AtmosSolverArraySnapshot.Copy(storage));
+                foreach (var field in ChunkFieldRegistry.RollbackFieldsByKey)
+                {
+                    if ((uint)field.Slot < (uint)fields.Length && fields[field.Slot] is { } storage)
+                        ordered.Add(storage);
+                }
+            }
+
+            SolverArrayStorage[] result = ordered.Count == 0 ? [] : ordered.ToArray();
+            Volatile.Write(ref _rollbackFields, result);
+            return result;
+        }
+    }
+
+    // Replaces every field, transient ones included, with copies of the given arrays.
+    internal void RestoreSolverArrays(IReadOnlyList<AtmosSolverArraySnapshot> snapshots)
+    {
+        ReadOnlySpan<AtmosSolverArraySnapshot> arrays = snapshots is StateArray<AtmosSolverArraySnapshot> owned
+            ? owned.Span
+            : snapshots.ToArray();
+
+        SolverArrayStorage?[]? fields = null;
+        if (!arrays.IsEmpty)
+        {
+            fields = new SolverArrayStorage?[ChunkFieldRegistry.SlotCount];
+            ref SolverArrayStorage? first = ref MemoryMarshal.GetArrayDataReference(fields);
+            foreach (var snapshot in arrays)
+            {
+                // The table was just created with this exact element type, so the store needs no covariance check.
+                int slot = snapshot.Field.Slot;
+                if ((uint)slot >= (uint)fields.Length)
+                    throw new InvalidOperationException($"Chunk field '{snapshot.Key}' has no slot in the table.");
+
+                Unsafe.Add(ref first, slot) = snapshot.Materialize();
             }
         }
 
-        if (captured == null)
-            return [];
-
-        // Slot order follows static initialization order, so it must never leak into checkpoints or hashes.
-        captured.Sort(static (left, right) => string.CompareOrdinal(left.Key, right.Key));
-        return captured.ToArray();
-    }
-
-    internal void RestoreSolverArrays(IReadOnlyList<AtmosSolverArraySnapshot> snapshots)
-    {
-        if (snapshots.Count == 0)
-            return;
-
         lock (_fieldGate)
         {
-            var fields = new SolverArrayStorage?[ChunkFieldRegistry.SlotCount];
-            foreach (var snapshot in snapshots)
-            {
-                var storage = snapshot.Materialize();
-                fields[storage.Field.Slot] = storage;
-            }
-
             Volatile.Write(ref _fields, fields);
-            Volatile.Write(ref _capturedFieldCount, snapshots.Count);
+            Volatile.Write(ref _rollbackFields, null);
+            Volatile.Write(ref _capturedFieldCount, arrays.Length);
         }
     }
 
     /// <summary>
-    ///     Wakes the chunk and rebuilds its active gas-bearing voxel index.
+    ///     Wakes the chunk, resets every field that clears on wake, and rebuilds its active gas-bearing voxel index.
     /// </summary>
     /// <remarks>
     ///     Every non-solid, non-void voxel participates while the chunk is awake. Classification IDs do not
-    ///     partition simulation work.
+    ///     partition simulation work. A chunk that is already awake resets its clear-on-wake fields too, so a host
+    ///     write restarts a sleep timer kept in one.
     /// </remarks>
     public virtual void Wake()
     {
         IsAwake = true;
-        SleepTimer = 0;
+        ClearFieldsOnWake();
         RebuildActiveAirIndices();
         MarkChanged();
+    }
+
+    /// <summary>
+    ///     Wakes a sleeping chunk. An awake chunk only resets its clear-on-wake fields, without the cost of a rebuilt
+    ///     active-air index.
+    /// </summary>
+    public void KeepAwake()
+    {
+        if (IsAwake)
+            ClearFieldsOnWake();
+        else
+            Wake();
+    }
+
+    private void ClearFieldsOnWake()
+    {
+        SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
+        if (fields == null)
+            return;
+
+        foreach (var storage in fields)
+        {
+            if (storage is { Field.ClearOnWake: true })
+                storage.ClearAll();
+        }
     }
 
     /// <summary>
@@ -652,8 +718,18 @@ internal class AtmosChunk
     /// <summary>
     ///     Marks the chunk as sleeping. Simulation ticks skip it.
     /// </summary>
+    /// <remarks>
+    ///     An awake chunk also advances <see cref="SleepStamp" />,
+    ///     so a stage that compares the stamp sees the chunk again.
+    /// </remarks>
     public virtual void Sleep()
     {
+        if (IsAwake)
+        {
+            SleepStamp = unchecked(SleepStamp + 2) & ~1;
+            LifecycleClock?.Advance();
+        }
+
         IsAwake = false;
         MarkChanged();
         SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
@@ -701,10 +777,7 @@ internal class AtmosChunk
         if (classification == VoxelClassification.RoomVoid)
             return;
 
-        if (!IsAwake)
-            Wake();
-
-        SleepTimer = 0;
+        KeepAwake();
 
         JoulePerKelvin currentHeatCapacity = TotalHeatCapacity[localVoxelIndex];
 
@@ -731,42 +804,14 @@ internal class AtmosChunk
         TotalHeatCapacity[localVoxelIndex] = newHeatCapacity;
         Temperature[localVoxelIndex] = newTemp;
 
-        TotalPressure[localVoxelIndex] = currentTotalMoles * newTemp * pressurePerMoleKelvin;
+        TotalPressure[localVoxelIndex] = GasLaw.Pressure(currentTotalMoles, newTemp, pressurePerMoleKelvin);
         IsVacuum[localVoxelIndex] = TotalPressure[localVoxelIndex] <= 0f;
         MarkChanged();
     }
 
     /// <summary>
-    ///     Reads a voxel's validated temperature and cached <see cref="TotalHeatCapacity" /> without recomputing it.
-    /// </summary>
-    /// <param name="config">Supplies the fallback for an invalid stored temperature.</param>
-    /// <param name="voxelIndex">The flat voxel index.</param>
-    /// <param name="temperature">The validated temperature, or zero when this returns <see langword="false" />.</param>
-    /// <param name="heatCapacity">The cached heat capacity, or zero when this returns <see langword="false" />.</param>
-    /// <returns>
-    ///     <see langword="false" /> for a vacuum voxel or one whose cached heat capacity is non-finite or nonpositive.
-    /// </returns>
-    [PublicAPI]
-    public bool TryGetThermalState(
-        AtmosSolverConfigSnapshot config,
-        ushort voxelIndex, out Kelvin temperature, out JoulePerKelvin heatCapacity)
-    {
-        heatCapacity = TotalHeatCapacity[voxelIndex];
-        if (!float.IsFinite(heatCapacity) || heatCapacity <= 0f || IsVacuum[voxelIndex])
-        {
-            temperature = 0f;
-            heatCapacity = 0f;
-            return false;
-        }
-
-        temperature = config.GetValidatedTemp(Temperature[voxelIndex]);
-        return true;
-    }
-
-
-    /// <summary>
-    ///     Clears one voxel to vacuum: zeroes <see cref="TotalPressure" />, every gas channel,
-    ///     <see cref="TotalHeatCapacity" />, and the momentum components, and sets <see cref="IsVacuum" />. Per-voxel fields that opt into vacuum
+    ///     Clears one voxel to vacuum: zeroes <see cref="TotalPressure" />, every gas channel, and
+    ///     <see cref="TotalHeatCapacity" />, and sets <see cref="IsVacuum" />. Per-voxel fields that opt into vacuum
     ///     clearing are reset for this voxel.
     /// </summary>
     /// <param name="idx">Index of voxel</param>
@@ -781,10 +826,19 @@ internal class AtmosChunk
         }
 
         TotalHeatCapacity[idx] = 0f;
-        ZeroMomentum(idx);
         IsVacuum[idx] = true;
+        ClearVacuumFields(idx);
+    }
 
-        // Solver workers call this per voxel, so walk only this chunk's allocated fields without locking.
+    /// <summary>
+    ///     Resets one voxel's element of every per-voxel field that opts into vacuum clearing.
+    /// </summary>
+    /// <param name="idx">Index of voxel</param>
+    /// <remarks>
+    ///     Solver workers call this per voxel, so it walks only this chunk's allocated fields without locking.
+    /// </remarks>
+    internal void ClearVacuumFields(ushort idx)
+    {
         SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
         if (fields == null)
             return;
@@ -818,27 +872,6 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Zeroes every momentum component of one voxel. Call it whenever a write leaves the voxel without gas, so
-    ///     the "no gas, no momentum" invariant on <see cref="MomentumX" /> holds.
-    /// </summary>
-    internal void ZeroMomentum(ushort localVoxelIndex)
-    {
-        MomentumX[localVoxelIndex] = 0f;
-        MomentumY[localVoxelIndex] = 0f;
-        MomentumZ[localVoxelIndex] = 0f;
-    }
-
-    /// <summary>
-    ///     Whether any momentum component of one voxel is nonzero. A NaN component counts as nonzero.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool HasMomentum(ushort localVoxelIndex)
-    {
-        return MomentumX[localVoxelIndex] != 0f || MomentumY[localVoxelIndex] != 0f ||
-               MomentumZ[localVoxelIndex] != 0f;
-    }
-
-    /// <summary>
     ///     Clears every voxel in the chunk to vacuum, as <see cref="SetVoxelToVacuum" /> does for one voxel.
     ///     Fixed-length fields that opt into vacuum clearing are also reset.
     /// </summary>
@@ -852,9 +885,6 @@ internal class AtmosChunk
         }
 
         TotalHeatCapacity.Fill(0f);
-        MomentumX.Fill(0f);
-        MomentumY.Fill(0f);
-        MomentumZ.Fill(0f);
         IsVacuum.Fill(true);
 
         SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
@@ -962,20 +992,13 @@ internal class AtmosChunk
     ///     Creates a detached snapshot of the chunk's current state.
     /// </summary>
     /// <param name="fields">The per-voxel fields to copy.</param>
-    /// <param name="config">
-    ///     Configuration supplying gas molar masses. The snapshot reads it only when <paramref name="fields" />
-    ///     includes <see cref="AtmosChunkSnapshotFields.Velocity" />, because velocity is derived from momentum and
-    ///     mass rather than stored.
-    /// </param>
     /// <returns>A snapshot containing selected physical fields and solver arrays opted into capture.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fields" /> contains undefined flags.</exception>
     [PublicAPI]
-    public AtmosChunkSnapshot GetNetworkSnapshot(AtmosChunkSnapshotFields fields, IAtmosConfig config)
+    public AtmosChunkSnapshot GetNetworkSnapshot(AtmosChunkSnapshotFields fields)
     {
         if ((fields & ~AtmosChunkSnapshotFields.All) != 0)
             throw new ArgumentOutOfRangeException(nameof(fields));
-
-        bool includeVelocity = fields.HasFlag(AtmosChunkSnapshotFields.Velocity);
 
         var snapshot = new AtmosChunkSnapshot
         {
@@ -998,17 +1021,12 @@ internal class AtmosChunk
             VoxelRoomMap = fields.HasFlag(AtmosChunkSnapshotFields.VoxelClassification)
                 ? VoxelRoomMap.ToArray()
                 : [],
-            VelocityX = includeVelocity ? new MetrePerSecond[VoxelCount] : [],
-            VelocityY = includeVelocity ? new MetrePerSecond[VoxelCount] : [],
-            VelocityZ = includeVelocity ? new MetrePerSecond[VoxelCount] : [],
             SolverArrays = fields.HasFlag(AtmosChunkSnapshotFields.SolverArrays)
-                ? Array.AsReadOnly(CaptureSolverArrays())
-                : Array.Empty<AtmosSolverArraySnapshot>(),
+                ? SolverArrays
+                : StateArray<AtmosSolverArraySnapshot>.Empty,
             ActiveAirCount = ActiveAirCount,
             ActiveGasCount = ActiveGasCount,
-            IsAwake = IsAwake,
-            SleepTimer = SleepTimer,
-            EulerMomentumScale = EulerMomentumScale
+            IsAwake = IsAwake
         };
 
         if (fields.HasFlag(AtmosChunkSnapshotFields.Gases))
@@ -1022,25 +1040,6 @@ internal class AtmosChunk
                 };
 
                 Array.Copy(ActiveGases[g].Moles, snapshot.Gases[g].Moles, VoxelCount);
-            }
-        }
-
-        if (includeVelocity)
-        {
-            Span<KilogramPerMole> molarMasses = ActiveGasCount <= AtmosSolverMath.MolarMassStackLimit
-                ? stackalloc KilogramPerMole[AtmosSolverMath.MolarMassStackLimit]
-                : new KilogramPerMole[ActiveGasCount];
-
-            AtmosSolverMath.ResolveMolarMasses(config, this, molarMasses);
-            for (int index = 0; index < VoxelCount; index++)
-            {
-                AtmosSolverMath.ComputeVoxelVelocity(
-                    molarMasses,
-                    this,
-                    (ushort)index,
-                    out snapshot.VelocityX[index],
-                    out snapshot.VelocityY[index],
-                    out snapshot.VelocityZ[index]);
             }
         }
 
@@ -1114,26 +1113,30 @@ internal class AtmosChunk
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(depth);
-        if (width > AtmosChunkConstants.MaximumVoxelCount ||
-            height > AtmosChunkConstants.MaximumVoxelCount ||
-            depth > AtmosChunkConstants.MaximumVoxelCount)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(width),
-                width,
-                $"No chunk dimension may exceed {AtmosChunkConstants.MaximumVoxelCount}.");
-        }
+        ThrowIfOverMaximum(width, nameof(width));
+        ThrowIfOverMaximum(height, nameof(height));
+        ThrowIfOverMaximum(depth, nameof(depth));
 
         long voxelCount = (long)width * height * depth;
         if (voxelCount > AtmosChunkConstants.MaximumVoxelCount)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(width),
-                width,
                 $"Chunk dimensions contain {voxelCount} voxels, but at most " +
                 $"{AtmosChunkConstants.MaximumVoxelCount} are supported.");
         }
 
         return (int)voxelCount;
+    }
+
+    private static void ThrowIfOverMaximum(int dimension, string parameterName)
+    {
+        if (dimension > AtmosChunkConstants.MaximumVoxelCount)
+        {
+            throw new ArgumentOutOfRangeException(
+                parameterName,
+                dimension,
+                $"No chunk dimension may exceed {AtmosChunkConstants.MaximumVoxelCount}.");
+        }
     }
 }

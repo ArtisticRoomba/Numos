@@ -1,3 +1,5 @@
+using Numos.Solvers;
+
 namespace Numos.API.Tests;
 
 [TestFixture]
@@ -12,7 +14,7 @@ public sealed class AtmosSolverCatalogTests
             Assert.That(descriptor, Is.SameAs(CatalogFireSolver.Descriptor));
             Assert.That(descriptor!.Name, Is.EqualTo(CatalogFireSolver.Name));
             Assert.That(descriptor.SolverType, Is.EqualTo(typeof(CatalogFireSolver)));
-            Assert.That(descriptor.After, Is.EqualTo(AtmosBuiltInSolvers.Thermodynamics));
+            Assert.That(descriptor.After, Is.EqualTo(NumosStages.Thermodynamics));
             Assert.That(descriptor.Before, Is.Null);
             Assert.That(descriptor.RunsPerSecond, Is.EqualTo(20));
             Assert.That(descriptor.Interval, Is.Zero);
@@ -27,7 +29,7 @@ public sealed class AtmosSolverCatalogTests
         Assert.That(AtmosSolverCatalog.TryGet(CatalogPortalSolver.Name, out AtmosSolverDescriptor? descriptor), Is.True);
         Assert.Multiple(() =>
         {
-            Assert.That(descriptor!.Before, Is.EqualTo(AtmosBuiltInSolvers.GasReactions));
+            Assert.That(descriptor!.Before, Is.EqualTo(NumosStages.GasReactions));
             Assert.That(descriptor.After, Is.Null);
             Assert.That(descriptor.RunsPerSecond, Is.Zero);
             Assert.That(descriptor.Interval, Is.EqualTo(7));
@@ -123,9 +125,63 @@ public sealed class AtmosSolverCatalogTests
             Assert.Throws<ArgumentOutOfRangeException>(() => _ = new AtmosSolverDescriptor("x", type, create, interval: -1));
         });
     }
+
+    /// <summary>
+    ///     A checkpoint stores <see cref="Type.FullName" />, which for a generic type contains the assembly versions of
+    ///     its type arguments. A blank description shows as an empty line in tools, a stage with its own name in
+    ///     SharesIntervalWith does not get the mismatch warning, and a blank or repeated configuration key shows a
+    ///     configuration that is not there or shows one twice.
+    /// </summary>
+    [Test]
+    public void Descriptor_RejectsAGenericType_BlankMetadata_AndASelfReference()
+    {
+        Func<IAtmosWorldSolver> create = static () => new CatalogQuietSolver();
+        Type type = typeof(CatalogQuietSolver);
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", typeof(CatalogGenericSolver<int>), static () => new CatalogGenericSolver<int>()),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("solverType"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, description: ""),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("description"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, description: " "),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("description"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, sharesIntervalWith: "\t"),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("sharesIntervalWith"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, sharesIntervalWith: "x"),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("sharesIntervalWith"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, configurations: ["my-mod/fire", " "]),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("configurations"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, configurations: [null!]),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("configurations"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, configurations: ["my-mod/fire", "my-mod/fire"]),
+                Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("configurations"));
+            Assert.That(
+                () => new AtmosSolverDescriptor("x", type, create, description: "Does x.", sharesIntervalWith: "y"),
+                Throws.Nothing);
+            Assert.That(
+                new AtmosSolverDescriptor("x", type, create, configurations: ["my-mod/fire", "my-mod/fuel"]).Configurations,
+                Is.EqualTo(new[] { "my-mod/fire", "my-mod/fuel" }));
+            Assert.That(new AtmosSolverDescriptor("x", type, create).Configurations, Is.Empty);
+        });
+    }
 }
 
-[AtmosSolver(Name, After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20, Neighbors = AtmosSolverNeighbors.All)]
+public sealed class CatalogGenericSolver<T> : IAtmosWorldSolver
+{
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+[AtmosSolver(Name, After = NumosStages.Thermodynamics, RunsPerSecond = 20, Neighbors = AtmosSolverNeighbors.All)]
 public sealed partial class CatalogFireSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-tests/catalog/fire";
@@ -135,7 +191,7 @@ public sealed partial class CatalogFireSolver : IAtmosWorldSolver
     }
 }
 
-[AtmosSolver(Name, Before = AtmosBuiltInSolvers.GasReactions, Interval = 7)]
+[AtmosSolver(Name, Before = NumosStages.GasReactions, Interval = 7)]
 internal sealed partial class CatalogPortalSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-tests/catalog/portal";

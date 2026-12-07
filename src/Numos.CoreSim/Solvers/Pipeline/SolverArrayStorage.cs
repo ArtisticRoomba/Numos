@@ -1,7 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Numos.CoreSim.State;
-using Numos.CoreSim.State.Advanced;
 
 namespace Numos.CoreSim.Solvers.Pipeline;
 
@@ -12,17 +10,10 @@ internal abstract class SolverArrayStorage(ChunkFieldDescriptor field)
     /// </summary>
     internal ChunkFieldDescriptor Field { get; } = field;
 
-    internal Type ElementType => Field.ElementType;
-    internal bool CaptureForRollback => Field.CaptureForRollback;
-    internal abstract int Length { get; }
-    internal abstract long PayloadBytes { get; }
-
-    internal abstract SolverArrayStorage Clone();
-
     /// <summary>
-    ///     Gets the values' bytes in native layout, including any struct padding.
+    ///     Copies the values into a new array of the element type.
     /// </summary>
-    internal abstract ReadOnlySpan<byte> Bytes { get; }
+    internal abstract Array CopyValues();
 
     /// <summary>
     ///     Resets one element to default. Indices past the end of a fixed-length array are ignored.
@@ -33,30 +24,16 @@ internal abstract class SolverArrayStorage(ChunkFieldDescriptor field)
     ///     Resets every element to default.
     /// </summary>
     internal abstract void ClearAll();
-
-    /// <summary>
-    ///     Writes the values as one block through <see cref="IStateSink.WriteElements" />, without a count.
-    /// </summary>
-    /// <remarks>
-    ///     A sink swaps each element on a big-endian host, which is only meaningful for portable element types. Struct
-    ///     elements still hash this way, in their native layout, but can't be saved.
-    /// </remarks>
-    internal void WriteValues<TSink>(ref TSink sink) where TSink : struct, IStateSink
-    {
-        sink.WriteElements(Bytes, Field.ElementSize);
-    }
 }
 
 internal sealed class SolverArrayStorage<T>(ChunkFieldDescriptor<T> field, T[] values) : SolverArrayStorage(field)
 {
     internal T[] Values { get; } = values;
-    internal override int Length => Values.Length;
-    internal override long PayloadBytes => (long)Values.Length * Unsafe.SizeOf<T>();
 
-    internal override SolverArrayStorage Clone()
+    internal override Array CopyValues()
     {
-        // Captured elements contain no references, so an array clone detaches their entire state.
-        return new SolverArrayStorage<T>((ChunkFieldDescriptor<T>)Field, (T[])Values.Clone());
+        // Captured elements contain no references, so an array copy detaches their entire state.
+        return Values.AsSpan().ToArray();
     }
 
     internal override void ClearElement(int index)
@@ -77,6 +54,4 @@ internal sealed class SolverArrayStorage<T>(ChunkFieldDescriptor<T> field, T[] v
             ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(values)),
             checked(values.Length * Unsafe.SizeOf<T>()));
     }
-
-    internal override ReadOnlySpan<byte> Bytes => AsBytes(Values);
 }

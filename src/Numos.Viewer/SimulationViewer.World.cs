@@ -106,7 +106,7 @@ public partial class SimulationViewer
     {
         return _document.PresentationConfig == null || _document.FrameBuilder == null
             ? null
-            : new SimulationFrameBuilder(_document.PresentationConfig, _document.FrameBuilder.Visualizations);
+            : new SimulationFrameBuilder(_document.PresentationConfig, _document.FrameBuilder.Visualizations, NumosToolDefaults.TryGetVelocity);
     }
 
     private void SetActiveSimulation(AtmosSimulationId? id)
@@ -369,7 +369,7 @@ public partial class SimulationViewer
     {
         if (!string.IsNullOrWhiteSpace(_document.SimulationFeedback))
         {
-            ImGui.TextColored(
+            ImGuiExtensions.TextColoredUnformatted(
                 _document.SimulationFeedbackIsError ? ViewerTheme.Error : ViewerTheme.Running,
                 _document.SimulationFeedback);
         }
@@ -421,7 +421,7 @@ public partial class SimulationViewer
 
         if (_document.SimulationPendingRemoval is not { } id || GetSimulationFrame(id) is not { } simulation)
         {
-            ImGui.TextWrapped(Locale.GetString("simulation-no-longer-exists"));
+            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("simulation-no-longer-exists"));
             if (ImGui.Button(Locale.GetString("common-close"), new Vector2(120, 0)))
             {
                 _document.RemoveSimulationModalOpen = false;
@@ -435,7 +435,7 @@ public partial class SimulationViewer
         }
 
         string name = GetSimulationName(id);
-        ImGui.TextWrapped(
+        ImGuiExtensions.TextWrappedUnformatted(
             Locale.GetString("simulation-remove-confirmation", ("name", name), ("chunk-count", simulation.ChunkHandles.Count)) +
             " " +
             Locale.GetString("simulation-remove-immediate-warning"));

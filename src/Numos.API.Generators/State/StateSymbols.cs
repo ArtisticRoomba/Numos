@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Numos.API.Generators.Common;
 
@@ -12,6 +13,8 @@ internal static class StateSymbols
     private const string SerializeMetadataName = "Numos.CoreSim.State.NumosSerializeAttribute";
     private const string IgnoreMetadataName = "Numos.CoreSim.State.NumosIgnoreAttribute";
     private const string ScratchMetadataName = "Numos.CoreSim.State.NumosScratchAttribute";
+    private const string DescriptionMetadataName = "System.ComponentModel.DescriptionAttribute";
+    private const string RangeMetadataName = "System.ComponentModel.DataAnnotations.RangeAttribute";
 
     private static readonly string[] MutableCollections =
     [
@@ -28,51 +31,67 @@ internal static class StateSymbols
     /// <summary>
     ///     Gets the <c>[NumosSerialize]</c> on <paramref name="symbol" />, or null.
     /// </summary>
-    public static AttributeData? FindSerialize(ISymbol symbol) => FindAttribute(symbol, SerializeMetadataName);
+    public static AttributeData? FindSerialize(ISymbol symbol) => symbol.FindAttribute(SerializeMetadataName);
 
     /// <summary>
     ///     Whether <paramref name="symbol" /> has <c>[NumosIgnore]</c>.
     /// </summary>
-    public static bool IsIgnored(ISymbol symbol) => FindAttribute(symbol, IgnoreMetadataName) is not null;
+    public static bool IsIgnored(ISymbol symbol) => symbol.FindAttribute(IgnoreMetadataName) is not null;
 
     /// <summary>
     ///     Whether <paramref name="symbol" /> has <c>[NumosScratch]</c>.
     /// </summary>
-    public static bool IsScratch(ISymbol symbol) => FindAttribute(symbol, ScratchMetadataName) is not null;
-
-    private static AttributeData? FindAttribute(ISymbol symbol, string metadataName)
-    {
-        foreach (AttributeData attribute in symbol.GetAttributes())
-        {
-            if (attribute.AttributeClass is { } attributeClass &&
-                PartialTypeModel.GetMetadataName(attributeClass) == metadataName)
-                return attribute;
-        }
-
-        return null;
-    }
+    public static bool IsScratch(ISymbol symbol) => symbol.FindAttribute(ScratchMetadataName) is not null;
 
     /// <summary>
-    ///     Whether <paramref name="property" /> has a compiler-generated backing field in <paramref name="type" />.
+    ///     Gets the text of the <c>[Description]</c> on <paramref name="symbol" />, or null.
+    /// </summary>
+    public static string? FindDescription(ISymbol symbol) =>
+        symbol.FindAttribute(DescriptionMetadataName) is { ConstructorArguments: { Length: 1 } arguments } &&
+        arguments[0].Value is string text
+            ? text
+            : null;
+
+    /// <summary>
+    ///     Gets the <c>[Range]</c> on <paramref name="symbol" />, or null.
+    /// </summary>
+    public static AttributeData? FindRange(ISymbol symbol) => symbol.FindAttribute(RangeMetadataName);
+
+    /// <summary>
+    ///     Reads the bounds of a <c>[Range]</c>, or null when they are not numbers.
     /// </summary>
     /// <remarks>
-    ///     That covers auto-properties, positional record properties, and <c>field</c>-keyword properties.
+    ///     The <c>Range(Type, string, string)</c> form parses its strings with the invariant culture.
     /// </remarks>
-    public static bool HasBackingField(INamedTypeSymbol type, IPropertySymbol property) =>
-        FindBackingField(type, property) is not null;
-
-    /// <summary>
-    ///     Gets the compiler-generated backing field of <paramref name="property" /> in <paramref name="type" />, or null.
-    /// </summary>
-    public static IFieldSymbol? FindBackingField(INamedTypeSymbol type, IPropertySymbol property)
+    public static StateRangeModel? ReadRange(AttributeData range)
     {
-        foreach (ISymbol candidate in type.GetMembers())
+        System.Collections.Immutable.ImmutableArray<TypedConstant> arguments = range.ConstructorArguments;
+        double minimum;
+        double maximum;
+        if (arguments.Length == 2 && arguments[0].Value is int intLow && arguments[1].Value is int intHigh)
         {
-            if (candidate is IFieldSymbol backing && SymbolEqualityComparer.Default.Equals(backing.AssociatedSymbol, property))
-                return backing;
+            minimum = intLow;
+            maximum = intHigh;
+        }
+        else if (arguments.Length == 2 && arguments[0].Value is double low && arguments[1].Value is double high)
+        {
+            minimum = low;
+            maximum = high;
+        }
+        else if (arguments.Length != 3 ||
+                 arguments[1].Value is not string lowText ||
+                 arguments[2].Value is not string highText ||
+                 !double.TryParse(lowText, NumberStyles.Float, CultureInfo.InvariantCulture, out minimum) ||
+                 !double.TryParse(highText, NumberStyles.Float, CultureInfo.InvariantCulture, out maximum))
+        {
+            return null;
         }
 
-        return null;
+        return new StateRangeModel(
+            minimum,
+            maximum,
+            range.TryGetNamed("MinimumIsExclusive", out TypedConstant lowExclusive) && lowExclusive.Value is true,
+            range.TryGetNamed("MaximumIsExclusive", out TypedConstant highExclusive) && highExclusive.Value is true);
     }
 
     /// <summary>
@@ -80,7 +99,7 @@ internal static class StateSymbols
     ///     or <c>[NumosScratch]</c>, which is what <c>[field: ...]</c> produces. Both draw their own error.
     /// </summary>
     public static bool HasMarkedBackingField(IPropertySymbol property) =>
-        property.ContainingType is { } type && FindBackingField(type, property) is { } backing &&
+        property.ContainingType is { } type && type.FindBackingField(property) is { } backing &&
         (FindSerialize(backing) is not null || IsScratch(backing));
 
     /// <summary>
@@ -199,7 +218,7 @@ internal static class StateSymbols
 
             case IPropertySymbol { IsIndexer: false } property:
                 memberType = property.Type;
-                hasStorage = HasBackingField(type, property);
+                hasStorage = type.HasBackingField(property);
 
                 // Compiler-synthesized record members such as EqualityContract have no storage and can't be marked.
                 return hasStorage || !property.IsImplicitlyDeclared;
@@ -212,37 +231,19 @@ internal static class StateSymbols
     /// <summary>
     ///     Whether the attribute passes the named argument <paramref name="name" />, whatever its value.
     /// </summary>
-    public static bool HasNamedArgument(AttributeData attribute, string name) => TryGetNamed(attribute, name, out _);
+    public static bool HasNamedArgument(AttributeData attribute, string name) => attribute.TryGetNamed(name, out _);
 
     /// <summary>
     ///     Gets the string value of the named argument <paramref name="name" />, or null.
     /// </summary>
     public static string? NamedString(AttributeData attribute, string name) =>
-        TryGetNamed(attribute, name, out TypedConstant value) ? value.Value as string : null;
+        attribute.TryGetNamed(name, out TypedConstant value) ? value.Value as string : null;
 
     /// <summary>
     ///     Gets the <c>typeof</c> value of the named argument <paramref name="name" />, or null.
     /// </summary>
     public static ITypeSymbol? NamedType(AttributeData attribute, string name) =>
-        TryGetNamed(attribute, name, out TypedConstant value) ? value.Value as ITypeSymbol : null;
-
-    /// <summary>
-    ///     Gets the named argument <paramref name="name" /> when the attribute passes it.
-    /// </summary>
-    public static bool TryGetNamed(AttributeData attribute, string name, out TypedConstant value)
-    {
-        foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
-        {
-            if (argument.Key == name)
-            {
-                value = argument.Value;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
+        attribute.TryGetNamed(name, out TypedConstant value) ? value.Value as ITypeSymbol : null;
 
     /// <summary>
     ///     Gets the <c>Codec</c> a <c>[NumosSerialize]</c> names, or null.

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Numos.Headless.Protocol;
 
 namespace Numos.Headless.Diagnostics;
@@ -67,7 +68,7 @@ public sealed record SimulationStateReport(
     int SimulationChunkCount,
     SimulationConfigurationReport Config,
     SolverStepReport[] SolverPipeline,
-    FlowDiagnosticsReport Flow,
+    IReadOnlyDictionary<string, JsonElement> Flow,
     SimulationSummaryReport Global,
     ChunkStateReport[] Chunks,
     AnomalyIssueReport[] IssueLocations,
@@ -76,88 +77,35 @@ public sealed record SimulationStateReport(
 /// <summary>
 ///     The live configuration values associated with an observation.
 /// </summary>
+/// <param name="Members">The scalar <c>AtmosConfig</c> members by declared name.</param>
+/// <param name="SolverConfig">
+///     The scalar members of each solver configuration entry the configuration holds, by key and then by declared
+///     member name. A key without an entry is absent, and its stages run with the registered default.
+/// </param>
+/// <param name="Gases">The gas registry in id order.</param>
 public sealed record SimulationConfigurationReport(
-    float GlobalTemperatureK,
-    float DefaultTemperatureFallbackK,
-    float DefaultMolarHeatCapacityAtConstantVolume,
-    float VoxelVolumeM3,
-    float SaturationReferencePressurePa,
-    float DefaultDiffusionCoefficient,
-    float DefaultThermalConductivity,
-    float SpaceTemperatureK,
-    float BulkFlowCoefficient,
-    float VacuumThresholdPa,
-    float SleepDelay,
-    float SleepEpsilonPercent,
-    float ThermalConductance,
-    float CondensationRateFactor,
-    float MaxPressureTransferFractionPerNeighbor,
-    float AccumulatorWakeThresholdPa,
-    int AccumulatorMaxAliveTicks,
-    float ReferenceMolarMassKgPerMol,
-    float FlameSpeedScale,
-    float MinimumFlameSpeed,
-    bool IgnitionTransferEnabled,
-    float TransferSeedFraction,
-    ulong RandomSeed,
-    GasConfigurationReport[] Gases,
-    EulerFlowConfigurationReport? EulerFlow);
+    IReadOnlyDictionary<string, JsonElement> Members,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> SolverConfig,
+    GasConfigurationReport[] Gases);
 
-/// <summary>
-///     The Euler transport settings registered in the configuration, or absent when the solver runs with defaults.
-/// </summary>
-public sealed record EulerFlowConfigurationReport(
-    float CourantNumber,
-    int MaxSubstepsPerSecond,
-    float SettlePeriod,
-    float VelocityFloorMps,
-    float SleepSpeedMps,
-    float MaxVelocityMps,
-    float WakePressureDeltaPa,
-    bool AllMachCorrection,
-    string Reconstruction,
-    float MomentumDampingPerSecond,
-    float DefaultLinkAreaFraction,
-    float MaxSoundSpeedReduction,
-    float FullSpeedPressureJumpPa,
-    float FullSpeedVelocityMps);
 /// <summary>
 ///     One indexed gas definition captured from the configuration registry.
 /// </summary>
+/// <param name="Components">
+///     The scalar members of each gas component the gas holds, by component key and then by declared member name.
+/// </param>
 public sealed record GasConfigurationReport(
     int GasId,
     string? Name,
     float MolarHeatCapacityAtConstantVolume,
-    float BoilingPointK,
-    bool CondensationEnabled,
-    float MolarEnthalpyOfVaporization,
     int LiquidId,
-    float DiffusionCoefficient,
-    float MolarMassKgPerMol);
+    float MolarMassKgPerMol,
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, JsonElement>> Components);
 
 /// <summary>
 ///     Wire metadata for one solver stage, in execution order.
 /// </summary>
 public sealed record SolverStepReport(string Name, bool IsEnabled, string Kind, int Interval);
-
-/// <summary>
-///     What the <c>euler-flow</c> stage did on its most recent run, from
-///     <see cref="Numos.API.AtmosSimulation.LastFlowDiagnostics" />. All zeros before the first run, after a
-///     restore, and under the legacy transport model.
-/// </summary>
-public sealed record FlowDiagnosticsReport(
-    int SubstepsLastTick,
-    double SimulatedSeconds,
-    bool SubstepCapEngaged,
-    float MaxCourantNumber,
-    float MaxSignalSpeedMps,
-    int ClampedVelocityCount,
-    int NegativeInternalEnergyCount,
-    int NegativeMolesCount,
-    int NonFiniteCellCount,
-    float SoundSpeedReduction,
-    int FlowGroups,
-    int SlowedChunks);
 
 /// <summary>
 ///     Aggregate values across the chunks selected for an observation.
@@ -190,7 +138,6 @@ public sealed record ChunkStateReport(
     long Generation,
     long Revision,
     bool IsAwake,
-    int SleepTimer,
     int ActiveAirCount,
     int ActiveGasCount,
     ChunkSummaryReport Summary,

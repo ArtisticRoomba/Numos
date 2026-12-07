@@ -51,7 +51,7 @@ public partial class SimulationViewer
         }
 
         ImGui.BeginTooltip();
-        ImGui.Text(Locale.GetString("three-d-voxel"));
+        ImGui.TextUnformatted(Locale.GetString("three-d-voxel"));
         ImGui.Separator();
         DrawCellSelectionDetails(_hovered3DCell.Value);
         ImGui.EndTooltip();
@@ -438,7 +438,7 @@ public partial class SimulationViewer
 
     private void SyncVoxelDraft(VoxelAddress address)
     {
-        if (TryGetVoxelDetails(address, out var details))
+        if (TryGetVoxelDetails(address, out var details, out _))
             _voxelClassificationDraft = details.RoomId;
     }
 
@@ -496,7 +496,7 @@ public partial class SimulationViewer
         if (!ImGui.BeginPopup("Voxel Actions##voxel-context"))
             return;
 
-        ImGui.TextDisabled(Locale.GetString("selected-voxel-count", ("count", _selectedCells.Count)));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("selected-voxel-count", ("count", _selectedCells.Count)));
         bool editingBlocked = IsEditingBlocked;
         if (editingBlocked)
             ImGui.BeginDisabled();
@@ -572,12 +572,12 @@ public partial class SimulationViewer
 
         ImGui.Separator();
         if (_document.Topology.PortalFirst.HasValue)
-            ImGui.TextDisabled(Locale.GetString("portal-first-endpoint", ("cell", FormatCell(_document.Topology.PortalFirst.Value).Replace('\n', ' '))));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("portal-first-endpoint", ("cell", FormatCell(_document.Topology.PortalFirst.Value).Replace('\n', ' '))));
         else
-            ImGui.TextDisabled(Locale.GetString("portal-first-endpoint-instruction"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("portal-first-endpoint-instruction"));
 
         if (GetTopologyFlags() == ExplicitLinkFlags.None)
-            ImGui.TextDisabled(Locale.GetString("enable-transport-mode-in-topology"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("enable-transport-mode-in-topology"));
 
         ImGui.EndMenu();
     }
@@ -589,7 +589,7 @@ public partial class SimulationViewer
 
         if (Gases.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("no-gases-registered"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("no-gases-registered"));
             ImGui.EndMenu();
             return;
         }
@@ -608,7 +608,7 @@ public partial class SimulationViewer
                     "%.2f mol",
                     ImGuiSliderFlags.Logarithmic);
 
-                ImGui.TextDisabled(Locale.GetString("temperature-kelvin", ("temperature", _injectionTemperature.ToString("F1"))));
+                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("temperature-kelvin", ("temperature", _injectionTemperature.ToString("F1"))));
                 if (ImGui.Button(Locale.GetString("inject-context-confirm"), new Vector2(140f, 0f)))
                 {
                     ApplyGasInjection(

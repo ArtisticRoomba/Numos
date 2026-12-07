@@ -40,10 +40,10 @@ internal partial struct Spark
     [NumosScratch] public float Flicker;
 }
 
-internal static partial class SparkData
+internal static class SparkData
 {
-    [ChunkData("tests/replay-check/spark-count", Length = 1)]
-    public static partial ChunkField<int> Count { get; }
+    public static readonly ChunkField<int> Count =
+        ChunkField<int>.Register("tests/replay-check/spark-count", rollback: true, length: 1);
 }
 
 /// <summary>

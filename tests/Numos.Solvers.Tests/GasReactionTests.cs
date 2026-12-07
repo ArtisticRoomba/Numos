@@ -1,0 +1,1064 @@
+using Numos.API;
+using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers.Transport;
+
+namespace Numos.Solvers.Tests;
+
+public class GasReactionTests
+{
+    /// <summary>
+    ///     Builds the gas and temperatures of a unit injection: each addition blends the voxel temperature with a molar
+    ///     heat capacity of 1. The scenarios below were written against those values, and the pinned baseline depends
+    ///     on the blended temperatures they give. <see cref="Seed" /> then writes the result into the chunk.
+    /// </summary>
+    private sealed class UnitInjections(int voxelCount, int gasCount)
+    {
+        private readonly float[,] _moles = new float[voxelCount, gasCount];
+        private readonly float[] _temperature = new float[voxelCount];
+        private readonly float[] _heatCapacity = new float[voxelCount];
+
+        internal void Add(int voxel, int gasId, float moles, float temperature)
+        {
+            _moles[voxel, gasId] += moles;
+            float currentHeatCapacity = _heatCapacity[voxel];
+            float incomingHeatCapacity = moles * 1f;
+            float newHeatCapacity = currentHeatCapacity + incomingHeatCapacity;
+            float currentTemperature = _temperature[voxel];
+            _temperature[voxel] = currentHeatCapacity > 0f && newHeatCapacity > 0f
+                ? currentTemperature == temperature
+                    ? currentTemperature
+                    : currentTemperature + (temperature - currentTemperature) * incomingHeatCapacity / newHeatCapacity
+                : temperature;
+
+            _heatCapacity[voxel] = newHeatCapacity;
+        }
+
+        /// <summary>
+        ///     Gives voxels 0 to 63 room IDs 0 to 63, then writes every gas in ID order and each injected voxel's
+        ///     temperature. The other voxels keep the temperature they have.
+        /// </summary>
+        internal void Seed(SingleChunkHarness harness)
+        {
+            for (ushort voxel = 0; voxel < 64; voxel++)
+                harness.Simulation.SetVoxelClassification(harness.Chunk, voxel, new VoxelClassification(voxel));
+
+            float[] stored = harness.Capture().Temperature;
+            harness.Seed(
+                Enumerable.Range(0, gasCount).ToArray(),
+                (voxel, gas) => voxel < voxelCount ? _moles[voxel, gas] : 0f,
+                voxel => voxel < voxelCount && _heatCapacity[voxel] > 0f ? _temperature[voxel] : stored[voxel]);
+        }
+    }
+
+    /// <summary>
+    ///     Adds gas at a temperature to every listed voxel through one writer, as gas that arrives from outside.
+    /// </summary>
+    private static void InjectInStage(
+        AtmosWorldSolverContext context, AtmosSolverChunk chunk, int voxelCount, int gasId, float moles,
+        float temperature)
+    {
+        AtmosChunkWriter writer = chunk.BeginWrite([gasId]);
+        float cv = context.Config.GetMolarHeatCapacityAtConstantVolume(gasId);
+        for (ushort voxel = 0; voxel < voxelCount; voxel++)
+        {
+            double excess = (double)moles * cv * (temperature - chunk.Temperature[voxel]);
+            writer.ApplyVoxel(voxel, gasId, moles, excess);
+        }
+
+        writer.Complete();
+    }
+
+    [Test]
+    public void SolverGasMappings_FollowReactionChangesAndGasRegistryReordering()
+    {
+        var first = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 10f };
+        var second = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 10f };
+        var third = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 10f };
+        var toSecond = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [first] = 1f },
+            new Dictionary<GasProperties, float> { [second] = 2f },
+            0f,
+            0.25f,
+            0f,
+            new Dictionary<GasProperties, float> { [first] = 1f });
+
+        var toThird = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [first] = 1f },
+            new Dictionary<GasProperties, float> { [third] = 3f },
+            0f,
+            0.5f,
+            0f,
+            new Dictionary<GasProperties, float> { [first] = 2f });
+
+        AtmosConfigSnapshot[] configurations =
+        [
+            new AtmosConfig
+            {
+                GasRegistry = [first, second, third],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [toSecond])]
+            }.CreateSnapshot(),
+            new AtmosConfig
+            {
+                GasRegistry = [first, second, third],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [toThird])]
+            }.CreateSnapshot(),
+            new AtmosConfig
+            {
+                GasRegistry = [third, first, second],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [toThird, toSecond])]
+            }.CreateSnapshot(),
+            new AtmosConfig
+            {
+                GasRegistry = [third, first, second],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [toSecond])]
+            }.CreateSnapshot()
+        ];
+
+        var solver = new ReactionSolver();
+        foreach (var config in configurations)
+        {
+            // Repeat each configuration to exercise both creation and reuse of its gas attachments.
+            for (int iteration = 0; iteration < 2; iteration++)
+            {
+                using var harness = new SingleChunkHarness(new AtmosConfig(config), 1, 1, 1);
+                int sourceId = config.GasRegistry.GasIdToIndex("A");
+                harness.Simulation.AddGasToVoxel(harness.Chunk, 0, sourceId, 10f, 300f);
+
+                float deltaTime = 0f;
+                float[] actualProducts = new float[config.GasPropertyCount];
+                harness.Run((context, chunk) =>
+                {
+                    deltaTime = context.DeltaTime;
+                    solver.Solve(context);
+                    for (int gasId = 0; gasId < actualProducts.Length; gasId++)
+                        actualProducts[gasId] = chunk.Moles(gasId).IsEmpty ? 0f : chunk.Moles(gasId)[0];
+                });
+
+                var reactions = GasReactionConfig.Get(config);
+                float[] expectedProducts = new float[config.GasPropertyCount];
+                if (reactions.StandardReactions.Contains(toSecond))
+                    expectedProducts[config.GasRegistry.GasIdToIndex("B")] = 2f * (0.25f * 10f * deltaTime);
+
+                if (reactions.StandardReactions.Contains(toThird))
+                    expectedProducts[config.GasRegistry.GasIdToIndex("C")] = 3f * (0.5f * 100f * deltaTime);
+
+                for (int gasId = 0; gasId < expectedProducts.Length; gasId++)
+                {
+                    if (gasId == sourceId)
+                        continue;
+
+                    Assert.That(actualProducts[gasId], Is.EqualTo(expectedProducts[gasId]));
+                }
+            }
+        }
+    }
+
+    [Test]
+    public void FeedbackReduction_UsesVoxelCountInsteadOfPooledArrayCapacity()
+    {
+        var config = new AtmosConfig
+        {
+            GasRegistry = [new GasProperties { Name = "A" }],
+            SolverConfigurations =
+            [
+                new GasReactionConfig(
+                    standardReactions:
+                    [
+                        new StandardGasReaction(
+                            new Dictionary<GasProperties, float>(),
+                            new Dictionary<GasProperties, float>(),
+                            0f,
+                            0f,
+                            0f,
+                            new Dictionary<GasProperties, float>())
+                    ])
+            ]
+        }.CreateSnapshot();
+
+        using var harness = new SingleChunkHarness(new AtmosConfig(config), 3, 1, 1);
+        float[] feedback = [0f];
+        var solver = new ReactionSolver();
+        harness.Run((context, chunk) => Assert.That(
+            () => solver.ProcessChunk(chunk, ReactionTables.Create(context.Config), 0.1f, feedback),
+            Throws.Nothing));
+        Assert.That(feedback, Is.EqualTo(new[] { 0f }));
+    }
+
+    [Test]
+    public void RateFactors_HaveStableOrderAcrossMappingsAndWorkerScheduling()
+    {
+        GasProperties[] gases = Enumerable.Range(0, 8)
+            .Select(index => new GasProperties { Name = $"Gas{index}" }).ToArray();
+
+        float[] molarity = [0.77f, 1.3f, 0.91f, 2.7f, 1.11f, 0.49f, 1.03f, 3.01f];
+        KeyValuePair<GasProperties, float>[] forward = gases.Select((gas, index) => KeyValuePair.Create(gas, 0.1f + index * 0.13f))
+            .ToArray();
+
+        LinearGasReaction.LinearSpeedFactor[] factors = gases.Select((gas, index) => new LinearGasReaction.LinearSpeedFactor(
+            gas,
+            0f,
+            10f,
+            0.9f + index * 0.07f,
+            1.01f + index * 0.08f,
+            false,
+            false)).ToArray();
+
+        factors = [.. factors, new LinearGasReaction.LinearSpeedFactor(gases[0], 0f, 5f, 0.8f, 1.2f, false, false)];
+
+        var first = new AtmosConfig
+        {
+            GasRegistry = [.. gases],
+            SolverConfigurations =
+            [
+                new GasReactionConfig(
+                    [
+                        new LinearGasReaction(
+                            new Dictionary<GasProperties, float>(),
+                            new Dictionary<GasProperties, float>(),
+                            0f,
+                            200f,
+                            500f,
+                            0.3f,
+                            0.9f,
+                            false,
+                            false,
+                            factors.ToHashSet())
+                    ],
+                    [
+                        new StandardGasReaction(
+                            new Dictionary<GasProperties, float>(),
+                            new Dictionary<GasProperties, float>(),
+                            0f,
+                            1.3f,
+                            5f,
+                            forward.ToDictionary())
+                    ])
+            ],
+        }.CreateSnapshot();
+
+        var second = new AtmosConfig
+        {
+            GasRegistry = [.. gases.Reverse()],
+            SolverConfigurations =
+            [
+                new GasReactionConfig(
+                    [
+                        new LinearGasReaction(
+                            new Dictionary<GasProperties, float>(),
+                            new Dictionary<GasProperties, float>(),
+                            0f,
+                            200f,
+                            500f,
+                            0.3f,
+                            0.9f,
+                            false,
+                            false,
+                            factors.Reverse().ToHashSet())
+                    ],
+                    [
+                        new StandardGasReaction(
+                            new Dictionary<GasProperties, float>(),
+                            new Dictionary<GasProperties, float>(),
+                            0f,
+                            1.3f,
+                            5f,
+                            forward.Reverse().ToDictionary())
+                    ])
+            ]
+        }.CreateSnapshot();
+
+        Dictionary<GasProperties, float> gasMolarities =
+            gases.Select((gas, index) => KeyValuePair.Create(gas, molarity[index])).ToDictionary();
+
+        var definitions = GasReactionConfig.Get(first);
+        float[] expected =
+        [
+            definitions.LinearReactions[0].GetReactionSpeed(gasMolarities, 320f),
+            definitions.StandardReactions[0].GetReactionSpeed(gasMolarities, 320f)
+        ];
+
+        var secondTables = ReactionTables.Create(second);
+        Parallel.For(
+            0,
+            100,
+            _ =>
+            {
+                float temperature = 320f;
+                float ignitionPercent = 0f;
+                float ignitedVolumeTemp = 0f;
+                float[] feedback = new float[2];
+                ReactionSolver.ProcessVoxel(1f, molarity.Reverse().ToArray(), ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, secondTables, gases.Length);
+                Assert.That(
+                    feedback.Select(BitConverter.SingleToInt32Bits),
+                    Is.EqualTo(expected.Select(BitConverter.SingleToInt32Bits)));
+            });
+    }
+
+    /// <summary>
+    ///     Create a random reaction and gas set.
+    ///     Fill a chunk with random gas.
+    ///     Run reaction over time.
+    /// </summary>
+    [Test]
+    public void RandomReactionMatrix()
+    {
+        Random random = new(42);
+        List<GasProperties> gases = [];
+        for (int i = 0; i < 16; i++)
+        {
+            // These two draws keep the random sequence that the baseline was recorded with. The reaction solver reads
+            // no phase-change data, so the gases need none.
+            _ = random.NextSingle();
+            _ = random.NextSingle();
+            gases.Add(
+                new GasProperties
+                {
+                    Name = ((char)('a' + i)).ToString(),
+                    MolarHeatCapacityAtConstantVolume = random.NextSingle() * 10000
+                });
+        }
+
+        GasProperties[] gasArray = gases.ToArray();
+        List<StandardGasReaction> standardReactions = [];
+        for (int i = 0; i < 16 * 2; i++)
+        {
+            Dictionary<GasProperties, float> input = [];
+            int inputCounts = random.Next(3) + 2;
+            while (inputCounts > 0)
+            {
+                if (input.TryAdd(random.GetItems(gasArray, 1)[0], random.NextSingle()))
+                    inputCounts--;
+            }
+
+            Dictionary<GasProperties, float> output = [];
+            int outputCounts = random.Next(1) + 1;
+
+            while (outputCounts > 0)
+            {
+                if (output.TryAdd(random.GetItems(gasArray, 1)[0], random.NextSingle()))
+                    outputCounts--;
+            }
+
+            float energyBalance = random.Next(200) - 100;
+            float arrheniusFactor = 1;
+            float activationEnergy = random.Next(10);
+            Dictionary<GasProperties, float> speedFactors = [];
+
+            foreach (var gas in input.Keys)
+            {
+                speedFactors.Add(gas, random.NextSingle() - 0.5f + random.Next(5) - 2);
+            }
+
+            standardReactions.Add(
+                new StandardGasReaction(input, output, energyBalance, arrheniusFactor, activationEnergy, speedFactors));
+        }
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [.. gases],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: standardReactions)]
+        };
+
+        var solver = new ReactionSolver();
+        using var harness = new SingleChunkHarness(config);
+        float[] totalReactions = new float[standardReactions.Count];
+        float[] gasSums = new float[gases.Count];
+        float temperature0 = 0f;
+        var injections = new UnitInjections(64, gases.Count);
+        for (ushort i = 0; i < 64; i++)
+        {
+            for (int j = 0; j < gases.Count; j++)
+                injections.Add(i, j, Math.Max(0, random.NextSingle() * 10 - 3), random.Next(500));
+        }
+
+        injections.Seed(harness);
+        harness.Run((context, solverChunk) =>
+        {
+            //run reactions. wheeeeee
+            var tables = ReactionTables.Create(context.Config);
+            for (float i = 0; i < 10; i += 0.125f)
+                solver.ProcessChunk(solverChunk, tables, 0.125f, totalReactions);
+
+            //sum reaction amounts
+            for (int channel = 0; channel < solverChunk.ColumnCount; channel++)
+            {
+                float[] moles = solverChunk.ColumnMoles(channel).ToArray();
+                Assert.That(moles.Any(float.IsNaN), Is.False);
+                gasSums[solverChunk.GetColumnGasId(channel)] = moles.Sum();
+            }
+
+            temperature0 = solverChunk.Temperature[0];
+        });
+
+        Assert.That(totalReactions.All(e => !float.IsNaN(e)));
+        float totalReactionSum = totalReactions.Sum();
+        Assert.That(totalReactionSum > 0);
+
+        // The baseline pins the numeric outcome of this fixed-seed scenario, so a change to the material limiter or
+        // the reaction-application math that moves results shows up here even when the new result still looks
+        // plausible and has no NaNs.
+        Baseline.Verify(new BaselineValues()
+            .Float("totalReactionSum", totalReactionSum, BaselineTolerance.Ulps(4))
+            .Floats("gasMoleSums", gasSums, BaselineTolerance.Ulps(4))
+            .Float("temperature0", temperature0, BaselineTolerance.Ulps(4)));
+    }
+
+    [Test]
+    public void MixingWater()
+    {
+        var hydrogen = new GasProperties
+        {
+            Name = "Hydrogen",
+            MolarHeatCapacityAtConstantVolume = 14303.571f
+        };
+
+        var oxygen = new GasProperties
+        {
+            Name = "Oxygen",
+            MolarHeatCapacityAtConstantVolume = 918.12f
+        };
+
+        var water = new GasProperties
+        {
+            Name = "Water",
+            MolarHeatCapacityAtConstantVolume = 36500f
+        };
+
+        var waterSynthesis = new StandardGasReaction(
+            new Dictionary<GasProperties, float>
+                { { hydrogen, 2 }, { oxygen, 1 } },
+            new Dictionary<GasProperties, float>
+            {
+                { water, 2 }
+            },
+            // Per mole of O2, the reactant normalized to one: 2 * 285.8 kJ/mol of water formed.
+            UnitConversions.FromKilojoulePerMole(571.6f),
+            1.8e13f,
+            UnitConversions.FromKilojoulePerMole(146.4f),
+            new Dictionary<GasProperties, float>
+            {
+                { hydrogen, 1 },
+                { oxygen, 0.5f }
+            });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [hydrogen, oxygen, water],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [waterSynthesis])]
+        };
+
+        var solver = new ReactionSolver();
+        using var harness = new SingleChunkHarness(config);
+        float[] feedback = [0];
+        // Seed an ignition-temperature spark. The reaction has a real activation energy (146.4 kJ/mol), so at room
+        // temperature it won't proceed at any meaningful rate.
+        var injections = new UnitInjections(64, 2);
+        for (ushort i = 0; i < 64; i++)
+        {
+            injections.Add(i, 0, 0.001f, 900);
+            injections.Add(i, 1, 0.002f, 900);
+        }
+
+        injections.Seed(harness);
+        harness.Run((context, solverChunk) =>
+        {
+            Assert.That(solverChunk.ColumnCount, Is.EqualTo(2));
+            var tables = ReactionTables.Create(context.Config);
+            for (int r = 0; r < 100; r++)
+            {
+                solver.ProcessChunk(solverChunk, tables, 1, feedback);
+                InjectInStage(context, solverChunk, 64, 0, 0.000005f, 293);
+                InjectInStage(context, solverChunk, 64, 1, 0.000002f, 293);
+            }
+
+            Assert.That(solverChunk.ColumnCount, Is.EqualTo(3));
+            // Regression guard. A broken energy-temperature round trip once sent this to ~7.9e23 K, then to NaN the
+            // moment the reaction fired, instead of settling on a plausible flame temperature.
+            Assert.That(solverChunk.Temperature[0], Is.InRange(1f, 5000f));
+        });
+
+        Assert.That(feedback[0] > 0);
+    }
+
+    /// <summary>
+    ///     <see cref="ReactionSolver.ProcessChunk{TCells}" /> picks between a parallel and a fully sequential write-back based on
+    ///     <c>awakeChunkCount</c>. This test reruns the <see cref="MixingWater" /> scenario once on each branch. Water
+    ///     synthesis creates a gas channel the chunk didn't start with. The two chunks must end bit-identical. The parallel
+    ///     branch's channel pre-create pass keeps the channel-append order the same as the sequential branch. That order sets
+    ///     the floating-point summation order of every later commit.
+    /// </summary>
+    [Test]
+    public void ProcessChunk_ParallelWriteBackMatchesSequential_WhenReactionCreatesANewChannel()
+    {
+        var hydrogen = new GasProperties
+        {
+            Name = "Hydrogen",
+            MolarHeatCapacityAtConstantVolume = 14303.571f
+        };
+
+        var oxygen = new GasProperties
+        {
+            Name = "Oxygen",
+            MolarHeatCapacityAtConstantVolume = 918.12f
+        };
+
+        var water = new GasProperties
+        {
+            Name = "Water",
+            MolarHeatCapacityAtConstantVolume = 36500f
+        };
+
+        var waterSynthesis = new StandardGasReaction(
+            new Dictionary<GasProperties, float>
+                { { hydrogen, 2 }, { oxygen, 1 } },
+            new Dictionary<GasProperties, float>
+            {
+                { water, 2 }
+            },
+            // Per mole of O2, the reactant normalized to one: 2 * 285.8 kJ/mol of water formed.
+            UnitConversions.FromKilojoulePerMole(571.6f),
+            1.8e13f,
+            UnitConversions.FromKilojoulePerMole(146.4f),
+            new Dictionary<GasProperties, float>
+            {
+                { hydrogen, 1 },
+                { oxygen, 0.5f }
+            });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [hydrogen, oxygen, water],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [waterSynthesis])]
+        };
+
+        // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 always takes the parallel
+        // branch, because a real chunk count is never below 1. Neither depends on the machine's core count.
+        ChunkState RunIgnitedChunk(int awakeChunkCount, float[] feedback)
+        {
+            var solver = new ReactionSolver();
+            using var harness = new SingleChunkHarness(config);
+            var injections = new UnitInjections(64, 2);
+            for (ushort i = 0; i < 64; i++)
+            {
+                injections.Add(i, 0, 0.001f, 900);
+                injections.Add(i, 1, 0.002f, 900);
+            }
+
+            injections.Seed(harness);
+            harness.Run((context, solverChunk) =>
+            {
+                var tables = ReactionTables.Create(context.Config);
+                for (int r = 0; r < 100; r++)
+                {
+                    solver.ProcessChunk(solverChunk, tables, 1, feedback, awakeChunkCount);
+                    InjectInStage(context, solverChunk, 64, 0, 0.000005f, 293);
+                    InjectInStage(context, solverChunk, 64, 1, 0.000002f, 293);
+                }
+            });
+
+            return harness.Capture();
+        }
+
+        float[] sequentialFeedback = [0];
+        float[] parallelFeedback = [0];
+        ChunkState sequentialChunk = RunIgnitedChunk(int.MaxValue, sequentialFeedback);
+        ChunkState parallelChunk = RunIgnitedChunk(1, parallelFeedback);
+
+        Assert.That(parallelChunk.ChannelGasIds, Is.EqualTo(sequentialChunk.ChannelGasIds), "channel order diverged");
+        Assert.That(parallelFeedback[0], Is.EqualTo(sequentialFeedback[0]));
+
+        for (ushort i = 0; i < 64; i++)
+        {
+            Assert.That(parallelChunk.Temperature[i], Is.EqualTo(sequentialChunk.Temperature[i]), $"voxel {i} temperature");
+            for (int g = 0; g < sequentialChunk.ChannelGasIds.Length; g++)
+            {
+                Assert.That(
+                    parallelChunk.Moles[g][i],
+                    Is.EqualTo(sequentialChunk.Moles[g][i]),
+                    $"voxel {i} gas {sequentialChunk.ChannelGasIds[g]} moles");
+            }
+        }
+    }
+
+    [Test]
+    public void MaterialLimiter_DoesNotThrottleAReactionThatOnlyProducesTheScarceGas()
+    {
+        var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 10f };
+        var b = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 10f };
+        var c = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 10f };
+        var d = new GasProperties { Name = "D", MolarHeatCapacityAtConstantVolume = 10f };
+
+        // Consumes the scarce gas A (alongside abundant B).
+        var consumesA = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { { a, 1 }, { b, 1 } },
+            new Dictionary<GasProperties, float> { { d, 1 } },
+            0f,
+            10f,
+            0f,
+            new Dictionary<GasProperties, float> { { a, 1 }, { b, 1 } });
+
+        // Only produces A (consumes abundant C). Must not be throttled just because A is scarce elsewhere.
+        var producesA = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { { c, 1 } },
+            new Dictionary<GasProperties, float> { { a, 1 } },
+            0f,
+            10f,
+            0f,
+            new Dictionary<GasProperties, float> { { c, 1 } });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [a, b, c, d],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [consumesA, producesA])]
+        };
+
+        var solver = new ReactionSolver();
+        using var harness = new SingleChunkHarness(config);
+        float[] feedback = [0, 0];
+        var injections = new UnitInjections(1, 3);
+        injections.Add(0, 0, 0.001f, 293); // A: scarce
+        injections.Add(0, 1, 1000f, 293); // B: abundant
+        injections.Add(0, 2, 1000f, 293); // C: abundant
+        injections.Seed(harness);
+        harness.Run((context, solverChunk) =>
+            solver.ProcessChunk(solverChunk, ReactionTables.Create(context.Config), 1, feedback));
+
+        // A's scarcity must only throttle the reaction that consumes it (consumesA). producesA only adds A to the mixture,
+        // so it can't be responsible for depleting it.
+        Assert.That(feedback[1], Is.GreaterThan(10f));
+    }
+
+    [Test]
+    public void MaterialLimiter_ConvergesAcrossIterationsForIndependentlyScarceGases()
+    {
+        var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 10f };
+        var b = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 10f };
+        var d = new GasProperties { Name = "D", MolarHeatCapacityAtConstantVolume = 10f };
+        var e = new GasProperties { Name = "E", MolarHeatCapacityAtConstantVolume = 10f };
+
+        // Would consume 20 mol of A (only 5 available) and produce D. Unrelated to B/R2.
+        var consumesA = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { { a, 1f } },
+            new Dictionary<GasProperties, float> { { d, 1f } },
+            0f,
+            20f,
+            0f,
+            new Dictionary<GasProperties, float>());
+
+        // Would consume 8 mol of B (only 2 available) and produce E. Unrelated to A/R1.
+        var consumesB = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { { b, 1f } },
+            new Dictionary<GasProperties, float> { { e, 1f } },
+            0f,
+            8f,
+            0f,
+            new Dictionary<GasProperties, float>());
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [a, b, d, e],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [consumesA, consumesB])]
+        }.CreateSnapshot();
+
+        // A's overdraw (5 - 20 = -15) is worse than B's (2 - 8 = -6), so the limiter clamps A first. That leaves B still
+        // overdrawn. B resolves only on the following iteration, once A's fix no longer masks it. The values asserted below
+        // need that second pass. A limiter that ran once would leave B unclamped.
+        float[] mixture = [5f, 2f, 0f, 0f];
+        float temperature = 300f;
+        float[] feedback = [0f, 0f];
+        float ignitionPercent = 0f;
+        float ignitedVolumeTemp = 0f;
+
+        ReactionSolver.ProcessVoxel(
+            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 4);
+
+        Assert.Multiple(() =>
+        {
+            // Every value here is an exact power-of-two fraction (0.25) of exact integers, so the result is bit-exact, not
+            // approximate.
+            Assert.That(mixture[0], Is.EqualTo(0f), "A should be exactly exhausted, not overdrawn");
+            Assert.That(mixture[1], Is.EqualTo(0f), "B should be exactly exhausted, not overdrawn");
+            Assert.That(mixture[2], Is.EqualTo(5f), "D should reflect R1's clamped speed (20 -> 5)");
+            Assert.That(mixture[3], Is.EqualTo(2f), "E should reflect R2's clamped speed (8 -> 2)");
+            Assert.That(feedback[0], Is.EqualTo(5f), "R1 should be scaled from 20 to 5 by A's scarcity");
+            Assert.That(feedback[1], Is.EqualTo(2f), "R2 should be scaled from 8 to 2 by B's scarcity");
+            // No reaction here carries an energy balance, and total heat capacity is unchanged (same total moles, uniform per-gas
+            // heat capacity). Temperature must therefore be exactly conserved.
+            Assert.That(temperature, Is.EqualTo(300f));
+        });
+    }
+
+    /// <summary>
+    ///     Negative exponents on trace gases blow the rate up past float range (-3) or past double range (-20). Either way the
+    ///     reaction is effectively instantaneous and must saturate, so the material limiter consumes all of A. The rate must
+    ///     not be dropped as a non-finite speed.
+    /// </summary>
+    [TestCase(-3f)]
+    [TestCase(-20f)]
+    public void MaterialLimiter_SaturatesOverflowingRate(float exponent)
+    {
+        var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 10f };
+        var b = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 10f };
+        var c = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 10f };
+
+        var reaction = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { { a, 1f } },
+            new Dictionary<GasProperties, float> { { b, 1f } },
+            0f,
+            1f,
+            0f,
+            new Dictionary<GasProperties, float> { { a, exponent }, { c, exponent } });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [a, b, c],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [reaction])]
+        }.CreateSnapshot();
+
+        float[] mixture = [1e-8f, 0f, 1e-8f];
+        float temperature = 300f;
+        float[] feedback = [0f];
+        float ignitionPercent = 0f;
+        float ignitedVolumeTemp = 0f;
+
+        ReactionSolver.ProcessVoxel(
+            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 3);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mixture[0], Is.EqualTo(0f).Within(1e-12f), "A should be consumed");
+            Assert.That(mixture[1], Is.EqualTo(1e-8f).Within(1e-12f), "B should receive all of A");
+            Assert.That(mixture[2], Is.EqualTo(1e-8f), "C only sets the rate and is never consumed");
+            Assert.That(feedback[0], Is.EqualTo(1e-8f).Within(1e-12f));
+        });
+    }
+
+    /// <summary>
+    ///     A reaction with no consumed input has nothing to limit it. An overflowing rate must be dropped, not saturated into
+    ///     an enormous amount of product.
+    /// </summary>
+    [Test]
+    public void OverflowingRateWithoutInputs_IsDropped()
+    {
+        var b = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 10f };
+        var c = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 10f };
+
+        var reaction = new StandardGasReaction(
+            new Dictionary<GasProperties, float>(),
+            new Dictionary<GasProperties, float> { { b, 1f } },
+            0f,
+            1f,
+            0f,
+            new Dictionary<GasProperties, float> { { c, -20f } });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [b, c],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [reaction])]
+        }.CreateSnapshot();
+
+        float[] mixture = [0f, 1e-8f];
+        float temperature = 300f;
+        float[] feedback = [0f];
+        float ignitionPercent = 0f;
+        float ignitedVolumeTemp = 0f;
+        ReactionSolver.ProcessVoxel(
+            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 2);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(mixture[0], Is.EqualTo(0f));
+            Assert.That(feedback[0], Is.EqualTo(0f));
+            Assert.That(temperature, Is.EqualTo(300f));
+        });
+    }
+
+    [Test]
+    public void MaterialLimiter_AccumulatesGrossConsumptionInDoublePrecision()
+    {
+        // A single reaction wants to consume far more of A than is available, so the limiter must clamp it. Three more
+        // reactions each nibble an additional 0.03 mol of A. At this magnitude (~1e6), float32's ULP is 0.0625. Summing three
+        // 0.03 terms sequentially in float32 rounds each one away, because each addition is below half a ULP. A float-only
+        // rewrite of the consumption accumulator would then see exactly 1,000,000 consumed against exactly 1,000,000
+        // available. It would conclude nothing is overdrawn and skip clamping the big reaction. Accumulating in double (the
+        // documented contract) sees about 1,000,000.09 consumed against 1,000,000 available, and clamps it.
+        var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 10f };
+
+        var bigConsumer = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { { a, 1f } },
+            new Dictionary<GasProperties, float>(),
+            0f,
+            1_000_000f,
+            0f,
+            new Dictionary<GasProperties, float>());
+
+        StandardGasReaction MakeTinyConsumer() =>
+            new(
+                new Dictionary<GasProperties, float> { { a, 0.03f } },
+                new Dictionary<GasProperties, float>(),
+                0f,
+                1f,
+                0f,
+                new Dictionary<GasProperties, float>());
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [a],
+            SolverConfigurations =
+                [new GasReactionConfig(standardReactions: [bigConsumer, MakeTinyConsumer(), MakeTinyConsumer(), MakeTinyConsumer()])]
+        }.CreateSnapshot();
+
+        float[] mixture = [1_000_000f];
+        float temperature = 300f;
+        float[] feedback = [0f, 0f, 0f, 0f];
+        float ignitionPercent = 0f;
+        float ignitedVolumeTemp = 0f;
+        ReactionSolver.ProcessVoxel(
+            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 1);
+
+        Assert.Multiple(() =>
+        {
+            // The decisive check: the big reaction must be throttled. A float-only accumulator would leave it at exactly
+            // 1,000,000 (unclamped) because it can't see the three 0.03 terms.
+            Assert.That(feedback[0], Is.LessThan(1_000_000f).And.GreaterThan(0f));
+            // Secondary sanity check: A shouldn't be driven meaningfully negative by the clamp.
+            Assert.That(mixture[0], Is.GreaterThanOrEqualTo(-0.1f).And.LessThanOrEqualTo(0.1f));
+        });
+    }
+
+    /// <summary>
+    ///     Builds a sleeping 8×8×4 chunk with Inert, Ox, and Product, and Fuel only when <paramref name="withFuel" />
+    ///     is set. The reaction Fuel + Ox → 2 Product has a linear rate with no speed factors, so its rate does not
+    ///     depend on how much Fuel there is.
+    /// </summary>
+    private static (AtmosWorld World, AtmosSimulation Simulation, AtmosChunkHandle Chunk, int RunTicks) CreateSleepingReactor(
+        bool withFuel)
+    {
+        var inert = new GasProperties { Name = "Inert", MolarHeatCapacityAtConstantVolume = 20.786f };
+        var fuel = new GasProperties { Name = "Fuel", MolarHeatCapacityAtConstantVolume = 25.31f };
+        var ox = new GasProperties { Name = "Ox", MolarHeatCapacityAtConstantVolume = 21.73f };
+        var product = new GasProperties { Name = "Product", MolarHeatCapacityAtConstantVolume = 30.97f };
+        var burn = new LinearGasReaction(
+            new Dictionary<GasProperties, float> { [fuel] = 1f, [ox] = 1f },
+            new Dictionary<GasProperties, float> { [product] = 2f },
+            60_000f,
+            100f,
+            2000f,
+            5f,
+            5f,
+            false,
+            false,
+            new HashSet<LinearGasReaction.LinearSpeedFactor>());
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [inert, fuel, ox, product],
+            SolverConfigurations = [new GasReactionConfig([burn]), new GasTransportConfig { SleepDelay = 1e6f }]
+        };
+
+        var world = new AtmosWorld(config);
+        foreach (var step in world.Solvers.Steps)
+            world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.GasReactions);
+
+        int runTicks = world.Solvers.Steps.Single(step => step.Name == NumosStages.GasReactions).Interval;
+        AtmosSimulation simulation = world.CreateSimulation(8, 8, 4);
+        AtmosChunkHandle chunk = simulation.CreateAndRegisterChunk(default);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+        var random = new Random(3);
+        for (ushort voxel = 0; voxel < 256; voxel++)
+        {
+            float temperature = 300f + 40f * random.NextSingle();
+            simulation.AddGasToVoxel(chunk, voxel, 0, 30f + random.NextSingle(), temperature);
+            simulation.AddGasToVoxel(chunk, voxel, 2, 3f + random.NextSingle(), temperature);
+            if (withFuel)
+                simulation.AddGasToVoxel(chunk, voxel, 1, 3f + random.NextSingle(), temperature);
+            else
+                simulation.AddGasToVoxel(chunk, voxel, 3, 2f, temperature);
+        }
+
+        simulation.SleepChunk(chunk);
+        return (world, simulation, chunk, runTicks);
+    }
+
+    /// <summary>
+    ///     With no Fuel, the limiter scales the reaction to zero, so the moles do not change and no heat is released.
+    ///     The sleeping chunk must keep its temperature, pressure, and revision. This guards against the write-back
+    ///     that recomputed every reacted voxel's temperature as <c>E / C</c>, which drifted the temperature of a
+    ///     sleeping chunk by rounding on every run and left its pressure stale.
+    /// </summary>
+    [Test]
+    public void SpentMixtureInSleepingChunk_IsNotRewritten()
+    {
+        var (world, simulation, chunk, runTicks) = CreateSleepingReactor(withFuel: false);
+        using (world)
+        {
+            ChunkReadback before = ChunkReadback.Read(simulation, chunk);
+            float[] temperatures = before.Temperature;
+            float[] pressures = before.TotalPressure;
+
+            // The first run creates the chunk's ReactionIgnition storage, which advances the revision once per field.
+            // The revision is compared from the second run on.
+            for (int tick = 0; tick < runTicks; tick++)
+                world.Tick();
+
+            AtmosChunkVersion version = ChunkReadback.Read(simulation, chunk).Version;
+            for (int tick = 0; tick < 3 * runTicks; tick++)
+                world.Tick();
+
+            ChunkReadback after = ChunkReadback.Read(simulation, chunk);
+            bool awake = after.IsAwake;
+            AtmosChunkVersion versionAfter = after.Version;
+            float[] temperaturesAfter = after.Temperature;
+            float[] pressuresAfter = after.TotalPressure;
+            Assert.Multiple(() =>
+            {
+                Assert.That(awake, Is.False);
+                Assert.That(versionAfter, Is.EqualTo(version));
+                Assert.That(temperaturesAfter, Is.EqualTo(temperatures).AsCollection);
+                Assert.That(pressuresAfter, Is.EqualTo(pressures).AsCollection);
+            });
+        }
+    }
+
+    /// <summary>
+    ///     A sleeping chunk whose reactions change its gas wakes after the run, and its caches match its new moles and
+    ///     temperature.
+    /// </summary>
+    [Test]
+    public void ReactingSleepingChunk_WakesWithCurrentCaches()
+    {
+        var (world, simulation, chunk, runTicks) = CreateSleepingReactor(withFuel: true);
+        using (world)
+        {
+            for (int tick = 0; tick < runTicks; tick++)
+                world.Tick();
+
+            ChunkReadback view = ChunkReadback.Read(simulation, chunk);
+            Assert.That(view.IsAwake, Is.True);
+
+            float[] pressures = view.TotalPressure;
+            float[] heatCapacities = view.TotalHeatCapacity;
+            (float[] refreshedPressures, float[] refreshedHeatCapacities) = view.ExpectedCaches(world.Config);
+            Assert.Multiple(() =>
+            {
+                Assert.That(refreshedPressures, Is.EqualTo(pressures).AsCollection);
+                Assert.That(refreshedHeatCapacities, Is.EqualTo(heatCapacities).AsCollection);
+            });
+        }
+    }
+
+    /// <summary>
+    ///     The reactions in a closed chunk change its energy <c>Σ C·T</c> by exactly the heat that they release,
+    ///     <c>Σ EnergyBalance · count</c>. A + B → C changes both the mole count and the heat capacity, so the
+    ///     write-back must account for the heat capacity that the reacted gas takes away.
+    /// </summary>
+    [Test]
+    public void ClosedChunk_EnergyChangesByReactionHeat()
+    {
+        var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 20f };
+        var b = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f };
+        var c = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 45f };
+        const float energyBalance = 40_000f;
+        var combine = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [a] = 1f, [b] = 1f },
+            new Dictionary<GasProperties, float> { [c] = 1f },
+            energyBalance,
+            0.05f,
+            0f,
+            new Dictionary<GasProperties, float> { [a] = 1f, [b] = 1f });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [a, b, c],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [combine])]
+        };
+
+        var solver = new ReactionSolver();
+        using var harness = new SingleChunkHarness(config, 4, 4, 4);
+        var random = new Random(7);
+        for (ushort voxel = 0; voxel < 64; voxel++)
+        {
+            float temperature = 280f + 60f * random.NextSingle();
+            harness.Simulation.AddGasToVoxel(harness.Chunk, voxel, 0, 20f + 10f * random.NextSingle(), temperature);
+            harness.Simulation.AddGasToVoxel(harness.Chunk, voxel, 1, 20f + 10f * random.NextSingle(), temperature);
+        }
+
+        double energyBefore = Energy(harness.Capture());
+        double heat = 0d;
+        for (int run = 0; run < 4; run++)
+        {
+            float[] count = [0f];
+            harness.Run((context, chunk) => solver.ProcessChunk(chunk, ReactionTables.Create(context.Config), 0.05f, count));
+            heat += (double)energyBalance * count[0];
+        }
+
+        double energyAfter = Energy(harness.Capture());
+        Assert.Multiple(() =>
+        {
+            // A small heat would pass whatever the write-back does with it.
+            Assert.That(heat, Is.GreaterThan(0.1 * energyBefore));
+            Assert.That(energyAfter - energyBefore, Is.EqualTo(heat).Within(1e-6 * energyBefore));
+        });
+
+        static double Energy(ChunkState state)
+        {
+            double energy = 0d;
+            for (int voxel = 0; voxel < state.Temperature.Length; voxel++)
+                energy += (double)state.HeatCapacity[voxel] * state.Temperature[voxel];
+
+            return energy;
+        }
+    }
+
+    /// <summary>
+    ///     A reaction heat that overflows float reaches the commit as an infinite energy. The voxel must keep its
+    ///     temperature, and the commit counts the repair. This guards against the write-back that stored the infinite
+    ///     temperature. Checked mode would throw for the infinite energy, so the test turns it off.
+    /// </summary>
+    [Test]
+    public void OverflowingReactionHeat_KeepsTheTemperature()
+    {
+        var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 20f };
+        var b = new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f };
+        var c = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 45f };
+        var combine = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [a] = 1f, [b] = 1f },
+            new Dictionary<GasProperties, float> { [c] = 1f },
+            float.MaxValue,
+            0.5f,
+            0f,
+            new Dictionary<GasProperties, float> { [a] = 1f, [b] = 1f });
+
+        var config = new AtmosConfig
+        {
+            GasRegistry = [a, b, c],
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [combine])]
+        };
+
+        var solver = new ReactionSolver();
+        using var harness = new SingleChunkHarness(config, 4, 4, 4);
+        for (ushort voxel = 0; voxel < 64; voxel++)
+        {
+            harness.Simulation.AddGasToVoxel(harness.Chunk, voxel, 0, 20f, 300f);
+            harness.Simulation.AddGasToVoxel(harness.Chunk, voxel, 1, 20f, 300f);
+        }
+
+        harness.World.Solvers.CheckedCommits = false;
+        float[] count = [0f];
+        harness.Run((context, chunk) => solver.ProcessChunk(chunk, ReactionTables.Create(context.Config), 0.05f, count));
+        AtmosCommitDiagnostics commits = harness.World.Solvers.GetCommitDiagnostics("tests/single-chunk-harness");
+        ChunkState after = harness.Capture();
+
+        Assert.Multiple(() =>
+        {
+            // Each voxel reacts more than one mole, so its heat is above float.MaxValue.
+            Assert.That(count[0], Is.GreaterThan(64f));
+            Assert.That(commits.Repairs.NonFiniteEnergy, Is.EqualTo(64));
+            for (int voxel = 0; voxel < 64; voxel++)
+                Assert.That(after.Temperature[voxel], Is.EqualTo(300f), $"voxel {voxel}");
+        });
+    }
+}

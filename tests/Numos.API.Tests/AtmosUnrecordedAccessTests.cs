@@ -10,24 +10,6 @@ public sealed class AtmosUnrecordedAccessTests
         ChunkField<int>.Register("tests/unrecorded-access/scratch");
 
     [Test]
-    public void GetChunk_BetweenRecordedTicks_RaisesCountOnWorldAndRecording()
-    {
-        using var simulation = new AtmosSimulation(2, 2, 2);
-        var chunk = simulation.CreateAndRegisterChunk(default);
-        var world = simulation.World;
-        world.StartRecording();
-        simulation.Tick();
-
-        _ = simulation.Dangerous().GetChunk(chunk);
-        _ = simulation.Dangerous().GetChunk(chunk);
-
-        Assert.That(world.UnrecordedAccessCount, Is.EqualTo(2));
-        Assert.That(world.CaptureRecording().UnrecordedAccessCount, Is.EqualTo(2));
-        Assert.That(world.StopRecording().UnrecordedAccessCount, Is.EqualTo(2));
-        Assert.That(world.UnrecordedAccessCount, Is.EqualTo(2));
-    }
-
-    [Test]
     public void GetChunkField_BetweenRecordedTicks_RaisesCountOnWorldAndRecording()
     {
         using var simulation = new AtmosSimulation(2, 2, 2);
@@ -52,7 +34,6 @@ public sealed class AtmosUnrecordedAccessTests
             "unrecorded-access-probe",
             context =>
             {
-                _ = simulation.Dangerous().GetChunk(chunk);
                 _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
             });
 
@@ -71,14 +52,12 @@ public sealed class AtmosUnrecordedAccessTests
         var chunk = simulation.CreateAndRegisterChunk(default);
         var world = simulation.World;
 
-        _ = simulation.Dangerous().GetChunk(chunk);
         _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
         Assert.That(world.UnrecordedAccessCount, Is.Zero);
 
         world.StartRecording();
         simulation.Tick();
         var recording = world.StopRecording();
-        _ = simulation.Dangerous().GetChunk(chunk);
         _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
 
         Assert.That(world.UnrecordedAccessCount, Is.Zero);
@@ -92,11 +71,11 @@ public sealed class AtmosUnrecordedAccessTests
         var chunk = simulation.CreateAndRegisterChunk(default);
         var world = simulation.World;
         world.StartRecording();
-        _ = simulation.Dangerous().GetChunk(chunk);
+        _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
         world.StopRecording();
 
         world.ResumeRecording();
-        _ = simulation.Dangerous().GetChunk(chunk);
+        _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
         Assert.That(world.UnrecordedAccessCount, Is.EqualTo(2));
 
         world.StopRecording();
@@ -114,7 +93,7 @@ public sealed class AtmosUnrecordedAccessTests
         world.StartRecording();
         var before = world.ComputeStateHash();
 
-        _ = simulation.Dangerous().GetChunk(chunk);
+        _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
 
         Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
     }

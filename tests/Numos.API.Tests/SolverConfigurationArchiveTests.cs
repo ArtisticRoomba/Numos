@@ -1,10 +1,12 @@
-using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.GasReactions;
 using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 using Numos.Serialization;
+using Numos.Solvers.Euler;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -15,8 +17,8 @@ namespace Numos.API.Tests;
 [TestFixture]
 public sealed partial class SolverConfigurationArchiveTests
 {
-    internal static readonly GasProperties Air = new() { Name = "Air", DiffusionCoefficient = 0.02f };
-    internal static readonly GasProperties Fuel = new() { Name = "Fuel", DiffusionCoefficient = 0.05f };
+    internal static readonly GasProperties Air = new() { Name = "Air" };
+    internal static readonly GasProperties Fuel = new() { Name = "Fuel" };
 
     [Test]
     public void ReactionWorld_IsPortableAndReplaysToTheSameHead()
@@ -50,7 +52,7 @@ public sealed partial class SolverConfigurationArchiveTests
         var configurations = restored.InitialCheckpoint.Config.SolverConfigurations;
         Assert.Multiple(() =>
         {
-            Assert.That(configurations.Select(static value => value.Key), Is.EqualTo(new[] { "euler-flow", "numos/gas-reactions" }));
+            Assert.That(configurations.Select(static value => value.Key), Is.EqualTo(new[] { "numos/euler-flow", "numos/gas-reactions" }));
             Assert.That(configurations[0].SemanticallyEquals(euler.CreateSnapshot(new GasRegistry())), Is.True);
             Assert.That(restored.HeadStateHash, Is.EqualTo(archive.HeadStateHash));
         });
@@ -131,6 +133,22 @@ public sealed partial class SolverConfigurationArchiveTests
     }
 
     [Test]
+    public void Types_GiveMembersByKey_AndADefaultWhenTheTypeHasAParameterlessConstructor()
+    {
+        var types = new SolverConfigurationTypes();
+        Assert.Multiple(() =>
+        {
+            Assert.That(types.TryGetMembers("tests/fire", out var members), Is.True);
+            Assert.That(members, Is.SameAs(NumosState.StateMembers<FireSettings>()));
+            Assert.That(types.TryCreateDefault("tests/fire", out _), Is.False, "FireSettings has no parameterless constructor");
+            Assert.That(types.TryCreateDefault(Defaulted.ConfigurationKey, out IAtmosSolverConfiguration? created), Is.True);
+            Assert.That(created, Is.TypeOf<Defaulted>().With.Property(nameof(Defaulted.Rate)).EqualTo(3f));
+            Assert.That(types.TryGetMembers("tests/duplicate", out _), Is.False, "two types claim the key");
+            Assert.That(types.TryCreateDefault("tests/missing", out _), Is.False);
+        });
+    }
+
+    [Test]
     public void HandWrittenConfiguration_IsStillUnsupported()
     {
         AtmosWorldReplayArchive archive = RecordWorld(new HandWritten(), new FireSettings(1f, Mode.Flame, []));
@@ -157,10 +175,10 @@ public sealed partial class SolverConfigurationArchiveTests
 
     private static AtmosWorldReplayArchive RecordReactionWorld(out float fuelLeft)
     {
-        var config = new AtmosConfig { GasRegistry = [Air, Fuel] };
+        var config = new AtmosConfig { GasRegistry = [Air, Fuel] }.WithTransport(0, 0.02f).WithTransport(1, 0.05f);
         config.SolverConfigurations.Add(Reactions(1f));
 
-        using var world = new AtmosWorld(config, AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         var timeline = new AtmosWorldReplayTimeline(world, 0.05);
         var chunk = simulation.CreateAndRegisterChunk(default);
@@ -181,7 +199,7 @@ public sealed partial class SolverConfigurationArchiveTests
 
     private static AtmosWorldReplayArchive RecordWorld(params IAtmosSolverConfiguration[] configurations)
     {
-        var config = new AtmosConfig { GasRegistry = [Air, Fuel] };
+        var config = new AtmosConfig { GasRegistry = [Air, Fuel] }.WithTransport(0, 0.02f).WithTransport(1, 0.05f);
         config.SolverConfigurations.AddRange(configurations);
 
         using var world = new AtmosWorld(config);
@@ -263,6 +281,15 @@ public sealed partial class SolverConfigurationArchiveTests
     public sealed partial record DuplicateB([property: NumosSerialize] float Rate) : IAtmosSolverConfiguration
     {
         public string Key => "tests/duplicate";
+    }
+
+    public sealed partial class Defaulted : IAtmosSolverConfiguration
+    {
+        public const string ConfigurationKey = "tests/defaulted";
+
+        public string Key => ConfigurationKey;
+
+        [NumosSerialize] public float Rate { get; init; } = 3f;
     }
 
     private sealed class HandWritten : IAtmosSolverConfiguration

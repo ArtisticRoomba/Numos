@@ -1,6 +1,7 @@
 using System.Numerics;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.Replay;
 using Numos.Maths;
 
 namespace Numos.Workbench.Tests;
@@ -112,7 +113,7 @@ public sealed class WorkbenchRegionTests
     }
 
     [Test]
-    public void EditRegion_RecordsOneOperationForTheWholeRegion()
+    public void EditRegion_RecordsOneBoxOperationAndTheMomentumOfEachChunk()
     {
         using var session = CreateSession();
         session.AddChunk(new Int3(0, 0, 0), 1);
@@ -128,7 +129,19 @@ public sealed class WorkbenchRegionTests
         {
             Assert.That(result.VoxelsEdited, Is.EqualTo(16));
             Assert.That(result.VelocityVoxels, Is.EqualTo(16));
-            Assert.That(added, Has.Length.EqualTo(1));
+            Assert.That(added[0].Operation, Is.InstanceOf<AtmosWorldSimulationOperation>());
+            Assert.That(
+                ((AtmosWorldSimulationOperation)added[0].Operation).Operation,
+                Is.InstanceOf<EditVoxelBoxOperation>());
+
+            // Each chunk gets a wake and one write per momentum axis.
+            Assert.That(added.Skip(1).Select(static op => ((AtmosWorldSimulationOperation)op.Operation).Operation.Code),
+                Is.EqualTo(Enumerable.Repeat(
+                    new[]
+                    {
+                        AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField,
+                        AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField
+                    }, 2).SelectMany(static codes => codes)));
         });
     }
 
@@ -256,6 +269,28 @@ public sealed class WorkbenchRegionTests
         {
             Assert.That(full, Is.True);
             Assert.That(session.GetSolverSteps().All(static step => step.IsEnabled), Is.True);
+        });
+    }
+
+    /// <summary>
+    ///     The reset sent entries without an interval, and such an entry keeps the interval of a stage that the world
+    ///     holds. Thus a changed interval stayed after the reset. At 20 Hz the thermal stages run at an interval of
+    ///     2 ticks.
+    /// </summary>
+    [Test]
+    public void ResetSolvers_PutsAChangedIntervalBackOnItsDefaultWhileTheWorldRecords()
+    {
+        using var session = CreateSession();
+        session.SetSolverInterval("thermodynamics", 8);
+        Assert.That(session.World!.IsRecording, Is.True);
+
+        bool full = session.ResetSolvers().Applied;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(full, Is.True);
+            Assert.That(session.GetSolverSteps().Single(static step => step.Name == "thermodynamics").Interval, Is.EqualTo(2));
+            Assert.That(session.World.Solvers.GetDefaultInterval("thermodynamics"), Is.EqualTo(2));
         });
     }
 }

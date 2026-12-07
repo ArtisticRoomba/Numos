@@ -211,7 +211,10 @@ public readonly struct VoxelGasData
         if (_channels == null || (uint)channel >= (uint)_channels.Length)
             throw new ArgumentOutOfRangeException(nameof(channel));
 
+        // Frame data is unannotated float, so the quantity check ends at the snapshot read.
+#pragma warning disable QNT004
         return _channels[channel].Moles[_localIndex];
+#pragma warning restore QNT004
     }
 }
 
@@ -248,7 +251,9 @@ public readonly record struct VoxelSample(
     /// <summary>
     ///     Gets the magnitude of the velocity, in metres per second (m/s). NaN when any component is NaN.
     /// </summary>
+#pragma warning disable QNT003, QNT004
     public float Speed => FlowFieldMath.Speed(VelocityX, VelocityY, VelocityZ);
+#pragma warning restore QNT003, QNT004
 
     /// <summary>
     ///     Gets the mass density in kilograms per cubic metre (kg/m³). NaN unless the visualization requires
@@ -723,7 +728,9 @@ public sealed class VisualizationRegistry
         public bool TryGetColor(in VoxelSample sample, out ColorRgba color)
         {
             // The range maximum is the gradient that maps to the darkest value.
+#pragma warning disable QNT003
             float brightness = FlowFieldMath.Schlieren(sample.DensityGradient, sample.Range.Maximum, steepness);
+#pragma warning restore QNT003
             color = new ColorRgba(brightness, brightness, brightness);
             return float.IsFinite(brightness);
         }
@@ -735,8 +742,10 @@ public sealed class VisualizationRegistry
 
         public VisualizationLegend CreateLegend(IReadOnlyCollection<int> activeGasIds, VisualizationRange range)
         {
+#pragma warning disable QNT003
             float middle = FlowFieldMath.Schlieren(range.Maximum * 0.5f, range.Maximum, steepness);
             float dark = FlowFieldMath.Schlieren(range.Maximum, range.Maximum, steepness);
+#pragma warning restore QNT003
             return CreateThreeStopLegend(
                 "Density gradient",
                 "kg/m⁴",

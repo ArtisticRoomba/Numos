@@ -78,7 +78,7 @@ public partial class SimulationViewer
             return;
 
         ImGui.PushTextWrapPos(560f);
-        ImGui.TextWrapped(Locale.GetString("load-solvers-description"));
+        ImGui.TextUnformatted(Locale.GetString("load-solvers-description"));
         ImGui.PopTextWrapPos();
         ImGui.SetNextItemWidth(400f);
         ImGui.InputText(Locale.GetString("replay-file-path-label") + "##solver-assembly-path", ref _solverAssemblyPath, 4096);
@@ -93,8 +93,8 @@ public partial class SimulationViewer
         if (_solverAssemblyFeedback is { } feedback)
         {
             ImGui.PushTextWrapPos(560f);
-            foreach (string line in feedback.Lines)
-                ImGuiExtensions.Feedback(line, feedback.IsError);
+            foreach (string line in feedback.Lines.Where(static line => !string.IsNullOrWhiteSpace(line)))
+                ImGuiExtensions.TextColoredUnformatted(feedback.IsError ? ViewerTheme.Error : ViewerTheme.Running, line);
 
             ImGui.PopTextWrapPos();
         }

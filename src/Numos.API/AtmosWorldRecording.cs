@@ -241,9 +241,8 @@ public sealed record SetAtmosWorldSolverEnabledOperation(string Name, bool Enabl
 ///     Records a replacement of the world solver stage order and enabled flags.
 /// </summary>
 /// <remarks>
-///     The list names every stage. Replay creates a built-in stage by name, and a catalog stage from its
-///     <see cref="AtmosSolverCatalog" /> entry, when the world lacks it. A host-registered custom stage must already be
-///     registered, because Numos cannot recreate it.
+///     The list names every stage. Replay creates a catalog stage from its <see cref="AtmosSolverCatalog" /> entry when
+///     the world does not have it. A host-registered custom stage must be registered, because Numos cannot recreate it.
 /// </remarks>
 public sealed record SetAtmosWorldSolverLayoutOperation : AtmosWorldOperation
 {
@@ -608,7 +607,7 @@ public sealed class AtmosWorldRecording
     public IReadOnlyList<AtmosWorldRecordedOperation> Operations => _operations;
 
     /// <summary>
-    ///     Gets how many Dangerous views were handed to host code while the world recorded this interval.
+    ///     Gets how many Dangerous field arrays were handed to host code while the world recorded this interval.
     /// </summary>
     /// <remarks>
     ///     <para>

@@ -7,15 +7,60 @@ Start with `Numos.API`. It is the supported facade around the simulator. It give
 ## Packages
 Numos has two independently versioned package families:
 
-- The CoreSim family contains `Numos.Maths`, `Numos.CoreSim`, `Numos.API`, `Numos.API.Dangerous`, and
-  `Numos.Testing`.
+- The CoreSim family contains `Numos.Maths`, `Numos.CoreSim`, `Numos.API`, `Numos.API.Dangerous`, `Numos.Solvers`,
+  and `Numos.Testing`.
 - The Viewer family contains `Numos.SimDrawer`, `Numos.Workbench`, and `Numos.Viewer`.
 
-Most consumers add only `Numos.API`. NuGet restores the CoreSim and maths packages it needs.
+Most consumers add `Numos.API` and `Numos.Solvers`. NuGet restores the CoreSim and maths packages they need.
 
 ```shell
 dotnet add package Numos.API --prerelease
+dotnet add package Numos.Solvers --prerelease
 ```
+
+`Numos.Solvers` holds the built-in stages. Its stages are `[AtmosSolver]` classes, so they reach the solver catalog when
+the assembly loads, as a mod's solvers do. The same assembly registers two layouts, `NumosLayouts.Euler` and
+`NumosLayouts.Legacy`, in `AtmosSolverLayoutCatalog`. It makes `euler` the default unless a default is already set.
+The engine itself knows no stage or layout. A world starts with the default layout, or with the layout you pass, and
+looks up each of its stages by name. Call `Numos.Solvers.NumosModule.EnsureRegistered()` once at startup, before the
+first world or simulation. Without the call, the assembly is possibly not loaded, and the constructor throws an
+`InvalidOperationException` that names the call.
+
+```csharp
+Numos.Solvers.NumosModule.EnsureRegistered();
+using var world = new AtmosWorld(config);                      // NumosLayouts.Euler, the default
+using var legacy = new AtmosWorld(config, NumosLayouts.Legacy);
+```
+
+A solver package can register its own layout, and a host can make one on the spot. A layout is a name and an ordered
+list of stage names. Every name needs a catalog entry when a world installs the layout:
+
+```csharp
+var thermalOnly = new AtmosSolverLayout(
+    "my-mod/thermal-only",
+    [NumosStages.Thermodynamics, NumosStages.ThermalBoundary]);
+AtmosSolverLayoutCatalog.Register(thermalOnly); // optional, so tools can find it by name
+using var world = new AtmosWorld(config, thermalOnly);
+```
+
+A process has one default layout, which `new AtmosWorld(config)` and `ResetToDefaults()` install. To choose it, the
+host registers its layout and calls `SetDefault` after `EnsureRegistered()`:
+
+```csharp
+Numos.Solvers.NumosModule.EnsureRegistered();
+AtmosSolverLayoutCatalog.Register(thermalOnly);
+AtmosSolverLayoutCatalog.SetDefault(thermalOnly.Name);
+```
+
+`Register(layout, isDefault: true)` throws when a different layout is already the default. A module initializer that
+throws leaves its assembly unusable. A package that registers layouts from its module initializer must therefore pass
+`isDefault: AtmosSolverLayoutCatalog.Default is null`, as `Numos.Solvers` does. A host default then stays in place,
+whichever assembly loads first.
+
+The world creates each built-in stage from its catalog entry, the same way it creates a mod's `[AtmosSolver]` stage. A
+built-in stage therefore follows the catalog rules. Its step reports `AtmosWorldSolverKind.Catalog`, the world checkpoint
+names its solver class, and `Get<T>`, `Remove<T>`, and `[SolverDependency]` members find it. You can remove it during
+recording, as you can remove any catalog stage, and Numos records the new layout.
 
 `Numos.API` also carries the source generators and analyzers behind `[ChunkComponent]`, `[AtmosSolver]`,
 `[SolverCommand]`, `[NumosSerialize]`, and the other attributes on this page. They ship in the package's
@@ -86,7 +131,7 @@ AtmosPortalHandle portal = world.CreatePortal(stationCell, shuttleCell);
 A link is as wide as one voxel face unless you say otherwise. The optional `areaFraction` argument sets the open area as a
 fraction of a face, from 0 to 1. `ExplicitLinkDefinition.AreaFraction` does the same for docks and link batches. Gas
 transport through the link scales with the fraction. Thermal conduction does not. Unset links follow
-`EulerFlowConfig.DefaultLinkAreaFraction`. This holds under the legacy transport model as well as the Euler one.
+`GasTransportConfig.DefaultLinkAreaFraction`, under either transport model.
 
 ```csharp
 // A hatch open to half of one voxel face.
@@ -169,7 +214,7 @@ world.Solvers.Register(
         "game/fire-spread/v1",
         includeCartesian: true,
         static link => (link.Flags & ExplicitLinkFlags.GasTransport) != 0),
-    after: AtmosBuiltInSolvers.EulerFlow);
+    after: NumosStages.EulerFlow);
 ```
 
 Fire uses `includeCartesian: true` because it spreads through ordinary open doorways as well as portals. A solver
@@ -193,9 +238,15 @@ With `includeCartesian: true`, `GetOwnedEdges()` walks all six directions of eve
 to find the ordinary boundaries. With `false`, it visits only the sparse explicit edge list. Pick the one the stage
 needs, because the wasted Cartesian walk is easy to miss until you profile.
 
-`GetOwnedEdges` visits each physical adjacency once, which suits conservative transfer. A stencil solver can instead
-acquire a chunk view once and call `GetNeighborCount` or `GetNeighbors` for each source cell. Both forms emit Cartesian
-and selected explicit adjacency through the same solver code.
+`GetOwnedEdges()` returns a struct enumerable. A `foreach` over an explicit-only view allocates nothing, so a stage
+can walk it on every run and does not need to cache the edges. The Cartesian walk allocates its walk state, and it
+copies the simulation list and each simulation's chunk handles once per enumeration. LINQ boxes the enumerator. Do not keep `context.Topology`
+or its edges between runs. Read them again from the context on each run.
+
+`GetOwnedEdges` visits each physical adjacency once, which suits conservative transfer. An explicit edge carries its
+link's `AreaFraction`, or `null` when the link uses `GasTransportConfig.DefaultLinkAreaFraction`. A stencil solver can
+instead acquire a chunk view once and call `GetNeighborCount` or `GetNeighbors` for each source cell. Both forms emit
+Cartesian and selected explicit adjacency through the same solver code.
 
 Numos evaluates the link selector when topology or solver registration changes. It compiles sparse incident indexes
 only for chunks that contain selected explicit endpoints. Stable ticks do not rediscover portals or call the selector
@@ -216,14 +267,13 @@ gas or energy across links follows the shape of the built-in stages:
 Reading and writing one edge at a time lets edge order decide which edge drains a shared cell first. That breaks the
 determinism guarantee. See
 [Writing a custom solver that touches portals](atmospherics_technical_documentation.md#writing-a-custom-solver-that-touches-portals)
-for the full reasoning and the obligations a solver must meet itself (skip solid and void endpoints, call `Wake()`
-after a raw mutation).
+for the full reasoning.
 
 The topology view returns value-only cell references. `context.TryGetChunk(cell, out var chunk)` resolves one to a
-chunk view. Read the cell's gas from the view and write through `chunk.Edit()` (see "Read and change gas from a stage"
-below). Numos then wakes the chunk and repairs its caches after the stage. A measured hot path can instead reference
-`Numos.API.Dangerous` and call `context.Dangerous().GetChunk(cell)`. Raw writes through it get no repair, so the solver
-must fix every cache, sleep, and revision invariant itself.
+chunk view, which reads the cell's gas. `context.TryGetTransferCell(cell, out var transferCell)` resolves one for a
+transfer batch, and returns `false` for a solid or void voxel. A batch moves gas or heat between two cells in any
+chunk, simulation, or mixture page. It keeps the caches current and wakes the chunks it changes (see "Move gas and
+heat between cells with a transfer batch" below).
 
 World checkpoints include time, configuration, solver enablement, each simulation's grid checkpoint, link-set
 generations and lifecycle state, and the applied topology version:
@@ -260,38 +310,40 @@ that simulation's owning world. Use the world directly when it contains multiple
 
 The built-in stages do not all run every tick. Each stage has an interval, the number of ticks between its runs. The
 defaults are set in runs per second. `euler-flow` runs 60 times a second (16 ticks at 960 Hz), the gas stages 20 times
-(48 ticks), and the thermal stages 10 times (96 ticks). `derived-refresh` and `vacuum-cleanup` count as gas stages. A frame at 30 TPS covers 32 ticks.
+(48 ticks), and the thermal stages 10 times (96 ticks). `vacuum-cleanup` counts as a gas stage. A frame at 30 TPS covers 32 ticks.
 
 `euler-flow` does not run every tick by default, because each run pays a fixed cost to gather and write back its
 chunks. At 960 Hz a run on every tick costs up to twice as much for the same gas time. Its CFL substeps follow fast gas
 inside each run either way. A host that wants the shortest reaction time can call
-`world.Solvers.SetInterval(AtmosBuiltInSolvers.EulerFlow, 1)`.
+`world.Solvers.SetInterval(NumosStages.EulerFlow, 1)`.
 
 A stage reads `AtmosWorldSolverContext.DeltaTime` to learn how much atmospheric time its run covers. That is the time
-since the stage last ran, in seconds. `Interval` reports the tick count. `world.SimulatedTime` is the total simulated
-seconds, and `world.TickRate` is the rate.
+since the stage last ran, in seconds. `ElapsedTicks` is the same gap in ticks, and `Interval` is the scheduled tick
+count. The two can differ on the first run after `SetInterval`. `world.SimulatedTime` is the total simulated seconds, and
+`world.TickRate` is the rate.
 
 ```csharp
-var world = new AtmosWorld(config, AtmosTransportModel.Euler, tickRate: 240); // multiple of 20, from 20 to 100000
+var world = new AtmosWorld(config, NumosLayouts.Euler, tickRate: 240); // multiple of 20, from 20 to 100000
 
-world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 8);
-world.Solvers.SetInterval(AtmosBuiltInSolvers.ThermalBoundary, 8); // a producer and its consumer share an interval
+world.Solvers.SetInterval(NumosStages.Thermodynamics, 8);
+world.Solvers.SetInterval(NumosStages.ThermalBoundary, 8); // a producer and its consumer share an interval
 
 double seconds = world.SimulatedTime;
 ```
 
-The thermal stages scale `ThermalConductance` and `CondensationRateFactor` by the time since their last run. Both
+The thermal stages scale `ThermalConfig.ThermalConductance` and `ThermalConfig.CondensationRateFactor` by the time since their last run. Both
 values are defined per tenth of a second, the default thermal interval. A longer interval is a coarser step of the same
 physics.
 
-The tick rate is fixed when the world is created. A checkpoint restore adopts the checkpoint's rate.
+The tick rate is fixed when the world is created. A checkpoint restore adopts the checkpoint's rate. The rate is a
+multiple of 20 so that stage rates of 10 and 20 runs per second get whole tick intervals.
 
 `SetInterval` and `Add<T>` work while recording. `Register` takes an `interval` argument but is rejected while
 recording. Two rules apply to intervals:
 
 - A producer and its consumer must share an interval, because they pass data within one tick. The pairs are
-  `derived-refresh` with `advection`, `advection` with `boundary-flow`, and `thermodynamics` with `thermal-boundary`.
-  Numos does not check this.
+  `advection` with `boundary-flow`, and `thermodynamics` with `thermal-boundary`. Each consumer names its producer in
+  `SharesIntervalWith`, and the workbench warns when the intervals differ. Numos does not check this.
 - A custom stage with no declared rate runs every tick. A stage written for the old 20 Hz tick therefore now runs 48
   times as often at 960 Hz. Scale its rates by `DeltaTime`. Declare `RunsPerSecond = 20` in `[AtmosSolver]`, or pass
   `interval: 48` to `Register`.
@@ -310,13 +362,13 @@ A new world runs the compressible Euler solver. One `euler-flow` stage moves gas
 per-voxel momentum, and substeps inside each run as often as the local sound speed demands. Its settings
 live in an `EulerFlowConfig` entry of `AtmosConfig.SolverConfigurations` (see
 [Solver settings belong in the configuration](#solver-settings-belong-in-the-configuration)), and
-`simulation.LastFlowDiagnostics` reports what the latest run cost:
+`simulation.GetLastFlowDiagnostics()` reports what the latest run cost:
 
 ```csharp
-using Numos.CoreSim.EulerFlow;
+using Numos.Solvers.Euler;
 
 simulation.Tick();
-AtmosFlowDiagnostics flow = simulation.LastFlowDiagnostics;
+AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
 if (flow.SubstepCapEngaged)
     Log($"flow fell behind: {flow.Substeps} substeps covered {flow.SimulatedSeconds:F4} s of the run");
 if (flow.ClampedVelocityCount + flow.NegativeMolesCount + flow.NegativeInternalEnergyCount + flow.NonFiniteCellCount > 0)
@@ -327,40 +379,45 @@ if (flow.ClampedVelocityCount + flow.NegativeMolesCount + flow.NegativeInternalE
 or light gas. At 960 Hz the default 16-tick run holds about 12. When `MaxSubstepsPerSecond` cuts a run short,
 `SubstepCapEngaged` is set and `SimulatedSeconds` is less than the run's span, so the gas fell behind the rest of the
 world. The four counters indicate bugs and are normally zero. The diagnostics keep their values on the ticks between
-runs. They are a measurement, not state: they read all zeros before the first run, under the legacy model, and after a
-restore.
+runs. They are a measurement, not state, so they live in the simulation's solver data. They read all zeros before the
+first run, under the legacy model, after a restore, and after a configuration change.
 
 The default Euler layout runs `euler-flow`, `vacuum-cleanup`, `explicit-gas-transport`, `thermodynamics`,
 `explicit-thermal-transport`, `thermal-boundary`, and `gas-reactions`. Vacuum cleanup is its own stage, so a host can
 move, disable, or replace it. `euler-flow` does not run it.
 
-The older pressure-relaxation stages (`derived-refresh`, `advection`, and `boundary-flow`) are `AtmosTransportModel.Legacy`.
-Its layout is `derived-refresh`, `advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, and the same
-last four stages. Pick the model
-when the world or simulation is constructed, or switch it later with `SetLayout`, which also works during recording.
-`ResetToDefaults()` with no argument installs the Euler stages:
+The older pressure-relaxation stages (`advection` and `boundary-flow`) are `AtmosTransportModel.Legacy`, and
+`NumosLayouts.Legacy` holds them. Its layout is `advection`, `vacuum-cleanup`, `explicit-gas-transport`,
+`boundary-flow`, and the same last four stages. Pick the layout when the world or simulation is constructed, or switch it
+later with `SetLayout`, which also works during recording. `ResetToDefaults()` installs the default layout:
 
 ```csharp
-using var world = new AtmosWorld(config, AtmosTransportModel.Legacy);
-using var standalone = new AtmosSimulation(config, 16, 16, 16, AtmosTransportModel.Legacy);
+using var world = new AtmosWorld(config, NumosLayouts.Legacy);
+using var standalone = new AtmosSimulation(config, 16, 16, 16, NumosLayouts.Legacy);
 // or, on an existing world that is not recording:
-world.Solvers.ResetToDefaults(AtmosTransportModel.Legacy);
+world.Solvers.ResetToLayout(NumosLayouts.Legacy);
 // or, on any world, recorded as one operation:
 world.Solvers.SetLayout(
-    AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Legacy)
+    NumosLayouts.Legacy.Stages
         .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
         .ToArray());
 ```
 
-`SetLayout` takes every stage in order with its enabled flag. A built-in name that the world does not hold is created, and
-a built-in stage that the list omits is dropped. Every registered custom stage must appear. `SetLayout` does not pair stages, so a legacy list names `derived-refresh`
-before `advection` itself. `ConvertTransportModel` adds or drops the two together. The stage list is part of
-the world checkpoint, and `RestoreCheckpoint` installs the checkpoint's layout, so a legacy archive restores into a world
-that started on Euler. Only the custom stages have to match.
+`SetLayout` takes every stage in order with its enabled flag. A catalog name that the world does not hold is created,
+and a catalog stage that the list omits is dropped. The built-in stages are catalog stages. Every stage that the host
+registered with `Register` must appear. `SetLayout` does not pair stages, so a legacy list names `advection` and
+`boundary-flow` itself. `NumosLayouts.ConvertTransportModel` adds or drops the two together.
 
-Only `euler-flow` reads and writes momentum. The legacy stages leave the momentum arrays untouched and do not move
-momentum with the gas. After a switch to legacy, the stored momentum stays in its voxels, and the reported velocity is
-that momentum divided by the mass that remains. A switch back to Euler resumes from the same arrays. The
+An entry without an interval keeps the interval of a stage that the world holds. To put a stage back on its declared
+rate, pass `world.Solvers.GetDefaultInterval(name)` as the interval.
+
+The stage list is part of the world checkpoint. `RestoreCheckpoint` installs the checkpoint's layout, so a legacy
+archive restores into a world that started on Euler. Only the host stages have to match.
+
+Only `euler-flow` reads and writes momentum, which it keeps in the `EulerMomentum` chunk component. The legacy stages
+leave that component untouched and do not move momentum with the gas. After a switch to legacy, the stored momentum
+stays in its voxels, and the reported velocity is that momentum divided by the mass that remains. A switch back to
+Euler resumes from the same values. The
 [technical documentation](atmospherics_technical_documentation.md#5-moving-gas-with-the-euler-model) covers how the
 two models differ.
 
@@ -375,12 +432,13 @@ and temperatures are in kelvins.
 
 ```csharp
 var config = new AtmosConfig(simulation.Config);
+int oxygen = config.GasRegistry.Count;
 config.GasRegistry.Add(new GasProperties
 {
     Name = "Oxygen",
-    MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-    DiffusionCoefficient = 0.02f
+    MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume
 });
+config.GasRegistry.SetComponent(oxygen, new GasTransportProperties { DiffusionCoefficient = 0.02f });
 simulation.SetAtmosConfig(config);
 
 simulation.AddGasToVoxel(
@@ -410,6 +468,106 @@ storage.
 A registered gas can use the configured heat-capacity fallback if you leave its heat capacity unset. The fallback does
 not make an unregistered ID valid for injection.
 
+`GasProperties` holds only what the engine needs: the name, heat capacity, molar mass, and a reserved liquid ID. The
+Numos stages read the rest from two gas components in `Numos.Solvers` (see the next section):
+
+- `GasTransportProperties` holds the diffusion coefficient and the thermal conductivity that the reaction stage uses.
+- `GasPhaseChange` holds the boiling point, the condensation flag, and the enthalpy of vaporization.
+
+A gas without `GasTransportProperties` does not diffuse, and a gas without `GasPhaseChange` never condenses. The
+[technical documentation](atmospherics_technical_documentation.md#34-gas-properties-registry) lists the fields and
+their rules.
+
+### Attach your own data to a gas
+
+A gas component is typed data that a mod attaches to a gas, such as how strongly the gas absorbs radiation. Numos
+saves, hashes, and replays it with the configuration, so a solver that reads it stays deterministic. Use one when the
+data belongs to a gas. A solver configuration can also hold a table keyed by gas name. But that table does not follow a
+gas that the host renames or removes.
+
+Numos's own stages follow the same contract: `GasTransportProperties` and `GasPhaseChange` are gas components that
+`Numos.Solvers` declares and reads the way this section describes.
+
+Declare the component as a `partial record struct` with `[GasComponent]` and a namespaced key. Mark each member
+`[NumosSerialize]`:
+
+```csharp
+using Numos.CoreSim.State;
+
+[GasComponent("my-mod/radiation")]
+public partial record struct RadiationGas
+{
+    [NumosSerialize] public float AbsorptionCoefficient; // per metre
+}
+```
+
+A member holds a primitive, an enum, a quantity alias, a string, or `Int3`, or a nullable one of those. Arrays,
+collections, nested state types, and gas references fail the build (`NUMOSSTATE047`). Every copy of a configuration
+shares the component, so a mutable member could change a configuration that a world already runs with. Treat the key
+like a save-format name, as for solver configurations.
+
+Attach the component through the registry of an editable configuration. Then apply the configuration:
+
+```csharp
+var config = new AtmosConfig(world.Config);
+int plasma = config.GasRegistry.GasIdToIndex("Plasma");
+config.GasRegistry.SetComponent(plasma, new RadiationGas { AbsorptionCoefficient = 0.3f });
+world.SetAtmosConfig(config);
+```
+
+A gas holds at most one component per key. `SetComponent` replaces it, and `RemoveComponent<T>` removes it. `RemoveComponent(gasId, key)` removes it by
+key, for a tool that lists components by key. `Replace`
+keeps the components of a gas, and `RemoveAt` removes them with the gas. A component-only edit is a configuration change,
+so `SetAtmosConfig` records it. Numos stores each component as given and does not validate it.
+
+A solver reads a column from the configuration snapshot. The snapshot builds one column per component type when the
+host applies the configuration, so a read is an array lookup:
+
+```csharp
+GasComponentColumn<RadiationGas> radiation = context.Config.GetGasComponents<RadiationGas>();
+for (int gasId = 0; gasId < context.Config.GasPropertyCount; gasId++)
+{
+    if (radiation.TryGet(gasId, out RadiationGas gas))
+        absorption += gas.AbsorptionCoefficient * moles[gasId];
+}
+```
+
+A gas without the component is absent from the column. Decide what that means in your solver. Validate the values when
+you build a table from the column. Cache that table for the snapshot it came from (see "Caching data derived from the
+configuration"). `IGasRegistry.TryGetComponent<T>` and `GetComponents` read one gas at a time, for tools.
+
+Copy a registry with `new GasRegistry(source)`. A loop that adds each `GasProperties` of another registry leaves the
+components behind. `.numos` files carry the components, and loading one needs the component type registered. The
+generator registers every `[GasComponent]` struct when code in its assembly first runs, and
+`MyMod.NumosModule.EnsureRegistered()` runs that registration early. When two assemblies claim one key, the load throws
+`InvalidOperationException` until you call `NumosReplayReadOptions.GasComponents.Register<T>()` for the type to load.
+
+### Gas reactions and ignition
+
+The `gas-reactions` stage lives in `Numos.Solvers`, with its configuration types in `Numos.Solvers.GasReactions`. Add a
+`GasReactionConfig` of `LinearGasReaction` and `StandardGasReaction` definitions to `AtmosConfig.SolverConfigurations`.
+A reaction created with `requiresIgnition: true` also burns inside a flame, at the flame temperature, when that is
+faster than the bulk rate. A cold mixture that is too slow to react on average needs a source to start a flame. The same
+configuration holds the flame settings (`FlameSpeedScale`, `MinimumFlameSpeed`, `IgnitionTransferEnabled`,
+`TransferSeedFraction`) and the `DefaultThermalConductivity` for gases without one. The copy constructor,
+`new GasReactionConfig(current) { FlameSpeedScale = 2f }`, changes one setting and keeps the reactions.
+
+```csharp
+using Numos.Solvers.GasReactions;
+
+config.SolverConfigurations.Add(new GasReactionConfig(standardReactions: [hydrogenFire]));
+simulation.SetAtmosConfig(config);
+
+// A spark: 0.01 cubic metres at 1500 K, for the next gas-reactions pass.
+simulation.IgniteVoxel(chunk, voxel, temperature: 1500f, volume: 0.01f);
+```
+
+`IgniteVoxel` is an extension method. It wakes the chunk and writes the source into the `ReactionIgnition` chunk
+component through recorded chunk field writes, so replay reproduces it. A source lasts one pass, so a torch calls it
+before every pass. The stage keeps each voxel's flame fraction and flame temperature in the same component. Host code
+reads them with `simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.Percent, out var percents)`. A chunk that
+goes to sleep and a voxel that turns to vacuum lose their flame state.
+
 ## Chunk data fields
 
 Custom solvers usually need state of their own, such as fire exposure per voxel or a burn counter per chunk. Declare it
@@ -428,7 +586,7 @@ public partial struct Fire
     [NumosScratch] public float Heat;                // per voxel, zeroed after a restore, never saved
 }
 
-[AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20)]
+[AtmosSolver("my-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 public sealed partial class FireSolver : IAtmosWorldSolver
 {
     public void Solve(AtmosWorldSolverContext context)
@@ -455,6 +613,11 @@ The struct is a schema. Numos never stores a `Fire`. Each field is its own array
 structure-of-arrays layout. `GetFire()` looks every field up once and returns a `Fire.View`, a `ref struct` with one
 live `Span<T>` per field. Writes through it go straight to the chunk's storage.
 
+The built-in stages declare their state the same way. `EulerMomentum` (`numos/euler-flow/momentum`) has three saved
+per-voxel fields and sets `ClearOnVacuum`, so a voxel that empties loses its momentum. The acoustic scale lives in a
+separate `EulerAcoustic` component with one `[PerChunk]` field, because a clear option applies to a whole component and
+a vacuum must leave the scale alone. `ReactionIgnition` (`numos/gas-reactions/ignition`) clears on sleep and on vacuum.
+
 A per-voxel span has one element per voxel of the chunk, in x-fastest order. The local voxel index that
 `AtmosCellRef.LocalVoxelIndex` and the `localVoxelIndex` parameters use is the same index:
 `index = x + y * width + z * width * height`, with the sizes from `chunk.Dimensions`. Going back, `x = index % width`,
@@ -474,9 +637,16 @@ Every field needs one of the two marks. An unmarked field is a build warning (`N
 The generator does not pick a default, because a field left out of the checkpoint by mistake makes replay diverge.
 
 `[PerChunk]` gives a field one value per chunk instead of one per voxel. `[PerChunk(Length = 4)]` gives it four.
-`ClearOnSleep = true` resets every field of the component when the chunk goes to sleep. `ClearOnVacuum = true` resets
-a voxel's element when that voxel becomes vacuum. A per-chunk field ignores single-voxel vacuums and resets only when
-the whole chunk becomes vacuum.
+`ClearOnSleep = true` resets every field of the component when the chunk goes to sleep. `ClearOnWake = true` resets
+them on every wake, also of an awake chunk by a host write. `ClearOnVacuum = true` resets a voxel's element when any
+of these happens:
+
+- The voxel becomes vacuum.
+- A mixture write leaves the voxel or the `GasMixture` without gas. A temperature or volume write to an empty one
+  counts.
+- An `EditVoxelBox` edit with `ClearGas = true` covers the voxel, even when the same edit adds gas back.
+
+A per-chunk field ignores these single-voxel events and resets only when the whole chunk becomes vacuum.
 
 `chunk.GetFire()` creates the storage of every field the chunk lacks. For a saved field, that adds an array to the next
 checkpoint and changes the state hash.
@@ -511,47 +681,48 @@ simulation.FillChunkData(new Int3(0, 0, 0), new Int3(15, 15, 0), Fire.Fields.Exp
 ```
 
 Each call records one replay operation, so `ReplayTo` and saved replays reproduce the write. A write through
-`simulation.Dangerous().GetChunkField` is not recorded. The calls accept only saved fields, because a restore clears a
-transient one. `FillChunkData` takes a box in global voxel coordinates, like `EditVoxelBox`, and works on per-voxel
-fields only. A write does not wake a sleeping chunk. Read the field back with `simulation.TryGetChunkField`.
+`simulation.Dangerous().GetChunkField` is not recorded. Each `GetChunkField` call for a saved field advances the
+chunk's revision, so get the array again for each batch of writes, or else a renderer misses them. The calls accept
+only saved fields, because a restore clears a transient one. `FillChunkData` takes a box in global voxel coordinates,
+like `EditVoxelBox`, and works on per-voxel fields only. A write advances the revision of each chunk it writes, so a
+stage that caches work per revision sees the new values. It does not wake a sleeping chunk. Read the field back with
+`simulation.TryGetChunkField`.
 
-### One field with `[ChunkData]`
+### Register one field by hand
 
-A field that stands alone can be a `[ChunkData]` property instead. The generator gives it a typed property on the chunk
-view:
+A field that stands alone can skip the component and register with `ChunkField<T>.Register`. Each key holds a slot
+for the life of the process, so store the result in a `static readonly` field:
 
 ```csharp
 using Numos.API;
 using Numos.Collections;
 
-public static partial class FireChunkData
+public static class FireData
 {
-    [ChunkData("my-mod/fire/exposure")]
-    public static partial ChunkField<float> Exposure { get; }
+    public static readonly ChunkField<float> Exposure =
+        ChunkField<float>.Register("my-mod/fire/exposure", rollback: true);
 
-    [ChunkData("my-mod/fire/burn-count", Length = 1)]
-    public static partial ChunkField<int> BurnCount { get; }
-
-    [ChunkData(Transient = true)]
-    public static partial ChunkField<float> Scratch { get; }
+    public static readonly ChunkField<int> BurnCount =
+        ChunkField<int>.Register("my-mod/fire/burn-count", rollback: true, length: 1);
 }
 
 // In a stage:
-FlatArray<float> exposure = chunk.Exposure; // one value per voxel
-chunk.BurnCount[0]++;                       // Length = 1: one value per chunk
+FlatArray<float> exposure = chunk.Get(FireData.Exposure); // one value per voxel
+chunk.Get(FireData.BurnCount)[0]++;                       // length 1: one value per chunk
 ```
 
-A `[ChunkData]` field is saved unless it sets `Transient = true`. A saved one needs an explicit key, and a missing key
-is a build error (`NUMOSCHUNK007`). `Length`, `ClearOnSleep`, and `ClearOnVacuum` work as `[PerChunk]` and the
-component settings do. `chunk.TryGet(FireChunkData.Exposure, out var values)` reads a single field without
-creating it, and `chunk.Has(field)` answers without the view. Both work on component fields too, such as
-`Fire.Fields.Exposure`. A component field and a `[ChunkData]` property with the same key and definition are the same
-field.
+`rollback: true` makes a saved field, and the default makes a transient one. `length`, `clearOnSleep`, `clearOnWake`,
+and `clearOnVacuum` work as `[PerChunk]` and the component settings do. A saved field can have any unmanaged element
+type here, but only a primitive or enum fits in a `.numos` file.
+
+`chunk.TryGet(field, out var values)` reads a single field without creating it, and `chunk.Has(field)` answers
+without the view. Both work on component fields too, such as `Fire.Fields.Exposure`. A component field and a
+registered field with the same key and definition are the same field.
 
 ### Load replay files that hold your fields
 
 Saved fields of primitive or enum element type also go in `.numos` replay files. Loading one needs the field
-registered first. Component and `[ChunkData]` fields register when their assembly's module initializer runs, and that
+registered first. Component fields register when their assembly's module initializer runs, and that
 happens only after something in the assembly has run. The generator therefore adds a `NumosModule` class to the
 assembly, in a namespace named after the assembly, so an assembly named `MyMod` gets `MyMod.NumosModule`. Call it
 before the load:
@@ -561,52 +732,393 @@ MyMod.NumosModule.EnsureRegistered();
 ```
 
 A field made with `ChunkField<T>.Register` must be registered by hand before loading. A file holding an unregistered
-key fails to load. A `[ChunkData]` field of struct type works for in-memory rollback but makes the replay non-portable.
-See "Rollback chunk fields in the file" in [deterministic replay](deterministic_replay.md).
+key fails to load. A saved field of struct type works for in-memory rollback, but a `.numos` file cannot hold it. See
+"Rollback chunk fields in the file" in [deterministic replay](deterministic_replay.md).
 
 The accessors are C# 14 extension members. A project pinned to an older `LangVersion` gets a compile error. The
 [technical documentation](atmospherics_technical_documentation.md#123-per-chunk-solver-state-with-chunkfieldt) covers
 keys, allocation, the generator's diagnostics, and the hand-written `ChunkField<T>.Register` equivalent.
 
-### Read and change gas from a stage
+### Read gas from a stage
 
-A chunk view also shows the chunk's own state. `Temperature`, `Pressure`, `HeatCapacity`, `Classification`,
-`MomentumX`, `MomentumY`, `MomentumZ`, and `Moles(gasId)` are live read-only spans. Reads are always allowed during a
-stage. Writes go through `chunk.Edit()`, which returns writable spans for temperature, moles, and momentum:
+A chunk view shows the chunk's own state as live read-only spans: `Temperature`, `Pressure`, `HeatCapacity`,
+`IsVacuum`, `Classification`, and `Moles(gasId)`. Reads are always allowed during a stage. `Moles(gasId)` returns an
+empty span when the chunk has never held the gas. It finds the gas with a short scan, so call it outside the voxel loop.
+
+A chunk keeps one column per gas it has held, in the order it first held them. `ColumnCount`, `GetColumnGasId(column)`,
+and `ColumnMoles(column)` read the columns without the scan. `ColumnOf(gasId)` scans once to map a gas to its column.
+Column order is not gas ID order, and two chunks can order the same gases differently. `ActiveAirIndices` lists every
+voxel that is neither solid nor void, in ascending order. The range calls of a chunk writer take positions in this list.
+
+`ResolveNeighbors(position, indices, kinds)` finds the in-chunk neighbors of a voxel. It fills the slots in the order
+of `NeighborDirections` (-X, +X, -Y, +Y, -Z, +Z), which is the order the built-in stages sum in. Each slot is an
+`AtmosVoxelNeighborKind`: `Blocked`, `Air`, or `Void`. A direction that leaves the chunk reads `Blocked`, and
+`IsBoundary(position)` tells you which voxels can have a neighbor in another chunk.
+
+`Version` changes on every write to the chunk's gas or temperature, so a stage can key a cache of the chunk's state on
+it. `AirTopologyVersion` changes when the classification or the active-air list changes. Momentum is the
+`EulerMomentum` chunk component, so a stage reads and writes it like any other chunk field.
+
+### Commit gas and heat with a chunk writer
+
+A stage changes gas and temperature only through a chunk writer or a transfer batch (see the next section). A writer
+commits each change at once. It stores the moles and the temperature, and it rebuilds the heat capacity, the pressure,
+and the vacuum flag in the same loop. A later read sees the new state, and the caches always hold the bits that the
+built-in stages expect.
+
+A writer has three steps:
+
+1. `chunk.BeginWrite(gasIds)` opens the writer. It creates a column for each listed gas that the chunk does not have
+   yet, in list order. Pass `[]` when every gas you write already has a column.
+2. Commit calls change the voxels. Each call writes its voxels before it returns.
+3. `writer.Complete()` closes the writer. When any voxel was written, the chunk's revision advances once.
+
+Pick the commit call by what happened to the gas:
+
+| What happened                                                  | Call                                       | Energy argument                         |
+|----------------------------------------------------------------|--------------------------------------------|-----------------------------------------|
+| Gas arrived or left: diffusion, a scrubber, a burn             | `Apply` on a range, `ApplyVoxel` on a voxel | `ΔE′`, relative to the voxel's temperature |
+| Gases reacted inside the voxel                                 | `React`                                    | the reaction heat `Q`                   |
+| Heat moved and the moles stayed                                | `ApplyHeat`                                | the heat                                |
+| The stage computed the whole new state in its own buffers      | `SetState`                                 | the internal energy `U`                 |
+| The voxel must hold no gas                                     | `ClearToVacuum`                            | none                                    |
+
+Every energy is in joules, as a `double`. The `FireMod` example ([examples/FireSolver](../examples/FireSolver)) is the
+reference for a small stage. A burn there consumes `n` moles of oxidizer and releases `n · ΔH` of heat, in one call:
 
 ```csharp
-world.Solvers.Register("my-mod/heater", context =>
+AtmosChunkWriter writer = chunk.BeginWrite([]);
+writer.ApplyVoxel(voxel, oxidizerId, -consumed, consumed * (double)HeatOfCombustion);
+writer.Complete();
+```
+
+The oxidizer leaves at the voxel's temperature and takes its own sensible heat with it. The heat of combustion stays.
+The writer computes the new heat capacity, and from it the temperature and the pressure.
+
+A range call commits the voxels at active-air positions `[firstActive, endActive)`. This stage scrubs 1% of the carbon
+dioxide from every awake chunk on each run:
+
+```csharp
+world.Solvers.Register("my-mod/scrubber", context =>
 {
     foreach (AtmosSimulation simulation in context.Simulations)
     {
-        AtmosSolverChunks chunks = context.Chunks(simulation);
-        Parallel.For(0, chunks.Count, index =>
+        foreach (AtmosSolverChunk chunk in context.Chunks(simulation))
         {
-            AtmosSolverChunk chunk = chunks[index];
-            if (!chunk.IsAwake)
-                return;
+            int column = chunk.ColumnOf(carbonDioxideId);
+            if (!chunk.IsAwake || column < 0)
+                continue;
 
-            ReadOnlySpan<float> pressure = chunk.Pressure;
-            Span<float> temperature = chunk.Edit().Temperature;
-            for (int voxel = 0; voxel < temperature.Length; voxel++)
-            {
-                if (pressure[voxel] > 0f)
-                    temperature[voxel] += 1f;
-            }
-        });
+            AtmosChunkWriter writer = chunk.BeginWrite([]);
+            ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
+            ReadOnlySpan<float> moles = chunk.ColumnMoles(column);
+            int stride = chunk.ColumnCount;
+            float[] deltas = new float[activeAir.Length * stride];
+            double[] energy = new double[activeAir.Length];
+            for (int position = 0; position < activeAir.Length; position++)
+                deltas[position * stride + column] = -0.01f * moles[activeAir[position]];
+
+            writer.Apply(0, activeAir.Length, GasRows.Interleaved(deltas, stride, GasKey.Column), energy);
+            writer.Complete();
+        }
     }
+}, interval: 48);
+```
+
+The scrubbed gas leaves at the voxel's temperature, so `energy` stays zero. `Apply` reads `deltas` in place, one run of
+`stride` values per active-air position, keyed by column. Read `ColumnCount` after `BeginWrite`, because `BeginWrite`
+can add columns. A real stage keeps the two buffers between runs instead of allocating them for each chunk.
+
+Workers can commit disjoint ranges of one writer at the same time. The writer is a handle, so a `struct` action can
+capture it. `GasRows` is a `ref struct`, so build it inside the item:
+
+```csharp
+readonly struct ScrubRange(AtmosChunkWriter writer, float[] deltas, double[] energy, int stride, int size)
+    : IAtmosParallelAction
+{
+    public void Invoke(int index)
+    {
+        int first = index * size;
+        int end = Math.Min(first + size, energy.Length);
+        writer.Apply(first, end, GasRows.Interleaved(deltas, stride, GasKey.Column), energy);
+    }
+}
+
+int size = 1024; // active-air positions per item
+AtmosParallel.Run((energy.Length + size - 1) / size, new ScrubRange(writer, deltas, energy, stride, size));
+writer.Complete();
+```
+
+Call `Complete()` once, after the last range call has returned on every worker. A chunk has one open writer at a
+time. A stage must complete every writer it opens, or the pipeline throws after the stage returns. Writes are not
+recorded. Replay runs the stage again, so they must be deterministic.
+
+#### What each commit call computes
+
+`Apply` takes a mole change per column and an energy `ΔE′` per active-air position, relative to the voxel's own
+temperature `T`. Gas that arrives at `T_in` brings `Δn · Cv · (T_in − T)`. Gas that leaves goes at `T`, so it brings
+nothing, and a drained voxel keeps its temperature exactly. The new temperature is
+`GasPhysics.TemperatureAfterHeat(T, C_new, ΔE′, fallback)`, which is `T + ΔE′ / C_new`. The rule avoids the blend
+`(C_old · T + ΔE) / C_new`, because in a nearly drained voxel that blend turns rounding error into hundreds of kelvins.
+
+`ApplyVoxel(voxel, deltaByColumn, ΔE′)` commits one voxel with the arithmetic of `Apply`, and
+`ApplyVoxel(voxel, gasId, Δn, ΔE′)` changes one gas. Use them for changes scattered over a chunk, such as its faces.
+The `euler-flow` stage commits its diffusion across chunk faces this way. Each call adds its counts to the writer's
+totals with an interlocked add. A loop over most of the chunk is therefore cheaper as one range call.
+
+`React` commits a reaction inside the voxel, so the energy `U = C · T` gains exactly the reaction heat `Q`. It takes a
+mole change per gas and `Q` per active-air position. A consumed gas leaves its sensible heat behind, which `Apply`
+cannot express unless the caller knows `Cv` and `T`. The writer forms `ΔE′ = Q − Σ Δn · Cv · T` in column order and
+then uses the `Apply` temperature rule. A result below 1e-10 mol stores 0, so a consumed gas leaves no residue.
+`GasRows.Interleaved(deltas, stride, GasKey.GasId)` keys each run by gas ID, so a run can hold every registered gas. A
+key the chunk has no column for is not read, so list each produced gas in `BeginWrite`.
+
+`ApplyHeat` takes the heat each voxel gains, indexed by voxel. The moles do not change, so it reads the cached heat
+capacity. A vacuum voxel drops the heat.
+
+`SetState` sets absolute values instead. It takes the new moles as voxel-indexed rows and an internal energy `U` per
+voxel at a 0 K reference. `GasRows.Columns(rows, GasKey.GasId)` keys the rows by gas ID. The temperature is
+`U / C`, with `C` summed in double, so a heat capacity that saturates the float cache still gives a finite temperature.
+The Euler stage writes back this way, with `U = E − K` from its own energy and momentum. The writer does not read a
+gas-ID row for a gas that the chunk has no column for. List such a gas in `BeginWrite` when its row holds any gas.
+
+Every call that changes moles ends a voxel the same way. A voxel whose moles sum to zero or less becomes vacuum. Its
+moles, pressure, and heat capacity become zero, its vacuum flag is set, and its `ClearOnVacuum` field values reset. Its
+temperature keeps its value. Any other voxel stores a temperature that is finite and above 0 K, and the pressure `Σn · T
+· R/V`. The writer reads the old temperature through `AtmosConfigSnapshot.GetValidatedTemp`, so a bad stored value
+cannot leak into the result.
+
+`ClearToVacuum(voxel)` empties one voxel the same way, whatever it held. It never wakes a sleeping chunk, so
+`vacuum-cleanup` can empty a chunk that just fell asleep. A stage that replaces `vacuum-cleanup` disables the built-in
+stage and empties voxels this way. It covers every awake chunk and every sleeping chunk whose `SleepStamp` changed
+since it last covered the chunk (see "Sleep and wake from a stage").
+
+A mixture page from `context.GasMixtures` has the same writer, from `page.BeginWrite(gasIds)`. Its active-air list
+holds the allocated cells, and each cell's pressure comes from the cell's own volume. A page writer supports the range
+`Apply` and `React` only. A page has no `ColumnOf`, so find a column with `GetColumnGasId`, or key `React` by gas ID. A
+page never sleeps, so its `Complete()` only advances the revision.
+
+### Move gas and heat between cells with a transfer batch
+
+A chunk writer changes one chunk. Gas that moves between two cells changes two, and they can be in different chunks,
+simulations, or mixture pages. A transfer batch handles that case. Each record names both cells, so the gas one cell
+loses is the gas the other gets. Numos adds the heat the gas carries, `n · Cv · (T_from − T_to)`, nets the records per
+cell, and commits each chunk once with the arithmetic of a chunk writer.
+
+This stage runs a set of pumps between arbitrary cells, such as a portal endpoint and a canister:
+
+```csharp
+world.Solvers.Register("my-mod/pumps", context =>
+{
+    AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+    foreach (Pump pump in pumps)
+    {
+        if (context.TryGetTransferCell(pump.Inlet, out AtmosTransferCell inlet) &&
+            context.TryGetTransferCell(pump.Outlet, out AtmosTransferCell outlet))
+        {
+            transfers.Move(inlet, outlet, oxygenId, pump.MolesPerSecond * context.DeltaTime);
+        }
+    }
+
+    AtmosCommitDiagnostics result = transfers.Apply();
 });
 ```
 
-After the stage returns, Numos repairs every chunk that the stage opened with `Edit()`. It wakes a sleeping chunk and
-rebuilds pressure and heat capacity. A voxel left without gas becomes vacuum with zero momentum. The repair costs one
-pass over the chunk, so open only the chunks you change. Until the stage returns, `Pressure` and `HeatCapacity` keep the
-values from before the edit.
+A batch takes these records:
 
-`Moles(gasId)` on the view returns an empty span when the chunk has never held the gas. `Moles(gasId)` on the editor
-creates the channel instead, as `AddGasToVoxel` does. Both look the gas up with a short scan, so call them outside the
-voxel loop. Each `Parallel.For` worker can edit its own chunks, but two workers must not edit the same chunk. Writes
-through the editor are not recorded. Replay re-runs the stage, so they must be deterministic.
+- `Move(from, to, gasId, moles)` moves gas from one cell to another.
+- `Move(from, to, moles)` takes a span of amounts indexed by gas ID. It appends one `Move` per gas, in gas ID order,
+  but checks the batch and the cells once. Use it when a stage moves many gases between the same two cells.
+- `Vent(from, gasId, moles)` removes gas from the world, for example into space.
+- `Conduct(from, to, heat)` moves heat. A negative heat flows the other way.
+
+`context.TryGetTransferCell` resolves an `AtmosCellRef`, such as a link endpoint or `mixture.CellRef`. It returns
+`false` for a solid or void voxel, a missing chunk, and a disposed mixture. `new AtmosTransferCell(chunk, voxel)` and
+`new AtmosTransferCell(page, cell)` make a cell from a view.
+
+Gas arrives at its source cell's validated temperature. The batch reads it when a record takes from the cell. No commit
+may change a debited cell before `Apply`, so every record of a cell reads the same value. Gas that leaves goes at the
+cell's own temperature, so a source keeps its temperature. A cell that only conducts keeps its moles, and its
+temperature uses its cached heat capacity.
+
+#### Why the order is fixed
+
+The result must not depend on the thread that appended a record or on the worker count, or replay breaks. `Apply`
+takes the direct records first, in append order. Then it takes each lane in storage order: grid chunks by simulation
+and position (X, then Y, then Z), then mixture pages by index. Each cell sums its changes in that order, in double.
+The order also fixes the column order of a chunk that gets a gas it has not held before.
+
+For parallel work, open one lane per source chunk on the callback thread, then append from workers. Every record of a
+lane takes from the lane's source, so a lane names its source voxel by index. One thread at a time appends to a lane.
+
+```csharp
+AtmosSolverChunks chunks = context.Chunks(simulation);
+AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+var lanes = new AtmosTransferLane[chunks.Count];
+for (int index = 0; index < chunks.Count; index++)
+    lanes[index] = transfers.Lane(chunks[index]);
+
+Parallel.For(0, chunks.Count, index => FindLeaks(chunks[index], lanes[index]));
+transfers.Apply();
+```
+
+A batch with a lane takes no direct `Move` or `Vent`, so every debit of a cell sits in one lane. The legacy
+`boundary-flow` stage works this way. Each source chunk appends its face transfers to its own lane in parallel, and one
+`Apply` commits them all.
+
+#### When the debits ask for more than a cell holds
+
+Two records can each compute their amount from the same moles, so together they can ask for more than the cell holds.
+`Apply` sums each cell's debits of a gas before it writes anything. When the sum is larger than the stored amount,
+every debit of that cell and gas becomes `n · held / requested`, rounded toward zero. No cell goes below zero, and
+mass stays conserved. `result.DebitsScaled` and `result.SmallestScale` report the scaling.
+
+The overdraw mode says whether a scale is a bug:
+
+- `AtmosOverdraw.Fail`, the default, is for amounts that you computed from what the cell holds. With checked commits
+  on, a scale below 1 − 2⁻¹⁹ throws, because rounding cannot explain it.
+- `AtmosOverdraw.Share` is for requests that share what a cell holds, such as the pumps above. It never throws.
+
+#### What Apply checks, and what it leaves to you
+
+- Open one batch at a time, on the callback thread. Apply it before the stage returns, or the pipeline throws.
+- `Apply` reads each cell's moles when it starts. Do not commit to a debited cell between `BeginTransfers` and
+  `Apply`.
+- `Apply` throws when a chunk writer is open on a chunk or page that the batch changes.
+- A changed chunk advances its revision once. To learn whether the batch wrote a chunk, compare `chunk.Version` before
+  and after `Apply`. Do not call `chunk.MarkChanged()` between the two reads, or every chunk looks written.
+- The commit repairs and counts bad values as a chunk writer does, and `result.Repairs` holds the counts. In checked
+  mode, a negative or non-finite amount throws when you append it. Outside checked mode, the batch drops it.
+
+### Sleep and wake from a stage
+
+A stage decides when a chunk may sleep, but Numos applies the decision. `chunk.RequestSleep()` asks for sleep, and Numos
+puts the chunk to sleep when the stage returns, simulations in tick order and chunks in grid order. The chunk stays
+awake for the rest of the stage, so a later pass of the same stage can still write it. Any worker can call it.
+`chunk.RequestWake()` wakes a sleeping chunk, and it cancels a sleep request of the same stage.
+
+Writes wake chunks too. A writer's `Complete()` wakes a chunk that slept when the writer opened, under one condition.
+A `SetState`, `Apply`, `ApplyVoxel`, or `React` call must have changed the bits of a stored amount or temperature. A
+transfer batch wakes a sleeping chunk by the same test, for the cells that move gas. The same test cancels a sleep
+request of the running stage. A stage that decides sleep and then writes the chunk in a later pass therefore leaves it
+awake, and decides again on its next run.
+
+`ApplyHeat` and transfer `Conduct` records never wake a chunk. If they did, two chunks with a temperature difference
+across their face would keep waking each other and never sleep. `ClearToVacuum` never wakes a chunk either. A heated
+sleeping chunk keeps current caches and gets a new revision, and its `chunk.SleepStamp` advances to an odd value. Each
+transport stage decides by its own test whether that chunk wakes. `euler-flow` and `advection` check each sleeping
+chunk whose stamp changed to an odd value, and look only at faces inside the chunk. `euler-flow` wakes the chunk when
+the pressure difference across a face exceeds `WakePressureDelta`. `advection` wakes it when the relative difference
+reaches `SleepEpsilon`, the score that keeps an awake chunk awake. Heat that reaches every voxel alike opens no step,
+so that chunk stays asleep.
+
+A wake on the callback thread happens at once. A wake from a worker waits in a queue. The queue runs in grid order when
+the outermost `AtmosParallel.Run` returns on the callback thread. The code after the parallel loop therefore sees every
+woken chunk awake, whichever worker finished first. A stage that runs workers some other way, such as `Parallel.For`,
+gets its wakes when it returns. The `gas-reactions` ignition transfer skips sleeping chunks, so it relies on the first
+form.
+
+Numos tracks only whether a chunk is awake. The policy is the stage's, and so is its state:
+
+- A sleep timer lives in a chunk component with `ClearOnWake = true`. Every wake clears the field, also the wake of an
+  awake chunk by a host write, so a host edit keeps the chunk awake for the delay. The built-in transport stages keep
+  theirs in `TransportSleep`.
+- Each chunk has a `chunk.SleepStamp`. Numos moves it to the next even value when the chunk falls asleep. It moves it
+  to the next odd value when a write changes the chunk while it sleeps and leaves it asleep, such as `ApplyHeat`. The
+  stamp never resets, so an odd stamp says that a write reached the chunk since it fell asleep. A stage that must look
+  at a sleeping chunk again after either event stores the stamp it last saw in its own component and compares.
+  `chunks.FindSleepStampChanged(field, indices, includeAwake)` does the comparison without a view per chunk.
+- `vacuum-cleanup` covers every awake chunk and every sleeping chunk whose stamp changed, because a transport stage
+  asks for sleep before cleanup runs, and heat can cool a sleeping voxel below the vacuum threshold. It stores the stamp
+  in its `VacuumCleanupCoverage` component.
+- `euler-flow` and `advection` test each sleeping chunk whose stamp changed to an odd value for a pressure step that
+  heat opened. They store the stamp in the shared `TransportHeatCheck` component. They store an even stamp without a
+  test, so a fall alone never wakes a chunk.
+- `context.SleepRevision` advances with every stamp, every change of the chunk or simulation set, and every restore.
+  A stage keeps the value from its last scan and skips the next scan while it holds. `vacuum-cleanup` also needs
+  `context.AwakeChunkCount` to be zero, since it covers awake chunks on every run.
+
+```csharp
+[ChunkComponent("my-mod/settle", ClearOnWake = true)]
+public partial struct Settle
+{
+    [NumosSerialize, PerChunk] public int QuietRuns;
+}
+
+Span<int> quiet = chunk.GetSettle().QuietRuns;
+quiet[0]++;
+chunk.MarkChanged();
+if (quiet[0] > 20)
+    chunk.RequestSleep();
+```
+
+A stage advances the revision of only the chunks it writes. A writer or a transfer batch advances it for gas and
+temperature. A write to a rollback chunk field advances it only when the stage calls `chunk.MarkChanged()`, once per
+chunk and run. Skip the call when a writer on the chunk wrote a voxel in the same run, because that writer's
+`Complete()` already advanced it. Without the call, a renderer that asks for a snapshot at the old version keeps stale
+solver arrays. `Get` and the generated accessors do not mark the chunk, because a read through them would then copy
+the chunk on every snapshot. A stage that writes nothing leaves every revision alone, so a renderer does not copy
+those chunks again and `euler-flow` keeps its static test of them.
+
+### Catch bad values with checked commits
+
+A commit checks each value it stores and repairs a bad one in one defined way:
+
+- A negative or non-finite mole result stores 0. In `React`, so does a positive result below 1e-10 mol.
+- A temperature at or below 0 K stores the configured fallback temperature. In `SetState`, a negative `U` becomes 0,
+  which stores the fallback too.
+- A non-finite temperature keeps the old one.
+- Heat sent to a vacuum voxel is dropped.
+
+Each check is a compare next to a load the loop already does, so it costs almost nothing. The counts come back as an
+`AtmosCommitDiagnostics`. A writer's `Complete()` returns its totals, and a batch's `Apply()` returns the batch's.
+`world.Solvers.GetCommitDiagnostics(stageName)` sums every writer and batch of a stage's latest run, so a test or a tool
+can read them after a tick. Its `DebitsScaled` is always zero, so read the overdraw counts from the batch's own result.
+
+Rounding alone can cause a repair. A float sum that drains a voxel can end a few ulps below zero. With
+`world.Solvers.CheckedCommits` on, a repair larger than rounding throws instead, and the message names the stage,
+chunk, voxel, and gas. Rounding here is a relative error up to 2⁻¹⁹, about 16 float ulps. A non-finite value always
+throws. `SetState` takes absolute values, so a negative row value or `U` always throws too. The switch defaults to the
+`Numos.CheckedCommits` `AppContext` switch, so a test project can turn it on for every world:
+
+```csharp
+AppContext.SetSwitch("Numos.CheckedCommits", true);
+```
+
+The switch is not state. A run that throws nowhere gives the same bits with it on or off.
+
+### Estimate a commit ahead with `GasPhysics`
+
+`GasPhysics` in `Numos.CoreSim` holds the rules that the commits use. Every method is pure and writes nothing. A stage can
+estimate ahead with them, for example a limiter that must know the temperature a commit will store. The estimate then follows the commit's rules:
+
+- `AddHeatCapacity(C, n, Cv)` adds one column's share to a heat capacity. Call it once per column, in column order. A
+  run form does the same for a span of voxels.
+- `TemperatureAfterHeat(T, C, ΔE′, fallback)` is the temperature rule of every commit.
+
+`TransportPhysics` in `Numos.Solvers.Transport` holds the transport rules of the built-in stages. A stage that wants
+the same results calls it:
+
+- `LimitThermalConductance`, `ConductionStepScale`, and `ConductedHeat` are the three steps of the bounded conduction
+  that the thermal stages use (see the [technical documentation](atmospherics_technical_documentation.md#7-heat)).
+- `BulkFlowMoles` and `DiffusedMoles` give the moles that bulk flow and species diffusion move in one step.
+
+This estimates the temperature that `Apply` stores for one voxel:
+
+```csharp
+AtmosConfigSnapshot config = context.Config;
+float heatCapacity = 0f;
+for (int column = 0; column < chunk.ColumnCount; column++)
+{
+    float moles = chunk.ColumnMoles(column)[voxel] + deltaByColumn[column];
+    float cv = config.GetMolarHeatCapacityAtConstantVolume(chunk.GetColumnGasId(column));
+    heatCapacity = GasPhysics.AddHeatCapacity(heatCapacity, moles, cv);
+}
+
+float temperature = GasPhysics.TemperatureAfterHeat(
+    config.GetValidatedTemp(chunk.Temperature[voxel]), heatCapacity, excessEnergy,
+    config.DefaultTemperatureFallback);
+```
 
 ### Keep per-mixture data in a custom solver
 
@@ -624,17 +1136,17 @@ capacity caches the same way a chunk view does.
 ```csharp
 using Numos.API;
 
-public static partial class HeatChunkData
+public static class HeatData
 {
-    [ChunkData("my-mod/heat/exposure")]
-    public static partial ChunkField<float> Exposure { get; }
+    public static readonly ChunkField<float> Exposure =
+        ChunkField<float>.Register("my-mod/heat/exposure", rollback: true);
 }
 
 world.Solvers.Register("my-mod/heat-exposure", context =>
 {
     foreach (AtmosSolverGasMixturePage page in context.GasMixtures)
     {
-        Span<float> exposure = page.Get(HeatChunkData.Exposure).AsSpan();
+        Span<float> exposure = page.Get(HeatData.Exposure).AsSpan();
         ReadOnlySpan<float> temperature = page.Temperature;
         for (ushort cell = 0; cell < page.CellCount; cell++)
         {
@@ -645,9 +1157,8 @@ world.Solvers.Register("my-mod/heat-exposure", context =>
 });
 ```
 
-`page.Edit()` opens the page's gas and temperature for writing. After the stage, Numos gives every allocated cell the
-pressure and heat capacity that its gas, temperature, and volume imply. A mixture has no momentum, so the page editor
-has no momentum spans.
+`page.BeginWrite(gasIds)` opens a chunk writer on the page (see "Commit gas and heat with a chunk writer"). Each commit
+gives a cell the pressure and heat capacity that its gas, temperature, and volume imply.
 
 Allocation and release reset every per-cell field of the cell, so a new mixture never sees data that an earlier
 mixture in the slot left. Check `IsAllocated` before you trust an element, because a solver can still write a free
@@ -673,7 +1184,7 @@ public sealed partial class PipeNetwork
     [NumosSerialize(HostEditable = false)] public readonly List<PipeNode> Nodes = [];
 }
 
-[AtmosSolver("my-mod/pipes", After = AtmosBuiltInSolvers.EulerFlow, RunsPerSecond = 20)]
+[AtmosSolver("my-mod/pipes", After = NumosStages.EulerFlow, RunsPerSecond = 20)]
 public sealed partial class PipeSolver : IAtmosWorldSolver
 {
     public void Solve(AtmosWorldSolverContext context)
@@ -723,9 +1234,8 @@ A host that loads a replay file before any code from that assembly runs calls th
 `NumosModule.EnsureRegistered()` first. A file with an unknown key fails to load with an `InvalidDataException` that
 names the key.
 
-`AtmosSimulation.CaptureCheckpoint` holds only the grid. `AtmosSimulation.RestoreCheckpoint` is rejected while the
-simulation holds a component, because the grid checkpoint cannot put the component back. Restore a world checkpoint
-instead.
+`AtmosSimulation.CaptureCheckpoint` holds the grid and the simulation's components, so
+`AtmosSimulation.RestoreCheckpoint` puts the components back too.
 
 ## Solver configurations
 
@@ -736,12 +1246,16 @@ solvers share. Numos records and checkpoints configuration changes too, so eithe
 at the same tick. Do not put a setting in an unmarked field on a solver. Replay never sees it and quietly runs with
 whatever value the field holds now.
 
-The built-in stages follow the same rule. The Euler transport stage reads an `EulerFlowConfig` (key `euler-flow`). It
-runs with `EulerFlowConfig.Default` when none is registered. Its properties are init-only, so the copy constructor
-changes one setting of an applied configuration:
+The built-in stages follow the same rule. The Euler transport stage reads an `EulerFlowConfig` (key `numos/euler-flow`). The
+stages that move gas share a `GasTransportConfig` (key `numos/gas-transport`) for the sleep delay and threshold, the bulk
+flow coefficient, the fallback diffusion coefficient, the vacuum threshold, and the default link area. The thermal stages share a
+`ThermalConfig` (key `numos/thermal`) for the thermal conductance and the condensation rate factor, and the reaction
+stage reads its flame settings from the `GasReactionConfig` (key `numos/gas-reactions`). Each stage runs with the type's `Default` when none is
+registered. The properties are init-only, so the copy constructor changes one setting of an applied
+configuration:
 
 ```csharp
-using Numos.CoreSim.EulerFlow;
+using Numos.Solvers.Euler;
 
 var config = new AtmosConfig(world.Config);
 var current = config.SolverConfigurations.OfType<EulerFlowConfig>().FirstOrDefault() ?? EulerFlowConfig.Default;
@@ -873,7 +1387,7 @@ To save one configuration by itself, say a preset or something to attach to a bu
 `Numos.Serialization.FileSystem`). The file records the `Key` of the type, and `Load` checks it:
 
 ```csharp
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers.GasReactions;
 using Numos.Serialization.FileSystem;
 
 NumosStateFile.Save("presets/fire.numosstate", fire);
@@ -892,7 +1406,7 @@ A stage can be a class instead of a lambda. Mark it `[AtmosSolver]` with a stabl
 using Numos.API;
 using Numos.CoreSim.State;
 
-[AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20,
+[AtmosSolver("my-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20,
     Neighbors = AtmosSolverNeighbors.All)]
 public sealed partial class FireSolver : IAtmosWorldSolver
 {
@@ -929,10 +1443,22 @@ save-format name and prefix it with your mod. The other settings are defaults th
 
 | Setting | Meaning |
 |---|---|
-| `After`, `Before` | The stage the new stage runs right after or before. Without either, `Add` appends it. |
+| `After`, `Before` | The stage the new stage runs right after or before. Without either, `Add` places it by a layout (see below). |
 | `RunsPerSecond` | Converted to an interval at the world's tick rate, like the built-in stages. |
 | `Interval` | A fixed interval in ticks. Set this or `RunsPerSecond`, not both. With neither, the stage runs every tick and the build warns (`NUMOSSOLVER017`). |
 | `Neighbors` | What `context.Topology` holds: `None` (the default), `Cartesian`, `ExplicitLinks`, or `All`. |
+| `Description` | A one-line description that tools such as the viewer show next to the stage. |
+| `SharesIntervalWith` | The stage that hands data to this one within a tick. Numos does not enforce it, but tools warn when the two intervals differ. |
+| `Configurations` | The keys of every solver configuration the stage reads, main one first. Tools show those configurations with the stage, in this order. Several stages can name one key, and Numos does not check that a key is registered. A blank or repeated key fails the build (`NUMOSSOLVER022`). |
+
+A stage added with no placement takes its place from the first layout that lists it. Numos tries the layout the world
+was created with, or the one `ResetToLayout` last installed. Then it tries `AtmosSolverLayoutCatalog.Default`, and
+then every other registered layout in name order. The stage goes right after the nearest stage before it in that
+layout that the pipeline holds, or else right before the nearest one after it. So removing `thermodynamics` and adding
+it back by name puts it where it was, and `boundary-flow` added to an Euler world goes after `explicit-gas-transport`,
+as in the `legacy` layout. A stage that no layout lists goes last. `AtmosSolverLayoutCatalog.GetInsertionIndex` applies
+the same rule to any list of stage names, so a tool that edits a draft list places stages as the world does. The
+recording holds the resulting stage order, so a replay does not depend on the layouts.
 
 A static `bool M(AtmosExplicitLinkInfo link)` method marked `[SolverNeighborSelector("my-mod/fire/v1")]` replaces
 `Neighbors` with a custom link filter. [Use portals from a custom solver](#use-portals-from-a-custom-solver) explains
@@ -966,7 +1492,7 @@ The manual form registers an instance you create:
 
 ```csharp
 var fire = new FireSolver();
-world.Solvers.Register("my-mod/fire", fire, after: AtmosBuiltInSolvers.Thermodynamics);
+world.Solvers.Register("my-mod/fire", fire, after: NumosStages.Thermodynamics);
 ```
 
 `Register` takes the same `neighbors`, `before`, `after`, and `interval` options as a delegate stage, and the pipeline
@@ -981,8 +1507,9 @@ A class solver's fields come in three kinds:
   them in `.numos` files. Numos also records a change the host makes between ticks, so a replay reproduces the edit at
   the same point. Settings the host tweaks and counters the solver keeps both belong here.
 - Scratch fields carry `[NumosScratch]`. Numos never saves them, so they must not change what the solver does on a
-  later tick. After a checkpoint restore, Numos resets each one to what a new instance holds. A `readonly`
-  collection is cleared. Any other field with an initializer gets the initializer again, and the rest get `default`.
+  later tick. After a checkpoint restore, Numos resets each one. A `readonly` collection is cleared, and any other
+  field gets `default`. An assignable scratch field with an initializer is a build error, because the reset would not
+  repeat the initializer.
 - Fields with `[NumosIgnore]` are invisible to Numos. Use it for references to services and other solvers, and for
   scratch that the reset rules cannot reach. `OnRestored` resets that scratch by hand.
 
@@ -1003,12 +1530,12 @@ The class must be `partial`. It can derive from a class that holds part of its s
 [Keep shared state in a base class](#keep-shared-state-in-a-base-class)). The member types that solver configurations
 support work here.
 
-A class solver also takes `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, and
-`SortedDictionary<TKey, TValue>`, so it can keep a list that grows every tick. Capture writes them like their read-only
-forms, so a `List<T>` gives the bytes of an `IReadOnlyList<T>` with the same elements. Every set and dictionary goes in
-canonical order, so insertion order does not change the hash. A `SortedSet<T>` writes the same bytes as a `HashSet<T>`
-with the same elements, and the two dictionary types match the same way. Switching between them keeps the schema
-fingerprint. Solver configurations still reject `List<T>`, `HashSet<T>`, `SortedSet<T>`, and
+A class solver also takes `List<T>`, `HashSet<T>`, `SortedSet<T>`, and `SortedDictionary<TKey, TValue>`, so it can keep
+a list that grows every tick. `Dictionary<TKey, TValue>` works on every state type. Capture writes these collections
+like their read-only forms, so a `List<T>` gives the bytes of an `IReadOnlyList<T>` with the same elements. Every set
+and dictionary goes in canonical order, so insertion order does not change the hash. A `SortedSet<T>` writes the same
+bytes as a `HashSet<T>` with the same elements, and the two dictionary types match the same way. Switching between them
+keeps the schema fingerprint. Solver configurations still reject `List<T>`, `HashSet<T>`, `SortedSet<T>`, and
 `SortedDictionary<TKey, TValue>` (`NUMOSSTATE007`), because their snapshots must be immutable.
 
 A restore refills a hash set or dictionary in that canonical order. The live instance enumerates in an order that
@@ -1070,16 +1597,16 @@ that reads the clock or a random source, and about fields that keep a tick's vie
 
 A solver with `[NumosScratch]` members must be `partial` too, because the generator writes the reset into it. One with
 scratch members and no `[NumosSerialize]` member is still not a stateful solver, so it has no checkpoint entry. The
-reset copies each initializer into a generated method. An initializer that reads a primary constructor parameter
-cannot be copied, because a method would capture the parameter instead of reading it once. A `readonly` member
-whose type has no `Clear()`, such as an array, cannot be reset either. Both are build errors. Reset such a member in
-`OnRestored` and mark it `[NumosIgnore]`.
+reset sets each assignable member to `default` and calls `Clear()` on each `readonly` or get-only one. An assignable
+member with an initializer is a build error, because the reset would leave it at `default` instead of the initial
+value. A `readonly` member whose type has no `Clear()`, such as an array, is a build error too. Reset such a member
+in `OnRestored` and mark it `[NumosIgnore]`.
 
 Changes made inside `Solve` are solver work, so Numos does not record them. Replay recomputes them. Numos notices
 changes made between ticks by hashing. While a recording is live, Numos hashes each stateful solver at the end of a tick
 and again at the next boundary (the next tick, checkpoint capture, or stopping or copying the recording). It records
 the new state if the hash moved. That is two hashes per tick of everything marked, which costs nothing for a few
-fields. A solver that marks a large array pays for hashing it, so per-voxel state still belongs in a `[ChunkData]`
+fields. A solver that marks a large array pays for hashing it, so per-voxel state still belongs in a chunk
 field. A large member that only the solver changes can be `[NumosSerialize(HostEditable = false)]`, which the boundary
 hash skips (see [Per-simulation state](#per-simulation-state)). See "Solver state is checkpointed and recorded" in
 [deterministic replay](deterministic_replay.md) for why recording at the boundary is safe.
@@ -1105,7 +1632,7 @@ public abstract partial class SpreadingSolver
     protected void Spread() { /* uses _ticksSinceSpread, Burning, and _scratch */ }
 }
 
-[AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20)]
+[AtmosSolver("my-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 public sealed partial class FireSolver : SpreadingSolver, IAtmosWorldSolver
 {
     [NumosSerialize] public float IgnitionTemperature = 600f;
@@ -1156,6 +1683,42 @@ and would miss the edit. Change those through a [solver command](#give-a-solver-
 `SetValue` does not convert, so pass a boxed value of exactly `ValueType`. The headless runner's `getSolverState` and
 `setSolverState` commands use these descriptors (see [headless runner](headless_runner.md#catalog-solvers-and-solver-state)).
 
+A solver configuration, a gas component, `AtmosConfig`, and any other type that Numos builds from data list their
+members in `NumosState.StateMembers<T>()`. The world copies these values and does not change them in place.
+Their descriptors therefore have a `WithValue` instead of a `SetValue`, and it returns a copy with one member changed.
+The copy is built from the state members alone, as a load builds it. A `[NumosIgnore]` member gets its constructor
+value, so a copy of an `AtmosConfig` has no solver configurations. Collections in the copy are the instances that the
+original holds.
+
+```csharp
+AtmosStateMember ignition = NumosState.StateMembers<FireSettings>()
+    .Single(member => member.Name == nameof(FireSettings.IgnitionTemperature));
+var hotter = (FireSettings)ignition.WithValue!(settings, 700f); // settings is unchanged
+```
+
+Each descriptor also carries the member's `[Description]` text and its `[Range]` bounds (`Minimum`, `Maximum`, and
+whether each is exclusive), from the BCL attributes in `System.ComponentModel` and
+`System.ComponentModel.DataAnnotations`. A tool shows the description and checks the range before an edit. Numos does
+not check the range, so the world's own validation still applies. A `[Range]` on a member that is not a number gives
+the warning `NUMOSSTATE050`.
+
+A tool that has only a key finds the members through a registry. `SolverConfigurationTypes` and `GasComponentTypes`
+each have `TryGetMembers(key, out members)`, and every instance sees the types that generated module initializers
+registered. `SolverConfigurationTypes.TryCreateDefault` returns the configuration that the type's parameterless
+constructor builds. A constructor whose parameters are all optional counts too. It returns `false` for a type with no
+such constructor that the module initializer can call. `GasComponentTypes.TryCreateDefault` returns a
+`GasComponentEntry` that holds `new T()`. An entry lists its `Members`, and `entry.With(member, value)` returns a new
+entry with one member changed:
+
+```csharp
+var types = new GasComponentTypes();
+if (types.TryCreateDefault("my-mod/radiation", out GasComponentEntry? entry))
+{
+    AtmosStateMember absorption = entry.Members.Single(member => member.Name == "AbsorptionCoefficient");
+    config.GasRegistry.SetComponent(plasma, entry.With(absorption, 0.3f));
+}
+```
+
 ### Give a solver recorded input with commands
 
 Game code often drives a solver: a player lights a fire, and the fire solver checks a threshold, ignites the voxel,
@@ -1166,7 +1729,7 @@ lost. A command records the call instead, and replay runs the same logic again:
 using Numos.API;
 using Numos.CoreSim.State;
 
-[AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20)]
+[AtmosSolver("my-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 public sealed partial class FireSolver : IAtmosWorldSolver
 {
     [NumosSerialize] public float IgnitionTemperature = 600f;
@@ -1259,10 +1822,18 @@ setting. The default is 0. Numos records a change to it, and the next tick draws
 The tick thread holds the world lock and every simulation lock until all stages finish. A worker thread that needs
 one of those locks waits for a tick that is waiting for the worker. The result is a deadlock.
 
-Workers can read the context (`Config`, `TickCount`, `DeltaTime`, `Interval`, `Topology`, `Simulations`, chunk and
+Workers can read the context (`Config`, `TickCount`, `DeltaTime`, `ElapsedTicks`, `Interval`, `Topology`, `Simulations`, chunk and
 mixture views, `Random`), `World.Config`, `simulation.Config`, and `World.Services` lookups. These reads never lock. Every other
 world or simulation member belongs on the callback thread, including each mutation and `GetSolverData` (see
 "Share a `SolverDataKey`" below). A configuration change made from the callback applies when the tick ends.
+
+`AtmosParallel.Run` runs a phase on the scheduler that the built-in stages use. Prefer it to `Parallel.For` in a custom
+stage. A steady-state phase allocates nothing. `AtmosParallel.WorkerCount` gives its worker limit, which is the
+processor count unless a test sets another with `AtmosWorkerCountScope` from `Numos.Testing`. The built-in stages use
+the same limit. An item implements `IAtmosParallelAction`, must
+write only its own outputs, and cannot rely on item order. Before it returns, the outermost phase on the callback
+thread runs the wakes that its workers queued. The code after the phase therefore sees every woken chunk awake. Use
+`Parallel.For` for work that does not fit this shape. Its queued wakes run when the stage returns.
 
 ## Test a custom solver
 
@@ -1306,7 +1877,7 @@ world and the tick, because the checks run the same tick more than once. The scr
 `world.Solvers.Get<T>()` on every call. Each check has its own world, so a reference kept from one world's `Add<T>`
 points at the wrong solver in the next.
 
-The check runs four comparisons. Each one stops at its first divergence and names the tick:
+The check runs up to five comparisons. Each one stops at its first divergence and names the tick:
 
 | Check          | What it does                                                                       | What it catches                                                      |
 |----------------|------------------------------------------------------------------------------------|----------------------------------------------------------------------|
@@ -1314,6 +1885,7 @@ The check runs four comparisons. Each one stops at its first divergence and name
 | `SyncTest`     | Every `SyncInterval` ticks, runs `SyncDistance` ticks twice from one checkpoint.   | Scratch that `OnRestored` does not reset.                            |
 | `SaveLoad`     | Writes the recording to a replay file in memory and replays it in a fresh world.   | State that the `.numos` file drops or reads back differently.        |
 | `SecondWorld`  | Runs a second world from `createWorld` with the same script.                       | Statics, process-wide caches, and anything else shared across worlds. |
+| `WorkerCount`  | Runs a new world at each count of `WorkerCounts`, if the list is not empty.        | Results that depend on the worker count.                              |
 
 A failure lists the differing fields from `AtmosWorldCheckpoint.Diff`, such as
 `Simulations / 0 / Chunks / (1,0,0) / Gases / 0 / Moles[0]: 3.001 vs 3.022`. `ThrowIfFailed` puts all of them in its
@@ -1334,6 +1906,27 @@ stage, the command, and both outcomes.
 `AtmosReplayCheckOptions.HashInterval` sets the trail spacing (1 by default). The check keeps one full checkpoint per
 trail entry, so a large world or a long run needs a longer interval. The failure then names the first trail tick after
 the divergence instead of the exact tick.
+
+`AtmosReplayCheckOptions.WorkerCounts` turns on the `WorkerCount` check. For each count, the check builds a world from
+`createWorld` and runs it inside an `AtmosWorkerCountScope`. It compares that world with the recorded run, which uses
+the worker limit in effect when `Run` starts. The failure names the first count that differs. Use `[1, 4]` for a
+stage that runs on `AtmosParallel` or on its own threads.
+
+`Numos.Testing` also has two scopes for tests that change process-wide state. Each one saves the state when you
+create it and sets it back when you dispose it:
+
+- `AtmosWorkerCountScope` sets the worker limit of every parallel phase in the process. A limit of 1 runs every phase
+  on the tick thread.
+- `AtmosSolverLayoutCatalogScope` removes the layouts and the default that a test registers. With
+  `clearDefault: true`, it also hides the default layout for the life of the scope.
+
+```csharp
+using (new AtmosWorkerCountScope(1))
+    hashAtOne = RunScenario();
+```
+
+Both states are process-wide, so a test that uses a scope must not run at the same time as a test that ticks a world.
+With NUnit, mark the fixture `[NonParallelizable]`.
 
 `result.Archive` is the archive of the `RecordReplay` run: the start checkpoint, the recording, and both state hashes.
 Save it to open a failed run in the viewer or to attach it to a bug report:
@@ -1470,15 +2063,15 @@ When the two solvers are one feature split into stages, the consumer declares th
 calls its public members:
 
 ```csharp
-[AtmosSolver("my-mod/exposure", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20)]
+[AtmosSolver("my-mod/exposure", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 sealed partial class ExposureSolver : IAtmosWorldSolver
 {
     public void Solve(AtmosWorldSolverContext context)
     {
-        // ...accumulate FireChunkData.Exposure...
+        // ...accumulate FireData.Exposure...
     }
 
-    public bool IsExposed(AtmosSolverChunk chunk, int voxel) => chunk.Exposure[voxel] > 1f;
+    public bool IsExposed(AtmosSolverChunk chunk, int voxel) => chunk.Get(FireData.Exposure)[voxel] > 1f;
 }
 
 [AtmosSolver("my-mod/fire", After = "my-mod/exposure", RunsPerSecond = 20)]
@@ -1593,6 +2186,24 @@ therefore cannot point at the wrong entry after a registry edit. The built-in re
 the same rule. A configuration applied from a solver callback takes effect at the next tick. Inside a tick, the factory
 always sees the tick-start configuration through `simulation.Config`.
 
+### Use the snapshot's gas law
+
+The gas law needs no cache of your own. `simulation.Config.MolarHeatCapacitiesAtConstantVolume` is a span of the `Cv`
+of each registered gas, indexed by gas ID. The snapshot builds it once, so a read in a voxel loop costs no registry
+lookup. `simulation.Config.CalculatePressure(moles, temperature)` validates the temperature and applies `P = nRT/V`
+as the built-in stages do. For the same total moles and stored temperature, it gives the pressure they write, bit for
+bit. A mixture cell has its own volume, so pass its `R / V` to the three-argument overload.
+
+```csharp
+AtmosConfigSnapshot config = simulation.Config;
+ReadOnlySpan<float> cv = config.MolarHeatCapacitiesAtConstantVolume;
+float oxygenHeatCapacity = oxygenMoles * cv[oxygenId];
+float pressure = config.CalculatePressure(totalMoles, chunk.Temperature[voxel]);
+```
+
+The span ends at the last registered gas. For a gas ID that can lie outside the registry, call
+`GetMolarHeatCapacityAtConstantVolume(gasId)`, which falls back to `DefaultMolarHeatCapacityAtConstantVolume`.
+
 ## Reading simulation state with snapshots
 The facade returns detached snapshots for presentation, networking, and gameplay decisions. You can keep a snapshot after the call, but it is not live. Request another snapshot when a consumer needs newer state.
 
@@ -1601,37 +2212,50 @@ var snapshot = simulation.GetChunkSnapshot(chunk);
 var voxel = simulation.GetVoxelSnapshot(chunk, localVoxelIndex: 0);
 ```
 
-A renderer that knows which revision it presented can call `TryGetVoxelSnapshot` to read a voxel only while its chunk is still at that revision. A mismatch returns `false` without copying gas data, so a tooltip never shows state newer than the frame under it. A chunk's revision advances when a supported mutation changes it, and when a solver stage that may have written it runs. Every stage except `euler-flow` and `vacuum-cleanup` advances the revision of every awake chunk before it runs, because Numos does not track what those stages write. Those two advance only the chunks they write, so a resting chunk that `euler-flow` skips keeps its revision between gas and thermal stage runs. `TryGetChunkHandles` lets a retained consumer refresh its handle list only when chunks are added or removed. Use these APIs instead of holding internal data or scanning the simulation every frame.
+A renderer that knows which revision it presented can call `TryGetVoxelSnapshot` to read a voxel only while its chunk is still at that revision. A mismatch returns `false` without copying gas data, so a tooltip never shows state newer than the frame under it. A chunk's revision advances when a supported mutation changes it, and when a solver stage writes it through a chunk writer or a transfer batch. A stage that writes nothing to a chunk leaves its revision alone, so a resting chunk that `euler-flow` skips keeps its revision between gas and thermal stage runs. A stage that writes a rollback chunk field calls `MarkChanged`, so the revision covers the solver arrays too. `TryGetChunkHandles` lets a retained consumer refresh its handle list only when chunks are added or removed. Use these APIs instead of holding internal data or scanning the simulation every frame.
 
-Velocity is derived, not stored. It is a voxel's momentum (set with `SetVoxelMomentum`) divided by the mass of the gas in the voxel. Each gas uses its `MolarMass`, or `ReferenceMolarMass` when none is registered. `GetVoxelVelocity` reads one voxel in m/s, and `AtmosChunkSnapshotFields.Velocity` adds `VelocityX`/`VelocityY`/`VelocityZ` arrays to a chunk snapshot. A vacuum voxel always reads as zero.
+Velocity is derived, not stored. `euler-flow` keeps the total momentum of each voxel's gas, in kg·m/s, in the
+`EulerMomentum` chunk component (`numos/euler-flow/momentum`), one field per axis. A chunk without storage for an axis
+has zero momentum on it. Velocity is that momentum divided by the mass of the gas in the voxel. Each gas uses its
+`MolarMass`, or `ReferenceMolarMass` when none is registered. `EulerMomentum.GetVelocity` reads one voxel in m/s. For a
+whole chunk, take a snapshot with the gas channels and the solver arrays and call `EulerMomentum.TryGetVelocity`. A
+vacuum voxel always reads as zero.
 
 ```csharp
+using System.Numerics;
 using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.Solvers.Euler;
 
-AtmosVoxelVelocity velocity = simulation.GetVoxelVelocity(chunk, x: 1, y: 0, z: 0);
-simulation.TryGetChunkSnapshot(chunk, default, AtmosChunkSnapshotFields.Velocity, out var withVelocity);
+Vector3 velocity = EulerMomentum.GetVelocity(simulation, chunk, localVoxelIndex: 1);
+
+simulation.TryGetChunkSnapshot(
+    chunk, default, AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays, out var snapshot);
+float[] x = new float[voxelCount], y = new float[voxelCount], z = new float[voxelCount];
+EulerMomentum.TryGetVelocity(in snapshot, simulation.Config, x, y, z);
 ```
 
-`SetVoxelMomentum` stores the total momentum of a voxel's gas in kg·m/s, so to give gas a velocity, multiply by its
-mass. The write wakes the chunk and is recorded. It is ignored on a solid, void, or empty voxel (inject gas first), and
-NaN or infinite components are rejected. Adding gas later keeps the momentum and lowers the implied velocity. The
-legacy model never moves stored momentum.
+To give gas a velocity, multiply the velocity by the gas mass and write the momentum with `SetChunkData` or
+`WriteChunkData`. Both are recorded. The write advances the chunk's revision, so `euler-flow` does not skip an awake
+chunk as static after it. A sleeping chunk does not run, and the write does not wake it. Call `WakeChunk` after the
+write when the chunk can be asleep.
+`euler-flow` treats momentum on a solid, void, or empty voxel as zero and clears it. It does the same for a NaN or
+infinite component, which zeroes the whole vector of that voxel. Adding gas later keeps the momentum and lowers the
+implied velocity. Emptying a voxel or making it solid clears its momentum, because the component clears on vacuum.
 
 ```csharp
 simulation.AddGasToVoxel(chunk, 0, "Air", 10f, 293.15f);
-float mass = 10f * airMolarMass;                          // kg, from the registry's kg/mol
-simulation.SetVoxelMomentum(chunk, 0, mass * 2f, 0f, 0f); // 2 m/s along +x
+float mass = 10f * airMolarMass;                                       // kg, from the registry's kg/mol
+simulation.SetChunkData(chunk, EulerMomentum.Fields.X, 0, mass * 2f); // 2 m/s along +x
 ```
 
 `EditVoxelBox` changes a whole box of voxels in global voxel coordinates with one call and one recorded operation.
 Use it instead of a loop of per-voxel calls when you fill or reshape a region. The edit applies the selected parts in a
-fixed order: classification, gas removal, temperature, gas injection, velocity. It skips voxels in chunks that do not
-exist. A temperature, gas, or velocity edit wakes each chunk it changes. `TemperatureK` sets the temperature of every
+fixed order: classification, gas removal, temperature, gas injection. It skips voxels in chunks that do not exist. A
+temperature or gas edit wakes each chunk it changes. `TemperatureK` sets the temperature of every
 voxel in the box. `GasTemperatureK` is only the temperature of the gas that `Gases` adds, so it does nothing without
 `Gases`.
 
 ```csharp
-using System.Numerics;
 using Numos.CoreSim.Replay;
 
 var result = simulation.EditVoxelBox(
@@ -1641,13 +2265,12 @@ var result = simulation.EditVoxelBox(
     {
         ClearGas = true,
         Gases = [new AtmosGasAmount(airId, 0.04f)],
-        GasTemperatureK = 293.15f,
-        Velocity = new Vector3(2f, 0f, 0f) // m/s, applied to the gas of every air voxel
+        GasTemperatureK = 293.15f
     });
 ```
 
 ## Using the viewer
-`Numos.Viewer` is the optional desktop presentation layer, built with raylib and ImGui. It depends on `Numos.API`, `Numos.SimDrawer`, and `Numos.Workbench`. Its package includes the fonts and the window icon the application needs. The visualization list covers temperature, pressure, gas composition, speed, density, the three velocity components, and numerical schlieren. `Numos.CoreSim.FlowFieldMath` holds the density, gradient, and schlieren formulas, so the viewer and the headless exports agree.
+`Numos.Viewer` is the optional desktop presentation layer, built with raylib and ImGui. It depends on `Numos.API`, `Numos.SimDrawer`, and `Numos.Workbench`. Its package includes the fonts and the window icon the application needs. The visualization list covers temperature, pressure, gas composition, speed, density, the three velocity components, and numerical schlieren. `Numos.SimDrawer.FlowFieldMath` holds the density, gradient, and schlieren formulas, so the viewer and the headless exports agree. SimDrawer does not know the transport stages, so `SimulationFrameBuilder` takes a `ChunkVelocityReader` for the velocity. Without one, every voxel reads NaN velocity. The viewer and `Numos.Workbench` pass `NumosToolDefaults.TryGetVelocity`, which reads `EulerMomentum`.
 
 `Numos.Workbench` is the UI-free session layer under the viewer. `WorkbenchSession` owns one project (world, configuration, replay timeline, and branches). It runs every project, chunk, voxel, topology, solver, timeline, and replay-file operation. A front end calls the session and reports its failures.
 
@@ -1676,13 +2299,15 @@ Three overlays cost one draw call per voxel, so the viewer limits them. The 3D v
 
 The 2D slice view shows one plane through every chunk. The Axis and Slice controls in the 2D slice properties pick the plane by global voxel coordinate. The view draws the plane as one texture. Scroll to zoom and drag with the middle button to pan. "Fit Plane" shows the whole plane again. Focusing a chunk in the 3D view moves the plane into that chunk if needed and frames the chunk. A cell that no chunk covers stays empty. The plane can be at most 16,384 cells wide or high.
 
-Select the Solvers node in the simulation tree to edit the pipeline in Properties. The stage table lists the stages in execution order. Each row has an enabled checkbox, the tick interval, move buttons, and a description on hover. Built-in stages also have a remove button. The host owns custom stages, so the viewer cannot remove them. The "Add stage" combo inserts a missing built-in stage at its canonical position. The "Euler" and "Legacy" buttons swap the stages that move gas and keep the rest. "Reset to defaults" restores the built-in layout. Every click is one recorded operation, so the timeline replays it at the same tick. Selecting a stage in the table or the tree shows its settings, such as the Euler flow settings. The table warns when no stage moves gas or when `euler-flow` and `advection` both run. It is read-only while the timeline inspects history. A recorded solver-layout operation selected in the Timeline shows its stage list.
+Select the Solvers node in the simulation tree to edit the pipeline in Properties. The stage table lists the stages in execution order. Each row has an enabled checkbox, the tick interval, move buttons, and a description on hover. Catalog stages, the built-in stages included, have a remove button. A host stage shows a "Host" tag. The host owns it, so the viewer cannot remove it. The "Add stage" combo lists every catalog stage that the pipeline lacks. It inserts the stage where the default layout puts it, or else where the first other registered layout that lists it puts it, and otherwise last. The "Euler" and "Legacy" buttons swap the stages that move gas and keep the rest. "Reset to defaults" restores the layout that the project started with, or for a loaded replay, the Numos layout of the transport model it runs. Every click is one recorded operation, so the timeline replays it at the same tick. Selecting a stage in the table or the tree shows its settings, such as the Euler flow settings. When the pipeline holds `euler-flow` or `advection`, the table warns when no stage moves gas or when both run. A pipeline without either stage gets no transport warning, because a mod stage can move its gas. It is read-only while the timeline inspects history. A recorded solver-layout operation selected in the Timeline shows its stage list.
 
 On a project that runs the `euler-flow` stage, the active simulation's Properties show a "Flow" readout of
-`AtmosSimulation.LastFlowDiagnostics`: substeps, simulated time, whether the substep cap engaged, the largest Courant
-number and signal speed, and the clamp and negative-value counters. Anything that means the tick did not finish cleanly
-is drawn in the caution colour. The Create Simulation dialog picks the initial transport model. The Solvers node changes
-it later.
+`WorkbenchSimulationFrame.StageDiagnostics`, which `NumosToolDefaults.GetStageDiagnostics` builds from
+`GetLastFlowDiagnostics()`: substeps, simulated time, whether the substep cap engaged, the largest Courant number and
+signal speed, the clamp and negative-value counters, the sound speed reduction, the flow groups, and the slowed chunks.
+Anything that means the tick did not finish cleanly is drawn in the caution colour. The readout is hidden while every
+value is zero. The Create Simulation dialog picks the initial layout from `AtmosSolverLayoutCatalog.Names`,
+with the catalog default selected. The Solvers node changes the stages later.
 
 ### Running a session off the UI thread
 
@@ -1717,72 +2342,24 @@ WorkbenchFrame frame = host.Frame;      // the latest published frame
 A command that throws comes back as a failed `HostResult<T>`, and the host thread keeps running. `ProjectEpoch` increases when a project is created, opened, or closed, so a front end knows when to drop its per-project state. `Dispose` waits for the thread to stop and then disposes the session.
 
 ## Dangerous API
+
 `Numos.API.Dangerous` is a separate package from `Numos.API` by design.
 
 ```shell
 dotnet add package Numos.API.Dangerous --prerelease
 ```
 
-Importing `Numos.API.Dangerous` adds the `simulation.Dangerous()` extension. The package is for measured, performance-sensitive, or experimental work where the supported facade falls short. It does not replace the supported lifecycle, topology, and physics rules.
+The package adds one call, `simulation.Dangerous().GetChunkField(chunk, field)`. It hands host code the live array of
+a chunk field outside a tick, transient fields included, and creates the storage on first use. The recorded calls
+(`SetChunkData`, `WriteChunkData`, and `FillChunkData`) take rollback fields only.
 
-A stage that only reads gas, temperature, or momentum, or writes them through `chunk.Edit()`, does not need the package
-(see "Read and change gas from a stage"). The package gives raw writes with no repair, the sleep timer, the active-air
-list, and the neighbor helpers below.
+Writes through the array are not recorded, so a recording replays to a different state. Write a rollback field through
+it only before the host captures the starting checkpoint. Creating a rollback field's storage adds a zero-filled array
+to the next checkpoint and changes the state hash. While a world records, each call outside a tick raises
+`AtmosWorld.UnrecordedAccessCount`, and the `NUMOSSOLVER005` warning flags a call from host code.
 
-The dangerous package also opens a mixture page. `page.Dangerous()` on a view from `context.GasMixtures` gives the live
-chunk storage of the page and a `Volumes` span. `context.Dangerous().GetGasMixturePage(canister.CellRef)` resolves one
-mixture. A raw write to gas, temperature, or volume does not repair the pressure and heat-capacity caches of the cell.
-Mixture cells have no transport pass that would repair them later, so the solver must keep them consistent. Nothing
-written through the view is recorded, so the write must be deterministic solver work.
-
-The dangerous surface can bypass validation. It can also change faster than the supported API. Keep its use behind a small adapter in your engine integration. Document every assumption it relies on. Prefer the safe API whenever it does the job.
-
-### Reusing built-in solver work
-
-`advection` reads the pressure and heat capacity caches and does not recompute them. The `derived-refresh` stage
-recomputes them just before it. Every built-in stage leaves the caches current to within a few ULP, which is why the
-Euler layout has no refresh stage. A write through `chunk.Edit()` gets that refresh from Numos when the stage returns.
-A custom stage that writes gas or temperature through raw spans before `advection` or `vacuum-cleanup` must refresh the
-caches itself. `AtmosDangerousChunk.RefreshDerivedState()` does that with the same arithmetic as the built-in stage. It also clears or sets the vacuum flag of each voxel. Call `MarkChanged` afterwards when the refresh runs outside
-a custom stage.
-
-`advection` also reuses the mole totals `derived-refresh` summed. A custom stage placed between the two stages makes
-`advection` sum the moles again. The result is the same, and the extra sum is the only cost.
-
-The dangerous chunk also offers `ResolveNeighbors`, `IsBoundary`, and `NeighborDirections`. They find the non-solid
-neighbors of a voxel inside its chunk, in the slot order the built-in solvers sum in. Each slot is an
-`AtmosVoxelNeighborKind`: `Blocked`, `Air`, or `Void`. `context.Dangerous().ApplyVacuumCleanup(simulation)` runs the
-`vacuum-cleanup` pass on one simulation. A custom stage that replaces `vacuum-cleanup` calls it and disables the
-built-in stage.
-
-`AtmosParallel.Run` runs a phase on the scheduler that the built-in stages use. Prefer it to `Parallel.For` in a custom
-stage. A steady-state phase allocates nothing, and its worker limit follows the one that tests and benchmarks set for the
-built-in stages. `AtmosParallel.WorkerCount` gives that limit. An item implements `IAtmosParallelAction`, must write
-only its own outputs, and cannot rely on item order. Use `Parallel.For` for work that does not fit this shape.
-
-```csharp
-using Numos.API.Dangerous;
-
-readonly struct RefreshAction(AtmosSolverChunks chunks) : IAtmosParallelAction
-{
-    public void Invoke(int index) => chunks[index].Dangerous().RefreshDerivedState();
-}
-
-world.Solvers.Register(
-    "game/heater-refresh",
-    context =>
-    {
-        foreach (AtmosSimulation simulation in context.Simulations)
-        {
-            var chunks = context.Chunks(simulation);
-            // ...raw temperature writes through chunks[i].Dangerous() go here...
-            AtmosParallel.Run(chunks.Count, new RefreshAction(chunks));
-        }
-    },
-    before: AtmosBuiltInSolvers.VacuumCleanup);
-```
-
-These writes are not recorded. They are deterministic solver work, so they replay correctly inside a stage.
+A solver does not need the package. It reads and writes chunk fields through the chunk view, and it changes gas and
+temperature through a chunk writer or a transfer batch (see "Commit gas and heat with a chunk writer").
 
 ## Recording and deterministic replay
 

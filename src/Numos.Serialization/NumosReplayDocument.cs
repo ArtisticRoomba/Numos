@@ -39,8 +39,8 @@ public sealed record NumosReplayMetadata(
     string? SourceReference = null);
 
 /// <summary>
-///     Bounds allocations while reading an untrusted replay or state stream, and says which solver configuration types
-///     a load can decode.
+///     Bounds allocations while reading an untrusted replay or state stream, and says which solver configuration and
+///     gas component types a load can decode.
 /// </summary>
 public sealed class NumosReplayReadOptions
 {
@@ -48,11 +48,24 @@ public sealed class NumosReplayReadOptions
     ///     Gets or sets the solver configuration types a world replay load can decode, by key.
     /// </summary>
     /// <remarks>
-    ///     Already knows every solver configuration with <see cref="NumosSerializeAttribute" /> members in an
-    ///     assembly that's in use, since each registers itself. A saved key with no registered type fails the load
-    ///     with a <see cref="NotSupportedException" />.
+    ///     The default registry knows each solver configuration with <see cref="NumosSerializeAttribute" /> members of
+    ///     an assembly after code in that assembly runs, because the module initializer of the assembly registers it. A
+    ///     saved key with no registered type causes a <see cref="NotSupportedException" />. When two assemblies claim
+    ///     one key, the load throws an <see cref="InvalidOperationException" /> until you register one type here.
     /// </remarks>
     public SolverConfigurationTypes SolverConfigurations { get; set; } = new();
+
+    /// <summary>
+    ///     Gets or sets the gas component types a world replay load can decode, by key.
+    /// </summary>
+    /// <remarks>
+    ///     The default registry knows each <see cref="GasComponentAttribute" /> struct of an assembly after code in
+    ///     that assembly runs, because the module initializer of the assembly registers the struct. A saved key with no
+    ///     registered type causes a <see cref="NotSupportedException" />. A component saved with a different schema
+    ///     fingerprint causes an <see cref="InvalidDataException" />. When two assemblies claim one key, the load
+    ///     throws an <see cref="InvalidOperationException" /> until you register one type here.
+    /// </remarks>
+    public GasComponentTypes GasComponents { get; set; } = new();
 
     /// <summary>
     ///     Gets or sets the maximum total declared section payload in bytes. Defaults to one gibibyte.

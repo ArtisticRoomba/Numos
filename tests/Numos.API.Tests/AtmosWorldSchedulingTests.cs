@@ -2,6 +2,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -10,17 +11,17 @@ public sealed class AtmosWorldSchedulingTests
 {
     private static readonly string[] ThermalStages =
     [
-        AtmosBuiltInSolvers.Thermodynamics,
-        AtmosBuiltInSolvers.ExplicitThermalTransport,
-        AtmosBuiltInSolvers.ThermalBoundary
+        NumosStages.Thermodynamics,
+        NumosStages.ExplicitThermalTransport,
+        NumosStages.ThermalBoundary
     ];
 
     private static readonly string[] GasStages =
     [
-        AtmosBuiltInSolvers.Advection,
-        AtmosBuiltInSolvers.ExplicitGasTransport,
-        AtmosBuiltInSolvers.BoundaryFlow,
-        AtmosBuiltInSolvers.GasReactions
+        NumosStages.Advection,
+        NumosStages.ExplicitGasTransport,
+        NumosStages.BoundaryFlow,
+        NumosStages.GasReactions
     ];
 
     [TestCase(0)]
@@ -28,24 +29,26 @@ public sealed class AtmosWorldSchedulingTests
     [TestCase(30)]
     [TestCase(19)]
     [TestCase(-20)]
+    [TestCase(100_001)]
     [TestCase(100_020)]
     public void Constructor_RejectsATickRateThatIsNotAMultipleOfTwentyInRange(int tickRate)
     {
         Assert.Multiple(() =>
         {
             Assert.That(
-                () => new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, tickRate),
+                () => new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, tickRate),
                 Throws.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(() => new AtmosSimulation(tickRate: tickRate), Throws.TypeOf<ArgumentOutOfRangeException>());
         });
     }
 
     [TestCase(20)]
+    [TestCase(100)]
     [TestCase(960)]
     [TestCase(100_000)]
     public void Constructor_AcceptsTheBoundsAndAMultipleOfTwenty(int tickRate)
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, tickRate);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, tickRate);
 
         Assert.That(world.TickRate, Is.EqualTo(tickRate));
     }
@@ -66,7 +69,7 @@ public sealed class AtmosWorldSchedulingTests
     [Test]
     public void SimulatedTime_IsTheTickCountOverTheRate()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 40);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 40);
         for (int tick = 0; tick < 10; tick++)
             world.Tick();
 
@@ -78,8 +81,8 @@ public sealed class AtmosWorldSchedulingTests
     [TestCase(960, 48, 96)]
     public void DefaultIntervals_FollowTheBuiltInPeriods(int tickRate, int gasInterval, int thermalInterval)
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, tickRate);
-        world.Solvers.ResetToDefaults(AtmosTransportModel.Legacy);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, tickRate);
+        world.Solvers.ResetToLayout(NumosLayouts.Legacy);
         var intervals = world.Solvers.Steps.ToDictionary(static step => step.Name, static step => step.Interval);
 
         Assert.Multiple(() =>
@@ -97,9 +100,57 @@ public sealed class AtmosWorldSchedulingTests
     [TestCase(960, 16)]
     public void EulerFlow_RunsSixtyTimesASecond(int tickRate, int expected)
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, tickRate);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, tickRate);
 
-        Assert.That(world.Solvers.Steps.Single(static step => step.Name == AtmosBuiltInSolvers.EulerFlow).Interval, Is.EqualTo(expected));
+        Assert.That(world.Solvers.Steps.Single(static step => step.Name == NumosStages.EulerFlow).Interval, Is.EqualTo(expected));
+    }
+
+    /// <summary>
+    ///     100 Hz is a valid rate that 60 does not divide. Each interval is <c>max(1, 100 / rate)</c>, which is 1 tick
+    ///     for <c>euler-flow</c>, 5 for the gas stages and 10 for the thermal stages, and each run covers the real gap
+    ///     of its interval.
+    /// </summary>
+    [Test]
+    public void A100HzWorld_RunsEveryStageAtItsIntervalWithTheRealDeltaTime()
+    {
+        const int Rate = 100;
+        const int Ticks = 2 * Rate;
+        string[] stages = [NumosStages.EulerFlow, .. NumosLayouts.Legacy.Stages];
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Legacy, Rate);
+        world.Solvers.SetLayout(stages
+            .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
+            .ToArray());
+        world.CreateSimulation(1, 1, 1);
+        var seen = new List<(int Interval, float DeltaTime)>();
+        foreach (int interval in new[] { 1, 5, 10 })
+        {
+            world.Solvers.Register(
+                $"custom/probe-{interval}",
+                context => seen.Add((context.Interval, context.DeltaTime)),
+                interval: interval);
+        }
+
+        for (int tick = 0; tick < Ticks; tick++)
+            world.Tick();
+
+        var steps = world.Solvers.Steps.Where(static step => step.Kind == AtmosWorldSolverKind.Catalog).ToArray();
+        var saved = world.CaptureCheckpoint().Solvers.ToDictionary(static entry => entry.Name);
+        Assert.Multiple(() =>
+        {
+            Assert.That(steps.Select(static step => step.Name), Is.EqualTo(stages));
+            foreach (var step in steps)
+            {
+                Assert.That(AtmosSolverCatalog.TryGet(step.Name, out var descriptor), Is.True, step.Name);
+                int expected = Math.Max(1, Rate / descriptor!.RunsPerSecond);
+                Assert.That(step.Interval, Is.EqualTo(expected), step.Name);
+                Assert.That(saved[step.Name].LastRunTick, Is.EqualTo(Ticks / expected * expected), step.Name);
+            }
+
+            Assert.That(steps.Select(static step => step.Interval).Distinct(), Is.EquivalentTo(new[] { 1, 5, 10 }));
+            Assert.That(seen.Select(static call => call.Interval).Distinct(), Is.EquivalentTo(new[] { 1, 5, 10 }));
+            foreach (var (interval, deltaTime) in seen)
+                Assert.That(deltaTime, Is.EqualTo((float)interval / Rate), $"interval {interval}");
+        });
     }
 
     [TestCase(AtmosTransportModel.Euler, 20)]
@@ -107,24 +158,24 @@ public sealed class AtmosWorldSchedulingTests
     [TestCase(AtmosTransportModel.Legacy, 960)]
     public void DefaultIntervals_KeepEachProducerAndConsumerTogether(AtmosTransportModel model, int tickRate)
     {
-        using var world = new AtmosWorld(new AtmosConfig(), model, tickRate);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Get(model), tickRate);
         var intervals = world.Solvers.Steps.ToDictionary(static step => step.Name, static step => step.Interval);
 
         Assert.Multiple(() =>
         {
             if (model == AtmosTransportModel.Legacy)
-                Assert.That(intervals[AtmosBuiltInSolvers.Advection], Is.EqualTo(intervals[AtmosBuiltInSolvers.BoundaryFlow]));
+                Assert.That(intervals[NumosStages.Advection], Is.EqualTo(intervals[NumosStages.BoundaryFlow]));
 
             Assert.That(
-                intervals[AtmosBuiltInSolvers.Thermodynamics],
-                Is.EqualTo(intervals[AtmosBuiltInSolvers.ThermalBoundary]));
+                intervals[NumosStages.Thermodynamics],
+                Is.EqualTo(intervals[NumosStages.ThermalBoundary]));
         });
     }
 
     [Test]
     public void BuiltInSchedule_RunsThermodynamicsOnEveryEvenOneBasedTick()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         world.CreateSimulation(1, 1, 1);
         var nextDue = new List<long>();
         var lastRun = new List<long>();
@@ -132,7 +183,7 @@ public sealed class AtmosWorldSchedulingTests
         for (int tick = 1; tick <= 6; tick++)
         {
             world.Tick();
-            var thermo = world.CaptureCheckpoint().Solvers.Single(static s => s.Name == AtmosBuiltInSolvers.Thermodynamics);
+            var thermo = world.CaptureCheckpoint().Solvers.Single(static s => s.Name == NumosStages.Thermodynamics);
             nextDue.Add(thermo.NextDueTick);
             lastRun.Add(thermo.LastRunTick);
         }
@@ -147,7 +198,7 @@ public sealed class AtmosWorldSchedulingTests
     [Test]
     public void CustomInterval_RunsOnMultiplesOfTheIntervalWithTheGapAsDeltaTime()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         world.CreateSimulation(1, 1, 1);
         var calls = new List<(long Tick, int Interval, float DeltaTime)>();
 
@@ -163,10 +214,37 @@ public sealed class AtmosWorldSchedulingTests
             Is.EqualTo(new[] { (3, 3, 3f / 20f), (6, 3, 3f / 20f), (9, 3, 3f / 20f) }));
     }
 
+    /// <summary>
+    ///     After the interval changes from 3 to 4 at tick 6, the next run is tick 8. That run covers 2 ticks, so
+    ///     <see cref="AtmosWorldSolverContext.ElapsedTicks" /> differs from the interval there.
+    /// </summary>
+    [Test]
+    public void ElapsedTicks_CountsTheGapThatDeltaTimeCovers()
+    {
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
+        world.CreateSimulation(1, 1, 1);
+        var calls = new List<(long Tick, int Interval, long ElapsedTicks, float DeltaTime)>();
+
+        world.Solvers.Register(
+            "custom/slow",
+            context => calls.Add((context.TickCount, context.Interval, context.ElapsedTicks, context.DeltaTime)),
+            interval: 3);
+        for (int tick = 0; tick < 6; tick++)
+            world.Tick();
+
+        world.Solvers.SetInterval("custom/slow", 4);
+        for (int tick = 0; tick < 6; tick++)
+            world.Tick();
+
+        Assert.That(
+            calls,
+            Is.EqualTo(new[] { (3, 3, 3L, 3f / 20f), (6, 3, 3L, 3f / 20f), (8, 4, 2L, 2f / 20f), (12, 4, 4L, 4f / 20f) }));
+    }
+
     [Test]
     public void DeltaTime_IsOneOverTheRateForAnEveryTickDelegateAndClassSolver()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 40);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 40);
         world.CreateSimulation(1, 1, 1);
         var delegateDeltas = new List<float>();
         var classSolver = new DeltaRecorder();
@@ -193,9 +271,9 @@ public sealed class AtmosWorldSchedulingTests
         {
             Assert.That(() => world.Solvers.Register("a", static _ => { }, interval: 0), Throws.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(() => world.Solvers.Register("b", new DeltaRecorder(), interval: -1), Throws.TypeOf<ArgumentOutOfRangeException>());
-            Assert.That(() => world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 0), Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(() => world.Solvers.SetInterval(NumosStages.Thermodynamics, 0), Throws.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(
-                () => world.Solvers.SetLayout([new AtmosWorldSolverLayoutEntry(AtmosBuiltInSolvers.EulerFlow, true, -1)]),
+                () => world.Solvers.SetLayout([new AtmosWorldSolverLayoutEntry(NumosStages.EulerFlow, true, -1)]),
                 Throws.ArgumentException);
         });
     }
@@ -209,12 +287,12 @@ public sealed class AtmosWorldSchedulingTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 2), Is.True);
+            Assert.That(world.Solvers.SetInterval(NumosStages.Thermodynamics, 2), Is.True);
             Assert.That(world.Solvers.SetInterval("no-such-stage", 2), Is.False);
-            Assert.That(world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 4), Is.True);
+            Assert.That(world.Solvers.SetInterval(NumosStages.Thermodynamics, 4), Is.True);
         });
 
-        var thermo = world.CaptureCheckpoint().Solvers.Single(static s => s.Name == AtmosBuiltInSolvers.Thermodynamics);
+        var thermo = world.CaptureCheckpoint().Solvers.Single(static s => s.Name == NumosStages.Thermodynamics);
         Assert.Multiple(() =>
         {
             Assert.That(thermo.Interval, Is.EqualTo(4));
@@ -235,8 +313,8 @@ public sealed class AtmosWorldSchedulingTests
         world.StartRecording();
 
         world.Tick();
-        Assert.That(world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 3), Is.True);
-        Assert.That(world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 3), Is.True);
+        Assert.That(world.Solvers.SetInterval(NumosStages.Thermodynamics, 3), Is.True);
+        Assert.That(world.Solvers.SetInterval(NumosStages.Thermodynamics, 3), Is.True);
         world.Tick();
         world.Tick();
         world.Tick();
@@ -251,28 +329,28 @@ public sealed class AtmosWorldSchedulingTests
         Assert.Multiple(() =>
         {
             Assert.That(operation.Stages.Count, Is.EqualTo(world.Solvers.Steps.Count));
-            Assert.That(operation.Stages.Single(static s => s.Name == AtmosBuiltInSolvers.Thermodynamics).Interval, Is.EqualTo(3));
+            Assert.That(operation.Stages.Single(static s => s.Name == NumosStages.Thermodynamics).Interval, Is.EqualTo(3));
             Assert.That(operation.Stages.All(static s => s.Interval >= 1), Is.True);
             Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
-            Assert.That(world.Solvers.Steps.Single(static s => s.Name == AtmosBuiltInSolvers.Thermodynamics).Interval, Is.EqualTo(3));
+            Assert.That(world.Solvers.Steps.Single(static s => s.Name == NumosStages.Thermodynamics).Interval, Is.EqualTo(3));
         });
     }
 
     [Test]
     public void Restore_AdoptsTheCheckpointsRateIntervalsAndSchedule()
     {
-        using var source = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 60);
+        using var source = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 60);
         var simulation = source.CreateSimulation(2, 1, 1);
         CreateOpenChunk(simulation, default);
-        source.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 5);
-        source.Solvers.SetInterval(AtmosBuiltInSolvers.ThermalBoundary, 5);
+        source.Solvers.SetInterval(NumosStages.Thermodynamics, 5);
+        source.Solvers.SetInterval(NumosStages.ThermalBoundary, 5);
         for (int tick = 0; tick < 7; tick++)
             source.Tick();
 
         var checkpoint = source.CaptureCheckpoint();
         using var target = new AtmosWorld(CreateConfig());
         target.CreateSimulation(2, 1, 1);
-        target.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 9);
+        target.Solvers.SetInterval(NumosStages.Thermodynamics, 9);
         target.RestoreCheckpoint(checkpoint);
 
         var restored = target.CaptureCheckpoint();
@@ -296,29 +374,29 @@ public sealed class AtmosWorldSchedulingTests
     [Test]
     public void SetLayout_ZeroKeepsAnExistingIntervalAndGivesANewBuiltInItsDefault()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 40);
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 7);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 40);
+        world.Solvers.SetInterval(NumosStages.Thermodynamics, 7);
 
         world.Solvers.SetLayout(
         [
-            new(AtmosBuiltInSolvers.Advection, true),
-            new(AtmosBuiltInSolvers.Thermodynamics, true),
-            new(AtmosBuiltInSolvers.ThermalBoundary, true, 8)
+            new(NumosStages.Advection, true),
+            new(NumosStages.Thermodynamics, true),
+            new(NumosStages.ThermalBoundary, true, 8)
         ]);
 
         var intervals = world.Solvers.Steps.ToDictionary(static step => step.Name, static step => step.Interval);
         Assert.Multiple(() =>
         {
-            Assert.That(intervals[AtmosBuiltInSolvers.Advection], Is.EqualTo(2));
-            Assert.That(intervals[AtmosBuiltInSolvers.Thermodynamics], Is.EqualTo(7));
-            Assert.That(intervals[AtmosBuiltInSolvers.ThermalBoundary], Is.EqualTo(8));
+            Assert.That(intervals[NumosStages.Advection], Is.EqualTo(2));
+            Assert.That(intervals[NumosStages.Thermodynamics], Is.EqualTo(7));
+            Assert.That(intervals[NumosStages.ThermalBoundary], Is.EqualTo(8));
         });
     }
 
     [Test]
     public void ReEnabledStage_RestartsOnTheIntervalGridWithTheNominalDeltaTime()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         world.CreateSimulation(1, 1, 1);
         var calls = new List<(long Tick, float DeltaTime)>();
         world.Solvers.Register("custom/slow", context => calls.Add((context.TickCount, context.DeltaTime)), interval: 2);
@@ -339,7 +417,7 @@ public sealed class AtmosWorldSchedulingTests
     [Test]
     public void SetInterval_KeepsThermodynamicsAndThermalBoundaryOnTheSameTicks()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 960);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 960);
         var simulation = world.CreateSimulation(4, 2, 2);
         var hot = CreateOpenChunk(simulation, new Int3(0, 0, 0));
         var cold = CreateOpenChunk(simulation, new Int3(1, 0, 0));
@@ -350,15 +428,15 @@ public sealed class AtmosWorldSchedulingTests
         }
 
         float before = MeanTemperature(simulation, cold);
-        TickAndCompare(world, 100, AtmosBuiltInSolvers.Thermodynamics, AtmosBuiltInSolvers.ThermalBoundary);
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.Thermodynamics, 50);
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.ThermalBoundary, 50);
-        TickAndCompare(world, 120, AtmosBuiltInSolvers.Thermodynamics, AtmosBuiltInSolvers.ThermalBoundary);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.ThermalBoundary, false);
+        TickAndCompare(world, 100, NumosStages.Thermodynamics, NumosStages.ThermalBoundary);
+        world.Solvers.SetInterval(NumosStages.Thermodynamics, 50);
+        world.Solvers.SetInterval(NumosStages.ThermalBoundary, 50);
+        TickAndCompare(world, 120, NumosStages.Thermodynamics, NumosStages.ThermalBoundary);
+        world.Solvers.SetEnabled(NumosStages.ThermalBoundary, false);
         for (int tick = 0; tick < 33; tick++)
             world.Tick();
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.ThermalBoundary, true);
-        TickAndCompare(world, 400, AtmosBuiltInSolvers.Thermodynamics, AtmosBuiltInSolvers.ThermalBoundary);
+        world.Solvers.SetEnabled(NumosStages.ThermalBoundary, true);
+        TickAndCompare(world, 400, NumosStages.Thermodynamics, NumosStages.ThermalBoundary);
 
         Assert.That(MeanTemperature(simulation, cold), Is.GreaterThan(before));
     }
@@ -366,7 +444,7 @@ public sealed class AtmosWorldSchedulingTests
     [Test]
     public void SetInterval_KeepsAdvectionAndBoundaryFlowOnTheSameTicks()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, 960);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 960);
         var simulation = world.CreateSimulation(4, 2, 2);
         var dense = CreateOpenChunk(simulation, new Int3(0, 0, 0));
         var thin = CreateOpenChunk(simulation, new Int3(1, 0, 0));
@@ -377,15 +455,15 @@ public sealed class AtmosWorldSchedulingTests
         }
 
         float before = TotalMoles(simulation, thin);
-        TickAndCompare(world, 100, AtmosBuiltInSolvers.Advection, AtmosBuiltInSolvers.BoundaryFlow);
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.Advection, 25);
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.BoundaryFlow, 25);
-        TickAndCompare(world, 60, AtmosBuiltInSolvers.Advection, AtmosBuiltInSolvers.BoundaryFlow);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.BoundaryFlow, false);
+        TickAndCompare(world, 100, NumosStages.Advection, NumosStages.BoundaryFlow);
+        world.Solvers.SetInterval(NumosStages.Advection, 25);
+        world.Solvers.SetInterval(NumosStages.BoundaryFlow, 25);
+        TickAndCompare(world, 60, NumosStages.Advection, NumosStages.BoundaryFlow);
+        world.Solvers.SetEnabled(NumosStages.BoundaryFlow, false);
         for (int tick = 0; tick < 17; tick++)
             world.Tick();
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.BoundaryFlow, true);
-        TickAndCompare(world, 200, AtmosBuiltInSolvers.Advection, AtmosBuiltInSolvers.BoundaryFlow);
+        world.Solvers.SetEnabled(NumosStages.BoundaryFlow, true);
+        TickAndCompare(world, 200, NumosStages.Advection, NumosStages.BoundaryFlow);
 
         Assert.That(TotalMoles(simulation, thin), Is.GreaterThan(before));
     }
@@ -423,8 +501,8 @@ public sealed class AtmosWorldSchedulingTests
     public void QuietChunk_SleepsAfterTheSameSimulatedTimeAtAnyRate(int tickRate)
     {
         var config = CreateConfig();
-        config.SleepDelay = 0.5f;
-        using var world = new AtmosWorld(config, AtmosTransportModel.Legacy, tickRate);
+        config.WithGasTransport(t => new(t) { SleepDelay = 0.5f });
+        using var world = new AtmosWorld(config, NumosLayouts.Legacy, tickRate);
         var simulation = world.CreateSimulation(4, 1, 1);
         var chunk = CreateOpenChunk(simulation, default);
         for (int voxel = 0; voxel < 4; voxel++)
@@ -448,8 +526,8 @@ public sealed class AtmosWorldSchedulingTests
     {
         return new AtmosConfig
         {
-            GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }]
-        };
+            GasRegistry = [new GasProperties { Name = "Air" }]
+        }.WithTransport(0, 0.02f);
     }
 
     private static AtmosChunkHandle CreateOpenChunk(AtmosSimulation simulation, Int3 position)

@@ -49,7 +49,7 @@ public sealed class StateInheritanceGeneratorTests
                                      public abstract partial class FireBase
                                      {
                                          [NumosSerialize] private int _ignitions;
-                                         [NumosScratch] private int _cache = 3;
+                                         [NumosScratch] private int _cache;
                                      }
                                      """;
 

@@ -2,6 +2,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -25,7 +26,7 @@ public sealed class EulerFlowReplayTests
         var expected = new List<(AtmosTimelinePosition Position, AtmosWorldStateHash Hash)>();
 
         Tick(world, 3, expected);
-        simulation.SetVoxelMomentum(left, 1, 1, 0, 2f, -1f, 0f);
+        EulerSetup.SetMomentum(simulation, left, 1, 1, 0, 2f, -1f, 0f);
         Observe(world, expected);
         Tick(world, 2, expected);
         // Emptying a voxel next to pressurised gas puts an expansion into vacuum in the middle of the recording.
@@ -34,7 +35,8 @@ public sealed class EulerFlowReplayTests
         Tick(world, 8, expected);
 
         var recording = world.StopRecording();
-        Assert.That(recording.Operations, Has.Count.EqualTo(2));
+        // The momentum write is three chunk-field writes, then the clear.
+        Assert.That(recording.Operations, Has.Count.EqualTo(4));
         Assert.That(expected.Select(static entry => entry.Position).Distinct().Count(), Is.EqualTo(expected.Count));
 
         foreach ((AtmosTimelinePosition position, AtmosWorldStateHash hash) in expected)
@@ -55,13 +57,13 @@ public sealed class EulerFlowReplayTests
             restored.Tick();
         }
 
-        referenceSimulation.SetVoxelMomentum(referenceLeft, 1, 1, 0, 2f, -1f, 0f);
-        restoredSimulation.SetVoxelMomentum(restoredLeft, 1, 1, 0, 2f, -1f, 0f);
+        EulerSetup.SetMomentum(referenceSimulation, referenceLeft, 1, 1, 0, 2f, -1f, 0f);
+        EulerSetup.SetMomentum(restoredSimulation, restoredLeft, 1, 1, 0, 2f, -1f, 0f);
         reference.Tick();
         restored.Tick();
 
         var snapshot = restored.CaptureCheckpoint();
-        var velocityAtCheckpoint = restoredSimulation.GetChunkSnapshot(restoredLeft).VelocityX;
+        var velocityAtCheckpoint = restoredSimulation.GetChunkSnapshot(restoredLeft).Velocity(restoredSimulation).X;
         Assert.That(velocityAtCheckpoint.Any(static velocity => velocity != 0f), "the checkpoint should hold gas in motion");
 
         for (int tick = 0; tick < 5; tick++)
@@ -102,15 +104,21 @@ public sealed class EulerFlowReplayTests
         var config = new AtmosConfig
         {
             VoxelVolume = 1f,
-            DefaultDiffusionCoefficient = 0f,
-            VacuumThreshold = 0f,
-            SleepDelay = 0.3f,
-            SleepEpsilon = 0.5f,
             GasRegistry =
             [
                 new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20.786f, MolarMass = 0.02897f },
                 new GasProperties { Name = "Trace", MolarHeatCapacityAtConstantVolume = 28f, MolarMass = 0.044f }
-            ]
+            ],
+            SolverConfigurations =
+            {
+                new GasTransportConfig
+                {
+                    DefaultDiffusionCoefficient = 0f,
+                    VacuumThreshold = 0f,
+                    SleepDelay = 0.3f,
+                    SleepEpsilon = 0.5f
+                }
+            }
         };
 
         var world = new AtmosWorld(config);

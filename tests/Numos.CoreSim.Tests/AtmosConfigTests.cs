@@ -1,3 +1,5 @@
+using Numos.CoreSim.Solvers;
+
 namespace Numos.CoreSim.Tests;
 
 [TestFixture]
@@ -24,32 +26,6 @@ public sealed class AtmosConfigTests
             Assert.That(
                 config.SaturationReferencePressure,
                 Is.EqualTo(AtmosConfigDefaults.SaturationReferencePressure));
-
-            Assert.That(
-                config.DefaultDiffusionCoefficient,
-                Is.EqualTo(AtmosConfigDefaults.DefaultDiffusionCoefficient));
-
-            Assert.That(config.SpaceTemperature, Is.EqualTo(AtmosConfigDefaults.SpaceTemperature));
-            Assert.That(config.BulkFlowCoefficient, Is.EqualTo(AtmosConfigDefaults.BulkFlowCoefficient));
-            Assert.That(config.VacuumThreshold, Is.EqualTo(AtmosConfigDefaults.VacuumThreshold));
-            Assert.That(config.SleepDelay, Is.EqualTo(AtmosConfigDefaults.SleepDelay));
-            Assert.That(config.SleepEpsilon, Is.EqualTo(AtmosConfigDefaults.SleepEpsilon));
-            Assert.That(config.ThermalConductance, Is.EqualTo(AtmosConfigDefaults.ThermalConductance));
-            Assert.That(
-                config.CondensationRateFactor,
-                Is.EqualTo(AtmosConfigDefaults.CondensationRateFactor));
-
-            Assert.That(
-                config.MaxPressureTransferFractionPerNeighbor,
-                Is.EqualTo(AtmosConfigDefaults.MaxPressureTransferFractionPerNeighbor));
-
-            Assert.That(
-                config.AccumulatorWakeThreshold,
-                Is.EqualTo(AtmosConfigDefaults.AccumulatorWakeThreshold));
-
-            Assert.That(
-                config.AccumulatorMaxAliveTicks,
-                Is.EqualTo(AtmosConfigDefaults.AccumulatorMaxAliveTicks));
 
             Assert.That(config.ReferenceMolarMass, Is.EqualTo(AtmosConfigDefaults.ReferenceMolarMass));
         });
@@ -78,70 +54,69 @@ public sealed class AtmosConfigTests
         });
     }
 
+    /// <summary>
+    ///     The span holds what the per-gas method returns, including the default for an invalid Cv, and the method
+    ///     still falls back for an ID past the end.
+    /// </summary>
     [TestCase(0f)]
-    [TestCase(-0.01f)]
+    [TestCase(-3f)]
     [TestCase(float.NaN)]
-    [TestCase(float.PositiveInfinity)]
-    public void ThermalConductivity_InvalidGasValueUsesDefault(float invalid)
+    public void HeatCapacitySpan_MatchesThePerGasMethod(float invalid)
     {
-        var config = new AtmosConfig { DefaultThermalConductivity = 0.05f };
-        config.GasRegistry.Add(new GasProperties { Name = "Unknown", ThermalConductivity = invalid });
-        config.GasRegistry.Add(new GasProperties { Name = "Hydrogen", ThermalConductivity = 0.168f });
+        var config = new AtmosConfig { DefaultMolarHeatCapacityAtConstantVolume = 21f };
+        config.GasRegistry.Add(new GasProperties { Name = "Water", MolarHeatCapacityAtConstantVolume = 28f });
+        config.GasRegistry.Add(new GasProperties { Name = "Unknown", MolarHeatCapacityAtConstantVolume = invalid });
 
         var snapshot = config.CreateSnapshot();
-        var tick = new AtmosSolverConfigSnapshot();
-        tick.Capture(snapshot);
+        float[] span = snapshot.MolarHeatCapacitiesAtConstantVolume.ToArray();
 
         Assert.Multiple(() =>
         {
-            AssertResolver(config, nameof(AtmosConfig));
-            AssertResolver(snapshot, nameof(AtmosConfigSnapshot));
-            AssertResolver(tick, nameof(AtmosSolverConfigSnapshot));
-            Assert.That(
-                BitConverter.SingleToInt32Bits(snapshot.GasRegistry[0].ThermalConductivity),
-                Is.EqualTo(BitConverter.SingleToInt32Bits(invalid)),
-                "AtmosConfigSnapshot rewrote the stored conductivity");
-        });
+            Assert.That(span, Is.EqualTo(new[] { 28f, 21f }));
+            for (int gasId = 0; gasId < span.Length; gasId++)
+            {
+                Assert.That(span[gasId], Is.EqualTo(snapshot.GetMolarHeatCapacityAtConstantVolume(gasId)));
+            }
 
-        static void AssertResolver(IAtmosConfig resolver, string name)
-        {
-            Assert.That(resolver.GetThermalConductivity(0), Is.EqualTo(0.05f), $"{name} invalid gas value");
-            Assert.That(resolver.GetThermalConductivity(1), Is.EqualTo(0.168f), $"{name} valid gas value");
-            Assert.That(resolver.GetThermalConductivity(2), Is.EqualTo(0.05f), $"{name} unregistered gas");
-        }
+            Assert.That(snapshot.GetMolarHeatCapacityAtConstantVolume(span.Length), Is.EqualTo(21f));
+            Assert.That(snapshot.GetMolarHeatCapacityAtConstantVolume(-1), Is.EqualTo(21f));
+        });
     }
 
-    [TestCase(0f)]
-    [TestCase(-0.01f)]
-    [TestCase(float.NaN)]
-    public void ThermalConductivity_InvalidDefaultUsesBuiltInDefault(float invalid)
+    /// <summary>
+    ///     The public pressure law gives the same bits as the kernel's, for temperatures that
+    ///     <see cref="AtmosConfigSnapshot.GetValidatedTemp" /> keeps and for ones it replaces.
+    /// </summary>
+    [Test]
+    public void CalculatePressure_MatchesTheKernelPressure()
     {
-        var config = new AtmosConfig { DefaultThermalConductivity = invalid };
-        config.GasRegistry.Add(new GasProperties { Name = "Unknown" });
-
+        var config = new AtmosConfig { VoxelVolume = 2.5f, DefaultTemperatureFallback = 250f };
         var snapshot = config.CreateSnapshot();
-        var tick = new AtmosSolverConfigSnapshot();
-        tick.Capture(snapshot);
+        float[] temperatures =
+        [
+            293.15f, 1e-30f, float.Epsilon, 3e35f, float.MaxValue, 0f, -0f, -5f, float.NaN,
+            float.PositiveInfinity, float.NegativeInfinity
+        ];
+        float[] amounts = [0f, 1e-6f, 41.6f, 1e30f];
+        const float cellCoefficient = AtmosPhysicalConstants.MolarGasConstant / 0.3f;
 
         Assert.Multiple(() =>
         {
-            AssertResolver(config, nameof(AtmosConfig));
-            AssertResolver(snapshot, nameof(AtmosConfigSnapshot));
-            AssertResolver(tick, nameof(AtmosSolverConfigSnapshot));
+            foreach (float moles in amounts)
+            foreach (float temperature in temperatures)
+            {
+                Assert.That(
+                    Bits(snapshot.CalculatePressure(moles, temperature)),
+                    Is.EqualTo(Bits(AtmosSolverMath.CalculatePressure(snapshot, moles, temperature))),
+                    $"{moles} mol at {temperature} K");
+                Assert.That(
+                    Bits(snapshot.CalculatePressure(moles, temperature, cellCoefficient)),
+                    Is.EqualTo(Bits(AtmosSolverMath.CalculatePressure(snapshot, moles, temperature, cellCoefficient))),
+                    $"{moles} mol at {temperature} K in a cell");
+            }
         });
 
-        static void AssertResolver(IAtmosConfig resolver, string name)
-        {
-            Assert.That(
-                resolver.GetThermalConductivity(0),
-                Is.EqualTo(AtmosConfigDefaults.DefaultThermalConductivity),
-                $"{name} registered gas without a value");
-
-            Assert.That(
-                resolver.GetThermalConductivity(1),
-                Is.EqualTo(AtmosConfigDefaults.DefaultThermalConductivity),
-                $"{name} unregistered gas");
-        }
+        static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
     }
 
     [Test]

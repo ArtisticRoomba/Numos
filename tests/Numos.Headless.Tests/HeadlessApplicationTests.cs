@@ -64,8 +64,8 @@ public sealed class HeadlessApplicationTests
                 "create",
                 "createProject",
                 "\"tickRate\":20,\"chunkDimensions\":{\"x\":8,\"y\":1,\"z\":1}," +
-                "\"config\":{\"voxelVolumeM3\":1,\"defaultDiffusionCoefficient\":0,\"vacuumThresholdPa\":0," +
-                "\"sleepDelay\":1e9,\"sleepEpsilonPercent\":0}," +
+                "\"config\":{\"VoxelVolume\":1},\"solverConfig\":{\"numos/gas-transport\":{" +
+                "\"DefaultDiffusionCoefficient\":0,\"VacuumThreshold\":0,\"SleepDelay\":1e9,\"SleepEpsilon\":0}}," +
                 "\"gases\":[{\"name\":\"Air\",\"molarHeatCapacityAtConstantVolume\":20.786," +
                 "\"molarMassKgPerMol\":0.02897}]"),
             AddChunkRequest("chunk", 0, 0, 0)
@@ -114,7 +114,7 @@ public sealed class HeadlessApplicationTests
     }
 
     [Test]
-    public async Task CreateProject_UnknownTransportModel_IsRejected()
+    public async Task CreateProject_UnknownLayout_IsRejected()
     {
         var run = await RunAsync(
             CreateProjectRequest("create", 1, 1, 1, "lattice-boltzmann"),
@@ -127,12 +127,12 @@ public sealed class HeadlessApplicationTests
             Assert.That(response.GetProperty("ok").GetBoolean(), Is.False);
             Assert.That(
                 response.GetProperty("error").GetProperty("code").GetString(),
-                Is.EqualTo("invalidTransportModel"));
+                Is.EqualTo("unknownLayout"));
         });
     }
 
     [Test]
-    public async Task UpdateConfig_EulerFlowPatch_ReplacesOnlyTheGivenSettings()
+    public async Task UpdateConfig_SolverConfig_ReplacesOnlyTheGivenMembers()
     {
         var run = await RunAsync(
             CreateProjectRequest("create", 1, 1, 1),
@@ -140,34 +140,35 @@ public sealed class HeadlessApplicationTests
             Request(
                 "patch",
                 "updateConfig",
-                "\"config\":{\"eulerFlow\":{\"courantNumber\":0.4,\"reconstruction\":\"firstOrder\"}}"),
+                "\"solverConfig\":{\"numos/euler-flow\":{\"CourantNumber\":0.4,\"Reconstruction\":\"FirstOrder\"}}"),
             Request(
                 "patch-again",
                 "updateConfig",
-                "\"config\":{\"eulerFlow\":{\"maxSubstepsPerSecond\":0,\"allMachCorrection\":true,\"sleepSpeedMps\":0.25}}"),
+                "\"solverConfig\":{\"numos/euler-flow\":" +
+                "{\"MaxSubstepsPerSecond\":0,\"AllMachCorrection\":true,\"SleepSpeed\":0.25}}"),
             Request("after", "observe"),
             Request(
                 "bad",
                 "updateConfig",
-                "\"config\":{\"eulerFlow\":{\"reconstruction\":\"musclHancock\"}}"),
+                "\"solverConfig\":{\"numos/euler-flow\":{\"Reconstruction\":\"MusclHancock\"}}"),
             Request("exit", "exit"));
 
         var before = FindResponse(run.Responses, "before").GetProperty("observation").GetProperty("config");
         var after = FindResponse(run.Responses, "after").GetProperty("observation").GetProperty("config");
-        var euler = after.GetProperty("eulerFlow");
+        var euler = after.GetProperty("solverConfig").GetProperty("numos/euler-flow");
         var bad = FindResponse(run.Responses, "bad");
 
         Assert.Multiple(() =>
         {
-            Assert.That(before.TryGetProperty("eulerFlow", out _), Is.False);
-            Assert.That(euler.GetProperty("courantNumber").GetSingle(), Is.EqualTo(0.4f).Within(Tolerance));
-            Assert.That(euler.GetProperty("reconstruction").GetString(), Is.EqualTo("firstOrder"));
-            Assert.That(euler.GetProperty("maxSubstepsPerSecond").GetInt32(), Is.Zero);
-            Assert.That(euler.GetProperty("allMachCorrection").GetBoolean(), Is.True);
-            Assert.That(euler.GetProperty("maxVelocityMps").GetSingle(), Is.EqualTo(5000f));
-            Assert.That(euler.GetProperty("sleepSpeedMps").GetSingle(), Is.EqualTo(0.25f));
+            Assert.That(before.GetProperty("solverConfig").TryGetProperty("numos/euler-flow", out _), Is.False);
+            Assert.That(euler.GetProperty("CourantNumber").GetSingle(), Is.EqualTo(0.4f).Within(Tolerance));
+            Assert.That(euler.GetProperty("Reconstruction").GetString(), Is.EqualTo("FirstOrder"));
+            Assert.That(euler.GetProperty("MaxSubstepsPerSecond").GetInt32(), Is.Zero);
+            Assert.That(euler.GetProperty("AllMachCorrection").GetBoolean(), Is.True);
+            Assert.That(euler.GetProperty("MaxVelocity").GetSingle(), Is.EqualTo(5000f));
+            Assert.That(euler.GetProperty("SleepSpeed").GetSingle(), Is.EqualTo(0.25f));
             Assert.That(bad.GetProperty("ok").GetBoolean(), Is.False);
-            Assert.That(bad.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("invalidConfig"));
+            Assert.That(bad.GetProperty("error").GetProperty("code").GetString(), Is.EqualTo("invalidValue"));
         });
     }
 
@@ -175,7 +176,7 @@ public sealed class HeadlessApplicationTests
     public async Task JsonlSession_MalformedJson_ReturnsStructuredErrorAndProcessesNextLine()
     {
         var run = await RunAsync(
-            "{\"protocolVersion\":2,\"id\":\"broken\",\"op\":",
+            "{\"protocolVersion\":3,\"id\":\"broken\",\"op\":",
             CreateProjectRequest("recovered", 1, 1, 1),
             Request("exit", "exit"));
 
@@ -253,10 +254,10 @@ public sealed class HeadlessApplicationTests
     }
 
     [Test]
-    public async Task SetVoxelMomentum_Observe_ReportsDerivedVelocityWithoutTicking()
+    public async Task SetChunkField_MomentumObserve_ReportsDerivedVelocityWithoutTicking()
     {
         var run = await RunAsync(
-            HeadlessTestSupport.CreateProject("create", 2, 1, 1, "\"referenceMolarMassKgPerMol\":0.01"),
+            HeadlessTestSupport.CreateProject("create", 2, 1, 1, "\"ReferenceMolarMass\":0.01"),
             AddChunkRequest("chunk", 0, 0, 0),
             Request(
                 "inject",
@@ -267,10 +268,14 @@ public sealed class HeadlessApplicationTests
             // 2 mol × 0.01 kg/mol = 0.02 kg, so (0.06, 0, -0.08) kg·m/s is (3, 0, -4) m/s.
             Request(
                 "momentum",
-                "setVoxelMomentum",
-                "\"position\":{\"x\":0,\"y\":0,\"z\":0}," +
-                "\"voxel\":{\"x\":0,\"y\":0,\"z\":0}," +
-                "\"momentumX\":0.06,\"momentumY\":0,\"momentumZ\":-0.08"),
+                "setChunkField",
+                "\"position\":{\"x\":0,\"y\":0,\"z\":0},\"key\":\"numos/euler-flow/momentum/X\"," +
+                "\"voxel\":{\"x\":0,\"y\":0,\"z\":0},\"value\":0.06"),
+            Request(
+                "momentumZ",
+                "setChunkField",
+                "\"position\":{\"x\":0,\"y\":0,\"z\":0},\"key\":\"numos/euler-flow/momentum/Z\"," +
+                "\"index\":0,\"value\":[-0.08]"),
             Request(
                 "observe",
                 "observe",
@@ -304,6 +309,34 @@ public sealed class HeadlessApplicationTests
             Assert.That(
                 observation.GetProperty("global").GetProperty("anomalies").GetProperty("nonFiniteVelocityCount").GetInt32(),
                 Is.Zero);
+        });
+    }
+
+    [Test]
+    public async Task SetChunkField_RejectsAnUnknownKeyAndAValueOfTheWrongType()
+    {
+        var run = await RunAsync(
+            CreateProjectRequest("create", 1, 1, 1),
+            AddChunkRequest("chunk", 0, 0, 0),
+            Request(
+                "unknown",
+                "setChunkField",
+                "\"position\":{\"x\":0,\"y\":0,\"z\":0},\"key\":\"tests/no-such-field\",\"index\":0,\"value\":1"),
+            Request(
+                "wrongType",
+                "setChunkField",
+                "\"position\":{\"x\":0,\"y\":0,\"z\":0},\"key\":\"numos/euler-flow/momentum/X\"," +
+                "\"index\":0,\"value\":true"),
+            Request("exit", "exit"));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                FindResponse(run.Responses, "unknown").GetProperty("error").GetProperty("code").GetString(),
+                Is.EqualTo("fieldNotFound"));
+            Assert.That(
+                FindResponse(run.Responses, "wrongType").GetProperty("error").GetProperty("code").GetString(),
+                Is.EqualTo("invalidValue"));
         });
     }
 
@@ -479,34 +512,23 @@ public sealed class HeadlessApplicationTests
     }
 
     private static string CreateProjectRequest(
-        string id, int width, int height, int depth, string? transportModel = null)
+        string id, int width, int height, int depth, string? layout = null)
     {
-        string model = transportModel == null ? string.Empty : $"\"transportModel\":\"{transportModel}\",";
+        string layoutProperty = layout == null ? string.Empty : $"\"layout\":\"{layout}\",";
         return Request(
             id,
             "createProject",
             $"\"name\":\"Headless tests\",\"tickRate\":20," +
-            model +
+            layoutProperty +
             $"\"chunkDimensions\":{{\"x\":{width},\"y\":{height},\"z\":{depth}}}," +
             "\"config\":{" +
-            "\"defaultTemperatureFallbackK\":300," +
-            "\"defaultMolarHeatCapacityAtConstantVolume\":1," +
-            "\"voxelVolumeM3\":8.31446262," +
-            "\"saturationReferencePressurePa\":1000," +
-            "\"defaultDiffusionCoefficient\":0," +
-            "\"bulkFlowCoefficient\":0.25," +
-            "\"vacuumThresholdPa\":0," +
-            "\"sleepDelay\":1e9," +
-            "\"sleepEpsilonPercent\":0," +
-            "\"thermalConductance\":0.05," +
-            "\"condensationRateFactor\":0.5," +
-            "\"maxPressureTransferFractionPerNeighbor\":0.16" +
+            "\"DefaultTemperatureFallback\":300," +
+            "\"DefaultMolarHeatCapacityAtConstantVolume\":1," +
+            "\"VoxelVolume\":8.31446262," +
+            "\"SaturationReferencePressure\":1000" +
             "}," +
-            "\"gases\":[{" +
-            "\"name\":\"First\"," +
-            "\"molarHeatCapacityAtConstantVolume\":1," +
-            "\"diffusionCoefficient\":0" +
-            "}]");
+            $"\"solverConfig\":{{{HeadlessTestSupport.SolverConfig}}}," +
+            "\"gases\":[{\"name\":\"First\",\"molarHeatCapacityAtConstantVolume\":1}]");
     }
 
     private static string AddChunkRequest(string id, int x, int y, int z)
@@ -530,7 +552,7 @@ public sealed class HeadlessApplicationTests
     private static string Request(string id, string op, string? payload = null)
     {
         string suffix = string.IsNullOrEmpty(payload) ? string.Empty : $",{payload}";
-        return $"{{\"protocolVersion\":2,\"id\":\"{id}\",\"op\":\"{op}\"{suffix}}}";
+        return $"{{\"protocolVersion\":3,\"id\":\"{id}\",\"op\":\"{op}\"{suffix}}}";
     }
 
     private static Task<RunResult> RunAsync(params string[] requests)
@@ -636,7 +658,7 @@ public sealed class HeadlessApplicationTests
     {
         return response.ValueKind == JsonValueKind.Object &&
                response.TryGetProperty("protocolVersion", out var version) &&
-               version.GetInt32() == 2 &&
+               version.GetInt32() == 3 &&
                response.TryGetProperty("ok", out _);
     }
 

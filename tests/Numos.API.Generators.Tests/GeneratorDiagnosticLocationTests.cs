@@ -34,17 +34,23 @@ public sealed class GeneratorDiagnosticLocationTests
               """).SetArgDisplayNames("NUMOSSTATE016");
 
         yield return new TestCaseData(
-            "NUMOSCHUNK016",
-            "chunk",
+            "NUMOSCHUNK012",
+            "component",
             $$"""
-              public static partial class Data
+              using Numos.API;
+              using Numos.CoreSim.State;
+
+              [ChunkComponent("tests/fire")]
+              public partial struct Fire { [NumosSerialize] public float Exposure; }
+
+              [ChunkComponent("tests/fire")]
+              public partial struct Twin
               {
               {{Disable}}
-                  [Numos.API.ChunkData("tests/struct")]
-                  public static partial Numos.API.ChunkField<System.Numerics.Vector2> Value { get; }
+                  [NumosSerialize] public float Exposure;
               {{Restore}}
               }
-              """).SetArgDisplayNames("NUMOSCHUNK016");
+              """).SetArgDisplayNames("NUMOSCHUNK012");
 
         yield return new TestCaseData(
             "NUMOSDEP007",
@@ -176,9 +182,6 @@ public sealed class GeneratorDiagnosticLocationTests
         {
             case "state":
                 GeneratorHarness.RunState(out output, out diagnostics, null, source);
-                break;
-            case "chunk":
-                GeneratorHarness.Run(out output, out diagnostics, sources: source);
                 break;
             case "dependency":
                 GeneratorHarness.RunDependencies(out output, out diagnostics, source);

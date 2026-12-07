@@ -1,12 +1,13 @@
 using Numos.CoreSim;
-using Numos.CoreSim.EulerFlow;
+using Numos.CoreSim.State;
+using Numos.Solvers.Euler;
 using Numos.Viewer.Ui;
 using Numos.Workbench;
 
 namespace Numos.Viewer.Tests;
 
 [TestFixture]
-public sealed class ConfigDraftTests
+public sealed partial class ConfigDraftTests
 {
     private static AtmosConfigSnapshot CreateSnapshot(float temperature = 293f)
     {
@@ -113,5 +114,40 @@ public sealed class ConfigDraftTests
     public void BeginApply_WithoutDraft_Throws()
     {
         Assert.That(() => new ConfigDraft().BeginApply(), Throws.InvalidOperationException);
+    }
+
+    [Test]
+    public void Clone_KeepsGasComponents()
+    {
+        var config = new AtmosConfig(CreateSnapshot());
+        config.GasRegistry.SetComponent(1, new Marker { Value = 4f });
+
+        AtmosConfig copy = ConfigDraft.Clone(config);
+        config.GasRegistry.RemoveComponent<Marker>(1);
+
+        Assert.That(copy.GasRegistry.TryGetComponent(1, out Marker kept) ? kept.Value : 0f, Is.EqualTo(4f));
+    }
+
+    [Test]
+    public void Clone_CopiesEveryEditableMember()
+    {
+        var config = new AtmosConfig(CreateSnapshot());
+        AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.VoxelVolume), "3.5");
+        AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.RandomSeed), "17");
+        AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.SaturationReferencePressure), "90000");
+
+        AtmosConfig copy = ConfigDraft.Clone(config);
+
+        Assert.That(
+            AtmosConfigEditor.GetAtmosConfigMembers(copy).Select(member => member.Text),
+            Is.EqualTo(AtmosConfigEditor.GetAtmosConfigMembers(config).Select(member => member.Text)));
+        Assert.That(copy.SolverConfigurations, Is.EqualTo(config.SolverConfigurations));
+        Assert.That(copy.SolverConfigurations, Is.Not.SameAs(config.SolverConfigurations));
+    }
+
+    [GasComponent("numos-tests/viewer-marker")]
+    public partial record struct Marker
+    {
+        [NumosSerialize] public float Value;
     }
 }

@@ -42,7 +42,7 @@ internal static partial class AtmosReplayCodec
     ///     ordinal key order, its key and payload. A state hash walks the same sequence without the lengths.
     /// </remarks>
     /// <exception cref="NotSupportedException">A solver configuration has no <see cref="NumosSerializeAttribute" /> members.</exception>
-    internal static void WriteConfig(BinaryWriter writer, AtmosConfigSnapshot config)
+    internal static void WriteAtmosConfigSnapshot(BinaryWriter writer, AtmosConfigSnapshot config)
     {
         var sink = new StateBinarySink();
         sink.BeginObject();
@@ -52,22 +52,30 @@ internal static partial class AtmosReplayCodec
     }
 
     /// <summary>
-    ///     Reads a configuration written by <see cref="WriteConfig" />.
+    ///     Reads a configuration written by <see cref="WriteAtmosConfigSnapshot" />.
     /// </summary>
     /// <remarks>
-    ///     Solver configuration keys are looked up in the <see cref="ReplayReader.SolverConfigurations" /> registry when
-    ///     <paramref name="reader" /> carries one, and in the built-in registry otherwise.
+    ///     This method finds solver configuration keys in <see cref="ReplayReader.SolverConfigurations" /> and gas
+    ///     component keys in <see cref="ReplayReader.GasComponents" /> when <paramref name="reader" /> has them. If it
+    ///     does not, the method uses the registrations of the generated module initializers.
     /// </remarks>
     /// <exception cref="InvalidDataException">The data is malformed.</exception>
-    /// <exception cref="NotSupportedException">A solver configuration key has no registered type.</exception>
-    internal static AtmosConfigSnapshot ReadConfig(BinaryReader reader, int maxStringBytes)
+    /// <exception cref="InvalidOperationException">
+    ///     Two types claim a solver configuration or gas component key, and no registry selects one.
+    /// </exception>
+    /// <exception cref="NotSupportedException">A solver configuration or gas component key has no registered type.</exception>
+    internal static AtmosConfigSnapshot ReadAtmosConfigSnapshot(BinaryReader reader, int maxStringBytes)
     {
         // Read into a mutable AtmosConfig so the snapshot constructor normalizes it, exactly as for a live config.
         byte[] fieldBytes = ReadPayload(reader, ReadCount(reader, int.MaxValue, "configuration byte"));
-        var fields = new StateReader(fieldBytes, maxStringBytes);
+        var fields = new StateReader(fieldBytes, maxStringBytes)
+        {
+            GasComponents = (reader as ReplayReader)?.GasComponents,
+        };
+
         var config = NumosState.Read<AtmosConfig>(ref fields);
 
-        var types = (reader as ReplayReader)?.SolverConfigurations ?? SolverConfigurationTypes.BuiltIn;
+        var types = (reader as ReplayReader)?.SolverConfigurations ?? SolverConfigurationTypes.NoHostRegistrations;
         int configurationCount = ReadCount(reader, 1_000_000, "solver configuration");
         string? previousKey = null;
         for (int index = 0; index < configurationCount; index++)
@@ -168,15 +176,7 @@ internal static partial class AtmosReplayCodec
         writer.Write(operation.Temperature);
         writer.Write(operation.Pressure);
         writer.Write(operation.HeatCapacity);
-        writer.Write(operation.MomentumX);
-        writer.Write(operation.MomentumY);
-        writer.Write(operation.MomentumZ);
-        writer.Write(operation.Gases.Count);
-        foreach (var gas in operation.Gases)
-        {
-            writer.Write(gas.GasId);
-            writer.Write(gas.Moles);
-        }
+        WriteGasAmounts(writer, operation.Gases);
     }
 
     private static SetVoxelMixtureOperation ReadSetVoxelMixtureOperation(BinaryReader reader)
@@ -186,17 +186,7 @@ internal static partial class AtmosReplayCodec
         Kelvin temperature = reader.ReadSingle();
         Pascal pressure = reader.ReadSingle();
         JoulePerKelvin capacity = reader.ReadSingle();
-        KilogramMetrePerSecond momentumX = reader.ReadSingle();
-        KilogramMetrePerSecond momentumY = reader.ReadSingle();
-        KilogramMetrePerSecond momentumZ = reader.ReadSingle();
-        int count = ReadCount(reader, 1_000_000, "mixture gas");
-        var gases = new AtmosGasAmount[count];
-        for (int index = 0; index < count; index++)
-        {
-            int gasId = reader.ReadInt32();
-            Mole moles = reader.ReadSingle();
-            gases[index] = new AtmosGasAmount(gasId, moles);
-        }
+        var gases = ReadGasAmounts(reader, "mixture gas");
 
         return new SetVoxelMixtureOperation(
             position,
@@ -204,9 +194,6 @@ internal static partial class AtmosReplayCodec
             temperature,
             pressure,
             capacity,
-            momentumX,
-            momentumY,
-            momentumZ,
             gases);
     }
 
@@ -218,15 +205,7 @@ internal static partial class AtmosReplayCodec
         WriteVoxelClassification(writer, operation.Classification);
         writer.Write(operation.VoxelTemperature);
         writer.Write(operation.GasTemperature);
-        writer.Write(operation.VelocityX);
-        writer.Write(operation.VelocityY);
-        writer.Write(operation.VelocityZ);
-        writer.Write(operation.Gases.Count);
-        foreach (var gas in operation.Gases)
-        {
-            writer.Write(gas.GasId);
-            writer.Write(gas.Moles);
-        }
+        WriteGasAmounts(writer, operation.Gases);
     }
 
     private static EditVoxelBoxOperation ReadEditVoxelBoxOperation(BinaryReader reader)
@@ -235,7 +214,7 @@ internal static partial class AtmosReplayCodec
         var max = ReadInt3(reader);
         var parts = (AtmosVoxelBoxParts)reader.ReadByte();
         if ((parts & ~(AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.ClearGas |
-                       AtmosVoxelBoxParts.Temperature | AtmosVoxelBoxParts.Velocity)) != 0)
+                       AtmosVoxelBoxParts.Temperature)) != 0)
         {
             throw new InvalidDataException("The voxel box operation selects an unknown part.");
         }
@@ -243,17 +222,7 @@ internal static partial class AtmosReplayCodec
         var classification = ReadVoxelClassification(reader);
         Kelvin voxelTemperature = reader.ReadSingle();
         Kelvin gasTemperature = reader.ReadSingle();
-        MetrePerSecond velocityX = reader.ReadSingle();
-        MetrePerSecond velocityY = reader.ReadSingle();
-        MetrePerSecond velocityZ = reader.ReadSingle();
-        int count = ReadCount(reader, 1_000_000, "voxel box gas");
-        var gases = new AtmosGasAmount[count];
-        for (int index = 0; index < count; index++)
-        {
-            int gasId = reader.ReadInt32();
-            Mole moles = reader.ReadSingle();
-            gases[index] = new AtmosGasAmount(gasId, moles);
-        }
+        var gases = ReadGasAmounts(reader, "voxel box gas");
 
         return new EditVoxelBoxOperation(
             min,
@@ -262,9 +231,6 @@ internal static partial class AtmosReplayCodec
             classification,
             voxelTemperature,
             gasTemperature,
-            velocityX,
-            velocityY,
-            velocityZ,
             gases);
     }
 
@@ -370,6 +336,30 @@ internal static partial class AtmosReplayCodec
     internal static Int3 ReadInt3(BinaryReader reader)
     {
         return new Int3(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+    }
+
+    internal static void WriteGasAmounts(BinaryWriter writer, IReadOnlyList<AtmosGasAmount> gases)
+    {
+        writer.Write(gases.Count);
+        foreach (var gas in gases)
+        {
+            writer.Write(gas.GasId);
+            writer.Write(gas.Moles);
+        }
+    }
+
+    internal static AtmosGasAmount[] ReadGasAmounts(BinaryReader reader, string name)
+    {
+        int count = ReadCount(reader, 1_000_000, name);
+        var gases = new AtmosGasAmount[count];
+        for (int index = 0; index < count; index++)
+        {
+            int gasId = reader.ReadInt32();
+            Mole moles = reader.ReadSingle();
+            gases[index] = new AtmosGasAmount(gasId, moles);
+        }
+
+        return gases;
     }
 
     internal static void WriteString(BinaryWriter writer, string value)

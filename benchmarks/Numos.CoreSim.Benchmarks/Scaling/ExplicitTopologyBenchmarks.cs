@@ -1,6 +1,8 @@
 using BenchmarkDotNet.Attributes;
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
@@ -35,16 +37,18 @@ public class ExplicitTopologyBenchmarks
     {
         var config = new AtmosConfig
         {
-            ThermalConductance = 0f,
-            DefaultDiffusionCoefficient = 0f
+            SolverConfigurations =
+            {
+                new GasTransportConfig { DefaultDiffusionCoefficient = 0f },
+                new ThermalConfig { ThermalConductance = 0f }
+            }
         };
 
         config.GasRegistry.Add(
             new GasProperties
             {
                 Name = "BenchmarkGas",
-                MolarHeatCapacityAtConstantVolume = 20f,
-                DiffusionCoefficient = 0f
+                MolarHeatCapacityAtConstantVolume = 20f
             });
 
         _world = new AtmosWorld(config);

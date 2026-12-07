@@ -35,31 +35,13 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Returns live chunk storage for the opt-in Dangerous API.
+    ///     Returns live chunk storage, for the tests and benchmarks that read kernel state directly.
     /// </summary>
     internal AtmosChunk GetChunkForDangerousAccess(Int3 position)
     {
         lock (StateGate)
         {
             return GetChunk(position);
-        }
-    }
-
-    /// <summary>
-    ///     Gets the configuration snapshot that solver helpers read, caught up with the applied configuration when no
-    ///     tick is running.
-    /// </summary>
-    /// <remarks>
-    ///     The returned object is the kernel's own snapshot, so later captures update it in place.
-    /// </remarks>
-    internal AtmosSolverConfigSnapshot GetConfigSnapshotForDangerousAccess()
-    {
-        lock (StateGate)
-        {
-            if (!_isTickExecuting)
-                CurrentTickConfig.Capture(_config);
-
-            return CurrentTickConfig;
         }
     }
 
@@ -109,7 +91,32 @@ internal sealed partial class AtmosKernel
             ArgumentNullException.ThrowIfNull(config);
             config.ValidateGasRegistry();
             Volatile.Write(ref _config, config);
-            _defaultSolvers.OnConfigChanged();
+        }
+    }
+
+    /// <summary>
+    ///     Rebuilds the pressure and heat capacity caches and the vacuum flags of every chunk that has a gas channel,
+    ///     from the applied configuration, and marks each one changed.
+    /// </summary>
+    /// <remarks>
+    ///     A configuration change that alters the pressure law or a heat capacity calls this, and so does a grid-only
+    ///     checkpoint restore, so the caches hold the bits that the applied configuration gives. The chunks keep their
+    ///     sleep state. The world calls it outside any stage: between ticks, or after the last stage of the tick that
+    ///     queued the change. The call leaves <see cref="CurrentTickConfig" /> and its solver data as they are.
+    /// </remarks>
+    internal void RefreshDerivedState()
+    {
+        lock (StateGate)
+        {
+            AtmosConfigSnapshot config = _config;
+            foreach (var chunk in OrderedChunks())
+            {
+                if (chunk.ActiveGasCount == 0)
+                    continue;
+
+                DerivedStateRefresh.RefreshChunk(chunk, config);
+                chunk.MarkChanged();
+            }
         }
     }
 
@@ -153,8 +160,10 @@ internal sealed partial class AtmosKernel
                 throw new InvalidOperationException($"A chunk is already registered at {chunk.GridPosition}.");
 
             chunk.DenseId = _freeChunkDenseIds.Count > 0 ? _freeChunkDenseIds.Pop() : _nextChunkDenseId++;
+            chunk.LifecycleClock = LifecycleClock;
             WakeSleepingNeighbors(chunk.GridPosition);
             _chunkCollectionRevision++;
+            LifecycleClock.Advance();
             if (ShouldRecord) RecordOperation(new CreateChunkOperation(chunk.GridPosition));
         }
     }
@@ -173,8 +182,10 @@ internal sealed partial class AtmosKernel
                 return false;
 
             chunk.Release();
+            chunk.LifecycleClock = null;
             _freeChunkDenseIds.Push(chunk.DenseId);
             _chunkCollectionRevision++;
+            LifecycleClock.Advance();
             if (ShouldRecord) RecordOperation(new RemoveChunkOperation(position));
             return true;
         }
@@ -212,7 +223,7 @@ internal sealed partial class AtmosKernel
     {
         lock (StateGate)
         {
-            return GetChunk(position).GetNetworkSnapshot(AtmosChunkSnapshotFields.All, _config);
+            return GetChunk(position).GetNetworkSnapshot(AtmosChunkSnapshotFields.All);
         }
     }
 
@@ -265,14 +276,6 @@ internal sealed partial class AtmosKernel
                 chunk.ActiveGases[gas].Moles[localVoxelIndex]);
         }
 
-        AtmosSolverMath.ComputeVoxelVelocity(
-            _config,
-            chunk,
-            localVoxelIndex,
-            out MetrePerSecond velocityX,
-            out MetrePerSecond velocityY,
-            out MetrePerSecond velocityZ);
-
         return new AtmosVoxelSnapshot(
             chunk.Version,
             position,
@@ -280,60 +283,7 @@ internal sealed partial class AtmosKernel
             chunk.VoxelRoomMap[localVoxelIndex],
             chunk.TotalPressure[localVoxelIndex],
             chunk.Temperature[localVoxelIndex],
-            velocityX,
-            velocityY,
-            velocityZ,
             gases);
-    }
-
-    /// <summary>
-    ///     Derives the bulk velocity of one voxel addressed by its flat local index from its stored momentum and
-    ///     current gas mass.
-    /// </summary>
-    /// <param name="position">The chunk's grid position.</param>
-    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
-    /// <param name="x">Bulk x-velocity, in metres per second.</param>
-    /// <param name="y">Bulk y-velocity, in metres per second.</param>
-    /// <param name="z">Bulk z-velocity, in metres per second.</param>
-    /// <remarks>A vacuum voxel reads as zero. Nothing is stored. The division happens under the state gate.</remarks>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
-    internal void GetVoxelVelocity(
-        Int3 position,
-        ushort localVoxelIndex,
-        out MetrePerSecond x,
-        out MetrePerSecond y,
-        out MetrePerSecond z)
-    {
-        lock (StateGate)
-        {
-            var chunk = GetChunk(position);
-            ValidateVoxelIndex(chunk, localVoxelIndex);
-            AtmosSolverMath.ComputeVoxelVelocity(_config, chunk, localVoxelIndex, out x, out y, out z);
-        }
-    }
-
-    /// <summary>
-    ///     Derives the bulk velocity of one voxel addressed by local coordinates. See
-    ///     <see cref="GetVoxelVelocity(Int3, ushort, out MetrePerSecond, out MetrePerSecond, out MetrePerSecond)" />.
-    /// </summary>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
-    internal void GetVoxelVelocity(
-        Int3 position,
-        int localX,
-        int localY,
-        int localZ,
-        out MetrePerSecond x,
-        out MetrePerSecond y,
-        out MetrePerSecond z)
-    {
-        lock (StateGate)
-        {
-            var chunk = GetChunk(position);
-            ushort localVoxelIndex = GetValidatedVoxelIndex(chunk, localX, localY, localZ);
-            AtmosSolverMath.ComputeVoxelVelocity(_config, chunk, localVoxelIndex, out x, out y, out z);
-        }
     }
 
     /// <summary>
@@ -366,15 +316,13 @@ internal sealed partial class AtmosKernel
         lock (StateGate)
         {
             var chunk = GetChunk(position);
-            // Live solver-array writes cannot increment a revision, so requests including them must copy each time.
-            if (chunk.Version == knownVersion &&
-                !(fields.HasFlag(AtmosChunkSnapshotFields.SolverArrays) && chunk.HasCapturedSolverArrays))
+            if (chunk.Version == knownVersion)
             {
                 snapshot = default;
                 return false;
             }
 
-            snapshot = chunk.GetNetworkSnapshot(fields, _config);
+            snapshot = chunk.GetNetworkSnapshot(fields);
             return true;
         }
     }
@@ -408,14 +356,12 @@ internal sealed partial class AtmosKernel
                 var request = requests[index];
                 // Handle lists are detached. A concurrent unregistration between enumeration
                 // and this batch shows up as the chunk missing from the result.
-                if (!_chunkMap.TryGetValue(request.Position, out var chunk) ||
-                    chunk.Version == request.KnownVersion &&
-                    !(request.Fields.HasFlag(AtmosChunkSnapshotFields.SolverArrays) && chunk.HasCapturedSolverArrays))
+                if (!_chunkMap.TryGetValue(request.Position, out var chunk) || chunk.Version == request.KnownVersion)
                 {
                     continue;
                 }
 
-                changed.Add(chunk.GetNetworkSnapshot(request.Fields, _config));
+                changed.Add(chunk.GetNetworkSnapshot(request.Fields));
             }
 
             return new AtmosChunkSnapshotBatch(TickCount, changed.ToArray());
@@ -566,84 +512,6 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Stores the total momentum vector of one voxel addressed by its flat local index and wakes its chunk.
-    /// </summary>
-    /// <param name="position">The target chunk's grid position.</param>
-    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
-    /// <param name="momentumX">Total x-momentum of the voxel's gas, in kilogram metres per second.</param>
-    /// <param name="momentumY">Total y-momentum of the voxel's gas, in kilogram metres per second.</param>
-    /// <param name="momentumZ">Total z-momentum of the voxel's gas, in kilogram metres per second.</param>
-    /// <remarks>
-    ///     Momentum needs mass to carry it, so a write to a solid or void voxel, or to one whose cached pressure is
-    ///     not positive, is ignored and not recorded. That keeps <see cref="AtmosChunk.MomentumX" />'s
-    ///     "no gas, no momentum" invariant without a separate cleanup pass.
-    /// </remarks>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or a momentum component is not finite.
-    /// </exception>
-    internal void SetVoxelMomentum(
-        Int3 position,
-        ushort localVoxelIndex,
-        KilogramMetrePerSecond momentumX,
-        KilogramMetrePerSecond momentumY,
-        KilogramMetrePerSecond momentumZ)
-    {
-        lock (StateGate)
-        {
-            var chunk = GetChunk(position);
-            ValidateVoxelIndex(chunk, localVoxelIndex);
-            ValidateMomentum(momentumX, momentumY, momentumZ);
-
-            int classification = chunk.VoxelRoomMap[localVoxelIndex];
-            if (!VoxelClassification.IsAirRoom(classification))
-                return;
-
-            if (chunk.TotalPressure[localVoxelIndex] <= 0f)
-                return;
-
-            chunk.Wake();
-            chunk.MomentumX[localVoxelIndex] = momentumX;
-            chunk.MomentumY[localVoxelIndex] = momentumY;
-            chunk.MomentumZ[localVoxelIndex] = momentumZ;
-            chunk.MarkChanged();
-            if (ShouldRecord)
-                RecordOperation(new SetVoxelMomentumOperation(position, localVoxelIndex, momentumX, momentumY, momentumZ));
-        }
-    }
-
-    /// <summary>
-    ///     Stores the total momentum vector of one voxel addressed by local coordinates and wakes its chunk.
-    /// </summary>
-    /// <param name="position">The target chunk's grid position.</param>
-    /// <param name="x">The zero-based local x-coordinate.</param>
-    /// <param name="y">The zero-based local y-coordinate.</param>
-    /// <param name="z">The zero-based local z-coordinate.</param>
-    /// <param name="momentumX">Total x-momentum of the voxel's gas, in kilogram metres per second.</param>
-    /// <param name="momentumY">Total y-momentum of the voxel's gas, in kilogram metres per second.</param>
-    /// <param name="momentumZ">Total z-momentum of the voxel's gas, in kilogram metres per second.</param>
-    /// <remarks>Writes to solid, void, or gasless voxels are ignored and not recorded.</remarks>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is outside the chunk, or a momentum component is not finite.
-    /// </exception>
-    internal void SetVoxelMomentum(
-        Int3 position,
-        int x,
-        int y,
-        int z,
-        KilogramMetrePerSecond momentumX,
-        KilogramMetrePerSecond momentumY,
-        KilogramMetrePerSecond momentumZ)
-    {
-        lock (StateGate)
-        {
-            var chunk = GetChunk(position);
-            SetVoxelMomentum(position, GetValidatedVoxelIndex(chunk, x, y, z), momentumX, momentumY, momentumZ);
-        }
-    }
-
-    /// <summary>
     ///     Adds gas to one voxel addressed by its flat local index and wakes its chunk.
     /// </summary>
     /// <param name="position">The target chunk's grid position.</param>
@@ -671,7 +539,7 @@ internal sealed partial class AtmosKernel
                 return;
 
             chunk.Wake();
-            GasInjectionSolver.Inject(chunk, localVoxelIndex, gasId, moles, temperature, _config);
+            HostGasInjection.Inject(chunk, localVoxelIndex, gasId, moles, temperature, _config);
             if (ShouldRecord) RecordOperation(new AddGasToVoxelOperation(position, localVoxelIndex, gasId, moles, temperature));
         }
     }
@@ -734,7 +602,7 @@ internal sealed partial class AtmosKernel
                 return;
 
             chunk.Wake();
-            GasInjectionSolver.Vent(chunk, localVoxelIndex, gasId, moles, temperature, _config);
+            HostGasInjection.Vent(chunk, localVoxelIndex, gasId, moles, temperature, _config);
             if (ShouldRecord) RecordOperation(new VentGasToVoxelOperation(position, localVoxelIndex, gasId, moles, temperature));
         }
     }
@@ -766,53 +634,6 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Adds an ignition source to a voxel and wakes its chunk. The source lasts until the next <c>gas-reactions</c> pass.
-    /// </summary>
-    /// <param name="position">The target chunk's grid position.</param>
-    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
-    /// <param name="temperature">The temperature of the ignition source</param>
-    /// <param name="volume">The volume of the ignition source</param>
-    internal void IgniteVoxel(
-        Int3 position, ushort localVoxelIndex, Kelvin temperature, CubicMetre volume)
-    {
-        lock (StateGate)
-        {
-            var chunk = GetChunk(position);
-            ValidateVoxelIndex(chunk, localVoxelIndex);
-            ValidateIgnition(temperature, volume);
-
-            int classification = chunk.VoxelRoomMap[localVoxelIndex];
-            if (classification == VoxelClassification.RoomSolid || classification == VoxelClassification.RoomVoid)
-                return;
-
-            chunk.Wake();
-            _defaultSolvers.SetIgnitionSource(chunk, localVoxelIndex, temperature, volume);
-            if (ShouldRecord) RecordOperation(new SetIgnitionSourceOperation(position, localVoxelIndex, temperature, volume));
-        }
-    }
-
-    /// <summary>
-    ///     Adds an ignition source to a voxel and wakes its chunk. The source lasts until the next <c>gas-reactions</c> pass.
-    /// </summary>
-    /// <param name="position">The target chunk's grid position.</param>
-    /// <param name="x">The zero-based local x-coordinate.</param>
-    /// <param name="y">The zero-based local y-coordinate.</param>
-    /// <param name="z">The zero-based local z-coordinate.</param>
-    /// <param name="temperature">The temperature of the ignition source</param>
-    /// <param name="volume">The volume of the ignition source</param>
-    internal void IgniteVoxel(
-        Int3 position, int x, int y, int z, Kelvin temperature, CubicMetre volume)
-    {
-        lock (StateGate)
-        {
-            var chunk = GetChunk(position);
-            IgniteVoxel(position, GetValidatedVoxelIndex(chunk, x, y, z), temperature, volume);
-        }
-    }
-
-
-
-    /// <summary>
     ///     Wakes a chunk so its gas-bearing voxels participate in subsequent simulation ticks.
     /// </summary>
     /// <param name="position">The target chunk's grid position.</param>
@@ -837,19 +658,6 @@ internal sealed partial class AtmosKernel
         {
             GetChunk(position).Sleep();
             if (ShouldRecord) RecordOperation(new SleepChunkOperation(position));
-        }
-    }
-
-    /// <summary>
-    ///     Runs exactly one fixed simulation tick using the current configuration.
-    /// </summary>
-    /// <remarks>Elapsed-time accumulation lives on the owning world. This method is for deterministic driving and benchmarks.</remarks>
-    internal void Tick()
-    {
-        lock (StateGate)
-        {
-            AtmosChunk[] chunks = OrderedChunks();
-            TickSimulation(chunks);
         }
     }
 
@@ -914,19 +722,6 @@ internal sealed partial class AtmosKernel
         }
     }
 
-    private static void ValidateMomentum(
-        KilogramMetrePerSecond momentumX, KilogramMetrePerSecond momentumY, KilogramMetrePerSecond momentumZ)
-    {
-        if (!float.IsFinite(momentumX))
-            throw new ArgumentOutOfRangeException(nameof(momentumX), momentumX, "Momentum must be finite.");
-
-        if (!float.IsFinite(momentumY))
-            throw new ArgumentOutOfRangeException(nameof(momentumY), momentumY, "Momentum must be finite.");
-
-        if (!float.IsFinite(momentumZ))
-            throw new ArgumentOutOfRangeException(nameof(momentumZ), momentumZ, "Momentum must be finite.");
-    }
-
     private void ValidateGasInjection(int gasId, Mole moles, Kelvin temperature)
     {
         if ((uint)gasId >= (uint)_config.GasRegistry.Count)
@@ -942,19 +737,5 @@ internal sealed partial class AtmosKernel
                 temperature,
                 "Temperature must be nonnegative and finite.");
         }
-    }
-
-    private void ValidateIgnition(Kelvin temperature, CubicMetre volume)
-    {
-        if (!float.IsFinite(temperature) || temperature < 0f)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(temperature),
-                temperature,
-                "Temperature must be nonnegative and finite.");
-        }
-
-        if (!float.IsFinite(volume) || volume <= 0f)
-            throw new ArgumentOutOfRangeException(nameof(volume), volume, "Volume must be positive and finite.");
     }
 }

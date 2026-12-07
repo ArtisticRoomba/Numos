@@ -482,7 +482,7 @@ public sealed partial class WorkbenchSession
                         $"The image would hold more than {MaximumRenderPixels} pixels. Lower the scale.");
                 }
 
-                var builder = new SimulationFrameBuilder(config);
+                var builder = new SimulationFrameBuilder(config, velocityReader: NumosToolDefaults.TryGetVelocity);
                 var fields = builder.GetRequiredSnapshotFields(visualizationId);
                 var requirements = builder.Visualizations.GetRequired(visualizationId).RequiredData;
                 bool needsNeighbors = (requirements & VisualizationDataRequirements.DensityGradient) != 0;

@@ -225,8 +225,8 @@ public sealed class AtmosRandomTests
         var world = new AtmosWorld(new AtmosConfig
         {
             RandomSeed = seed,
-            GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }]
-        });
+            GasRegistry = [new GasProperties { Name = "Air" }]
+        }.WithTransport(0, 0.02f));
         var simulation = world.CreateSimulation(4, 4, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, Int3.Zero);
         for (ushort voxel = 0; voxel < 16; voxel++)
@@ -239,10 +239,14 @@ public sealed class AtmosRandomTests
                 var chunks = context.Chunks(running);
                 Parallel.For(0, chunks.Count, index =>
                 {
-                    var editor = chunks[index].Edit();
-                    Span<float> temperature = editor.Temperature;
-                    for (int voxel = 0; voxel < temperature.Length; voxel++)
-                        temperature[voxel] += context.Random((ulong)voxel).NextSingle();
+                    AtmosSolverChunk chunk = chunks[index];
+                    var heat = new double[chunk.VoxelCount];
+                    for (int voxel = 0; voxel < heat.Length; voxel++)
+                        heat[voxel] = 100.0 * context.Random((ulong)voxel).NextSingle();
+
+                    AtmosChunkWriter writer = chunk.BeginWrite([]);
+                    writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
+                    writer.Complete();
                 });
             }
         });

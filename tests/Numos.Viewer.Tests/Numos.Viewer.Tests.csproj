@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
+        <NumosSolversTestSupport>true</NumosSolversTestSupport>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <RootNamespace>Numos.Viewer.Tests</RootNamespace>
     </PropertyGroup>
@@ -11,6 +12,10 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\src\Numos.Viewer\Numos.Viewer.csproj"/>
+        <ProjectReference Include="..\..\src\Numos.API.Generators\Numos.API.Generators.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"
+                          GlobalPropertiesToRemove="PublishAot;PublishTrimmed;RuntimeIdentifier;SelfContained"/>
     </ItemGroup>
 
     <Import Project="..\Numos.Tests.SolverAssembly\NumosSolverAssembly.targets"/>

@@ -182,7 +182,7 @@ public partial class SimulationViewer
         }
 
         ImGui.SameLine();
-        ImGui.TextDisabled(Locale.GetString("messages-count-summary", ("shown", visibleEntries.Length), ("total", entries.Length)));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("messages-count-summary", ("shown", visibleEntries.Length), ("total", entries.Length)));
 
         long lastSequence = entries.Length == 0 ? 0 : entries[^1].Sequence;
         RenderMessageTable(visibleEntries, _messageAutoScroll && lastSequence != _messagesLastRenderedSequence);

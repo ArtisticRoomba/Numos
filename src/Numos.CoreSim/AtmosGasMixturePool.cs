@@ -29,16 +29,18 @@ internal readonly record struct GasMixtureCellContent(
 ///     <para>
 ///         A mixture is one voxel of a page. Each cell has its own volume, so the ideal-gas coefficient
 ///         <c>R / V</c> comes from the cell and not from the configured voxel volume. Cells never interact. A page
-///         is an <see cref="AtmosChunk" /> of <see cref="PageSize" /> by 1 by 1 voxels, so the phase-change and
-///         reaction solvers run on it unchanged. Transport stages never see a page, because no grid owns it.
+///         is an <see cref="AtmosChunk" /> of <see cref="PageSize" /> by 1 by 1 voxels, so the per-voxel code of a
+///         stage can run on it without changes. A stage that moves gas between grid neighbors never sees a page,
+///         because no grid owns it. An explicit link can still connect a cell.
 ///     </para>
 ///     <para>
 ///         A page position is only a page index. No code may treat it as a spatial position.
 ///     </para>
 ///     <para>
-///         A pool cell is not a grid chunk voxel, for four reasons. Vacuum cleanup empties isolated cells below 1 Pa.
-///         Sleep is driven by transport, and it clears ignition fields. Ignition transfer spreads fire across face
-///         neighbors, which are unrelated cells here. Chunks in one kernel must share dimensions, so a page cannot
+///         A pool cell is not a grid chunk voxel, for four reasons. A cleanup stage can remove all the gas from an
+///         isolated cell at low pressure, and each cell is isolated. The stages that move gas between grid neighbors
+///         control when a chunk sleeps, and a sleep can clear a component field. A stage that moves state between
+///         face neighbors can connect unrelated cells. Chunks in one kernel must share dimensions, so a page cannot
 ///         join a grid.
 ///     </para>
 ///     <para>
@@ -56,9 +58,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
     private const string StaleMessage =
         "The gas mixture is stale because it was released or a restore dropped it.";
 
-    private readonly PhaseChangeSolver _phaseChanges = new();
-    private readonly ReactionSolver _reactions = new();
-
     [NumosIgnore]
     private AtmosChunk[] _pages = [];
     [NumosIgnore]
@@ -74,20 +73,10 @@ internal sealed class AtmosGasMixturePool : IDisposable
     [NumosIgnore]
     private bool _isTickExecuting;
 
-    internal AtmosGasMixturePool()
-    {
-        CurrentTickConfig.Capture(_config);
-    }
-
     /// <summary>
     ///     Gets the state gate that serializes mixture operations and makes a world tick externally atomic.
     /// </summary>
     internal object StateGate { get; } = new();
-
-    /// <summary>
-    ///     Gets the normalized configuration captured by the most recent <see cref="BeginTick" />.
-    /// </summary>
-    internal AtmosSolverConfigSnapshot CurrentTickConfig { get; } = new();
 
     /// <summary>
     ///     Gets the tick number set by the latest <see cref="BeginTick" />.
@@ -121,7 +110,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
     /// </summary>
     /// <remarks>
     ///     The world applies a pending configuration at the end of a tick, so this is allowed while a tick executes.
-    ///     The running tick keeps the configuration that <see cref="BeginTick" /> captured.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     internal void SetConfig(AtmosConfigSnapshot config)
@@ -131,6 +119,35 @@ internal sealed class AtmosGasMixturePool : IDisposable
             ArgumentNullException.ThrowIfNull(config);
             config.ValidateGasRegistry();
             _config = config;
+        }
+    }
+
+    /// <summary>
+    ///     Recomputes the pressure, heat capacity, and vacuum flag of every allocated cell from the applied
+    ///     configuration and the cell's own volume, and marks each page that holds one changed.
+    /// </summary>
+    /// <remarks>
+    ///     No stage refreshes a page, and the heat-only rows of a transfer commit divide by the cached heat capacity.
+    ///     The world calls this after each configuration change that refreshes its grids, or else a thermal link to
+    ///     the mixture would create or destroy energy. A cell whose moles sum to zero or less becomes vacuum, as in
+    ///     <see cref="DerivedStateRefresh.RefreshVoxel" />.
+    /// </remarks>
+    internal void RefreshDerivedState()
+    {
+        lock (StateGate)
+        {
+            for (int slot = 0; slot < _allocated.Length; slot++)
+            {
+                if (!_allocated[slot])
+                    continue;
+
+                AtmosChunk page = _pages[slot / PageSize];
+                ushort cell = (ushort)(slot % PageSize);
+                page.TotalPressure[cell] = AtmosSolverMath.CalculatePressureAtVoxel(
+                    _config, CoefficientOf(slot, cell), page, cell);
+                page.TotalHeatCapacity[cell] = AtmosSolverMath.CalculateHeatCapacityAtVoxel(_config, page, cell);
+                page.MarkChanged();
+            }
         }
     }
 
@@ -162,13 +179,13 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///     The generation of every slot, free ones included, so handles keep their meaning across a restore.
     /// </summary>
     [NumosSerialize("Generations")]
-    internal uint[] CheckpointGenerations => (uint[])_generations.Clone();
+    internal uint[] CheckpointGenerations => _generations.AsSpan().ToArray();
 
     /// <summary>
     ///     Whether each slot holds a mixture.
     /// </summary>
     [NumosSerialize("Allocated")]
-    internal bool[] CheckpointAllocated => (bool[])_allocated.Clone();
+    internal bool[] CheckpointAllocated => _allocated.AsSpan().ToArray();
 
     /// <summary>
     ///     Gets a page by index.
@@ -311,35 +328,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
     }
 
     /// <summary>
-    ///     Resolves an allocated cell to a transport endpoint that carries the cell's own volume.
-    /// </summary>
-    /// <param name="slot">The pool slot.</param>
-    /// <param name="generation">The slot generation that the caller's reference was issued for.</param>
-    /// <param name="endpoint">The endpoint when the slot holds that allocation.</param>
-    /// <returns><see langword="true" /> when the slot holds a mixture with that generation.</returns>
-    /// <remarks>
-    ///     The endpoint holds a live page reference, so use it only while the caller keeps the pool state gate, as a
-    ///     world tick does. A tick cannot release a cell, so the endpoint stays valid for the whole tick.
-    /// </remarks>
-    internal bool TryResolveExplicitEndpoint(int slot, uint generation, out ExplicitTransportEndpoint endpoint)
-    {
-        lock (StateGate)
-        {
-            if (!IsLiveCore(slot, generation))
-            {
-                endpoint = default;
-                return false;
-            }
-
-            int page = slot / PageSize;
-            var cell = (ushort)(slot % PageSize);
-            CubicMetre[] volumes = _pageVolumes[page];
-            endpoint = new ExplicitTransportEndpoint(_pages[page], cell, volumes[cell]);
-            return true;
-        }
-    }
-
-    /// <summary>
     ///     Tells whether a slot holds a mixture, without taking the state gate.
     /// </summary>
     /// <remarks>
@@ -428,15 +416,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///     Sets the temperature of a cell without validating it, like the voxel mixture operation.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         Unlike a voxel, a cell gets no transport pass that would refresh its pressure later, so this does it
-    ///         now.
-    ///     </para>
-    ///     <para>
-    ///         The refresh must not go through <see cref="AtmosChunk.SetVoxelToVacuum" />. That call clears the
-    ///         vacuum-cleared fields of an empty cell, but the recorded content does not carry fields, so replay
-    ///         would keep them.
-    ///     </para>
+    ///     Unlike a voxel, a cell gets no transport pass that would refresh its pressure later, so this does it
+    ///     now.
     /// </remarks>
     internal void SetTemperature(int slot, uint generation, Kelvin temperature)
     {
@@ -453,7 +434,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 page,
                 cell,
                 new GasMixtureCellTotals(
-                    totalMoles,
                     AtmosSolverMath.CalculateHeatCapacityAtVoxel(_config, page, cell),
                     pressure));
         }
@@ -566,6 +546,10 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///         channel. So a recorded gas ID is valid when the registry or the page knows it. A corrupt record still
     ///         cannot create a channel for an unknown gas.
     ///     </para>
+    ///     <para>
+    ///         The record carries no chunk fields. A recorded cell without gas resets its vacuum-cleared fields, as
+    ///         the mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
+    ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     A gas ID is neither registered nor a channel of the page, or an amount is negative or non-finite.
@@ -602,6 +586,9 @@ internal sealed class AtmosGasMixturePool : IDisposable
             page.TotalPressure[cell] = pressure;
             page.TotalHeatCapacity[cell] = heatCapacity;
             page.IsVacuum[cell] = pressure <= 0f;
+            if (!GasMixtureCells.HoldsGas(page, cell))
+                page.ClearVacuumFields(cell);
+
             page.MarkChanged();
         }
     }
@@ -685,43 +672,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
         {
             ThrowIfTickExecuting("run a recursive pool tick");
             _isTickExecuting = true;
-            try
-            {
-                CurrentTickConfig.Capture(_config);
-                TickCount = tickCount;
-            }
-            catch
-            {
-                _isTickExecuting = false;
-                throw;
-            }
+            TickCount = tickCount;
         }
-    }
-
-    /// <summary>
-    ///     Runs phase change on each page. The world that owns the pool calls it when the thermodynamics stage runs.
-    /// </summary>
-    /// <remarks>
-    ///     Cells have no neighbors, so thermal diffusion and boundary events do not apply.
-    /// </remarks>
-    /// <param name="stepScale">The number of default thermal intervals in the run.</param>
-    internal void SolveThermodynamics(Scalar stepScale = 1f)
-    {
-        ParallelPhase.Run(_pages.Length, new PhaseChangeAction(this, stepScale));
-    }
-
-    /// <summary>
-    ///     Runs the reaction solver on every page without ignition transfer.
-    /// </summary>
-    /// <param name="deltaTime">The gas time the reaction stage advances.</param>
-    internal void SolveGasReactions(Second deltaTime)
-    {
-        _reactions.SolveIsolated(_pages, _pageVolumes, CurrentTickConfig, deltaTime);
-
-        // Grid chunks rely on the next tick's transport to refresh the heat capacity, pressure, and vacuum caches
-        // after the reaction write-back. Pool cells never get that pass, and InjectGasToVoxel only updates the
-        // heat capacity incrementally.
-        ParallelPhase.Run(_pages.Length, new RefreshCachesAction(this));
     }
 
     /// <summary>
@@ -975,56 +927,5 @@ internal sealed class AtmosGasMixturePool : IDisposable
     {
         if (_isTickExecuting)
             throw new InvalidOperationException($"A solver callback cannot {operation}.");
-    }
-
-    /// <summary>
-    ///     Brings a page that a custom stage wrote through a solver page editor back to a consistent state.
-    /// </summary>
-    /// <param name="pageIndex">The page index.</param>
-    /// <remarks>
-    ///     Free cells are solid, so gas written into one is cleared. Every allocated cell then gets the pressure, heat
-    ///     capacity, and vacuum flag that its gas, temperature, and volume imply, and the page revision advances. A page
-    ///     never sleeps. Call it on the tick thread, between stages.
-    /// </remarks>
-    internal void RepairSolverEdit(int pageIndex)
-    {
-        var page = _pages[pageIndex];
-        DerivedStateRefresh.ClearNonAirVoxels(page);
-        RefreshPageCaches(pageIndex);
-        page.MarkChanged();
-    }
-
-    private void RefreshPageCaches(int pageIndex)
-    {
-        var page = _pages[pageIndex];
-        CubicMetre[] volumes = _pageVolumes[pageIndex];
-        for (int active = 0; active < page.ActiveAirCount; active++)
-        {
-            ushort cell = page.ActiveAirIndices[active];
-            GasMixtureCells.RefreshCaches(CurrentTickConfig, CoefficientOf(volumes[cell]), page, cell);
-        }
-    }
-
-    private readonly struct PhaseChangeAction(AtmosGasMixturePool pool, Scalar stepScale) : IAction
-    {
-        public void Invoke(int pageIndex)
-        {
-            pool._phaseChanges.Solve(
-                pool._pages[pageIndex],
-                pool.CurrentTickConfig,
-                pool._pages.Length,
-                pool._pageVolumes[pageIndex],
-                stepScale);
-
-            pool.RefreshPageCaches(pageIndex);
-        }
-    }
-
-    private readonly struct RefreshCachesAction(AtmosGasMixturePool pool) : IAction
-    {
-        public void Invoke(int pageIndex)
-        {
-            pool.RefreshPageCaches(pageIndex);
-        }
     }
 }

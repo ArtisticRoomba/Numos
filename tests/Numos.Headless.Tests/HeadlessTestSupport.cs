@@ -13,7 +13,7 @@ internal static class HeadlessTestSupport
     internal static string Request(string id, string op, string? payload = null)
     {
         string suffix = string.IsNullOrEmpty(payload) ? string.Empty : $",{payload}";
-        return $"{{\"protocolVersion\":2,\"id\":\"{id}\",\"op\":\"{op}\"{suffix}}}";
+        return $"{{\"protocolVersion\":3,\"id\":\"{id}\",\"op\":\"{op}\"{suffix}}}";
     }
 
     internal static string C(int x, int y, int z)
@@ -35,32 +35,42 @@ internal static class HeadlessTestSupport
         int height,
         int depth,
         string? extraConfig = null,
-        string transportModel = "legacy")
+        string layout = "legacy")
     {
-        string config = "\"defaultTemperatureFallbackK\":300," +
-                        "\"defaultMolarHeatCapacityAtConstantVolume\":1," +
-                        "\"voxelVolumeM3\":8.31446262," +
-                        "\"saturationReferencePressurePa\":1000," +
-                        "\"defaultDiffusionCoefficient\":0," +
-                        "\"bulkFlowCoefficient\":0.25," +
-                        "\"vacuumThresholdPa\":0," +
-                        "\"sleepDelay\":1e9," +
-                        "\"sleepEpsilonPercent\":0," +
-                        "\"thermalConductance\":0.05," +
-                        "\"condensationRateFactor\":0.5," +
-                        "\"maxPressureTransferFractionPerNeighbor\":0.16" +
+        string config = "\"DefaultTemperatureFallback\":300," +
+                        "\"DefaultMolarHeatCapacityAtConstantVolume\":1," +
+                        "\"VoxelVolume\":8.31446262," +
+                        "\"SaturationReferencePressure\":1000" +
                         (extraConfig == null ? string.Empty : "," + extraConfig);
 
         return Request(
             id,
             "createProject",
             "\"name\":\"Headless tests\"," +
-            $"\"transportModel\":\"{transportModel}\"," +
+            $"\"layout\":\"{layout}\"," +
             "\"tickRate\":20," +
             $"\"chunkDimensions\":{C(width, height, depth)}," +
             $"\"config\":{{{config}}}," +
-            "\"gases\":[{\"name\":\"First\",\"molarHeatCapacityAtConstantVolume\":1,\"diffusionCoefficient\":0}]");
+            "\"solverConfig\":{" + SolverConfig + "}," +
+            "\"gases\":[{\"name\":\"First\",\"molarHeatCapacityAtConstantVolume\":1}]");
     }
+
+    /// <summary>
+    ///     The deterministic gas transport and thermal settings of <see cref="CreateProject" />, as the members of a
+    ///     `solverConfig` object.
+    /// </summary>
+    internal const string SolverConfig =
+        "\"numos/gas-transport\":{" +
+        "\"DefaultDiffusionCoefficient\":0," +
+        "\"BulkFlowCoefficient\":0.25," +
+        "\"VacuumThreshold\":0," +
+        "\"SleepDelay\":1e9," +
+        "\"SleepEpsilon\":0" +
+        "}," +
+        "\"numos/thermal\":{" +
+        "\"ThermalConductance\":0.05," +
+        "\"CondensationRateFactor\":0.5" +
+        "}";
 
     internal static Task<RunResult> RunAsync(params string[] requests)
     {

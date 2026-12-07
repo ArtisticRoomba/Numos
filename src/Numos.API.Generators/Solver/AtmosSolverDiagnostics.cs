@@ -46,6 +46,14 @@ internal static class AtmosSolverDiagnostics
         DiagnosticSeverity.Error,
         true);
 
+    public static readonly DiagnosticDescriptor InvalidMetadata = new(
+        "NUMOSSOLVER022",
+        "Solver metadata is invalid",
+        "Solver class '{0}' {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        true);
+
     public static readonly DiagnosticDescriptor AfterAndBefore = new(
         "NUMOSSOLVER015",
         "Solver sets both After and Before",

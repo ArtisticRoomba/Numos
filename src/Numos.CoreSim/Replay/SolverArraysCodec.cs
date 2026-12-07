@@ -13,8 +13,9 @@ namespace Numos.CoreSim.Replay;
 ///     <para>
 ///         The payload is a count, then one entry per array in ordinal key order. Each entry holds the key and the full
 ///         name of the element type. It also holds the element size and count as <c>int32</c>, and then the elements as
-///         one little-endian block. The state hash sees the same calls. A struct-typed array therefore hashes its native bytes even
-///         though it cannot be saved. Writing one to any sink other than the hash or a <see cref="StateTraceSink" /> throws.
+///         one little-endian block. The state hash sees the same bytes. A struct-typed array therefore hashes its native
+///         bytes even though it cannot be saved. Writing one to any sink other than the hash or a
+///         <see cref="StateTraceSink" /> throws.
 ///     </para>
 ///     <para>
 ///         Reading maps each key back to its registered field. Here the length is checked only against the data. The
@@ -27,23 +28,47 @@ internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolv
     public static void Write<TSink>(ref TSink sink, IReadOnlyList<AtmosSolverArraySnapshot> value)
         where TSink : struct, IStateSink
     {
+        if (value is StateArray<AtmosSolverArraySnapshot> owned)
+        {
+            ReadOnlySpan<AtmosSolverArraySnapshot> arrays = owned.Span;
+            sink.WriteCount(arrays.Length);
+            foreach (var array in arrays)
+                WriteArray(ref sink, array);
+
+            return;
+        }
+
         sink.WriteCount(value.Count);
         for (int index = 0; index < value.Count; index++)
-        {
-            var array = value[index];
-            if (typeof(TSink) != typeof(StateHashSink) && typeof(TSink) != typeof(StateTraceSink) && !array.IsPortable)
-            {
-                throw new NotSupportedException(
-                    $"Chunk field '{array.Key}' holds {array.ElementType.FullName}, which can't be saved. " +
-                    "Only primitives and enums over them can.");
-            }
+            WriteArray(ref sink, value[index]);
+    }
 
-            sink.WriteString(array.Key);
-            sink.WriteString(array.ElementType.FullName!);
-            sink.WriteInt32(array.ElementSize);
-            sink.WriteInt32(array.Length);
-            array.WriteValues(ref sink);
+    private static void WriteArray<TSink>(ref TSink sink, AtmosSolverArraySnapshot array)
+        where TSink : struct, IStateSink
+    {
+        var field = array.Field;
+        if (typeof(TSink) != typeof(StateHashSink) && typeof(TSink) != typeof(StateTraceSink) && !field.IsPortable)
+        {
+            throw new NotSupportedException(
+                $"Chunk field '{field.Key}' holds {field.ElementType.FullName}, which can't be saved. " +
+                "Only primitives and enums over them can.");
         }
+
+        if (typeof(TSink) == typeof(StateHashSink) || typeof(TSink) == typeof(StateBinarySink))
+        {
+            // One-byte elements are never swapped, so these sinks take the cached header as the bytes of the
+            // two strings and the size.
+            sink.WriteElements(field.CheckpointHeader, 1);
+        }
+        else
+        {
+            sink.WriteString(field.Key);
+            sink.WriteString(field.ElementType.FullName!);
+            sink.WriteInt32(field.ElementSize);
+        }
+
+        sink.WriteInt32(array.Length);
+        array.WriteValues(ref sink);
     }
 
     public static bool StateEquals(IReadOnlyList<AtmosSolverArraySnapshot> left, IReadOnlyList<AtmosSolverArraySnapshot> right) =>
@@ -71,7 +96,7 @@ internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolv
     {
         int count = reader.ReadCount();
         if (count == 0)
-            return [];
+            return StateArray<AtmosSolverArraySnapshot>.Empty;
 
         var arrays = new List<AtmosSolverArraySnapshot>(Math.Min(count, 64));
         string? previousKey = null;
@@ -86,7 +111,7 @@ internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolv
             if (!ChunkFieldRegistry.TryGet(key, out var field))
             {
                 throw new NotSupportedException(
-                    $"The file contains chunk field '{key}', but no field is registered under that key. [ChunkData] " +
+                    $"The file contains chunk field '{key}', but no field is registered under that key. [ChunkComponent] " +
                     "fields register once their assembly has run; call ChunkField<T>.Register for other fields before loading. " +
                     "If the assembly that declares the key has not run yet or is not referenced, calling its generated " +
                     "<assembly name>.NumosModule.EnsureRegistered() before loading fixes the first case.");
@@ -108,11 +133,11 @@ internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolv
             if (length < 0)
                 throw new InvalidDataException($"Chunk field '{key}' has a negative length.");
 
-            arrays.Add(AtmosSolverArraySnapshot.Adopt(field.Read(ref reader, length)));
+            arrays.Add(AtmosSolverArraySnapshot.Adopt(field, field.Read(ref reader, length)));
         }
 
-        return arrays.AsReadOnly();
+        return new StateArray<AtmosSolverArraySnapshot>(arrays.ToArray());
     }
 
-    public static IReadOnlyList<AtmosSolverArraySnapshot> Default => [];
+    public static IReadOnlyList<AtmosSolverArraySnapshot> Default => StateArray<AtmosSolverArraySnapshot>.Empty;
 }

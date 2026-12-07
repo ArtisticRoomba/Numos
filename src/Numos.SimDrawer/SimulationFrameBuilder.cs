@@ -15,6 +15,7 @@ public sealed class SimulationFrameBuilder
         VisualizationDataRequirements.Density | VisualizationDataRequirements.DensityGradient;
 
     private readonly AtmosConfig _config;
+    private readonly ChunkVelocityReader? _velocityReader;
     private long _nextFrameVersion;
     private int _maxDegreeOfParallelism = Environment.ProcessorCount;
 
@@ -25,11 +26,19 @@ public sealed class SimulationFrameBuilder
     /// <param name="visualizations">
     ///     Registry to draw from, or <see langword="null" /> for <see cref="VisualizationRegistry.CreateDefault" />.
     /// </param>
+    /// <param name="velocityReader">
+    ///     Computes the voxel velocities, or <see langword="null" /> when the host has none. Without a reader, every
+    ///     voxel reads NaN velocity.
+    /// </param>
     /// <exception cref="ArgumentException"><paramref name="visualizations" /> has no registered methods.</exception>
-    public SimulationFrameBuilder(AtmosConfig config, VisualizationRegistry? visualizations = null)
+    public SimulationFrameBuilder(
+        AtmosConfig config,
+        VisualizationRegistry? visualizations = null,
+        ChunkVelocityReader? velocityReader = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         _config = config;
+        _velocityReader = velocityReader;
         Visualizations = visualizations ?? VisualizationRegistry.CreateDefault(config);
         if (Visualizations.Methods.Count == 0)
         {
@@ -59,12 +68,23 @@ public sealed class SimulationFrameBuilder
     }
 
     /// <summary>
+    ///     The snapshot fields that the voxel velocities of a frame derive from: the gas channels and the solver
+    ///     arrays, which hold the stored momentum.
+    /// </summary>
+    /// <remarks>
+    ///     Request them for a visualization that does not need velocity when something else reads
+    ///     <see cref="VoxelDrawData.VelocityX" /> and its siblings, such as velocity arrows.
+    /// </remarks>
+    public const AtmosChunkSnapshotFields VelocitySnapshotFields = VelocityFieldSet.RequiredFields;
+
+    /// <summary>
     ///     Returns the minimal detached snapshot fields needed to map one visualization.
     /// </summary>
     /// <param name="visualizationId">Registered visualization ID, compared case-insensitively.</param>
     /// <returns>
-    ///     Voxel classification plus whichever of temperature, pressure, gases, and velocity the visualization
-    ///     declares in <see cref="IVisualizationMethod.RequiredData" />. Density and density gradient need the gases.
+    ///     Voxel classification plus whichever of temperature, pressure, and gases the visualization declares in
+    ///     <see cref="IVisualizationMethod.RequiredData" />. Density and density gradient need the gases. Velocity
+    ///     needs the gases and the solver arrays, because it is the stored momentum divided by the gas mass.
     /// </returns>
     /// <exception cref="KeyNotFoundException">
     ///     No visualization is registered under <paramref name="visualizationId" />.
@@ -83,7 +103,7 @@ public sealed class SimulationFrameBuilder
             fields |= AtmosChunkSnapshotFields.Gases;
 
         if ((visualization.RequiredData & VisualizationDataRequirements.Velocity) != 0)
-            fields |= AtmosChunkSnapshotFields.Velocity;
+            fields |= VelocityFieldSet.RequiredFields;
 
         return fields;
     }
@@ -150,6 +170,13 @@ public sealed class SimulationFrameBuilder
         FlowFieldSet? flowFields = (visualization.RequiredData & FlowFieldRequirements) != 0
             ? FlowFieldSet.Build(snapshotList, mappingScope, _config, needsGradient)
             : null;
+        // Snapshots taken for arrows carry the velocity fields under any visualization. Only a velocity range needs
+        // the chunks outside the scope.
+        VelocityFieldSet? velocityFields = VelocityFieldSet.Build(
+            snapshotList,
+            (visualization.RequiredData & VisualizationDataRequirements.Velocity) != 0 ? null : mappingScope,
+            _config,
+            _velocityReader);
 
         Dictionary<Int3, AtmosChunkSnapshot>? snapshotsByPosition = null;
         if (needsGradient)
@@ -166,6 +193,7 @@ public sealed class SimulationFrameBuilder
             automaticRangeOffset,
             rangeOverride,
             flowFields,
+            velocityFields,
             mappingScope);
 
         bool rangeChanged = previousFrame == null || previousFrame.Visualization.Range != range;
@@ -211,7 +239,8 @@ public sealed class SimulationFrameBuilder
             pending.Add((snapshot, identity));
         }
 
-        BuildPendingChunks(pending, chunks, visualization, visualizationMappingRevision, range, flowFields);
+        BuildPendingChunks(
+            pending, chunks, visualization, visualizationMappingRevision, range, flowFields, velocityFields);
 
         var legend = visualization.CreateLegend(activeGasIds, range);
         legend.Range = range;
@@ -237,7 +266,8 @@ public sealed class SimulationFrameBuilder
         IVisualizationMethod visualization,
         ulong visualizationMappingRevision,
         VisualizationRange range,
-        FlowFieldSet? flowFields)
+        FlowFieldSet? flowFields,
+        VelocityFieldSet? velocityFields)
     {
         var built = new ChunkDrawData[pending.Count];
         int parallelism = Math.Min(MaxDegreeOfParallelism, pending.Count);
@@ -255,7 +285,8 @@ public sealed class SimulationFrameBuilder
                         visualization,
                         visualizationMappingRevision,
                         range,
-                        flowFields));
+                        flowFields,
+                        velocityFields));
             }
             catch (AggregateException exception) when (exception.InnerExceptions.Count > 0)
             {
@@ -273,7 +304,8 @@ public sealed class SimulationFrameBuilder
                     visualization,
                     visualizationMappingRevision,
                     range,
-                    flowFields);
+                    flowFields,
+                    velocityFields);
             }
         }
 
@@ -288,6 +320,7 @@ public sealed class SimulationFrameBuilder
         float automaticRangeOffset,
         VisualizationRange? rangeOverride,
         FlowFieldSet? flowFields,
+        VelocityFieldSet? velocityFields,
         IReadOnlySet<Int3>? scope)
     {
         var requirements = visualization.RequiredData;
@@ -323,7 +356,7 @@ public sealed class SimulationFrameBuilder
             case VisualizationRangeSource.SymmetricVelocityX:
             case VisualizationRangeSource.SymmetricVelocityY:
             case VisualizationRangeSource.SymmetricVelocityZ:
-                float extreme = GetVelocityExtreme(snapshots, visualization.RangeSource) + offset;
+                float extreme = GetVelocityExtreme(velocityFields, visualization.RangeSource) + offset;
                 return extreme > 0f
                     ? new VisualizationRange(-extreme, extreme, safeResolution)
                     : new VisualizationRange(-1f, 1f, safeResolution);
@@ -334,6 +367,12 @@ public sealed class SimulationFrameBuilder
         if ((requirements & FlowFieldRequirements) != 0)
             flowFields?.IncludeDensityRange(scope, ref minimum, ref maximum);
 
+        if ((requirements & VisualizationDataRequirements.Velocity) != 0 && velocityFields != null)
+        {
+            foreach (VelocityField field in velocityFields.Fields)
+                IncludeFiniteSpeedRange(field, ref minimum, ref maximum);
+        }
+
         foreach (var snapshot in snapshots)
         {
             if ((requirements & VisualizationDataRequirements.Temperature) != 0)
@@ -342,8 +381,6 @@ public sealed class SimulationFrameBuilder
             if ((requirements & VisualizationDataRequirements.Pressure) != 0)
                 FiniteRange.Include(snapshot.TotalPressure, ref minimum, ref maximum);
 
-            if ((requirements & VisualizationDataRequirements.Velocity) != 0)
-                IncludeFiniteSpeedRange(snapshot, ref minimum, ref maximum);
         }
 
         if (!float.IsFinite(minimum) || !float.IsFinite(maximum))
@@ -352,19 +389,19 @@ public sealed class SimulationFrameBuilder
         return new VisualizationRange(minimum - offset, maximum + offset, safeResolution);
     }
 
-    private static float GetVelocityExtreme(IEnumerable<AtmosChunkSnapshot> snapshots, VisualizationRangeSource source)
+    private static float GetVelocityExtreme(VelocityFieldSet? velocityFields, VisualizationRangeSource source)
     {
         float extreme = 0f;
-        foreach (var snapshot in snapshots)
-        {
-            if (!HasCompleteVelocity(snapshot, out _))
-                continue;
+        if (velocityFields == null)
+            return extreme;
 
+        foreach (VelocityField field in velocityFields.Fields)
+        {
             var component = source switch
             {
-                VisualizationRangeSource.SymmetricVelocityX => snapshot.VelocityX,
-                VisualizationRangeSource.SymmetricVelocityY => snapshot.VelocityY,
-                _ => snapshot.VelocityZ
+                VisualizationRangeSource.SymmetricVelocityX => field.X,
+                VisualizationRangeSource.SymmetricVelocityY => field.Y,
+                _ => field.Z
             };
 
             foreach (float value in component)
@@ -378,30 +415,18 @@ public sealed class SimulationFrameBuilder
     }
 
     private static void IncludeFiniteSpeedRange(
-        in AtmosChunkSnapshot snapshot,
+        in VelocityField field,
         ref float minimum,
         ref float maximum)
     {
-        if (!HasCompleteVelocity(snapshot, out int voxelCount))
-            return;
-
-        for (int index = 0; index < voxelCount; index++)
+        for (int index = 0; index < field.X.Length; index++)
         {
-            float speed = FlowFieldMath.Speed(
-                snapshot.VelocityX[index],
-                snapshot.VelocityY[index],
-                snapshot.VelocityZ[index]);
-
+            // Frame data is unannotated float, so the quantity check ends at the FlowFieldMath call.
+#pragma warning disable QNT002, QNT003
+            float speed = FlowFieldMath.Speed(field.X[index], field.Y[index], field.Z[index]);
+#pragma warning restore QNT002, QNT003
             FiniteRange.Include(speed, ref minimum, ref maximum);
         }
-    }
-
-    private static bool HasCompleteVelocity(in AtmosChunkSnapshot snapshot, out int voxelCount)
-    {
-        voxelCount = snapshot.Dimensions.X * snapshot.Dimensions.Y * snapshot.Dimensions.Z;
-        return snapshot.VelocityX?.Length == voxelCount &&
-               snapshot.VelocityY?.Length == voxelCount &&
-               snapshot.VelocityZ?.Length == voxelCount;
     }
 
     /// <summary>
@@ -723,7 +748,8 @@ public sealed class SimulationFrameBuilder
         IVisualizationMethod visualization,
         ulong visualizationMappingRevision,
         VisualizationRange range,
-        FlowFieldSet? flowFields)
+        FlowFieldSet? flowFields,
+        VelocityFieldSet? velocityFields)
     {
         int voxelCount = ValidateSnapshot(snapshot, visualization.RequiredData);
         if (voxelCount == 0)
@@ -752,7 +778,8 @@ public sealed class SimulationFrameBuilder
 
         int visibleCount = 0;
         bool summarizeGases = (visualization.RequiredData & VisualizationDataRequirements.Gases) != 0;
-        bool hasVelocity = HasCompleteVelocity(snapshot, out _);
+        VelocityField velocity = default;
+        bool hasVelocity = velocityFields != null && velocityFields.TryGet(snapshot.GridPosition, out velocity);
         float[]? densities = null;
         float[]? gradients = null;
         flowFields?.TryGetDensity(snapshot.GridPosition, out densities);
@@ -779,9 +806,9 @@ public sealed class SimulationFrameBuilder
                 ? snapshot.TotalPressure[index]
                 : float.NaN;
 
-            float velocityX = hasVelocity ? snapshot.VelocityX[index] : float.NaN;
-            float velocityY = hasVelocity ? snapshot.VelocityY[index] : float.NaN;
-            float velocityZ = hasVelocity ? snapshot.VelocityZ[index] : float.NaN;
+            float velocityX = hasVelocity ? velocity.X[index] : float.NaN;
+            float velocityY = hasVelocity ? velocity.Y[index] : float.NaN;
+            float velocityZ = hasVelocity ? velocity.Z[index] : float.NaN;
 
             var sample = new VoxelSample(
                 localIndex,
@@ -1021,8 +1048,8 @@ public sealed class SimulationFrameBuilder
             throw new ArgumentException("The visualization requires a complete temperature field.", nameof(snapshot));
 
         if ((requirements & VisualizationDataRequirements.Velocity) != 0 &&
-            !HasCompleteVelocity(snapshot, out _))
-            throw new ArgumentException("The visualization requires complete velocity fields.", nameof(snapshot));
+            !snapshot.HasFields(VelocityFieldSet.RequiredFields))
+            throw new ArgumentException("The visualization requires the gas channels and solver arrays.", nameof(snapshot));
 
         if (snapshot.Gases == null)
             throw new ArgumentException("Snapshot gas channels are not initialized.", nameof(snapshot));
@@ -1058,7 +1085,10 @@ public sealed class SimulationFrameBuilder
 
         foreach (var gas in gases)
         {
+            // Frame data is unannotated float, so the quantity check ends at the snapshot read.
+#pragma warning disable QNT002
             float moles = gas.Moles[localIndex];
+#pragma warning restore QNT002
             if (float.IsFinite(moles) && moles > 0f)
                 totalMoles += moles;
 

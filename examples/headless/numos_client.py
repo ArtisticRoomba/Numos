@@ -25,7 +25,7 @@ import sys
 import time
 from typing import Any
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 
 class NumosError(Exception):

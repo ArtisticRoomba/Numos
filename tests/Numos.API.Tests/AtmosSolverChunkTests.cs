@@ -410,6 +410,32 @@ public sealed class AtmosSolverChunkTests
     }
 
     [Test]
+    public void EnumeratorRetainedPastTheTick_YieldsViewsThatThrow()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        var simulation = world.CreateSimulation(1, 1, 1);
+        simulation.CreateAndRegisterChunk(default);
+        AtmosSolverChunks.Enumerator retained = default;
+        world.Solvers.Register("tests/solver-chunk/retained-enumerator", context =>
+        {
+            retained = context.Chunks(simulation).GetEnumerator();
+        });
+
+        world.Tick();
+
+        // MoveNext leaves the tick check to GetEnumerator and to each view, so the stale view must still throw.
+        Assert.That(retained.MoveNext(), Is.True);
+        AtmosSolverChunk view = retained.Current;
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => view.IsAwake, Throws.InvalidOperationException);
+            Assert.That(() => view.Get(Exposure), Throws.InvalidOperationException);
+            Assert.That(retained.MoveNext(), Is.False);
+            Assert.That(default(AtmosSolverChunks.Enumerator).MoveNext(), Is.False);
+        });
+    }
+
+    [Test]
     public void TryGet_UntouchedRollbackField_ReturnsFalseAndLeavesTheStateHashAlone()
     {
         var untouched = ChunkField<float>.Register("tests/solver-chunk/try-get-untouched", rollback: true);

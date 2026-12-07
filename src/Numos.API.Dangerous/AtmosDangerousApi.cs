@@ -3,14 +3,16 @@ using Numos.Collections;
 namespace Numos.API.Dangerous;
 
 /// <summary>
-///     Entry point for low-level <see cref="AtmosSimulation" /> APIs.
+///     Entry point for unrecorded host access to custom chunk field storage.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         These APIs grant access to internal state and skip validation checks.
+///         <see cref="GetChunkField{T}" /> hands out the live array of a field, transient fields included, outside a
+///         tick. The recorded host writes (<see cref="AtmosSimulation.SetChunkData{T}" /> and its siblings) take
+///         rollback fields only.
 ///     </para>
 ///     <para>
-///         Mutations made through them bypass recording. They break the replay guarantee unless they are deterministic
+///         Writes through the array bypass recording. They break the replay guarantee unless they are deterministic
 ///         work inside a solver callback, which replay re-runs, or the host captures a fresh checkpoint afterward.
 ///     </para>
 ///     <para>
@@ -29,30 +31,6 @@ public readonly struct AtmosDangerousApi
     internal AtmosDangerousApi(AtmosSimulation simulation)
     {
         _simulation = simulation;
-    }
-
-    /// <summary>
-    ///     Returns an unchecked live view of a registered chunk.
-    /// </summary>
-    /// <param name="chunk">A chunk registered with this simulation.</param>
-    /// <returns>A view over the chunk's live storage arrays.</returns>
-    /// <remarks>
-    ///     The caller is responsible for preventing concurrent simulation or chunk-lifecycle operations while using
-    ///     the returned view. A custom solver callback provides that synchronization automatically, because the tick
-    ///     holds the simulation's state lock.
-    /// </remarks>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    public AtmosDangerousChunk GetChunk(AtmosChunkHandle chunk)
-    {
-        var kernel = _simulation.Kernel;
-        var view = new AtmosDangerousChunk(
-            kernel.GetChunkForDangerousAccess(chunk.Position),
-            kernel.GetConfigSnapshotForDangerousAccess());
-
-        // Count only a view that was actually handed out.
-        _simulation.World.NoteDangerousAccess();
-        return view;
     }
 
     /// <summary>
@@ -79,6 +57,12 @@ public readonly struct AtmosDangerousApi
     ///     <para>
     ///         The array stays live until the chunk is unregistered or a checkpoint is restored. Reacquire it after
     ///         either.
+    ///     </para>
+    ///     <para>
+    ///         Each call for a rollback field advances the chunk's revision
+    ///         (<see cref="Numos.CoreSim.Datatypes.Snapshots.AtmosChunkVersion" />), so the next conditional snapshot
+    ///         copies the chunk again. A write through an array kept past that snapshot leaves the revision as it is,
+    ///         and snapshot consumers do not see it. Call this method again for each batch of writes.
     ///     </para>
     ///     <para>
     ///         While a world tick runs, only the tick's own thread may call this. Any other thread gets an

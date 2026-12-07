@@ -1,6 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -15,11 +16,11 @@ public sealed class AtmosReplayDeterminismTests
             {
                 GasRegistry =
                 [
-                    new GasProperties { Name = "A", DiffusionCoefficient = 0.025f },
+                    new GasProperties { Name = "A" },
                     new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f }
                 ],
-                SleepDelay = 0.4f
-            });
+                SolverConfigurations = { new GasTransportConfig { SleepDelay = 0.4f } }
+            }.WithTransport(0, 0.025f));
 
         var simulation = world.CreateSimulation(4, 3, 2);
         var initial = world.CaptureCheckpoint();
@@ -34,7 +35,7 @@ public sealed class AtmosReplayDeterminismTests
         {
             if (tick == 3) simulation.SetVoxelTemperature(first, 1, 350f);
             if (tick == 5) simulation.SetVoxelClassification(second, 4, VoxelClassification.RoomSolid);
-            if (tick == 7) world.SetAtmosConfig(new AtmosConfig(world.Config) { ThermalConductance = 0.2f });
+            if (tick == 7) world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.2f }));
             if (tick == 9) simulation.SleepChunk(second);
             world.Tick();
             if (tick % 4 == 3) references.Add(world.ComputeStateHash());

@@ -1,5 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Numos.CoreSim.Replay;
 
 namespace Numos.CoreSim.State.Advanced;
@@ -206,6 +208,7 @@ public struct StateBinarySink : IStateSink
             elements.Slice(offset, elementSize).Reverse();
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private Span<byte> Reserve(int count)
     {
         int required = checked(_length + count);
@@ -231,6 +234,13 @@ public struct StateBinarySink : IStateSink
         _buffer = grown;
     }
 
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowUnmatchedEnd()
+    {
+        throw new InvalidOperationException("EndField or EndObject has no matching Begin call.");
+    }
+
     private void Push(int placeholder)
     {
         if (_depth == _open.Length)
@@ -239,10 +249,11 @@ public struct StateBinarySink : IStateSink
         _open[_depth++] = placeholder;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Pop()
     {
         if (_depth == 0)
-            throw new InvalidOperationException("EndField or EndObject has no matching Begin call.");
+            ThrowUnmatchedEnd();
 
         int placeholder = _open[--_depth];
         if (placeholder >= 0)

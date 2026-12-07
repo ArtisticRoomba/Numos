@@ -152,7 +152,7 @@ public partial class SimulationViewer
         using var modal = ImGuiExtensions.BeginPopupModal(popupId, ref open);
         if (!modal.IsVisible) return;
 
-        ImGui.TextWrapped(Locale.GetString("replay-file-open-description"));
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("replay-file-open-description"));
         ImGui.SetNextItemWidth(460f);
         ImGui.InputText(Locale.GetString("replay-file-path-label"), ref _replayOpenPath, 4096);
         ImGui.SameLine();
@@ -160,7 +160,7 @@ public partial class SimulationViewer
         if (_frame.HasProject)
         {
             int branchCount = _frame.Timeline?.Branches.Count ?? 0;
-            ImGui.TextColored(
+            ImGuiExtensions.TextColoredUnformatted(
                 ViewerTheme.Caution,
                 branchCount > 1
                     ? Locale.GetString("replay-file-load-discard-branches-warning", ("branchCount", branchCount))
@@ -202,12 +202,12 @@ public partial class SimulationViewer
         else
         {
             _replaySaveRange = 0;
-            ImGui.TextDisabled(Locale.GetString("replay-file-save-live-branch-description"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("replay-file-save-live-branch-description"));
         }
 
         if (timeline.Branches.Count > 1)
         {
-            ImGui.TextColored(
+            ImGuiExtensions.TextColoredUnformatted(
                 ViewerTheme.Caution,
                 Locale.GetString("replay-file-save-selected-branch-warning", ("branchName", GetSelectedBranch()?.Name ?? string.Empty)));
         }
@@ -215,7 +215,7 @@ public partial class SimulationViewer
         string normalized = ReplayPaths.Normalize(_replaySavePath);
         bool overwrite = File.Exists(normalized);
         if (overwrite)
-            ImGui.TextColored(ViewerTheme.Caution, Locale.GetString("replay-file-overwrite-warning"));
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, Locale.GetString("replay-file-overwrite-warning"));
 
         DrawReplayFileError();
         ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_replaySavePath) || IsReplaySaving() || IsBusy);

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -13,32 +14,36 @@ namespace Numos.CoreSim.Datatypes.Snapshots;
 /// </remarks>
 public sealed class AtmosSolverArraySnapshot
 {
-    private readonly SolverArrayStorage _storage;
+    private readonly ChunkFieldDescriptor _field;
 
-    private AtmosSolverArraySnapshot(SolverArrayStorage storage)
+    // Always a T[] of the field's element type, owned by this snapshot.
+    private readonly Array _values;
+
+    private AtmosSolverArraySnapshot(ChunkFieldDescriptor field, Array values)
     {
-        _storage = storage;
+        _field = field;
+        _values = values;
     }
 
     /// <summary>
     ///     Gets the registered key of the rollback <c>ChunkField&lt;T&gt;</c> this array was captured from.
     /// </summary>
-    public string Key => _storage.Field.Key;
+    public string Key => _field.Key;
 
     /// <summary>
     ///     Gets the field's exact element type, required when reading this array.
     /// </summary>
-    public Type ElementType => _storage.ElementType;
+    public Type ElementType => _field.ElementType;
 
     /// <summary>
     ///     Gets the number of stored elements, which may differ from the chunk's voxel count for regular arrays.
     /// </summary>
-    public int Length => _storage.Length;
+    public int Length => _values.Length;
 
     /// <summary>
     ///     Gets the bytes occupied by the copied values, excluding object headers and the field name.
     /// </summary>
-    public long PayloadBytes => _storage.PayloadBytes;
+    public long PayloadBytes => (long)_values.Length * _field.ElementSize;
 
     /// <summary>
     ///     Copies the saved values into a new regular array.
@@ -53,46 +58,53 @@ public sealed class AtmosSolverArraySnapshot
     /// </example>
     public T[] CopyValues<T>()
     {
-        if (_storage is not SolverArrayStorage<T> typed)
+        if (_field is not ChunkFieldDescriptor<T>)
             throw new InvalidOperationException("The requested element type does not match the captured solver array.");
 
-        return (T[])typed.Values.Clone();
+        return ((T[])_values).AsSpan().ToArray();
     }
 
     /// <summary>
     ///     Gets whether the element type can be written to a portable replay file.
     /// </summary>
-    internal bool IsPortable => _storage.Field.IsPortable;
+    internal bool IsPortable => _field.IsPortable;
 
-    internal int ElementSize => _storage.Field.ElementSize;
+    internal int ElementSize => _field.ElementSize;
 
-    internal ChunkFieldDescriptor Field => _storage.Field;
+    internal ChunkFieldDescriptor Field => _field;
 
-    // Takes ownership of storage nobody else references, such as an array just decoded from a file.
-    internal static AtmosSolverArraySnapshot Adopt(SolverArrayStorage storage)
+    // The values' bytes in native layout. Rollback elements hold no managed references, so they are plain bytes.
+    private ReadOnlySpan<byte> Bytes => MemoryMarshal.CreateReadOnlySpan(
+        ref MemoryMarshal.GetArrayDataReference(_values), checked(_values.Length * _field.ElementSize));
+
+    // Takes ownership of values nobody else references, such as an array just decoded from a file.
+    internal static AtmosSolverArraySnapshot Adopt(ChunkFieldDescriptor field, Array values)
     {
-        return new AtmosSolverArraySnapshot(storage);
+        return new AtmosSolverArraySnapshot(field, values);
     }
 
     // Copies live storage, which keeps changing after the capture.
     internal static AtmosSolverArraySnapshot Copy(SolverArrayStorage storage)
     {
-        return new AtmosSolverArraySnapshot(storage.Clone());
+        return new AtmosSolverArraySnapshot(storage.Field, storage.CopyValues());
     }
 
+    // A sink swaps each element on a big-endian host, which is only right for portable element types. Struct elements
+    // still hash this way, in their native layout, but can't be saved.
     internal void WriteValues<TSink>(ref TSink sink) where TSink : struct, IStateSink
     {
-        _storage.WriteValues(ref sink);
+        sink.WriteElements(Bytes, _field.ElementSize);
     }
 
     internal int CompareValues(AtmosSolverArraySnapshot other)
     {
-        return _storage.Bytes.SequenceCompareTo(other._storage.Bytes);
+        return Bytes.SequenceCompareTo(other.Bytes);
     }
 
+    // Copies the values into new live storage, so the snapshot stays unchanged.
     internal SolverArrayStorage Materialize()
     {
-        return _storage.Clone();
+        return _field.CreateStorage(_values);
     }
 
 }

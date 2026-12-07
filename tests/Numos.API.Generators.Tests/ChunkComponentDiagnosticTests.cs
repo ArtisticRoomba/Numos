@@ -201,7 +201,7 @@ public sealed class ChunkComponentDiagnosticTests
     {
         // A quantity alias such as Kelvin is an error type in a project that owns a units catalog. Without a catalog
         // entry for the alias, the field is not unmanaged and not portable.
-        GeneratorHarness.RunChunkData(
+        GeneratorHarness.RunComponentsWithCatalog(
             out _,
             out var diagnostics,
             catalog,
@@ -216,7 +216,7 @@ public sealed class ChunkComponentDiagnosticTests
     [Test]
     public void AliasInCatalog_ReportsNothingAndGeneratesTheComponent()
     {
-        GeneratorRunResult[] results = GeneratorHarness.RunChunkData(
+        GeneratorRunResult[] results = GeneratorHarness.RunComponentsWithCatalog(
             out _,
             out var diagnostics,
             "temperature | Kelvin | global::System.Single | temperature=1",
@@ -228,6 +228,30 @@ public sealed class ChunkComponentDiagnosticTests
         string generated = GeneratorHarness.GeneratedSource(results[0], "Fire.ChunkComponent.g.cs");
         Assert.That(generated, Does.Contain("ChunkField<Kelvin>.Register(\"tests/fire/Saved\", rollback: true"));
         Assert.That(generated, Does.Contain("ChunkField<Kelvin>.Register(\"tests/fire/Heat\", rollback: false"));
+    }
+
+    [Test]
+    public void AliasAndPrimitiveUnderOneKey_AreIdenticalDeclarations()
+    {
+        // With the catalog, Kelvin is a float, so the second field agrees with the first and is not an error.
+        GeneratorHarness.RunComponentsWithCatalog(
+            out _,
+            out var diagnostics,
+            "temperature | Kelvin | global::System.Single | temperature=1",
+            sources:
+            [
+                .. Component("public partial struct Fire { [NumosSerialize] public Kelvin Heat; }"),
+                """
+                using Numos.API;
+                using Numos.CoreSim.State;
+
+                [ChunkComponent("tests/fire")]
+                public partial struct Twin { [NumosSerialize] public float Heat; }
+                """,
+            ]);
+
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK012" }));
+        Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Warning));
     }
 
     [Test]
@@ -351,15 +375,6 @@ public sealed class ChunkComponentDiagnosticTests
     // Each other declaration has the same definition as the presence marker. Without 016, the two can use one storage.
     [TestCase(
         """
-        public static partial class Data
-        {
-            [Numos.API.ChunkData("tests/fire#present", Length = 1)]
-            public static partial Numos.API.ChunkField<byte> Flag { get; }
-        }
-        """,
-        "'Data.Flag'")]
-    [TestCase(
-        """
         [Numos.API.ChunkComponent("tests")]
         public partial struct Other { [NumosSerialize("fire#present"), PerChunk] public byte Flag; }
         """,
@@ -408,11 +423,11 @@ public sealed class ChunkComponentDiagnosticTests
             [
                 Component("public partial struct Fire { [NumosScratch] public float Heat; [NumosSerialize] public float Exposure; }")[0],
                 """
-                public static partial class Data
-                {
-                    [Numos.API.ChunkData("tests/fire#present", Length = 1)]
-                    public static partial Numos.API.ChunkField<byte> Flag { get; }
-                }
+                using Numos.API;
+                using Numos.CoreSim.State;
+
+                [ChunkComponent("tests")]
+                public partial struct Other { [NumosSerialize("fire#present"), PerChunk] public byte Flag; }
                 """,
             ]);
 

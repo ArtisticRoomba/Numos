@@ -99,7 +99,9 @@ public interface ISimulationComponentDefinition<TSelf> : INumosStateTarget
 public static class SimulationComponentCatalog
 {
     private static readonly Lock Gate = new();
-    private static readonly Dictionary<string, Entry> ByKey = new(StringComparer.Ordinal);
+
+    // Replaced, never mutated, so a lookup reads it without the gate. Register copies it under the gate.
+    private static Dictionary<string, Entry> _byKey = new(StringComparer.Ordinal);
     private static ReadOnlyCollection<string> _keys = ReadOnlyCollection<string>.Empty;
 
     /// <summary>
@@ -122,7 +124,7 @@ public static class SimulationComponentCatalog
         string key = T.ComponentKey;
         lock (Gate)
         {
-            if (ByKey.TryGetValue(key, out Entry existing))
+            if (_byKey.TryGetValue(key, out Entry existing))
             {
                 if (existing.Type == typeof(T))
                     return;
@@ -132,9 +134,14 @@ public static class SimulationComponentCatalog
                     $"registered again by {typeof(T).FullName}.");
             }
 
-            ByKey.Add(key, new Entry(typeof(T), static () => T.CreateComponent()));
-            string[] keys = [..ByKey.Keys];
+            var byKey = new Dictionary<string, Entry>(_byKey, StringComparer.Ordinal)
+            {
+                { key, new Entry(typeof(T), static () => T.CreateComponent()) },
+            };
+
+            string[] keys = [..byKey.Keys];
             Array.Sort(keys, StringComparer.Ordinal);
+            Volatile.Write(ref _byKey, byKey);
             Volatile.Write(ref _keys, Array.AsReadOnly(keys));
         }
     }
@@ -148,8 +155,7 @@ public static class SimulationComponentCatalog
     public static bool Contains(string key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        lock (Gate)
-            return ByKey.ContainsKey(key);
+        return Volatile.Read(ref _byKey).ContainsKey(key);
     }
 
     /// <summary>
@@ -157,14 +163,10 @@ public static class SimulationComponentCatalog
     /// </summary>
     internal static bool TryCreate(string key, [NotNullWhen(true)] out INumosStateTarget? component)
     {
-        Entry entry;
-        lock (Gate)
+        if (!Volatile.Read(ref _byKey).TryGetValue(key, out Entry entry))
         {
-            if (!ByKey.TryGetValue(key, out entry))
-            {
-                component = null;
-                return false;
-            }
+            component = null;
+            return false;
         }
 
         component = entry.Create();

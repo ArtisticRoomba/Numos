@@ -7,13 +7,13 @@ using Numos.Tests;
 namespace Numos.Testing.Tests;
 
 // The chunk field registry is process-wide, so the key is namespaced to this file.
-internal static partial class ReplayCheckCommandData
+internal static class ReplayCheckCommandData
 {
-    [ChunkData("tests/replay-check/vented")]
-    public static partial ChunkField<float> Vented { get; }
+    public static readonly ChunkField<float> Vented =
+        ChunkField<float>.Register("tests/replay-check/vented", rollback: true);
 
-    [ChunkData("tests/replay-check/flared")]
-    public static partial ChunkField<float> Flared { get; }
+    public static readonly ChunkField<float> Flared =
+        ChunkField<float>.Register("tests/replay-check/flared", rollback: true);
 }
 
 /// <summary>

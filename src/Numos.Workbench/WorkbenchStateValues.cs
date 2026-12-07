@@ -5,15 +5,16 @@ using Numos.CoreSim.State;
 namespace Numos.Workbench;
 
 /// <summary>
-///     One <c>[NumosSerialize]</c> member of a class solver or a simulation component, read for a tool.
+///     One <c>[NumosSerialize]</c> member of a class solver, a simulation component, a configuration, or a gas
+///     component, read for a tool.
 /// </summary>
 /// <param name="Name">The member name as declared.</param>
 /// <param name="WireName">The name the member's wire id hashes.</param>
 /// <param name="TypeName">The member type in C# spelling, such as `float` or `List&lt;int&gt;`.</param>
 /// <param name="Unit">The quantity alias the member is declared with, such as `Kelvin`, or <see langword="null" />.</param>
 /// <param name="CanWrite">
-///     Whether <see cref="WorkbenchSession.SetSolverState" /> and
-///     <see cref="WorkbenchSession.SetSimulationComponentState" /> accept the member.
+///     Whether the session's setter for the owner accepts the member, such as
+///     <see cref="WorkbenchSession.SetSolverState" /> or <see cref="WorkbenchSession.SetSolverConfigurationMember" />.
 /// </param>
 /// <param name="IsScalar">
 ///     Whether the member is a number, <see langword="bool" />, <see langword="string" />, or enum, or a nullable form of
@@ -24,6 +25,19 @@ namespace Numos.Workbench;
 ///     The value as invariant text. A collection shows its element count, and any other value its
 ///     <see cref="object.ToString" />.
 /// </param>
+/// <param name="Description">The text of the member's <c>[Description]</c>, or <see langword="null" />.</param>
+/// <param name="Minimum">
+///     The lower bound of the member's <c>[Range]</c> in the member's own unit, or <see langword="null" />.
+/// </param>
+/// <param name="Maximum">
+///     The upper bound of the member's <c>[Range]</c> in the member's own unit, or <see langword="null" />.
+/// </param>
+/// <param name="MinimumIsExclusive">Whether <paramref name="Minimum" /> itself is out of range.</param>
+/// <param name="MaximumIsExclusive">Whether <paramref name="Maximum" /> itself is out of range.</param>
+/// <param name="ItemCount">
+///     The element count of a collection member, or <see langword="null" /> for any other member. Tools show a
+///     collection read-only.
+/// </param>
 public sealed record WorkbenchStateMember(
     string Name,
     string WireName,
@@ -32,10 +46,16 @@ public sealed record WorkbenchStateMember(
     bool CanWrite,
     bool IsScalar,
     object? Value,
-    string Text);
+    string Text,
+    string? Description = null,
+    double? Minimum = null,
+    double? Maximum = null,
+    bool MinimumIsExclusive = false,
+    bool MaximumIsExclusive = false,
+    int? ItemCount = null);
 
 /// <summary>
-///     One simulation component and its members.
+///     One simulation component or gas component and its members.
 /// </summary>
 /// <param name="Key">The component key.</param>
 /// <param name="Members">The members in declaration order.</param>
@@ -50,13 +70,36 @@ public sealed record WorkbenchComponentState(string Key, IReadOnlyList<Workbench
 /// <param name="RunsPerSecond">The declared rate, or zero.</param>
 /// <param name="Interval">The declared interval in ticks, or zero.</param>
 /// <param name="IsAdded">Whether the project's pipeline holds the stage.</param>
+/// <param name="Configurations">
+///     The solver configuration keys the stage reads, from <see cref="Numos.API.AtmosSolverDescriptor.Configurations" />.
+/// </param>
+/// <param name="Description">The declared description, or <see langword="null" />.</param>
 public sealed record WorkbenchCatalogSolver(
     string Name,
     string? Before,
     string? After,
     int RunsPerSecond,
     int Interval,
-    bool IsAdded);
+    bool IsAdded,
+    IReadOnlyList<string> Configurations,
+    string? Description);
+
+/// <summary>
+///     One solver configuration key and its members.
+/// </summary>
+/// <param name="Key">The configuration key.</param>
+/// <param name="IsPresent">
+///     Whether the configuration holds an entry under <paramref name="Key" />. Without one, the stages that read the key
+///     use their defaults, and <paramref name="Members" /> shows the registered default value.
+/// </param>
+/// <param name="Members">
+///     The members in declaration order. The list is empty when no type is registered for the key, or when the entry
+///     is missing and the type has no default value.
+/// </param>
+public sealed record WorkbenchSolverConfiguration(
+    string Key,
+    bool IsPresent,
+    IReadOnlyList<WorkbenchStateMember> Members);
 
 /// <summary>
 ///     Reads, formats, and parses the values of <see cref="AtmosStateMember" /> descriptors as invariant text.
@@ -85,10 +128,70 @@ public static class WorkbenchStateValues
             member.WireName,
             FormatTypeName(member.ValueType),
             member.Unit,
-            member.CanWrite,
+            member.CanWrite || member.WithValue is not null,
             scalar,
             scalar ? value : null,
-            Format(value));
+            Format(value),
+            member.Description,
+            member.Minimum,
+            member.Maximum,
+            member.MinimumIsExclusive,
+            member.MaximumIsExclusive,
+            value is IEnumerable sequence and not string ? Count(sequence) : null);
+    }
+
+    /// <summary>
+    ///     Checks a parsed value against the member's <c>[Range]</c>.
+    /// </summary>
+    /// <param name="member">The descriptor.</param>
+    /// <param name="value">The value, as <see cref="TryParse" /> returns it.</param>
+    /// <returns>
+    ///     A message that explains the rejection, or <see langword="null" /> when the value is in range, is
+    ///     <see langword="null" />, is not a number, or the member has no range.
+    /// </returns>
+    /// <remarks>
+    ///     NaN is out of every range. A bound at <see cref="double.MaxValue" /> or <see cref="double.MinValue" />
+    ///     still rejects infinity. Numos does not enforce a <c>[Range]</c> itself, so the session runs this check before
+    ///     it writes or records an edit.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="member" /> is <see langword="null" />.</exception>
+    public static string? ValidateRange(AtmosStateMember member, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(member);
+        if (member.Minimum is null && member.Maximum is null)
+            return null;
+
+        if (value is null or bool or string or Enum || value is not IConvertible convertible)
+            return null;
+
+        double number = convertible.ToDouble(CultureInfo.InvariantCulture);
+        bool belowMinimum = member.Minimum is { } minimum &&
+                            (member.MinimumIsExclusive ? !(number > minimum) : !(number >= minimum));
+        bool aboveMaximum = member.Maximum is { } maximum &&
+                            (member.MaximumIsExclusive ? !(number < maximum) : !(number <= maximum));
+        if (!belowMinimum && !aboveMaximum)
+            return null;
+
+        return $"'{member.Name}' must be {DescribeRange(member)}, not {Format(value)}.";
+    }
+
+    private static string DescribeRange(AtmosStateMember member)
+    {
+        var parts = new List<string>(2);
+        if (member.Minimum is { } minimum && minimum > double.MinValue)
+        {
+            string bound = minimum.ToString(CultureInfo.InvariantCulture);
+            parts.Add(member.MinimumIsExclusive ? "above " + bound : "at least " + bound);
+        }
+
+        if (member.Maximum is { } maximum && maximum < double.MaxValue)
+        {
+            string bound = maximum.ToString(CultureInfo.InvariantCulture);
+            parts.Add(member.MaximumIsExclusive ? "below " + bound : "at most " + bound);
+        }
+
+        string text = parts.Count == 0 ? "finite" : "finite and " + string.Join(" and ", parts);
+        return member.Unit is null ? text : $"{text} ({member.Unit})";
     }
 
     /// <summary>
@@ -264,17 +367,19 @@ public static class WorkbenchStateValues
 
     private static string FormatCount(IEnumerable sequence)
     {
-        int count = 0;
-        if (sequence is ICollection collection)
-        {
-            count = collection.Count;
-        }
-        else
-        {
-            foreach (object? _ in sequence)
-                count++;
-        }
-
+        int count = Count(sequence);
         return count == 1 ? "1 item" : $"{count} items";
+    }
+
+    private static int Count(IEnumerable sequence)
+    {
+        if (sequence is ICollection collection)
+            return collection.Count;
+
+        int count = 0;
+        foreach (object? _ in sequence)
+            count++;
+
+        return count;
     }
 }

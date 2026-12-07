@@ -69,12 +69,13 @@ public sealed class AtmosWorldReplayArchive
     public AtmosWorldStateHash HeadStateHash { get; }
 
     /// <summary>
-    ///     Gets the name of every custom solver stage that replaying this archive needs, in ordinal order.
+    ///     Gets the name of every solver stage that replaying this archive needs, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     The list covers the custom stages of <see cref="InitialCheckpoint" /> and every name in a recorded
-    ///     <see cref="SetAtmosWorldSolverLayoutOperation" /> that is not a built-in stage. A world that replays the
-    ///     archive must have each one registered, or find it in <see cref="AtmosSolverCatalog" />.
+    ///     The list covers every stage of <see cref="InitialCheckpoint" /> and every name in a recorded
+    ///     <see cref="SetAtmosWorldSolverLayoutOperation" />. It includes the Numos stages, which are catalog stages.
+    ///     A world that replays the archive must find each catalog stage in <see cref="AtmosSolverCatalog" />, and
+    ///     must have each host stage registered.
     /// </remarks>
     public IReadOnlyList<string> RequiredSolvers => _requiredSolvers ??= FindRequiredSolvers(InitialCheckpoint, Recording);
 
@@ -98,10 +99,11 @@ public sealed class AtmosWorldReplayArchive
     /// <remarks>
     ///     <para>
     ///         A required solver (see <see cref="RequiredSolvers" />) is listed when <see cref="AtmosSolverCatalog" />
-    ///         lacks it, because a standalone host then has no way to create it. Its name and any
-    ///         <see cref="NumosSerializeAttribute" /> state are still saved. Such an archive can be written to a file
-    ///         and loaded back with <see cref="AtmosWorldReplayTimeline.Restore" /> by a host that registers the same
-    ///         solvers.
+    ///         lacks it, or when <see cref="InitialCheckpoint" /> saved it as a
+    ///         <see cref="AtmosWorldSolverKind.Host" /> stage. A standalone host then has no way to create it. Its name
+    ///         and any <see cref="NumosSerializeAttribute" /> state are still saved. Such an archive can be written to
+    ///         a file and loaded back with <see cref="AtmosWorldReplayTimeline.Restore" /> by a host that registers the
+    ///         same solvers.
     ///     </para>
     ///     <para>
     ///         A required simulation component (see <see cref="RequiredSimulationComponents" />) is listed when
@@ -117,9 +119,15 @@ public sealed class AtmosWorldReplayArchive
         get
         {
             _hostStateFeatures ??= Array.AsReadOnly(FindUnsupportedHostState(InitialCheckpoint, Recording).ToArray());
+            var hostStages = InitialCheckpoint.Solvers
+                .Where(static solver => solver.Kind == AtmosWorldSolverKind.Host)
+                .Select(static solver => solver.Name)
+                .ToHashSet(StringComparer.Ordinal);
             var uncataloged = RequiredSolvers
-                .Where(static name => !AtmosSolverCatalog.TryGet(name, out _))
-                .Select(static name => $"custom world solver '{name}' (not in the solver catalog)")
+                .Where(name => hostStages.Contains(name) || !AtmosSolverCatalog.TryGet(name, out _))
+                .Select(name => hostStages.Contains(name)
+                    ? $"host world solver '{name}' (registered with Register)"
+                    : $"world solver '{name}' (not in the solver catalog)")
                 .Concat(RequiredSimulationComponents
                     .Where(static key => !SimulationComponentCatalog.Contains(key))
                     .Select(static key => $"simulation component '{key}' (not in the component catalog)"))
@@ -135,8 +143,8 @@ public sealed class AtmosWorldReplayArchive
     ///     Throws when this archive depends on host-defined solver state.
     /// </summary>
     /// <exception cref="NotSupportedException">
-    ///     The archive needs custom solvers that <see cref="AtmosSolverCatalog" /> lacks, simulation components that
-    ///     <see cref="SimulationComponentCatalog" /> lacks, solver configurations without
+    ///     The archive needs host stages, catalog solvers that <see cref="AtmosSolverCatalog" /> lacks, simulation
+    ///     components that <see cref="SimulationComponentCatalog" /> lacks, solver configurations without
     ///     <see cref="NumosSerializeAttribute" /> members, or rollback chunk fields or recorded chunk-field writes
     ///     whose element type isn't a primitive or an enum.
     /// </exception>
@@ -147,8 +155,8 @@ public sealed class AtmosWorldReplayArchive
 
     /// <summary>
     ///     Throws when this archive holds state the replay file format can't encode. Unlike
-    ///     <see cref="EnsurePortable" />, custom solvers are fine here: the file records their names and saved state,
-    ///     and leaves supplying their implementations to whoever loads it.
+    ///     <see cref="EnsurePortable" />, host stages and missing catalog solvers are fine here: the file records their
+    ///     names and saved state, and leaves supplying their implementations to whoever loads it.
     /// </summary>
     /// <exception cref="NotSupportedException">
     ///     The archive contains solver configurations without <see cref="NumosSerializeAttribute" /> members, or rollback
@@ -170,22 +178,17 @@ public sealed class AtmosWorldReplayArchive
     {
         var names = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var solver in checkpoint.Solvers)
-        {
-            if (solver.Kind == AtmosWorldSolverKind.Custom)
-                names.Add(solver.Name);
-        }
+            names.Add(solver.Name);
 
-        // A layout entry has no kind. A name that isn't a built-in stage can only be a custom one.
+        // A layout entry has no kind. A recording cannot register a host stage, so a name that the checkpoint lacks
+        // is a catalog stage.
         foreach (var recorded in recording.Operations)
         {
             if (recorded.Operation is not SetAtmosWorldSolverLayoutOperation layout)
                 continue;
 
             foreach (var stage in layout.Stages)
-            {
-                if (!AtmosWorldSolverPipeline.BuiltInStageNames.Contains(stage.Name))
-                    names.Add(stage.Name);
-            }
+                names.Add(stage.Name);
         }
 
         return Array.AsReadOnly(names.ToArray());
@@ -219,10 +222,17 @@ public sealed class AtmosWorldReplayArchive
     {
         foreach (var simulation in checkpoint.Simulations)
         foreach (var chunk in simulation.Checkpoint.Chunks)
-        foreach (var array in chunk.SolverArrays.Where(static array => !array.IsPortable))
         {
-            yield return $"chunk field '{array.Key}' ({array.ElementType.FullName}, not a portable element type) " +
-                         $"in simulation {simulation.Simulation}, chunk {chunk.Position}";
+            var arrays = chunk.SolverArrays;
+            for (int index = 0; index < arrays.Count; index++)
+            {
+                var array = arrays[index];
+                if (array.IsPortable)
+                    continue;
+
+                yield return $"chunk field '{array.Key}' ({array.ElementType.FullName}, not a portable element type) " +
+                             $"in simulation {simulation.Simulation}, chunk {chunk.Position}";
+            }
         }
 
         // Configurations with [NumosSerialize] members save themselves. Only hand-written ones have no wire format.

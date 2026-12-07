@@ -1,8 +1,13 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using JetBrains.Annotations;
+using Magnitudo;
 using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
@@ -28,13 +33,14 @@ namespace Numos.API;
 ///         array itself is up to the solver.
 ///     </para>
 ///     <para>
-///         Reads of gas, temperature, momentum, and the pressure and heat capacity caches are always allowed during a
-///         stage. Writes to them go through <see cref="Edit" />, and Numos repairs the chunk after the stage returns.
-///         The <c>Numos.API.Dangerous</c> bridge gives raw access without that repair.
+///         Reads of gas, temperature, and the pressure and heat capacity caches are always allowed during a stage.
+///         Writes to them go through <see cref="BeginWrite" />, which commits each change at once and keeps the caches
+///         current.
 ///     </para>
 ///     <para>
-///         Field and editor writes are not recorded. They are replay-safe because replay re-runs the solver, so they
-///         must be deterministic. Field writes don't wake chunks.
+///         Field and writer writes are not recorded. They are replay-safe because replay re-runs the solver, so they
+///         must be deterministic. Field writes don't wake chunks, and they don't advance the chunk's revision until
+///         you call <see cref="MarkChanged" />.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -47,6 +53,8 @@ namespace Numos.API;
 ///             Span&lt;float&gt; exposure = chunks[index].Get(FireData.Exposure).AsSpan();
 ///             for (int voxel = 0; voxel &lt; exposure.Length; voxel++)
 ///                 exposure[voxel] *= 0.9f;
+///
+///             chunks[index].MarkChanged();
 ///         });
 ///     });
 ///     </code>
@@ -96,14 +104,89 @@ public readonly struct AtmosSolverChunk
     public int VoxelCount => Chunk.VoxelCount;
 
     /// <summary>
-    ///     Gets whether built-in stages that honor sleeping currently process this chunk.
+    ///     Gets whether stages that honor sleeping currently process this chunk.
     /// </summary>
     /// <remarks>
-    ///     Built-in stages update this during the tick, so the value depends on where the reading stage sits in the
+    ///     Stages update this during the tick, so the value depends on where the reading stage sits in the
     ///     pipeline.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public bool IsAwake => Chunk.IsAwake;
+
+    /// <summary>
+    ///     Gets a stamp that advances to the next even value when the chunk falls asleep, and to the next odd value when a
+    ///     write changes it while it sleeps and leaves it asleep.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The chunk falls asleep through a stage's <see cref="RequestSleep" /> or through
+    ///         <see cref="AtmosSimulation.SleepChunk" />. A writer or transfer batch that changes a sleeping chunk wakes
+    ///         it, unless all it did was add heat (<see cref="AtmosChunkWriter.ApplyHeat" />, or cells that only receive
+    ///         <see cref="AtmosTransferBatch.Conduct" /> records). Such a write advances the stamp instead, once per
+    ///         writer or batch. A writer that only cleared voxels with <see cref="AtmosChunkWriter.ClearToVacuum" />
+    ///         leaves it alone, and so does a wake.
+    ///     </para>
+    ///     <para>
+    ///         An odd stamp therefore says that a write reached the sleeping chunk since it last fell asleep. The stamp
+    ///         never resets. It is checkpointed, and it wraps around without a change of parity, so compare it only for
+    ///         equality and parity.
+    ///     </para>
+    ///     <para>
+    ///         A stage that must look at a sleeping chunk again after either event stores the stamp it last saw in its
+    ///         own chunk component, and looks at a sleeping chunk whose stamp differs.
+    ///         <see cref="AtmosSolverChunks.FindSleepStampChanged" /> finds those chunks without a view per chunk.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int SleepStamp => Chunk.SleepStamp;
+
+    /// <summary>
+    ///     Asks Numos to put the chunk to sleep when the running stage returns.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The chunk stays awake for the rest of the stage, so the stage can still write it and read it as
+    ///         awake. After the stage returns, Numos puts each requested chunk to sleep, simulations in tick order
+    ///         and chunks in grid order. A sleeping chunk skips most stages, and it clears every chunk field
+    ///         registered with <c>clearOnSleep</c>.
+    ///     </para>
+    ///     <para>
+    ///         A request on a sleeping chunk does nothing. <see cref="RequestWake" /> on the same chunk later in the
+    ///         stage cancels the request. So does a writer opened after the request that changes a stored amount or
+    ///         temperature (see <see cref="AtmosChunkWriter.Complete" />), and a transfer batch that does.
+    ///     </para>
+    ///     <para>
+    ///         Any thread can call it, and workers can request sleep for different chunks at the same time.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public void RequestSleep()
+    {
+        AtmosSolverTickScope scope = OpenScope;
+        scope.RequestSleep(_chunk!);
+    }
+
+    /// <summary>
+    ///     Wakes the chunk, or asks Numos to wake it after the parallel work of the stage.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         On the solver callback thread, a sleeping chunk wakes at once, and the rest of the stage sees it awake.
+    ///         On a worker, the wake waits until the outermost <c>AtmosParallel.Run</c> returns, or until the stage
+    ///         returns, and the queued wakes then run in chunk grid order. A wake rebuilds the chunk's active-air list
+    ///         and resets its clear-on-wake fields (<see cref="ChunkField{T}.ClearOnWake" />).
+    ///     </para>
+    ///     <para>
+    ///         An awake chunk stays as it is, and the call cancels a sleep that <see cref="RequestSleep" /> asked
+    ///         for in this stage.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public void RequestWake()
+    {
+        AtmosSolverTickScope scope = OpenScope;
+        scope.RequestWake(_chunk!);
+    }
 
     /// <summary>
     ///     Gets the temperature of each voxel, in kelvins.
@@ -113,26 +196,28 @@ public readonly struct AtmosSolverChunk
     ///     temperature it last had, so check <see cref="Pressure" /> before you trust it.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("temperature")]
     public ReadOnlySpan<float> Temperature => Chunk.Temperature.AsSpan();
 
     /// <summary>
     ///     Gets the cached pressure of each voxel, in pascals.
     /// </summary>
     /// <remarks>
-    ///     Solid and void voxels read zero after a refresh. The built-in stages keep the cache current. A write through
-    ///     <see cref="Edit" /> leaves it stale until the stage returns and Numos repairs the chunk.
+    ///     Solid and void voxels read zero. Every commit keeps the cache current.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("pressure")]
     public ReadOnlySpan<float> Pressure => Chunk.TotalPressure.AsSpan();
 
     /// <summary>
     ///     Gets the cached total heat capacity of each voxel, in joules per kelvin.
     /// </summary>
     /// <remarks>
-    ///     The value is the sum of moles times molar heat capacity at constant volume over the voxel's gases. It goes
-    ///     stale after a write through <see cref="Edit" /> in the same way as <see cref="Pressure" />.
+    ///     The value is the sum of moles times molar heat capacity at constant volume over the voxel's gases, in column
+    ///     order. Every commit keeps the cache current.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("heatCapacity")]
     public ReadOnlySpan<float> HeatCapacity => Chunk.TotalHeatCapacity.AsSpan();
 
     /// <summary>
@@ -147,30 +232,6 @@ public readonly struct AtmosSolverChunk
     public ReadOnlySpan<int> Classification => Chunk.VoxelRoomMap.AsSpan();
 
     /// <summary>
-    ///     Gets the total x-momentum of the gas in each voxel, in kilogram metres per second.
-    /// </summary>
-    /// <remarks>
-    ///     The value is the momentum of the voxel's whole gas content, not a velocity. It is zero in every voxel
-    ///     without gas.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
-    public ReadOnlySpan<float> MomentumX => Chunk.MomentumX.AsSpan();
-
-    /// <summary>
-    ///     Gets the total y-momentum of the gas in each voxel, in kilogram metres per second. Same contract as
-    ///     <see cref="MomentumX" />.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
-    public ReadOnlySpan<float> MomentumY => Chunk.MomentumY.AsSpan();
-
-    /// <summary>
-    ///     Gets the total z-momentum of the gas in each voxel, in kilogram metres per second. Same contract as
-    ///     <see cref="MomentumX" />.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
-    public ReadOnlySpan<float> MomentumZ => Chunk.MomentumZ.AsSpan();
-
-    /// <summary>
     ///     Gets the internal chunk after checking that the view is still usable.
     /// </summary>
     internal AtmosChunk Chunk
@@ -183,10 +244,15 @@ public readonly struct AtmosSolverChunk
     }
 
     /// <summary>
-    ///     Gets the configuration snapshot that the owning simulation's kernel captured for this tick, after checking
-    ///     that the view is still usable.
+    ///     Gets the internal chunk, its tick scope, and its simulation index with one check that the view is still
+    ///     usable.
     /// </summary>
-    internal AtmosSolverConfigSnapshot TickConfig => OpenScope.Contexts[_simulationIndex].TickConfig;
+    internal AtmosChunk GetChunk(out AtmosSolverTickScope scope, out int simulationIndex)
+    {
+        scope = OpenScope;
+        simulationIndex = _simulationIndex;
+        return _chunk!;
+    }
 
     private AtmosSolverTickScope OpenScope
     {
@@ -195,6 +261,23 @@ public readonly struct AtmosSolverChunk
             var scope = _scope ?? throw AtmosSolverTickScope.DefaultViewException();
             scope.ThrowIfClosed();
             return scope;
+        }
+    }
+
+    /// <summary>
+    ///     Gets the tick scope after checking that the view is still usable.
+    /// </summary>
+    internal AtmosSolverTickScope Scope => OpenScope;
+
+    /// <summary>
+    ///     Gets the index of the chunk's simulation in the tick after checking that the view is still usable.
+    /// </summary>
+    internal int SimulationIndex
+    {
+        get
+        {
+            _ = OpenScope;
+            return _simulationIndex;
         }
     }
 
@@ -357,6 +440,7 @@ public readonly struct AtmosSolverChunk
     ///         total += oxygen[voxel];
     ///     </code>
     /// </example>
+    [return: ElementQuantity("amount")]
     public ReadOnlySpan<float> Moles(int gasId)
     {
         return SolverGasChannels.Read(Chunk, gasId);
@@ -377,48 +461,279 @@ public readonly struct AtmosSolverChunk
     }
 
     /// <summary>
-    ///     Opens the chunk's gas, temperature, and momentum for writing and marks the chunk for repair.
+    ///     Gets the chunk's active-air list: the voxel index at each active-air position.
     /// </summary>
-    /// <returns>An editor with writable spans over the same storage this view reads.</returns>
+    /// <remarks>
+    ///     The list holds every voxel that is neither solid nor void, in ascending voxel order. The range methods of
+    ///     <see cref="AtmosChunkWriter" /> take positions in this list. A wake rebuilds the list, so read it again after
+    ///     <see cref="RequestWake" /> wakes the chunk.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public ReadOnlySpan<ushort> ActiveAirIndices
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            AtmosChunk chunk = Chunk;
+            return chunk.ActiveAirIndices.AsSpan(0, chunk.ActiveAirCount);
+        }
+    }
+
+    /// <summary>
+    ///     Gets the vacuum flag of each voxel.
+    /// </summary>
+    /// <remarks>
+    ///     A flag is <see langword="true" /> for a voxel that holds no gas. Every commit keeps the flags current. Read
+    ///     the flag instead of the temperature of a vacuum voxel, which keeps its last value.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public ReadOnlySpan<bool> IsVacuum => Chunk.IsVacuum.AsSpan();
+
+    /// <summary>
+    ///     Gets the number of gas columns: the chunk's gas channels, in the order the chunk created them.
+    /// </summary>
+    /// <remarks>
+    ///     Column order is not gas ID order, and the same column can hold different gases in different chunks. Map a
+    ///     gas to its column with <see cref="ColumnOf" />. The chunk writer sums the columns in column order, so add
+    ///     them in that order to get the same rounding. <see cref="BeginWrite" /> can add columns at the end.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int ColumnCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Chunk.ActiveGasCount;
+    }
+
+    /// <summary>
+    ///     Returns the column of a gas.
+    /// </summary>
+    /// <param name="gasId">The registered gas ID.</param>
+    /// <returns>The column in [0, <see cref="ColumnCount" />), or -1 when the chunk has no channel for the gas.</returns>
+    /// <remarks>
+    ///     The lookup scans the columns. Call it once per chunk and gas, outside the voxel loop.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int ColumnOf(int gasId)
+    {
+        return Chunk.FindGasChannel(gasId);
+    }
+
+    /// <summary>
+    ///     Returns the gas ID that a column holds.
+    /// </summary>
+    /// <param name="column">The column, in [0, <see cref="ColumnCount" />).</param>
+    /// <returns>The registered gas ID.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="column" /> is outside the columns.</exception>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int GetColumnGasId(int column)
+    {
+        AtmosChunk chunk = Chunk;
+        if ((uint)column >= (uint)chunk.ActiveGasCount)
+            ThrowColumnOutOfRange(column);
+
+        return chunk.ActiveGases[column].GasId;
+    }
+
+    /// <summary>
+    ///     Gets the moles of the gas in one column, in each voxel.
+    /// </summary>
+    /// <param name="column">The column, in [0, <see cref="ColumnCount" />).</param>
+    /// <returns>A live span with one entry per voxel, in moles (mol).</returns>
+    /// <remarks>
+    ///     This is the span <see cref="Moles" /> returns for the column's gas, without the scan. Each call checks the
+    ///     view, so take the span once per column outside a voxel loop.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="column" /> is outside the columns.</exception>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [return: ElementQuantity("amount")]
+    public ReadOnlySpan<float> ColumnMoles(int column)
+    {
+        AtmosChunk chunk = Chunk;
+        if ((uint)column >= (uint)chunk.ActiveGasCount)
+            ThrowColumnOutOfRange(column);
+
+        return SolverGasChannels.Column(chunk.ActiveGases[column]);
+    }
+
+    /// <summary>
+    ///     Gets a process-local index of the chunk, unique among the chunks registered in its simulation.
+    /// </summary>
+    /// <remarks>
+    ///     Use it to index a solver's own per-chunk table. It is not simulation state: a checkpoint does not keep it,
+    ///     and Numos gives a freed index to the next chunk that registers. A table keyed on it must record which chunk
+    ///     owns each slot, for example by <see cref="AtmosChunkVersion.Generation" />, and check that before it trusts
+    ///     the slot.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int DenseId => Chunk.DenseId;
+
+    /// <summary>
+    ///     Gets the chunk's incarnation and revision.
+    /// </summary>
+    /// <remarks>
+    ///     The generation changes when a chunk is created, reset, or restored from a checkpoint. The revision advances
+    ///     on every recorded write, on every writer or transfer batch that wrote a voxel, on each sleep and wake, and
+    ///     on each <see cref="MarkChanged" />. While the version holds, nothing changed the chunk's gas or temperature,
+    ///     so a solver can key a cache of the chunk's own state on it. A stage that writes its rollback chunk fields
+    ///     must call <see cref="MarkChanged" />. When each stage in the layout does this, a version that stays the same
+    ///     shows that no checkpoint value of the chunk changed.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public AtmosChunkVersion Version => Chunk.Version;
+
+    /// <summary>
+    ///     Advances the chunk's revision after a write to its rollback chunk fields.
+    /// </summary>
     /// <remarks>
     ///     <para>
-    ///         After the stage returns, Numos repairs every chunk the stage opened, in chunk grid order, on the tick
-    ///         thread. A sleeping chunk wakes, and its sleep timer restarts. Gas and momentum written into solid or
-    ///         void voxels are cleared. Pressure, heat capacity, and the vacuum flags are rebuilt with the arithmetic of
-    ///         the <c>derived-refresh</c> stage. A voxel left without gas becomes vacuum with zero momentum. The chunk
-    ///         revision advances. Then the mark is cleared.
+    ///         Call it once per chunk and run after you change a rollback field in place, unless a writer on the chunk
+    ///         in the same run wrote a voxel. That writer's <see cref="AtmosChunkWriter.Complete" /> already advances
+    ///         the revision. A host that asked for a snapshot at the old version gets a new one only after the revision
+    ///         moves, so a missed call hands it stale solver arrays.
     ///     </para>
     ///     <para>
-    ///         The repair costs one pass over the chunk, even when the solver writes nothing through the editor. Open
-    ///         only the chunks you change. Calling <see cref="Edit" /> again on the same chunk is cheap and repairs
-    ///         it once.
+    ///         <see cref="Get{T}" /> and the generated component accessors do not call it, because a read through them
+    ///         would then copy the chunk again on every snapshot. Creating the storage of a rollback field advances the
+    ///         revision on its own.
     ///     </para>
     ///     <para>
-    ///         <c>Parallel.For</c> workers can each edit their own chunks. Two workers must not edit the same chunk,
-    ///         and a worker must not read a chunk that another worker edits. Reads through this view see the writes at
-    ///         once, but <see cref="Pressure" /> and <see cref="HeatCapacity" /> stay stale until the repair.
-    ///     </para>
-    ///     <para>
-    ///         Writes are not recorded. Replay re-runs the stage, so they must be deterministic.
+    ///         The call only advances the revision. It does not wake the chunk, change its
+    ///         <see cref="SleepStamp" />, or cancel a <see cref="RequestSleep" />. Any worker can call it.
     ///     </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public void MarkChanged()
+    {
+        Chunk.MarkChanged();
+    }
+
+    /// <summary>
+    ///     Gets a counter that advances whenever the room classification or the active-air list of the chunk changes.
+    /// </summary>
+    /// <remarks>
+    ///     The counter only grows, so two equal reads mean the classification did not change in between. Geometry
+    ///     built from <see cref="Classification" /> can key on it. A restore replaces the chunk, so such a key also
+    ///     compares <see cref="Version" />.<see cref="AtmosChunkVersion.Generation" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public long AirTopologyVersion => Chunk.AirTopologyVersion;
+
+    /// <summary>
+    ///     The number of directions in <see cref="NeighborDirections" />, and the minimum length of the spans that
+    ///     <see cref="ResolveNeighbors" /> fills.
+    /// </summary>
+    public const int NeighborDirectionCount = 6;
+
+    /// <summary>
+    ///     Gets the six in-chunk neighbor offsets, in the slot order of <see cref="ResolveNeighbors" />.
+    /// </summary>
+    /// <remarks>
+    ///     The order is -X, +X, -Y, +Y, -Z, +Z. Two stages that add per-direction results in this order get the same
+    ///     float rounding. This is not the order of <see cref="Int3.CardinalOffsets" />.
+    /// </remarks>
+    public static ReadOnlySpan<Int3> NeighborDirections => NeighborResolution.NeighborDirections;
+
+    /// <summary>
+    ///     Finds the non-solid in-chunk neighbors of a voxel and classifies each direction.
+    /// </summary>
+    /// <param name="position">The voxel's local position, inside <see cref="Dimensions" />.</param>
+    /// <param name="neighborIndices">
+    ///     Receives the flat voxel index of each non-solid neighbor, indexed by slot of <see cref="NeighborDirections" />.
+    ///     At least <see cref="NeighborDirectionCount" /> entries. A slot whose kind is
+    ///     <see cref="AtmosVoxelNeighborKind.Blocked" /> keeps its previous value.
+    /// </param>
+    /// <param name="neighborKinds">
+    ///     Receives the classification of each slot. At least <see cref="NeighborDirectionCount" /> entries. Slots
+    ///     beyond the first six are not written.
+    /// </param>
+    /// <returns>The number of non-solid neighbors, void neighbors included.</returns>
+    /// <remarks>
+    ///     Only neighbors inside this chunk are resolved. A direction that leaves the chunk reports
+    ///     <see cref="AtmosVoxelNeighborKind.Blocked" />. Use <see cref="IsBoundary" /> to find voxels whose neighbors
+    ///     may live in another chunk. The method reads <see cref="Classification" /> and writes only the two spans.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    ///     A span is shorter than <see cref="NeighborDirectionCount" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int ResolveNeighbors(
+        Int3 position, Span<ushort> neighborIndices, Span<AtmosVoxelNeighborKind> neighborKinds)
+    {
+        if (neighborIndices.Length < NeighborDirectionCount)
+            throw new ArgumentException("The span must hold one entry per neighbor direction.", nameof(neighborIndices));
+
+        if (neighborKinds.Length < NeighborDirectionCount)
+            throw new ArgumentException("The span must hold one entry per neighbor direction.", nameof(neighborKinds));
+
+        // The public enum repeats the internal enum's byte values, which a test checks, so the cast is a no-op.
+        return NeighborResolution.ResolveNeighbors(
+            Chunk,
+            position,
+            neighborIndices,
+            MemoryMarshal.Cast<AtmosVoxelNeighborKind, NeighborKind>(neighborKinds),
+            0);
+    }
+
+    /// <summary>
+    ///     Reports whether a voxel lies on a face of the chunk.
+    /// </summary>
+    /// <param name="position">The voxel's local position, inside <see cref="Dimensions" />.</param>
+    /// <returns>
+    ///     <see langword="true" /> when any coordinate is zero or the last index of its axis. Such a voxel can have a
+    ///     neighbor in another chunk.
+    /// </returns>
+    /// <remarks>
+    ///     A chunk that is one voxel thick on an axis puts every voxel on both faces of that axis.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public bool IsBoundary(Int3 position)
+    {
+        return NeighborResolution.IsBoundary(Chunk, position);
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowColumnOutOfRange(int column)
+    {
+        throw new ArgumentOutOfRangeException(nameof(column), column, "The column is outside the chunk's columns.");
+    }
+
+    /// <summary>
+    ///     Opens a writer that commits gas and temperature changes to this chunk.
+    /// </summary>
+    /// <param name="gasIdsNeedingChannels">
+    ///     The gases the commits add to voxels where the chunk has no channel for them yet. The call creates each
+    ///     missing channel, in list order, at the end of the channel list. Pass an empty span when every gas you write
+    ///     already has a channel. A gas ID the registry does not know is allowed, because a restored checkpoint can
+    ///     carry one. Its heat capacity is the configured default.
+    /// </param>
+    /// <returns>The writer. Call <see cref="AtmosChunkWriter.Complete" /> on it before the stage returns.</returns>
+    /// <remarks>
+    ///     <para>
+    ///         A chunk has one writer at a time. Any thread can open it, and workers can then share it (see
+    ///         <see cref="AtmosChunkWriter" />). Opening allocates nothing after the chunk's first writer.
+    ///     </para>
+    ///     <para>
+    ///         The channel order is replay state, because sums run in it. Two runs that list the same gases in a
+    ///         different order give different bits, so build the list in a deterministic order.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">A gas ID is negative.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The view is default or its tick has ended, or a writer is already open on the chunk.
+    /// </exception>
     /// <example>
     ///     <code>
-    ///     Parallel.For(0, chunks.Count, index =>
-    ///     {
-    ///         AtmosSolverChunkEditor editor = chunks[index].Edit();
-    ///         Span&lt;float&gt; temperature = editor.Temperature;
-    ///         for (int voxel = 0; voxel &lt; temperature.Length; voxel++)
-    ///             temperature[voxel] += 1f;
-    ///     });
+    ///     AtmosChunkWriter writer = chunk.BeginWrite([]);
+    ///     writer.Apply(0, chunk.ActiveAirIndices.Length, GasRows.Interleaved(deltas, chunk.ColumnCount, GasKey.Column), energy);
+    ///     writer.Complete();
     ///     </code>
     /// </example>
-    public AtmosSolverChunkEditor Edit()
+    public AtmosChunkWriter BeginWrite(ReadOnlySpan<int> gasIdsNeedingChannels)
     {
-        var scope = OpenScope;
-        scope.MarkEdited(_chunk!, AtmosSolverTickScope.ChunkEdits);
-        return new AtmosSolverChunkEditor(_chunk!, scope.Contexts[_simulationIndex].TickConfig.GasPropertyCount);
+        return AtmosChunkWriter.Begin(OpenScope, _chunk!, null, gasIdsNeedingChannels);
     }
 
     /// <summary>
@@ -505,6 +820,75 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
         }
     }
 
+    /// <summary>
+    ///     Writes the index of every sleeping chunk whose <see cref="AtmosSolverChunk.SleepStamp" /> differs from the
+    ///     stamp a stage stored, and of every awake chunk when <paramref name="includeAwake" /> is set, in grid order.
+    /// </summary>
+    /// <param name="seen">
+    ///     A chunk field of the stage that holds, in its first element, the <see cref="AtmosSolverChunk.SleepStamp" />
+    ///     the stage last saw on each chunk. A chunk without storage for the field reads zero.
+    /// </param>
+    /// <param name="indices">Receives the indices, in [0, <see cref="Count" />). It needs room for every chunk.</param>
+    /// <param name="includeAwake">Whether to write every awake chunk too.</param>
+    /// <returns>The number of indices written.</returns>
+    /// <remarks>
+    ///     <para>
+    ///         The call reads the chunks directly, builds no view, and creates no storage. Store the chunk's stamp in
+    ///         the field when the stage is done with a chunk that stays asleep, or else the chunk is written again on the
+    ///         next call. The store is a rollback field write, so follow it with
+    ///         <see cref="AtmosSolverChunk.MarkChanged" />.
+    ///     </para>
+    ///     <para>
+    ///         A stage can skip the call while <see cref="AtmosWorldSolverContext.SleepRevision" /> holds and, with
+    ///         <paramref name="includeAwake" />, while <see cref="AtmosWorldSolverContext.AwakeChunkCount" /> is zero.
+    ///         Every stored stamp then still matches, because a stamp changes only with that revision.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="seen" /> is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="seen" /> holds one element per voxel or has no element, or <paramref name="indices" /> is
+    ///     shorter than <see cref="Count" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The list is default or its tick has ended.</exception>
+    /// <example>
+    ///     <code>
+    ///     int count = chunks.FindSleepStampChanged(Coverage.Fields.SleepStamp, indices, includeAwake: true);
+    ///     foreach (int index in indices[..count])
+    ///     {
+    ///         AtmosSolverChunk chunk = chunks[index];
+    ///         // ... cover the chunk ...
+    ///         if (!chunk.IsAwake)
+    ///         {
+    ///             chunk.GetCoverage().SleepStamp[0] = chunk.SleepStamp;
+    ///             chunk.MarkChanged();
+    ///         }
+    ///     }
+    ///     </code>
+    /// </example>
+    public int FindSleepStampChanged(ChunkField<int> seen, Span<int> indices, bool includeAwake)
+    {
+        ArgumentNullException.ThrowIfNull(seen);
+        if (seen.Length is not > 0)
+            throw new ArgumentException("The field must hold a fixed number of elements, at least one.", nameof(seen));
+
+        AtmosChunk[] chunks = Context.Chunks;
+        if (indices.Length < chunks.Length)
+            throw new ArgumentException("The span is shorter than the chunk count.", nameof(indices));
+
+        int slot = seen.Descriptor.Slot;
+        int count = 0;
+        for (int index = 0; index < chunks.Length; index++)
+        {
+            AtmosChunk chunk = chunks[index];
+            if (chunk.IsAwake ? !includeAwake : chunk.SleepStamp == chunk.ReadFirstInt(slot))
+                continue;
+
+            indices[count++] = index;
+        }
+
+        return count;
+    }
+
     private AtmosSolverTickScope Scope => _scope ?? throw AtmosSolverTickScope.DefaultViewException();
 
     private AtmosSolverExecutionContext Context
@@ -539,7 +923,12 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
     /// <summary>
     ///     Returns an allocation-free enumerator over the chunks in grid order.
     /// </summary>
+    /// <remarks>
+    ///     This call checks the tick, and <see cref="Enumerator.MoveNext" /> does not check it again. A tick cannot end
+    ///     while its solver callback runs, so one check covers a loop over the list.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The list is default or its tick has ended.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Enumerator GetEnumerator()
     {
         return new Enumerator(Scope, _simulationIndex, Context.Chunks);
@@ -563,6 +952,9 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
         private readonly AtmosSolverTickScope _scope;
         private readonly int _simulationIndex;
         private readonly AtmosChunk[] _chunks;
+
+        // The length of _chunks, and zero for a default enumerator, so MoveNext needs no null check.
+        private readonly int _count;
         private int _index;
 
         internal Enumerator(AtmosSolverTickScope scope, int simulationIndex, AtmosChunk[] chunks)
@@ -570,6 +962,7 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
             _scope = scope;
             _simulationIndex = simulationIndex;
             _chunks = chunks;
+            _count = chunks.Length;
             _index = -1;
         }
 
@@ -583,12 +976,17 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
         /// <summary>
         ///     Advances to the next chunk.
         /// </summary>
-        /// <returns><see langword="false" /> after the last chunk.</returns>
-        /// <exception cref="InvalidOperationException">The tick has ended.</exception>
+        /// <returns>
+        ///     <see langword="false" /> after the last chunk. A <see langword="default" /> enumerator has no chunks.
+        /// </returns>
+        /// <remarks>
+        ///     The step does not check the tick, because <see cref="AtmosSolverChunks.GetEnumerator" /> did. Each
+        ///     view that <see cref="Current" /> returns checks the tick when you use it. A view from an enumerator kept
+        ///     past its tick therefore still throws <see cref="InvalidOperationException" />.
+        /// </remarks>
         public bool MoveNext()
         {
-            (_scope ?? throw AtmosSolverTickScope.DefaultViewException()).ThrowIfClosed();
-            return ++_index < _chunks.Length;
+            return ++_index < _count;
         }
 
         /// <summary>
@@ -607,7 +1005,7 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
 }
 
 /// <summary>
-///     The state of one running world tick: what built-in stages read, and what solver chunk views are tied to.
+///     The state of one running world tick: what stages read, and what solver chunk views are tied to.
 /// </summary>
 /// <remarks>
 ///     The views hold raw chunk references taken from each kernel's execution context on the tick thread. Those
@@ -617,21 +1015,22 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
 internal sealed class AtmosSolverTickScope
 {
     /// <summary>
-    ///     The bit of the pending edit set that says a chunk of some simulation is marked.
+    ///     The bit of the pending set that says a writer closed on a worker must wake its chunk.
     /// </summary>
-    internal const int ChunkEdits = 1;
+    private const int WriterWakes = 1;
 
     /// <summary>
-    ///     The bit of the pending edit set that says a mixture page is marked.
+    ///     The bit of the pending set that says a stage asked a chunk to sleep.
     /// </summary>
-    internal const int PageEdits = 2;
+    private const int SleepRequests = 2;
 
     // Tick index for each simulation slot index, or -1; lookups still compare the full id to reject stale generations.
     private readonly int[] _indexBySlot;
     private volatile bool _closed;
 
-    // ChunkEdits and PageEdits bits. Editors set them from any worker. The tick thread clears them between stages.
-    private int _pendingEdits;
+    // WriterWakes and SleepRequests bits. Writers and requests set them from any worker. The tick thread clears them
+    // between stages.
+    private int _pending;
 
     internal AtmosSolverTickScope(
         AtmosWorld world,
@@ -699,13 +1098,6 @@ internal sealed class AtmosSolverTickScope
     internal long ElapsedTicks { get; private set; }
 
     /// <summary>
-    ///     Gets the number of default thermal intervals in the time step of the running stage, from
-    ///     <see cref="BuiltInStageSchedule.ThermalStepScale" />.
-    ///     At the default thermal interval, the value is 1 bit for bit.
-    /// </summary>
-    internal float ThermalStepScale => BuiltInStageSchedule.ThermalStepScale(ElapsedTicks, World.TickRate);
-
-    /// <summary>
     ///     Gets <see cref="AtmosRandom.HashStageName" /> of the running stage's name.
     /// </summary>
     internal ulong StageNameHash { get; private set; }
@@ -713,93 +1105,205 @@ internal sealed class AtmosSolverTickScope
     /// <summary>
     ///     Prepares this scope and each kernel context for the next stage of the tick.
     /// </summary>
-    internal void BeginStage(int interval, long elapsedTicks, float deltaTime, ulong stageNameHash)
+    internal void BeginStage(int interval, long elapsedTicks, float deltaTime, ulong stageNameHash, string stageName)
     {
         Interval = interval;
         ElapsedTicks = elapsedTicks;
         DeltaTime = deltaTime;
         StageNameHash = stageNameHash;
+        World.Solvers.RunningStageName = stageName;
+        World.Solvers.StageCommits = default;
         foreach (var context in Contexts)
-            context.BeginStage(interval, elapsedTicks, deltaTime);
+            context.BeginStage(elapsedTicks, deltaTime);
     }
 
     /// <summary>
-    ///     Advances the revision of every awake chunk in every simulation of the tick.
+    ///     Counts a writer that opened in the running stage.
     /// </summary>
-    internal void MarkAwakeChunksChanged()
+    internal void WriterOpened()
     {
-        foreach (var context in Contexts)
-            context.MarkAwakeChunksChanged();
+        Interlocked.Increment(ref World.Solvers.OpenWriters);
     }
 
     /// <summary>
-    ///     Marks a chunk or a mixture page that a solver editor opened, so <see cref="RepairSolverEdits" /> repairs it.
+    ///     Adds a closed writer's totals to the stage's, and wakes or queues the wake of its chunk.
     /// </summary>
-    /// <param name="chunk">The chunk, or the page's chunk storage.</param>
-    /// <param name="kind"><see cref="ChunkEdits" /> for a simulation chunk, <see cref="PageEdits" /> for a page.</param>
+    /// <param name="chunk">The writer's chunk.</param>
+    /// <param name="totals">The writer's totals.</param>
+    /// <param name="wake">Whether the chunk must wake.</param>
+    /// <param name="writtenAsleep">
+    ///     Whether the writer opened on a sleeping chunk and wrote a voxel without a cleared voxel or a wake.
+    /// </param>
     /// <remarks>
-    ///     Safe from parallel workers. The flag write on a chunk only races with writes of the same value. Each bit of
-    ///     the pending edit set is written once per stage, so workers do not contend on it.
+    ///     A wake on the tick thread runs at once. A wake on a worker waits for <see cref="FlushWriterWakes" />, which
+    ///     runs the queued wakes in chunk grid order, so the result does not depend on which worker closed first.
     /// </remarks>
-    internal void MarkEdited(AtmosChunk chunk, int kind)
+    internal void WriterClosed(AtmosChunk chunk, in CommitCounts totals, bool wake, bool writtenAsleep)
     {
-        if (Volatile.Read(ref chunk.PendingSolverEdit) == 0)
-            Volatile.Write(ref chunk.PendingSolverEdit, 1);
+        AtmosWorldSolverPipeline solvers = World.Solvers;
+        Interlocked.Decrement(ref solvers.OpenWriters);
+        CommitCounts.AddInterlocked(ref solvers.StageCommits, in totals);
+        if (writtenAsleep && !chunk.IsAwake)
+            chunk.StampWrittenAsleep();
 
-        if ((Volatile.Read(ref _pendingEdits) & kind) == 0)
-            Interlocked.Or(ref _pendingEdits, kind);
-    }
-
-    /// <summary>
-    ///     Repairs every chunk and mixture page that an editor opened during the stage that just ran, then clears the
-    ///     marks.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         The pipeline calls this on the tick thread after every stage, also when the stage throws, so no mark
-    ///         outlives its stage. A stage that opened no editor costs one read of the pending edit set.
-    ///     </para>
-    ///     <para>
-    ///         Simulations go in tick order and chunks in grid order, then pages in index order. Each repair reads
-    ///         only its own chunk, so the order fixes nothing numerically, but it keeps the work sequence the same on
-    ///         every run.
-    ///     </para>
-    /// </remarks>
-    internal void RepairSolverEdits()
-    {
-        int edits = Volatile.Read(ref _pendingEdits);
-        if (edits == 0)
+        if (!wake)
             return;
 
-        Volatile.Write(ref _pendingEdits, 0);
-        if ((edits & ChunkEdits) != 0)
+        WakeOrQueue(chunk);
+    }
+
+    /// <summary>
+    ///     Whether a closing writer wrote a sleeping chunk without waking it, which advances its sleep stamp.
+    /// </summary>
+    /// <param name="openedAsleep">Whether the chunk slept when the writer opened.</param>
+    /// <param name="changed">Whether a gas commit changed a stored amount or temperature, which wakes the chunk.</param>
+    /// <param name="totals">The writer's totals.</param>
+    /// <remarks>
+    ///     A cleared voxel counts once in both totals, so a writer that only cleared voxels does not count. A stage
+    ///     that only clears voxels on a sleeping chunk thus does not change the stamp. As a result, a stage that
+    ///     compares the stamp does not see the chunk again on its next run.
+    /// </remarks>
+    internal static bool IsWrittenAsleep(bool openedAsleep, bool changed, in CommitCounts totals)
+    {
+        return openedAsleep && !changed && totals.VoxelsWritten > totals.VoxelsVacuumed;
+    }
+
+    /// <summary>
+    ///     Wakes a chunk at once on the tick thread, or queues the wake for <see cref="FlushWriterWakes" /> on a
+    ///     worker.
+    /// </summary>
+    private void WakeOrQueue(AtmosChunk chunk)
+    {
+        if (Environment.CurrentManagedThreadId == ThreadId)
         {
+            chunk.Wake();
+            return;
+        }
+
+        Volatile.Write(ref chunk.PendingWriterWake, 1);
+        if ((Volatile.Read(ref _pending) & WriterWakes) == 0 &&
+            (Interlocked.Or(ref _pending, WriterWakes) & WriterWakes) == 0)
+            WorkerWakes.Add(this);
+    }
+
+    /// <summary>
+    ///     Records that a stage asked an awake chunk to sleep. <see cref="EndStageWrites" /> applies the request.
+    /// </summary>
+    /// <remarks>
+    ///     Safe from parallel workers, each on its own chunks.
+    /// </remarks>
+    internal void RequestSleep(AtmosChunk chunk)
+    {
+        if (!chunk.IsAwake)
+            return;
+
+        Volatile.Write(ref chunk.PendingSleep, 1);
+        if ((Volatile.Read(ref _pending) & SleepRequests) == 0)
+            Interlocked.Or(ref _pending, SleepRequests);
+    }
+
+    /// <summary>
+    ///     Cancels a sleep request on the chunk, and wakes it at once or queues the wake when it sleeps.
+    /// </summary>
+    internal void RequestWake(AtmosChunk chunk)
+    {
+        Volatile.Write(ref chunk.PendingSleep, 0);
+        if (!chunk.IsAwake)
+            WakeOrQueue(chunk);
+    }
+
+    /// <summary>
+    ///     Runs the wakes that writers queued during the stage that just ran, then the sleeps it requested, closes the
+    ///     writers it left open, and returns the stage's commit totals.
+    /// </summary>
+    /// <param name="leftOpen">The number of writers the stage did not complete.</param>
+    /// <remarks>
+    ///     The pipeline calls this on the tick thread after every stage, also when the stage throws. A writer left
+    ///     open on a chunk or a mixture page is closed without its mark or wake, so the next stage can open it again.
+    /// </remarks>
+    internal CommitCounts EndStageWrites(out int leftOpen)
+    {
+        AtmosWorldSolverPipeline solvers = World.Solvers;
+        leftOpen = Volatile.Read(ref solvers.OpenWriters);
+        if ((Volatile.Read(ref _pending) & (WriterWakes | SleepRequests)) != 0)
+        {
+            FlushWriterWakes();
+            ApplySleepRequests();
+        }
+        if (leftOpen != 0)
+        {
+            Volatile.Write(ref solvers.OpenWriters, 0);
             foreach (var context in Contexts)
             {
                 foreach (var chunk in context.Chunks)
-                {
-                    if (chunk.PendingSolverEdit == 0)
-                        continue;
-
-                    chunk.PendingSolverEdit = 0;
-                    DerivedStateRefresh.RepairSolverEdit(chunk, context.TickConfig);
-                }
+                    CloseLeftOpen(chunk);
             }
+
+            AtmosGasMixturePool pool = World.GasMixtures;
+            for (int index = 0; index < pool.PageCount; index++)
+                CloseLeftOpen(pool.GetPage(index));
         }
 
-        if ((edits & PageEdits) != 0)
+        return solvers.StageCommits;
+    }
+
+    /// <summary>
+    ///     Runs the wakes that writers queued on workers, simulations in tick order and chunks in grid order.
+    /// </summary>
+    /// <remarks>
+    ///     Call it on the tick thread, after every worker that can complete a writer has returned.
+    /// </remarks>
+    internal void FlushWriterWakes()
+    {
+        if ((Volatile.Read(ref _pending) & WriterWakes) == 0)
+            return;
+
+        Interlocked.And(ref _pending, ~WriterWakes);
+        WorkerWakes.Remove(this);
+        foreach (var context in Contexts)
         {
-            var pool = World.GasMixtures;
-            for (int index = 0; index < pool.PageCount; index++)
+            foreach (var chunk in context.Chunks)
             {
-                var page = pool.GetPage(index);
-                if (page.PendingSolverEdit == 0)
+                if (chunk.PendingWriterWake == 0)
                     continue;
 
-                page.PendingSolverEdit = 0;
-                pool.RepairSolverEdit(index);
+                chunk.PendingWriterWake = 0;
+                chunk.Wake();
             }
         }
+    }
+
+    /// <summary>
+    ///     Puts to sleep every chunk that the stage asked to sleep, simulations in tick order and chunks in grid order.
+    /// </summary>
+    private void ApplySleepRequests()
+    {
+        if ((Volatile.Read(ref _pending) & SleepRequests) == 0)
+            return;
+
+        Interlocked.And(ref _pending, ~SleepRequests);
+        foreach (var context in Contexts)
+        {
+            foreach (var chunk in context.Chunks)
+            {
+                if (chunk.PendingSleep == 0)
+                    continue;
+
+                chunk.PendingSleep = 0;
+                chunk.Sleep();
+            }
+        }
+    }
+
+    private void CloseLeftOpen(AtmosChunk chunk)
+    {
+        ChunkCommit? commit = chunk.OpenWriter;
+        if (commit == null)
+            return;
+
+        commit.Close();
+        chunk.OpenWriter = null;
+        World.CommitPool.Return(commit);
     }
 
     internal static InvalidOperationException DefaultViewException()
@@ -813,19 +1317,31 @@ internal sealed class AtmosSolverTickScope
         _closed = true;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void ThrowIfClosed()
     {
         if (_closed)
-        {
-            throw new InvalidOperationException(
-                "This solver view belongs to a tick that has ended. Request a new view from the solver context " +
-                "on each callback, or use AtmosSimulation.TryGetChunkField outside a tick.");
-        }
+            ThrowClosed();
     }
 
+    // Out of line, so every view member that checks the scope inlines the check.
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowClosed()
+    {
+        throw new InvalidOperationException(
+            "This solver view belongs to a tick that has ended. Request a new view from the solver context " +
+            "on each callback, or use AtmosSimulation.TryGetChunkField outside a tick.");
+    }
+
+    // A simulation's id never changes, so the reference test also covers the id test of the overload below.
     internal int IndexOf(AtmosSimulation simulation)
     {
-        int index = IndexOf(simulation.Id);
+        int slot = simulation.Id.Index;
+        if ((uint)slot >= (uint)_indexBySlot.Length)
+            return -1;
+
+        int index = _indexBySlot[slot];
         return index >= 0 && ReferenceEquals(Simulations[index], simulation) ? index : -1;
     }
 
@@ -836,5 +1352,79 @@ internal sealed class AtmosSolverTickScope
 
         int index = _indexBySlot[id.Index];
         return index >= 0 && Simulations[index].Id == id ? index : -1;
+    }
+}
+
+/// <summary>
+///     Tracks the tick scopes that hold wakes queued on workers, so that the outermost <c>AtmosParallel.Run</c> on a
+///     tick thread can run them before it returns.
+/// </summary>
+/// <remarks>
+///     A scope joins when a worker queues its first wake of a stage and leaves when the wakes run. Most stages queue
+///     none, so a stage pays nothing for the registry, and a phase pays one thread-local count and one shared read.
+/// </remarks>
+internal static class WorkerWakes
+{
+    private static readonly Lock Gate = new();
+    private static readonly List<AtmosSolverTickScope> Scopes = [];
+    private static int _count;
+
+    /// <summary>
+    ///     The number of <c>AtmosParallel.Run</c> calls open on this thread.
+    /// </summary>
+    /// <remarks>
+    ///     An item can run a nested phase on the tick thread. Its wakes must wait for the outermost phase, or else they
+    ///     would race the items of the outer phase that still run on workers.
+    /// </remarks>
+    [ThreadStatic]
+    internal static int ParallelDepth;
+
+    /// <summary>
+    ///     Gets whether any scope holds queued wakes. Safe from any thread.
+    /// </summary>
+    internal static bool Any => Volatile.Read(ref _count) != 0;
+
+    internal static void Add(AtmosSolverTickScope scope)
+    {
+        lock (Gate)
+        {
+            Scopes.Add(scope);
+            Volatile.Write(ref _count, Scopes.Count);
+        }
+    }
+
+    internal static void Remove(AtmosSolverTickScope scope)
+    {
+        lock (Gate)
+        {
+            if (Scopes.Remove(scope))
+                Volatile.Write(ref _count, Scopes.Count);
+        }
+    }
+
+    /// <summary>
+    ///     Runs the queued wakes of the scope whose tick runs on the calling thread, if it has any.
+    /// </summary>
+    /// <remarks>
+    ///     Call it on the tick thread after the outermost phase has returned, so no worker of the scope still runs.
+    /// </remarks>
+    internal static void RunOnThisThread()
+    {
+        int thread = Environment.CurrentManagedThreadId;
+        AtmosSolverTickScope? found = null;
+        lock (Gate)
+        {
+            foreach (AtmosSolverTickScope scope in Scopes)
+            {
+                if (scope.ThreadId == thread)
+                {
+                    found = scope;
+                    break;
+                }
+            }
+        }
+
+        if (found is { IsClosed: false })
+            found.FlushWriterWakes();
     }
 }

@@ -2,6 +2,7 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.SimDrawer;
 
 namespace Numos.Workbench;
 

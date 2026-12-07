@@ -28,6 +28,25 @@ public struct Int3(int x, int y, int z) : IEquatable<Int3>
         PosX, NegX, PosY, NegY, PosZ, NegZ
     ];
 
+    /// <summary>
+    ///     Orders two vectors by X, then Y, then Z.
+    /// </summary>
+    /// <param name="left">The first vector.</param>
+    /// <param name="right">The second vector.</param>
+    /// <returns>
+    ///     A negative value when <paramref name="left" /> sorts first, zero when the vectors are equal, or a positive
+    ///     value when <paramref name="right" /> sorts first.
+    /// </returns>
+    public static int CompareXYZ(Int3 left, Int3 right)
+    {
+        int comparison = left.X.CompareTo(right.X);
+        if (comparison != 0)
+            return comparison;
+
+        comparison = left.Y.CompareTo(right.Y);
+        return comparison != 0 ? comparison : left.Z.CompareTo(right.Z);
+    }
+
     public override bool Equals(object? obj)
     {
         return obj is Int3 other && Equals(other);

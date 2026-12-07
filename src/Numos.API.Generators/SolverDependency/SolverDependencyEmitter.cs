@@ -25,7 +25,7 @@ internal static class SolverDependencyEmitter
         {
             string initializer = model.PropertyTypeIsAnnotated ? "" : " = null!";
             writer.Line(CodeWriter.GeneratedCodeAttribute);
-            writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+            writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
             writer.Line("private " + model.PropertyTypeDisplay + " " + FieldName(model) + initializer + ";");
             writer.Line();
         }

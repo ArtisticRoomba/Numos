@@ -1,18 +1,18 @@
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.EulerFlow;
-using Numos.CoreSim.GasReactions;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 
 internal sealed class SimulationWorkload : IDisposable
 {
     /// <summary>
-    ///     The tick <see cref="Initial" /> is restored at. It is one short of an even tick, so the next
-    ///     <see cref="AtmosKernel.Tick" /> runs the thermal stages as well. The step delegates run whenever called.
+    ///     The tick <see cref="Initial" /> is restored at.
     /// </summary>
     internal const int InitialTickCount = 1;
 
@@ -20,8 +20,6 @@ internal sealed class SimulationWorkload : IDisposable
     ///     Moles every active voxel starts with, split evenly over the injected gases before the gradients scale it.
     /// </summary>
     internal const float VoxelMoles = 20f;
-    private readonly BenchmarkSolverStep? _boundaryFlowStep;
-    private readonly DefaultAtmosSolvers _solvers;
 
     internal SimulationWorkload(int chunks, int activeVoxels, int gases, bool reactions = false, bool condensation = false)
         : this(
@@ -54,103 +52,27 @@ internal sealed class SimulationWorkload : IDisposable
             throw new ArgumentException("Active voxel count is invalid.", nameof(options));
 
         Options = options;
-        Kernel = new AtmosKernel(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth)
-        {
-            TransportModel = options.TransportModel
-        };
+        Kernel = new AtmosKernel(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth);
 
-        _solvers = new DefaultAtmosSolvers(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth);
         var config = CreateConfig(options);
         Kernel.SetAtmosConfig(config.CreateSnapshot());
-        Config.Capture(Kernel.GetAtmosConfig());
+        Config = Kernel.GetAtmosConfig();
 
         Int3[] positions = CreatePositions(options.RegisteredChunkCount, options.BoundaryTopology);
         for (int index = 0; index < positions.Length; index++)
             CreateChunk(options, positions[index], index, index < options.AwakeChunkCount);
 
-        ThermodynamicsStep = CreateStep(BuiltInStageTable.Thermodynamics, _solvers.SolveThermodynamics);
-        ThermalBoundaryStep = CreateStep(BuiltInStageTable.ThermalBoundary, _solvers.SolveThermalBoundary);
-        ReactionsStep = CreateStep(BuiltInStageTable.GasReactions, _solvers.SolveGasReactions);
-        var vacuumCleanupStep = CreateStep(BuiltInStageTable.VacuumCleanup, DefaultAtmosSolvers.SolveVacuumCleanup);
-
-        switch (options.TransportModel)
-        {
-            case AtmosTransportModel.Legacy:
-                // Advection reads the caches derived-refresh rebuilds, so the step times the two stages together.
-                // AtmosKernel.TickSimulation marks the awake chunks changed between these two stages too. Without that,
-                // the refreshed mole totals fail the revision check and advection sums the moles itself.
-                FlowStep = CreateStep(
-                    BuiltInStageTable.Advection,
-                    context =>
-                    {
-                        DefaultAtmosSolvers.SolveDerivedRefresh(context);
-                        context.MarkAwakeChunksChanged();
-                        _solvers.SolveAdvection(context);
-                    });
-
-                _boundaryFlowStep = CreateStep(BuiltInStageTable.BoundaryFlow, _solvers.SolveBoundaryFlow);
-                break;
-            case AtmosTransportModel.Euler:
-                FlowStep = CreateStep(
-                    BuiltInStageTable.EulerFlow,
-                    context => LastFlowDiagnostics = _solvers.SolveEulerFlow(context));
-
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(options), options.TransportModel, "Unknown transport model.");
-        }
-
-        // The default layout gives the order. It skips derived-refresh, which FlowStep runs, and the explicit-link
-        // stages, which a lone kernel has no links for.
-        BenchmarkSolverStep?[] candidates =
-            [FlowStep, vacuumCleanupStep, _boundaryFlowStep, ThermodynamicsStep, ThermalBoundaryStep, ReactionsStep];
-
-        Steps =
-        [
-            ..BuiltInStageTable.GetLayout(options.TransportModel)
-                .Select(stage => Array.Find(candidates, step => step?.Name == stage.Name))
-                .OfType<BenchmarkSolverStep>()
-        ];
-
         Kernel.TickCount = InitialTickCount;
         Initial = Kernel.CaptureCheckpoint();
-        RefreshContext();
+        RefreshChunks();
         BoundaryEventCount = GetBoundaryEventCount(options);
         ThermalBoundaryEdgeCount = GetThermalBoundaryEdgeCount(options);
     }
 
     internal ScalingWorkloadOptions Options { get; }
     internal AtmosKernel Kernel { get; }
-    internal AtmosSolverConfigSnapshot Config { get; } = new();
+    internal AtmosConfigSnapshot Config { get; }
     internal AtmosChunk[] Chunks { get; private set; } = [];
-    internal AtmosSolverExecutionContext Context { get; private set; } = null!;
-
-    /// <summary>
-    ///     The built-in stages of the selected transport model, in pipeline order. Index into it only through the
-    ///     named step properties: the layout differs between models.
-    /// </summary>
-    internal BenchmarkSolverStep[] Steps { get; }
-
-    /// <summary>
-    ///     The stage that moves gas inside chunks: <c>derived-refresh</c> then <c>advection</c> under the legacy
-    ///     model, <c>euler-flow</c> under Euler.
-    /// </summary>
-    internal BenchmarkSolverStep FlowStep { get; }
-
-    /// <summary>
-    ///     The legacy <c>boundary-flow</c> stage. Euler has no separate cross-chunk stage, so this throws there.
-    /// </summary>
-    internal BenchmarkSolverStep BoundaryFlowStep =>
-        _boundaryFlowStep ?? throw new InvalidOperationException("The Euler transport model has no boundary-flow stage.");
-
-    internal BenchmarkSolverStep ThermodynamicsStep { get; }
-    internal BenchmarkSolverStep ThermalBoundaryStep { get; }
-    internal BenchmarkSolverStep ReactionsStep { get; }
-
-    /// <summary>
-    ///     What the most recent <see cref="FlowStep" /> call did under the Euler model. All zeros under legacy.
-    /// </summary>
-    internal AtmosFlowDiagnostics LastFlowDiagnostics { get; private set; }
 
     internal AtmosSimulationCheckpoint Initial { get; }
     internal int BoundaryEventCount { get; }
@@ -158,39 +80,24 @@ internal sealed class SimulationWorkload : IDisposable
 
     public void Dispose()
     {
-        _solvers.Dispose();
-        Config.SolverData.Clear();
         Kernel.Dispose();
     }
 
     /// <summary>
-    ///     Restores <see cref="Initial" /> and, when a step is given, runs every step that precedes it so its
-    ///     transient inputs (boundary events, thermal edges) exist again.
+    ///     Restores <see cref="Initial" />.
     /// </summary>
-    internal void Reset(BenchmarkSolverStep? before = null)
+    internal void Reset()
     {
         Restore(Initial);
-        if (before == null)
-            return;
-
-        int end = Array.IndexOf(Steps, before.Value);
-        if (end < 0)
-            throw new ArgumentException("The step does not belong to this workload's transport model.", nameof(before));
-
-        for (int stage = 0; stage < end; stage++)
-            Steps[stage].Solver(Context);
     }
 
     /// <summary>
-    ///     Installs a checkpoint captured from this workload at <see cref="InitialTickCount" /> and calls
-    ///     <see cref="DefaultAtmosSolvers.ClearTransientState" />, exactly as <see cref="Reset" /> does for
-    ///     <see cref="Initial" />.
+    ///     Installs a checkpoint captured from this workload at <see cref="InitialTickCount" />.
     /// </summary>
     internal void Restore(AtmosSimulationCheckpoint checkpoint)
     {
         Kernel.RestoreCheckpoint(checkpoint, InitialTickCount);
-        _solvers.ClearTransientState();
-        RefreshContext();
+        RefreshChunks();
     }
 
     /// <summary>
@@ -207,28 +114,37 @@ internal sealed class SimulationWorkload : IDisposable
     internal void Inject(int chunkIndex, Int3 voxel, int gas, float moles, float temperature)
     {
         AtmosChunk chunk = Chunks[chunkIndex];
-        GasInjectionSolver.Inject(chunk, chunk.GetIndex(voxel), gas, moles, temperature, Config);
-    }
-
-    internal void SetTickCount(int tickCount)
-    {
-        Kernel.TickCount = tickCount;
-        RefreshContext();
+        HostGasInjection.Inject(chunk, chunk.GetIndex(voxel), gas, moles, temperature, Config);
     }
 
     private static AtmosConfig CreateConfig(ScalingWorkloadOptions options)
     {
-        var config = new AtmosConfig { SleepDelay = float.MaxValue, ThermalConductance = 2f };
+        var config = new AtmosConfig
+        {
+            SolverConfigurations =
+            {
+                new GasTransportConfig { SleepDelay = float.MaxValue },
+                new ThermalConfig { ThermalConductance = 2f }
+            }
+        };
         for (int gas = 0; gas < options.GasCount; gas++)
         {
             config.GasRegistry.Add(
                 new GasProperties
                 {
-                    Name = $"Gas{gas:D3}", DiffusionCoefficient = 0.02f,
+                    Name = $"Gas{gas:D3}",
                     MolarHeatCapacityAtConstantVolume = 20f + gas % 11,
-                    MolarMass = 0.028f + gas % 5 * 0.004f,
+                    MolarMass = 0.028f + gas % 5 * 0.004f
+                });
+
+            config.GasRegistry.SetComponent(gas, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+            config.GasRegistry.SetComponent(
+                gas,
+                new GasPhaseChange
+                {
                     CondensationEnabled = gas < options.CondensingGasCount,
-                    BoilingPoint = 373f, MolarEnthalpyOfVaporization = 40000f
+                    BoilingPoint = 373f,
+                    MolarEnthalpyOfVaporization = 40000f
                 });
         }
 
@@ -238,7 +154,7 @@ internal sealed class SimulationWorkload : IDisposable
         return config;
     }
 
-    private static IEnumerable<LinearGasReaction> CreateReactions(AtmosConfig config, ScalingWorkloadOptions options)
+    internal static IEnumerable<LinearGasReaction> CreateReactions(AtmosConfig config, ScalingWorkloadOptions options)
     {
         for (int reaction = 0; reaction < options.ReactionCount; reaction++)
         {
@@ -306,7 +222,7 @@ internal sealed class SimulationWorkload : IDisposable
                       LocalPressureScale(options.PressureGradient, voxel, gas, options.RandomSeed);
 
                 float temperature = 300f + TemperatureOffset(options.TemperatureGradient, chunkIndex, voxel);
-                GasInjectionSolver.Inject(chunk, voxel, gas, moles, temperature, Config);
+                HostGasInjection.Inject(chunk, voxel, gas, moles, temperature, Config);
             }
         }
 
@@ -395,31 +311,9 @@ internal sealed class SimulationWorkload : IDisposable
         return options.VoxelCount - interiorWidth * interiorHeight * interiorDepth;
     }
 
-    /// <summary>
-    ///     Wraps <paramref name="solver" /> so each call first gives the context the interval and time step that the
-    ///     default schedule gives the stage, as <see cref="AtmosKernel.Tick" /> does.
-    /// </summary>
-    private BenchmarkSolverStep CreateStep(string name, Action<AtmosSolverExecutionContext> solver)
-    {
-        int interval = BuiltInStageSchedule.GetInterval(name, Kernel.TickRate);
-        var deltaTime = BuiltInStageSchedule.GapTime(interval, Kernel.TickRate);
-        return new BenchmarkSolverStep(
-            name,
-            context =>
-            {
-                context.BeginStage(interval, interval, deltaTime);
-                solver(context);
-            });
-    }
-
-    private void RefreshContext()
+    private void RefreshChunks()
     {
         Chunks = Kernel.GetChunkPositions().Select(Kernel.GetChunkForDangerousAccess).ToArray();
-        Context = new AtmosSolverExecutionContext(Kernel, Chunks, Config, Kernel.TickCount + 1, Kernel.TickRate);
     }
 }
 
-/// <summary>
-///     One built-in stage as the benchmarks invoke it: its pipeline name and the call that runs it.
-/// </summary>
-internal readonly record struct BenchmarkSolverStep(string Name, Action<AtmosSolverExecutionContext> Solver);

@@ -171,6 +171,21 @@ public sealed class SimulationComponentGeneratorTests
         Assert.That(result.GeneratedSources, Is.Empty);
     }
 
+    // The unmarked-solver pass used to report a component that is also a solver as well, so each member warned twice.
+    [Test]
+    public void ComponentThatIsAlsoASolver_ReportsEachUnmarkedMemberOnce()
+    {
+        string source = Component(
+            "public int Loose; public void Solve(AtmosWorldSolverContext context) { }",
+            "public sealed partial class PipeNetwork : IAtmosWorldSolver");
+
+        GeneratorHarness.RunState(out _, out var diagnostics, null, source);
+
+        Assert.That(
+            GeneratorHarness.Ids(diagnostics).Order(StringComparer.Ordinal),
+            Is.EqualTo(new[] { "NUMOSSTATE016", "NUMOSSTATE039" }));
+    }
+
     [Test]
     public void PrivateNestedComponent_ReportsNumosState039()
     {

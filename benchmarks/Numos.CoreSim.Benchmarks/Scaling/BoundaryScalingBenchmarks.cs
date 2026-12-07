@@ -56,27 +56,35 @@ public class BoundaryScalingBenchmarks : ScalingBenchmarkBase
     };
 
     /// <summary>
-    ///     Restores state and produces boundary events outside the measurement.
+    ///     Restores the initial state outside the measurement.
     /// </summary>
     [IterationSetup(Target = nameof(Boundary_ChunkScaling_Transient))]
-    public void PrepareBoundaryEvents()
+    public void ResetTransient()
     {
-        Workload.Reset(Workload.BoundaryFlowStep);
+        LegacyBoundary.Reset();
     }
 
     /// <summary>
-    ///     Measures sorting and gas transfer for prepared boundary events.
+    ///     Measures advection, then sorting and gas transfer for its boundary events.
     /// </summary>
+    /// <remarks>
+    ///     <c>boundary-flow</c> reads only events that <c>advection</c> wrote in the same tick, so the producer runs
+    ///     in the measurement. Subtract an advection case with the same options to isolate the consumer.
+    /// </remarks>
     [Benchmark]
     public void Boundary_ChunkScaling_Transient()
     {
-        Workload.BoundaryFlowStep.Solver(Workload.Context);
+        LegacyBoundary.Run();
     }
 }
 
 /// <summary>
-///     Measures thermal-edge collection and heat exchange independently from its producer.
+///     Measures thermal-edge collection and heat exchange together with the producer stage.
 /// </summary>
+/// <remarks>
+///     <c>thermal-boundary</c> reads only events that <c>thermodynamics</c> wrote in the same tick, so the two stages
+///     run in one world tick. Subtract a <c>thermodynamics</c> case with the same options to isolate the consumer.
+/// </remarks>
 [BenchmarkCategory("Full", "ThermalBoundaryScaling")]
 public class ThermalBoundaryScalingBenchmarks : ScalingBenchmarkBase
 {
@@ -124,21 +132,26 @@ public class ThermalBoundaryScalingBenchmarks : ScalingBenchmarkBase
         BoundaryTopology = Topology, TemperatureGradient = TemperatureGradient
     };
 
-    /// <summary>
-    ///     Restores state and produces thermal events outside the measurement.
-    /// </summary>
-    [IterationSetup(Target = nameof(ThermalBoundary_EdgeScaling_Transient))]
-    public void PrepareThermalEvents()
+    internal override WorldThermalWorkload CreateThermalWorkload()
     {
-        Workload.Reset(Workload.ThermalBoundaryStep);
+        return new WorldThermalWorkload(Options, withThermalBoundary: true);
     }
 
     /// <summary>
-    ///     Measures sorting and heat transfer for prepared thermal edges.
+    ///     Restores the initial temperatures outside the measurement.
+    /// </summary>
+    [IterationSetup(Target = nameof(ThermalBoundary_EdgeScaling_Transient))]
+    public void ResetTransient()
+    {
+        Thermal.Reset();
+    }
+
+    /// <summary>
+    ///     Measures thermodynamics, then sorting and heat transfer for its thermal edges.
     /// </summary>
     [Benchmark]
     public void ThermalBoundary_EdgeScaling_Transient()
     {
-        Workload.ThermalBoundaryStep.Solver(Workload.Context);
+        Thermal.Run();
     }
 }

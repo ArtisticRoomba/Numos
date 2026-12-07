@@ -3,6 +3,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace FireMod;
 
@@ -12,9 +13,10 @@ namespace FireMod;
 /// <remarks>
 /// <para>
 /// A voxel above <see cref="IgnitionTemperature"/> gains exposure at one second per second. A voxel that cools below it
-/// loses all of its exposure. At <see cref="ExposureToBurn"/> seconds the voxel burns. A burn consumes
-/// <see cref="OxidizerPerBurn"/> moles of the oxidizer, releases <see cref="HeatOfCombustion"/> joules per mole into the
-/// gas that remains, and resets the exposure. A voxel without oxidizer does not burn.
+/// loses all of its exposure. At <see cref="ExposureToBurn"/> seconds the voxel burns. A burn removes a maximum of
+/// <see cref="OxidizerPerBurn"/> moles of the oxidizer, the gas with the lowest gas ID that has an
+/// <see cref="Oxidizer"/> component. It releases <see cref="HeatOfCombustion"/> times <see cref="Oxidizer.Strength"/>
+/// joules per mole into the remaining gas, and sets the exposure to zero. A voxel without oxidizer does not burn.
 /// </para>
 /// <para>
 /// A burn never heats the gas past <see cref="FlameTemperature"/>. Near that limit it consumes less oxidizer, and a
@@ -25,7 +27,7 @@ namespace FireMod;
 /// neighbor burns at the next run, whatever its temperature. <see cref="Ignite"/> does the same for any cell.
 /// </para>
 /// </remarks>
-[AtmosSolver("fire-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20)]
+[AtmosSolver("fire-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 public sealed partial class FireSolver : IAtmosWorldSolver
 {
     /// <summary>
@@ -39,17 +41,13 @@ public sealed partial class FireSolver : IAtmosWorldSolver
     [NumosSerialize] public float ExposureToBurn = 0.5f;
 
     /// <summary>
-    /// The registered name of the gas that a burn consumes.
-    /// </summary>
-    [NumosSerialize] public string Oxidizer = "Oxygen";
-
-    /// <summary>
-    /// The moles of <see cref="Oxidizer"/> that one burn consumes. A voxel with less burns what it has.
+    /// The moles of oxidizer that one burn consumes. A voxel with less burns what it has.
     /// </summary>
     [NumosSerialize] public float OxidizerPerBurn = 0.05f;
 
     /// <summary>
-    /// The heat that a burn releases per mole of <see cref="Oxidizer"/> consumed, in joules per mole.
+    /// The heat that a burn releases per mole of oxidizer consumed, in joules per mole, before
+    /// <see cref="Oxidizer.Strength"/> scales it.
     /// </summary>
     /// <remarks>
     /// The default is close to methane in air, which releases about 445 kJ per mole of oxygen.
@@ -106,13 +104,13 @@ public sealed partial class FireSolver : IAtmosWorldSolver
     /// <inheritdoc/>
     public void Solve(AtmosWorldSolverContext context)
     {
-        int oxidizer = context.Config.GasRegistry.TryGetGasIndex(Oxidizer, out int found) ? found : -1;
-        if (oxidizer >= 0)
+        OxidizerGas? oxidizer = FindOxidizer(context.Config);
+        if (oxidizer is { } gas)
         {
             foreach (AtmosCellRef cell in _pendingIgnitions)
             {
                 if (context.TryGetChunk(cell, out AtmosSolverChunk chunk))
-                    Burn(context, chunk, chunk.GetFire(), cell.LocalVoxelIndex, oxidizer);
+                    Burn(context, chunk, chunk.GetFire(), cell.LocalVoxelIndex, gas);
             }
         }
 
@@ -128,7 +126,22 @@ public sealed partial class FireSolver : IAtmosWorldSolver
         _spreads.Clear();
     }
 
-    private void UpdateExposure(AtmosWorldSolverContext context, AtmosSolverChunk chunk, int oxidizer)
+    // The gas the solver burns, with the heat one mole of it releases in J/mol.
+    private readonly record struct OxidizerGas(int GasId, float HeatPerMole);
+
+    private OxidizerGas? FindOxidizer(AtmosConfigSnapshot config)
+    {
+        GasComponentColumn<Oxidizer> oxidizers = config.GetGasComponents<Oxidizer>();
+        for (int gasId = 0; gasId < config.GasPropertyCount; gasId++)
+        {
+            if (oxidizers.TryGet(gasId, out Oxidizer component))
+                return new OxidizerGas(gasId, HeatOfCombustion * component.Strength);
+        }
+
+        return null;
+    }
+
+    private void UpdateExposure(AtmosWorldSolverContext context, AtmosSolverChunk chunk, OxidizerGas? oxidizer)
     {
         ReadOnlySpan<float> temperature = chunk.Temperature;
         ReadOnlySpan<float> pressure = chunk.Pressure;
@@ -142,19 +155,26 @@ public sealed partial class FireSolver : IAtmosWorldSolver
             fire = chunk.GetFire();
         }
 
+        bool changed = false;
         for (int voxel = 0; voxel < fire.Exposure.Length; voxel++)
         {
             // A vacuum voxel keeps its last temperature, so the pressure check comes first.
             if (pressure[voxel] <= 0f || temperature[voxel] <= IgnitionTemperature)
             {
+                changed |= fire.Exposure[voxel] != 0f;
                 fire.Exposure[voxel] = 0f;
                 continue;
             }
 
             fire.Exposure[voxel] += context.DeltaTime;
-            if (oxidizer >= 0 && fire.Exposure[voxel] >= ExposureToBurn)
-                Burn(context, chunk, fire, (ushort)voxel, oxidizer);
+            changed = true;
+            if (oxidizer is { } gas && fire.Exposure[voxel] >= ExposureToBurn)
+                Burn(context, chunk, fire, (ushort)voxel, gas);
         }
+
+        // An in-place write leaves the chunk's revision as it is, so a renderer would keep its old copy of the field.
+        if (changed)
+            chunk.MarkChanged();
     }
 
     private bool AnyAboveIgnition(ReadOnlySpan<float> temperature, ReadOnlySpan<float> pressure)
@@ -168,35 +188,34 @@ public sealed partial class FireSolver : IAtmosWorldSolver
         return false;
     }
 
-    private void Burn(AtmosWorldSolverContext context, AtmosSolverChunk chunk, Fire.View fire, ushort voxel, int oxidizer)
+    private void Burn(AtmosWorldSolverContext context, AtmosSolverChunk chunk, Fire.View fire, ushort voxel, OxidizerGas oxidizer)
     {
-        ReadOnlySpan<float> available = chunk.Moles(oxidizer);
+        int oxidizerId = oxidizer.GasId;
+        float heatPerMole = oxidizer.HeatPerMole;
+        ReadOnlySpan<float> available = chunk.Moles(oxidizerId);
         if (available.IsEmpty || available[voxel] <= 0f)
             return;
 
         // Removing n moles of oxidizer takes n * cv of the heat capacity C with it. The released heat goes into the gas
         // that remains, so T' = T + n * H / (C - n * cv). With dT the headroom below the flame temperature, T' reaches
         // that temperature at n = dT * C / (H + dT * cv). There C - n * cv = C * H / (H + dT * cv), so it stays
-        // positive. The headroom check comes first, because a dT below -H / cv makes the limit positive again. The
-        // cache still holds C from before this stage. Each voxel burns at most once between repairs unless
-        // ExposureToBurn is shorter than one run.
+        // positive. The headroom check comes first, because a dT below -H / cv makes the limit positive again.
         float headroom = FlameTemperature - chunk.Temperature[voxel];
         if (headroom <= 0f)
             return;
 
-        float molarHeatCapacity = context.Config.GasRegistry[oxidizer].MolarHeatCapacityAtConstantVolume;
+        float molarHeatCapacity = context.Config.GasRegistry[oxidizerId].MolarHeatCapacityAtConstantVolume;
         float heatCapacity = chunk.HeatCapacity[voxel];
-        float limit = headroom * heatCapacity / (HeatOfCombustion + headroom * molarHeatCapacity);
+        float limit = headroom * heatCapacity / (heatPerMole + headroom * molarHeatCapacity);
         float consumed = MathF.Min(MathF.Min(OxidizerPerBurn, available[voxel]), limit);
         if (consumed <= 0f)
             return;
 
-        float remainingHeatCapacity = heatCapacity - consumed * molarHeatCapacity;
-
-        AtmosSolverChunkEditor editor = chunk.Edit();
-        editor.Moles(oxidizer)[voxel] -= consumed;
-        if (remainingHeatCapacity > 0f)
-            editor.Temperature[voxel] += consumed * HeatOfCombustion / remainingHeatCapacity;
+        // The oxidizer leaves at the voxel's temperature and the heat of combustion stays, so the commit computes the
+        // new heat capacity and temperature, and keeps the pressure current.
+        AtmosChunkWriter writer = chunk.BeginWrite([]);
+        writer.ApplyVoxel(voxel, oxidizerId, -consumed, consumed * (double)heatPerMole);
+        writer.Complete();
 
         fire.Exposure[voxel] = 0f;
         fire.BurnCount[0]++;

@@ -37,7 +37,6 @@ total-voxels = Всего вокселей
 active-voxels = Активные воксели
 active-gases = Активные газы
 simulation-state-label = Состояние
-sleep-timer = Таймер сна
 max-pressure = Максимальное давление
 average-pressure-non-zero-voxels = Среднее давление (не нулевые воксели)
 not-captured-current-visualization = Не снято для текущей визуализации

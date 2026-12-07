@@ -1,3 +1,6 @@
+using System.Collections;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using Numos.Maths;
 
 namespace Numos.API;
@@ -36,11 +39,16 @@ public readonly record struct AtmosNeighbor(
 /// <param name="Second">The canonical second endpoint.</param>
 /// <param name="Kind">How the adjacency was discovered.</param>
 /// <param name="Flags">The explicit-link capabilities, or <see cref="ExplicitLinkFlags.None" /> for Cartesian adjacency.</param>
+/// <param name="AreaFraction">
+///     The link's <see cref="ExplicitLinkDefinition.AreaFraction" />, in [0, 1]. <see langword="null" /> for a link
+///     that uses the configured default and for Cartesian adjacency.
+/// </param>
 public readonly record struct AtmosNeighborEdge(
     AtmosCellRef First,
     AtmosCellRef Second,
     AtmosNeighborKind Kind,
-    ExplicitLinkFlags Flags);
+    ExplicitLinkFlags Flags,
+    float? AreaFraction = null);
 
 /// <summary>
 ///     Provides a solver-specific, immutable view of Cartesian and compiled explicit topology.
@@ -76,12 +84,15 @@ public sealed class AtmosWorldNeighborTopology
         _explicitEdges = explicitEdges;
     }
 
+    // Shared by every topology without explicit links. Nothing writes the table after construction.
+    private static readonly Dictionary<CompiledChunkKey, CompiledChunkAdjacency> NoChunks = [];
+
     internal static AtmosWorldNeighborTopology Empty { get; } =
-        new(null, false, [], []);
+        new(null, false, NoChunks, []);
 
     internal static AtmosWorldNeighborTopology EmptyFor(AtmosWorld world)
     {
-        return new AtmosWorldNeighborTopology(world, false, [], []);
+        return new AtmosWorldNeighborTopology(world, false, NoChunks, []);
     }
 
     /// <summary>
@@ -172,56 +183,40 @@ public sealed class AtmosWorldNeighborTopology
     /// </summary>
     /// <returns>Canonical Cartesian edges followed by selected explicit edges.</returns>
     /// <remarks>
-    ///     Use this for a conservative transfer, where something removed from one endpoint must be added to the other
-    ///     exactly once, whichever side you started from. Each call re-derives current chunk membership. When the
-    ///     selection includes Cartesian neighbors, it walks all six directions of every voxel in every chunk in the
-    ///     world. A selection built with <c>includeCartesian: false</c> walks only the sparse explicit edge list.
-    ///     A performance-sensitive tiled solver should not call this every tick. It should get an
-    ///     <see cref="AtmosChunkNeighborView" /> once per chunk with <see cref="GetChunk" />. It then calls
-    ///     <see cref="AtmosChunkNeighborView.GetNeighbors" /> per voxel.
+    ///     <para>
+    ///         Use this for a conservative transfer, where something removed from one endpoint must be added to the
+    ///         other exactly once, whichever side you started from. Each enumeration re-derives current chunk
+    ///         membership.
+    ///     </para>
+    ///     <para>
+    ///         A <c>foreach</c> over a selection built with <c>includeCartesian: false</c> walks only the sparse
+    ///         explicit edge list and allocates nothing. When the selection includes Cartesian neighbors, the
+    ///         enumeration walks all six directions of every voxel in every chunk in the world. It also allocates the
+    ///         walk state, and copies the simulation list once and the chunk handles of each simulation once. A performance-sensitive tiled solver
+    ///         should get an <see cref="AtmosChunkNeighborView" /> once per chunk with <see cref="GetChunk" /> instead.
+    ///         It then calls <see cref="AtmosChunkNeighborView.GetNeighbors" /> per voxel.
+    ///     </para>
+    ///     <para>
+    ///         LINQ and other <see cref="IEnumerable{T}" /> consumers box the enumerator, so they allocate.
+    ///     </para>
     /// </remarks>
-    public IEnumerable<AtmosNeighborEdge> GetOwnedEdges()
+    /// <exception cref="InvalidOperationException">The view does not belong to a world.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public AtmosOwnedEdgeEnumerable GetOwnedEdges()
     {
-        var world = GetWorld();
-        if (_includeCartesian)
-        {
-            foreach (var simulation in world.Simulations)
-            {
-                foreach (var chunk in simulation.GetChunkHandles())
-                {
-                    var view = GetChunk(simulation, chunk);
-                    int voxelCount = checked(
-                        simulation.ChunkDimensions.X *
-                        simulation.ChunkDimensions.Y *
-                        simulation.ChunkDimensions.Z);
+        GetWorld();
+        return new AtmosOwnedEdgeEnumerable(this);
+    }
 
-                    for (ushort voxelIndex = 0; voxelIndex < voxelCount; voxelIndex++)
-                    {
-                        AtmosCellRef first = new(simulation.Id, chunk, voxelIndex);
-                        for (int direction = 1; direction < 6; direction += 2)
-                        {
-                            if (!view.TryGetCartesianNeighbor(voxelIndex, direction, out var second))
-                                continue;
+    internal bool HasNoOwnedEdges => !_includeCartesian && _explicitEdges.Length == 0;
 
-                            yield return new AtmosNeighborEdge(
-                                first,
-                                second,
-                                AtmosNeighborKind.Cartesian,
-                                ExplicitLinkFlags.None);
-                        }
-                    }
-                }
-            }
-        }
+    internal bool IncludesCartesian => _includeCartesian;
 
-        foreach (var edge in _explicitEdges)
-        {
-            yield return new AtmosNeighborEdge(
-                edge.First,
-                edge.Second,
-                AtmosNeighborKind.Explicit,
-                edge.Flags);
-        }
+    internal ExplicitLinkDefinition[] ExplicitEdges => _explicitEdges;
+
+    internal AtmosOwnedEdgeEnumerable.CartesianWalk CreateCartesianWalk()
+    {
+        return new AtmosOwnedEdgeEnumerable.CartesianWalk(this, GetWorld().Simulations);
     }
 
     /// <summary>
@@ -240,6 +235,9 @@ public sealed class AtmosWorldNeighborTopology
         IReadOnlyList<ExplicitLinkDefinition> links,
         IReadOnlyDictionary<AtmosSimulationId, Int3> chunkDimensions)
     {
+        if (links.Count == 0)
+            return new AtmosWorldNeighborTopology(world, selection.IncludeCartesian, NoChunks, []);
+
         var selected = new List<ExplicitLinkDefinition>(links.Count);
         foreach (var link in links)
         {
@@ -309,9 +307,21 @@ public sealed class AtmosWorldNeighborTopology
                 new AtmosNeighbor(neighbor, AtmosNeighborKind.Explicit, flags)));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private AtmosWorld GetWorld()
     {
-        return _world ?? throw new InvalidOperationException("This solver was not registered with a neighbor selection.");
+        AtmosWorld? world = _world;
+        if (world is null)
+            ThrowNoWorld();
+
+        return world;
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNoWorld()
+    {
+        throw new InvalidOperationException("This solver was not registered with a neighbor selection.");
     }
 
     private static Int3 GetDirection(int direction)
@@ -326,6 +336,237 @@ public sealed class AtmosWorldNeighborTopology
             5 => Int3.PosZ,
             _ => throw new ArgumentOutOfRangeException(nameof(direction))
         };
+    }
+}
+
+/// <summary>
+///     Enumerates the owned edges of one <see cref="AtmosWorldNeighborTopology" />.
+/// </summary>
+/// <remarks>
+///     A <c>foreach</c> uses the struct <see cref="Enumerator" /> and does not box it. Each enumeration starts a new
+///     walk of the world.
+/// </remarks>
+public readonly struct AtmosOwnedEdgeEnumerable : IEnumerable<AtmosNeighborEdge>
+{
+    private readonly AtmosWorldNeighborTopology? _topology;
+
+    internal AtmosOwnedEdgeEnumerable(AtmosWorldNeighborTopology topology)
+    {
+        _topology = topology;
+    }
+
+    /// <summary>
+    ///     Creates an enumerator.
+    /// </summary>
+    /// <returns>An enumerator positioned before the first edge. A default enumerable yields no edges.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Enumerator GetEnumerator()
+    {
+        // A stage with no edges runs every tick, and an enumerator without a topology yields nothing without a call.
+        return new Enumerator(_topology is null || _topology.HasNoOwnedEdges ? null : _topology);
+    }
+
+    IEnumerator<AtmosNeighborEdge> IEnumerable<AtmosNeighborEdge>.GetEnumerator()
+    {
+        return GetEnumerator();
+    }
+
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        return GetEnumerator();
+    }
+
+    /// <summary>
+    ///     Enumerates owned edges in Cartesian then explicit order.
+    /// </summary>
+    /// <remarks>
+    ///     A selection with Cartesian neighbors keeps its walk position in an object that the first
+    ///     <see cref="MoveNext" /> creates, so copies of such an enumerator made after that share one position. Copies
+    ///     over explicit links only are independent.
+    /// </remarks>
+    public struct Enumerator : IEnumerator<AtmosNeighborEdge>
+    {
+        // Null for a topology with no owned edges and in a default enumerator, which then yield nothing.
+        private readonly AtmosWorldNeighborTopology? _topology;
+        private CartesianWalk? _cartesian;
+
+        // The number of explicit edges already returned. Current is the last of them once this is positive.
+        private int _explicitIndex;
+
+        internal Enumerator(AtmosWorldNeighborTopology? topology)
+        {
+            _topology = topology;
+        }
+
+        /// <summary>
+        ///     Gets the edge at the enumerator's position.
+        /// </summary>
+        public readonly AtmosNeighborEdge Current
+        {
+            get
+            {
+                if (_explicitIndex == 0)
+                    return _cartesian?.Current ?? default;
+
+                ExplicitLinkDefinition edge = _topology!.ExplicitEdges[_explicitIndex - 1];
+                return new AtmosNeighborEdge(
+                    edge.First,
+                    edge.Second,
+                    AtmosNeighborKind.Explicit,
+                    edge.Flags,
+                    edge.AreaFraction);
+            }
+        }
+
+        readonly object IEnumerator.Current => Current;
+
+        /// <summary>
+        ///     Advances to the next edge.
+        /// </summary>
+        /// <returns><see langword="false" /> after the last edge.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool MoveNext()
+        {
+            // An enumerator without a topology ends here without a call, which keeps an empty stage cheap.
+            return _topology is not null && MoveNextCore();
+        }
+
+        private bool MoveNextCore()
+        {
+            if (_explicitIndex == 0 && _topology!.IncludesCartesian)
+            {
+                _cartesian ??= _topology.CreateCartesianWalk();
+                if (_cartesian.MoveNext())
+                    return true;
+            }
+
+            if (_explicitIndex >= _topology!.ExplicitEdges.Length)
+                return false;
+
+            _explicitIndex++;
+            return true;
+        }
+
+        /// <summary>
+        ///     Moves back to before the first edge.
+        /// </summary>
+        /// <remarks>
+        ///     The walk keeps the simulation list it started with, and reads the chunk handles of each simulation
+        ///     again.
+        /// </remarks>
+        public void Reset()
+        {
+            _explicitIndex = 0;
+            _cartesian?.Reset();
+        }
+
+        /// <summary>
+        ///     Releases nothing. The enumerator holds no resources.
+        /// </summary>
+        public readonly void Dispose()
+        {
+        }
+    }
+
+    /// <summary>
+    ///     The position of one enumeration in the Cartesian edges of a topology.
+    /// </summary>
+    internal sealed class CartesianWalk
+    {
+        private readonly AtmosWorldNeighborTopology _topology;
+        private readonly IReadOnlyList<AtmosSimulation> _simulations;
+        private AtmosSimulation? _simulation;
+        private AtmosChunkHandle[] _chunks = [];
+        private AtmosChunkNeighborView _view;
+        private int _simulationIndex;
+        private int _chunkIndex;
+        private int _voxelCount;
+        private int _voxelIndex;
+        private int _direction;
+
+        // Set once the walk ends, so each later step returns at once.
+        private bool _done;
+
+        internal CartesianWalk(AtmosWorldNeighborTopology topology, IReadOnlyList<AtmosSimulation> simulations)
+        {
+            _topology = topology;
+            _simulations = simulations;
+            Reset();
+        }
+
+        internal AtmosNeighborEdge Current { get; private set; }
+
+        internal void Reset()
+        {
+            _simulation = null;
+            _chunks = [];
+            _view = default;
+            _simulationIndex = -1;
+            _chunkIndex = -1;
+            _voxelCount = 0;
+            _voxelIndex = 0;
+            _direction = 1;
+            _done = false;
+            Current = default;
+        }
+
+        // Visits simulations in registration order, chunks in grid order, voxels in index order, and the +X, +Y, +Z
+        // direction of each voxel, so each Cartesian edge comes out once from its lower endpoint.
+        internal bool MoveNext()
+        {
+            if (_done)
+                return false;
+
+            while (true)
+            {
+                if (_voxelIndex < _voxelCount)
+                {
+                    if (_direction >= 6)
+                    {
+                        _voxelIndex++;
+                        _direction = 1;
+                        continue;
+                    }
+
+                    int direction = _direction;
+                    _direction += 2;
+                    var voxelIndex = (ushort)_voxelIndex;
+                    if (!_view.TryGetCartesianNeighbor(voxelIndex, direction, out var second))
+                        continue;
+
+                    Current = new AtmosNeighborEdge(
+                        new AtmosCellRef(_simulation!.Id, _chunks[_chunkIndex], voxelIndex),
+                        second,
+                        AtmosNeighborKind.Cartesian,
+                        ExplicitLinkFlags.None);
+
+                    return true;
+                }
+
+                if (_chunkIndex + 1 < _chunks.Length)
+                {
+                    _chunkIndex++;
+                    _view = _topology.GetChunk(_simulation!, _chunks[_chunkIndex]);
+                    _voxelIndex = 0;
+                    _direction = 1;
+                    continue;
+                }
+
+                if (_simulationIndex + 1 >= _simulations.Count)
+                {
+                    _done = true;
+                    return false;
+                }
+
+                _simulationIndex++;
+                _simulation = _simulations[_simulationIndex];
+                _chunks = _simulation.GetChunkHandles();
+                _chunkIndex = -1;
+                Int3 dimensions = _simulation.ChunkDimensions;
+                _voxelCount = checked(dimensions.X * dimensions.Y * dimensions.Z);
+                _voxelIndex = _voxelCount;
+            }
+        }
     }
 }
 

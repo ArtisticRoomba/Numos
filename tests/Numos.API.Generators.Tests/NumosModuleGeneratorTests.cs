@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Numos.API.Generators.ChunkData;
+using Numos.API.Generators.Chunks;
 using Numos.API.Generators.Module;
 using Numos.API.Generators.Solver;
 using Numos.API.Generators.State;
@@ -13,13 +13,14 @@ public sealed class NumosModuleGeneratorTests
 {
     private const string ChunkSource = """
                                        using Numos.API;
+                                       using Numos.CoreSim.State;
 
                                        namespace MyMod;
 
-                                       public static partial class FireData
+                                       [ChunkComponent("module-tests/component")]
+                                       public partial struct Fire
                                        {
-                                           [ChunkData("module-tests/fire/exposure")]
-                                           public static partial ChunkField<float> Exposure { get; }
+                                           [NumosSerialize] public float Exposure;
                                        }
                                        """;
 
@@ -60,33 +61,11 @@ public sealed class NumosModuleGeneratorTests
                                        """;
 
     [Test]
-    public void ChunkDataField_GetsNumosModuleInAssemblyNamespace()
+    public void ChunkComponent_GetsNumosModuleInAssemblyNamespace()
     {
         Compilation output = Run("My.Fire-Mod", ChunkSource);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "My.Fire_Mod.NumosModule" }));
-        Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
-    }
-
-    [Test]
-    public void ChunkComponentOnly_GetsNumosModule()
-    {
-        const string source = """
-                              using Numos.API;
-                              using Numos.CoreSim.State;
-
-                              namespace MyMod;
-
-                              [ChunkComponent("module-tests/component")]
-                              public partial struct Fire
-                              {
-                                  [NumosSerialize] public float Exposure;
-                              }
-                              """;
-
-        Compilation output = Run("MyMod", source);
-
-        Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
     }
 
@@ -100,7 +79,7 @@ public sealed class NumosModuleGeneratorTests
     }
 
     [Test]
-    public void ChunkDataAndSolverConfiguration_GetOneNumosModule()
+    public void ChunkComponentAndSolverConfiguration_GetOneNumosModule()
     {
         Compilation output = Run("MyMod", ChunkSource, ConfigurationSource);
 
@@ -130,6 +109,27 @@ public sealed class NumosModuleGeneratorTests
                               public sealed partial class Pipes
                               {
                                   [NumosSerialize] public int NextId;
+                              }
+                              """;
+
+        Compilation output = Run("MyMod", source);
+
+        Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
+        Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
+    }
+
+    [Test]
+    public void GasComponentOnly_GetsNumosModule()
+    {
+        const string source = """
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              [GasComponent("module-tests/radiation")]
+                              public partial record struct Radiation
+                              {
+                                  [NumosSerialize] public float Absorption;
                               }
                               """;
 
@@ -278,7 +278,7 @@ public sealed class NumosModuleGeneratorTests
         CSharpCompilation compilation = Compilation(assemblyName, parseOptions, sources);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [
-                new ChunkDataGenerator().AsSourceGenerator(),
+                new ChunkComponentGenerator().AsSourceGenerator(),
                 new StateGenerator().AsSourceGenerator(),
                 new AtmosSolverGenerator().AsSourceGenerator(),
                 new NumosModuleGenerator().AsSourceGenerator(),

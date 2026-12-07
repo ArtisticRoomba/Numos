@@ -175,18 +175,22 @@ public sealed class SliceProjectionTests
         // Each voxel's velocity is its own local coordinates, so a cell's in-plane velocity must equal its (U, V)
         // if the projection agrees with the slice layout.
         var dimensions = new Int3(2, 3, 4);
-        var builder = new SimulationFrameBuilder(new AtmosConfig());
+        var config = VelocitySnapshots.UnitMassConfig();
+        var builder = new SimulationFrameBuilder(config, velocityReader: VelocitySnapshots.Reader);
         var snapshot = CreateSnapshot(new Int3(0, 0, 0), dimensions);
         int count = dimensions.X * dimensions.Y * dimensions.Z;
-        snapshot.VelocityX = new float[count];
-        snapshot.VelocityY = new float[count];
-        snapshot.VelocityZ = new float[count];
+        float[] velocityX = new float[count];
+        float[] velocityY = new float[count];
+        float[] velocityZ = new float[count];
         for (int index = 0; index < count; index++)
         {
-            snapshot.VelocityX[index] = index % dimensions.X;
-            snapshot.VelocityY[index] = index / dimensions.X % dimensions.Y;
-            snapshot.VelocityZ[index] = index / (dimensions.X * dimensions.Y);
+            velocityX[index] = index % dimensions.X;
+            velocityY[index] = index / dimensions.X % dimensions.Y;
+            velocityZ[index] = index / (dimensions.X * dimensions.Y);
         }
+
+        snapshot.Gases = [VelocitySnapshots.UnitGas(count)];
+        snapshot = VelocitySnapshots.WithVelocity(snapshot, config, velocityX, velocityY, velocityZ);
 
         var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 1);
         var chunk = frame.Chunks[snapshot.GridPosition];

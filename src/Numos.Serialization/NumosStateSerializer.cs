@@ -71,12 +71,17 @@ public static class NumosStateSerializer
     /// </param>
     /// <param name="options">
     ///     Optional limits for untrusted input. <see cref="NumosReplayReadOptions.MaxPayloadBytes" /> and
-    ///     <see cref="NumosReplayReadOptions.MaxStringBytes" /> apply. The rest are for world replays.
+    ///     <see cref="NumosReplayReadOptions.MaxStringBytes" /> apply, and so do
+    ///     <see cref="NumosReplayReadOptions.SolverConfigurations" /> and
+    ///     <see cref="NumosReplayReadOptions.GasComponents" />. The rest are for world replays.
     /// </param>
     /// <typeparam name="T">A serializable type with a constant <c>Key</c>, such as a solver configuration.</typeparam>
     /// <returns>The value.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="source" /> is not readable.</exception>
+    /// <exception cref="ArgumentNullException">
+    ///     <paramref name="options" /> has a <see langword="null" /> solver configuration or gas component registry.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     <typeparamref name="T" /> declares no key, or the value references a gas and <paramref name="gases" /> is
     ///     <see langword="null" />.
@@ -93,6 +98,9 @@ public static class NumosStateSerializer
         options ??= new NumosReplayReadOptions();
         if (options.MaxPayloadBytes <= 0 || options.MaxStringBytes < 0)
             throw new ArgumentOutOfRangeException(nameof(options));
+
+        ArgumentNullException.ThrowIfNull(options.SolverConfigurations, nameof(options));
+        ArgumentNullException.ThrowIfNull(options.GasComponents, nameof(options));
 
         string expected = RequireKey<T>();
         using var reader = new BinaryReader(source, AtmosReplayCodec.Utf8, true);
@@ -113,7 +121,11 @@ public static class NumosStateSerializer
                 throw new InvalidDataException("The Numos state file exceeds the configured payload limit.");
 
             byte[] payload = AtmosReplayCodec.ReadPayload(reader, (int)length);
-            var state = new StateReader(payload, options.MaxStringBytes);
+            var state = new StateReader(payload, options.MaxStringBytes)
+            {
+                SolverConfigurations = options.SolverConfigurations,
+                GasComponents = options.GasComponents,
+            };
             T value = T.ReadState(ref state, gases);
             if (!state.IsAtEnd)
                 throw new InvalidDataException("The Numos state file has trailing payload data.");

@@ -25,7 +25,7 @@ public static class AtmosReplayCheck
         "0");
 
     /// <summary>
-    ///     Runs a world through the record and replay, sync, save and load, and second world checks.
+    ///     Runs a world through the record and replay, sync, save and load, second world, and worker count checks.
     /// </summary>
     /// <param name="createWorld">
     ///     Builds a new world with its simulations, chunks, gas, solvers, and configuration. It must build the same
@@ -71,6 +71,14 @@ public static class AtmosReplayCheck
     ///                 and compares it with the kept checkpoints.
     ///             </description>
     ///         </item>
+    ///         <item>
+    ///             <description>
+    ///                 <see cref="AtmosReplayCheckKind.WorkerCount" /> runs a new world the same as the recorded run at
+    ///                 each count of <see cref="AtmosReplayCheckOptions.WorkerCounts" />. It compares each world with the
+    ///                 kept checkpoints and stops at the first count that differs. It runs only when the list is not
+    ///                 empty.
+    ///             </description>
+    ///         </item>
     ///     </list>
     ///     <para>
     ///         Each check stops at its first divergence and gives that position. The other checks continue. A
@@ -86,9 +94,9 @@ public static class AtmosReplayCheck
     ///         new world from <paramref name="createWorld" /> registers them.
     ///     </para>
     ///     <para>
-    ///         The second world also records, but without a hash trail. The recording gives each host operation a
-    ///         number, and that number is part of the state hash. As a result, a world that does not record cannot
-    ///         agree with the recorded run.
+    ///         The second world and the worker count worlds also record, but without a hash trail. The recording
+    ///         gives each host operation a number, and that number is part of the state hash. As a result, a world
+    ///         that does not record cannot agree with the recorded run.
     ///     </para>
     ///     <para>
     ///         An exception from <paramref name="createWorld" />, <paramref name="script" />, or a solver goes to the
@@ -144,6 +152,8 @@ public static class AtmosReplayCheck
                 Add(failures, run.CheckSecondWorld(recorded));
             else
                 skipped.Add($"{AtmosReplayCheckKind.SecondWorld}: {nameof(AtmosReplayCheckOptions.CheckSecondWorld)} is false.");
+
+            Add(failures, run.CheckWorkerCounts(recorded));
         }
 
         return new AtmosReplayCheckResult(failures, skipped, archive);
@@ -398,10 +408,35 @@ public static class AtmosReplayCheck
 
         public AtmosReplayCheckFailure? CheckSecondWorld(RecordedRun recorded)
         {
+            return RunAgain(recorded, AtmosReplayCheckKind.SecondWorld, "The second world");
+        }
+
+        public AtmosReplayCheckFailure? CheckWorkerCounts(RecordedRun recorded)
+        {
+            foreach (int workerCount in options.WorkerCounts)
+            {
+                using var scope = new AtmosWorkerCountScope(workerCount);
+                string subject = workerCount == 1
+                    ? "The world limited to 1 worker"
+                    : $"The world limited to {workerCount} workers";
+
+                if (RunAgain(recorded, AtmosReplayCheckKind.WorkerCount, subject) is { } failure)
+                    return failure;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        ///     Builds a new world, runs it like the recorded run, and compares it with the kept checkpoints. Each
+        ///     failure message starts with <paramref name="subject" />, which names the world.
+        /// </summary>
+        private AtmosReplayCheckFailure? RunAgain(RecordedRun recorded, AtmosReplayCheckKind kind, string subject)
+        {
             using var world = CreateWorld();
             var start = world.CaptureCheckpoint();
             if (start.ComputeStateHash() != recorded.Start.ComputeStateHash())
-                return SecondWorldFailure(recorded.Start, start, "The second world starts with a different state.");
+                return Failure(kind, recorded.Start, start, subject + " starts with a different state.");
 
             // Without recording, the operation sequence would not advance, and every position would differ.
             world.StartRecording();
@@ -415,23 +450,24 @@ public static class AtmosReplayCheck
                 var expected = recorded.Trail[trailIndex++];
                 var actual = world.CaptureCheckpoint();
                 if (actual.ComputeStateHash() != expected.ComputeStateHash())
-                    return SecondWorldFailure(expected, actual, $"The second world reaches a different state at tick {tick} of the run.");
+                    return Failure(kind, expected, actual, $"{subject} reaches a different state at tick {tick} of the run.");
             }
 
             world.StopRecording();
             var head = world.CaptureCheckpoint();
             return head.ComputeStateHash() == recorded.Head.ComputeStateHash()
                 ? null
-                : SecondWorldFailure(recorded.Head, head, "The second world ends in a different state.");
+                : Failure(kind, recorded.Head, head, subject + " ends in a different state.");
         }
 
-        private AtmosReplayCheckFailure SecondWorldFailure(
+        private AtmosReplayCheckFailure Failure(
+            AtmosReplayCheckKind kind,
             AtmosWorldCheckpoint expected,
             AtmosWorldCheckpoint actual,
             string message)
         {
             return new AtmosReplayCheckFailure(
-                AtmosReplayCheckKind.SecondWorld,
+                kind,
                 expected.Position,
                 expected.Diff(actual, options.MaxDifferences),
                 message);

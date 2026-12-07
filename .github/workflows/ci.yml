@@ -105,6 +105,7 @@ jobs:
           dotnet new console --framework net10.0 --output "$consumer"
           dotnet package add Numos.CoreSim --version "$(python3 eng/version.py get coresim)" --no-restore --project "$consumer"
           dotnet package add Numos.API.Dangerous --version "$(python3 eng/version.py get coresim)" --no-restore --project "$consumer"
+          dotnet package add Numos.Solvers --version "$(python3 eng/version.py get coresim)" --no-restore --project "$consumer"
           dotnet package add Numos.Serialization.FileSystem --version "$(python3 eng/version.py get coresim)" --no-restore --project "$consumer"
           dotnet package add Numos.Testing --version "$(python3 eng/version.py get coresim)" --no-restore --project "$consumer"
           dotnet package add Numos.Viewer --version "$(python3 eng/version.py get viewer)" --no-restore --project "$consumer"
@@ -116,6 +117,7 @@ jobs:
           using Numos.Serialization.FileSystem;
           using Numos.Testing;
 
+          Numos.Solvers.NumosModule.EnsureRegistered();
           using var simulation = new AtmosSimulation();
           _ = simulation.Dangerous();
           _ = typeof(NumosWorldReplaySerializer);

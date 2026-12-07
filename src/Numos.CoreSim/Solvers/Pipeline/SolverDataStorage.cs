@@ -1,10 +1,12 @@
+using System.Runtime.CompilerServices;
+
 namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
 ///     Transient solver data for one simulation, indexed by <see cref="SolverDataDescriptor.Id" />.
 /// </summary>
 /// <remarks>
-///     Callers serialize access. Host requests go through the kernel state gate, and built-in stages use the tick
+///     Callers serialize access. Host requests go through the kernel state gate, and stages use the tick
 ///     thread. Slot ids follow static-initialization order, so never iterate this storage in slot order for anything
 ///     that affects results. Code only looks up and clears slots.
 /// </remarks>
@@ -64,6 +66,24 @@ internal sealed class SolverDataStorage
             _values[slotId] = value;
 
         return value;
+    }
+
+    /// <summary>
+    ///     Gets the value in a slot without running a factory.
+    /// </summary>
+    /// <param name="slotId">The slot's <see cref="SolverDataDescriptor.Id" />.</param>
+    /// <returns>
+    ///     The cached value, or <see langword="null" /> when the slot is empty or its factory is still running.
+    /// </returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal object? TryGet(int slotId)
+    {
+        object?[] values = _values;
+        if ((uint)slotId >= (uint)values.Length)
+            return null;
+
+        object? value = values[slotId];
+        return ReferenceEquals(value, Creating) ? null : value;
     }
 
     /// <summary>

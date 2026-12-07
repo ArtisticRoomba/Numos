@@ -2,6 +2,8 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers.Transport;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -9,58 +11,14 @@ namespace Numos.API.Tests;
 public sealed class AtmosSimulationTests
 {
     [Test]
-    public void GetVoxelVelocity_DividesStoredMomentumByCurrentGasMass()
-    {
-        var config = new AtmosConfig
-        {
-            ReferenceMolarMass = 0.01f,
-            GasRegistry = [TestGases.Create("Light", molarMass: 0.002f), TestGases.Create("Unset")]
-        };
-
-        using var simulation = new AtmosSimulation(config, 2, 1, 1);
-        var chunk = simulation.CreateAndRegisterChunk(default);
-        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
-        // 3 mol × 0.002 + 2 mol × reference 0.01 = 0.026 kg.
-        simulation.AddGasToVoxel(chunk, 0, "Light", 3f, 300f);
-        simulation.AddGasToVoxel(chunk, 0, "Unset", 2f, 300f);
-        simulation.SetVoxelMomentum(chunk, 0, 0.052f, -0.013f, 0f);
-
-        var byIndex = simulation.GetVoxelVelocity(chunk, 0);
-        var byCoordinates = simulation.GetVoxelVelocity(chunk, 0, 0, 0);
-        var snapshot = simulation.GetVoxelSnapshot(chunk, 0);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(byIndex.X, Is.EqualTo(2f).Within(1e-4f));
-            Assert.That(byIndex.Y, Is.EqualTo(-0.5f).Within(1e-4f));
-            Assert.That(byIndex.Z, Is.Zero);
-            Assert.That(byCoordinates, Is.EqualTo(byIndex));
-            Assert.That(snapshot.VelocityX, Is.EqualTo(byIndex.X));
-            Assert.That(snapshot.VelocityY, Is.EqualTo(byIndex.Y));
-            Assert.That(simulation.GetVoxelVelocity(chunk, 1), Is.EqualTo(default(AtmosVoxelVelocity)));
-            Assert.That(
-                () => simulation.GetVoxelVelocity(chunk, 2, 0, 0),
-                Throws.TypeOf<ArgumentOutOfRangeException>());
-        });
-
-        // Adding gas at rest doubles the mass and halves the velocity without touching the stored momentum.
-        simulation.AddGasToVoxel(chunk, 0, "Light", 13f, 300f);
-        Assert.That(simulation.GetVoxelVelocity(chunk, 0).X, Is.EqualTo(1f).Within(1e-4f));
-
-        Assert.That(
-            simulation.TryGetChunkSnapshot(chunk, default, AtmosChunkSnapshotFields.Velocity, out var chunkSnapshot),
-            Is.True);
-
-        Assert.That(chunkSnapshot.VelocityX[0], Is.EqualTo(1f).Within(1e-4f));
-    }
-
-    [Test]
     public void AddGasToVoxel_ResolvesNamesUsingCurrentRegistrationOrder()
     {
         var config = new AtmosConfig
         {
             GasRegistry = [TestGases.Create("Second"), TestGases.Create("First")]
-        };
+        }
+            .WithTransport(0, NumosGasComponents.DefaultDiffusionCoefficient)
+            .WithTransport(1, NumosGasComponents.DefaultDiffusionCoefficient);
 
         using var simulation = new AtmosSimulation(config, 1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
@@ -102,6 +60,34 @@ public sealed class AtmosSimulationTests
             Assert.That(simulation.GetChunkSnapshot(chunk).Gases, Is.Empty);
             Assert.That(simulation.GetChunkSnapshot(chunk).Temperature, Is.EqualTo(before.Temperature));
         });
+    }
+
+    /// <summary>
+    ///     Each size check named <c>chunkWidth</c> whichever dimension was wrong.
+    /// </summary>
+    [TestCase(0, 1, 1, "chunkWidth", 0)]
+    [TestCase(1, -2, 1, "chunkHeight", -2)]
+    [TestCase(1, 1, 0, "chunkDepth", 0)]
+    [TestCase(65536, 1, 1, "chunkWidth", 65536)]
+    [TestCase(1, 65536, 1, "chunkHeight", 65536)]
+    [TestCase(1, 1, 70000, "chunkDepth", 70000)]
+    public void ABadChunkDimension_IsNamedWithItsValue(int width, int height, int depth, string name, int value)
+    {
+        Assert.That(
+            () => new AtmosSimulation(width, height, depth),
+            Throws.TypeOf<ArgumentOutOfRangeException>()
+                .With.Property(nameof(ArgumentOutOfRangeException.ParamName)).EqualTo(name)
+                .And.Property(nameof(ArgumentOutOfRangeException.ActualValue)).EqualTo(value));
+    }
+
+    [Test]
+    public void TooManyVoxels_NamesAllThreeDimensions()
+    {
+        Assert.That(
+            () => new AtmosSimulation(300, 300, 2),
+            Throws.TypeOf<ArgumentOutOfRangeException>()
+                .With.Message.Contains("chunkWidth 300").And.Message.Contains("chunkHeight 300")
+                .And.Message.Contains("chunkDepth 2"));
     }
 
     [TestCase("missing")]
@@ -249,12 +235,11 @@ public sealed class AtmosSimulationTests
     {
         var config = new TestAtmosConfig
         {
-            VacuumThreshold = 0f,
-            SleepDelay = float.MaxValue
+            SolverConfigurations = { new GasTransportConfig { VacuumThreshold = 0f, SleepDelay = float.MaxValue } }
         };
 
         using var simulation = new AtmosSimulation(config, 2, 1, 1);
-        simulation.World.Solvers.SetInterval(AtmosBuiltInSolvers.EulerFlow, 1);
+        simulation.World.Solvers.SetInterval(NumosStages.EulerFlow, 1);
         var chunk = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
         simulation.SetChunkClassification(chunk, new VoxelClassification(1));
         simulation.AddGasToVoxel(chunk, 0, "TestGas1", 2f, 300f);

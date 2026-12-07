@@ -57,19 +57,10 @@ internal sealed class SerializedMember
     /// </summary>
     public string WireName { get; }
 
-    /// <summary>
-    ///     Gets the wire id.
-    /// </summary>
     public int Id { get; }
 
-    /// <summary>
-    ///     Gets the member's <c>[NumosSerialize]</c>, for the named arguments the caller reads.
-    /// </summary>
     public AttributeData Attribute { get; }
 
-    /// <summary>
-    ///     Gets the codec the attribute names, or null.
-    /// </summary>
     public ITypeSymbol? Codec => StateSymbols.CodecOf(Attribute);
 
     /// <summary>
@@ -77,9 +68,6 @@ internal sealed class SerializedMember
     /// </summary>
     public bool Settable { get; }
 
-    /// <summary>
-    ///     Gets whether the member's accessor is <c>init</c>.
-    /// </summary>
     public bool InitOnly { get; }
 
     /// <summary>

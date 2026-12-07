@@ -516,6 +516,60 @@ public sealed class SolverAuthoringAnalyzerTests
     }
 
     [Test]
+    public void ViewInStructInstanceField_ReportsNothing()
+    {
+        string source = ClassSolver("""
+                                    public readonly struct Action
+                                    {
+                                        private readonly AtmosSolverChunk _chunk;
+                                        private readonly AtmosSolverChunks _chunks;
+
+                                        public Action(AtmosSolverChunk chunk, AtmosSolverChunks chunks)
+                                        {
+                                            _chunk = chunk;
+                                            _chunks = chunks;
+                                        }
+                                    }
+
+                                    public struct PrimaryConstructor(AtmosSolverChunk chunk)
+                                    {
+                                        private AtmosSolverChunk _chunk = chunk;
+                                    }
+
+                                    public struct PerCall
+                                    {
+                                        public AtmosWorldSolverContext? Context;
+                                        public AtmosSolverChunk Chunk { get; set; }
+                                    }
+                                    """,
+            "public sealed class Holder");
+
+        Assert.That(Run(source), Is.Empty);
+    }
+
+    [Test]
+    public void ViewInStaticStructFieldOrClassField_ReportsNumosSolver004()
+    {
+        string source = ClassSolver("""
+                                    public struct Holder
+                                    {
+                                        private static AtmosSolverChunk s_chunk;
+                                    }
+
+                                    public sealed class Box
+                                    {
+                                        private AtmosSolverChunk _chunk;
+                                    }
+                                    """,
+            "public sealed class Outer");
+
+        ImmutableArray<Diagnostic> diagnostics = Run(source);
+
+        Assert.That(Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSOLVER004", "NUMOSSOLVER004" }));
+        Assert.That(AnalyzerHarness.Spans(diagnostics), Is.EquivalentTo(new[] { "s_chunk", "_chunk" }));
+    }
+
+    [Test]
     public void ViewInLocalParameterComputedPropertyOrRefStruct_ReportsNothing()
     {
         string solver = ClassSolver("""
@@ -561,21 +615,21 @@ public sealed class SolverAuthoringAnalyzerTests
     }
 
     [Test]
-    public void DangerousViewFromHostCode_ReportsNumosSolver005AtTheCall()
+    public void DangerousFieldFromHostCode_ReportsNumosSolver005AtTheCall()
     {
         string source = DangerousHost("""
                                       public static void Seed(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
                                       {
                                           simulation.Dangerous().GetChunkField(chunk, field)[0] = 1f;
                                           AtmosDangerousApi api = simulation.Dangerous();
-                                          _ = api.GetChunk(chunk);
+                                          _ = api.GetChunkField(chunk, field);
                                       }
                                       """);
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
 
         Assert.That(Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSOLVER005", "NUMOSSOLVER005" }));
-        Assert.That(AnalyzerHarness.Spans(diagnostics), Is.EqualTo(new[] { "GetChunkField", "GetChunk" }));
+        Assert.That(AnalyzerHarness.Spans(diagnostics), Is.EqualTo(new[] { "GetChunkField", "GetChunkField" }));
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Severity), Has.All.EqualTo(DiagnosticSeverity.Warning));
         Assert.That(
             diagnostics[0].GetMessage(),
@@ -587,27 +641,29 @@ public sealed class SolverAuthoringAnalyzerTests
     }
 
     [Test]
-    public void DangerousViewInSolverCode_ReportsNothing()
+    public void DangerousFieldInSolverCode_ReportsNothing()
     {
         string host = DangerousHost("""
-                                    public static void Run(AtmosWorldSolverPipeline solvers, AtmosSimulation simulation, AtmosChunkHandle chunk)
+                                    public static void Run(AtmosWorldSolverPipeline solvers, AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
                                     {
-                                        solvers.Register("my-mod/seed", context => _ = simulation.Dangerous().GetChunk(chunk));
+                                        solvers.Register("my-mod/seed", context => _ = simulation.Dangerous().GetChunkField(chunk, field));
                                     }
                                     """);
         string solver = DangerousHost("""
                                       private readonly AtmosSimulation _simulation;
                                       private readonly AtmosChunkHandle _chunk;
+                                      private readonly ChunkField<float> _field;
 
-                                      public Solver(AtmosSimulation simulation, AtmosChunkHandle chunk)
+                                      public Solver(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
                                       {
                                           _simulation = simulation;
                                           _chunk = chunk;
+                                          _field = field;
                                       }
 
                                       public void Solve(AtmosWorldSolverContext context)
                                       {
-                                          _ = _simulation.Dangerous().GetChunk(_chunk);
+                                          _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
                                       }
                                       """,
             "public sealed class Solver : IAtmosWorldSolver");
@@ -616,24 +672,25 @@ public sealed class SolverAuthoringAnalyzerTests
     }
 
     [Test]
-    public void DangerousViewInCommandApply_ReportsNothingButOtherMethodsReport()
+    public void DangerousFieldInCommandApply_ReportsNothingButOtherMethodsReport()
     {
         // The class isn't a solver, so only the Apply{Name} rule keeps ApplyIgnite quiet.
         string source = DangerousHost("""
                                       private AtmosSimulation _simulation = null!;
                                       private AtmosChunkHandle _chunk;
+                                      private ChunkField<float> _field = null!;
 
                                       [SolverCommand]
                                       partial void Ignite(int strength);
 
                                       private void ApplyIgnite(int strength)
                                       {
-                                          _ = _simulation.Dangerous().GetChunk(_chunk);
+                                          _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
                                       }
 
                                       private void ApplyQuench(int strength)
                                       {
-                                          _ = _simulation.Dangerous().GetChunk(_chunk);
+                                          _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
                                       }
                                       """,
             "public sealed partial class Commands");

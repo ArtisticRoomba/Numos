@@ -1,5 +1,6 @@
 using Numos.API;
 using Numos.Maths;
+using Numos.Solvers;
 using Numos.Tests;
 
 namespace Numos.CoreSim.IntegrationTests;
@@ -64,8 +65,8 @@ public sealed class AdvectionParallelDeterminismTests
         string[] gasNames = DeterminismScenarios.AddSteppedGases(config, 8, "ParallelGas", 0.002f, 15f);
 
         var simulation = SimTestHelpers.CreateLegacySimulation(config, 8, 8, 8, tickRate);
-        simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.Thermodynamics, false);
-        simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.GasReactions, false);
+        simulation.World.Solvers.SetEnabled(NumosStages.Thermodynamics, false);
+        simulation.World.Solvers.SetEnabled(NumosStages.GasReactions, false);
 
         for (int chunkIndex = 0; chunkIndex < 4; chunkIndex++)
         {

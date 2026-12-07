@@ -13,7 +13,7 @@ public sealed class DimensionalAnalysisIntegrationTests
         var chunkType = assembly.GetType("Numos.CoreSim.AtmosChunk", true)!;
         var gasChannelType = assembly.GetType("Numos.CoreSim.GasChannel", true)!;
         var solverMathType = assembly.GetType("Numos.CoreSim.Solvers.AtmosSolverMath", true)!;
-        var configType = assembly.GetType("Numos.CoreSim.IAtmosConfig", true)!;
+        var configType = typeof(AtmosConfigSnapshot);
 
         var temperature = chunkType.GetField("Temperature")!;
         var pressure = chunkType.GetField("TotalPressure")!;
@@ -39,7 +39,7 @@ public sealed class DimensionalAnalysisIntegrationTests
     public void PublicQuantityMetadataSurvivesAliasErasure()
     {
         var temperature = typeof(AtmosConfig).GetProperty(nameof(AtmosConfig.GlobalTemperature))!;
-        var molarEnergy = typeof(GasProperties).GetField(nameof(GasProperties.MolarEnthalpyOfVaporization))!;
+        var molarMass = typeof(GasProperties).GetField(nameof(GasProperties.MolarMass))!;
 
         Assert.Multiple(() =>
         {
@@ -48,10 +48,10 @@ public sealed class DimensionalAnalysisIntegrationTests
                 temperature.GetCustomAttribute<QuantityAttribute>()?.Id,
                 Is.EqualTo("temperature"));
 
-            Assert.That(molarEnergy.FieldType, Is.EqualTo(typeof(float)));
+            Assert.That(molarMass.FieldType, Is.EqualTo(typeof(float)));
             Assert.That(
-                molarEnergy.GetCustomAttribute<QuantityAttribute>()?.Id,
-                Is.EqualTo("molarEnergy"));
+                molarMass.GetCustomAttribute<QuantityAttribute>()?.Id,
+                Is.EqualTo("molarMass"));
         });
     }
 

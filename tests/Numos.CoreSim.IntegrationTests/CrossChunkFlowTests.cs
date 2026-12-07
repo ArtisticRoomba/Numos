@@ -2,6 +2,8 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers.Transport;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -216,10 +218,8 @@ public sealed class CrossChunkFlowTests
     public void BoundaryDiffusion_WakesTargetWhenBulkFlowIsDisabled()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.DiffusionCoefficient = 0.1f;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var source = SimSetup.CreateIsolatedVoxel(simulation, default, 0, 0, 0, SimSetup.RoomId);
         var target = SimSetup.CreateIsolatedVoxel(simulation, Int3.PosX, 0, 0, 0, SimSetup.RoomId + 1);
@@ -260,8 +260,7 @@ public sealed class CrossChunkFlowTests
     public void BoundaryFlow_TransferKeepsSourceAwakeForSubsequentTicks()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.SleepDelay = 0f;
-        config.SleepEpsilon = 1f;
+        config.WithGasTransport(t => new(t) { SleepDelay = 0f, SleepEpsilon = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var source = SimSetup.CreateIsolatedVoxel(simulation, default, 0, 0, 0, SimSetup.RoomId);
         var target = SimSetup.CreateIsolatedVoxel(simulation, Int3.PosX, 0, 0, 0, SimSetup.RoomId + 1);
@@ -375,8 +374,8 @@ public sealed class CrossChunkFlowTests
                     sourceTemperatures[sourceIndex]);
             }
 
-            simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.Thermodynamics, false);
-            simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.GasReactions, false);
+            simulation.World.Solvers.SetEnabled(NumosStages.Thermodynamics, false);
+            simulation.World.Solvers.SetEnabled(NumosStages.GasReactions, false);
 
             AtmosChunkSnapshot[] initialSnapshots =
             [
@@ -705,7 +704,7 @@ public sealed class CrossChunkFlowTests
     {
         const int size = 3;
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, size, size, 1);
         var source = SimSetup.CreateIsolatedVoxel(simulation, new Int3(0, 0, 0), 1, 1, 0, SimSetup.RoomId);
         var target = SimSetup.CreateIsolatedVoxel(simulation, new Int3(0, 0, 1), 1, 1, 0, SimSetup.RoomId + 1);
@@ -844,8 +843,7 @@ public sealed class CrossChunkFlowTests
     public void VacuumCleanup_UsesPressurizedNeighborAcrossChunkBoundary()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.VacuumThreshold = 100f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f, VacuumThreshold = 100f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var pressurized = SimSetup.CreateOpenChunk(simulation, default);
         var lowPressure = SimSetup.CreateOpenChunk(simulation, Int3.PosX);
@@ -929,16 +927,151 @@ public sealed class CrossChunkFlowTests
     }
 
     /// <summary>
+    ///     The corner voxel of a full 4³ chunk has three outward faces into empty air chunks. At a bulk-flow
+    ///     coefficient of 0.5, each face asks for about 0.64 of the corner's gas. The faces must not each debit their
+    ///     share from the same snapshot, or else the corner goes negative and the vacuum path creates gas when it
+    ///     empties the voxel (bug B2). The second case diffuses only gas A, so a corner with negative A and
+    ///     positive B would lose B when it is emptied (bug B3).
+    /// </summary>
+    [TestCase(0.02f, 0.02f, 0.5f)]
+    [TestCase(50f, 0f, 0.98f)]
+    public void BoundaryFlow_CornerWithThreeOutwardFaces_NeverOverdraws(
+        float diffusionA, float diffusionB, float fractionA)
+    {
+        var config = new AtmosConfig
+        {
+            GasRegistry = [CreateGas("A", 20.8f), CreateGas("B", 29.1f)],
+            SolverConfigurations = { new GasTransportConfig { SleepDelay = 1e6f, BulkFlowCoefficient = 0.5f } }
+        }.WithTransport(0, diffusionA).WithTransport(1, diffusionB);
+
+        using var simulation = SimTestHelpers.CreateLegacySimulation(config, 4, 4, 4);
+        simulation.World.Solvers.SetEnabled(NumosStages.GasReactions, false);
+        var source = SimSetup.CreateOpenChunk(simulation, default);
+        AtmosChunkHandle[] neighbors =
+        [
+            SimSetup.CreateOpenChunk(simulation, Int3.PosX),
+            SimSetup.CreateOpenChunk(simulation, Int3.PosY),
+            SimSetup.CreateOpenChunk(simulation, Int3.PosZ)
+        ];
+
+        // One atmosphere at 293 K in each 1 m³ voxel.
+        const float voxelMoles = 41.59f;
+        for (ushort voxel = 0; voxel < 64; voxel++)
+        {
+            simulation.AddGasToVoxel(source, voxel, 0, fractionA * voxelMoles, 293f);
+            simulation.AddGasToVoxel(source, voxel, 1, (1f - fractionA) * voxelMoles, 293f);
+        }
+
+        AtmosChunkHandle[] chunks = [source, .. neighbors];
+        double[] before = SumPerGas(simulation, chunks);
+        for (int tick = 0; tick < 4; tick++)
+        {
+            simulation.Tick();
+            float lowest = chunks
+                .SelectMany(chunk => simulation.GetChunkSnapshot(chunk).Gases)
+                .SelectMany(gas => gas.Moles)
+                .Min();
+
+            Assert.That(lowest, Is.GreaterThanOrEqualTo(0f), $"tick {tick + 1}");
+        }
+
+        double[] after = SumPerGas(simulation, chunks);
+        Assert.Multiple(() =>
+        {
+            // Float rounding over the run stays near 1e-4 mol of the 1331 mol of each gas. The overdraw created
+            // about 10 mol.
+            Assert.That(after[0], Is.EqualTo(before[0]).Within(1e-2));
+            Assert.That(after[1], Is.EqualTo(before[1]).Within(1e-2));
+        });
+    }
+
+    /// <summary>
+    ///     The corner of a uniform 293 K chunk has three outward faces into void, and the overdraw guard drains it to
+    ///     about 1e-6 mol. Gas that leaves at the voxel's own temperature must leave that temperature unchanged. The
+    ///     corner must not compute <c>(C·T − Σ debits) / C_new</c>, because that difference is cancellation error over
+    ///     a near-zero heat capacity and gave about 517 K.
+    /// </summary>
+    [Test]
+    public void BoundaryFlow_CornerDrainedIntoVoid_KeepsItsTemperature()
+    {
+        var config = new AtmosConfig
+        {
+            GasRegistry = [CreateGas("A", 20.8f), CreateGas("B", 29.1f)],
+            SolverConfigurations = { new GasTransportConfig { SleepDelay = 1e6f, BulkFlowCoefficient = 0.5f } }
+        }.WithTransport(0, 50f).WithTransport(1, 50f);
+
+        using var simulation = SimTestHelpers.CreateLegacySimulation(config, 4, 4, 4);
+        simulation.World.Solvers.SetEnabled(NumosStages.GasReactions, false);
+        var source = SimSetup.CreateOpenChunk(simulation, default);
+        var voidRoom = new VoxelClassification(VoxelClassification.RoomVoid);
+        SimSetup.CreateOpenChunk(simulation, Int3.PosX, voidRoom);
+        SimSetup.CreateOpenChunk(simulation, Int3.PosY, voidRoom);
+        SimSetup.CreateOpenChunk(simulation, Int3.PosZ, voidRoom);
+
+        const float voxelMoles = 41.59f;
+        for (ushort voxel = 0; voxel < 64; voxel++)
+        {
+            simulation.AddGasToVoxel(source, voxel, 0, 0.5f * voxelMoles, 293f);
+            simulation.AddGasToVoxel(source, voxel, 1, 0.5f * voxelMoles, 293f);
+        }
+
+        // Every voxel is at 293 K and nothing hotter or colder arrives, so every transfer has a zero temperature
+        // difference and each gas-bearing voxel must stay at exactly 293 K.
+        const int corner = 3 + 4 * 3 + 16 * 3;
+        float lowestGasBearingCornerMoles = float.MaxValue;
+        for (int tick = 0; tick < 4; tick++)
+        {
+            simulation.Tick();
+            var snapshot = simulation.GetChunkSnapshot(source);
+            float cornerMoles = snapshot.Gases.Sum(gas => gas.Moles[corner]);
+            if (cornerMoles > 0f)
+                lowestGasBearingCornerMoles = MathF.Min(lowestGasBearingCornerMoles, cornerMoles);
+
+            for (int voxel = 0; voxel < 64; voxel++)
+            {
+                if (snapshot.Gases.Sum(gas => gas.Moles[voxel]) > 0f)
+                    Assert.That(snapshot.Temperature[voxel], Is.EqualTo(293f), $"tick {tick + 1}, voxel {voxel}");
+            }
+        }
+
+        // Guard the setup: the corner must hold a trace of gas after some tick, or the test checks nothing.
+        Assert.That(lowestGasBearingCornerMoles, Is.LessThan(1e-3f));
+    }
+
+    private static GasProperties CreateGas(string name, float molarHeatCapacity)
+    {
+        return new GasProperties
+        {
+            Name = name,
+            MolarHeatCapacityAtConstantVolume = molarHeatCapacity,
+            MolarMass = 0.029f
+        };
+    }
+
+    private static double[] SumPerGas(AtmosSimulation simulation, AtmosChunkHandle[] chunks)
+    {
+        var sums = new double[2];
+        foreach (AtmosChunkHandle chunk in chunks)
+        {
+            foreach (var gas in simulation.GetChunkSnapshot(chunk).Gases)
+            {
+                foreach (float moles in gas.Moles)
+                    sums[gas.GasId] += moles;
+            }
+        }
+
+        return sums;
+    }
+
+    /// <summary>
     ///     Bulk flow off and only First diffusing, so the only thing that can move First across the boundary is
     ///     its own diffusion term.
     /// </summary>
     private static AtmosConfig CreateTraceDiffusionConfig()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.DiffusionCoefficient = 0.1f;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         return config;
     }
 }

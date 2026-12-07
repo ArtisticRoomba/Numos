@@ -214,14 +214,19 @@ public sealed class AtmosSolverStorageRollbackTests
         });
     }
 
+    /// <summary>
+    ///     A <c>GetChunkField</c> call for a rollback field advances the revision, so a conditional snapshot at the
+    ///     old version sees the write made through the array it returned. An array kept past a snapshot does not
+    ///     advance it again, which is why the docs tell the host to call again for each batch of writes.
+    /// </summary>
     [Test]
-    public void ConditionalSnapshots_ObserveCapturedWritesWithoutChangingPhysicalVersions()
+    public void ConditionalSnapshots_SeeWritesThroughEachDangerousCall()
     {
         using var simulation = new AtmosSimulation(1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
-        FlatArray<int> values = simulation.Dangerous().GetChunkField(chunk, Counter);
+        FlatArray<int> kept = simulation.Dangerous().GetChunkField(chunk, Counter);
         var first = simulation.GetChunkSnapshot(chunk);
-        values[0] = 42;
+        simulation.Dangerous().GetChunkField(chunk, Counter)[0] = 42;
 
         Assert.That(
             simulation.TryGetChunkSnapshot(
@@ -232,7 +237,7 @@ public sealed class AtmosSolverStorageRollbackTests
             Is.True);
 
         Assert.That(updated.SolverArrays.Single().CopyValues<int>()[0], Is.EqualTo(42));
-        Assert.That(updated.Version, Is.EqualTo(first.Version));
+        Assert.That(updated.Version, Is.Not.EqualTo(first.Version));
         Assert.That(updated.HasFields(AtmosChunkSnapshotFields.SolverArrays), Is.True);
         Assert.That(updated.Temperature, Is.Empty);
 
@@ -240,9 +245,12 @@ public sealed class AtmosSolverStorageRollbackTests
             [new AtmosChunkSnapshotRequest(chunk.Position, first.Version, AtmosChunkSnapshotFields.SolverArrays)]);
 
         Assert.That(batch.ChangedChunks.Single().SolverArrays.Single().CopyValues<int>()[0], Is.EqualTo(42));
+
+        kept[0] = 43;
         Assert.That(
-            simulation.TryGetChunkSnapshot(chunk, first.Version, AtmosChunkSnapshotFields.Temperature, out _),
-            Is.False);
+            simulation.TryGetChunkSnapshot(chunk, updated.Version, AtmosChunkSnapshotFields.SolverArrays, out _),
+            Is.False,
+            "a write through a kept array does not advance the revision");
 
         simulation.TryGetChunkSnapshot(chunk, default, AtmosChunkSnapshotFields.Temperature, out var physicalOnly);
         Assert.That(physicalOnly.SolverArrays, Is.Empty);

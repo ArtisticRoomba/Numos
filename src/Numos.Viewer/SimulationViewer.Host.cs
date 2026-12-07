@@ -134,7 +134,7 @@ public partial class SimulationViewer
         _document.PresentationConfig = config;
         var visualizations = VisualizationRegistry.CreateDefault(config);
         _configureVisualizations?.Invoke(visualizations);
-        _document.FrameBuilder = new SimulationFrameBuilder(config, visualizations);
+        _document.FrameBuilder = new SimulationFrameBuilder(config, visualizations, NumosToolDefaults.TryGetVelocity);
         if (!visualizations.Methods.Any(method =>
                 string.Equals(method.Id, _currentVisualizationId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -142,7 +142,7 @@ public partial class SimulationViewer
         }
 
         foreach (var surface in _document.Surfaces)
-            surface.Builder = new SimulationFrameBuilder(config, visualizations);
+            surface.Builder = new SimulationFrameBuilder(config, visualizations, NumosToolDefaults.TryGetVelocity);
     }
 
     /// <summary>

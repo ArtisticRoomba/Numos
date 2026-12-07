@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using JetBrains.Annotations;
 using Numos.Collections;
 using Numos.CoreSim.Replay;
@@ -66,6 +67,17 @@ public sealed partial class AtmosSimulation
     {
         ArgumentNullException.ThrowIfNull(key);
         ThrowIfDisposed();
+        // Every value under a key comes from that key's factory, so a hit is always a T.
+        if (_kernel.TryGetTickSolverData(key.Descriptor) is { } cached)
+            return Unsafe.As<T>(cached);
+
+        return GetSolverDataLocked(key);
+    }
+
+    // Out of line, so the lookup on the tick thread keeps a small frame.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T GetSolverDataLocked<T>(SolverDataKey<T> key) where T : class
+    {
         if (World.IsTickExecuting && !Monitor.IsEntered(_kernel.StateGate))
         {
             throw new InvalidOperationException(
@@ -216,8 +228,9 @@ public sealed partial class AtmosSimulation
     ///     </para>
     ///     <para>
     ///         The write creates the field's storage in the chunk when it has none, as <see cref="AtmosSolverChunk.Get{T}" />
-    ///         does. It does not wake a sleeping chunk and does not advance the chunk's revision. Creating the storage
-    ///         is the exception: it advances the revision once.
+    ///         does. It advances the chunk's revision, so a stage that caches work per revision sees the new values.
+    ///         It does not wake a sleeping chunk. Call <see cref="WakeChunk" /> after a write that must make a
+    ///         sleeping chunk run again.
     ///     </para>
     ///     <para>
     ///         A call from a solver callback on the tick's thread applies and is not recorded, because replay reruns

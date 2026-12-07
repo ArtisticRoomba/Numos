@@ -278,6 +278,10 @@ public sealed partial class WorkbenchHost
         }
 
         cache.Snapshots = map;
+        var diagnostics = NumosToolDefaults.GetStageDiagnostics(simulation);
+        if (cache.Frame?.StageDiagnostics is { } previous && previous.SequenceEqual(diagnostics))
+            diagnostics = previous;
+
         var frame = new WorkbenchSimulationFrame
         {
             Id = simulation.Id,
@@ -287,7 +291,7 @@ public sealed partial class WorkbenchHost
             ChunkHandles = cache.Handles,
             Snapshots = map,
             SnapshotTickCount = batch.TickCount,
-            FlowDiagnostics = simulation.LastFlowDiagnostics
+            StageDiagnostics = diagnostics
         };
 
         if (cache.Frame != null && cache.Frame.Equals(frame))

@@ -13,7 +13,8 @@ namespace Numos.CoreSim.Replay;
 ///         Time, configuration, and the solver pipeline belong to the world, so they live in the containing world
 ///         checkpoint rather than here. Restore uses this data with an existing compatible simulation, so host
 ///         integrations and custom solver implementations stay in place. The checkpoint excludes delegates,
-///         detached mixture identity, presentation state, and other host-owned state.
+///         detached mixture identity, presentation state, and other host-owned state. It includes the simulation's
+///         <c>[SimulationComponent]</c> state in <see cref="SimulationComponents" />.
 ///     </para>
 ///     <para>
 ///         Generated from the kernel's <see cref="NumosSerializeAttribute" /> members. The chunk list is capture-only:
@@ -27,24 +28,18 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     Identifies the in-memory checkpoint schema used to interpret this data.
     /// </summary>
     /// <remarks>
-    ///     Version 7 added the three per-voxel momentum arrays to every chunk checkpoint. Version 8 writes each chunk as
-    ///     a field-id state payload and hashes it with the same encoding as the wire.
-    ///     Version 9 derives each field id from the member name. Version 10 generates the checkpoint from the
-    ///     kernel's and chunk's <c>[NumosSerialize]</c> members. Version 11 adds the Euler settle count.
-    ///     Version 12 adds the per-chunk Euler momentum scale.
+    ///     The version history of the grid checkpoint is in <c>docs/deterministic_replay.md</c>, under "Checkpoints
+    ///     store continuation state".
     /// </remarks>
-    public const int CurrentFormatVersion = 12;
+    public const int CurrentFormatVersion = 13;
 
     /// <summary>
     ///     Identifies the structural and deterministic-math contract required to restore this data.
     /// </summary>
     /// <remarks>
-    ///     Version 4 goes with format 7: the momentum arrays are part of the hashed chunk state, so a version-3
-    ///     digest can never match one computed here even for a world with no momentum anywhere. Version 5 goes with
-    ///     format 11: the Euler settle count decides which ticks run the settle pass, so it is part of the hashed state.
-    ///     Version 6 hashes the grid with XxHash3 (64-bit, seed 0), so no version-5 digest matches one computed here.
+    ///     The version history is in <c>docs/deterministic_replay.md</c>, next to the format history.
     /// </remarks>
-    public const int CurrentCompatibilityVersion = 6;
+    public const int CurrentCompatibilityVersion = 7;
 
     // Every member is immutable once constructed, so the digest only needs computing once. The flag is written after
     // the digest so a reader that sees it set also sees the digest.
@@ -65,6 +60,20 @@ public sealed partial class AtmosSimulationCheckpoint
     /// </summary>
     [NumosSerialize]
     public int CompatibilityVersion { get; private set; } = CurrentCompatibilityVersion;
+
+    /// <summary>
+    ///     Gets the state of every simulation component the simulation held, in ordinal key order.
+    /// </summary>
+    /// <remarks>
+    ///     A restore writes each entry into the receiving simulation's component in place, creates a missing one from
+    ///     the component catalog, and drops a component the list lacks. Every key must be registered there.
+    /// </remarks>
+    [NumosSerialize]
+    public IReadOnlyList<AtmosComponentCheckpoint> SimulationComponents
+    {
+        get;
+        internal set => field = StateArray.Wrap(value);
+    } = StateArray<AtmosComponentCheckpoint>.Empty;
 
     /// <summary>
     ///     Bytes in copied chunk and solver arrays, excluding managed object headers and keys.
@@ -99,12 +108,45 @@ public sealed partial class AtmosSimulationCheckpoint
         if (CompatibilityVersion != CurrentCompatibilityVersion)
             throw new InvalidDataException("The simulation checkpoint compatibility version is unsupported.");
 
-        if (EulerSettleTicks < 0)
-            throw new InvalidDataException("The Euler settle count cannot be negative.");
+        // The key catalog lives in Numos.API, which checks each key when it decodes a world checkpoint and again on
+        // restore.
+        string? previous = null;
+        foreach (var component in SimulationComponents)
+        {
+            if (string.IsNullOrWhiteSpace(component.Key) ||
+                previous is not null && string.CompareOrdinal(previous, component.Key) >= 0)
+            {
+                throw new InvalidDataException(
+                    "The simulation checkpoint's components have a blank key, a duplicate key, or the wrong order.");
+            }
 
-        if (EulerSweepPhase is < 0 or >= 6)
-            throw new InvalidDataException("The Euler sweep phase must be in [0, 6).");
+            previous = component.Key;
+        }
     }
+}
+
+/// <summary>
+///     Holds the state of one simulation component as written by its generated state walker.
+/// </summary>
+/// <param name="Key">The <c>[SimulationComponent]</c> key.</param>
+/// <param name="State">
+///     The component's state payload: its marked members as field-id records, the same encoding solver state uses.
+///     Opaque without the component class, so the state hash covers these bytes as they are.
+/// </param>
+public readonly partial record struct AtmosComponentCheckpoint(
+    [property: NumosSerialize] string Key,
+    [property: NumosSerialize] ReadOnlyMemory<byte> State)
+{
+    /// <summary>
+    ///     Gets the schema fingerprint of the component class that wrote <see cref="State" />, or 0 when it was not
+    ///     recorded.
+    /// </summary>
+    /// <remarks>
+    ///     A restore compares it with the fingerprint of the class registered for <see cref="Key" />. A difference
+    ///     does not stop the restore.
+    /// </remarks>
+    [NumosSerialize]
+    public ulong SchemaFingerprint { get; init; }
 }
 
 /// <summary>
@@ -131,7 +173,18 @@ public sealed partial class AtmosChunkCheckpoint
     public long PayloadBytes => FlatArrayPayloadBytes +
                                 ActiveAirIndices.Count * 2L +
                                 Gases.Sum(static gas => 4L + gas.Moles.Count * 4L) +
-                                SolverArrays.Sum(static array => array.PayloadBytes);
+                                SolverArraysPayloadBytes();
+
+    // An indexed loop, since an enumerator over a nonempty list allocates and a save sums every chunk.
+    private long SolverArraysPayloadBytes()
+    {
+        IReadOnlyList<AtmosSolverArraySnapshot> arrays = SolverArrays;
+        long bytes = 0;
+        for (int index = 0; index < arrays.Count; index++)
+            bytes += arrays[index].PayloadBytes;
+
+        return bytes;
+    }
 
     /// <summary>
     ///     Creates a new live chunk holding this checkpoint's state, for a chunk the receiving grid doesn't have.
@@ -160,10 +213,6 @@ public sealed partial class AtmosChunkCheckpoint
         Span<bool> isVacuum = live.IsVacuum.AsSpan();
         for (int index = 0; index < pressures.Length; index++)
             isVacuum[index] = pressures[index] <= 0f;
-
-        // Data saved before the Euler momentum scale existed decodes it as 0. Real momentum is a scale of 1.
-        if (!(live.EulerMomentumScale >= 1f))
-            live.EulerMomentumScale = 1f;
 
         live.MarkChanged();
     }

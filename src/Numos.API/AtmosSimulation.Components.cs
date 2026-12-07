@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Numos.CoreSim;
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
@@ -40,17 +41,11 @@ public sealed partial class AtmosSimulation
     [NumosIgnore]
     private readonly SortedList<string, SimulationComponentSlot> _components = new(StringComparer.Ordinal);
 
-    /// <summary>
-    ///     Gets whether the simulation holds at least one simulation component.
-    /// </summary>
-    internal bool HasComponents
-    {
-        get
-        {
-            lock (_components)
-                return _components.Count > 0;
-        }
-    }
+    // A copy of the slots that the lookups search without the lock. Every change to _components publishes a new copy
+    // while it holds the lock, so a reader sees the slots of one moment. A stage reads components on every run, and
+    // the locked sorted-list search costs about 400 instructions.
+    [NumosIgnore]
+    private SimulationComponentSlot[] _publishedComponents = [];
 
     /// <summary>
     ///     Gets this simulation's <typeparamref name="T" /> component, and creates it on first use.
@@ -136,6 +131,7 @@ public sealed partial class AtmosSimulation
 
                 _ = Cast<T>(removed);
                 _components.Remove(key);
+                PublishComponents();
             }
 
             World.RecordComponentRemoved(this, removed);
@@ -186,7 +182,7 @@ public sealed partial class AtmosSimulation
         lock (World.Gate)
         {
             ThrowIfDisposed();
-            if (FindComponentSlot(key) is not { } slot)
+            if (FindPublishedComponent(key) is not { } slot)
             {
                 component = null;
                 members = [];
@@ -205,6 +201,9 @@ public sealed partial class AtmosSimulation
     internal T GetOrCreateComponent<T>() where T : class, ISimulationComponentDefinition<T>
     {
         string key = T.ComponentKey;
+        if (FindPublishedComponent(key) is { } published)
+            return Cast<T>(published);
+
         lock (_components)
         {
             if (_components.TryGetValue(key, out SimulationComponentSlot? slot))
@@ -214,6 +213,7 @@ public sealed partial class AtmosSimulation
             SimulationComponentCatalog.Register<T>();
             T created = T.CreateComponent();
             _components.Add(key, new SimulationComponentSlot(key, created));
+            PublishComponents();
             return created;
         }
     }
@@ -223,13 +223,10 @@ public sealed partial class AtmosSimulation
     /// </summary>
     internal bool TryGetComponentCore<T>([NotNullWhen(true)] out T? component) where T : class, ISimulationComponentDefinition<T>
     {
-        lock (_components)
+        if (FindPublishedComponent(T.ComponentKey) is { } slot)
         {
-            if (_components.TryGetValue(T.ComponentKey, out SimulationComponentSlot? slot))
-            {
-                component = Cast<T>(slot);
-                return true;
-            }
+            component = Cast<T>(slot);
+            return true;
         }
 
         component = null;
@@ -237,22 +234,33 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Copies the slots in ordinal key order.
+    ///     Captures every component's state in ordinal key order, for this simulation's grid checkpoint.
     /// </summary>
-    internal SimulationComponentSlot[] CopyComponentSlots()
+    internal AtmosComponentCheckpoint[] CaptureComponentCheckpoints()
     {
-        lock (_components)
-            return [.._components.Values];
+        ReadOnlySpan<SimulationComponentSlot> slots = PublishedComponentSlots;
+        if (slots.IsEmpty)
+            return [];
+
+        var entries = new AtmosComponentCheckpoint[slots.Length];
+        var sink = StateBinarySink.Rent(256);
+        for (int index = 0; index < slots.Length; index++)
+        {
+            var slot = slots[index];
+            entries[index] = new AtmosComponentCheckpoint(slot.Key, StateEditBaseline.Capture(slot.Instance, ref sink))
+            {
+                SchemaFingerprint = AtmosWorld.SchemaReport.FingerprintOf(slot.Instance),
+            };
+        }
+
+        sink.Return();
+        return entries;
     }
 
     /// <summary>
-    ///     Finds the slot that holds <paramref name="key" />, or <see langword="null" />.
+    ///     Gets the published slots in ordinal key order, without the lock or a copy.
     /// </summary>
-    internal SimulationComponentSlot? FindComponentSlot(string key)
-    {
-        lock (_components)
-            return _components.GetValueOrDefault(key);
-    }
+    internal ReadOnlySpan<SimulationComponentSlot> PublishedComponentSlots => Volatile.Read(ref _publishedComponents);
 
     /// <summary>
     ///     Replaces every component with <paramref name="slots" />. A restore calls this once its fallible phase has
@@ -265,6 +273,8 @@ public sealed partial class AtmosSimulation
             _components.Clear();
             foreach (var slot in slots.Values)
                 _components.Add(slot.Key, slot);
+
+            PublishComponents();
         }
     }
 
@@ -276,11 +286,10 @@ public sealed partial class AtmosSimulation
     /// <exception cref="InvalidDataException">The payload is malformed.</exception>
     internal void SetComponentState(string key, ReadOnlySpan<byte> payload, IGasRegistry gases)
     {
-        string owner = $"simulation component '{key}'";
-        SimulationComponentSlot? slot = FindComponentSlot(key);
+        SimulationComponentSlot? slot = FindPublishedComponent(key);
         if (slot is not null)
         {
-            StateEditBaseline.Restore(slot.Instance, payload, gases, owner);
+            StateEditBaseline.Restore(slot.Instance, payload, gases, "simulation component", key);
             return;
         }
 
@@ -288,9 +297,12 @@ public sealed partial class AtmosSimulation
             throw new InvalidOperationException(SimulationComponentCatalog.DescribeUnknown(key));
 
         // Added only once the payload reads, so a failure leaves the simulation without the component.
-        StateEditBaseline.Restore(created, payload, gases, owner);
+        StateEditBaseline.Restore(created, payload, gases, "simulation component", key);
         lock (_components)
+        {
             _components.Add(key, new SimulationComponentSlot(key, created));
+            PublishComponents();
+        }
     }
 
     /// <summary>
@@ -299,13 +311,43 @@ public sealed partial class AtmosSimulation
     internal bool RemoveComponentSlot(string key)
     {
         lock (_components)
-            return _components.Remove(key);
+        {
+            bool removed = _components.Remove(key);
+            PublishComponents();
+            return removed;
+        }
     }
 
     private void ClearComponents()
     {
         lock (_components)
+        {
             _components.Clear();
+            PublishComponents();
+        }
+    }
+
+    /// <summary>
+    ///     Publishes a copy of <see cref="_components" />. Call it after each change, while you hold the lock.
+    /// </summary>
+    private void PublishComponents()
+    {
+        Volatile.Write(ref _publishedComponents, [.._components.Values]);
+    }
+
+    /// <summary>
+    ///     Finds the slot that holds <paramref name="key" /> in the published copy, without the lock, or
+    ///     <see langword="null" />.
+    /// </summary>
+    internal SimulationComponentSlot? FindPublishedComponent(string key)
+    {
+        foreach (SimulationComponentSlot slot in Volatile.Read(ref _publishedComponents))
+        {
+            if (string.Equals(slot.Key, key))
+                return slot;
+        }
+
+        return null;
     }
 
     private static T Cast<T>(SimulationComponentSlot slot) where T : class, ISimulationComponentDefinition<T>

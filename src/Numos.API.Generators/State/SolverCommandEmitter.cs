@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.Common;
 
@@ -31,7 +30,12 @@ internal static class SolverCommandEmitter
         EmitInvokeCommand(writer, model);
         writer.CloseTypeChain(model.Type);
         writer.CloseNamespace(model.Type);
-        EmitWireNames(writer, model);
+        writer.EmitNameRegistration(
+            model.TypeName,
+            "SolverCommandNames_",
+            "RegisterCommandNames",
+            "Replay errors print command names, which must be registered before any replay runs.",
+            model.Commands.Select(static command => command.WireName).ToArray());
         return writer.ToString();
     }
 
@@ -175,7 +179,7 @@ internal static class SolverCommandEmitter
         }
 
         writer.Line("default:");
-        if (hook.IsOverride)
+        if (hook.CallsBase)
         {
             writer.Line("    return base." + HookName + "(command, payload, gases, out thrown);");
         }
@@ -266,41 +270,5 @@ internal static class SolverCommandEmitter
             arguments = new[] { "__numosScope.World" }.Concat(arguments);
 
         return "this." + command.ApplyName + "(" + string.Join(", ", arguments) + ");";
-    }
-
-    /// <summary>
-    ///     Writes a module initializer that registers the wire names, so a replay error names the command instead of
-    ///     its id. Goes after the type, at the top level of the file.
-    /// </summary>
-    /// <remarks>
-    ///     The initializer lives in its own top-level class, because the solver may be private or nested. A hash of the
-    ///     type name keeps the class name unique.
-    /// </remarks>
-    private static void EmitWireNames(CodeWriter writer, SolverCommandTypeModel model)
-    {
-        ulong hash = 14695981039346656037;
-        foreach (char character in model.TypeName)
-        {
-            hash ^= character;
-            hash *= 1099511628211;
-        }
-
-        writer.Line();
-        writer.OpenModuleInitializer(
-            "Numos.CoreSim.State.Generated",
-            "SolverCommandNames_" + hash.ToString("X16", CultureInfo.InvariantCulture),
-            "RegisterCommandNames",
-            "Replay errors print command names, which must be registered before any replay runs.");
-
-        writer.Line(Advanced + "NumosState.RegisterFieldNames(");
-        for (int index = 0; index < model.Commands.Count; index++)
-        {
-            string literal = SymbolDisplay.FormatLiteral(model.Commands[index].WireName, true);
-            writer.Line("    " + literal + (index < model.Commands.Count - 1 ? "," : ");"));
-        }
-
-        writer.Close();
-        writer.Close();
-        writer.Close();
     }
 }

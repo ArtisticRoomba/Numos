@@ -30,7 +30,7 @@ namespace Numos.API;
 /// </remarks>
 /// <example>
 ///     <code>
-///     [AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20,
+///     [AtmosSolver("my-mod/fire", After = "my-mod/heat", RunsPerSecond = 20,
 ///         Neighbors = AtmosSolverNeighbors.All)]
 ///     public sealed partial class FireSolver : IAtmosWorldSolver
 ///     {
@@ -63,8 +63,8 @@ public sealed class AtmosSolverAttribute(string name) : Attribute
     ///     Gets or sets how many times a second the stage runs, or zero to leave the rate unset.
     /// </summary>
     /// <remarks>
-    ///     Numos converts the rate to a tick interval with the world's tick rate, as it does for built-in stages. A
-    ///     rate above the tick rate gives an interval of one tick.
+    ///     Numos converts the rate to a tick interval with the world's tick rate. A rate that is more than the tick
+    ///     rate gives an interval of one tick.
     /// </remarks>
     public int RunsPerSecond { get; set; }
 
@@ -86,6 +86,33 @@ public sealed class AtmosSolverAttribute(string name) : Attribute
     ///     (<c>NUMOSSOLVER019</c>).
     /// </remarks>
     public AtmosSolverNeighbors Neighbors { get; set; }
+
+    /// <summary>
+    ///     Gets or sets a one-line description of what the stage does, or <see langword="null" /> for none. Tools show
+    ///     it next to the stage name.
+    /// </summary>
+    public string? Description { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the stage that hands data to this one within a tick, or <see langword="null" /> for none.
+    /// </summary>
+    /// <remarks>
+    ///     Set it when this stage reads data that the named stage produces on the same tick, so both must run at one
+    ///     interval. Numos does not enforce it, and tools warn when the two intervals differ. See
+    ///     <see cref="AtmosSolverDescriptor.SharesIntervalWith" />.
+    /// </remarks>
+    public string? SharesIntervalWith { get; set; }
+
+    /// <summary>
+    ///     Gets or sets the keys of the solver configurations the stage reads, or <see langword="null" /> for none.
+    /// </summary>
+    /// <remarks>
+    ///     Tools use them to show the configurations' members with the stage, in the order listed here. List the
+    ///     stage's main configuration first. Several stages can name one key. Numos does not check that a key is
+    ///     registered. A blank or repeated key is a compile error. See
+    ///     <see cref="AtmosSolverDescriptor.Configurations" />.
+    /// </remarks>
+    public string[]? Configurations { get; set; }
 }
 
 /// <summary>

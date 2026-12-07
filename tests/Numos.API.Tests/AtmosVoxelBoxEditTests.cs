@@ -1,9 +1,10 @@
-using System.Numerics;
+using Numos.API.Dangerous;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -12,6 +13,12 @@ public sealed class AtmosVoxelBoxEditTests
 {
     private static readonly Int3 Dimensions = new(4, 4, 1);
 
+    private static readonly ChunkField<float> VacuumCleared =
+        ChunkField<float>.Register("tests/voxel-box/vacuum-cleared", rollback: true, clearOnVacuum: true);
+
+    private static readonly ChunkField<float> VacuumKept =
+        ChunkField<float>.Register("tests/voxel-box/vacuum-kept", rollback: true);
+
     private static AtmosSimulation CreateSimulation()
     {
         return new AtmosSimulation(
@@ -19,11 +26,11 @@ public sealed class AtmosVoxelBoxEditTests
             {
                 GasRegistry =
                 [
-                    new GasProperties { Name = "A", DiffusionCoefficient = 0.02f, MolarMass = 0.029f },
+                    new GasProperties { Name = "A", MolarMass = 0.029f },
                     new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 32f, MolarMass = 0.044f }
                 ],
-                SleepDelay = 0.5f
-            },
+                SolverConfigurations = { new GasTransportConfig { SleepDelay = 0.5f } }
+            }.WithTransport(0, 0.02f),
             Dimensions.X,
             Dimensions.Y,
             Dimensions.Z);
@@ -107,30 +114,6 @@ public sealed class AtmosVoxelBoxEditTests
                 foreach (var voxel in voxels)
                     simulation.AddGasToVoxel(chunk, voxel, gas.GasId, gas.Moles, gasTemperature);
             }
-
-            if (edit.Velocity is { } velocity)
-            {
-                var config = simulation.World.Config;
-                Assert.That(simulation.TryGetChunkSnapshot(
-                    chunk,
-                    default,
-                    AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.VoxelClassification,
-                    out var gases));
-
-                foreach (var voxel in voxels)
-                {
-                    if (IsSolidOrVoid(gases, voxel))
-                        continue;
-
-                    float mass = FlowFieldMath.GetDensity(gases.Gases, voxel, new AtmosConfig(config)) *
-                                 config.GetVoxelVolume();
-
-                    if (!(mass > 0f))
-                        continue;
-
-                    simulation.SetVoxelMomentum(chunk, voxel, mass * velocity.X, mass * velocity.Y, mass * velocity.Z);
-                }
-            }
         }
     }
 
@@ -149,17 +132,15 @@ public sealed class AtmosVoxelBoxEditTests
                 ClearGas = true,
                 TemperatureK = 301f,
                 Gases = [new AtmosGasAmount(1, 0.5f), new AtmosGasAmount(0, 0.25f)],
-                GasTemperatureK = 311f,
-                Velocity = new Vector3(1.5f, -2.5f, 0.5f)
+                GasTemperatureK = 311f
             }).SetName("AllParts");
 
         yield return new TestCaseData(
             new AtmosVoxelBoxEdit
             {
                 Gases = [new AtmosGasAmount(0, 1f)],
-                GasTemperatureK = 280f,
-                Velocity = new Vector3(3f, 0f, 0f)
-            }).SetName("GasAndVelocityOverExistingGas");
+                GasTemperatureK = 280f
+            }).SetName("GasOverExistingGas");
 
         yield return new TestCaseData(
             new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, TemperatureK = 320f })
@@ -211,6 +192,33 @@ public sealed class AtmosVoxelBoxEditTests
     }
 
     [Test]
+    public void ClearGas_ResetsVacuumFieldsEvenWhenTheEditAddsGasBack()
+    {
+        using var simulation = CreateSimulation();
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+        simulation.AddGasToVoxel(chunk, 0, 0, 2f, 300f);
+        var cleared = simulation.Dangerous().GetChunkField(chunk, VacuumCleared);
+        var kept = simulation.Dangerous().GetChunkField(chunk, VacuumKept);
+        cleared.AsSpan().Fill(5f);
+        kept.AsSpan().Fill(5f);
+
+        simulation.EditVoxelBox(
+            new Int3(0, 0, 0),
+            new Int3(1, 0, 0),
+            new AtmosVoxelBoxEdit { ClearGas = true, Gases = [new AtmosGasAmount(0, 1f)] });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(simulation.GetVoxelGasMixture(chunk, 0).TotalMoles, Is.EqualTo(1f));
+            Assert.That(cleared[0], Is.Zero);
+            Assert.That(cleared[1], Is.Zero);
+            Assert.That(cleared[2], Is.EqualTo(5f));
+            Assert.That(kept.ToArray(), Is.All.EqualTo(5f));
+        });
+    }
+
+    [Test]
     public void EditVoxelBox_RecordsOneOperation()
     {
         using var simulation = CreateSimulation();
@@ -223,8 +231,7 @@ public sealed class AtmosVoxelBoxEditTests
             {
                 Classification = new VoxelClassification(1),
                 TemperatureK = 301f,
-                Gases = [new AtmosGasAmount(0, 0.25f)],
-                Velocity = new Vector3(1f, 0f, 0f)
+                Gases = [new AtmosGasAmount(0, 0.25f)]
             });
 
         var recording = simulation.World.StopRecording();
@@ -254,8 +261,7 @@ public sealed class AtmosVoxelBoxEditTests
                 ClearGas = true,
                 TemperatureK = 301f,
                 Gases = [new AtmosGasAmount(1, 0.5f), new AtmosGasAmount(0, 0.25f)],
-                GasTemperatureK = 311f,
-                Velocity = new Vector3(1.5f, -2.5f, 0.5f)
+                GasTemperatureK = 311f
             });
 
         world.Tick();
@@ -289,20 +295,6 @@ public sealed class AtmosVoxelBoxEditTests
         });
     }
 
-    [Test]
-    public void EditVoxelBox_CountsVelocityVoxels()
-    {
-        using var simulation = CreateSimulation();
-        Populate(simulation);
-        var result = simulation.EditVoxelBox(
-            new Int3(0, 0, 0),
-            new Int3(3, 3, 0),
-            new AtmosVoxelBoxEdit { Velocity = new Vector3(1f, 0f, 0f) });
-
-        // Only the two gas-bearing voxels of the origin chunk carry momentum.
-        Assert.That(result.VelocityVoxels, Is.EqualTo(2));
-    }
-
     private static IEnumerable<TestCaseData> InvalidEdits()
     {
         yield return new TestCaseData(new Int3(2, 0, 0), new Int3(1, 0, 0), new AtmosVoxelBoxEdit())
@@ -334,9 +326,6 @@ public sealed class AtmosVoxelBoxEditTests
             new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, 1f)], GasTemperatureK = -5f })
             .SetName("NegativeGasTemperature");
 
-        yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { Velocity = new Vector3(float.NaN, 0f, 0f) })
-            .SetName("NonFiniteVelocity");
     }
 
     [TestCaseSource(nameof(InvalidEdits))]

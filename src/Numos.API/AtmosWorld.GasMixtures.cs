@@ -55,8 +55,8 @@ public sealed partial class AtmosWorld
     /// <param name="temperature">Initial temperature in kelvins (K).</param>
     /// <returns>A new empty <see cref="GasMixture" />. The caller disposes it.</returns>
     /// <remarks>
-    ///     The mixture lives outside every chunk grid, but the world ticks it with the grid (phase change and
-    ///     reactions). Numos records the creation, checkpoints the mixture, and includes it in state hashes. A mixture
+    ///     The mixture is outside all chunk grids. It changes only when a stage or a host call writes it.
+    ///     Numos records the creation, checkpoints the mixture, and includes it in state hashes. A mixture
     ///     that is never disposed stays allocated until the world is disposed or a restore drops it.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -824,9 +824,8 @@ public sealed partial class AtmosWorld
         if (totalMoles <= 0f)
             return 0f;
 
-        return totalMoles *
-               MixtureConfig.GetValidatedTemp(state.Temperature) *
-               (AtmosPhysicalConstants.MolarGasConstant / state.Volume);
+        return MixtureConfig.CalculatePressure(
+            totalMoles, state.Temperature, AtmosPhysicalConstants.MolarGasConstant / state.Volume);
     }
 
     private static GasMixtureState RemoveRatioFromState(GasMixtureState source, float ratio)

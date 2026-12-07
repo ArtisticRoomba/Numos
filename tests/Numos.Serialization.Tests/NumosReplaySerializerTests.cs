@@ -1,10 +1,12 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
 using Numos.Serialization.FileSystem;
+using Numos.Solvers.Euler;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.Serialization.Tests;
 
@@ -18,10 +20,10 @@ public sealed class NumosReplaySerializerTests
         {
             GasRegistry =
             [
-                new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f, MolarMass = 0.029f },
+                new GasProperties { Name = "Air", MolarMass = 0.029f },
                 new GasProperties { Name = "Fuel", MolarMass = 0.044f }
             ]
-        };
+        }.WithTransport(0, 0.02f);
 
         using var world = new AtmosWorld(config);
         var source = world.CreateSimulation(4, 4, 1);
@@ -37,8 +39,7 @@ public sealed class NumosReplaySerializerTests
                 ClearGas = true,
                 TemperatureK = 301f,
                 Gases = [new AtmosGasAmount(1, 0.5f), new AtmosGasAmount(0, 0.25f)],
-                GasTemperatureK = 311f,
-                Velocity = new System.Numerics.Vector3(1.5f, -2.5f, 0.5f)
+                GasTemperatureK = 311f
             });
 
         world.Tick();
@@ -74,10 +75,13 @@ public sealed class NumosReplaySerializerTests
     {
         var config = new AtmosConfig
         {
-            GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }],
-            SleepDelay = 0.35f,
-            ThermalConductance = 0.15f
-        };
+            GasRegistry = [new GasProperties { Name = "Air" }],
+            SolverConfigurations =
+            {
+                new GasTransportConfig { SleepDelay = 0.35f },
+                new ThermalConfig { ThermalConductance = 0.15f }
+            }
+        }.WithTransport(0, 0.02f);
 
         using var world = new AtmosWorld(config);
         var source = world.CreateSimulation(2, 2, 1);
@@ -89,8 +93,8 @@ public sealed class NumosReplaySerializerTests
         source.AddGasToVoxel(chunk, 0, 0, 0, 0, 2f, 315f);
         source.WakeChunk(chunk);
         source.SleepChunk(chunk);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
-        world.SetAtmosConfig(new AtmosConfig(world.Config) { SleepDelay = 0.4f });
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
+        world.SetAtmosConfig(new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.4f }));
         using var canister = world.CreateGasMixture(1f, 330f);
         canister.SetMoles(0, 1f);
         canister.TransferTo(source.GetVoxelGasMixture(chunk, 0), 0.5f);
@@ -190,8 +194,7 @@ public sealed class NumosReplaySerializerTests
             MaxVelocity = 1200f,
             WakePressureDelta = 0.5f,
             AllMachCorrection = true,
-            MomentumDamping = 0.05f,
-            DefaultLinkAreaFraction = 0.25f
+            MomentumDamping = 0.05f
         };
 
         var config = new AtmosConfig { SolverConfigurations = [initial] };

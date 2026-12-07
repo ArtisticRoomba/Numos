@@ -9,44 +9,12 @@ namespace Numos.CoreSim;
 /// </summary>
 /// <remarks>
 ///     Every field is state: it's compared, hashed, and saved with the configuration's gas registry. A field typed
-///     <see cref="GasProperties" /> on another serializable type is a reference and saves only the name.
+///     <see cref="GasProperties" /> on another serializable type is a reference and saves only the name. Per-gas data
+///     that only a stage reads, such as a diffusion coefficient, goes in a gas component instead (see
+///     <see cref="GasComponentAttribute" />).
 /// </remarks>
 public partial record struct GasProperties
 {
-    /// <summary>
-    ///     Normal boiling temperature, in kelvins (K), at
-    ///     <see cref="AtmosConfig.SaturationReferencePressure" />.
-    /// </summary>
-    [Quantity("temperature")]
-    [NumosSerialize]
-    public Kelvin BoilingPoint;
-
-    /// <summary>
-    ///     Whether this species participates in the condensation model.
-    /// </summary>
-    [NumosSerialize]
-    public bool CondensationEnabled;
-
-    /// <summary>
-    ///     Reference diffusivity for this species at <see cref="AtmosConfig.GlobalTemperature" /> and
-    ///     <see cref="AtmosConfig.SaturationReferencePressure" />.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         An effective diffusivity in square metres per second (m²/s). Negative values clamp to zero, and
-    ///         non-finite values disable diffusion for this species. The diffusion solvers send each neighbor
-    ///         <c>D * (T / GlobalTemperature)^1.5 * (SaturationReferencePressure / P) * n * dt / dx^2</c> moles per
-    ///         tick, Fick's law on a grid of edge <c>dx</c>, then cap each neighbor's share at a seventh of the source.
-    ///     </para>
-    ///     <para>
-    ///         The default of 0.02 m²/s is about a thousand times molecular diffusivity in air. It stands in for the
-    ///         convective mixing the grid does not resolve.
-    ///     </para>
-    /// </remarks>
-    [Quantity("diffusivity")]
-    [NumosSerialize]
-    public SquareMetrePerSecond DiffusionCoefficient;
-
     /// <summary>
     ///     Reserved ID for a liquid produced by condensation.
     /// </summary>
@@ -57,17 +25,6 @@ public partial record struct GasProperties
     /// TODO FAR FUTURE fluid sim :godo:
     [NumosSerialize]
     public int LiquidId;
-
-    /// <summary>
-    ///     Molar enthalpy of vaporization, in joules per mole (J/mol).
-    /// </summary>
-    /// <remarks>
-    ///     The phase-equilibrium model uses this value in Clausius–Clapeyron. The constant-volume energy
-    ///     balance converts it to an approximate internal-energy change, <c>ΔU_vap = ΔH_vap - RT</c>.
-    /// </remarks>
-    [Quantity("molarEnergy")]
-    [NumosSerialize]
-    public JoulePerMole MolarEnthalpyOfVaporization;
 
     /// <summary>
     ///     Molar heat capacity at constant volume, in joules per mole-kelvin (J/(mol·K)).
@@ -86,8 +43,8 @@ public partial record struct GasProperties
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The compressible transport solver converts moles to mass with it, which is where a voxel's density,
-    ///         momentum, and sound speed come from.
+    ///         A stage that calculates the mass of a voxel, for example for density, momentum, or sound speed, converts
+    ///         moles to mass with it.
     ///     </para>
     ///     <para>
     ///         Zero, negative, and non-finite values mean "unknown": the gas is treated as weighing
@@ -110,14 +67,4 @@ public partial record struct GasProperties
     /// </remarks>
     [NumosSerialize(Codec = typeof(StateCodecs.Nullable<string, StateCodecs.String>))]
     public string Name;
-
-    /// <summary>
-    ///     Reference thermal conductivity for this gas at 300 K, in watts per metre-kelvin (W/(m·K)).
-    /// </summary>
-    /// <remarks>
-    ///     Non-finite and nonpositive values use <see cref="AtmosConfig.DefaultThermalConductivity" />.
-    /// </remarks>
-    [Quantity("wattsPerMeterKelvin")]
-    [NumosSerialize]
-    public WattsPerMeterKelvin ThermalConductivity;
 }

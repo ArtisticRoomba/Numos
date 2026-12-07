@@ -46,7 +46,7 @@ public class ReactionScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup(Target = nameof(Reaction_ReactionCountScaling_Transient))]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Reaction.Reset();
     }
 
     /// <summary>
@@ -55,6 +55,6 @@ public class ReactionScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Reaction_ReactionCountScaling_Transient()
     {
-        Workload.ReactionsStep.Solver(Workload.Context);
+        Reaction.Run();
     }
 }

@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.SimDrawer;
 
 namespace Numos.Workbench;
 
@@ -214,14 +216,14 @@ public sealed class WorkbenchField
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`, the
-///         velocity fields `velocityX`, `velocityY`, `velocityZ`, and `speed` (m/s), and a parametric
-///         `moles:&lt;gasId&gt;` (mol) for each gas. Solid voxels and missing chunks read as NaN, except for
+///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`, and a
+///         parametric `moles:&lt;gasId&gt;` (mol) for each gas. Solid voxels and missing chunks read as NaN, except for
 ///         `classification`, which has no value only for a missing chunk.
 ///     </para>
 ///     <para>
-///         <see cref="RegisterFlowFields" /> adds `density` (kg/m³), `densityGradient` (kg/m⁴), and `schlieren`
-///         (dimensionless). The `schlieren:&lt;k&gt;` family sets the steepness.
+///         <see cref="RegisterFlowFields" /> adds `density` (kg/m³), `densityGradient` (kg/m⁴), `schlieren`
+///         (dimensionless), and the velocity fields `velocityX`, `velocityY`, `velocityZ`, and `speed` (m/s). The
+///         `schlieren:&lt;k&gt;` family sets the steepness.
 ///     </para>
 ///     <para>
 ///         The registry is not thread-safe. Register fields before the first sample.
@@ -268,31 +270,6 @@ public sealed class WorkbenchFieldRegistry
             static (in snapshot, index) => snapshot.VoxelRoomMap[index],
             true));
 
-        registry.Register(new WorkbenchField(
-            "velocityX",
-            "m/s",
-            AtmosChunkSnapshotFields.Velocity,
-            static (in snapshot, index) => snapshot.VelocityX[index]));
-
-        registry.Register(new WorkbenchField(
-            "velocityY",
-            "m/s",
-            AtmosChunkSnapshotFields.Velocity,
-            static (in snapshot, index) => snapshot.VelocityY[index]));
-
-        registry.Register(new WorkbenchField(
-            "velocityZ",
-            "m/s",
-            AtmosChunkSnapshotFields.Velocity,
-            static (in snapshot, index) => snapshot.VelocityZ[index]));
-
-        registry.Register(new WorkbenchField(
-            "speed",
-            "m/s",
-            AtmosChunkSnapshotFields.Velocity,
-            static (in snapshot, index) =>
-                FlowFieldMath.Speed(snapshot.VelocityX[index], snapshot.VelocityY[index], snapshot.VelocityZ[index])));
-
         registry.RegisterResolver(static name =>
         {
             if (!name.StartsWith(MolesPrefix, StringComparison.OrdinalIgnoreCase) ||
@@ -326,7 +303,7 @@ public sealed class WorkbenchFieldRegistry
     public const string DensityName = "density";
 
     /// <summary>
-    ///     Adds the density, density gradient, and schlieren fields.
+    ///     Adds the density, density gradient, schlieren, and velocity fields.
     /// </summary>
     /// <param name="configProvider">
     ///     Returns the configuration to read when a field is computed. The density follows later configuration
@@ -342,10 +319,46 @@ public sealed class WorkbenchFieldRegistry
     ///         The reference <c>g_ref</c> is <see cref="WorkbenchFieldOptions.SchlierenReference" />, or the largest
     ///         gradient inside the region that is read.
     ///     </para>
+    ///     <para>
+    ///         The velocity comes from
+    ///         <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" />.
+    ///         A voxel without gas reads as zero. The fields need the gas channels and the solver arrays of the snapshot.
+    ///         The first read of a snapshot computes the velocity of the whole chunk, and later reads of the same
+    ///         snapshot reuse it.
+    ///     </para>
     /// </remarks>
     public void RegisterFlowFields(Func<AtmosConfig> configProvider)
     {
         ArgumentNullException.ThrowIfNull(configProvider);
+        var velocities = new SnapshotVelocities(configProvider);
+        Register(new WorkbenchField(
+            "velocityX",
+            "m/s",
+            SnapshotVelocities.RequiredFields,
+            (in snapshot, index) => velocities.Get(in snapshot).X[index]));
+
+        Register(new WorkbenchField(
+            "velocityY",
+            "m/s",
+            SnapshotVelocities.RequiredFields,
+            (in snapshot, index) => velocities.Get(in snapshot).Y[index]));
+
+        Register(new WorkbenchField(
+            "velocityZ",
+            "m/s",
+            SnapshotVelocities.RequiredFields,
+            (in snapshot, index) => velocities.Get(in snapshot).Z[index]));
+
+        Register(new WorkbenchField(
+            "speed",
+            "m/s",
+            SnapshotVelocities.RequiredFields,
+            (in snapshot, index) =>
+            {
+                SnapshotVelocities.Field velocity = velocities.Get(in snapshot);
+                return FlowFieldMath.Speed(velocity.X[index], velocity.Y[index], velocity.Z[index]);
+            }));
+
         Register(new WorkbenchField(
             DensityName,
             "kg/m3",
@@ -517,4 +530,63 @@ public sealed class WorkbenchFieldRegistry
 
         return 0f;
     }
+}
+
+/// <summary>
+///     Computes the velocity of each snapshot once, the first time a field reads it.
+/// </summary>
+/// <remarks>
+///     A snapshot is a value, so the cache keys on its solver array list, which every copy of the snapshot shares. An
+///     entry lives as long as that list does. Snapshots with no solver arrays can share one empty list, so their
+///     velocity is cached by voxel count instead. A snapshot without the required fields gets NaN velocity.
+/// </remarks>
+internal sealed class SnapshotVelocities(Func<AtmosConfig> configProvider)
+{
+    internal const AtmosChunkSnapshotFields RequiredFields =
+        AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays;
+
+    private readonly ConditionalWeakTable<object, Field> _fields = new();
+    private readonly Dictionary<(int VoxelCount, bool HasFields), Field> _withoutArrays = [];
+
+    internal Field Get(in AtmosChunkSnapshot snapshot)
+    {
+        int voxelCount = snapshot.Dimensions.X * snapshot.Dimensions.Y * snapshot.Dimensions.Z;
+        if (snapshot.SolverArrays is not { Count: > 0 } key)
+            return GetWithoutArrays(in snapshot, voxelCount);
+
+        if (_fields.TryGetValue(key, out Field? cached))
+            return cached;
+
+        var field = new Field(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
+        if (!NumosToolDefaults.TryGetVelocity(in snapshot, configProvider(), field.X, field.Y, field.Z))
+        {
+            field.X.AsSpan().Fill(float.NaN);
+            field.Y.AsSpan().Fill(float.NaN);
+            field.Z.AsSpan().Fill(float.NaN);
+        }
+
+        _fields.AddOrUpdate(key, field);
+        return field;
+    }
+
+    // No momentum is stored, so the velocity is zero, or NaN when the snapshot lacks the fields.
+    private Field GetWithoutArrays(in AtmosChunkSnapshot snapshot, int voxelCount)
+    {
+        bool hasFields = snapshot.SolverArrays != null && snapshot.HasFields(RequiredFields);
+        if (_withoutArrays.TryGetValue((voxelCount, hasFields), out Field? cached))
+            return cached;
+
+        var field = new Field(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
+        if (!hasFields)
+        {
+            field.X.AsSpan().Fill(float.NaN);
+            field.Y.AsSpan().Fill(float.NaN);
+            field.Z.AsSpan().Fill(float.NaN);
+        }
+
+        _withoutArrays[(voxelCount, hasFields)] = field;
+        return field;
+    }
+
+    internal sealed record Field(float[] X, float[] Y, float[] Z);
 }

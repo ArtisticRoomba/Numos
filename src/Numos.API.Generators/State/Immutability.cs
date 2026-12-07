@@ -63,18 +63,11 @@ internal static class Immutability
             if (member.IsStatic || !StateSymbols.IsSerialized(member, out bool hasCodec))
                 continue;
 
-            bool fixedValue = member switch
+            (bool fixedValue, ITypeSymbol? memberType) = member switch
             {
-                IFieldSymbol field => field.IsReadOnly,
-                IPropertySymbol property => property.SetMethod is null or { IsInitOnly: true },
-                _ => true,
-            };
-
-            ITypeSymbol? memberType = member switch
-            {
-                IFieldSymbol field => field.Type,
-                IPropertySymbol property => property.Type,
-                _ => null,
+                IFieldSymbol field => (field.IsReadOnly, field.Type),
+                IPropertySymbol property => (property.SetMethod is null or { IsInitOnly: true }, property.Type),
+                _ => (true, null),
             };
 
             if (hasCodec || !fixedValue || memberType is null || !IsImmutable(memberType, visiting))

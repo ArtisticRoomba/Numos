@@ -3,6 +3,7 @@
     <PropertyGroup>
         <RootNamespace>Numos.SimDrawer.Tests</RootNamespace>
         <NumosSharedTestSupport>true</NumosSharedTestSupport>
+        <NumosSolversTestSupport>true</NumosSolversTestSupport>
     </PropertyGroup>
 
     <ItemGroup>

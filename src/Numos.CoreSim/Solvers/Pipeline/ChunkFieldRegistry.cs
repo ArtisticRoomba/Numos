@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
@@ -22,9 +24,11 @@ namespace Numos.CoreSim.Solvers.Pipeline;
 internal abstract class ChunkFieldDescriptor
 {
     private object? _publicHandle;
+    private byte[]? _checkpointHeader;
 
     private protected ChunkFieldDescriptor(
-        string key, int slot, bool isPortable, bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum)
+        string key, int slot, bool isPortable, bool captureForRollback, int? fixedLength, bool clearOnSleep,
+        bool clearOnVacuum, bool clearOnWake)
     {
         Key = key;
         Slot = slot;
@@ -33,6 +37,7 @@ internal abstract class ChunkFieldDescriptor
         FixedLength = fixedLength;
         ClearOnSleep = clearOnSleep;
         ClearOnVacuum = clearOnVacuum;
+        ClearOnWake = clearOnWake;
     }
 
     /// <summary>
@@ -76,6 +81,12 @@ internal abstract class ChunkFieldDescriptor
     internal bool ClearOnVacuum { get; }
 
     /// <summary>
+    ///     Gets whether <see cref="AtmosChunk.Wake" /> and <see cref="AtmosChunk.KeepAwake" /> reset this field's storage
+    ///     to default.
+    /// </summary>
+    internal bool ClearOnWake { get; }
+
+    /// <summary>
     ///     Gets the public wrapper published for this descriptor, if any.
     /// </summary>
     internal object? PublicHandle => Volatile.Read(ref _publicHandle);
@@ -90,11 +101,29 @@ internal abstract class ChunkFieldDescriptor
     }
 
     /// <summary>
-    ///     Reads <paramref name="length" /> little-endian elements written by <see cref="SolverArrayStorage.WriteValues{TSink}" />.
+    ///     Gets the bytes a checkpoint writes for this field before its length: the key, the full name of the element
+    ///     type, and the element size.
+    /// </summary>
+    /// <remarks>
+    ///     Each string is its UTF-8 byte count followed by the bytes, and every integer is little-endian. These are the
+    ///     bytes that <see cref="StateBinarySink" /> writes and <see cref="StateHashSink" /> hashes for the same
+    ///     <see cref="IStateSink.WriteString" /> and <see cref="IStateSink.WriteInt32" /> calls.
+    /// </remarks>
+    internal ReadOnlySpan<byte> CheckpointHeader => Volatile.Read(ref _checkpointHeader) ?? CreateCheckpointHeader();
+
+    /// <summary>
+    ///     Reads <paramref name="length" /> little-endian elements in the encoding of a checkpoint's chunk-field arrays.
     /// </summary>
     /// <remarks>Only valid for portable element types.</remarks>
+    /// <returns>A new array of the element type.</returns>
     /// <exception cref="InvalidDataException">The data holds fewer elements.</exception>
-    internal abstract SolverArrayStorage Read(ref StateReader reader, int length);
+    internal abstract Array Read(ref StateReader reader, int length);
+
+    /// <summary>
+    ///     Creates storage holding a copy of <paramref name="values" />.
+    /// </summary>
+    /// <param name="values">An array of the element type.</param>
+    internal abstract SolverArrayStorage CreateStorage(Array values);
 
     /// <summary>
     ///     Gets a chunk's storage for this field as bytes in native layout, creating the storage on first use.
@@ -110,9 +139,28 @@ internal abstract class ChunkFieldDescriptor
         return FixedLength ?? voxelCount;
     }
 
+    private byte[] CreateCheckpointHeader()
+    {
+        string typeName = ElementType.FullName!;
+        int keyLength = AtmosReplayCodec.Utf8.GetByteCount(Key);
+        int typeLength = AtmosReplayCodec.Utf8.GetByteCount(typeName);
+        var header = new byte[sizeof(int) + keyLength + sizeof(int) + typeLength + sizeof(int)];
+        Span<byte> span = header;
+        BinaryPrimitives.WriteInt32LittleEndian(span, keyLength);
+        span = span[sizeof(int)..];
+        AtmosReplayCodec.Utf8.GetBytes(Key, span[..keyLength]);
+        span = span[keyLength..];
+        BinaryPrimitives.WriteInt32LittleEndian(span, typeLength);
+        span = span[sizeof(int)..];
+        AtmosReplayCodec.Utf8.GetBytes(typeName, span[..typeLength]);
+        span = span[typeLength..];
+        BinaryPrimitives.WriteInt32LittleEndian(span, ElementSize);
+        return Interlocked.CompareExchange(ref _checkpointHeader, header, null) ?? header;
+    }
+
     internal string Describe()
     {
-        return Describe(ElementType, CaptureForRollback, FixedLength, ClearOnSleep, ClearOnVacuum);
+        return Describe(ElementType, CaptureForRollback, FixedLength, ClearOnSleep, ClearOnVacuum, ClearOnWake);
     }
 
     internal static bool IsPortableElementType(Type type)
@@ -126,13 +174,16 @@ internal abstract class ChunkFieldDescriptor
                type == typeof(double);
     }
 
-    internal static string Describe(Type elementType, bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum)
+    internal static string Describe(
+        Type elementType, bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum,
+        bool clearOnWake)
     {
         string length = fixedLength is { } count ? $"{count} elements" : "one element per voxel";
         string policy = captureForRollback ? "captured for rollback" : "transient";
         string sleep = clearOnSleep ? "cleared on sleep" : "kept on sleep";
         string vacuum = clearOnVacuum ? "cleared on vacuum" : "kept on vacuum";
-        return $"{elementType.FullName} ({length}, {policy}, {sleep}, {vacuum})";
+        string wake = clearOnWake ? "cleared on wake" : "kept on wake";
+        return $"{elementType.FullName} ({length}, {policy}, {sleep}, {vacuum}, {wake})";
     }
 }
 
@@ -140,8 +191,11 @@ internal abstract class ChunkFieldDescriptor
 internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
 {
     internal ChunkFieldDescriptor(
-        string key, int slot, bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum)
-        : base(key, slot, IsPortableElementType(typeof(T)), captureForRollback, fixedLength, clearOnSleep, clearOnVacuum)
+        string key, int slot, bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum,
+        bool clearOnWake)
+        : base(
+            key, slot, IsPortableElementType(typeof(T)), captureForRollback, fixedLength, clearOnSleep, clearOnVacuum,
+            clearOnWake)
     {
     }
 
@@ -152,7 +206,7 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
         return new SolverArrayStorage<T>(this, new T[GetLength(voxelCount)]);
     }
 
-    internal override SolverArrayStorage Read(ref StateReader reader, int length)
+    internal override Array Read(ref StateReader reader, int length)
     {
         // Checked before allocating, so a corrupt length can't ask for more than the data holds.
         if ((long)length * Unsafe.SizeOf<T>() > reader.Remaining)
@@ -160,7 +214,12 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
 
         var values = new T[length];
         reader.ReadElements(SolverArrayStorage<T>.AsBytes(values), Unsafe.SizeOf<T>());
-        return new SolverArrayStorage<T>(this, values);
+        return values;
+    }
+
+    internal override SolverArrayStorage CreateStorage(Array values)
+    {
+        return new SolverArrayStorage<T>(this, ((T[])values).AsSpan().ToArray());
     }
 
     internal override int ElementSize => Unsafe.SizeOf<T>();
@@ -189,12 +248,14 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
         return bytes;
     }
 
-    internal bool Matches(bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum)
+    internal bool Matches(
+        bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum, bool clearOnWake)
     {
         return CaptureForRollback == captureForRollback &&
                FixedLength == fixedLength &&
                ClearOnSleep == clearOnSleep &&
-               ClearOnVacuum == clearOnVacuum;
+               ClearOnVacuum == clearOnVacuum &&
+               ClearOnWake == clearOnWake;
     }
 }
 
@@ -209,12 +270,19 @@ internal static class ChunkFieldRegistry
 {
     private static readonly Lock Gate = new();
     private static readonly Dictionary<string, ChunkFieldDescriptor> ByKey = new(StringComparer.Ordinal);
+    private static ChunkFieldDescriptor[] _rollbackFieldsByKey = [];
     private static int _slotCount;
 
     /// <summary>
     ///     Gets the number of slots assigned so far.
     /// </summary>
     internal static int SlotCount => Volatile.Read(ref _slotCount);
+
+    /// <summary>
+    ///     Gets every rollback descriptor in ordinal key order, the order a checkpoint writes chunk fields in.
+    /// </summary>
+    /// <remarks>Registration publishes a new array, so a caller can walk the one it read without a lock.</remarks>
+    internal static ChunkFieldDescriptor[] RollbackFieldsByKey => Volatile.Read(ref _rollbackFieldsByKey);
 
     /// <summary>
     ///     Gets the descriptor for a key, creating it on first registration.
@@ -224,6 +292,7 @@ internal static class ChunkFieldRegistry
     /// <param name="length">The array length, or null for one element per voxel.</param>
     /// <param name="clearOnSleep">Whether the array is reset to default when a chunk sleeps.</param>
     /// <param name="clearOnVacuum">Whether the array is reset to default when a voxel becomes a vacuum.</param>
+    /// <param name="clearOnWake">Whether the array is reset to default when a chunk wakes.</param>
     /// <returns>The descriptor shared by every registration of the same definition.</returns>
     /// <exception cref="ArgumentException">
     ///     <paramref name="key" /> is blank, or a captured <typeparamref name="T" /> contains managed references.
@@ -231,7 +300,8 @@ internal static class ChunkFieldRegistry
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="length" /> is negative.</exception>
     /// <exception cref="InvalidOperationException">The key is registered with a different definition.</exception>
     internal static ChunkFieldDescriptor<T> Register<T>(
-        string key, bool captureForRollback = false, int? length = null, bool clearOnSleep = false, bool clearOnVacuum = false)
+        string key, bool captureForRollback = false, int? length = null, bool clearOnSleep = false,
+        bool clearOnVacuum = false, bool clearOnWake = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         if (length is { } count)
@@ -248,20 +318,39 @@ internal static class ChunkFieldRegistry
         {
             if (ByKey.TryGetValue(key, out var existing))
             {
-                if (existing is ChunkFieldDescriptor<T> typed && typed.Matches(captureForRollback, length, clearOnSleep, clearOnVacuum))
+                if (existing is ChunkFieldDescriptor<T> typed && typed.Matches(captureForRollback, length, clearOnSleep, clearOnVacuum, clearOnWake))
                     return typed;
 
                 throw new InvalidOperationException(
                     $"Chunk field '{key}' is already registered as {existing.Describe()} and cannot be registered " +
-                    $"again as {ChunkFieldDescriptor.Describe(typeof(T), captureForRollback, length, clearOnSleep, clearOnVacuum)}.");
+                    $"again as {ChunkFieldDescriptor.Describe(typeof(T), captureForRollback, length, clearOnSleep, clearOnVacuum, clearOnWake)}.");
             }
 
             int slot = _slotCount;
             Volatile.Write(ref _slotCount, slot + 1);
-            var descriptor = new ChunkFieldDescriptor<T>(key, slot, captureForRollback, length, clearOnSleep, clearOnVacuum);
+            var descriptor = new ChunkFieldDescriptor<T>(
+                key, slot, captureForRollback, length, clearOnSleep, clearOnVacuum, clearOnWake);
             ByKey.Add(key, descriptor);
+            if (captureForRollback)
+                AddRollbackField(descriptor);
+
             return descriptor;
         }
+    }
+
+    // Caller holds Gate.
+    private static void AddRollbackField(ChunkFieldDescriptor descriptor)
+    {
+        ChunkFieldDescriptor[] current = _rollbackFieldsByKey;
+        int index = 0;
+        while (index < current.Length && string.CompareOrdinal(current[index].Key, descriptor.Key) < 0)
+            index++;
+
+        var grown = new ChunkFieldDescriptor[current.Length + 1];
+        current.AsSpan(0, index).CopyTo(grown);
+        grown[index] = descriptor;
+        current.AsSpan(index).CopyTo(grown.AsSpan(index + 1));
+        Volatile.Write(ref _rollbackFieldsByKey, grown);
     }
 
     /// <summary>

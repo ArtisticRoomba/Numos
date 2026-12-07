@@ -25,7 +25,7 @@ public sealed class FlowFieldVisualizationTests
         AtmosChunkVersion version = default)
     {
         int count = moles.Length;
-        return new AtmosChunkSnapshot
+        var snapshot = new AtmosChunkSnapshot
         {
             Version = version,
             GridPosition = position,
@@ -34,12 +34,12 @@ public sealed class FlowFieldVisualizationTests
             Temperature = new float[count],
             VoxelRoomMap = rooms ?? Enumerable.Repeat(1, count).ToArray(),
             Gases = [new GasSnapshot { GasId = 0, Moles = moles }],
-            VelocityX = velocityX ?? new float[count],
-            VelocityY = new float[count],
-            VelocityZ = new float[count],
+            SolverArrays = [],
             ActiveAirCount = count,
             ActiveGasCount = 1
         };
+
+        return VelocitySnapshots.WithVelocity(snapshot, CreateConfig(), velocityX);
     }
 
     private static float Brightness(SimulationDrawData frame, Int3 chunk, int index)
@@ -184,7 +184,7 @@ public sealed class FlowFieldVisualizationTests
     [Test]
     public void VelocityX_UsesASymmetricRangeAroundZero()
     {
-        var builder = new SimulationFrameBuilder(CreateConfig());
+        var builder = new SimulationFrameBuilder(CreateConfig(), velocityReader: VelocitySnapshots.Reader);
         var snapshot = CreateSnapshot(new Int3(0, 0, 0), [1f, 1f, 1f], velocityX: [-3f, 0f, 1f]);
 
         var frame = builder.BuildSimulation(
@@ -196,8 +196,8 @@ public sealed class FlowFieldVisualizationTests
         var positive = chunk.GetCell(2).Color;
         Assert.Multiple(() =>
         {
-            Assert.That(frame.Visualization.Range.Minimum, Is.EqualTo(-3f));
-            Assert.That(frame.Visualization.Range.Maximum, Is.EqualTo(3f));
+            Assert.That(frame.Visualization.Range.Minimum, Is.EqualTo(-3f).Within(1e-5f));
+            Assert.That(frame.Visualization.Range.Maximum, Is.EqualTo(3f).Within(1e-5f));
             Assert.That(negative.B, Is.GreaterThan(negative.R), "negative is blue");
             Assert.That(positive.R, Is.GreaterThan(positive.B), "positive is red");
             Assert.That(zero.R, Is.EqualTo(zero.B).Within(0.02f), "zero is neutral");
@@ -216,7 +216,7 @@ public sealed class FlowFieldVisualizationTests
 
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.VelocityY)
-                    .HasFlag(AtmosChunkSnapshotFields.Velocity),
+                    .HasFlag(SimulationFrameBuilder.VelocitySnapshotFields),
                 Is.True);
         });
     }

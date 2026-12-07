@@ -319,20 +319,20 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
         int id = parsed.Id;
         string snapshotDisplay = snapshot.ToDisplayString();
         ITypeSymbol type;
-        LiveStorage storage;
+        bool adapter;
         bool readable;
         bool assignable;
         switch (member)
         {
             case IFieldSymbol field:
                 type = field.Type;
-                storage = LiveStorage.Field;
+                adapter = false;
                 readable = compilation.IsSymbolAccessibleWithin(field, snapshot);
                 assignable = !field.IsReadOnly;
                 break;
             case IPropertySymbol { IsIndexer: false } property:
                 type = property.Type;
-                storage = StateSymbols.HasBackingField(live, property) ? LiveStorage.AutoProperty : LiveStorage.Adapter;
+                adapter = !live.HasBackingField(property);
                 readable = property.GetMethod is { } getter && compilation.IsSymbolAccessibleWithin(getter, snapshot);
                 assignable = property.SetMethod is { IsInitOnly: false } setter &&
                              compilation.IsSymbolAccessibleWithin(setter, snapshot);
@@ -404,7 +404,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             name,
             id,
             accessibility,
-            storage,
+            adapter,
             assignable,
             shape,
             codec is null && Immutability.IsImmutable(type),
@@ -618,14 +618,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
 
         foreach (SnapshotDeclaration declaration in
                  byLive.Values.OrderBy(static declaration => declaration.TypeName, StringComparer.Ordinal))
-        {
-            foreach (NestedSchema nested in declaration.Nested)
-            {
-                graph.Add(
-                    nested.TypeName,
-                    nested.Fields.Select(field => (field.Id, field.WireName, field.Shape.Resolve(aliases))));
-            }
-        }
+            graph.AddNested(declaration.Nested, aliases);
 
         var models = new List<SnapshotModel>();
         foreach (var entry in states)
@@ -684,8 +677,6 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
         List<DiagnosticInfo> diagnostics)
     {
         string name = CodeWriter.Escape(member.Name);
-        bool adapter = member.Storage == LiveStorage.Adapter;
-
         SnapshotMemberModel Model(
             SnapshotMemberKind kind, StateShape shape, string elementType, bool isReference, string nested, RestoreMode restore) =>
             new(
@@ -694,7 +685,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                 member.Id,
                 member.Accessibility,
                 kind,
-                member.Storage,
+                member.IsAdapter,
                 shape,
                 elementType,
                 isReference,
@@ -706,11 +697,9 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                 member.Documentation,
                 member.DeclaredModifiers);
 
-        bool IsCollectionKind(SnapshotMemberKind kind) => kind is SnapshotMemberKind.Array or SnapshotMemberKind.NestedList;
-
         SnapshotMemberModel? Checked(SnapshotMemberModel model)
         {
-            if (model.Count is not null && !IsCollectionKind(model.Kind))
+            if (model.Count is not null && model.Kind is not (SnapshotMemberKind.Array or SnapshotMemberKind.NestedList))
             {
                 diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.CountWithoutCollection, member.Location, member.DisplayName));
                 return null;
@@ -745,12 +734,12 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                 RestoreMode.None);
         }
 
-        if (member.ArrayElement is { } arrayElement && (member.ArrayElementImmutable || adapter))
+        if (member.ArrayElement is { } arrayElement && (member.ArrayElementImmutable || member.IsAdapter))
         {
             StateShape element = arrayElement.Resolve(aliases);
             if (element.FindUnsupported() is null)
             {
-                RestoreMode restore = member.Storage != LiveStorage.Adapter
+                RestoreMode restore = !member.IsAdapter
                     ? RestoreMode.CopyInPlace
                     : member.Assignable && !member.IsFlatArray && member.Count is null
                         ? RestoreMode.AssignArray
@@ -761,7 +750,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
         }
 
         StateShape shape = member.Shape.Resolve(aliases);
-        if (shape.FindUnsupported() is null && (member.Immutable || member.HasCodec || adapter))
+        if (shape.FindUnsupported() is null && (member.Immutable || member.HasCodec || member.IsAdapter))
         {
             RestoreMode restore = member.Assignable ? RestoreMode.Assign : member.ValueType ? RestoreMode.Check : RestoreMode.None;
             if (shape.Kind == StateShapeKind.List && shape.Name == StateShape.ReadOnlyList(shape.Arguments[0]).Name)

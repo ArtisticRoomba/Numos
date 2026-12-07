@@ -10,8 +10,6 @@ internal enum WireTypeKind
     /// </summary>
     Primitive,
 
-    String,
-
     /// <summary>
     ///     An unresolved identifier, presumably a Magnitudo quantity alias, still to be looked up in the catalog.
     /// </summary>
@@ -21,22 +19,14 @@ internal enum WireTypeKind
 }
 
 /// <summary>
-///     A field type reduced to what the replay generators need to pick its encoding.
+///     A field type reduced to what the replay generator needs to pick its encoding.
 /// </summary>
 internal sealed record WireType(WireTypeKind Kind, string Name)
 {
-    /// <summary>
-    ///     Gets the C# keyword for a primitive, such as <c>float</c>.
-    /// </summary>
-    public string Keyword => Kind == WireTypeKind.String ? "string" : QuantityAliasCatalog.PrimitiveKeywords[Name];
-
     public static WireType From(ITypeSymbol type)
     {
         if (QuantityAliasCatalog.PrimitiveNames.TryGetValue(type.SpecialType, out string? name))
             return new WireType(WireTypeKind.Primitive, name);
-
-        if (type.SpecialType == SpecialType.System_String)
-            return new WireType(WireTypeKind.String, "String");
 
         // Magnitudo emits its quantity aliases (Kelvin, Mole, ...) from a generator in the same pass, and one
         // generator never sees another's output, so inside Numos.CoreSim an alias is still an error type here.

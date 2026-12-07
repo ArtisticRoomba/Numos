@@ -2,6 +2,7 @@ using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 

@@ -158,11 +158,9 @@ public sealed class OperationCodecGenerator : IIncrementalGenerator
                         continue;
                     }
 
-                    INamedTypeSymbol?[] containers = [codec, shared];
-                    (string Write, string Read)? helper = containers
-                        .Where(static container => container is not null)
-                        .Select(container => FindHelper(container!, parameter.Type, writerType, readerType))
-                        .FirstOrDefault(static found => found is not null);
+                    (string Write, string Read)? helper =
+                        FindHelper(codec, parameter.Type, writerType, readerType) ??
+                        FindHelper(shared, parameter.Type, writerType, readerType);
 
                     if (helper is null)
                     {
@@ -249,9 +247,12 @@ public sealed class OperationCodecGenerator : IIncrementalGenerator
     }
 
     private static (string Write, string Read)? FindHelper(
-        INamedTypeSymbol container, ITypeSymbol type,
+        INamedTypeSymbol? container, ITypeSymbol type,
         INamedTypeSymbol? writerType, INamedTypeSymbol? readerType)
     {
+        if (container is null)
+            return null;
+
         IMethodSymbol? write = FindWrite(container, "Write" + type.Name, type, writerType);
         IMethodSymbol? read = FindRead(container, "Read" + type.Name, type, readerType);
         if (write is null || read is null)

@@ -10,11 +10,12 @@
     </PropertyGroup>
 
     <!--
-        A package consumer writes only <PackageReference Include="Numos.API"/>. The package carries the generator under
+        A package consumer writes <PackageReference Include="Numos.API"/> and <PackageReference Include="Numos.Solvers"/>. The package carries the generator under
         analyzers/, but a project reference does not pass an analyzer on, so the generator is referenced here by hand.
     -->
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\Numos.API\Numos.API.csproj"/>
+        <ProjectReference Include="..\..\..\src\Numos.Solvers\Numos.Solvers.csproj"/>
         <ProjectReference Include="..\..\..\src\Numos.API.Generators\Numos.API.Generators.csproj"
                           OutputItemType="Analyzer"
                           ReferenceOutputAssembly="false"

@@ -1,5 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
-using Numos.CoreSim.GasReactions;
+using Magnitudo;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -16,9 +16,12 @@ namespace Numos.CoreSim;
 ///     Every value has already been normalized by the rules documented on the matching <see cref="AtmosConfig" />
 ///     member.
 /// </remarks>
-public sealed class AtmosConfigSnapshot : IAtmosConfig
+public sealed class AtmosConfigSnapshot
 {
-    private ReactionTables? _reactionTables;
+    private readonly JoulePerMoleKelvin[] _molarHeatCapacitiesAtConstantVolume;
+
+    // This dictionary holds one boxed GasComponentColumn<T> for each component key that a gas holds.
+    private readonly Dictionary<string, object> _gasComponentColumns;
 
     internal AtmosConfigSnapshot(AtmosConfig source)
     {
@@ -45,59 +48,39 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
             SaturationReferencePressure = FloatMath.IsFinitePositive(source.SaturationReferencePressure)
                 ? source.SaturationReferencePressure
                 : AtmosConfigDefaults.SaturationReferencePressure,
-            DefaultDiffusionCoefficient = FloatMath.GetNonnegativeFinite(source.DefaultDiffusionCoefficient),
-            DefaultThermalConductivity = FloatMath.IsFinitePositive(source.DefaultThermalConductivity)
-                ? source.DefaultThermalConductivity
-                : AtmosConfigDefaults.DefaultThermalConductivity,
-            SpaceTemperature = FloatMath.IsFinitePositive(source.SpaceTemperature)
-                ? source.SpaceTemperature
-                : AtmosConfigDefaults.SpaceTemperature,
-            BulkFlowCoefficient = FloatMath.ClampUnitInterval(source.BulkFlowCoefficient),
-            VacuumThreshold = FloatMath.GetNonnegativeFinite(source.VacuumThreshold),
-            // Positive infinity stays: it saturates to "never sleep" when converted to ticks.
-            SleepDelay = source.SleepDelay >= 0f ? source.SleepDelay : 0f,
-            SleepEpsilon = FloatMath.GetNonnegativeFinite(source.SleepEpsilon),
-            ThermalConductance = FloatMath.IsFinitePositive(source.ThermalConductance)
-                ? source.ThermalConductance
-                : 0f,
-            CondensationRateFactor = FloatMath.ClampUnitInterval(source.CondensationRateFactor),
-            MaxPressureTransferFractionPerNeighbor =
-                FloatMath.ClampUnitInterval(source.MaxPressureTransferFractionPerNeighbor),
-            AccumulatorWakeThreshold = FloatMath.GetNonnegativeFinite(source.AccumulatorWakeThreshold),
-            AccumulatorMaxAliveTicks = Math.Max(0, source.AccumulatorMaxAliveTicks),
             ReferenceMolarMass = FloatMath.IsFinitePositive(source.ReferenceMolarMass)
                 ? source.ReferenceMolarMass
                 : AtmosConfigDefaults.ReferenceMolarMass,
-            FlameSpeedScale = Math.Max(0, source.FlameSpeedScale),
-            MinimumFlameSpeed = Math.Max(0, source.MinimumFlameSpeed),
-            IgnitionTransferEnabled = source.IgnitionTransferEnabled,
-            TransferSeedFraction = Math.Max(0, source.TransferSeedFraction),
             // Every seed is valid.
             RandomSeed = source.RandomSeed,
         };
 
-        var gasRegistry = new GasRegistry();
-        foreach (var sourceProperties in source.GasRegistry)
+        var gasRegistry = new GasRegistry(source.GasRegistry);
+        for (int gasId = 0; gasId < gasRegistry.Count; gasId++)
         {
-            var properties = sourceProperties;
+            var properties = gasRegistry[gasId];
             if (!FloatMath.IsFinitePositive(properties.MolarHeatCapacityAtConstantVolume))
             {
                 properties.MolarHeatCapacityAtConstantVolume =
                     fields.DefaultMolarHeatCapacityAtConstantVolume;
             }
 
-            properties.DiffusionCoefficient = FloatMath.GetNonnegativeFinite(properties.DiffusionCoefficient);
-
             // Every invalid molar mass already means "unknown", so store the one canonical spelling of it.
             if (!FloatMath.IsFinitePositive(properties.MolarMass))
                 properties.MolarMass = 0f;
 
-            gasRegistry.Add(properties);
+            gasRegistry.Replace(gasId, properties);
         }
 
         fields.GasRegistry = gasRegistry;
         Fields = fields;
         GasRegistry = new GasRegistrySnapshot(gasRegistry);
+        PressurePerMoleKelvin = AtmosPhysicalConstants.MolarGasConstant / VoxelVolume;
+        _molarHeatCapacitiesAtConstantVolume = new JoulePerMoleKelvin[GasRegistry.Count];
+        for (int gasId = 0; gasId < _molarHeatCapacitiesAtConstantVolume.Length; gasId++)
+            _molarHeatCapacitiesAtConstantVolume[gasId] = GasRegistry[gasId].MolarHeatCapacityAtConstantVolume;
+
+        _gasComponentColumns = BuildGasComponentColumns(GasRegistry);
 
         var settings = new List<IAtmosSolverConfiguration>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
@@ -119,8 +102,8 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
 
     /// <summary>
     ///     Gets the registered gases, with invalid heat capacities replaced by
-    ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" />, negative or non-finite diffusion coefficients
-    ///     normalized to zero, and invalid molar masses normalized to zero.
+    ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" /> and invalid molar masses normalized to zero. The
+    ///     snapshot keeps gas components as given.
     /// </summary>
     public GasRegistrySnapshot GasRegistry { get; }
 
@@ -135,85 +118,128 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
     internal AtmosConfig Fields { get; }
 
     /// <inheritdoc cref="AtmosConfig.GlobalTemperature" />
+    [Quantity("temperature")]
     public Kelvin GlobalTemperature => Fields.GlobalTemperature;
     /// <inheritdoc cref="AtmosConfig.DefaultTemperatureFallback" />
+    [Quantity("temperature")]
     public Kelvin DefaultTemperatureFallback => Fields.DefaultTemperatureFallback;
     /// <inheritdoc cref="AtmosConfig.DefaultMolarHeatCapacityAtConstantVolume" />
+    [Quantity("molarHeatCapacity")]
     public JoulePerMoleKelvin DefaultMolarHeatCapacityAtConstantVolume => Fields.DefaultMolarHeatCapacityAtConstantVolume;
     /// <inheritdoc cref="AtmosConfig.VoxelVolume" />
+    [Quantity("volume")]
     public CubicMetre VoxelVolume => Fields.VoxelVolume;
     /// <inheritdoc cref="AtmosConfig.SaturationReferencePressure" />
+    [Quantity("pressure")]
     public Pascal SaturationReferencePressure => Fields.SaturationReferencePressure;
-    /// <inheritdoc cref="AtmosConfig.DefaultDiffusionCoefficient" />
-    public SquareMetrePerSecond DefaultDiffusionCoefficient => Fields.DefaultDiffusionCoefficient;
-    /// <inheritdoc cref="AtmosConfig.DefaultThermalConductivity" />
-    public WattsPerMeterKelvin DefaultThermalConductivity => Fields.DefaultThermalConductivity;
-    /// <inheritdoc cref="AtmosConfig.SpaceTemperature" />
-    public Kelvin SpaceTemperature => Fields.SpaceTemperature;
-    /// <inheritdoc cref="AtmosConfig.BulkFlowCoefficient" />
-    public Scalar BulkFlowCoefficient => Fields.BulkFlowCoefficient;
-    /// <inheritdoc cref="AtmosConfig.VacuumThreshold" />
-    public Pascal VacuumThreshold => Fields.VacuumThreshold;
-    /// <inheritdoc cref="AtmosConfig.SleepDelay" />
-    public Second SleepDelay => Fields.SleepDelay;
-    /// <inheritdoc cref="AtmosConfig.SleepEpsilon" />
-    public Scalar SleepEpsilon => Fields.SleepEpsilon;
-    /// <inheritdoc cref="AtmosConfig.ThermalConductance" />
-    public JoulePerKelvin ThermalConductance => Fields.ThermalConductance;
-    /// <inheritdoc cref="AtmosConfig.CondensationRateFactor" />
-    public Scalar CondensationRateFactor => Fields.CondensationRateFactor;
-    /// <inheritdoc cref="AtmosConfig.MaxPressureTransferFractionPerNeighbor" />
-    public Scalar MaxPressureTransferFractionPerNeighbor => Fields.MaxPressureTransferFractionPerNeighbor;
-    /// <inheritdoc cref="AtmosConfig.AccumulatorWakeThreshold" />
-    public Pascal AccumulatorWakeThreshold => Fields.AccumulatorWakeThreshold;
-    /// <inheritdoc cref="AtmosConfig.AccumulatorMaxAliveTicks" />
-    public int AccumulatorMaxAliveTicks => Fields.AccumulatorMaxAliveTicks;
     /// <inheritdoc cref="AtmosConfig.ReferenceMolarMass" />
+    [Quantity("molarMass")]
     public KilogramPerMole ReferenceMolarMass => Fields.ReferenceMolarMass;
-    /// <inheritdoc cref="AtmosConfig.FlameSpeedScale" />
-    public Scalar FlameSpeedScale => Fields.FlameSpeedScale;
-    /// <inheritdoc cref="AtmosConfig.MinimumFlameSpeed" />
-    public MetrePerSecond MinimumFlameSpeed => Fields.MinimumFlameSpeed;
-    /// <inheritdoc cref="AtmosConfig.IgnitionTransferEnabled" />
-    public bool IgnitionTransferEnabled => Fields.IgnitionTransferEnabled;
-    /// <inheritdoc cref="AtmosConfig.TransferSeedFraction" />
-    public Scalar TransferSeedFraction => Fields.TransferSeedFraction;
     /// <inheritdoc cref="AtmosConfig.RandomSeed" />
     public ulong RandomSeed => Fields.RandomSeed;
 
     /// <inheritdoc cref="AtmosConfig.PressurePerMoleKelvin" />
-    public PascalPerMoleKelvin PressurePerMoleKelvin =>
-        AtmosPhysicalConstants.MolarGasConstant / VoxelVolume;
+    [Quantity("pressurePerMoleKelvin")]
+    public PascalPerMoleKelvin PressurePerMoleKelvin { get; }
+
+    /// <summary>
+    ///     Gets the molar heat capacity at constant volume of each registered gas, in joules per mole-kelvin
+    ///     (J/(mol·K)), indexed by gas ID.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The span holds the values that <see cref="GetMolarHeatCapacityAtConstantVolume" /> returns, so a sum
+    ///         over it rounds the same way as a sum over that method. The snapshot builds the array once, so a read
+    ///         costs no registry lookup.
+    ///     </para>
+    ///     <para>
+    ///         Its length is <see cref="GasPropertyCount" />. An index at or past the end is out of range. Use
+    ///         <see cref="GetMolarHeatCapacityAtConstantVolume" /> for a gas ID that can be outside the registry,
+    ///         because that method falls back to <see cref="DefaultMolarHeatCapacityAtConstantVolume" />.
+    ///     </para>
+    /// </remarks>
+    [ElementQuantity("molarHeatCapacity")]
+    public ReadOnlySpan<JoulePerMoleKelvin> MolarHeatCapacitiesAtConstantVolume => _molarHeatCapacitiesAtConstantVolume;
+
+    /// <summary>
+    ///     Returns the ideal-gas pressure, <c>P = nRT/V</c>, of an amount of gas in one voxel of
+    ///     <see cref="VoxelVolume" />.
+    /// </summary>
+    /// <param name="moles">The amount of gas, in moles (mol).</param>
+    /// <param name="temperature">
+    ///     The stored temperature, in kelvins (K). The method validates it through <see cref="GetValidatedTemp" />.
+    /// </param>
+    /// <returns>The pressure, in pascals (Pa).</returns>
+    /// <remarks>
+    ///     Numos computes every voxel pressure with this product, in the order <c>moles · T · R/V</c>. A custom stage
+    ///     that writes a pressure cache through this method thus agrees bit for bit with the Numos pressure cache.
+    /// </remarks>
+    [return: Quantity("pressure")]
+    public Pascal CalculatePressure([Quantity("amount")] Mole moles, [Quantity("temperature")] Kelvin temperature)
+    {
+        return GasLaw.Pressure(moles, GetValidatedTemp(temperature), PressurePerMoleKelvin);
+    }
+
+    /// <summary>
+    ///     Returns the ideal-gas pressure, <c>P = nRT/V</c>, of an amount of gas in a cell with its own volume.
+    /// </summary>
+    /// <param name="moles">The amount of gas, in moles (mol).</param>
+    /// <param name="temperature">
+    ///     The stored temperature, in kelvins (K). The method validates it through <see cref="GetValidatedTemp" />.
+    /// </param>
+    /// <param name="pressurePerMoleKelvin">
+    ///     The cell's own <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)). For a voxel of
+    ///     <see cref="VoxelVolume" /> it is <see cref="PressurePerMoleKelvin" />.
+    /// </param>
+    /// <returns>The pressure, in pascals (Pa).</returns>
+    /// <remarks>
+    ///     A mixture cell has its own volume, so its <c>R/V</c> differs from <see cref="PressurePerMoleKelvin" />. The
+    ///     product order is the same as in <see cref="CalculatePressure(Mole, Kelvin)" />.
+    /// </remarks>
+    [return: Quantity("pressure")]
+    public Pascal CalculatePressure(
+        [Quantity("amount")] Mole moles, [Quantity("temperature")] Kelvin temperature,
+        [Quantity("pressurePerMoleKelvin")] PascalPerMoleKelvin pressurePerMoleKelvin)
+    {
+        return GasLaw.Pressure(moles, GetValidatedTemp(temperature), pressurePerMoleKelvin);
+    }
 
     /// <inheritdoc cref="AtmosConfig.GetValidatedTemp" />
-    public Kelvin GetValidatedTemp(Kelvin storedTemperature)
+    [return: Quantity("temperature")]
+    public Kelvin GetValidatedTemp([Quantity("temperature")] Kelvin storedTemperature)
     {
-        return FloatMath.IsFinitePositive(storedTemperature) ? storedTemperature : DefaultTemperatureFallback;
+        return ValidateTemperature(storedTemperature, DefaultTemperatureFallback);
+    }
+
+    /// <summary>
+    ///     Returns <paramref name="storedTemperature" /> when it is finite and positive, otherwise
+    ///     <paramref name="fallback" />. <see cref="GetValidatedTemp" /> and
+    ///     <see cref="AtmosConfig.GetValidatedTemp" /> both use this rule.
+    /// </summary>
+    internal static Kelvin ValidateTemperature(Kelvin storedTemperature, Kelvin fallback)
+    {
+        return FloatMath.IsFinitePositive(storedTemperature) ? storedTemperature : fallback;
     }
 
     /// <inheritdoc cref="AtmosConfig.GetVoxelVolume" />
+    [return: Quantity("volume")]
     public CubicMetre GetVoxelVolume()
     {
         return VoxelVolume;
     }
 
     /// <inheritdoc cref="AtmosConfig.GetMolarHeatCapacityAtConstantVolume" />
+    [return: Quantity("molarHeatCapacity")]
     public JoulePerMoleKelvin GetMolarHeatCapacityAtConstantVolume(int gasId)
     {
-        return (uint)gasId < (uint)GasRegistry.Count
-            ? GasRegistry[gasId].MolarHeatCapacityAtConstantVolume
+        JoulePerMoleKelvin[] heatCapacities = _molarHeatCapacitiesAtConstantVolume;
+        return (uint)gasId < (uint)heatCapacities.Length
+            ? heatCapacities[gasId]
             : DefaultMolarHeatCapacityAtConstantVolume;
     }
 
-    /// <inheritdoc cref="AtmosConfig.GetDiffusionCoefficient" />
-    public SquareMetrePerSecond GetDiffusionCoefficient(int gasId)
-    {
-        return (uint)gasId < (uint)GasRegistry.Count
-            ? GasRegistry[gasId].DiffusionCoefficient
-            : DefaultDiffusionCoefficient;
-    }
-
     /// <inheritdoc cref="AtmosConfig.GetMolarMass" />
+    [return: Quantity("molarMass")]
     public KilogramPerMole GetMolarMass(int gasId)
     {
         // The constructor stores an unknown molar mass as zero.
@@ -225,20 +251,6 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
         }
 
         return ReferenceMolarMass;
-    }
-
-    /// <inheritdoc cref="AtmosConfig.GetThermalConductivity" />
-    public WattsPerMeterKelvin GetThermalConductivity(int gasId)
-    {
-        // The fallback occurs on each read, because a change to the stored value changes the hash of existing configs.
-        if ((uint)gasId < (uint)GasRegistry.Count)
-        {
-            WattsPerMeterKelvin configured = GasRegistry[gasId].ThermalConductivity;
-            if (FloatMath.IsFinitePositive(configured))
-                return configured;
-        }
-
-        return DefaultThermalConductivity;
     }
 
     /// <inheritdoc cref="AtmosConfig.TryGetGasProperties" />
@@ -256,6 +268,59 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
 
     /// <inheritdoc cref="AtmosConfig.GasPropertyCount" />
     public int GasPropertyCount => GasRegistry.Count;
+
+    /// <summary>
+    ///     Gets the component of type <typeparamref name="T" /> of each registered gas, indexed by gas ID.
+    /// </summary>
+    /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
+    /// <returns>The column. It is empty when no gas has a <typeparamref name="T" />.</returns>
+    /// <remarks>
+    ///     The snapshot builds each column one time, when it captures the configuration. This method does one
+    ///     dictionary lookup. A solver that reads each gas must thus keep the column, or a table that it builds from
+    ///     the column, for that snapshot. The snapshot stores the components as the host gave them, so the solver must
+    ///     validate their values.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    ///     The gases hold a different type under the key of <typeparamref name="T" />.
+    /// </exception>
+    /// <example>
+    ///     <code>
+    ///     GasComponentColumn&lt;RadiationGas&gt; radiation = context.Config.GetGasComponents&lt;RadiationGas&gt;();
+    ///     if (radiation.TryGet(gasId, out RadiationGas gas))
+    ///         absorption += gas.AbsorptionCoefficient * moles;
+    ///     </code>
+    /// </example>
+    public GasComponentColumn<T> GetGasComponents<T>() where T : struct, IGasComponent<T>
+    {
+        string key = GasComponentEntry<T>.KeyOf();
+        if (!_gasComponentColumns.TryGetValue(key, out object? column))
+            return default;
+
+        return column as GasComponentColumn<T>? ??
+               throw new InvalidOperationException($"The gases hold a different type than {typeof(T)} under key '{key}'.");
+    }
+
+    /// <exception cref="ArgumentException">Two gases hold different component types under one key.</exception>
+    private static Dictionary<string, object> BuildGasComponentColumns(GasRegistrySnapshot gases)
+    {
+        var holders = new SortedDictionary<string, List<(int GasId, GasComponentEntry Entry)>>(StringComparer.Ordinal);
+        for (int gasId = 0; gasId < gases.Count; gasId++)
+        {
+            foreach (GasComponentEntry entry in gases.GetComponents(gasId))
+            {
+                if (!holders.TryGetValue(entry.Key, out var list))
+                    holders.Add(entry.Key, list = []);
+
+                list.Add((gasId, entry));
+            }
+        }
+
+        var columns = new Dictionary<string, object>(holders.Count, StringComparer.Ordinal);
+        foreach ((string key, var list) in holders)
+            columns.Add(key, list[0].Entry.BuildColumn(gases.Count, list));
+
+        return columns;
+    }
 
     /// <summary>
     ///     Finds the only solver configuration of type <typeparamref name="T" />.
@@ -315,20 +380,35 @@ public sealed class AtmosConfigSnapshot : IAtmosConfig
     }
 
     /// <summary>
-    ///     Gets the reaction solver's tables for this configuration, building them on first use.
+    ///     Tells whether this configuration and <paramref name="other" /> give a voxel the same pressure and heat
+    ///     capacity bits from the same moles and temperature.
     /// </summary>
     /// <remarks>
-    ///     The tables are a pure function of this snapshot, so every simulation using it shares one copy and keeps it
-    ///     across restores. Concurrent first calls may each build a copy; only one is published.
+    ///     The two must agree bitwise on <see cref="PressurePerMoleKelvin" />,
+    ///     <see cref="DefaultTemperatureFallback" />, and the molar heat capacity of every gas ID that either registry
+    ///     holds.
     /// </remarks>
-    internal ReactionTables GetReactionTables()
+    internal bool HasSameDerivedStateRule(AtmosConfigSnapshot other)
     {
-        var tables = Volatile.Read(ref _reactionTables);
-        if (tables != null)
-            return tables;
+        if (!SameBits(PressurePerMoleKelvin, other.PressurePerMoleKelvin) ||
+            !SameBits(DefaultTemperatureFallback, other.DefaultTemperatureFallback))
+        {
+            return false;
+        }
 
-        tables = ReactionTables.Create(this);
-        return Interlocked.CompareExchange(ref _reactionTables, tables, null) ?? tables;
+        int gasCount = Math.Max(GasPropertyCount, other.GasPropertyCount);
+        for (int gasId = 0; gasId < gasCount; gasId++)
+        {
+            if (!SameBits(GetMolarHeatCapacityAtConstantVolume(gasId), other.GetMolarHeatCapacityAtConstantVolume(gasId)))
+                return false;
+        }
+
+        return true;
+
+        static bool SameBits(float first, float second)
+        {
+            return BitConverter.SingleToInt32Bits(first) == BitConverter.SingleToInt32Bits(second);
+        }
     }
 
     // The schema fields compare bitwise on floats, matching the hash, so 0f and -0f differ.

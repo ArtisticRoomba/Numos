@@ -177,6 +177,38 @@ public sealed class AtmosSolverDiagnosticTests
         Assert.That(result.GeneratedSources, Is.Empty);
     }
 
+    /// <summary>
+    ///     The descriptor constructor rejects these values, so without the diagnostic the module initializer throws
+    ///     when it registers the generated descriptor.
+    /// </summary>
+    [TestCase("Description = \"\"", "blank Description")]
+    [TestCase("Description = \"  \"", "blank Description")]
+    [TestCase("SharesIntervalWith = \" \"", "blank SharesIntervalWith")]
+    [TestCase("SharesIntervalWith = \"my-mod/fire\"", "its own stage 'my-mod/fire'")]
+    [TestCase("Configurations = new[] { \"my-mod/fire\", \"\" }", "blank key in Configurations")]
+    [TestCase("Configurations = new string[] { null! }", "blank key in Configurations")]
+    [TestCase("Configurations = new[] { \"my-mod/a\", \"my-mod/a\" }", "'my-mod/a' more than once")]
+    public void InvalidMetadata_ReportsNumosSolver022(string arguments, string reason)
+    {
+        var (ids, result, diagnostics) = Run(
+            Solver(attribute: "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, " + arguments + ")]"));
+
+        Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER022" }));
+        Assert.That(diagnostics[0].GetMessage(), Does.Contain(reason));
+        Assert.That(result.GeneratedSources, Is.Empty);
+    }
+
+    [Test]
+    public void ValidMetadata_ReportsNothing()
+    {
+        var (ids, _, _) = Run(
+            Solver(
+                attribute: "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Description = \"Burns.\", " +
+                           "SharesIntervalWith = \"my-mod/fuel\")]"));
+
+        Assert.That(ids, Is.Empty);
+    }
+
     [Test]
     public void AfterAndBefore_ReportsNumosSolver015()
     {

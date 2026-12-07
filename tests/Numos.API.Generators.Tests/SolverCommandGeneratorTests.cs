@@ -521,6 +521,52 @@ public sealed class SolverCommandGeneratorTests
     }
 
     [Test]
+    public void AbstractBaseHook_OverridesWithoutABaseCall()
+    {
+        // An abstract hook has no body, so a fallback to base.InvokeSolverCommand would not compile (CS0205).
+        const string source = """
+                              using System;
+                              using Numos.API;
+                              using Numos.CoreSim;
+
+                              namespace MyMod;
+
+                              public abstract class HandWrittenBase : IAtmosWorldSolver, IAtmosSolverCommands
+                              {
+                                  bool IAtmosSolverCommands.InvokeCommand(
+                                      int command, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown)
+                                  {
+                                      return InvokeSolverCommand(command, payload, gases, out thrown);
+                                  }
+
+                                  protected abstract bool InvokeSolverCommand(
+                                      int command, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown);
+
+                                  public void Solve(AtmosWorldSolverContext context)
+                                  {
+                                  }
+                              }
+
+                              public sealed partial class Burner : HandWrittenBase
+                              {
+                                  [SolverCommand] public partial void Cool(int amount);
+
+                                  private void ApplyCool(int amount) { }
+                              }
+                              """;
+
+        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.Burner.NumosCommands.g.cs");
+        Assert.Multiple(() =>
+        {
+            Assert.That(diagnostics, Is.Empty);
+            Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+            Assert.That(generated, Does.Contain("protected override bool InvokeSolverCommand("));
+            Assert.That(generated, Does.Not.Contain("base.InvokeSolverCommand"));
+        });
+    }
+
+    [Test]
     public void DerivedFromAReferencedAssembly_OverridesItsGeneratedHook()
     {
         CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();

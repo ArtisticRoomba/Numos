@@ -13,7 +13,7 @@
 
         <!--
             Tests observe ticks through variables their solver lambdas capture, and seed or inspect chunk storage
-            through Dangerous() from host code.
+            through Dangerous().GetChunkField from host code.
         -->
         <NoWarn>$(NoWarn);NUMOSSOLVER001;NUMOSSOLVER005</NoWarn>
     </PropertyGroup>
@@ -45,6 +45,16 @@
 
     <ItemGroup Condition="'$(NumosSharedApiTestSupport)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)Shared/Api/*.cs" Link="Shared/Api/%(Filename)%(Extension)"/>
+    </ItemGroup>
+
+    <!--
+        NumosSolversTestSupport, which NumosSharedApiTestSupport implies, references Numos.Solvers and links
+        tests/Shared/Solvers/*.cs. That file registers the built-in stages when the test assembly loads, because every
+        world needs them.
+    -->
+    <ItemGroup Condition="'$(NumosSolversTestSupport)' == 'true' or '$(NumosSharedApiTestSupport)' == 'true'">
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Numos.Solvers/Numos.Solvers.csproj"/>
+        <Compile Include="$(MSBuildThisFileDirectory)Shared/Solvers/*.cs" Link="Shared/Solvers/%(Filename)%(Extension)"/>
     </ItemGroup>
 
     <!--

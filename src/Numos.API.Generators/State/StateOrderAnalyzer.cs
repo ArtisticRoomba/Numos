@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Numos.API.Generators.Common;
 
 namespace Numos.API.Generators.State;
 
@@ -43,8 +44,6 @@ namespace Numos.API.Generators.State;
 public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 {
     private const string SerializeMetadataName = "Numos.CoreSim.State.NumosSerializeAttribute";
-    private const string CommandAttributeMetadataName = "Numos.API.SolverCommandAttribute";
-    private const string CommandApplyPrefix = "Apply";
 
     private static readonly string[] UnorderedSetMetadataNames =
     [
@@ -176,7 +175,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         private Symbols(Compilation compilation, INamedTypeSymbol serialize)
         {
             _serialize = serialize;
-            _command = compilation.GetTypeByMetadataName(CommandAttributeMetadataName);
+            _command = compilation.GetTypeByMetadataName(SolverCommandGenerator.AttributeMetadataName);
             _unorderedSets = Resolve(compilation, UnorderedSetMetadataNames);
             _unorderedDictionaries = Resolve(compilation, UnorderedDictionaryMetadataNames);
             _lists = Resolve(compilation, ListMetadataNames);
@@ -271,7 +270,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         {
             IOperation creation = context.Operation;
             if (creation.Type is not INamedTypeSymbol type ||
-                !(Is(type, _sortedSet) || Is(type, _sortedDictionary)) ||
+                !IsSorted(type) ||
                 type.TypeArguments[0].SpecialType != SpecialType.System_String ||
                 PassesComparer(creation) ||
                 FindSerializedTarget(creation) is not { } member)
@@ -283,7 +282,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                 StateDiagnostics.CultureStringOrder,
                 creation.Syntax.GetLocation(),
                 member.Name,
-                "gets a " + Display(type) + " without a comparer"));
+                "gets a " + type.Display() + " without a comparer"));
         }
 
         /// <summary>
@@ -318,7 +317,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             string advice;
             if (FindNested(type) is { } inner)
             {
-                reason = "holds a " + Display(inner) + " inside another collection, which a restore rebuilds " +
+                reason = "holds a " + inner.Display() + " inside another collection, which a restore rebuilds " +
                          "without the live order or comparer, and which the order check (NUMOSSTATE042) can't follow";
                 advice = parameter
                     ? "take an IReadOnlyList<T>, or a [NumosSerialize] type that holds the inner collection"
@@ -332,7 +331,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                     type.NullableAnnotation == NullableAnnotation.Annotated &&
                     IsSorted(type))
                 {
-                    reason = "is a nullable " + Display(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)) +
+                    reason = "is a nullable " + type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).Display() +
                              ", so a restore that finds it null builds one with the canonical comparer instead of " +
                              "the live one";
                 }
@@ -359,43 +358,36 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         /// </remarks>
         private ITypeSymbol? FindNested(ITypeSymbol type)
         {
-            foreach (ITypeSymbol held in HeldTypes(StripNullable(type)))
-            {
-                ITypeSymbol inner = StripNullable(held);
-                if (IsUnordered(inner, out _) || IsSorted(inner))
-                    return inner;
+            if (HeldType(StripNullable(type)) is not { } held)
+                return null;
 
-                if (FindNested(inner) is { } deeper)
-                    return deeper;
-            }
-
-            return null;
+            ITypeSymbol inner = StripNullable(held);
+            return IsUnordered(inner, out _) || IsSorted(inner) ? inner : FindNested(inner);
         }
 
         /// <summary>
-        ///     Gets the element type of a list, array, or set, or the value type of a dictionary. For other types, it
-        ///     gets no types.
+        ///     Gets the element type of a list, array, or set, or the value type of a dictionary.
         /// </summary>
-        private IEnumerable<ITypeSymbol> HeldTypes(ITypeSymbol type)
+        private ITypeSymbol? HeldType(ITypeSymbol type)
         {
             if (type is IArrayTypeSymbol array)
-                return [array.ElementType];
+                return array.ElementType;
 
             if (type is not INamedTypeSymbol { IsGenericType: true } named)
-                return [];
+                return null;
 
             INamedTypeSymbol definition = named.OriginalDefinition;
             if (_lists.Contains(definition, SymbolEqualityComparer.Default) ||
                 _unorderedSets.Contains(definition, SymbolEqualityComparer.Default) ||
-                Is(definition, _sortedSet))
+                definition.Is(_sortedSet))
             {
-                return [named.TypeArguments[0]];
+                return named.TypeArguments[0];
             }
 
             return _unorderedDictionaries.Contains(definition, SymbolEqualityComparer.Default) ||
-                   Is(definition, _sortedDictionary)
-                ? [named.TypeArguments[1]]
-                : [];
+                   definition.Is(_sortedDictionary)
+                ? named.TypeArguments[1]
+                : null;
         }
 
         private static ITypeSymbol StripNullable(ITypeSymbol type)
@@ -410,34 +402,17 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         private bool IsSorted(ITypeSymbol type)
         {
-            return Is(type, _sortedSet) || Is(type, _sortedDictionary);
-        }
-
-        private static string Display(ITypeSymbol type)
-        {
-            return type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+            return type.Is(_sortedSet) || type.Is(_sortedDictionary);
         }
 
         /// <summary>
         ///     Returns <see langword="true" /> if this operation on a reference cannot read the order of the
-        ///     collection.
+        ///     collection. <paramref name="reference" /> can also be a conditional access placeholder for the reference.
         /// </summary>
-        /// <param name="reference">The reference, or a conditional access placeholder for it.</param>
-        /// <param name="dictionary">
-        ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
-        /// </param>
-        /// <param name="caveat">
-        ///     Receives <see cref="Caveat.CultureSort" /> or <see cref="Caveat.Ties" /> when one of them applies.
-        /// </param>
         private bool IsOrderFree(IOperation reference, bool dictionary, ref Caveat caveat)
         {
-            IOperation use = reference;
+            IOperation use = reference.WithParentConversions();
             IOperation? parent = use.Parent;
-            while (parent is IConversionOperation)
-            {
-                use = parent;
-                parent = parent.Parent;
-            }
 
             switch (parent)
             {
@@ -478,8 +453,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             switch (argument.Parent)
             {
                 case IObjectCreationOperation creation:
-                    return creation.Type is { } created &&
-                           (Is(created, _sortedSet) || Is(created, _sortedDictionary));
+                    return creation.Type is { } created && IsSorted(created);
                 case IInvocationOperation invocation:
                 {
                     IMethodSymbol method = invocation.TargetMethod;
@@ -496,7 +470,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                         return false;
 
                     INamedTypeSymbol owner = method.ContainingType;
-                    if (Is(owner, _enumerable))
+                    if (owner.Is(_enumerable))
                     {
                         return OrderFreeLinq.Contains(method.Name) ||
                                (method.Name is "Min" or "Max"
@@ -504,8 +478,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                                    : IsTieFreeSort(invocation, dictionary, ref caveat));
                     }
 
-                    return (Is(owner, _collectionExtensions) && OrderFreeCollectionExtensions.Contains(method.Name)) ||
-                           (Is(owner, _collectionsMarshal) &&
+                    return (owner.Is(_collectionExtensions) && OrderFreeCollectionExtensions.Contains(method.Name)) ||
+                           (owner.Is(_collectionsMarshal) &&
                             method.Name is "GetValueRefOrNullRef" or "GetValueRefOrAddDefault");
                 }
                 default:
@@ -521,9 +495,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         ///     accepts or of <see cref="string" />.
         /// </summary>
         /// <param name="invocation">The sort, with the collection as its first argument.</param>
-        /// <param name="dictionary">
-        ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
-        /// </param>
+        /// <param name="dictionary">Whether the collection is a dictionary rather than a set.</param>
         /// <param name="caveat">
         ///     Receives <see cref="Caveat.CultureSort" /> for strings with the default comparer, or
         ///     <see cref="Caveat.Ties" /> when only the compared type stops the sort.
@@ -582,10 +554,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         /// </summary>
         private bool SelectsElementOrKey(IOperation? selector, bool dictionary)
         {
-            while (selector is IConversionOperation conversion)
-                selector = conversion.Operand;
-
-            if (selector is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda } ||
+            if (selector?.SkipConversions() is not IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda } ||
                 lambda.Symbol.Parameters.Length != 1 ||
                 lambda.Body.Operations.Length != 1 ||
                 lambda.Body.Operations[0] is not IReturnOperation { ReturnedValue: { } returned })
@@ -608,7 +577,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                        Property.Name: "Key",
                        Instance: IParameterReferenceOperation { Parameter: { } entry },
                    } key &&
-                   Is(key.Property.ContainingType, _keyValuePair) &&
+                   key.Property.ContainingType.Is(_keyValuePair) &&
                    SymbolEqualityComparer.Default.Equals(entry, element);
         }
 
@@ -630,7 +599,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             {
                 tieFree = IsTieFreeComparison(method.ReturnType, true, ref caveat) && caveat != Caveat.CultureSort;
             }
-            else if (method.Parameters.Length == 2 && Is(method.Parameters[1].Type, _comparer))
+            else if (method.Parameters.Length == 2 && method.Parameters[1].Type.Is(_comparer))
             {
                 IOperation? comparer = invocation.Arguments
                     .FirstOrDefault(static argument => argument.Parameter?.Ordinal == 1)?.Value;
@@ -749,16 +718,13 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         /// </returns>
         private bool? IsTotalComparer(IOperation value)
         {
-            while (value is IConversionOperation conversion)
-                value = conversion.Operand;
-
-            if (value is not IPropertyReferenceOperation { Instance: null, Property: { IsStatic: true } property })
+            if (value.SkipConversions() is not IPropertyReferenceOperation { Instance: null, Property: { IsStatic: true } property })
                 return null;
 
-            if (property.Name == "Ordinal" && Is(property.ContainingType, _stringComparer))
+            if (property.Name == "Ordinal" && property.ContainingType.Is(_stringComparer))
                 return false;
 
-            if (property.Name == "Default" && Is(property.ContainingType, _defaultComparer))
+            if (property.Name == "Default" && property.ContainingType.Is(_defaultComparer))
                 return true;
 
             return null;
@@ -832,21 +798,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             if (symbol is IPropertySymbol { IsIndexer: true })
                 return false;
 
-            foreach (AttributeData attribute in symbol.GetAttributes())
-            {
-                if (!SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _serialize))
-                    continue;
-
-                foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
-                {
-                    if (argument.Key == "Codec" && argument.Value.Value is not null)
-                        return false;
-                }
-
-                return true;
-            }
-
-            return false;
+            return symbol.FindAttribute(_serialize) is { } attribute &&
+                   !(attribute.TryGetNamed("Codec", out TypedConstant codec) && codec.Value is not null);
         }
 
         /// <summary>
@@ -862,13 +815,10 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             if (IsCommand(method))
                 return true;
 
-            if (method.Name.Length <= CommandApplyPrefix.Length ||
-                !method.Name.StartsWith(CommandApplyPrefix, StringComparison.Ordinal))
-            {
+            if (!SolverCommandGenerator.TryGetCommandName(method, out string commandName))
                 return false;
-            }
 
-            foreach (ISymbol member in type.GetMembers(method.Name.Substring(CommandApplyPrefix.Length)))
+            foreach (ISymbol member in type.GetMembers(commandName))
             {
                 if (member is IMethodSymbol command && IsCommand(command))
                     return true;
@@ -879,9 +829,9 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         private bool IsCommand(IMethodSymbol method)
         {
-            return HasAttribute(method, _command) ||
-                   (method.PartialDefinitionPart is { } definition && HasAttribute(definition, _command)) ||
-                   (method.PartialImplementationPart is { } implementation && HasAttribute(implementation, _command));
+            return method.HasAttribute(_command) ||
+                   (method.PartialDefinitionPart is { } definition && definition.HasAttribute(_command)) ||
+                   (method.PartialImplementationPart is { } implementation && implementation.HasAttribute(_command));
         }
 
         private bool PassesComparer(IOperation creation)
@@ -889,13 +839,13 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             if (creation is not IObjectCreationOperation { Constructor: not null } objectCreation)
             {
                 return creation is ICollectionExpressionOperation { ConstructMethod: IMethodSymbol construct } &&
-                       construct.Parameters.Any(parameter => Is(parameter.Type, _comparer));
+                       construct.Parameters.Any(parameter => parameter.Type.Is(_comparer));
             }
 
             foreach (IArgumentOperation argument in objectCreation.Arguments)
             {
                 if (argument.Parameter is { } parameter &&
-                    Is(parameter.Type, _comparer) &&
+                    parameter.Type.Is(_comparer) &&
                     argument.ArgumentKind != ArgumentKind.DefaultValue &&
                     !IsNullConstant(argument.Value))
                 {
@@ -908,9 +858,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         private static bool IsNullConstant(IOperation value)
         {
-            while (value is IConversionOperation conversion)
-                value = conversion.Operand;
-
+            value = value.SkipConversions();
             return value.ConstantValue is { HasValue: true, Value: null } || value is IDefaultValueOperation;
         }
 
@@ -920,11 +868,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         /// </summary>
         private ISymbol? FindSerializedTarget(IOperation creation)
         {
-            IOperation? parent = creation.Parent;
-            while (parent is IConversionOperation)
-                parent = parent.Parent;
-
-            ISymbol? target = parent switch
+            ISymbol? target = creation.WithParentConversions().Parent switch
             {
                 IFieldInitializerOperation initializer => initializer.InitializedFields.FirstOrDefault(),
                 IPropertyInitializerOperation initializer => initializer.InitializedProperties.FirstOrDefault(),
@@ -934,22 +878,6 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             };
 
             return target is not null && IsSerialized(target) ? target : null;
-        }
-
-        private static bool HasAttribute(ISymbol symbol, INamedTypeSymbol? attributeType)
-        {
-            foreach (AttributeData attribute in symbol.GetAttributes())
-            {
-                if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType))
-                    return true;
-            }
-
-            return false;
-        }
-
-        private static bool Is(ITypeSymbol type, INamedTypeSymbol? expected)
-        {
-            return expected is not null && SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, expected);
         }
     }
 }

@@ -1,9 +1,11 @@
+using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering.Viewport;
 using Numos.Viewer.Ui;
+using Numos.Workbench;
 
 namespace Numos.Viewer.Workspace;
 
@@ -62,14 +64,13 @@ internal sealed class ProjectDocument : IDisposable
     public readonly ConfigDraft ConfigDraft = new();
 
     /// <summary>
-    ///     Values typed into an Atmos configuration field and not committed yet, keyed by field id.
+    ///     Text typed into an Atmos configuration field and not committed yet, keyed by `key/member`, where the key is
+    ///     the solver configuration key or <see cref="ConfigLabels.AtmosKey" />.
     /// </summary>
-    public readonly Dictionary<string, float> ConfigFloatDrafts = [];
-
-    public readonly Dictionary<string, int> ConfigIntDrafts = [];
+    public readonly Dictionary<string, string> ConfigTextDrafts = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     The validation error each Atmos configuration field shows, keyed by field id.
+    ///     The error each Atmos configuration field shows, keyed like <see cref="ConfigTextDrafts" />.
     /// </summary>
     public readonly Dictionary<string, string> ConfigFieldErrors = [];
 
@@ -221,19 +222,69 @@ internal sealed class ChunkDraft
 }
 
 /// <summary>
-///     The add-gas form of the Gases properties.
+///     The add-gas form of the Gases properties and the component editors of the gas nodes.
 /// </summary>
+/// <remarks>
+///     The new gas's components sit on a placeholder gas, id 0, of <see cref="NewComponents" />, so
+///     <see cref="AtmosConfigEditor" /> parses and range-checks each member edit before the gas exists.
+/// </remarks>
 internal sealed class GasDraft
 {
     public string Name = Locale.GetString("simulation-new-gas-name");
-    public float MolarHeatCapacityAtConstantVolume =
-        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume;
-    public float BoilingPoint;
-    public bool CondensationEnabled;
-    public float EnthalpyOfVaporization;
+    /// <summary>
+    ///     The molar Cv as typed, in J/(mol·K).
+    /// </summary>
+    public string MolarCvText =
+        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume.ToString("R", CultureInfo.InvariantCulture);
     public int LiquidId = -1;
-    public float DiffusionCoefficient = AtmosConfigDefaults.DefaultDiffusionCoefficient;
     public float MolarMass;
+
+    public readonly AtmosConfig NewComponents = CreateNewComponents();
+
+    /// <summary>
+    ///     The component key picked in an add-component combo, keyed by the combo's draft id.
+    /// </summary>
+    public readonly Dictionary<string, string> ComponentPicks = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Text typed into a component member field and not committed yet, keyed by
+    ///     <see cref="GetMemberDraftId" />.
+    /// </summary>
+    public readonly Dictionary<string, string> TextDrafts = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     The error each component member field shows, keyed like <see cref="TextDrafts" />.
+    /// </summary>
+    public readonly Dictionary<string, string> FieldErrors = new(StringComparer.Ordinal);
+
+    /// <summary>
+    ///     Builds the key of a component member field: the gas id, the component key, and the member name, joined
+    ///     by `/`. The gas id is -1 for the new gas.
+    /// </summary>
+    public static string GetMemberDraftId(int gasId, string key, string member)
+    {
+        return $"{gasId}/{key}/{member}";
+    }
+
+    /// <summary>
+    ///     Parses <see cref="MolarCvText" /> as an invariant number.
+    /// </summary>
+    /// <returns>Whether the text is a finite number of at least 0, the values <see cref="WorkbenchSession.AddGas" /> takes.</returns>
+    public bool TryGetMolarCv(out float molarCv)
+    {
+        return float.TryParse(MolarCvText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out molarCv) &&
+               float.IsFinite(molarCv) && molarCv >= 0f;
+    }
+
+    private static AtmosConfig CreateNewComponents()
+    {
+        var config = new AtmosConfig();
+        config.GasRegistry.Add(new GasProperties { Name = "new-gas" });
+        foreach (var entry in NumosToolDefaults.CreateNewGasComponents())
+            config.GasRegistry.SetComponent(0, entry);
+
+        return config;
+    }
 }
 
 /// <summary>

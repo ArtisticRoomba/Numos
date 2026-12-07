@@ -67,10 +67,11 @@ public interface IAtmosSolverDependencies
 /// <remarks>
 ///     <para>
 ///         A lookup for <c>T</c> first checks <see cref="AtmosWorld.Services" /> for a service registered under exactly
-///         <c>T</c>. When there is none, it searches the custom class solvers registered on
-///         <see cref="AtmosWorld.Solvers" />, enabled or not, for one that is a <c>T</c>. Delegate stages never match,
-///         and neither does the solver being injected, so a solver can't resolve itself. One instance registered under
-///         several names counts as a single match; two different instances are ambiguous and throw.
+///         <c>T</c>. When there is none, it searches the class solvers of the stages in
+///         <see cref="AtmosWorld.Solvers" />, enabled or not, for one that is a <c>T</c>. The Numos stages count too.
+///         Delegate stages never match, and neither does the solver being injected, so a solver can't resolve itself.
+///         One instance registered under several names counts as a single match; two different instances are
+///         ambiguous and throw.
 ///     </para>
 ///     <para>
 ///         Depending on another solver gives direct access to its public members, which suits a producer and consumer

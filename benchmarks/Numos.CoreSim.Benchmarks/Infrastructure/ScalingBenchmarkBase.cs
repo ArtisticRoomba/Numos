@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 
@@ -84,6 +85,78 @@ public abstract class ScalingBenchmarkBase
     internal abstract ScalingWorkloadOptions Options { get; }
 
     /// <summary>
+    ///     Gets the world fixture for the thermal stages, built from <see cref="Options" /> on first use.
+    /// </summary>
+    /// <remarks>
+    ///     A benchmark that reads it outside an iteration setup builds the world in its first iteration, which the
+    ///     pilot and warmup stages absorb.
+    /// </remarks>
+    internal WorldThermalWorkload Thermal => _thermal ??= CreateThermalWorkload();
+
+    private WorldThermalWorkload? _thermal;
+
+    /// <summary>
+    ///     Gets the world fixture for the <c>gas-reactions</c> stage, built from <see cref="Options" /> on first use.
+    /// </summary>
+    /// <remarks>
+    ///     The first-use rule of <see cref="Thermal" /> applies.
+    /// </remarks>
+    internal WorldReactionWorkload Reaction => _reaction ??= new WorldReactionWorkload(Options);
+
+    private WorldReactionWorkload? _reaction;
+
+    /// <summary>
+    ///     Gets the world fixture for the <c>euler-flow</c> stage, built from <see cref="Options" /> on first use.
+    /// </summary>
+    /// <remarks>
+    ///     The first-use rule of <see cref="Thermal" /> applies.
+    /// </remarks>
+    internal WorldEulerWorkload Euler => _euler ??= new WorldEulerWorkload(Options);
+
+    private WorldEulerWorkload? _euler;
+
+    /// <summary>
+    ///     Gets the world fixture that runs <c>advection</c>, built from <see cref="Options" /> on first use.
+    /// </summary>
+    /// <remarks>
+    ///     The first-use rule of <see cref="Thermal" /> applies.
+    /// </remarks>
+    internal WorldLegacyWorkload LegacyFlow => _legacyFlow ??= new WorldLegacyWorkload(Options, WorldLegacyWorkload.FlowStages);
+
+    private WorldLegacyWorkload? _legacyFlow;
+
+    /// <summary>
+    ///     Gets the world fixture that runs <c>advection</c> and <c>boundary-flow</c>, built from
+    ///     <see cref="Options" /> on first use.
+    /// </summary>
+    /// <remarks>
+    ///     The first-use rule of <see cref="Thermal" /> applies.
+    /// </remarks>
+    internal WorldLegacyWorkload LegacyBoundary =>
+        _legacyBoundary ??= new WorldLegacyWorkload(Options, WorldLegacyWorkload.BoundaryStages);
+
+    private WorldLegacyWorkload? _legacyBoundary;
+
+    /// <summary>
+    ///     Gets the world fixture that runs every Cartesian gas stage of the legacy layout, built from
+    ///     <see cref="Options" /> on first use.
+    /// </summary>
+    /// <remarks>
+    ///     The first-use rule of <see cref="Thermal" /> applies.
+    /// </remarks>
+    internal WorldLegacyWorkload LegacyTick => _legacyTick ??= new WorldLegacyWorkload(Options, WorldLegacyWorkload.GasStages);
+
+    private WorldLegacyWorkload? _legacyTick;
+
+    /// <summary>
+    ///     Builds the fixture that <see cref="Thermal" /> returns.
+    /// </summary>
+    internal virtual WorldThermalWorkload CreateThermalWorkload()
+    {
+        return new WorldThermalWorkload(Options);
+    }
+
+    /// <summary>
     ///     Creates the fixture for a benchmark case.
     /// </summary>
     [GlobalSetup]
@@ -99,5 +172,25 @@ public abstract class ScalingBenchmarkBase
     public void Cleanup()
     {
         Workload.Dispose();
+        _thermal?.Dispose();
+        _thermal = null;
+        _reaction?.Dispose();
+        _reaction = null;
+        _euler?.Dispose();
+        _euler = null;
+        _legacyFlow?.Dispose();
+        _legacyFlow = null;
+        _legacyBoundary?.Dispose();
+        _legacyBoundary = null;
+        _legacyTick?.Dispose();
+        _legacyTick = null;
+        DisposeFixtures();
+    }
+
+    /// <summary>
+    ///     Releases fixtures that a derived benchmark class owns. <see cref="Cleanup" /> calls it last.
+    /// </summary>
+    internal virtual void DisposeFixtures()
+    {
     }
 }

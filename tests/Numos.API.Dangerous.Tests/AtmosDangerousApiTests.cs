@@ -2,11 +2,16 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
+using Numos.Solvers.Euler;
+using Numos.Solvers;
+
 namespace Numos.API.Dangerous.Tests;
 
 [TestFixture]
 public sealed class AtmosDangerousApiTests
 {
+    private static readonly ChunkField<float> Scratch = ChunkField<float>.Register("tests/dangerous-api/scratch");
+
     [Test]
     public void Dangerous_WithNullSimulation_Throws()
     {
@@ -45,65 +50,40 @@ public sealed class AtmosDangerousApiTests
         var dangerous = simulation.Dangerous();
         simulation.Dispose();
 
-        Assert.That(() => dangerous.GetChunk(chunk), Throws.TypeOf<ObjectDisposedException>());
+        Assert.That(() => dangerous.GetChunkField(chunk, Scratch), Throws.TypeOf<ObjectDisposedException>());
     }
 
     [Test]
-    public void GetChunk_WithUnknownHandle_Throws()
+    public void GetChunkField_WithUnknownHandle_Throws()
     {
         using var simulation = new AtmosSimulation();
 
         Assert.That(
-            () => simulation.Dangerous().GetChunk(new AtmosChunkHandle(Int3.PosX)),
+            () => simulation.Dangerous().GetChunkField(new AtmosChunkHandle(Int3.PosX), Scratch),
             Throws.TypeOf<KeyNotFoundException>());
     }
 
+    /// <summary>
+    ///     The call hands out a writable array, so each call for a rollback field advances the revision, also when the
+    ///     storage already exists. A snapshot leaves a transient field out, so a call for one leaves the revision.
+    /// </summary>
     [Test]
-    public void CustomSolver_CanAccessLiveChunkAndGasSpans()
+    public void GetChunkField_AdvancesTheRevisionForARollbackFieldOnly()
     {
-        using var simulation = new AtmosSimulation(new TestAtmosConfig(), 1, 1, 1);
+        using var simulation = new AtmosSimulation(1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
-        simulation.SetChunkClassification(chunk, new VoxelClassification(7));
-        simulation.AddGasToVoxel(chunk, 0, "TestGas2", 1f, 300f);
-        simulation.World.Solvers.Register(
-            "raw-write",
-            _ =>
-            {
-                var rawChunk = simulation.Dangerous().GetChunk(chunk);
-                rawChunk.GetGasChannel(0).Moles[0] = 4f;
-                rawChunk.MarkChanged();
-            },
-            after: AtmosBuiltInSolvers.Thermodynamics);
+        simulation.Dangerous().GetChunkField(chunk, EulerMomentum.Fields.X);
+        var created = simulation.GetChunkSnapshot(chunk).Version;
 
-        simulation.Tick();
-
-        Assert.That(simulation.GetChunkSnapshot(chunk).Gases.Single().Moles[0], Is.EqualTo(4f));
-        Assert.That(
-            simulation.World.Solvers.Steps.Single(step => step.Name == "raw-write").Kind,
-            Is.EqualTo(AtmosWorldSolverKind.Custom));
-    }
-
-    [Test]
-    public void GetChunk_ExposesLiveMomentumSpansOverEveryVoxel()
-    {
-        using var simulation = new AtmosSimulation(new TestAtmosConfig(), 2, 2, 1);
-        var chunk = simulation.CreateAndRegisterChunk(default);
-        simulation.SetChunkClassification(chunk, new VoxelClassification(7));
-        simulation.AddGasToVoxel(chunk, 3, "TestGas2", 1f, 300f);
-        simulation.SetVoxelMomentum(chunk, 3, 1f, 2f, 3f);
-
-        var rawChunk = simulation.Dangerous().GetChunk(chunk);
-        rawChunk.MomentumY[3] = -2f;
-        int voxelCount = rawChunk.VoxelCount;
-        int[] lengths = [rawChunk.MomentumX.Length, rawChunk.MomentumY.Length, rawChunk.MomentumZ.Length];
-        float[] stored = [rawChunk.MomentumX[3], rawChunk.MomentumY[3], rawChunk.MomentumZ[3]];
-        var checkpoint = simulation.CaptureCheckpoint().Chunks.Single();
+        simulation.Dangerous().GetChunkField(chunk, EulerMomentum.Fields.X);
+        var again = simulation.GetChunkSnapshot(chunk).Version;
+        simulation.Dangerous().GetChunkField(chunk, Scratch);
+        simulation.Dangerous().GetChunkField(chunk, Scratch);
 
         Assert.Multiple(() =>
         {
-            Assert.That(lengths, Is.All.EqualTo(voxelCount));
-            Assert.That(stored, Is.EqualTo(new[] { 1f, -2f, 3f }));
-            Assert.That(checkpoint.MomentumY[3], Is.EqualTo(-2f), "The span writes through to kernel storage.");
+            Assert.That(again, Is.Not.EqualTo(created));
+            Assert.That(simulation.GetChunkSnapshot(chunk).Version, Is.EqualTo(again));
         });
     }
 
@@ -128,7 +108,8 @@ public sealed class AtmosDangerousApiTests
             {
                 foreach (var neighbor in context.Topology.GetNeighbors(source))
                 {
-                    observedPosition = context.Dangerous().GetChunk(neighbor.Cell).Position;
+                    Assert.That(context.TryGetChunk(neighbor.Cell, out AtmosSolverChunk chunk), Is.True);
+                    observedPosition = chunk.Position;
                     break;
                 }
             },
@@ -158,46 +139,10 @@ public sealed class AtmosDangerousApiTests
         simulation.World.Solvers.Register(
             "inject",
             _ => simulation.AddGasToVoxel(chunk, 0, 1, 1f, 600f),
-            before: AtmosBuiltInSolvers.EulerFlow);
+            before: NumosStages.EulerFlow);
 
         simulation.Tick();
 
         Assert.That(simulation.GetChunkSnapshot(chunk).Temperature[0], Is.EqualTo(525f).Within(0.0001f));
-    }
-
-    [Test]
-    public void StatefulDangerousSolver_RetainsEditableConfiguration()
-    {
-        using var simulation = new AtmosSimulation(new TestAtmosConfig(), 1, 1, 1);
-        var chunk = simulation.CreateAndRegisterChunk(default);
-        simulation.SetChunkClassification(chunk, new VoxelClassification(7));
-        simulation.AddGasToVoxel(chunk, 0, "TestGas0", 1f, 300f);
-        var solver = new ConfiguredDangerousWriter(chunk);
-        simulation.World.Solvers.Register(
-            "configured-write",
-            _ => solver.Solve(simulation),
-            after: AtmosBuiltInSolvers.Thermodynamics);
-
-        solver.Config.Moles = 3f;
-        simulation.Tick();
-
-        Assert.That(simulation.GetChunkSnapshot(chunk).Gases.Single().Moles[0], Is.EqualTo(3f));
-    }
-
-    private sealed class ConfiguredDangerousWriter(AtmosChunkHandle chunk)
-    {
-        public DangerousWriterConfig Config { get; } = new();
-
-        public void Solve(AtmosSimulation simulation)
-        {
-            var rawChunk = simulation.Dangerous().GetChunk(chunk);
-            rawChunk.GetGasChannel(0).Moles[0] = Config.Moles;
-            rawChunk.MarkChanged();
-        }
-    }
-
-    private sealed class DangerousWriterConfig
-    {
-        internal float Moles { get; set; }
     }
 }

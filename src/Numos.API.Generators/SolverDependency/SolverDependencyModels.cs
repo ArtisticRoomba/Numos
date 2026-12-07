@@ -28,34 +28,24 @@ internal sealed record SolverDependencyPropertyModel(
     bool Optional);
 
 /// <summary>
-///     Facts about the declaring type that need its base chain, worked out once per type.
-/// </summary>
-/// <param name="Hook">How the type's injection hook relates to its base classes.</param>
-/// <param name="Diagnostics">
-///     Type-level diagnostics without a location. The output step places them on the type's first declaration.
-/// </param>
-internal sealed record DependencyTypeAnalysis(DependencyHookModel Hook, EquatableArray<DiagnosticInfo> Diagnostics);
-
-/// <summary>
 ///     A <c>[SolverDependency]</c> property with where it was declared and what the per-property checks found.
 /// </summary>
 /// <param name="Type">The declaring type.</param>
 /// <param name="Property">The location-free part that reaches the emitter.</param>
 /// <param name="Location">The property's identifier.</param>
-/// <param name="TypeLocation">The identifier of the type declaration that contains the property.</param>
 /// <param name="Diagnostics">Problems with the property itself.</param>
 /// <param name="TypeDiagnostics">
-///     Checks on the containing types that name the property, so they're reported once per property.
+///     Problems with the containing types and the base chain. The output step skips a diagnostic that an earlier
+///     property of the type already reported with the same arguments.
 /// </param>
-/// <param name="TypeAnalysis">Set only on the type's first <c>[SolverDependency]</c> property.</param>
+/// <param name="Hook">How the type's injection hook relates to its base classes.</param>
 internal sealed record SolverDependencyDeclaration(
     PartialTypeModel Type,
     SolverDependencyPropertyModel Property,
     LocationInfo? Location,
-    LocationInfo? TypeLocation,
     EquatableArray<DiagnosticInfo> Diagnostics,
     EquatableArray<DiagnosticInfo> TypeDiagnostics,
-    DependencyTypeAnalysis? TypeAnalysis);
+    DependencyHookModel Hook);
 
 /// <summary>
 ///     The generated file for one class.

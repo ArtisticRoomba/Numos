@@ -8,10 +8,10 @@ using Numos.Tests;
 namespace Numos.Testing.Tests;
 
 // The chunk field registry is process-wide, so the key is namespaced to this file.
-internal static partial class ReplayCheckData
+internal static class ReplayCheckData
 {
-    [ChunkData("tests/replay-check/exposure")]
-    public static partial ChunkField<float> Exposure { get; }
+    public static readonly ChunkField<float> Exposure =
+        ChunkField<float>.Register("tests/replay-check/exposure", rollback: true);
 }
 
 /// <summary>
@@ -32,7 +32,7 @@ internal sealed partial class ExposureSolver : IAtmosWorldSolver
         foreach (var chunk in context.Chunks(simulation))
         {
             var exposure = chunk.Get(ReplayCheckData.Exposure).AsSpan();
-            var moles = chunk.Dangerous().GetGasChannel(0).Moles;
+            var moles = chunk.ColumnMoles(0);
             for (ushort voxel = 0; voxel < exposure.Length; voxel++)
             {
                 exposure[voxel] += Rate * moles[voxel];
@@ -43,8 +43,12 @@ internal sealed partial class ExposureSolver : IAtmosWorldSolver
             if (_calls % 7 != 0)
                 continue;
 
+            AtmosChunkWriter writer = chunk.BeginWrite([]);
+            int gasId = chunk.GetColumnGasId(0);
             foreach (ushort voxel in _hot)
-                moles[voxel] += 0.01f;
+                writer.ApplyVoxel(voxel, gasId, 0.01f, 0d);
+
+            writer.Complete();
 
             _hot.Clear();
         }
@@ -69,7 +73,7 @@ internal sealed partial class ForgetfulSolver : IAtmosWorldSolver
         foreach (var simulation in context.Simulations)
         {
             if (context.Chunks(simulation).TryGet(AtmosReplayCheckTests.FedChunk, out var chunk))
-                chunk.Dangerous().GetGasChannel(0).Moles[0] += _carry;
+                SolverWrites.AddMoles(chunk, 0, chunk.GetColumnGasId(0), _carry);
         }
     }
 
@@ -90,7 +94,7 @@ internal sealed partial class StaticReadingSolver : IAtmosWorldSolver
         foreach (var simulation in context.Simulations)
         {
             if (context.Chunks(simulation).TryGet(AtmosReplayCheckTests.FedChunk, out var chunk))
-                chunk.Dangerous().GetGasChannel(0).Moles[0] += WorldsBuilt * 0.001f;
+                SolverWrites.AddMoles(chunk, 0, chunk.GetColumnGasId(0), WorldsBuilt * 0.001f);
         }
     }
 }
@@ -115,10 +119,14 @@ internal sealed partial class EditingSolver : IAtmosWorldSolver
                 if (chunk.Pressure[voxel] <= 0f)
                     return;
 
-                var editor = chunk.Edit();
-                editor.Temperature[voxel] += 0.5f;
+                AtmosChunkWriter writer = chunk.BeginWrite([1]);
+                var heat = new double[chunk.VoxelCount];
+                heat[voxel] = 0.5 * chunk.HeatCapacity[voxel];
+                writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
                 if (_calls % 7 == 0)
-                    editor.Moles(1)[voxel] += 0.02f;
+                    writer.ApplyVoxel(voxel, 1, 0.02f, 0d);
+
+                writer.Complete();
             });
         }
     }
@@ -139,12 +147,24 @@ internal sealed partial class RandomHeatingSolver : IAtmosWorldSolver
             Parallel.For(0, chunks.Count, index =>
             {
                 var chunk = chunks[index];
+                var heat = new double[chunk.VoxelCount];
+                bool any = false;
                 for (int voxel = 0; voxel < chunk.VoxelCount; voxel++)
                 {
                     var random = context.Random((ulong)(index * chunk.VoxelCount + voxel));
                     if (chunk.Pressure[voxel] > 0f && random.NextBoolean(Chance))
-                        chunk.Edit().Temperature[voxel] += random.NextSingle();
+                    {
+                        heat[voxel] = random.NextSingle() * (double)chunk.HeatCapacity[voxel];
+                        any = true;
+                    }
                 }
+
+                if (!any)
+                    return;
+
+                AtmosChunkWriter writer = chunk.BeginWrite([]);
+                writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
+                writer.Complete();
             });
         }
     }
@@ -172,14 +192,19 @@ internal sealed partial class SortedQueueSolver : IAtmosWorldSolver
         foreach (var chunk in context.Chunks(simulation))
         {
             float heat = 1f;
+            var joules = new double[chunk.VoxelCount];
             foreach (int cell in _queue)
             {
                 var voxel = (ushort)(cell % chunk.VoxelCount);
                 if (chunk.Pressure[voxel] > 0f)
-                    chunk.Edit().Temperature[voxel] += heat;
+                    joules[voxel] += heat * (double)chunk.HeatCapacity[voxel];
 
                 heat *= 0.5f;
             }
+
+            AtmosChunkWriter writer = chunk.BeginWrite([]);
+            writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, joules);
+            writer.Complete();
         }
     }
 }
@@ -490,7 +515,7 @@ public sealed class AtmosReplayCheckTests
             Throws.InvalidOperationException);
     }
 
-    private static AtmosWorld CreateWorld(AtmosConfig? config = null)
+    internal static AtmosWorld CreateWorld(AtmosConfig? config = null)
     {
         var world = new AtmosWorld(config ?? new TestAtmosConfig());
         var simulation = world.CreateSimulation(4, 4, 1);
@@ -518,7 +543,7 @@ public sealed class AtmosReplayCheckTests
                 foreach (var simulation in context.Simulations)
                 {
                     if (context.Chunks(simulation).TryGet(FedChunk, out var chunk))
-                        chunk.Dangerous().GetGasChannel(0).Moles[0] += calls * 0.001f;
+                        SolverWrites.AddMoles(chunk, 0, chunk.GetColumnGasId(0), calls * 0.001f);
                 }
             });
         return world;
@@ -534,7 +559,7 @@ public sealed class AtmosReplayCheckTests
             simulation.SetVoxelTemperature(FedChunk, 7, 350f);
     }
 
-    private static string Report(AtmosReplayCheckResult result)
+    internal static string Report(AtmosReplayCheckResult result)
     {
         try
         {

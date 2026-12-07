@@ -5,7 +5,6 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.CoreSim.EulerFlow;
 using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering;
@@ -23,10 +22,6 @@ public partial class SimulationViewer
     private const float AboutTabContentWidth = 520f;
     private const float AboutTabContentHeight = 390f;
 
-    private readonly static EulerReconstruction[] ReconstructionValues =
-        [EulerReconstruction.FirstOrder];
-
-    private readonly static string[] ReconstructionLabels = ["First order"];
     private bool _aboutModalOpen;
 
     private bool _requestOpenAboutModal;
@@ -162,7 +157,7 @@ public partial class SimulationViewer
             ImGuiChildFlags.Borders,
             ImGuiWindowFlags.None);
 
-        ImGui.TextWrapped(Locale.GetString("viewer-description"));
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("viewer-description"));
 
         ImGui.Spacing();
 
@@ -277,13 +272,13 @@ public partial class SimulationViewer
             ImGuiChildFlags.Borders,
             ImGuiWindowFlags.None);
 
-        ImGui.Text("VeritableCalamity");
-        ImGui.TextDisabled(Locale.GetString("original-author-of-coresim"));
+        ImGui.TextUnformatted("VeritableCalamity");
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("original-author-of-coresim"));
 
         ImGui.Separator();
 
-        ImGui.Text("ArtisticRoomba");
-        ImGui.TextDisabled(Locale.GetString("coresim-maintainer-viewer-author"));
+        ImGui.TextUnformatted("ArtisticRoomba");
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("coresim-maintainer-viewer-author"));
 
         ImGui.EndChild();
     }
@@ -329,8 +324,8 @@ public partial class SimulationViewer
 
         ImGui.BeginGroup();
         ImGui.TextUnformatted("Numos.Viewer");
-        ImGui.TextDisabled($"CoreSim v{CoreSimBuildInfo.PackageVersion}");
-        ImGui.TextDisabled($"Viewer v{ViewerBuildInfo.PackageVersion}");
+        ImGuiExtensions.TextDisabledUnformatted($"CoreSim v{CoreSimBuildInfo.PackageVersion}");
+        ImGuiExtensions.TextDisabledUnformatted($"Viewer v{ViewerBuildInfo.PackageVersion}");
         ImGui.EndGroup();
 
         ImGui.EndGroup();
@@ -359,8 +354,8 @@ public partial class SimulationViewer
 
         ImGui.BeginGroup();
         ImGui.TextUnformatted(title);
-        ImGui.TextDisabled(coreSimVersion);
-        ImGui.TextDisabled(viewerVersion);
+        ImGuiExtensions.TextDisabledUnformatted(coreSimVersion);
+        ImGuiExtensions.TextDisabledUnformatted(viewerVersion);
         ImGui.EndGroup();
     }
 
@@ -581,13 +576,9 @@ public partial class SimulationViewer
         ImGui.Checkbox($"##{id}-2d", ref show2D);
     }
 
-    private string FormatSleepTimer(int ticks)
-    {
-        return QuantityFormat.Format(ticks / (double)GetTickRate(), "s");
-    }
-
     /// <summary>
-    ///     Draws the reset button and one field per <see cref="AtmosConfig" /> value of the configuration draft.
+    ///     Draws the reset button, the <see cref="AtmosConfig" /> members, and one section per solver configuration key
+    ///     of the configuration draft.
     /// </summary>
     /// <param name="config">The draft to show.</param>
     /// <param name="inspecting">Whether editing is blocked.</param>
@@ -604,143 +595,266 @@ public partial class SimulationViewer
 
         // Every apply is a recorded replay operation, so typed values wait for Enter or focus loss instead of
         // recording each keystroke.
+        ImGui.SeparatorText(ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, ConfigLabels.AtmosKey));
+        RenderConfigMembers(null, AtmosConfigEditor.GetAtmosConfigMembers(config), inspecting);
+        foreach (var configuration in AtmosConfigEditor.GetSolverConfigurations(config))
+            RenderSolverConfiguration(config, configuration, inspecting);
+    }
 
-        ConfigFloatInput(
-            AtmosConfigFields.GlobalTemperature,
-            "config-global-temperature",
-            config.GlobalTemperature,
-            inspecting,
-            static (config, value) => config.GlobalTemperature = value);
+    /// <summary>
+    ///     Draws the sections of the solver configuration keys a stage reads, in the order of
+    ///     <paramref name="keys" />.
+    /// </summary>
+    private void RenderSolverConfigurations(IReadOnlyList<string> keys, bool inspecting)
+    {
+        if (keys.Count == 0 || _document.ConfigDraft.Value is not { } config)
+            return;
 
-        ConfigFloatInput(
-            AtmosConfigFields.DefaultTemperatureFallback,
-            "config-default-temperature-fallback",
-            config.DefaultTemperatureFallback,
-            inspecting,
-            static (config, value) => config.DefaultTemperatureFallback = value);
+        var configurations = AtmosConfigEditor.GetSolverConfigurations(config);
+        foreach (string key in keys)
+        {
+            RenderSolverConfiguration(
+                config,
+                configurations.FirstOrDefault(entry => entry.Key == key) ?? new WorkbenchSolverConfiguration(key, false, []),
+                inspecting);
+        }
+    }
 
-        ConfigFloatInput(
-            AtmosConfigFields.VoxelVolume,
-            "config-voxel-volume",
-            config.VoxelVolume,
-            inspecting,
-            static (config, value) => config.VoxelVolume = value);
+    private void RenderSolverConfiguration(AtmosConfig config, WorkbenchSolverConfiguration configuration, bool inspecting)
+    {
+        string key = configuration.Key;
+        string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.Config, key);
+        ImGui.PushID(key);
+        ImGui.SeparatorText(title);
+        if (AtmosConfigEditor.DiffersFromDefault(config, key))
+        {
+            ImGui.BeginDisabled(inspecting);
+            if (ImGui.SmallButton(Locale.GetString("config-section-reset")))
+                ResetSolverConfiguration(key, title);
 
-        ConfigFloatInput(
-            AtmosConfigFields.SaturationReferencePressure,
-            "config-saturation-reference-pressure",
-            config.SaturationReferencePressure,
-            inspecting,
-            static (config, value) => config.SaturationReferencePressure = value,
-            QuantityFormat.KilopascalsPerPascal);
+            ImGui.EndDisabled();
+            ImGuiExtensions.ItemTooltip(Locale.GetString("config-section-reset-tooltip"));
+        }
 
-        ConfigFloatInput(
-            AtmosConfigFields.DefaultMolarHeatCapacityAtConstantVolume,
-            "config-default-molar-cv",
-            config.DefaultMolarHeatCapacityAtConstantVolume,
-            inspecting,
-            static (config, value) => config.DefaultMolarHeatCapacityAtConstantVolume = value);
+        if (configuration.Members.Count == 0)
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("config-section-no-members", ("key", key)));
+        else
+            RenderConfigMembers(key, configuration.Members, inspecting);
 
-        ConfigFloatInput(
-            AtmosConfigFields.DefaultDiffusionCoefficient,
-            "config-default-diffusion-coefficient",
-            config.DefaultDiffusionCoefficient,
-            inspecting,
-            static (config, value) => config.DefaultDiffusionCoefficient = value);
+        ImGui.PopID();
+    }
 
-        ConfigFloatInput(
-            AtmosConfigFields.DefaultThermalConductivity,
-            "config-default-thermal-conductivity",
-            config.DefaultThermalConductivity,
-            inspecting,
-            static (config, value) => config.DefaultThermalConductivity = value);
+    /// <summary>
+    ///     Draws a label and an editor for each member of one configuration section. A <see langword="null" />
+    ///     solver key means the <see cref="AtmosConfig" /> members.
+    /// </summary>
+    private void RenderConfigMembers(string? solverKey, IReadOnlyList<WorkbenchStateMember> members, bool inspecting)
+    {
+        string labelKey = solverKey ?? ConfigLabels.AtmosKey;
+        foreach (var member in members)
+        {
+            ImGui.PushID(member.Name);
+            ImGui.TextUnformatted(ConfigLabels.GetLabelWithUnit(ConfigLabelKind.Config, labelKey, member));
+            if (ConfigLabels.GetTooltip(ConfigLabelKind.Config, labelKey, member) is { } tooltip)
+                ImGuiExtensions.QuestionTooltip(tooltip);
 
-        ConfigFloatInput(
-            AtmosConfigFields.SpaceTemperature,
-            "config-space-temperature",
-            config.SpaceTemperature,
-            inspecting,
-            static (config, value) => config.SpaceTemperature = value);
+            string draftId = labelKey + "/" + member.Name;
+            bool rejected = _document.ConfigFieldErrors.ContainsKey(draftId);
+            ImGui.SetNextItemWidth(-1f);
+            if (RenderStateMemberEditor(
+                    member, _document.ConfigTextDrafts, draftId, inspecting, rejected, out string? value, out bool reverted))
+                SetConfigMember(solverKey, member, draftId, value);
+            else if (reverted)
+                _document.ConfigFieldErrors.Remove(draftId);
 
-        ConfigFloatSlider(
-            AtmosConfigFields.BulkFlowCoefficient,
-            "config-bulk-flow-coefficient",
-            config.BulkFlowCoefficient,
-            0f,
-            0.5f,
-            inspecting,
-            static (config, value) => config.BulkFlowCoefficient = value);
+            ImGuiExtensions.Feedback(_document.ConfigFieldErrors.GetValueOrDefault(draftId), true);
+            ImGui.PopID();
+        }
+    }
 
-        ConfigFloatInput(
-            AtmosConfigFields.VacuumThreshold,
-            "config-vacuum-threshold",
-            config.VacuumThreshold,
-            inspecting,
-            static (config, value) => config.VacuumThreshold = value,
-            QuantityFormat.KilopascalsPerPascal);
+    /// <summary>
+    ///     Draws the editor that <see cref="SolverStateDraft.GetEditor" /> picks for a member, at the item width set
+    ///     before the call, and returns the value text to set once an edit ends. A collection shows its item count.
+    /// </summary>
+    /// <remarks>
+    ///     Typed text waits in the drafts under the draft id until the field loses focus. With the keep flag, the
+    ///     text of a field that is not active stays, such as a value the panel rejected. An edit that ends on the
+    ///     member's current value sets <paramref name="reverted" />, so the caller clears the field's error.
+    /// </remarks>
+    private static bool RenderStateMemberEditor(
+        WorkbenchStateMember member,
+        Dictionary<string, string> textDrafts,
+        string draftId,
+        bool inspecting,
+        bool keepDraft,
+        out string? value,
+        out bool reverted)
+    {
+        value = null;
+        reverted = false;
+        bool changed = false;
+        var editor = SolverStateDraft.GetEditor(member);
+        ImGui.BeginDisabled(inspecting && editor != SolverStateEditor.ReadOnly);
+        switch (editor)
+        {
+            case SolverStateEditor.Boolean:
+                bool flag = member.Value is true;
+                if (ImGui.Checkbox("##value", ref flag))
+                    (value, changed) = (flag ? "true" : "false", true);
 
-        ConfigFloatInput(
-            AtmosConfigFields.SleepDelay,
-            "config-sleep-delay",
-            config.SleepDelay,
-            inspecting,
-            static (config, value) => config.SleepDelay = value);
+                break;
+            case SolverStateEditor.Enum:
+                string[] names = SolverStateDraft.GetEnumNames(member);
+                if (ImGui.BeginCombo("##value", member.Text))
+                {
+                    foreach (string option in names)
+                    {
+                        if (ImGui.Selectable(option, option == member.Text) && option != member.Text)
+                            (value, changed) = (option, true);
+                    }
 
-        ConfigFloatSlider(
-            AtmosConfigFields.SleepEpsilon,
-            "config-sleep-epsilon",
-            config.SleepEpsilon,
-            0f,
-            100f,
-            inspecting,
-            static (config, value) => config.SleepEpsilon = value);
+                    ImGui.EndCombo();
+                }
 
-        ConfigFloatInput(
-            AtmosConfigFields.ThermalConductance,
-            "config-thermal-conductance",
-            config.ThermalConductance,
-            inspecting,
-            static (config, value) => config.ThermalConductance = value);
+                break;
+            case SolverStateEditor.Number when TryGetSliderRange(member, out float minimum, out float maximum):
+                float current = Convert.ToSingle(member.Value, CultureInfo.InvariantCulture);
+                float shown = textDrafts.TryGetValue(draftId, out string? dragged) &&
+                              float.TryParse(dragged, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed)
+                    ? parsed
+                    : current;
 
-        ConfigFloatSlider(
-            AtmosConfigFields.CondensationRateFactor,
-            "config-condensation-rate-factor",
-            config.CondensationRateFactor,
-            0f,
-            1f,
-            inspecting,
-            static (config, value) => config.CondensationRateFactor = value);
+                if (ImGui.SliderFloat("##value", ref shown, minimum, maximum, "%.3f"))
+                    textDrafts[draftId] = shown.ToString("R", CultureInfo.InvariantCulture);
 
-        ConfigFloatSlider(
-            AtmosConfigFields.MaxPressureTransferFractionPerNeighbor,
-            "config-max-pressure-transfer-fraction",
-            config.MaxPressureTransferFractionPerNeighbor,
-            0f,
-            1f,
-            inspecting,
-            static (config, value) => config.MaxPressureTransferFractionPerNeighbor = value);
+                if (ImGui.IsItemDeactivatedAfterEdit() && textDrafts.Remove(draftId, out string? released))
+                {
+                    if (!shown.Equals(current))
+                        (value, changed) = (released, true);
+                    else
+                        reverted = true;
+                }
+                else if (!ImGui.IsItemActive() && !keepDraft)
+                {
+                    textDrafts.Remove(draftId);
+                }
 
-        ConfigFloatInput(
-            AtmosConfigFields.AccumulatorWakeThreshold,
-            "config-accumulator-wake-threshold",
-            config.AccumulatorWakeThreshold,
-            inspecting,
-            static (config, value) => config.AccumulatorWakeThreshold = value,
-            QuantityFormat.KilopascalsPerPascal);
+                break;
+            case SolverStateEditor.Number:
+            case SolverStateEditor.Text:
+                string text = textDrafts.TryGetValue(draftId, out string? typed) ? typed : member.Text;
+                var flags = editor == SolverStateEditor.Number
+                    ? ImGuiInputTextFlags.CharsScientific
+                    : ImGuiInputTextFlags.None;
 
-        ConfigIntInput(
-            AtmosConfigFields.AccumulatorMaxAliveTicks,
-            "config-accumulator-max-alive-ticks",
-            config.AccumulatorMaxAliveTicks,
-            inspecting,
-            static (config, value) => config.AccumulatorMaxAliveTicks = value);
+                if (ImGui.InputText("##value", ref text, 1024, flags))
+                    textDrafts[draftId] = text;
 
-        ConfigFloatInput(
-            AtmosConfigFields.ReferenceMolarMass,
-            "config-reference-molar-mass",
-            config.ReferenceMolarMass,
-            inspecting,
-            static (config, value) => config.ReferenceMolarMass = value);
+                if (ImGui.IsItemDeactivatedAfterEdit())
+                {
+                    textDrafts.Remove(draftId);
+                    if (text != member.Text)
+                        (value, changed) = (SolverStateDraft.ToValueText(member, text), true);
+                    else
+                        reverted = true;
+                }
+                else if (!ImGui.IsItemActive() && !keepDraft)
+                {
+                    textDrafts.Remove(draftId);
+                }
+
+                break;
+            default:
+                ImGuiExtensions.TextDisabledUnformatted(member.ItemCount is { } count
+                    ? Locale.GetString("config-item-count", ("count", count))
+                    : member.Text);
+
+                break;
+        }
+
+        ImGui.EndDisabled();
+        return changed;
+    }
+
+    // A slider for a float or double whose range has two inclusive, finite bounds. An exclusive bound is a value the
+    // slider can reach, so such a member gets a text field.
+    private static bool TryGetSliderRange(WorkbenchStateMember member, out float minimum, out float maximum)
+    {
+        minimum = 0f;
+        maximum = 0f;
+        if (member.Value is not (float or double) ||
+            member is not { Minimum: { } low, Maximum: { } high, MinimumIsExclusive: false, MaximumIsExclusive: false } ||
+            !double.IsFinite(low) || high >= float.MaxValue)
+            return false;
+
+        minimum = (float)low;
+        maximum = (float)high;
+        return true;
+    }
+
+    /// <summary>
+    ///     Writes one member into the configuration draft and sends a copy of the draft to the host. A value the
+    ///     member rejects stays in the field with the error under it. A <see langword="null" /> solver key means an
+    ///     <see cref="AtmosConfig" /> member.
+    /// </summary>
+    private void SetConfigMember(string? solverKey, WorkbenchStateMember member, string draftId, string? value)
+    {
+        if (_document.ConfigDraft.Value is not { } config)
+            return;
+
+        _document.ConfigurationFeedback = null;
+        string labelKey = solverKey ?? ConfigLabels.AtmosKey;
+        if (ConfigLabels.Validate(ConfigLabelKind.Config, labelKey, member, value) is { } invalid)
+        {
+            _document.ConfigTextDrafts[draftId] = value!;
+            _document.ConfigFieldErrors[draftId] = invalid;
+            return;
+        }
+
+        WorkbenchStateMember result;
+        try
+        {
+            result = solverKey == null
+                ? AtmosConfigEditor.SetAtmosConfigMember(config, member.Name, value)
+                : AtmosConfigEditor.SetSolverConfigurationMember(config, solverKey, member.Name, value);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
+        {
+            if (value != null)
+                _document.ConfigTextDrafts[draftId] = value;
+
+            _document.ConfigFieldErrors[draftId] = DescribeEditFailure(exception);
+            return;
+        }
+
+        _document.ConfigTextDrafts.Remove(draftId);
+        _document.ConfigFieldErrors.Remove(draftId);
+        string label = ConfigLabels.GetLabel(ConfigLabelKind.Config, labelKey, member);
+        string shown = ConfigLabels.GetUnit(result) is { } unit ? $"{result.Text} {unit}" : result.Text;
+        ApplyConfigDraft(label, Locale.GetString("config-field-set-feedback", ("field", label), ("value", shown)));
+    }
+
+    private void ResetSolverConfiguration(string key, string title)
+    {
+        if (_document.ConfigDraft.Value is not { } config || !AtmosConfigEditor.ResetSolverConfiguration(config, key))
+            return;
+
+        string prefix = key + "/";
+        foreach (string draftId in _document.ConfigTextDrafts.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            _document.ConfigTextDrafts.Remove(draftId);
+
+        foreach (string draftId in _document.ConfigFieldErrors.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            _document.ConfigFieldErrors.Remove(draftId);
+
+        ApplyConfigDraft(title, Locale.GetString("config-section-reset-feedback", ("section", title)));
+    }
+
+    // The editor's ArgumentException names the parameter after its message, which means nothing in the panel.
+    private static string DescribeEditFailure(Exception exception)
+    {
+        return exception is ArgumentException { ParamName: { } parameter }
+            ? exception.Message.Replace($" (Parameter '{parameter}')", "", StringComparison.Ordinal)
+            : exception.Message;
     }
 
     private void ResetConfigurationValues()
@@ -776,293 +890,15 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the <see cref="EulerFlowConfig" /> settings. Each edit replaces the configuration's entry with a
-    ///     copy carrying the new value, which is why every assign goes through <see cref="ReplaceEulerFlow" />.
-    /// </summary>
-    private void RenderEulerFlowSettings(bool inspecting)
-    {
-        var euler = AtmosConfigSettings.GetSolverConfiguration(_document.ConfigDraft.Value!, EulerFlowConfig.Default);
-
-        ConfigFloatSlider(
-            AtmosConfigFields.EulerCourantNumber,
-            "config-euler-courant-number",
-            euler.CourantNumber,
-            0.05f,
-            1f,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { CourantNumber = value }));
-
-        ConfigIntInput(
-            AtmosConfigFields.EulerMaxSubstepsPerSecond,
-            "config-euler-max-substeps",
-            euler.MaxSubstepsPerSecond,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { MaxSubstepsPerSecond = value }));
-
-        ConfigFloatInput(
-            AtmosConfigFields.EulerSettlePeriod,
-            "config-euler-settle-period",
-            euler.SettlePeriod,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { SettlePeriod = value }));
-
-        ConfigFloatInput(
-            AtmosConfigFields.EulerVelocityFloor,
-            "config-euler-velocity-floor",
-            euler.VelocityFloor,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { VelocityFloor = value }));
-
-        ConfigFloatInput(
-            AtmosConfigFields.EulerSleepSpeed,
-            "config-euler-sleep-speed",
-            euler.SleepSpeed,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { SleepSpeed = value }));
-
-        ConfigFloatInput(
-            AtmosConfigFields.EulerMaxVelocity,
-            "config-euler-max-velocity",
-            euler.MaxVelocity,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { MaxVelocity = value }));
-
-        ConfigFloatInput(
-            AtmosConfigFields.EulerWakePressureDelta,
-            "config-euler-wake-pressure-delta",
-            euler.WakePressureDelta,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { WakePressureDelta = value }));
-
-        ConfigBoolCheckbox(
-            AtmosConfigFields.EulerAllMachCorrection,
-            "config-euler-all-mach",
-            euler.AllMachCorrection,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { AllMachCorrection = value }));
-
-        ConfigReconstructionCombo(euler.Reconstruction, inspecting);
-
-        ConfigFloatInput(
-            AtmosConfigFields.EulerMomentumDamping,
-            "config-euler-momentum-damping",
-            euler.MomentumDamping,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { MomentumDamping = value }));
-
-        ConfigFloatSlider(
-            AtmosConfigFields.EulerDefaultLinkAreaFraction,
-            "config-euler-link-area-fraction",
-            euler.DefaultLinkAreaFraction,
-            0f,
-            1f,
-            inspecting,
-            static (config, value) =>
-                ReplaceEulerFlow(config, current => new EulerFlowConfig(current) { DefaultLinkAreaFraction = value }));
-    }
-
-    private static void ReplaceEulerFlow(AtmosConfig config, Func<EulerFlowConfig, EulerFlowConfig> edit)
-    {
-        var current = AtmosConfigSettings.GetSolverConfiguration(config, EulerFlowConfig.Default);
-        AtmosConfigSettings.SetSolverConfiguration(config, edit(current));
-    }
-
-    private void ConfigBoolCheckbox(
-        AtmosConfigFieldInfo field,
-        string id,
-        bool current,
-        bool readOnly,
-        Action<AtmosConfig, bool> assign)
-    {
-        DrawConfigFieldLabel(field);
-        bool value = current;
-        ImGui.BeginDisabled(readOnly);
-        bool changed = ImGui.Checkbox($"##{id}", ref value);
-        ImGui.EndDisabled();
-        if (!changed || value == current)
-            return;
-
-        assign(_document.ConfigDraft.Value!, value);
-        CommitConfigurationField(field, value ? "on" : "off");
-    }
-
-    private void ConfigReconstructionCombo(EulerReconstruction current, bool readOnly)
-    {
-        DrawConfigFieldLabel(AtmosConfigFields.EulerReconstruction);
-        int index = Array.IndexOf(ReconstructionValues, current);
-        ImGui.BeginDisabled(readOnly);
-        bool changed = ImGui.Combo("##config-euler-reconstruction", ref index, ReconstructionLabels, ReconstructionLabels.Length);
-        ImGui.EndDisabled();
-        if (!changed || index < 0 || ReconstructionValues[index] == current)
-            return;
-
-        var chosen = ReconstructionValues[index];
-        ReplaceEulerFlow(_document.ConfigDraft.Value!, previous => new EulerFlowConfig(previous) { Reconstruction = chosen });
-        CommitConfigurationField(AtmosConfigFields.EulerReconstruction, ReconstructionLabels[index]);
-    }
-
-    private static void DrawConfigFieldLabel(AtmosConfigFieldInfo field)
-    {
-        ImGui.TextUnformatted(field.LabelWithUnit);
-        ImGuiExtensions.QuestionTooltip(field.Tooltip);
-        ImGui.SetNextItemWidth(-1f);
-    }
-
-    /// <summary>
-    ///     Draws a typed numeric field that holds its edit as a draft and applies it once the field is deactivated.
-    /// </summary>
-    /// <param name="field">Shared label, unit, and tooltip for the setting.</param>
-    /// <param name="id">ImGui ID and draft key, unique within the Atmos configuration properties.</param>
-    /// <param name="current">The value currently in <see cref="AtmosConfig" />.</param>
-    /// <param name="readOnly">Shows <paramref name="current" /> without allowing edits.</param>
-    /// <param name="assign">Writes an accepted value into the editable configuration.</param>
-    /// <param name="displayScale">Factor from the stored value to the value shown in the field.</param>
-    private void ConfigFloatInput(
-        AtmosConfigFieldInfo field,
-        string id,
-        float current,
-        bool readOnly,
-        Action<AtmosConfig, float> assign,
-        float displayScale = 1f)
-    {
-        DrawConfigFieldLabel(field);
-        float shown = current * displayScale;
-        if (readOnly)
-        {
-            ImGui.InputFloat($"##{id}", ref shown, 0f, 0f, "%g", ImGuiInputTextFlags.ReadOnly);
-            return;
-        }
-
-        float value = _document.ConfigFloatDrafts.GetValueOrDefault(id, shown);
-        if (ImGui.InputFloat($"##{id}", ref value, 0f, 0f, "%g"))
-            SetConfigDraft(_document.ConfigFloatDrafts, id, value);
-
-        if (ImGui.IsItemDeactivatedAfterEdit())
-            CommitConfigFloat(field, id, current, assign, displayScale);
-
-        ImGuiExtensions.Feedback(_document.ConfigFieldErrors.GetValueOrDefault(id), true);
-    }
-
-    /// <summary>
-    ///     Draws a slider for a bounded setting. The value is held as a draft while dragging and applied on release.
-    /// </summary>
-    /// <remarks>
-    ///     Ctrl+click typing can still enter a value outside the slider's range. The
-    ///     <see cref="AtmosConfigFieldInfo.Domain" /> of the field decides whether the panel accepts that value.
-    /// </remarks>
-    private void ConfigFloatSlider(
-        AtmosConfigFieldInfo field,
-        string id,
-        float current,
-        float minimum,
-        float maximum,
-        bool readOnly,
-        Action<AtmosConfig, float> assign)
-    {
-        DrawConfigFieldLabel(field);
-        if (readOnly)
-        {
-            ImGui.InputFloat($"##{id}", ref current, 0f, 0f, "%.3f", ImGuiInputTextFlags.ReadOnly);
-            return;
-        }
-
-        float value = _document.ConfigFloatDrafts.GetValueOrDefault(id, current);
-        if (ImGui.SliderFloat($"##{id}", ref value, minimum, maximum, "%.3f"))
-            SetConfigDraft(_document.ConfigFloatDrafts, id, value);
-
-        if (ImGui.IsItemDeactivatedAfterEdit())
-            CommitConfigFloat(field, id, current, assign);
-
-        ImGuiExtensions.Feedback(_document.ConfigFieldErrors.GetValueOrDefault(id), true);
-    }
-
-    private void ConfigIntInput(
-        AtmosConfigFieldInfo field,
-        string id,
-        int current,
-        bool readOnly,
-        Action<AtmosConfig, int> assign)
-    {
-        DrawConfigFieldLabel(field);
-        if (readOnly)
-        {
-            ImGui.InputInt($"##{id}", ref current, 0, 0, ImGuiInputTextFlags.ReadOnly);
-            return;
-        }
-
-        // No step buttons: they are separate items and would make "deactivated after edit" unreliable.
-        int value = _document.ConfigIntDrafts.GetValueOrDefault(id, current);
-        if (ImGui.InputInt($"##{id}", ref value, 0, 0))
-            SetConfigDraft(_document.ConfigIntDrafts, id, value);
-
-        if (ImGui.IsItemDeactivatedAfterEdit() && _document.ConfigIntDrafts.Remove(id, out int draft))
-        {
-            if (draft < 0)
-            {
-                _document.ConfigIntDrafts[id] = draft;
-                _document.ConfigFieldErrors[id] = Locale.GetString("config-value-minimum-error", ("field", field.Label));
-            }
-            else if (draft != current)
-            {
-                assign(_document.ConfigDraft.Value!, draft);
-                CommitConfigurationField(field, FormatConfigValue(draft, field.Unit));
-            }
-        }
-
-        ImGuiExtensions.Feedback(_document.ConfigFieldErrors.GetValueOrDefault(id), true);
-    }
-
-    private void SetConfigDraft<T>(Dictionary<string, T> drafts, string id, T value)
-    {
-        drafts[id] = value;
-        _document.ConfigFieldErrors.Remove(id);
-        _document.ConfigurationFeedback = null;
-    }
-
-    private void CommitConfigFloat(
-        AtmosConfigFieldInfo field,
-        string id,
-        float current,
-        Action<AtmosConfig, float> assign,
-        float displayScale = 1f)
-    {
-        if (!_document.ConfigFloatDrafts.TryGetValue(id, out float draft))
-            return;
-
-        string? error = AtmosConfigSettings.ValidateConfigValue(field, draft);
-        if (error != null)
-        {
-            // Keep the rejected draft on screen so it can be corrected rather than retyped.
-            _document.ConfigFieldErrors[id] = error;
-            return;
-        }
-
-        _document.ConfigFloatDrafts.Remove(id);
-        if (draft.Equals(current * displayScale))
-            return;
-
-        assign(_document.ConfigDraft.Value!, draft / displayScale);
-        CommitConfigurationField(field, FormatConfigValue(draft, field.Unit));
-    }
-
-    /// <summary>
     ///     Sends a copy of the draft to the host. The draft keeps the edit until the host answers. A rejected edit
     ///     makes the draft reload the applied configuration.
     /// </summary>
-    private void CommitConfigurationField(AtmosConfigFieldInfo field, string formattedValue)
+    /// <param name="field">The label that the error message names.</param>
+    /// <param name="success">The feedback shown once the host applies the copy.</param>
+    private void ApplyConfigDraft(string field, string success)
     {
         var configDraft = _document.ConfigDraft;
         (var candidate, int token) = configDraft.BeginApply();
-        string label = field.Label;
         Send(
             session => (Applied: session.TryApplyConfiguration(candidate, out string? error), Error: error),
             result =>
@@ -1071,26 +907,18 @@ public partial class SimulationViewer
                 configDraft.EndApply(token, applied);
                 string? error = result.Exception is { } exception ? DescribeFailure(exception) : result.Value.Error;
                 _document.ConfigurationFeedback = applied
-                    ? new FeedbackMessage(
-                        Locale.GetString("config-field-set-feedback", ("field", label), ("value", formattedValue)),
-                        false)
+                    ? new FeedbackMessage(success, false)
                     : new FeedbackMessage(
-                        Locale.GetString("config-field-apply-error", ("field", label), ("error", error)),
+                        Locale.GetString("config-field-apply-error", ("field", field), ("error", error)),
                         true);
             });
-    }
-
-    private static string FormatConfigValue(double value, string unit)
-    {
-        string number = value.ToString("G6", CultureInfo.InvariantCulture);
-        return unit.Length == 0 ? number : $"{number} {unit}";
     }
 
     private void RenderSliceControls()
     {
         if (_drawData == null || _drawData.Chunks.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("no-chunks-available"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("no-chunks-available"));
             return;
         }
 
@@ -1203,7 +1031,7 @@ public partial class SimulationViewer
             }
             else
             {
-                ImGui.TextDisabled(Locale.GetString("default-resolution-levels", ("count", DefaultLegendResolution)));
+                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("default-resolution-levels", ("count", DefaultLegendResolution)));
             }
 
             return;
@@ -1479,7 +1307,7 @@ public partial class SimulationViewer
             return;
 
         ImGui.BeginTooltip();
-        ImGui.Text(Locale.GetString("slice-cell-2d"));
+        ImGui.TextUnformatted(Locale.GetString("slice-cell-2d"));
         ImGui.Separator();
         DrawCellSelectionDetails(
             _hoveredSliceCell.Value.Address,
@@ -1512,7 +1340,8 @@ public partial class SimulationViewer
 
         bool exists = _drawData != null && _drawData.TryResolve(address, out _);
         AtmosVoxelSnapshot details = default;
-        bool hasDetails = exists && TryGetVoxelDetails(address, out details);
+        Vector3 velocity = default;
+        bool hasDetails = exists && TryGetVoxelDetails(address, out details, out velocity);
         var summary = hasDetails ? GasAmounts.GetGasSummary(details.Gases) : default;
 
         using (var table = wrapped
@@ -1532,15 +1361,15 @@ public partial class SimulationViewer
                     ImGuiExtensions.DefinitionRow(Locale.GetString("pressure"), QuantityFormat.Pressure(details.Pressure));
                     ImGuiExtensions.DefinitionRow(
                         Locale.GetString("velocity"),
-                        QuantityFormat.Velocity(details.VelocityX, details.VelocityY, details.VelocityZ));
+                        QuantityFormat.Velocity(velocity.X, velocity.Y, velocity.Z));
 
                     ImGuiExtensions.DefinitionRow(
                         Locale.GetString("speed"),
                         QuantityFormat.Speed(
                             Math.Sqrt(
-                                (double)details.VelocityX * details.VelocityX +
-                                (double)details.VelocityY * details.VelocityY +
-                                (double)details.VelocityZ * details.VelocityZ)));
+                                (double)velocity.X * velocity.X +
+                                (double)velocity.Y * velocity.Y +
+                                (double)velocity.Z * velocity.Z)));
 
                     ImGuiExtensions.DefinitionRow(
                         Locale.GetString("total-amount"),
@@ -1557,9 +1386,9 @@ public partial class SimulationViewer
         }
 
         if (!exists)
-            ImGui.TextDisabled(Locale.GetString("selected-voxel-chunk-missing"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("selected-voxel-chunk-missing"));
         else if (!hasDetails)
-            ImGui.TextDisabled(Locale.GetString("details-unavailable-revision"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("details-unavailable-revision"));
         else
             DrawGasMakeupBar(details.Gases, summary);
 
@@ -1667,7 +1496,7 @@ public partial class SimulationViewer
             if (valid && totalMoles > 0f)
                 ImGuiExtensions.TextRightAligned(QuantityFormat.Percent(gas.Moles / totalMoles));
             else
-                ImGui.TextDisabled(Locale.GetString("invalid-not-in-bar"));
+                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("invalid-not-in-bar"));
         }
     }
 
@@ -1694,17 +1523,18 @@ public partial class SimulationViewer
     ///     The snapshot holds the detail fields only while <see cref="GetRequestedSnapshotFields" /> asks for them, so
     ///     the first frame after the pointer reaches a voxel can show no details.
     /// </remarks>
-    private bool TryGetVoxelDetails(VoxelAddress address, out AtmosVoxelSnapshot snapshot)
+    private bool TryGetVoxelDetails(VoxelAddress address, out AtmosVoxelSnapshot snapshot, out Vector3 velocity)
     {
-        if (_simulation == null ||
+        if (_simulation == null || _frame.ConfigSnapshot is not { } config ||
             !_simulation.Snapshots.TryGetValue(address.Chunk.Position, out var chunk) ||
             chunk.Version.Generation != address.Chunk.Generation)
         {
             snapshot = default;
+            velocity = default;
             return false;
         }
 
-        return VoxelDetails.TryRead(chunk, address.LocalIndex, out snapshot);
+        return VoxelDetails.TryRead(chunk, address.LocalIndex, config, out snapshot, out velocity);
     }
 
     private int GetTickRate()
@@ -1755,7 +1585,7 @@ public partial class SimulationViewer
     {
         if (!simulation.Snapshots.TryGetValue(position, out var snapshot) || snapshot.Dimensions.X <= 0)
         {
-            ImGui.TextDisabled(Locale.GetString("waiting-for-chunk-snapshot"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("waiting-for-chunk-snapshot"));
             return;
         }
 
@@ -1778,8 +1608,6 @@ public partial class SimulationViewer
         ImGuiExtensions.DefinitionRow(
             Locale.GetString("simulation-state-label"),
             snapshot.IsAwake ? Locale.GetString("awake") : Locale.GetString("sleeping"));
-
-        ImGuiExtensions.DefinitionRow(Locale.GetString("sleep-timer"), FormatSleepTimer(snapshot.SleepTimer));
 
         // Zero entries are solid or empty voxels, so the average and minimum skip them.
         if (snapshot.TotalPressure is { Length: > 0 } pressures)
@@ -1845,26 +1673,26 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Readout of <see cref="WorkbenchSimulationFrame.FlowDiagnostics" />. Hidden while the diagnostics are all zero,
-    ///     which is the case under the legacy transport model and before the first Euler tick.
+    ///     Readout of <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. Hidden while every value is zero, which is
+    ///     the case before the first run of a stage that reports diagnostics.
     /// </summary>
-    private void RenderFlowDiagnostics()
+    private void RenderStageDiagnostics()
     {
         if (_simulation == null)
             return;
 
-        var flow = _simulation.FlowDiagnostics;
-        if (flow == default)
+        var diagnostics = _simulation.StageDiagnostics;
+        if (StageDiagnosticsReadout.IsEmpty(diagnostics))
             return;
 
         if (!ImGui.CollapsingHeader(Locale.GetString("flow"), ImGuiTreeNodeFlags.DefaultOpen))
             return;
 
-        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("FlowDiagnostics##flow");
+        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("StageDiagnostics##stage-diagnostics");
         if (!table.IsVisible)
             return;
 
-        foreach (var row in FlowReadout.Describe(flow))
+        foreach (var row in StageDiagnosticsReadout.Describe(diagnostics))
         {
             if (row.IsWarning)
                 ImGuiExtensions.DefinitionRow(row.Label, row.Value, ViewerTheme.Caution);

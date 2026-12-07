@@ -1,5 +1,5 @@
 using Numos.CoreSim;
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers.GasReactions;
 using Numos.CoreSim.State;
 using Numos.Serialization;
 using Numos.Serialization.FileSystem;
@@ -59,6 +59,48 @@ public sealed partial class NumosStateFileTests
     }
 
     [Test]
+    public void StandaloneState_UsesTheGasComponentsOfTheReadOptions()
+    {
+        var gases = new GasRegistry { new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20.8f } };
+        gases.SetComponent(0, new GasComponentTests.ClaimedA { Rate = 2f });
+        using var stream = new MemoryStream();
+        NumosStateSerializer.Write(stream, new GasHolder(gases));
+        byte[] bytes = stream.ToArray();
+
+        // The state reader of a standalone file used to ignore the options, so a claimed key never resolved.
+        Assert.That(
+            () => NumosStateSerializer.Read<GasHolder>(new MemoryStream(bytes)),
+            Throws.InvalidOperationException.With.Message.Contains(nameof(GasComponentTests.ClaimedA)));
+
+        var options = new NumosReplayReadOptions();
+        options.GasComponents.Register<GasComponentTests.ClaimedA>();
+        GasHolder read = NumosStateSerializer.Read<GasHolder>(new MemoryStream(bytes), options: options);
+        Assert.That(
+            read.Gases.TryGetComponent(0, out GasComponentTests.ClaimedA claimed) ? claimed.Rate : 0f,
+            Is.EqualTo(2f));
+    }
+
+    [Test]
+    public void StandaloneState_RejectsNullComponentRegistries()
+    {
+        using var stream = new MemoryStream();
+        NumosStateSerializer.Write(stream, new GasHolder([]));
+        byte[] bytes = stream.ToArray();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => NumosStateSerializer.Read<GasHolder>(
+                    new MemoryStream(bytes), options: new NumosReplayReadOptions { GasComponents = null! }),
+                Throws.TypeOf<ArgumentNullException>());
+            Assert.That(
+                () => NumosStateSerializer.Read<GasHolder>(
+                    new MemoryStream(bytes), options: new NumosReplayReadOptions { SolverConfigurations = null! }),
+                Throws.TypeOf<ArgumentNullException>());
+        });
+    }
+
+    [Test]
     public void StateFile_SavesAtomicallyAndLoads()
     {
         string directory = Path.Combine(Path.GetTempPath(), "numos-state-" + Guid.NewGuid().ToString("N"));
@@ -82,6 +124,14 @@ public sealed partial class NumosStateFileTests
         {
             Directory.Delete(directory, true);
         }
+    }
+
+    // A state type that carries a gas registry, so its components decode through the read options.
+    public sealed partial class GasHolder(GasRegistry gases)
+    {
+        public string Key => "tests/gas-holder";
+
+        [NumosSerialize] public GasRegistry Gases { get; } = gases;
     }
 
     // Not a solver configuration and no Key, so there's nothing to check a standalone file against.

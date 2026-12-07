@@ -41,7 +41,7 @@ public partial class SimulationViewer
         var selection = _document.Selection;
         if (selection.Current is not { } id)
         {
-            ImGui.TextDisabled(Locale.GetString("properties-none-selected"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("properties-none-selected"));
             _document.FocusForm = PropertiesForm.None;
             return;
         }
@@ -54,7 +54,7 @@ public partial class SimulationViewer
             // A node that a command just created is missing for a frame or two. Only an inspected tick explains why.
             if (IsInspecting)
             {
-                ImGui.TextWrapped(
+                ImGuiExtensions.TextWrappedUnformatted(
                     Locale.GetString(
                         "properties-missing-at-tick",
                         ("tick", _frame.Timeline?.Position.Tick ?? (ulong)_frame.TickCount)));
@@ -259,7 +259,7 @@ public partial class SimulationViewer
         if (_simulation?.Id != id)
             return;
 
-        RenderFlowDiagnostics();
+        RenderStageDiagnostics();
         RenderNewChunkForm(inspecting, focus == PropertiesForm.NewChunk);
 
         ImGui.Spacing();
@@ -303,7 +303,7 @@ public partial class SimulationViewer
     {
         if (!_selectedCell.HasValue)
         {
-            ImGui.TextDisabled(Locale.GetString("no-voxels-selected"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("no-voxels-selected"));
             DrawFeedback(_document.VoxelFeedback);
             return;
         }
@@ -424,16 +424,16 @@ public partial class SimulationViewer
 
         ImGuiExtensions.DefinitionRow(
             Locale.GetString("properties-type"),
-            stage.Kind == AtmosWorldSolverKind.BuiltIn
-                ? Locale.GetString("properties-built-in")
-                : Locale.GetString("common-custom"));
+            stage.Kind == AtmosWorldSolverKind.Catalog
+                ? Locale.GetString("solver-kind-catalog")
+                : Locale.GetString("solver-kind-host"));
 
         ImGuiExtensions.DefinitionRow(Locale.GetString("properties-enabled"), FormatYesNo(stage.IsEnabled));
         ImGuiExtensions.DefinitionRow(Locale.GetString("properties-interval-ticks"), FormatCount(stage.Interval));
     }
 
     /// <summary>
-    ///     Draws a gas's details and its remove button.
+    ///     Draws a gas's details, the editor of its components, and its remove button.
     /// </summary>
     private void DrawGasProperties(TreeNode node, bool inspecting)
     {
@@ -442,6 +442,11 @@ public partial class SimulationViewer
 
         DrawGasSummary(gasId);
         DrawFeedback(_document.GasRegistryFeedback);
+        if (_document.ConfigDraft.Value is { } config && gasId < config.GasRegistry.Count)
+        {
+            ImGui.SeparatorText(Locale.GetString("gas-components"));
+            RenderGasComponents(gasId, AtmosConfigEditor.GetGasComponents(config, gasId), inspecting);
+        }
 
         ImGui.Spacing();
         ImGui.BeginDisabled(inspecting);
@@ -476,24 +481,8 @@ public partial class SimulationViewer
             QuantityFormat.Format(gas.MolarHeatCapacityAtConstantVolume, "J/(mol·K)"));
 
         ImGuiExtensions.DefinitionRow(
-            Locale.GetString("properties-boiling-point"),
-            QuantityFormat.Format(gas.BoilingPoint, "K"));
-
-        ImGuiExtensions.DefinitionRow(
-            Locale.GetString("properties-condensation"),
-            FormatYesNo(gas.CondensationEnabled));
-
-        ImGuiExtensions.DefinitionRow(
-            Locale.GetString("properties-vaporization-enthalpy"),
-            QuantityFormat.Format(gas.MolarEnthalpyOfVaporization, "J/mol"));
-
-        ImGuiExtensions.DefinitionRow(
             Locale.GetString("properties-liquid-id"),
             gas.LiquidId.ToString(CultureInfo.InvariantCulture));
-
-        ImGuiExtensions.DefinitionRow(
-            Locale.GetString("properties-diffusion"),
-            QuantityFormat.Format(gas.DiffusionCoefficient, "m²/s", 3));
 
         ImGuiExtensions.DefinitionRow(
             Locale.GetString("properties-molar-mass"),

@@ -1,3 +1,4 @@
+using System.IO.Hashing;
 using Numos.CoreSim.Replay;
 
 namespace Numos.CoreSim.State.Advanced;
@@ -164,6 +165,9 @@ public interface IStateSink
 /// </example>
 public struct StateHashSink : IStateSink
 {
+    [ThreadStatic]
+    private static XxHash3? t_spareHash;
+
     private AtmosStateHasher _hasher;
 
     /// <summary>
@@ -172,6 +176,36 @@ public struct StateHashSink : IStateSink
     public StateHashSink()
     {
         _hasher = new AtmosStateHasher();
+    }
+
+    private StateHashSink(XxHash3 hash)
+    {
+        _hasher = new AtmosStateHasher(hash);
+    }
+
+    /// <summary>
+    ///     Creates a sink with an empty hash that this thread reuses, for a hash taken on every tick. Call
+    ///     <see cref="Return" /> once <see cref="Value" /> has been read.
+    /// </summary>
+    /// <remarks>A sink rented while another one is out gets a new hash, so the two stay independent.</remarks>
+    internal static StateHashSink Rent()
+    {
+        XxHash3? hash = t_spareHash;
+        if (hash == null)
+            return new StateHashSink();
+
+        t_spareHash = null;
+        hash.Reset();
+        return new StateHashSink(hash);
+    }
+
+    /// <summary>
+    ///     Keeps the hash for the next <see cref="Rent" /> on this thread. The sink and its copies must not be used
+    ///     afterwards.
+    /// </summary>
+    internal readonly void Return()
+    {
+        t_spareHash = _hasher.Hash;
     }
 
 

@@ -23,9 +23,53 @@ internal partial struct GeneratedSpark
     [NumosScratch, PerChunk] public int Count;
 }
 
+// Nothing reads this component, so only the generated module initializer can have registered its field.
+[ChunkComponent("tests/chunk-component-generated/unread")]
+internal partial struct UnreadComponent
+{
+    public const string ValueKey = "tests/chunk-component-generated/unread/Value";
+
+    // Runs only if something touches the struct itself, which early registration must not do. The flag lives
+    // elsewhere because reading it from here would run this.
+    static UnreadComponent()
+    {
+        UnreadComponentProbe.TypeInitialized = true;
+    }
+
+    [NumosSerialize] public int Value;
+}
+
+internal static class UnreadComponentProbe
+{
+    public static bool TypeInitialized;
+}
+
 [TestFixture]
 public sealed class ChunkComponentGeneratedTests
 {
+    [Test]
+    public void ModuleInitializer_RegistersFieldsBeforeTheyAreRead()
+    {
+        // A different definition under the same key only conflicts if the key is already taken.
+        Assert.That(
+            () => ChunkField<int>.Register(UnreadComponent.ValueKey, rollback: true, length: 4),
+            Throws.InvalidOperationException.With.Message.Contains("already registered"));
+
+        Assert.That(UnreadComponentProbe.TypeInitialized, Is.False);
+    }
+
+    [Test]
+    public void EnsureRegistered_RunsTheAssemblyRegistrationsWithoutTouchingTheirTypes()
+    {
+        NumosModule.EnsureRegistered();
+
+        Assert.That(
+            () => ChunkField<int>.Register(UnreadComponent.ValueKey, rollback: true, length: 4),
+            Throws.InvalidOperationException.With.Message.Contains("already registered"));
+
+        Assert.That(UnreadComponentProbe.TypeInitialized, Is.False);
+    }
+
     [Test]
     public void Fields_AreKeyedByComponentAndWireName()
     {

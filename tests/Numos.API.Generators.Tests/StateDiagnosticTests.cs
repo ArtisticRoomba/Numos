@@ -1127,44 +1127,20 @@ public sealed class StateDiagnosticTests
         Assert.That(result.GeneratedSources, Is.Empty);
     }
 
-    [Test]
-    public void ScratchInitializerReadingAPrimaryConstructorParameter_ReportsNumosState038()
+    [TestCase("[NumosScratch] private int _cursor = 3;", "_cursor")]
+    [TestCase("[NumosScratch] private int[] _buffer = { 1, 2 };", "_buffer")]
+    [TestCase("[NumosScratch] public float Heat { get; set; } = 2f;", "Heat")]
+    [TestCase("[NumosScratch] private System.Func<int, int> _step = seed => seed + 1;", "_step")]
+    public void AssignableScratchWithAnInitializer_ReportsNumosState038(string member, string name)
     {
-        Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
-            Solver("[NumosScratch] private int _cursor = seed + 1;", "public sealed partial class FireSolver(int seed) : IAtmosWorldSolver"));
+        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver(member, PartialSolver));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE038" }));
-        Assert.That(diagnostics[0].GetMessage(), Does.Contain("'seed'").And.Contain("OnRestored").And.Contain("[NumosIgnore]"));
+        Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Error));
+        Assert.That(
+            diagnostics[0].GetMessage(),
+            Does.Contain("." + name + "'").And.Contain("remove the initializer").And.Contain("[NumosIgnore]"));
         Assert.That(result.GeneratedSources, Is.Empty);
-    }
-
-    [Test]
-    public void ScratchArrayInitializer_ReportsNumosState038()
-    {
-        Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
-            Solver("[NumosScratch] private int[] _buffer = { 1, 2 };", PartialSolver));
-
-        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE038" }));
-        Assert.That(diagnostics[0].GetMessage(), Does.Contain("array initializer"));
-        Assert.That(result.GeneratedSources, Is.Empty);
-    }
-
-    [Test]
-    public void ScratchInitializerThatCapturesNothing_IsAllowedInAPrimaryConstructorSolver()
-    {
-        Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
-            Solver(
-                """
-                [NumosScratch] private System.Func<int, int> _step = seed => seed + 1;
-                private readonly int _seed = seed;
-                """,
-                "public sealed partial class FireSolver(int seed) : IAtmosWorldSolver"));
-
-        Assert.That(diagnostics, Is.Empty);
-        Assert.That(result.GeneratedSources, Has.Length.EqualTo(1));
     }
 
     [Test]

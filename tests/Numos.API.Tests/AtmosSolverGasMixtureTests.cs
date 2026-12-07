@@ -602,6 +602,6 @@ public sealed class AtmosSolverGasMixtureTests
         return new AtmosWorld(new AtmosConfig
         {
             GasRegistry = [SolverConfigurationArchiveTests.Air, SolverConfigurationArchiveTests.Fuel]
-        });
+        }.WithTransport(0, 0.02f).WithTransport(1, 0.05f));
     }
 }

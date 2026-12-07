@@ -1,8 +1,9 @@
 using Numos.CoreSim;
-using Numos.CoreSim.EulerFlow;
-using Numos.CoreSim.GasReactions;
 using Numos.Maths;
 using Numos.Serialization;
+using Numos.Solvers.Euler;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -139,7 +140,7 @@ public sealed class AtmosWorldReplayTests
     [Test]
     public void Restore_AdoptsTheCheckpointsTransportModel()
     {
-        using var legacy = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy);
+        using var legacy = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy);
         var recorded = legacy.CreateSimulation(2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(recorded, default);
         recorded.AddGasToVoxel(chunk, 0, 0, 2f, 300f);
@@ -154,7 +155,7 @@ public sealed class AtmosWorldReplayTests
         {
             Assert.That(
                 euler.Solvers.Steps.Select(static step => step.Name),
-                Is.EqualTo(AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Legacy)));
+                Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Legacy).Stages));
 
             Assert.That(euler.ComputeStateHash(), Is.EqualTo(legacy.ComputeStateHash()));
         });
@@ -168,18 +169,18 @@ public sealed class AtmosWorldReplayTests
         var checkpoint = world.CaptureCheckpoint();
         world.StartRecording();
 
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
         world.Tick();
         var recording = world.StopRecording();
 
         Assert.That(
             recording.Operations.Single().Operation,
-            Is.EqualTo(new SetAtmosWorldSolverEnabledOperation(AtmosBuiltInSolvers.EulerFlow, false)));
+            Is.EqualTo(new SetAtmosWorldSolverEnabledOperation(NumosStages.EulerFlow, false)));
 
         world.ReplayTo(checkpoint, recording.Operations, recording.Head);
 
         Assert.That(
-            world.Solvers.Steps.Single(step => step.Name == AtmosBuiltInSolvers.EulerFlow).IsEnabled,
+            world.Solvers.Steps.Single(step => step.Name == NumosStages.EulerFlow).IsEnabled,
             Is.False);
     }
 
@@ -259,7 +260,7 @@ public sealed class AtmosWorldReplayTests
     {
         return new AtmosConfig
         {
-            GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }]
-        };
+            GasRegistry = [new GasProperties { Name = "Air" }]
+        }.WithTransport(0, 0.02f);
     }
 }

@@ -6,7 +6,6 @@ common-classification-values-description = 0 unassigned, -2 solid, -1 void, posi
 common-clear-gas = Clear Gas
 common-close = Close
 common-configure = Configure
-common-custom = Custom
 common-gas = Gas
 common-inject-gas = Inject Gas
 common-inspecting-history = Inspecting history

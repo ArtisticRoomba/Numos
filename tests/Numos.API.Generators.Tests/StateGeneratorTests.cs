@@ -462,8 +462,79 @@ public sealed class StateGeneratorTests
             Assert.That(initializer, Does.Not.Contain("NotAConfiguration"));
             Assert.That(
                 initializer.IndexOf("RegisterDefault<global::MyMod.Fire>();", StringComparison.Ordinal),
-                Is.LessThan(initializer.IndexOf("RegisterDefault<global::MyMod.Smoke>();", StringComparison.Ordinal))
+                Is.LessThan(
+                        initializer.IndexOf(
+                            "RegisterDefault<global::MyMod.Smoke>(static () => new global::MyMod.Smoke());",
+                            StringComparison.Ordinal))
                     .And.GreaterThan(0));
+        });
+    }
+
+    /// <summary>
+    ///     The registry's default for a configuration is what <c>new T()</c> builds, so the initializer passes a factory
+    ///     only where <c>new T()</c> compiles from outside the type and sets every required member.
+    /// </summary>
+    [Test]
+    public void SolverConfigurationFactory_OnlyWhereNewTCompiles()
+    {
+        const string source = """
+                              using System.Diagnostics.CodeAnalysis;
+                              using Numos.CoreSim;
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              public sealed partial class Optional : IAtmosSolverConfiguration
+                              {
+                                  public Optional(float rate = 1f) => Rate = rate;
+                                  public string Key => "my-mod/optional";
+                                  [NumosSerialize] public float Rate { get; init; }
+                              }
+
+                              public sealed partial class Ambiguous : IAtmosSolverConfiguration
+                              {
+                                  public Ambiguous(float rate = 1f) => Rate = rate;
+                                  public Ambiguous(int count = 1) => Rate = count;
+                                  public string Key => "my-mod/ambiguous";
+                                  [NumosSerialize] public float Rate { get; init; }
+                              }
+
+                              public sealed partial class Hidden : IAtmosSolverConfiguration
+                              {
+                                  private Hidden() { }
+                                  public string Key => "my-mod/hidden";
+                                  [NumosSerialize] public float Rate { get; init; }
+                              }
+
+                              public sealed partial class Required : IAtmosSolverConfiguration
+                              {
+                                  public string Key => "my-mod/required";
+                                  [NumosSerialize] public required float Rate { get; init; }
+                              }
+
+                              public sealed partial class SetsRequired : IAtmosSolverConfiguration
+                              {
+                                  [SetsRequiredMembers]
+                                  public SetsRequired() => Rate = 1f;
+                                  public string Key => "my-mod/sets-required";
+                                  [NumosSerialize] public required float Rate { get; init; }
+                              }
+                              """;
+
+        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+
+        string initializer = GeneratorHarness.GeneratedSource(result, StateGenerator.ModuleInitializerHintName);
+        Assert.Multiple(() =>
+        {
+            Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Optional>(static () => new global::MyMod.Optional());"));
+            Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Ambiguous>();"));
+            Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Hidden>();"));
+            Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Required>();"));
+            Assert.That(
+                initializer,
+                Does.Contain("RegisterDefault<global::MyMod.SetsRequired>(static () => new global::MyMod.SetsRequired());"));
         });
     }
 
@@ -738,6 +809,51 @@ public sealed class StateGeneratorTests
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(Enumerable.Repeat("NUMOSSTATE007", 5)));
     }
 
+    // A solver's constructors used to go into its cached declaration, though nothing read them. The constructor is
+    // last, so the edit moves no location the declaration holds.
+    [Test]
+    public void SolverConstructorEdit_LeavesTheStatePipelineCached()
+    {
+        const string template = """
+                                using Numos.API;
+                                using Numos.CoreSim.State;
+
+                                namespace MyMod;
+
+                                public sealed partial class FireSolver : IAtmosWorldSolver
+                                {
+                                    [NumosSerialize] public int Ticks;
+
+                                    public void Solve(AtmosWorldSolverContext context) => Ticks++;
+
+                                    public FireSolver(PARAMETERS) { }
+                                }
+                                """;
+
+        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, template.Replace("PARAMETERS", ""));
+        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true, generator: new StateGenerator());
+        driver = driver.RunGenerators(compilation);
+
+        SyntaxTree tree = compilation.SyntaxTrees.Single();
+        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+            tree,
+            CSharpSyntaxTree.ParseText(template.Replace("PARAMETERS", "int seed = 0"), parseOptions, path: tree.FilePath));
+
+        driver = driver.RunGenerators(edited);
+
+        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        Assert.That(result.Diagnostics, Is.Empty);
+        Assert.That(
+            GeneratorHarness.InputReasons(result, StateGenerator.TypesStepName),
+            Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
+                reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
+
+        Assert.That(
+            GeneratorHarness.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
     [Test]
     public void ScratchOnlySolver_GetsAResetAndNoStateInterface()
     {
@@ -751,16 +867,16 @@ public sealed class StateGeneratorTests
                               public sealed partial class FireSolver : IAtmosWorldSolver
                               {
                                   [NumosScratch] private readonly List<int> _hot = new();
-                                  [NumosScratch] private List<int> _queue = new List<int>(4);
+                                  [NumosScratch] private List<int> _queue;
                                   [NumosScratch] private int _cursor;
-                                  [NumosScratch] public float Heat { get; set; } = 2f;
+                                  [NumosScratch] public float Heat { get; set; }
                                   [NumosScratch] public HashSet<int> Seen { get; } = [];
                                   [NumosScratch] private int @event;
                                   [NumosScratch] private readonly ICollection<int> _bag = new List<int>();
 
                                   public void Solve(AtmosWorldSolverContext context)
                                   {
-                                      _hot.Add(_queue.Count + _cursor + @event + _bag.Count);
+                                      _hot.Add(_queue.Count + _cursor + @event + _bag.Count + (int)Heat);
                                   }
                               }
                               """;
@@ -777,11 +893,10 @@ public sealed class StateGeneratorTests
         {
             Assert.That(generated, Does.Contain("partial class FireSolver : global::Numos.CoreSim.State.Advanced.INumosScratchTarget"));
             Assert.That(generated, Does.Contain("void global::Numos.CoreSim.State.Advanced.INumosScratchTarget.ResetScratch()"));
-            Assert.That(generated, Does.Contain("using System.Collections.Generic;"));
             Assert.That(generated, Does.Contain("this._hot.Clear();"));
-            Assert.That(generated, Does.Contain("this._queue = new List<int>(4);"));
+            Assert.That(generated, Does.Contain("this._queue = default!;"));
             Assert.That(generated, Does.Contain("this._cursor = default!;"));
-            Assert.That(generated, Does.Contain("this.Heat = 2f;"));
+            Assert.That(generated, Does.Contain("this.Heat = default!;"));
             Assert.That(generated, Does.Contain("this.Seen.Clear();"));
             Assert.That(generated, Does.Contain("this.@event = default!;"));
             Assert.That(generated, Does.Contain("this._bag.Clear();"));
@@ -801,9 +916,9 @@ public sealed class StateGeneratorTests
                               public sealed partial class FireSolver : IAtmosWorldSolver
                               {
                                   [NumosSerialize] private int _ticks;
-                                  [NumosScratch] private int _cursor = 3;
+                                  [NumosScratch] private int _cursor;
 
-                                  public void Solve(AtmosWorldSolverContext context) => _ticks += _cursor;
+                                  public void Solve(AtmosWorldSolverContext context) => _ticks += _cursor++;
                               }
                               """;
 
@@ -822,58 +937,7 @@ public sealed class StateGeneratorTests
 
             Assert.That(
                 GeneratorHarness.GeneratedSource(result, "MyMod.FireSolver.NumosScratch.g.cs"),
-                Does.Contain("this._cursor = 3;"));
-        });
-    }
-
-    [Test]
-    public void ScratchInitializer_BindsThroughTheUsingsOfItsOwnFile()
-    {
-        const string first = """
-                             using Numos.API;
-                             using Numos.CoreSim.State;
-
-                             namespace MyMod
-                             {
-                                 using System.Text;
-                                 using Buffers = System.Collections.Generic;
-
-                                 public sealed partial class FireSolver : IAtmosWorldSolver
-                                 {
-                                     [NumosScratch] private StringBuilder _log = new StringBuilder("start");
-                                     [NumosScratch] private Buffers.List<int> _hot = new Buffers.List<int>();
-
-                                     public void Solve(AtmosWorldSolverContext context) => _log.Append(_hot.Count);
-                                 }
-                             }
-                             """;
-
-        const string second = """
-                              using static System.Math;
-                              using Numos.CoreSim.State;
-
-                              namespace MyMod;
-
-                              public sealed partial class FireSolver
-                              {
-                                  [NumosScratch] private int _limit = Max(2, 3);
-                                  [NumosScratch] private int _parsed = int.TryParse("4", out int value) ? value : 0;
-                                  [NumosScratch] private int _again = int.TryParse("5", out int value) ? value : 0;
-                              }
-                              """;
-
-        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, first, second);
-        Assert.That(diagnostics, Is.Empty);
-        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
-
-        string generated = GeneratorHarness.GeneratedSource(result, "MyMod.FireSolver.NumosScratch.g.cs");
-        Assert.Multiple(() =>
-        {
-            Assert.That(generated, Does.Contain("using static System.Math;"));
-            Assert.That(generated, Does.Contain("    using Buffers = System.Collections.Generic;"));
-            Assert.That(generated, Does.Contain("this._log = new StringBuilder(\"start\");"));
-            Assert.That(generated, Does.Contain("this._limit = Max(2, 3);"));
-            Assert.That(generated, Does.Match(@"\{\s+this\._parsed = "));
+                Does.Contain("this._cursor = default!;"));
         });
     }
 }

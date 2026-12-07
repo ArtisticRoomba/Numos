@@ -1,6 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -237,13 +238,13 @@ public sealed class AtmosWorldSolverPipelineTests
         simulation.SetChunkClassification(source, new VoxelClassification(1));
         simulation.SetChunkClassification(target, new VoxelClassification(1));
         simulation.AddGasToVoxel(source, 0, "TestGas", 1f, 300f);
-        world.Solvers.SetInterval(AtmosBuiltInSolvers.EulerFlow, 1);
+        world.Solvers.SetInterval(NumosStages.EulerFlow, 1);
         float observedTargetMoles = 0f;
 
         world.Solvers.Register(
             "observe-boundary-flow",
             _ => observedTargetMoles = simulation.GetVoxelSnapshot(target, 0).Gases.Sum(static gas => gas.Moles),
-            after: AtmosBuiltInSolvers.EulerFlow);
+            after: NumosStages.EulerFlow);
 
         world.Tick();
 
@@ -274,6 +275,111 @@ public sealed class AtmosWorldSolverPipelineTests
         {
             Assert.That(edges.Count(static edge => edge.Kind == AtmosNeighborKind.Cartesian), Is.EqualTo(1));
             Assert.That(edges.Count(static edge => edge.Kind == AtmosNeighborKind.Explicit), Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void OwnedEdges_CarryTheAreaFractionOfEachLink()
+    {
+        using var world = new AtmosWorld(SimConfigs.CreateNoTransportConfig());
+        var simulation = world.CreateSimulation(4, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+        world.CreatePortal(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 2), areaFraction: 0.25f);
+        world.CreatePortal(simulation.GetCellRef(chunk, 1), simulation.GetCellRef(chunk, 3));
+        AtmosNeighborEdge[] edges = [];
+
+        world.Solvers.Register(
+            "owned-edge-areas",
+            context => edges = context.Topology.GetOwnedEdges().ToArray(),
+            new AtmosNeighborSelection("tests/owned-edge-areas-v1", false, static _ => true));
+
+        world.Tick();
+
+        Assert.That(edges.Select(static edge => edge.AreaFraction), Is.EqualTo(new float?[] { 0.25f, null }));
+    }
+
+    [Test]
+    public void OwnedEdges_VisitChunksVoxelsAndDirectionsInCanonicalOrder()
+    {
+        using var world = new AtmosWorld(SimConfigs.CreateNoTransportConfig());
+        var grid = world.CreateSimulation(2, 2, 1);
+        var single = world.CreateSimulation(1, 1, 1);
+        var east = grid.CreateAndRegisterChunk(new Int3(1, 0, 0));
+        var west = grid.CreateAndRegisterChunk(default);
+        var lone = single.CreateAndRegisterChunk(default);
+        world.CreatePortal(grid.GetCellRef(east, 3), single.GetCellRef(lone, 0));
+        var edges = new List<(AtmosCellRef First, AtmosCellRef Second, AtmosNeighborKind Kind)>();
+
+        world.Solvers.Register(
+            "owned-edge-order",
+            context =>
+            {
+                foreach (AtmosNeighborEdge edge in context.Topology.GetOwnedEdges())
+                    edges.Add((edge.First, edge.Second, edge.Kind));
+            },
+            AtmosNeighborSelection.All("tests/owned-edge-order-v1"));
+
+        world.Tick();
+
+        // The west chunk comes first in grid order even though it was registered second. Its +X faces of voxels 1
+        // and 3 cross into the east chunk. The single-voxel simulation has no Cartesian edge, and the portal comes
+        // last.
+        (AtmosCellRef, AtmosCellRef, AtmosNeighborKind)[] expected =
+        [
+            (grid.GetCellRef(west, 0), grid.GetCellRef(west, 1), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(west, 0), grid.GetCellRef(west, 2), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(west, 1), grid.GetCellRef(east, 0), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(west, 1), grid.GetCellRef(west, 3), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(west, 2), grid.GetCellRef(west, 3), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(west, 3), grid.GetCellRef(east, 2), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(east, 0), grid.GetCellRef(east, 1), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(east, 0), grid.GetCellRef(east, 2), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(east, 1), grid.GetCellRef(east, 3), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(east, 2), grid.GetCellRef(east, 3), AtmosNeighborKind.Cartesian),
+            (grid.GetCellRef(east, 3), single.GetCellRef(lone, 0), AtmosNeighborKind.Explicit)
+        ];
+
+        Assert.That(edges, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void OwnedEdges_ForeachOverExplicitLinksAllocatesNothing()
+    {
+        using var world = new AtmosWorld(SimConfigs.CreateNoTransportConfig());
+        var simulation = world.CreateSimulation(4, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        world.CreatePortal(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 2));
+        world.CreatePortal(simulation.GetCellRef(chunk, 1), simulation.GetCellRef(chunk, 3));
+        long allocated = -1;
+        int count = 0;
+
+        world.Solvers.Register(
+            "owned-edge-allocations",
+            context =>
+            {
+                // The first walk warms up the JIT, which allocates on this thread.
+                foreach (AtmosNeighborEdge _ in context.Topology.GetOwnedEdges())
+                {
+                }
+
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int pass = 0; pass < 100; pass++)
+                {
+                    foreach (AtmosNeighborEdge _ in context.Topology.GetOwnedEdges())
+                        count++;
+                }
+
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            },
+            new AtmosNeighborSelection("tests/owned-edge-allocations-v1", false, static _ => true));
+
+        world.Tick();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(count, Is.EqualTo(200));
+            Assert.That(allocated, Is.Zero);
         });
     }
 
@@ -336,7 +442,7 @@ public sealed class AtmosWorldSolverPipelineTests
     public void HostDefinedFlagBit_IsInvisibleToBuiltInTransportButVisibleToCustomSelector()
     {
         var config = SimConfigs.CreateNoTransportConfig();
-        config.BulkFlowCoefficient = 0.25f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.25f });
         using var world = new AtmosWorld(config);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
@@ -413,7 +519,7 @@ public sealed class AtmosWorldSolverPipelineTests
     private static AtmosWorld CreateDeterministicPortalWorld(bool reversePortal)
     {
         var config = SimConfigs.CreateNoTransportConfig();
-        config.BulkFlowCoefficient = 0.25f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.25f });
         var world = new AtmosWorld(config);
         var first = world.CreateSimulation(2, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);

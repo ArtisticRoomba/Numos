@@ -93,7 +93,7 @@ public sealed class IntraChunkFlowTests
     public void BulkFlowCoefficient_IsCappedAtHalf()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 1f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1, 100f);
@@ -188,9 +188,7 @@ public sealed class IntraChunkFlowTests
     {
         const int size = 3;
         var config = SimConfigs.CreateDeterministicConfig();
-        var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.DiffusionCoefficient = 0.02f;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.02f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, size, size, size);
         var chunk = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
         simulation.SetChunkClassification(chunk, VoxelClassification.RoomSolid);
@@ -270,9 +268,7 @@ public sealed class IntraChunkFlowTests
     public void DiffusionCoefficient_AddsSpeciesSpecificTransfer()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        var diffusiveGas = config.GasRegistry[SimConfigs.FirstGasId];
-        diffusiveGas.DiffusionCoefficient = 0.1f;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, diffusiveGas);
+        config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);
@@ -305,13 +301,9 @@ public sealed class IntraChunkFlowTests
     public void Diffusion_CounterflowsAgainstTotalPressureWhenBulkFlowIsDisabled()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        var first = config.GasRegistry[SimConfigs.FirstGasId];
-        first.DiffusionCoefficient = 0.1f;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, first);
-        var second = config.GasRegistry[SimConfigs.SecondGasId];
-        second.DiffusionCoefficient = 0.1f;
-        config.GasRegistry.Replace(SimConfigs.SecondGasId, second);
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
+        config.GasRegistry.SetTransport(SimConfigs.SecondGasId, 0.1f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);
@@ -472,11 +464,11 @@ public sealed class IntraChunkFlowTests
     public void Diffusion_MaximumHeatCapacityAvoidsSensibleEnergyOverflow()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.DiffusionCoefficient = 0.1f;
         gas.MolarHeatCapacityAtConstantVolume = float.MaxValue;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         simulation.AddGasToVoxel(chunk, 0, 0, 0, SimConfigs.FirstGasName, 1f, 400f);
@@ -504,7 +496,6 @@ public sealed class IntraChunkFlowTests
     {
         var config = SimConfigs.CreateDeterministicConfig();
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.DiffusionCoefficient = 0f;
         gas.MolarHeatCapacityAtConstantVolume = float.MaxValue;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
@@ -560,7 +551,7 @@ public sealed class IntraChunkFlowTests
     public void VacuumCleanup_UsesStrictPressureThreshold(float initialMoles, float expectedMoles)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.VacuumThreshold = 1f;
+        config.WithGasTransport(t => new(t) { VacuumThreshold = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.SetVoxelTemperature(chunk, 0, 0, 0, 300f);
@@ -578,7 +569,7 @@ public sealed class IntraChunkFlowTests
     public void VacuumCleanup_PreservesSubThresholdExpansionFrontNextToPressurizedVoxel()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.VacuumThreshold = 100f;
+        config.WithGasTransport(t => new(t) { VacuumThreshold = 100f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);

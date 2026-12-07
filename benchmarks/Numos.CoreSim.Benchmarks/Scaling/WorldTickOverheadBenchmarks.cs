@@ -3,6 +3,7 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
@@ -28,11 +29,11 @@ public class WorldTickOverheadBenchmarks
         _eulerOnly = CreateWorld();
         foreach (var step in _eulerOnly.Solvers.Steps.ToArray())
         {
-            if (step.Name != AtmosBuiltInSolvers.EulerFlow)
+            if (step.Name != NumosStages.EulerFlow)
                 _eulerOnly.Solvers.SetEnabled(step.Name, false);
         }
 
-        _eulerOnly.Solvers.SetInterval(AtmosBuiltInSolvers.EulerFlow, 1);
+        _eulerOnly.Solvers.SetInterval(NumosStages.EulerFlow, 1);
     }
 
     /// <summary>
@@ -69,7 +70,7 @@ public class WorldTickOverheadBenchmarks
         {
             GasRegistry = [new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20.8f }]
         };
-        var world = new AtmosWorld(config, AtmosTransportModel.Euler, 960);
+        var world = new AtmosWorld(config, NumosLayouts.Euler, 960);
         var simulation = world.CreateSimulation(8, 8, 8);
         for (int x = 0; x < 4; x++)
         {

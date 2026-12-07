@@ -50,13 +50,14 @@ internal static class GeneratorOutput
     ///     Emits one module initializer file, and only when there is something to register.
     /// </summary>
     /// <param name="context">The generator's initialization context.</param>
-    /// <param name="types">The names to register, in a stable order.</param>
+    /// <param name="types">The entries to register, in a stable order.</param>
     /// <param name="hintName">The generated file's hint name.</param>
-    /// <param name="emit">Builds the source from the names.</param>
-    public static void RegisterModuleInitializer(
+    /// <param name="emit">Builds the source from the entries.</param>
+    public static void RegisterModuleInitializer<T>(
         IncrementalGeneratorInitializationContext context,
-        IncrementalValueProvider<EquatableArray<string>> types, string hintName,
-        Func<EquatableArray<string>, string> emit)
+        IncrementalValueProvider<EquatableArray<T>> types, string hintName,
+        Func<EquatableArray<T>, string> emit)
+        where T : IEquatable<T>
     {
         context.RegisterSourceOutput(
             types,

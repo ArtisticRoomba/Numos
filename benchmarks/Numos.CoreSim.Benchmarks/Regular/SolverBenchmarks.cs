@@ -1,9 +1,10 @@
 using BenchmarkDotNet.Attributes;
+using Numos.API;
 using Numos.CoreSim.Benchmarks.Infrastructure;
-using Numos.CoreSim.Datatypes.Events;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Regular;
 
@@ -34,18 +35,18 @@ public enum EulerMixture
 public static class SolverBenchmarks
 {
     /// <summary>
-    ///     Measures complete kernel ticks over the normal solver cadence.
+    ///     Measures world ticks that run every Cartesian gas stage of the legacy layout.
     /// </summary>
     [BenchmarkCategory("Regular", "Solvers", "Tick")]
     public class TickBenchmarks : SolverBenchmarkBase
     {
         /// <summary>
-        ///     Measures one kernel tick, including scheduling and configuration capture.
+        ///     Measures one world tick, including scheduling and configuration capture.
         /// </summary>
         [Benchmark]
         public void Tick()
         {
-            Workload.Kernel.Tick();
+            LegacyTick.Run();
         }
 
         /// <summary>
@@ -54,7 +55,7 @@ public static class SolverBenchmarks
         [IterationSetup(Target = nameof(Tick_Transient))]
         public void ResetTransient()
         {
-            Workload.Reset();
+            LegacyTick.Reset();
         }
 
         /// <summary>
@@ -63,7 +64,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Tick_Transient()
         {
-            Workload.Kernel.Tick();
+            LegacyTick.Run();
         }
     }
 
@@ -79,7 +80,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Advection()
         {
-            Workload.FlowStep.Solver(Workload.Context);
+            LegacyFlow.Run();
         }
 
         /// <summary>
@@ -91,8 +92,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void AdvectionAndBoundaryFlow()
         {
-            Workload.FlowStep.Solver(Workload.Context);
-            Workload.BoundaryFlowStep.Solver(Workload.Context);
+            LegacyBoundary.Run();
         }
 
         /// <summary>
@@ -101,7 +101,7 @@ public static class SolverBenchmarks
         [IterationSetup(Target = nameof(Advection_Transient))]
         public void ResetTransient()
         {
-            Workload.Reset();
+            LegacyFlow.Reset();
         }
 
         /// <summary>
@@ -110,7 +110,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Advection_Transient()
         {
-            Workload.FlowStep.Solver(Workload.Context);
+            LegacyFlow.Run();
         }
     }
 
@@ -143,9 +143,9 @@ public static class SolverBenchmarks
         private const int ChunkSize = 16;
         private const float BlastRadius = 4f;
         private static readonly Int3 Centre = new(ChunkSize / 2, ChunkSize / 2, ChunkSize / 2);
-        private AtmosSimulationCheckpoint _blast = null!;
+        private AtmosWorldCheckpoint _blast = null!;
         private int _presentGases;
-        private AtmosSimulationCheckpoint _settled = null!;
+        private AtmosWorldCheckpoint _settled = null!;
 
         /// <summary>
         ///     Gets or sets the registry width and present species.
@@ -159,7 +159,7 @@ public static class SolverBenchmarks
         public IEnumerable<EulerMixture> Mixtures =>
             ScalingBenchmark.Smoke ? [EulerMixture.OneGas] : Enum.GetValues<EulerMixture>();
 
-        internal SimulationWorkload Workload { get; private set; } = null!;
+        internal WorldEulerWorkload Workload { get; private set; } = null!;
 
         /// <summary>
         ///     Builds the chunk, seeds the blast, and captures both the fresh and the rung-through state.
@@ -176,7 +176,7 @@ public static class SolverBenchmarks
             };
 
             _presentGases = present;
-            Workload = new SimulationWorkload(
+            Workload = new WorldEulerWorkload(
                 new ScalingWorkloadOptions
                 {
                     TransportModel = AtmosTransportModel.Euler,
@@ -205,7 +205,7 @@ public static class SolverBenchmarks
 
             _blast = Workload.Capture();
             for (int tick = 0; tick < WarmUpTicks; tick++)
-                Workload.FlowStep.Solver(Workload.Context);
+                Workload.Run();
 
             if (Workload.LastFlowDiagnostics.Substeps == 0)
                 throw new InvalidOperationException("The Euler stage did not advance the warmed-up chunk.");
@@ -240,7 +240,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void EulerFlow()
         {
-            Workload.FlowStep.Solver(Workload.Context);
+            Workload.Run();
         }
 
         /// <summary>
@@ -258,13 +258,17 @@ public static class SolverBenchmarks
         [Benchmark]
         public void EulerFlow_Transient()
         {
-            Workload.FlowStep.Solver(Workload.Context);
+            Workload.Run();
         }
     }
 
     /// <summary>
-    ///     Measures the thermodynamics solver independently and together with its boundary consumer.
+    ///     Measures the thermodynamics stage independently and together with its boundary consumer.
     /// </summary>
+    /// <remarks>
+    ///     The thermal stages run in the solver catalog, so each case makes one thermal run of a world
+    ///     (<see cref="WorldThermalWorkload" />) with the same chunks and gas as the other solver groups.
+    /// </remarks>
     [BenchmarkCategory("Regular", "Solvers", "Thermodynamics")]
     public class ThermodynamicsBenchmarks : SolverBenchmarkBase
     {
@@ -274,7 +278,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Thermodynamics()
         {
-            Workload.ThermodynamicsStep.Solver(Workload.Context);
+            Thermal.Run();
         }
 
         /// <summary>
@@ -286,8 +290,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void ThermodynamicsAndThermalBoundary()
         {
-            Workload.ThermodynamicsStep.Solver(Workload.Context);
-            Workload.ThermalBoundaryStep.Solver(Workload.Context);
+            ThermalWithBoundary.Run();
         }
 
         /// <summary>
@@ -296,7 +299,7 @@ public static class SolverBenchmarks
         [IterationSetup(Target = nameof(Thermodynamics_Transient))]
         public void ResetTransient()
         {
-            Workload.Reset();
+            Thermal.Reset();
         }
 
         /// <summary>
@@ -305,7 +308,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Thermodynamics_Transient()
         {
-            Workload.ThermodynamicsStep.Solver(Workload.Context);
+            Thermal.Run();
         }
     }
 
@@ -321,7 +324,7 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Reactions()
         {
-            Workload.ReactionsStep.Solver(Workload.Context);
+            Reaction.Run();
         }
 
         /// <summary>
@@ -330,7 +333,7 @@ public static class SolverBenchmarks
         [IterationSetup(Target = nameof(Reactions_Transient))]
         public void ResetTransient()
         {
-            Workload.Reset();
+            Reaction.Reset();
         }
 
         /// <summary>
@@ -339,46 +342,44 @@ public static class SolverBenchmarks
         [Benchmark]
         public void Reactions_Transient()
         {
-            Workload.ReactionsStep.Solver(Workload.Context);
+            Reaction.Run();
         }
     }
 
     /// <summary>
-    ///     Measures thermal diffusion without stage dispatch or phase change.
+    ///     Measures the thermodynamics stage on chunks with no condensing gas, so thermal diffusion is the whole cost.
     /// </summary>
     [BenchmarkCategory("Regular", "Solvers", "ThermalDiffusion")]
     public class ThermalDiffusionBenchmarks : SolverBenchmarkBase
     {
-        private readonly ThermalBoundaryEvent[] _boundaryEvents = new ThermalBoundaryEvent[512];
-        private readonly ThermalDiffusionSolver _solver = new();
+        internal override ScalingWorkloadOptions ThermalOptions => base.ThermalOptions with { CondensingGasCount = 0 };
 
         /// <summary>
-        ///     Measures serial direct calls to thermal diffusion for every configured chunk.
+        ///     Measures one run of thermal diffusion over every configured chunk.
         /// </summary>
         [Benchmark]
         public void ThermalDiffusion()
         {
-            foreach (var chunk in Workload.Chunks)
-                _solver.Solve(chunk, Workload.Config, _boundaryEvents, int.MaxValue);
+            Thermal.Run();
         }
     }
 
     /// <summary>
-    ///     Measures phase change without stage dispatch or thermal diffusion.
+    ///     Measures the thermodynamics stage on chunks that start at one temperature, so phase change sets the cost.
     /// </summary>
     [BenchmarkCategory("Regular", "Solvers", "PhaseChange")]
     public class PhaseChangeBenchmarks : SolverBenchmarkBase
     {
-        private readonly PhaseChangeSolver _solver = new();
+        internal override ScalingWorkloadOptions ThermalOptions =>
+            base.ThermalOptions with { TemperatureGradient = GradientStrength.None };
 
         /// <summary>
-        ///     Measures serial direct calls to phase change for every configured chunk.
+        ///     Measures one run of phase change over every configured chunk.
         /// </summary>
         [Benchmark]
         public void PhaseChange()
         {
-            foreach (var chunk in Workload.Chunks)
-                _solver.Solve(chunk, Workload.Config, 1);
+            Thermal.Run();
         }
     }
 
@@ -391,6 +392,66 @@ public static class SolverBenchmarks
         ///     Gets the fixture owned by the current BenchmarkDotNet case.
         /// </summary>
         internal SimulationWorkload Workload { get; private set; } = null!;
+
+        /// <summary>
+        ///     Gets the world fixture that runs <c>thermodynamics</c> alone, built on first use.
+        /// </summary>
+        internal WorldThermalWorkload Thermal => _thermal ??= new WorldThermalWorkload(ThermalOptions);
+
+        /// <summary>
+        ///     Gets the world fixture that runs <c>thermodynamics</c> and then <c>thermal-boundary</c>, built on first
+        ///     use.
+        /// </summary>
+        internal WorldThermalWorkload ThermalWithBoundary =>
+            _thermalWithBoundary ??= new WorldThermalWorkload(ThermalOptions, withThermalBoundary: true);
+
+        /// <summary>
+        ///     Gets the layout of the thermal fixtures: the chunks and gas of <see cref="Workload" />.
+        /// </summary>
+        internal virtual ScalingWorkloadOptions ThermalOptions => new()
+        {
+            RegisteredChunkCount = ChunkCount, AwakeChunkCount = ChunkCount,
+            ActiveVoxelFraction = ActiveVoxelsPerChunk / 512d, GasCount = GasCount,
+            CondensingGasCount = GasCount, SupersaturatedVoxelFraction = 0.25d
+        };
+
+        /// <summary>
+        ///     Gets the world fixture that runs <c>gas-reactions</c> alone, with the chunks, gas, and reactions of
+        ///     <see cref="Workload" />, built on first use.
+        /// </summary>
+        internal WorldReactionWorkload Reaction => _reaction ??= new WorldReactionWorkload(new ScalingWorkloadOptions
+        {
+            RegisteredChunkCount = ChunkCount, AwakeChunkCount = ChunkCount,
+            ActiveVoxelFraction = ActiveVoxelsPerChunk / 512d, GasCount = GasCount, ReactionCount = 2,
+            ReactionWorkload = ReactionWorkload.ActiveSparse, CondensingGasCount = GasCount,
+            SupersaturatedVoxelFraction = 0.25d
+        });
+
+        /// <summary>
+        ///     Gets the world fixture that runs <c>advection</c>, with the chunks and gas of the thermal fixtures, built
+        ///     on first use.
+        /// </summary>
+        internal WorldLegacyWorkload LegacyFlow =>
+            _legacyFlow ??= new WorldLegacyWorkload(ThermalOptions, WorldLegacyWorkload.FlowStages);
+
+        /// <summary>
+        ///     Gets the world fixture that runs <c>advection</c> and <c>boundary-flow</c>, built on first use.
+        /// </summary>
+        internal WorldLegacyWorkload LegacyBoundary =>
+            _legacyBoundary ??= new WorldLegacyWorkload(ThermalOptions, WorldLegacyWorkload.BoundaryStages);
+
+        /// <summary>
+        ///     Gets the world fixture that runs every Cartesian gas stage of the legacy layout, built on first use.
+        /// </summary>
+        internal WorldLegacyWorkload LegacyTick =>
+            _legacyTick ??= new WorldLegacyWorkload(ThermalOptions, WorldLegacyWorkload.GasStages);
+
+        private WorldThermalWorkload? _thermal;
+        private WorldThermalWorkload? _thermalWithBoundary;
+        private WorldReactionWorkload? _reaction;
+        private WorldLegacyWorkload? _legacyFlow;
+        private WorldLegacyWorkload? _legacyBoundary;
+        private WorldLegacyWorkload? _legacyTick;
 
         /// <summary>
         ///     Creates one fixture for the selected solver and parameter combination.
@@ -408,6 +469,18 @@ public static class SolverBenchmarks
         public void Cleanup()
         {
             Workload.Dispose();
+            _thermal?.Dispose();
+            _thermalWithBoundary?.Dispose();
+            _thermal = null;
+            _thermalWithBoundary = null;
+            _reaction?.Dispose();
+            _reaction = null;
+            _legacyFlow?.Dispose();
+            _legacyFlow = null;
+            _legacyBoundary?.Dispose();
+            _legacyBoundary = null;
+            _legacyTick?.Dispose();
+            _legacyTick = null;
         }
     }
 }

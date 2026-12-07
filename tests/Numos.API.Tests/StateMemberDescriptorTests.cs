@@ -1,5 +1,6 @@
 using Numos.CoreSim;
 using Numos.CoreSim.State;
+using Numos.Solvers;
 using Numos.Tests;
 
 namespace Numos.API.Tests;
@@ -186,8 +187,9 @@ public sealed class StateMemberDescriptorTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(world.Solvers.TryGetState(AtmosBuiltInSolvers.EulerFlow, out object? builtIn, out var none), Is.False);
-            Assert.That(builtIn, Is.Null);
+            // A Numos stage holds a class solver like any catalog stage, here one without state members.
+            Assert.That(world.Solvers.TryGetState(NumosStages.EulerFlow, out object? numos, out var none), Is.True);
+            Assert.That(numos, Is.InstanceOf<IAtmosWorldSolver>());
             Assert.That(none, Is.Empty);
             Assert.That(world.Solvers.TryGetState("tests/descriptors/delegate", out _, out _), Is.False);
             Assert.That(world.Solvers.TryGetState("tests/descriptors/missing", out _, out _), Is.False);

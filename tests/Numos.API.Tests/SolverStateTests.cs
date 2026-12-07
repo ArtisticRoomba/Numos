@@ -4,6 +4,7 @@ using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Serialization;
+using Numos.Solvers;
 using Numos.Tests;
 
 namespace Numos.API.Tests;
@@ -112,7 +113,7 @@ public sealed class SolverStateTests
     public void Restore_AdoptsTheCheckpointLayoutAndKeepsStatefulSolverOrder()
     {
         using var world = CreateWorld(out var solver);
-        var builtIns = AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Euler)
+        var builtIns = NumosLayouts.Get(AtmosTransportModel.Euler).Stages
             .Select(static name => new AtmosWorldSolverLayoutEntry(name, true));
         var counterFirst = new[] { new AtmosWorldSolverLayoutEntry(Name, true) }.Concat(builtIns).ToArray();
         var counterLast = builtIns.Append(new AtmosWorldSolverLayoutEntry(Name, true)).ToArray();
@@ -161,7 +162,7 @@ public sealed class SolverStateTests
         var sourceLayout = source.Solvers.Steps
             .Select(static step => new AtmosWorldSolverLayoutEntry(
                 step.Name,
-                step.Name != AtmosBuiltInSolvers.GasReactions,
+                step.Name != NumosStages.GasReactions,
                 step.Interval))
             .ToArray();
         source.Solvers.SetLayout(sourceLayout);
@@ -186,7 +187,7 @@ public sealed class SolverStateTests
         Assert.Multiple(() =>
         {
             Assert.That(tickRate, Is.Not.EqualTo(checkpoint.TickRate));
-            Assert.That(steps.Single(static step => step.Name == AtmosBuiltInSolvers.GasReactions).IsEnabled, Is.True);
+            Assert.That(steps.Single(static step => step.Name == NumosStages.GasReactions).IsEnabled, Is.True);
             Assert.That(passes, Is.Not.EqualTo(sourceSolver.Passes));
         });
 
@@ -282,7 +283,9 @@ public sealed class SolverStateTests
         world.Solvers.Register("tests/delegate", static _ => { });
         world.Solvers.Register("tests/plain", new PlainSolver());
 
-        Assert.That(world.CaptureCheckpoint().SolverStates, Is.Empty);
+        Assert.That(
+            world.CaptureCheckpoint().SolverStates.Select(static entry => entry.Name),
+            Has.No.Member("tests/delegate").And.No.Member("tests/plain"));
     }
 
     [Test]
@@ -344,7 +347,7 @@ public sealed class SolverStateTests
         {
             Assert.That(loaded.InitialCheckpoint.ComputeStateHash(), Is.EqualTo(archive.InitialStateHash));
             Assert.That(loaded.HeadStateHash, Is.EqualTo(archive.HeadStateHash));
-            Assert.That(loaded.InitialCheckpoint.SolverStates.Single().Name, Is.EqualTo(Name));
+            Assert.That(loaded.InitialCheckpoint.SolverStates.Count(static entry => entry.Name == Name), Is.EqualTo(1));
             Assert.That(
                 loaded.Recording.Operations.Count(static op => op.Code == AtmosWorldOperationCode.SetSolverState),
                 Is.EqualTo(2));
@@ -549,8 +552,8 @@ public sealed class SolverStateTests
         hashedSolver.Rates["b"] = 2f;
 
         Assert.That(
-            sorted.CaptureCheckpoint().SolverStates.Single().State.ToArray(),
-            Is.EqualTo(hashed.CaptureCheckpoint().SolverStates.Single().State.ToArray()));
+            sorted.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray(),
+            Is.EqualTo(hashed.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray()));
     }
 
     [Test]
@@ -565,8 +568,8 @@ public sealed class SolverStateTests
         readOnly.Solvers.Register(CollectionsName, new ReadOnlyListSolver { Cells = [4, 8, 15], Events = [new IgnitionEvent(1, 2f)] });
 
         Assert.That(
-            mutable.CaptureCheckpoint().SolverStates.Single().State.ToArray(),
-            Is.EqualTo(readOnly.CaptureCheckpoint().SolverStates.Single().State.ToArray()));
+            mutable.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray(),
+            Is.EqualTo(readOnly.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray()));
     }
 
     [Test]
@@ -626,7 +629,7 @@ public sealed class SolverStateTests
 
     private static AtmosWorld CreateRejectingWorld(int tickRate, out RejectingSolver solver)
     {
-        var world = new AtmosWorld(new TestAtmosConfig(), AtmosTransportModel.Euler, tickRate);
+        var world = new AtmosWorld(new TestAtmosConfig(), NumosLayouts.Euler, tickRate);
         var simulation = world.CreateSimulation(1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(Int3.Zero);
         simulation.SetChunkClassification(chunk, new VoxelClassification(1));

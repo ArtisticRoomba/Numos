@@ -60,7 +60,7 @@ internal static class QuantityAliasCatalog
             .Where(static file => file.Path.EndsWith(".magnitudo", StringComparison.OrdinalIgnoreCase))
             .SelectMany(static (file, cancellationToken) => Parse(file.GetText(cancellationToken)?.ToString() ?? ""))
             .Collect()
-            .Select(static (aliases, _) => new EquatableArray<QuantityAlias>(aliases));
+            .Select(static (aliases, _) => aliases.ToEquatableArray());
     }
 
     /// <summary>

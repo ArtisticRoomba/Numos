@@ -21,9 +21,18 @@ namespace Numos.API.Generators.State;
 ///     alias, so the declaration keeps it here for the member descriptors.
 /// </param>
 /// <param name="Order">The member's position in declaration order, which the member descriptors follow.</param>
+/// <param name="Description">The text of the member's <c>[Description]</c>, or null.</param>
+/// <param name="Range">The member's <c>[Range]</c>, or null when it has none or is not a number.</param>
 internal sealed record StateFieldModel(
     int Id, string MemberName, StateShape Shape, string Name, bool Settable, bool InitOnly, string WireName,
-    bool HostEditable = true, string? Unit = null, int Order = 0);
+    bool HostEditable = true, string? Unit = null, int Order = 0, string? Description = null,
+    StateRangeModel? Range = null);
+
+/// <summary>
+///     The bounds of a <c>System.ComponentModel.DataAnnotations.RangeAttribute</c>, read at build time.
+/// </summary>
+internal sealed record StateRangeModel(
+    double Minimum, double Maximum, bool MinimumIsExclusive, bool MaximumIsExclusive);
 
 /// <param name="Name">The parameter name.</param>
 /// <param name="Shape">The parameter type, classified with <see cref="StateShape.FromParameter" />.</param>
@@ -113,10 +122,6 @@ internal sealed record SchemaEntry(int Id, string WireName, string Description);
 ///     cover.
 /// </summary>
 /// <param name="Kind">How the class takes part in the state hooks. Never <see cref="StateHookKind.None" />.</param>
-/// <param name="IsLevelOnly">
-///     Whether the class is a base class that is neither a class solver nor a simulation component. It gets the hooks
-///     and no interfaces.
-/// </param>
 /// <param name="ImplementsTarget">
 ///     Whether the class implements <c>INumosStateTarget</c>, because no base class does.
 /// </param>
@@ -134,7 +139,6 @@ internal sealed record SchemaEntry(int Id, string WireName, string Description);
 /// <param name="SchemaFields">The constant's text: wire name and description of every entry, each ended by a zero.</param>
 internal sealed record StateHooksModel(
     StateHookKind Kind,
-    bool IsLevelOnly,
     bool ImplementsTarget,
     bool ChainHasFields,
     bool ChainHasBulk,
@@ -195,6 +199,10 @@ internal sealed record SchemaFoldField(int Id, EquatableArray<string> Terms);
 ///     The schema fingerprint, or null for a base class that only gets hooks. The generator sets it when it resolves
 ///     the declaration.
 /// </param>
+/// <param name="IsGasComponent">
+///     <see langword="true" /> if the type is a <c>[GasComponent]</c> struct, which also gets
+///     <c>IGasComponent&lt;T&gt;</c>. Its <paramref name="StateKey" /> is the attribute's key.
+/// </param>
 internal sealed record StateTypeModel(
     PartialTypeModel Type,
     string TypeName,
@@ -207,7 +215,8 @@ internal sealed record StateTypeModel(
     StateReadPlan Read,
     string? ComponentKey = null,
     StateHooksModel? Hooks = null,
-    SchemaModel? Schema = null)
+    SchemaModel? Schema = null,
+    bool IsGasComponent = false)
 {
     /// <summary>
     ///     Gets whether Numos reads state back into an existing instance, so the type gets
@@ -258,38 +267,43 @@ internal sealed record StateFieldDeclaration(StateFieldModel Field, string Displ
 /// </param>
 /// <param name="DisplayName">The type for diagnostics.</param>
 /// <param name="Location">Where type-level diagnostics point.</param>
-/// <param name="Registration">The fully qualified type to register for loading, or null.</param>
+/// <param name="Registration">The solver configuration to register for loading, or null.</param>
 /// <param name="CanGenerate">False once a diagnostic has ruled out generating anything.</param>
 /// <param name="HasState">
 ///     Whether the type marks a <c>[NumosSerialize]</c> member. A class solver with only <c>[NumosScratch]</c> members
 ///     gets <see cref="Scratch" /> and no state interface.
 /// </param>
 /// <param name="Fields">The state fields in ascending id order, before alias resolution.</param>
-/// <param name="Constructors">Every constructor the generated reader could call.</param>
+/// <param name="Constructors">
+///     Every constructor the generated reader could call. Empty for a type restored in place, which has no reader.
+/// </param>
 /// <param name="Scratch">The class solver's scratch resets, or null when it has no <c>[NumosScratch]</c> member.</param>
 /// <param name="Diagnostics">Diagnostics found so far.</param>
-/// <param name="ComponentRegistration">
-///     The fully qualified simulation component to add to the catalog, or null when the type is not one.
-/// </param>
 /// <param name="Chain">What the type's base classes add, or null when it derives from object.</param>
 /// <param name="Nested">
 ///     The nested state types in this compilation that the fields of the type and of its base classes contain, for
 ///     the fingerprint.
 /// </param>
+/// <param name="GasComponentKey">The gas component's key and location, for the duplicate key check, or null.</param>
 internal sealed record StateTypeDeclaration(
     StateTypeModel Prototype,
     string DisplayName,
     LocationInfo? Location,
-    string? Registration,
+    SolverConfigurationRegistration? Registration,
     bool CanGenerate,
     bool HasState,
     EquatableArray<StateFieldDeclaration> Fields,
     EquatableArray<StateConstructorModel> Constructors,
     ScratchTypeModel? Scratch,
     EquatableArray<DiagnosticInfo> Diagnostics,
-    string? ComponentRegistration = null,
     StateChainDeclaration? Chain = null,
-    EquatableArray<NestedSchema> Nested = default);
+    EquatableArray<NestedSchema> Nested = default,
+    GasComponentKeyDeclaration? GasComponentKey = null);
+
+/// <param name="Key">The key the <c>[GasComponent]</c> attribute passes.</param>
+/// <param name="DisplayName">The struct, for diagnostics.</param>
+/// <param name="Location">Where the duplicate key diagnostic points.</param>
+internal sealed record GasComponentKeyDeclaration(string Key, string DisplayName, LocationInfo? Location);
 
 /// <summary>
 ///     A base class that is neither a class solver nor a simulation component, analyzed by the class restored in place
@@ -344,18 +358,18 @@ internal sealed record StateChainDeclaration(
 internal sealed record StateLevelOutput(StateTypeModel? Model, ScratchTypeModel? Scratch);
 
 /// <summary>
-///     A resolved declaration. It holds the diagnostics to report and, when there were no errors, the models to emit.
-///     It also holds the fully qualified type to register for loading, if it is a solver configuration that the module
-///     initializer can name.
+///     A resolved declaration: the diagnostics to report and, when there were no errors, the models to emit. The
+///     pipeline reads the component registrations from <see cref="Model" />. <see cref="LevelDiagnostics" /> are about
+///     the base classes in <see cref="Levels" />, which several derived classes share, so they are reported once.
 /// </summary>
-/// <param name="Model">The model to emit, or null.</param>
-/// <param name="Scratch">The scratch resets to emit, or null.</param>
-/// <param name="Registration">The solver configuration to register for loading, or null.</param>
-/// <param name="Diagnostics">The diagnostics to report.</param>
-/// <param name="ComponentRegistration">The simulation component to add to the catalog, or null.</param>
-/// <param name="Levels">The base classes to emit hooks into.</param>
-/// <param name="LevelDiagnostics">The diagnostics about those base classes, reported once across derived classes.</param>
 internal sealed record StateTypeResult(
-    StateTypeModel? Model, ScratchTypeModel? Scratch, string? Registration, EquatableArray<DiagnosticInfo> Diagnostics,
-    string? ComponentRegistration = null, EquatableArray<StateLevelOutput> Levels = default,
+    StateTypeModel? Model, ScratchTypeModel? Scratch, SolverConfigurationRegistration? Registration,
+    EquatableArray<DiagnosticInfo> Diagnostics, EquatableArray<StateLevelOutput> Levels = default,
     EquatableArray<DiagnosticInfo> LevelDiagnostics = default);
+
+/// <summary>
+///     A solver configuration the module initializer registers.
+/// </summary>
+/// <param name="Type">The fully qualified type.</param>
+/// <param name="Creatable">Whether the initializer passes a factory that calls its parameterless constructor.</param>
+internal readonly record struct SolverConfigurationRegistration(string Type, bool Creatable);

@@ -28,7 +28,7 @@ public sealed class AtmosChunkTopologyTests
     {
         var chunk = new AtmosChunk(2, 1, 1)
         {
-            GridPosition = new Int3(9, 9, 9), IsAwake = true, ActiveAirCount = 2, ActiveGasCount = 1, SleepTimer = 12
+            GridPosition = new Int3(9, 9, 9), IsAwake = true, ActiveAirCount = 2, ActiveGasCount = 1, SleepStamp = 12
         };
 
         chunk.VoxelRoomMap.Fill(8);
@@ -44,7 +44,7 @@ public sealed class AtmosChunkTopologyTests
             Assert.That(chunk.VoxelRoomMap.ToArray(), Has.Length.EqualTo(6).And.All.Zero);
             Assert.That(chunk.ActiveAirCount, Is.Zero);
             Assert.That(chunk.ActiveGasCount, Is.Zero);
-            Assert.That(chunk.SleepTimer, Is.Zero);
+            Assert.That(chunk.SleepStamp, Is.Zero);
             Assert.That(chunk.IsAwake, Is.False);
         });
     }
@@ -90,6 +90,52 @@ public sealed class AtmosChunkTopologyTests
         {
             Assert.That(chunk.IsAwake, Is.False);
             Assert.That(chunk.ActiveAirCount, Is.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public void Sleep_StampsOnlyAChunkThatWasAwake()
+    {
+        var chunk = new AtmosChunk(2, 1, 1);
+        chunk.Wake();
+        chunk.Sleep();
+        int afterFallingAsleep = chunk.SleepStamp;
+
+        chunk.Sleep();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(afterFallingAsleep, Is.EqualTo(2));
+            Assert.That(chunk.SleepStamp, Is.EqualTo(2), "a chunk that already slept did not fall asleep");
+        });
+    }
+
+    /// <summary>
+    ///     A fall makes the stamp even and a write while asleep makes it odd, and every event moves it, so a stage can
+    ///     tell from the parity alone whether a write reached the chunk since it fell asleep. The parity survives the
+    ///     wrap at <see cref="int.MaxValue" />.
+    /// </summary>
+    [TestCase(0)]
+    [TestCase(int.MaxValue - 2)]
+    public void SleepStamp_ParityNamesTheLastKindOfEvent(int start)
+    {
+        var chunk = new AtmosChunk(2, 1, 1) { SleepStamp = start };
+        var stamps = new List<int>();
+        chunk.Wake();
+        chunk.Sleep();
+        stamps.Add(chunk.SleepStamp);
+        chunk.StampWrittenAsleep();
+        stamps.Add(chunk.SleepStamp);
+        chunk.StampWrittenAsleep();
+        stamps.Add(chunk.SleepStamp);
+        chunk.Wake();
+        chunk.Sleep();
+        stamps.Add(chunk.SleepStamp);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(stamps.Select(static stamp => stamp & 1), Is.EqualTo(new[] { 0, 1, 1, 0 }));
+            Assert.That(stamps.Prepend(start).Distinct().Count(), Is.EqualTo(5));
         });
     }
 }

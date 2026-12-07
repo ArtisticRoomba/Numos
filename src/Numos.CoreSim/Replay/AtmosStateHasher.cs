@@ -15,6 +15,14 @@ internal readonly struct AtmosStateHasher
         _hash = new XxHash3();
     }
 
+    // Continues from whatever hash already holds. Reset it first for an empty hash.
+    internal AtmosStateHasher(XxHash3 hash)
+    {
+        _hash = hash;
+    }
+
+    internal XxHash3 Hash => _hash;
+
     internal ulong Value => _hash.GetCurrentHashAsUInt64();
 
     internal void AddByte(byte value)

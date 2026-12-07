@@ -97,64 +97,76 @@ public sealed partial class WorkbenchSession
     {
         var config = RequireConfig();
         ThrowIfInspecting();
-        var previousScalars = new AtmosConfig();
-        AtmosConfigSettings.CopyScalarSettings(config, previousScalars);
-        var previousRegistry = new GasRegistry();
-        foreach (var gas in config.GasRegistry)
-            previousRegistry.Add(gas);
-
-        var previousSolvers = config.SolverConfigurations;
+        var restore = AtmosConfigEditor.Capture(config);
         try
         {
             edit(config);
         }
         catch
         {
-            Restore();
+            restore();
             throw;
         }
 
         if (TryApplyConfiguration(out string? error))
             return;
 
-        Restore();
+        restore();
         var rejected = new ConfigurationRejectedException($"Could not {description}: {error}", error!);
         Failed("Configuration rejected", rejected);
         throw rejected;
-
-        void Restore()
-        {
-            AtmosConfigSettings.CopyScalarSettings(previousScalars, config);
-            config.GasRegistry = previousRegistry;
-            config.SolverConfigurations = previousSolvers;
-        }
     }
 
     /// <summary>
-    ///     Resets every scalar setting to the library default and applies the result as one operation.
+    ///     Resets every <see cref="AtmosConfig" /> setting and every solver configuration to its default and applies the
+    ///     result as one operation.
     /// </summary>
     /// <remarks>
-    ///     The gas registry and solver configurations stay as they are. One operation means the timeline records
-    ///     one entry.
+    ///     <para>
+    ///         The gas registry stays as it is. A solver configuration whose members tools can all edit is removed, so
+    ///         the stages that read it use their defaults. A solver configuration with a member tools cannot edit, such
+    ///         as a list of reactions, stays: its editable members take the value of the registered default, and the
+    ///         other members keep theirs. An entry with no registered type or no default value stays as it is.
+    ///     </para>
+    ///     <para>
+    ///         One operation means the timeline records one entry. <see cref="ResetSolverConfiguration" /> resets one
+    ///         configuration.
+    ///     </para>
     /// </remarks>
     /// <exception cref="ConfigurationRejectedException">The world rejected the defaults.</exception>
     public void ResetConfiguration()
     {
         ApplyConfigChange(
-            config => AtmosConfigSettings.CopyScalarSettings(new AtmosConfig(), config),
+            config =>
+            {
+                AtmosConfigSettings.CopyAtmosScalars(new AtmosConfig(), config);
+                ResetSolverConfigurations(config.SolverConfigurations);
+            },
             "reset the settings");
 
         Info("Reset every AtmosConfig setting to the library defaults.");
     }
 
     /// <summary>
-    ///     Registers a gas and applies the configuration.
+    ///     Registers a gas with its components and applies the configuration as one change.
     /// </summary>
     /// <param name="gas">The gas. Its name is trimmed.</param>
+    /// <param name="components">
+    ///     The gas components to attach, from <see cref="GasComponentEntry.Create{T}" />, or <see langword="null" />
+    ///     for none. If two entries have the same type, the last entry replaces the first one. Two entries of different
+    ///     types with one key cause an <see cref="InvalidOperationException" />.
+    /// </param>
     /// <returns>The new gas id.</returns>
-    /// <exception cref="ArgumentException">The gas is invalid or its name is taken.</exception>
+    /// <remarks>
+    ///     The method checks that the molar Cv is finite and at least 0, and checks each component member against its
+    ///     <c>[Range]</c>. It attaches members without a range as given.
+    /// </remarks>
+    /// <exception cref="ArgumentException">
+    ///     The gas or one of its components is invalid, or its name is taken.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">Two entries of different types have the same key.</exception>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new registry.</exception>
-    public int AddGas(GasProperties gas)
+    public int AddGas(GasProperties gas, IEnumerable<GasComponentEntry>? components = null)
     {
         var config = RequireConfig();
         string name = gas.Name?.Trim() ?? string.Empty;
@@ -164,20 +176,12 @@ public sealed partial class WorkbenchSession
             if (name.Length == 0)
                 throw new ArgumentException("Could not add the gas: a name is required.", nameof(gas));
 
-            if (!float.IsFinite(gas.MolarHeatCapacityAtConstantVolume) ||
-                gas.MolarHeatCapacityAtConstantVolume < 0f ||
-                !float.IsFinite(gas.BoilingPoint) ||
-                gas.BoilingPoint < 0f ||
-                !float.IsFinite(gas.MolarEnthalpyOfVaporization) ||
-                gas.MolarEnthalpyOfVaporization < 0f ||
-                !float.IsFinite(gas.DiffusionCoefficient) ||
-                gas.DiffusionCoefficient < 0f)
-            {
-                throw new ArgumentException(
-                    $"Could not add {name}: molar Cv, boiling point, vaporization enthalpy, and diffusion coefficient " +
-                    "must be finite and at least 0.",
-                    nameof(gas));
-            }
+            GasComponentEntry[] entries = components?.ToArray() ?? [];
+            if (!float.IsFinite(gas.MolarHeatCapacityAtConstantVolume) || gas.MolarHeatCapacityAtConstantVolume < 0f)
+                throw new ArgumentException($"Could not add {name}: molar Cv must be finite and at least 0.", nameof(gas));
+
+            if (FindRangeError(entries) is { } rangeError)
+                throw new ArgumentException($"Could not add {name}: {rangeError}", nameof(components));
 
             foreach (var registered in config.GasRegistry)
             {
@@ -190,7 +194,15 @@ public sealed partial class WorkbenchSession
             }
 
             gas.Name = name;
-            ApplyConfigChange(c => c.GasRegistry.Add(gas), $"add {name}");
+            ApplyConfigChange(
+                c =>
+                {
+                    int added = c.GasRegistry.Count;
+                    c.GasRegistry.Add(gas);
+                    foreach (GasComponentEntry entry in entries)
+                        c.GasRegistry.SetComponent(added, entry);
+                },
+                $"add {name}");
         }
         catch (Exception exception) when (exception is not ConfigurationRejectedException)
         {
@@ -201,6 +213,21 @@ public sealed partial class WorkbenchSession
         int gasId = config.GasRegistry.Count - 1;
         Info($"Added gas {name} with ID {gasId}.");
         return gasId;
+    }
+
+    private static string? FindRangeError(GasComponentEntry[] entries)
+    {
+        foreach (GasComponentEntry entry in entries)
+        {
+            ArgumentNullException.ThrowIfNull(entry);
+            foreach (var member in entry.Members)
+            {
+                if (WorkbenchStateValues.ValidateRange(member, member.GetValue(entry.Value)) is { } error)
+                    return $"gas component '{entry.Key}': {error}";
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

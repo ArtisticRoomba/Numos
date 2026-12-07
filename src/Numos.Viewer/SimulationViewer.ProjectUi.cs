@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using ImGuiNET;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
@@ -12,9 +14,6 @@ namespace Numos.Viewer;
 
 public partial class SimulationViewer
 {
-    private readonly static AtmosTransportModel[] TransportModelValues =
-        [AtmosTransportModel.Legacy, AtmosTransportModel.Euler];
-
     private bool _closeCreateProjectModal;
     private bool _closeProjectModalOpen;
     private bool _createProjectPending;
@@ -34,7 +33,7 @@ public partial class SimulationViewer
     private int _projectChunkWidthDraft = AtmosChunkConstants.DefaultWidth;
 
     private string _projectNameDraft = "Untitled Simulation";
-    private AtmosTransportModel _projectTransportModelDraft;
+    private string? _projectLayoutDraft;
     private bool _requestOpenCloseProject;
 
     private bool _requestOpenCreateProject;
@@ -54,11 +53,7 @@ public partial class SimulationViewer
         _projectChunkHeightDraft = dimensions.Y > 0 ? dimensions.Y : AtmosChunkConstants.DefaultHeight;
         _projectChunkDepthDraft = dimensions.Z > 0 ? dimensions.Z : 1;
         _includeDefaultGasesDraft = true;
-        var currentModel = !_frame.HasProject
-            ? null
-            : AtmosWorldSolverPipeline.DetectTransportModel(_frame.SolverSteps);
-
-        _projectTransportModelDraft = currentModel ?? AtmosTransportModel.Euler;
+        _projectLayoutDraft = AtmosSolverLayoutCatalog.Default?.Name;
         _newProjectTickRateDraft = _frame.HasProject ? _frame.TickRate : AtmosWorld.DefaultTickRate;
         _createProjectError = null;
         _closeCreateProjectModal = false;
@@ -103,7 +98,7 @@ public partial class SimulationViewer
 
         ImGui.InputText(Locale.GetString("project-name"), ref _projectNameDraft, 128);
         ImGui.Separator();
-        ImGui.Text(Locale.GetString("chunk-dimensions"));
+        ImGui.TextUnformatted(Locale.GetString("chunk-dimensions"));
         ImGuiExtensions.QuestionTooltip(Locale.GetString("chunk-dimensions-description"));
 
         ImGui.SetNextItemWidth(NumericInputWidth);
@@ -114,7 +109,7 @@ public partial class SimulationViewer
         ImGui.InputInt(Locale.GetString("depth-project-chunk"), ref _projectChunkDepthDraft);
 
         ImGui.Separator();
-        RenderTransportModelCombo();
+        RenderLayoutCombo();
         ImGui.SetNextItemWidth(NumericInputWidth);
         ImGui.InputInt(Locale.GetString("new-project-tick-rate") + "##new-project", ref _newProjectTickRateDraft, 0, 0);
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-project-tick-rate-description"));
@@ -130,7 +125,7 @@ public partial class SimulationViewer
         {
             int branchCount = _frame.Timeline?.Branches.Count ?? 0;
             ImGui.Spacing();
-            ImGui.TextColored(
+            ImGuiExtensions.TextColoredUnformatted(
                 ViewerTheme.Caution,
                 branchCount > 1
                     ? Locale.GetString("create-project-discard-branches", ("branchCount", branchCount))
@@ -140,7 +135,7 @@ public partial class SimulationViewer
         if (!string.IsNullOrWhiteSpace(_createProjectError))
         {
             ImGui.Spacing();
-            ImGui.TextColored(ViewerTheme.Error, _createProjectError);
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Error, _createProjectError);
         }
 
         ImGui.Spacing();
@@ -162,7 +157,7 @@ public partial class SimulationViewer
                     _projectChunkHeightDraft,
                     _projectChunkDepthDraft,
                     _includeDefaultGasesDraft,
-                    _projectTransportModelDraft,
+                    _projectLayoutDraft,
                     _newProjectTickRateDraft);
             }
         }
@@ -178,19 +173,18 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Picks the preset that fills the stage list of a new project. The Solvers properties change the stages
-    ///     afterwards.
+    ///     Picks the catalog layout that fills the stage list of a new project. The Solvers properties change the
+    ///     stages afterwards.
     /// </summary>
-    private void RenderTransportModelCombo()
+    private void RenderLayoutCombo()
     {
-        string[] labels =
-            [Locale.GetString("legacy-pressure-relaxation"), Locale.GetString("euler-compressible-flow")];
+        string[] names = [..AtmosSolverLayoutCatalog.Names];
+        string[] labels = names.Select(ConfigLabels.GetLayoutLabel).ToArray();
+        int index = Array.IndexOf(names, _projectLayoutDraft);
+        if (ImGui.Combo(Locale.GetString("solver-layout"), ref index, labels, labels.Length) && index >= 0)
+            _projectLayoutDraft = names[index];
 
-        int index = Array.IndexOf(TransportModelValues, _projectTransportModelDraft);
-        if (ImGui.Combo(Locale.GetString("transport-model"), ref index, labels, labels.Length) && index >= 0)
-            _projectTransportModelDraft = TransportModelValues[index];
-
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("transport-model-description"));
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("solver-layout-description"));
     }
 
     private void DrawCloseProjectModal()
@@ -207,7 +201,7 @@ public partial class SimulationViewer
             ? Locale.GetString("close-project-branches-warning", ("branchCount", branchCount))
             : string.Empty;
 
-        ImGui.TextWrapped(
+        ImGuiExtensions.TextWrappedUnformatted(
             Locale.GetString("close-project-confirmation", ("projectName", _frame.ProjectName), ("branchWarning", branchWarning)));
 
         ImGui.Spacing();
@@ -254,7 +248,7 @@ public partial class SimulationViewer
             _document.ChunkPendingRemoval is not { } chunk ||
             !_liveChunkPositions.Contains(chunk.Position))
         {
-            ImGui.TextWrapped(Locale.GetString("selected-chunk-no-longer-exists"));
+            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("selected-chunk-no-longer-exists"));
             if (ImGui.Button(Locale.GetString("common-close"), new Vector2(120, 0)))
             {
                 _document.RemoveChunkModalOpen = false;
@@ -266,7 +260,7 @@ public partial class SimulationViewer
             return;
         }
 
-        ImGui.TextWrapped(Locale.GetString("remove-chunk-confirmation", ("chunkPosition", FormatChunkPosition(chunk.Position))));
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("remove-chunk-confirmation", ("chunkPosition", FormatChunkPosition(chunk.Position))));
 
         ImGui.Spacing();
         ImGui.BeginDisabled(IsEditingBlocked);
@@ -310,7 +304,7 @@ public partial class SimulationViewer
         if (!modal.IsVisible)
             return;
 
-        ImGui.TextWrapped(Locale.GetString("reset-atmosphere-settings-confirmation"));
+        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("reset-atmosphere-settings-confirmation"));
 
         ImGui.Spacing();
         ImGui.BeginDisabled(_document.ConfigDraft.Value == null || IsEditingBlocked);
@@ -406,7 +400,7 @@ public partial class SimulationViewer
     {
         if (GetSelectedChunkPosition() is not { } position || !_liveChunkPositions.Contains(position))
         {
-            ImGui.TextDisabled(Locale.GetString("select-chunk-to-act"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("select-chunk-to-act"));
             return;
         }
 
@@ -445,7 +439,7 @@ public partial class SimulationViewer
             _document.ChunkFeedback = null;
 
         ImGui.EndDisabled();
-        ImGui.TextDisabled(Locale.GetString("common-classification-values-description"));
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("common-classification-values-description"));
 
         ImGui.BeginDisabled(inspecting);
         if (ImGui.Button(Locale.GetString("fill-selected-chunk")))
@@ -462,69 +456,53 @@ public partial class SimulationViewer
     private void RenderProjectGasControls(bool inspecting, bool focusNewGas = false)
     {
         if (Gases.Count == 0)
-            ImGui.TextDisabled(Locale.GetString("blank-gas-registry"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("blank-gas-registry"));
         else
             RenderGasRegistryTable(inspecting);
 
         DrawFeedback(_document.GasRegistryFeedback);
 
+        var draft = _document.Gas;
         ImGui.SeparatorText(Locale.GetString("add-gas-definition"));
         bool formChanged = false;
         ImGui.BeginDisabled(inspecting);
         FocusFormHere(focusNewGas);
-        formChanged |= ImGui.InputText(Locale.GetString("new-gas-name"), ref _document.Gas.Name, 64);
+        formChanged |= ImGui.InputText(Locale.GetString("new-gas-name"), ref draft.Name, 64);
         ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputFloat(
-            Locale.GetString("new-gas-molar-cv"),
-            ref _document.Gas.MolarHeatCapacityAtConstantVolume);
+        formChanged |= ImGui.InputText(
+            Locale.GetString("new-gas-molar-cv"), ref draft.MolarCvText, 32, ImGuiInputTextFlags.CharsScientific);
+
+        bool cvValid = draft.TryGetMolarCv(out float molarCv);
+        ImGuiExtensions.Feedback(cvValid ? null : Locale.GetString("new-gas-molar-cv-error"), true);
 
         ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputFloat(Locale.GetString("new-gas-boiling-point"), ref _document.Gas.BoilingPoint);
-        ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("new-gas-boiling-point-tooltip"));
-
-        ImGui.BeginDisabled(inspecting);
-        formChanged |= ImGui.Checkbox(Locale.GetString("new-gas-condensation-enabled"), ref _document.Gas.CondensationEnabled);
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputFloat(
-            Locale.GetString("new-gas-vaporization-enthalpy"),
-            ref _document.Gas.EnthalpyOfVaporization);
-
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputInt(Locale.GetString("new-gas-liquid-id"), ref _document.Gas.LiquidId);
+        formChanged |= ImGui.InputInt(Locale.GetString("new-gas-liquid-id"), ref draft.LiquidId);
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-gas-liquid-id-tooltip"));
 
         ImGui.BeginDisabled(inspecting);
         ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputFloat(Locale.GetString("new-gas-diffusion-coefficient"), ref _document.Gas.DiffusionCoefficient);
-        ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("new-gas-diffusion-coefficient-tooltip"));
-
-        ImGui.BeginDisabled(inspecting);
-        ImGui.SetNextItemWidth(NumericInputWidth);
-        formChanged |= ImGui.InputFloat(Locale.GetString("new-gas-molar-mass"), ref _document.Gas.MolarMass, 0f, 0f, "%.6f");
+        formChanged |= ImGui.InputFloat(Locale.GetString("new-gas-molar-mass"), ref draft.MolarMass, 0f, 0f, "%.6f");
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-gas-molar-mass-tooltip"));
 
+        formChanged |= RenderGasComponents(NewGasId, AtmosConfigEditor.GetGasComponents(draft.NewComponents, 0), inspecting);
         if (formChanged)
             _document.NewGasFeedback = null;
 
-        ImGui.BeginDisabled(inspecting);
+        ImGui.Spacing();
+        ImGui.BeginDisabled(inspecting || !cvValid);
         if (ImGui.Button(Locale.GetString("add-gas"), new Vector2(120, 0)))
         {
             AddProjectGas(
                 new GasProperties
                 {
-                    Name = _document.Gas.Name,
-                    MolarHeatCapacityAtConstantVolume = _document.Gas.MolarHeatCapacityAtConstantVolume,
-                    BoilingPoint = _document.Gas.BoilingPoint,
-                    CondensationEnabled = _document.Gas.CondensationEnabled,
-                    MolarEnthalpyOfVaporization = _document.Gas.EnthalpyOfVaporization,
-                    LiquidId = _document.Gas.LiquidId,
-                    DiffusionCoefficient = _document.Gas.DiffusionCoefficient,
-                    MolarMass = _document.Gas.MolarMass
-                });
+                    Name = draft.Name,
+                    MolarHeatCapacityAtConstantVolume = molarCv,
+                    LiquidId = draft.LiquidId,
+                    MolarMass = draft.MolarMass
+                },
+                [..draft.NewComponents.GasRegistry.GetComponents(0)]);
         }
 
         ImGui.EndDisabled();
@@ -540,7 +518,7 @@ public partial class SimulationViewer
 
         var registry = Gases;
         int gasToRemove = -1;
-        using (var table = ImGuiExtensions.BeginTable("GasRegistry##configuration", 6, flags))
+        using (var table = ImGuiExtensions.BeginTable("GasRegistry##configuration", 5, flags))
         {
             if (!table.IsVisible)
                 return;
@@ -549,7 +527,6 @@ public partial class SimulationViewer
             ImGui.TableSetupColumn("##colour");
             ImGui.TableSetupColumn(Locale.GetString("gas-name-column"), ImGuiTableColumnFlags.WidthStretch);
             ImGui.TableSetupColumn(Locale.GetString("gas-cv-column"));
-            ImGui.TableSetupColumn(Locale.GetString("gas-boiling-column"));
             ImGui.TableSetupColumn("##remove");
             ImGui.TableHeadersRow();
 
@@ -568,22 +545,21 @@ public partial class SimulationViewer
 
                 ImGui.TableSetColumnIndex(2);
                 ImGui.TextUnformatted(gas.Name ?? string.Empty);
+
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
-                    ImGui.SetTooltip(FormatGasDetails(gas));
+                    ImGuiExtensions.TooltipUnformatted(FormatGasDetails(gasId, gas));
 
                 ImGui.TableSetColumnIndex(3);
                 ImGuiExtensions.TextRightAligned(QuantityFormat.Format(gas.MolarHeatCapacityAtConstantVolume, string.Empty));
 
                 ImGui.TableSetColumnIndex(4);
-                ImGuiExtensions.TextRightAligned(QuantityFormat.Format(gas.BoilingPoint, string.Empty));
-                ImGui.TableSetColumnIndex(5);
                 ImGui.BeginDisabled(inspecting);
                 if (ImGui.SmallButton(Locale.GetString("remove")))
                     gasToRemove = gasId;
 
                 ImGui.EndDisabled();
                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip | ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(Locale.GetString("gas-removal-tooltip"));
+                    ImGuiExtensions.TooltipUnformatted(Locale.GetString("gas-removal-tooltip"));
 
                 ImGui.PopID();
             }
@@ -593,16 +569,122 @@ public partial class SimulationViewer
             RemoveProjectGas(gasToRemove);
     }
 
-    private static string FormatGasDetails(GasProperties gas)
+    /// <summary>
+    ///     Lists the gas definition and each member of each component the gas holds, one per line.
+    /// </summary>
+    private string FormatGasDetails(int gasId, GasProperties gas)
     {
-        return Locale.GetString(
+        var text = new StringBuilder(Locale.GetString(
             "gas-details",
             ("name", gas.Name ?? string.Empty),
-            ("condensation", Locale.GetString(gas.CondensationEnabled ? "enabled" : "disabled")),
-            ("vaporization-enthalpy", QuantityFormat.Format(gas.MolarEnthalpyOfVaporization, "J/mol")),
             ("liquid-id", gas.LiquidId.ToString(CultureInfo.InvariantCulture)),
-            ("diffusion-coefficient", QuantityFormat.Format(gas.DiffusionCoefficient, "m²/s", 3)),
-            ("molar-mass", QuantityFormat.Format(gas.MolarMass, "kg/mol", 6)));
+            ("molar-mass", QuantityFormat.Format(gas.MolarMass, "kg/mol", 6))));
+
+        if (_document.ConfigDraft.Value is not { } config || gasId >= config.GasRegistry.Count)
+            return text.ToString();
+
+        foreach (var component in AtmosConfigEditor.GetGasComponents(config, gasId))
+        {
+            string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, component.Key);
+            foreach (var member in component.Members)
+            {
+                text.Append('\n').Append(title).Append(": ").Append(ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, component.Key, member))
+                    .Append(" = ").Append(FormatMemberValue(member));
+            }
+        }
+
+        return text.ToString();
+    }
+
+    private static string FormatMemberValue(WorkbenchStateMember member)
+    {
+        return ConfigLabels.GetUnit(member) is { } unit ? $"{member.Text} {unit}" : member.Text;
+    }
+
+    /// <summary>
+    ///     Draws one section per component with a remove button and an editor per member, then a combo that adds a
+    ///     registered component the gas lacks.
+    /// </summary>
+    /// <param name="gasId">The registered gas, or <see cref="NewGasId" /> for the add-gas form.</param>
+    /// <param name="components">The components the gas holds.</param>
+    /// <param name="inspecting">Whether editing is blocked.</param>
+    /// <returns>Whether an edit was made.</returns>
+    private bool RenderGasComponents(int gasId, IReadOnlyList<WorkbenchComponentState> components, bool inspecting)
+    {
+        var draft = _document.Gas;
+        bool changed = false;
+        ImGui.PushID(gasId);
+        foreach (var component in components)
+        {
+            string key = component.Key;
+            string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, key);
+            ImGui.PushID(key);
+            ImGui.SeparatorText(title);
+            ImGui.BeginDisabled(inspecting);
+            if (ImGui.SmallButton(Locale.GetString("gas-component-remove")))
+                changed |= RemoveGasComponent(gasId, key, title);
+
+            ImGui.EndDisabled();
+            foreach (var member in component.Members)
+            {
+                ImGui.PushID(member.Name);
+                ImGui.TextUnformatted(ConfigLabels.GetLabelWithUnit(ConfigLabelKind.GasComponent, key, member));
+                if (ConfigLabels.GetTooltip(ConfigLabelKind.GasComponent, key, member) is { } tooltip)
+                    ImGuiExtensions.QuestionTooltip(tooltip);
+
+                string draftId = GasDraft.GetMemberDraftId(gasId, key, member.Name);
+                bool rejected = draft.FieldErrors.ContainsKey(draftId);
+                ImGui.SetNextItemWidth(-1f);
+                if (RenderStateMemberEditor(
+                        member, draft.TextDrafts, draftId, inspecting, rejected, out string? value, out bool reverted))
+                    changed |= SetGasComponentMember(gasId, key, member, draftId, value);
+                else if (reverted)
+                    draft.FieldErrors.Remove(draftId);
+
+                ImGuiExtensions.Feedback(draft.FieldErrors.GetValueOrDefault(draftId), true);
+                ImGui.PopID();
+            }
+
+            ImGui.PopID();
+        }
+
+        if (components.Count == 0)
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("gas-components-none"));
+
+        string[] missing = AtmosConfigEditor.GetGasComponentKeys().Where(key => components.All(component => component.Key != key)).ToArray();
+        if (missing.Length > 0)
+        {
+            string pickId = gasId.ToString(CultureInfo.InvariantCulture);
+            string pick = draft.ComponentPicks.TryGetValue(pickId, out string? picked) && missing.Contains(picked)
+                ? picked
+                : missing[0];
+
+            string addLabel = Locale.GetString("gas-component-add");
+            var style = ImGui.GetStyle();
+            ImGui.BeginDisabled(inspecting);
+            ImGui.SetNextItemWidth(-(ImGui.CalcTextSize(addLabel).X + style.FramePadding.X * 2f + style.ItemSpacing.X));
+            if (ImGui.BeginCombo("##add-component", ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, pick)))
+            {
+                foreach (string key in missing)
+                {
+                    if (ImGui.Selectable(ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, key) + "##" + key, key == pick))
+                        draft.ComponentPicks[pickId] = pick = key;
+
+                    ImGuiExtensions.ItemTooltip(key);
+                }
+
+                ImGui.EndCombo();
+            }
+
+            ImGui.SameLine();
+            if (ImGui.Button(addLabel))
+                changed |= AddGasComponent(gasId, pick);
+
+            ImGui.EndDisabled();
+        }
+
+        ImGui.PopID();
+        return changed;
     }
 
     /// <summary>
@@ -676,7 +758,7 @@ public partial class SimulationViewer
         }
         else
         {
-            ImGui.TextDisabled(Locale.GetString("no-gas-registered"));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("no-gas-registered"));
         }
 
         ImGui.BeginDisabled(inspecting);
@@ -710,8 +792,7 @@ public partial class SimulationViewer
 
     private void ClearConfigurationDrafts()
     {
-        _document.ConfigFloatDrafts.Clear();
-        _document.ConfigIntDrafts.Clear();
+        _document.ConfigTextDrafts.Clear();
         _document.ConfigFieldErrors.Clear();
     }
 }

@@ -59,8 +59,8 @@ single-argument `AtmosSimulation` constructor creates a private one-simulation w
 integrations create their simulations through a shared world.
 
 The world runs the pipeline. Each simulation's `AtmosKernel` owns its chunk lifecycle and the tick-local solver
-context. The physics lives in stage components under `Numos.CoreSim.Solvers`. A chunk (§3.1) is a fixed-size block of
-voxels. Numos registers, removes, and sleeps whole chunks.
+context. The built-in stages live in `Numos.Solvers` and use only `Numos.API`, the same surface a custom stage
+uses. A chunk (§3.1) is a fixed-size block of voxels. Numos registers, removes, and sleeps whole chunks.
 
 ### 2.2 How the pieces connect
 
@@ -69,16 +69,15 @@ graph TD
     WORLD["AtmosWorld (time, topology, pipeline)"] --> PIPE["AtmosWorldSolverPipeline"]
     WORLD --> SIM["AtmosSimulation (public facade, one per grid)"]
     SIM --> KERNEL["AtmosKernel (chunk lifecycle, tick context)"]
-    DANGER["Numos.API.Dangerous (opt-in raw views)"] --> CHUNKS
-    PIPE --> EULER["EulerFlowSolver (default transport)"]
-    PIPE --> REFRESH["DerivedStateRefresh (legacy)"]
-    PIPE --> ADV["AdvectionSolver (legacy)"]
-    PIPE --> VAC["VacuumCleanup"]
-    PIPE --> EXPL["ExplicitAtmosTransportSolver (gas and thermal)"]
-    PIPE --> BOUNDARY["BoundaryFlowSolver (legacy)"]
-    PIPE --> THERMO["ThermodynamicsSolver (diffusion + phase change)"]
-    PIPE --> THERMAL["ThermalBoundarySolver"]
-    PIPE --> REACT["ReactionSolver"]
+    DANGER["Numos.API.Dangerous (host access to chunk fields)"] --> CHUNKS
+    PIPE --> EULER["EulerFlowSolver (default transport, Numos.Solvers)"]
+    PIPE --> ADV["AdvectionSolver (legacy, Numos.Solvers)"]
+    PIPE --> VAC["VacuumCleanupSolver (Numos.Solvers)"]
+    PIPE --> EXPL["ExplicitGasTransportSolver, ExplicitThermalTransportSolver (Numos.Solvers)"]
+    PIPE --> BOUNDARY["BoundaryFlowSolver (legacy, Numos.Solvers)"]
+    PIPE --> THERMO["ThermodynamicsSolver (diffusion + phase change, Numos.Solvers)"]
+    PIPE --> THERMAL["ThermalBoundarySolver (Numos.Solvers)"]
+    PIPE --> REACT["ReactionSolver (Numos.Solvers)"]
     PIPE --> CUSTOM["Host-registered stages"]
     KERNEL --> CHUNKS["AtmosChunk[] (tick snapshot)"]
     ADV -->|"Tick-tagged boundary batches"| BOUNDARY
@@ -96,25 +95,20 @@ Numos exposes two package-level integration surfaces:
 | Package | Intended use | Compatibility                        | State access                                      |
 |---------|--------------|--------------------------------------|---------------------------------------------------|
 | `Numos.API` | Normal engine and game integration | Supported public contract            | Handles, validated operations, detached snapshots |
-| `Numos.API.Dangerous` | Measured performance-critical solver code | No compatibility guarantee (for now) | Handle-addressed live spans and unchecked state views |
+| `Numos.API.Dangerous` | Host code that seeds chunk fields outside the recording | No compatibility guarantee (for now) | Live, unrecorded chunk-field arrays |
 
 Validated mutations keep pressure and heat-capacity caches, active-voxel indices, sleep state, and observable
-revisions coherent. Use the dangerous package only when a solver must traverse or mutate backing storage directly.
-Such a solver must also maintain those coupled invariants itself.
+revisions coherent. Solvers get the same guarantee. A solver cannot write gas or temperature storage directly, so no
+stage can leave those invariants broken.
 
 Every custom solver is registered through `simulation.World.Solvers` and receives an `AtmosWorldSolverContext`. Its
-`AtmosSolverChunk` views from `context.Chunks(simulation)` are part of the supported API. They read live gas,
-temperature, momentum, classification, and the pressure and heat capacity caches. Writes go through `chunk.Edit()`, and
-Numos repairs each edited chunk after the stage (§12.3). Most solvers need nothing more.
+`AtmosSolverChunk` views from `context.Chunks(simulation)` read live gas, temperature, classification, and the pressure
+and heat capacity caches. They also read and write the solver's own chunk fields. A stage changes gas and temperature
+through a chunk writer (`chunk.BeginWrite`) or a transfer batch (`context.BeginTransfers`). Each commit stores the new
+values and rebuilds the caches at once (§12.4). The built-in stages use the same calls.
 
-Reference the dangerous package separately and import `Numos.API.Dangerous`. Access begins with
-`simulation.Dangerous()` or `chunk.Dangerous()`. A measured hot path can call `simulation.Dangerous().GetChunk(handle)`
-from a callback. That call returns stack-scoped live chunk and gas-channel spans. Writes through them get no repair
-(examples in §12.4).
-
-The dangerous views are `ref struct` values. They never expose the internal `AtmosChunk` or `GasChannel` CLR types.
-Use them inside a solver callback, because there the simulation already prevents concurrent tick and chunk-lifecycle
-operations.
+The dangerous package has one call, `simulation.Dangerous().GetChunkField(handle, field)`. It hands host code the live
+array of a chunk field outside a tick, transient fields included. Writes through it are not recorded (§12.3).
 
 ---
 
@@ -147,7 +141,6 @@ Each chunk stores:
 | `TotalPressure`     | `float[]`      | Cached pressure per voxel in pascals (Pa), rewritten by the transport stage and refreshed as state changes |
 | `Temperature`       | `float[]`      | Temperature in kelvins (K) per voxel                                                                      |
 | `TotalHeatCapacity` | `float[]`      | Cached total heat capacity per voxel, in J/K                                                              |
-| `MomentumX/Y/Z`     | `float[]`      | Total momentum of the voxel's gas per axis, in kg·m/s. Zero wherever the voxel holds no gas               |
 | `IsVacuum`          | `bool[]`       | Marks gasless voxels; vacuum voxels are skipped by thermal conduction                                     |
 | `ActiveAirIndices`  | `ushort[]`     | Dense list of non-solid, non-void voxel indices in an awake chunk                                         |
 | `ActiveGases`       | `GasChannel[]` | Sparse array of gas-specific mole data (see §3.2)                                                         |
@@ -155,16 +148,22 @@ Each chunk stores:
 Chunks are keyed by an `Int3 GridPosition` in a `ConcurrentDictionary<Int3, AtmosChunk>` owned by the simulation's
 kernel.
 
-**Momentum.** `MomentumX/Y/Z` hold the total momentum of everything in the voxel, not a velocity, so the velocity a
-solver derives is `p / m` with `m` the voxel's gas mass from moles and molar masses. The arrays are authoritative
-state: they are checkpointed, hashed, and settable through `AtmosSimulation.SetVoxelMomentum` (recorded as an external
-operation). Their one invariant is that an empty voxel has zero momentum. Every path that empties a voxel (vacuum
-cleanup, a solid or void classification, a mixture write that removes the last mole) zeroes them, and a momentum write
-to a voxel with no gas is ignored. Adding gas leaves the stored momentum alone, which simply lowers the implied
-velocity. Partial gas removal, gas reactions, and phase change do not scale momentum either. The derived velocity
-`p / m` therefore rises when they remove mass, and the Euler stage clamps it with `MaxVelocity`. `euler-flow` reads
-and writes the arrays every tick (§5). The legacy transport stages leave them alone, so under that model they only
-ever hold what the host wrote.
+**Momentum.** The chunk itself stores no momentum. `euler-flow` keeps it in the `EulerMomentum` chunk component
+(`numos/euler-flow/momentum`, in `Numos.Solvers.Euler`), one rollback field per axis. Each field holds the total
+momentum of everything in the voxel, not a velocity, so the velocity a solver derives is `p / m` with `m` the voxel's
+gas mass from moles and molar masses. The fields are authoritative state: they are checkpointed and hashed like any
+rollback chunk field. A host writes them with `SetChunkData` or `WriteChunkData`, which record the write and advance
+the chunk's revision. A host that writes into a chunk that can be asleep then wakes it. A chunk without storage for an
+axis has zero momentum on it, and the stage creates the storage the first time it writes a nonzero value.
+
+The one invariant is that an empty voxel has zero momentum. The component clears on vacuum, so every path that empties
+a voxel (vacuum cleanup, a solid or void classification, a mixture write that removes the last mole) zeroes it.
+`euler-flow` also reads momentum on a voxel with no gas as zero, and a non-finite component as a zero vector, so a
+bad host write cannot reach the flux. Adding gas leaves the stored momentum alone, which lowers the implied velocity.
+Partial gas removal, gas reactions, and phase change do not scale momentum either. The derived velocity `p / m`
+therefore rises when they remove mass, and the Euler stage clamps it with `MaxVelocity`. `euler-flow` reads and writes
+the fields every tick (§5). The legacy transport stages leave them alone, so under that model they only ever hold
+what the host wrote.
 
 **Heat capacity, energy, and pressure.** A voxel's heat capacity, sensible energy, and pressure all follow from its
 composition. Every gas uses an effective molar heat capacity at constant volume, falling back to a configured default
@@ -191,7 +190,8 @@ pascals. `DefaultMolarHeatCapacityAtConstantVolume` defaults to the ideal-diatom
 The heat-capacity cache is updated whenever gas composition changes. When a gas-bearing voxel's stored temperature is
 non-finite or nonpositive, pressure and energy calculations use `DefaultTemperatureFallback` as the effective
 temperature. An invalid fallback is normalized to `293.15 K`. The next energy update stores the blended, diffused, or
-phase-change temperature.
+phase-change temperature. Every energy update stores a finite, positive temperature. A result at or below 0 K stores
+`DefaultTemperatureFallback`, and a non-finite result keeps the old temperature.
 
 **Active air list.** Physics loops iterate the dense `ActiveAirIndices` list rather than every voxel. Waking a chunk
 rebuilds the list by scanning all `VoxelCount` entries and keeping every non-solid, non-void voxel. The rebuild is
@@ -229,18 +229,34 @@ Each voxel in `VoxelRoomMap` holds an integer that determines its behavior:
 
 ### 3.4 Gas properties registry
 
-Each gas species is defined by a `GasProperties` struct:
+A `GasProperties` struct defines each gas species. It holds the data that the engine itself needs:
 
 | Field                               | Type     | Purpose                                                                                                                                                                                                                                             |
 |-------------------------------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Name`                              | `string` | Display name, and the key application code uses to address the gas                                                                                                                                                                                  |
 | `MolarHeatCapacityAtConstantVolume` | `float`  | Molar `C_v` in J/(mol·K). Controls sensible internal energy during injection, gas flow, thermal diffusion, and condensation. Missing registry entries and non-finite or nonpositive values fall back to `DefaultMolarHeatCapacityAtConstantVolume`. |
-| `BoilingPoint`                      | `float`  | Normal boiling temperature (K) at `SaturationReferencePressure`                                                                                                                                                                                     |
-| `CondensationEnabled`               | `bool`   | Enables this species in the condensation model                                                                                                                                                                                                      |
-| `MolarEnthalpyOfVaporization`       | `float`  | Vaporization enthalpy in J/mol, used by Clausius–Clapeyron and converted to an approximate constant-volume internal-energy change for condensation                                                                                                  |
 | `LiquidId`                          | `int`    | Reserved integration ID. The built-in solver does not create liquid state or emit a condensation event.                                                                                                                                             |
-| `DiffusionCoefficient`              | `float`  | Effective species diffusivity `D_g` in m²/s (§5.8). Negative values clamp to zero. Non-finite values disable diffusion for the species.                                                                                                             |
 | `MolarMass`                         | `float`  | Molar mass in kg/mol, used to convert moles to mass for density, momentum, and sound speed. Zero, negative, and non-finite values mean unknown and normalize to zero. Such a gas weighs `ReferenceMolarMass`.                                        |
+
+Data that only the Numos stages read lives in two gas components from `Numos.Solvers` (see "Attach your own data to
+a gas" in [using.md](using.md)). A gas without one of these components behaves as if each field of that component were
+zero or `false`. It does not diffuse, the reaction stage gives it `DefaultThermalConductivity`, and it never condenses.
+Numos stores the values as given, and each stage applies the rules below when it builds its table for a configuration.
+
+`GasTransportProperties` (key `numos/gas/transport`):
+
+| Field                  | Type    | Purpose                                                                                                                                       |
+|------------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|
+| `DiffusionCoefficient` | `float` | Effective species diffusivity `D_g` in m²/s (§5.8). Negative values clamp to zero. Non-finite values disable diffusion for the species.     |
+| `ThermalConductivity`  | `float` | Reference thermal conductivity at 300 K in W/(m·K), read by the reaction stage. Non-finite and nonpositive values use `DefaultThermalConductivity`. |
+
+`GasPhaseChange` (key `numos/gas/phase-change`):
+
+| Field                         | Type    | Purpose                                                                                                                                            |
+|-------------------------------|---------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `BoilingPoint`                | `float` | Normal boiling temperature (K) at `SaturationReferencePressure`                                                                                    |
+| `CondensationEnabled`         | `bool`  | Enables this species in the condensation model                                                                                                     |
+| `MolarEnthalpyOfVaporization` | `float` | Vaporization enthalpy in J/mol, used by Clausius–Clapeyron and converted to an approximate constant-volume internal-energy change for condensation |
 
 The registry is a `GasRegistry` list indexed by gas ID; zero is a valid gas ID.
 
@@ -249,6 +265,9 @@ The registry is a `GasRegistry` list indexed by gas ID; zero is a valid gas ID.
 Tunable parameters live on an editable `AtmosConfig`. Construction and `SetAtmosConfig(...)` capture an immutable
 `AtmosConfigSnapshot`. Later edits to the builder do not change the simulation until they are applied again. This
 explicit apply boundary lets recording (§13) assign each configuration change a deterministic operation sequence.
+A change to the voxel volume, the temperature fallback, or a gas's heat capacity rebuilds the pressure and heat
+capacity caches of every chunk that holds gas and of every pooled `GasMixture`. The caches then match the new
+configuration before the next stage reads them.
 
 `AtmosConfigDefaults` exposes the default literals, and `AtmosPhysicalConstants` holds the immutable SI and reference
 values. Fixed-step scheduling values and numerical cutoffs live in the internal `AtmosSolverConstants`. They are not
@@ -262,23 +281,50 @@ runtime configuration. `AtmosChunkConstants` holds the default chunk dimensions 
 | `DefaultTemperatureFallback`               | 293.15  | Effective temperature (K) used for pressure and sensible energy when a gas-bearing voxel stores a non-finite or nonpositive temperature. Invalid values normalize to 293.15 K.                                                                           |
 | `DefaultMolarHeatCapacityAtConstantVolume` | `5R/2`  | Ideal-diatomic molar `C_v` in J/(mol·K), used for missing registry entries and non-finite or nonpositive gas heat capacities. A non-finite or nonpositive fallback value is normalized to the same value.                                                |
 | `VoxelVolume`                              | 1       | Physical volume represented by each voxel (m³). Its cube root is the voxel edge length `Δx` used by diffusion and by the Euler stage's face area and substep length. Invalid values normalize to 1 m³.                                                                                                              |
-| `SaturationReferencePressure`              | 101325  | Pressure (Pa) at which each gas's `BoilingPoint` applies, and the reference pressure in the diffusion environment factor. Invalid values normalize to one standard atmosphere.                                                                           |
-| `DefaultDiffusionCoefficient`              | 0.02    | Diffusivity in m²/s for gas IDs without a registry entry. Negative values clamp to zero; non-finite values disable fallback diffusion.                                                                                                                   |
-| `SpaceTemperature`                         | 2.7     | Temperature of space (K). Not read by the built-in solvers.                                                                                                                                                                                              |
-| `BulkFlowCoefficient`                      | 0.125   | Legacy model only: fraction `k` of a pressure difference requested as bulk flow per gas stage step (§6.1). Finite values are clamped to [0, 1] and the solver further caps them at 0.5. Non-finite values disable bulk flow.                                                          |
-| `VacuumThreshold`                          | 1.0     | Below this pressure (Pa), voxel contents are zeroed out when every neighboring air voxel is also below the threshold. Invalid or negative values normalize to zero.                                                                                      |
-| `SleepDelay`                               | 5 s     | Simulated time below `SleepEpsilon` before a chunk goes to sleep. The solvers convert it to ticks with the tick rate, so the delay in seconds does not change with the rate. Invalid or negative values normalize to zero.                                                                                                |
-| `SleepEpsilon`                             | 3.5     | Maximum relative pressure difference considered "at rest" (% of the higher neighboring pressure). Invalid or negative values normalize to zero.                                                                                                          |
-| `ThermalConductance`                       | 0.05    | Effective per-face conductance in J/K per tenth of a second, the default thermal interval. A run at another interval scales it by its elapsed time (§7.2). Multiplying it by a temperature difference produces a candidate energy transfer, which is bounded for explicit-solver stability. Invalid or nonpositive values disable thermal diffusion. |
-| `CondensationRateFactor`                   | 0.5     | Fraction of the heat-coupled equilibrium condensation amount applied per tenth of a second, the default thermal interval. A run at another interval compounds it over its elapsed time (§8.1). Finite values are clamped to [0, 1]. Non-finite values disable condensation. |
-| `MaxPressureTransferFractionPerNeighbor`   | 0.16    | Per gas stage step. Clamped to [0, 1] and checkpointed, but not read by the built-in solvers. The legacy conductance limiter (§6.2) bounds outflow instead.                                                                                                                         |
-| `AccumulatorWakeThreshold`                 | 15      | Pressure activity (Pa) intended to wake a sleeping chunk. Captured and checkpointed, but not read by the built-in solvers yet.                                                                                                                           |
-| `AccumulatorMaxAliveTicks`                 | 20      | Lifetime in ticks of an accumulated activity value. Captured and checkpointed, but not read by the built-in solvers yet.                                                                                                                                 |
+| `SaturationReferencePressure`              | 101325  | Pressure (Pa) at which per-gas data such as each `GasPhaseChange.BoilingPoint` applies, and the reference pressure in the diffusion environment factor. Invalid values normalize to one standard atmosphere. |
 | `ReferenceMolarMass`                       | 0.02897 | Molar mass (kg/mol) assumed for gases whose `MolarMass` is unset. Defaults to dry air. Non-finite or nonpositive values normalize to it.                                                                                                                 |
 | `RandomSeed`                               | 0       | Seed of `AtmosWorldSolverContext.Random`, an unsigned 64-bit integer. Every value is valid. The built-in solvers draw no random numbers, so only custom stages see it.                                                                                   |
 
+**Gas transport settings.** The stages that move gas (`euler-flow`, `advection`, `boundary-flow`,
+`explicit-gas-transport`, and `vacuum-cleanup`) share a `GasTransportConfig` entry (key `numos/gas-transport`) of
+`SolverConfigurations`. They run with `GasTransportConfig.Default` when there is none. Each setting is normalized at
+capture, and the entry is checkpointed, hashed, and saved in `.numos` archives like the Euler entry below.
+
+| Setting                       | Default | What it does                                                                                                                                                                                                                                             |
+|-------------------------------|---------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `SleepDelay`                  | 5 s     | Simulated time below `SleepEpsilon` before a chunk goes to sleep. The stages convert it to ticks with the tick rate, so the delay in seconds does not change with the rate. Positive infinity means chunks never sleep. NaN and negative values normalize to zero. |
+| `SleepEpsilon`                | 3.5     | Maximum relative pressure difference considered "at rest" (% of the higher neighboring pressure). Invalid or negative values normalize to zero.                                                                                                          |
+| `BulkFlowCoefficient`         | 0.125   | Legacy model and explicit links only: fraction `k` of a pressure difference requested as bulk flow per gas stage step (§6.1). Finite values are clamped to [0, 1] and the solver further caps them at 0.5. Non-finite values disable bulk flow.          |
+| `DefaultDiffusionCoefficient` | 0.02    | Diffusivity in m²/s for gas IDs without a registry entry. Negative values clamp to zero. Non-finite values disable fallback diffusion.                                                                                                                   |
+| `VacuumThreshold`             | 1 Pa    | Below this pressure, `vacuum-cleanup` zeroes a voxel's contents when every neighboring air voxel is also below the threshold. Invalid or negative values normalize to zero.                                                                              |
+| `DefaultLinkAreaFraction`     | 1       | Open fraction of a voxel face assumed for a portal or dock that declares no area (§11.1). Clamped to [0, 1]. 0 closes such links to gas transport.                                                                                                       |
+
+**Thermal settings.** The thermal stages (`thermodynamics`, `thermal-boundary`, and `explicit-thermal-transport`)
+share a `ThermalConfig` entry (key `numos/thermal`) of `SolverConfigurations`. They run with `ThermalConfig.Default`
+when there is none. Each setting is normalized at capture, and the entry is checkpointed, hashed, and saved in `.numos`
+archives like the entries around it.
+
+| Setting                  | Default | What it does                                                                                                                                                                                                                                                                                                                                         |
+|--------------------------|---------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ThermalConductance`     | 0.05    | Effective per-face conductance in J/K per tenth of a second, the default thermal interval. A run at another interval scales it by its elapsed time (§7.2). Multiplying it by a temperature difference produces a candidate energy transfer, which is bounded for explicit-solver stability. Invalid or nonpositive values disable thermal diffusion. |
+| `CondensationRateFactor` | 0.5     | Fraction of the heat-coupled equilibrium condensation amount applied per tenth of a second, the default thermal interval. A run at another interval compounds it over its elapsed time (§8.1). Finite values are clamped to [0, 1]. Non-finite values disable condensation.                                                                          |
+
+**Gas reaction settings.** The `gas-reactions` stage keeps its flame and conductivity settings next to its reaction lists
+in a `GasReactionConfig` entry (key `numos/gas-reactions`) of `SolverConfigurations`. It runs with
+`GasReactionConfig.Default`, which has no reactions, when there is none. Each setting is normalized at capture, and the
+entry is checkpointed, hashed, and saved in `.numos` archives like the entries around it. The stage reads the settings
+once for each captured configuration.
+
+| Setting                      | Default      | What it does                                                                                                                                                                           |
+|------------------------------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `FlameSpeedScale`            | 1            | Dimensionless multiplier on the speed of every flame kernel. Non-finite and negative values normalize to zero.                                                                        |
+| `MinimumFlameSpeed`          | 0.01 m/s     | Slowest flame speed that still sustains a flame. Below it a flame kernel recedes, and a voxel that burns across its whole volume stops counting as ignited. Non-finite and negative values normalize to zero. |
+| `IgnitionTransferEnabled`    | `true`       | Whether a fully ignited voxel may start a flame kernel in its face neighbors.                                                                                                          |
+| `TransferSeedFraction`       | 0.01         | Fraction of a voxel that a transferred flame kernel starts with. Non-finite and negative values normalize to zero.                                                                    |
+| `DefaultThermalConductivity` | 0.024 W/(m·K) | Thermal conductivity of a gas whose `ThermalConductivity` is not finite and positive. Non-finite and nonpositive values normalize to the default.                                      |
+
 **Euler transport settings.** The `euler-flow` stage keeps its settings in an `EulerFlowConfig` entry (key
-`euler-flow`) of `SolverConfigurations` and runs with `EulerFlowConfig.Default` when there is none. The per-tick
+`numos/euler-flow`) of `SolverConfigurations` and runs with `EulerFlowConfig.Default` when there is none. The per-tick
 snapshot resolves the entry once per capture. Each setting is normalized at capture. The settings are `[NumosSerialize]`
 members, so the entry is checkpointed, hashed, and saved in `.numos` archives. Section 5
 explains the physics behind them.
@@ -286,7 +332,7 @@ explains the physics behind them.
 | Setting                   | Default   | What it does                                                                                                                                                                                                                                                                                  |
 |---------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `CourantNumber`           | 0.5       | Largest fraction of a voxel a signal may cross per substep (§5.5). 0.5 is the positivity bound of the split first-order scheme: below it a substep cannot drain more gas than a voxel holds. Up to 0.8 is linearly stable with fewer substeps but can go negative next to vacuum. Clamped to (0, 1]. Invalid values normalize to 0.5. |
-| `MaxSubstepsPerSecond`    | 1280      | Cap on substeps per second of gas time. Each call may run `ceil(cap · Interval / TickRate)`: 64 at 20 Hz, 22 at the default 16-tick interval at 960 Hz. 0 removes it. When it engages the call advances less gas time than its span (time dilation, §5.5) and `LastFlowDiagnostics` says so. Negative values normalize to 0. |
+| `MaxSubstepsPerSecond`    | 1280      | Cap on substeps per second of gas time. Each call may run `ceil(cap · Interval / TickRate)`: 64 at 20 Hz, 22 at the default 16-tick interval at 960 Hz. 0 removes it. When it engages the call advances less gas time than its span (time dilation, §5.5) and `GetLastFlowDiagnostics()` says so. Negative values normalize to 0. |
 | `SettlePeriod`            | 0.05 s    | How often the velocity floor, species diffusion, and sleep scoring run, as `max(1, round(SettlePeriod · TickRate))` ticks. At 20 Hz every call settles. NaN and negative values normalize to 0. |
 | `VelocityFloor`           | 0.005 m/s | Speed below which a voxel's momentum is zeroed at the end of the tick, its kinetic energy becoming heat (§5.7). Without it a settled room sloshes at microscopic speeds forever and never sleeps. 0 disables it. A chunk slowed by a factor s uses this value divided by s (§5.11).                                                                                            |
 | `SleepSpeed`              | 0.5 m/s   | Speed below which motion no longer holds a chunk awake (§9). A chunk that falls asleep has its momentum stopped and turned into heat. Motion wakes a sleeping neighbour only above `max(VelocityFloor, SleepSpeed)`. 0 keeps any motion above the floor awake. Invalid values normalize to 0. |
@@ -295,7 +341,6 @@ explains the physics behind them.
 | `AllMachCorrection`       | off       | Scales the pressure-dissipation term of the face flux by the local Mach number. Godunov fluxes dissipate at the sound speed, which smears slow flow. The fix keeps it sharp but removes the acoustic damping sleep relies on and admits checkerboards, so it is off until a scene needs it.                 |
 | `Reconstruction`          | `FirstOrder` | How face states are built.                                                                                                                                                                                         |
 | `MomentumDamping`         | 0 /s      | Exponential decay applied to every voxel's momentum on each call of the stage, `max(0, 1 − α·Δt_call)`. A stand-in for wall friction and furniture drag so a hallway does not ring at its acoustic modes indefinitely. 0 applies none.                                                                                       |
-| `DefaultLinkAreaFraction` | 1         | Open fraction of a voxel face assumed for a portal or dock that declares no area (§11.1), under either transport model. Clamped to [0, 1]. 0 closes such links to gas transport.                                                                                                                                                       |
 | `MaxSoundSpeedReduction`  | 1         | Largest factor α by which a calm group of chunks slows its sound speed to take α times fewer substeps (§5.11). 1 runs the unscaled solver. Values below 1 and non-finite values normalize to 1. Above 16 clamps to 16. |
 | `FullSpeedPressureJump`   | 500 Pa    | Pressure difference across an open face above which a group runs at full speed. A slowed group returns above this value. A full-speed group slows only below half of it. Non-finite and negative values normalize to 500 Pa. |
 | `FullSpeedVelocity`       | 2 m/s     | Gas speed above which a group runs at full speed, with the same half-value hysteresis. Non-finite and negative values normalize to 2 m/s. |
@@ -311,7 +356,6 @@ explains the physics behind them.
 - `AllMachCorrection` (off).
 - `Reconstruction` (`FirstOrder`).
 - `MomentumDamping` (0/s).
-- `DefaultLinkAreaFraction` (1), the open fraction assumed for links without an area.
 
 The per-tick snapshot resolves the entry once per capture, so the stage never searches the list on the tick path.
 
@@ -319,6 +363,10 @@ At the start of each tick the solver captures normalized inputs from the current
 use those values for the whole tick. Custom callbacks receive the live `AtmosSimulation`. A config applied from a
 callback updates `simulation.Config` immediately, but built-in stages see it only on the next tick. Solver-originated
 applications are deterministic internal work, so the recorder does not log them as external operations.
+
+`AtmosConfigSnapshot.CalculatePressure` is the public form of `P = nRT/V`. It validates the temperature with
+`GetValidatedTemp` and multiplies `n · T · R/V` in that order, the order of every built-in pressure write.
+`MolarHeatCapacitiesAtConstantVolume` holds the `Cv` of each registered gas that the built-in stages sum.
 
 ### 3.6 Container and voxel gas mixtures
 
@@ -385,7 +433,7 @@ the same arguments and adds the enthalpy. It injects at the effective temperatur
 heat capacity still grows by `n * cv`. An empty voxel lands at `gamma * T_in`, the result for filling an evacuated rigid
 tank.
 
-Mixtures do not expose velocity. Read it with `AtmosSimulation.GetVoxelVelocity`. That call divides the voxel's stored
+Mixtures do not expose velocity. Read it with `EulerMomentum.GetVelocity`. That call divides the voxel's stored
 momentum by its current gas mass (the sum of moles times molar mass) at the moment of the call.
 
 The `Temperature` setter stores its raw value, also for tooling parity. Pressure and sensible-energy calculations
@@ -415,22 +463,25 @@ while replacing its globally sized per-mixture gas array with sparse container s
 
 The simulation runs on a fixed timestep, decoupled from the rendering frame rate. `AtmosWorld.TickRate` sets the tick
 length as `1 / TickRate` seconds. The rate defaults to `AtmosWorld.DefaultTickRate` (960 Hz) and must be a multiple of 20
-from 20 to 100000. At 960 Hz one tick lasts about 1.04 ms, and a frame at 30 TPS holds 32 ticks.
+from 20 to 100000, so stage rates of 10 and 20 runs per second get whole tick intervals. At 960 Hz one tick lasts about
+1.04 ms, and a frame at 30 TPS holds 32 ticks.
 `AtmosSolverConstants.MaximumUpdateBacklog` is 0.25 s.
 
 `AtmosWorld.Update(elapsedSeconds)` adds the elapsed time to an accumulator. It clamps the accumulator to the backlog
 limit, so a frame-rate drop cannot snowball into a "spiral of death." It then runs one world tick per whole tick length
 the accumulator holds. The clamp allows 240 ticks at 960 Hz and five at 20 Hz. `Tick()` runs exactly one.
 
-When no stage is due on a tick, the world takes an idle fast path. It advances time, sleep timers, and the tick counter
-and skips the solver work. Most ticks of a thermal-only or gas-only schedule are idle.
+When no stage is due on a tick, the world takes an idle fast path. It advances time and the tick counter and skips the
+solver work. Most ticks of a thermal-only or gas-only schedule are idle.
 
 `SimulatedTime` is the atmospheric time the world has run, in seconds. It equals the tick count divided by the tick rate.
 
 ### 4.2 The default stage order and schedule
 
 A world tick snapshots the enabled stages, then runs each stage that is due once, with every simulation at the same tick
-boundary. The default pipeline (`AtmosTransportModel.Euler`) has seven stages. A host can disable, reorder, or replace each one:
+boundary. The engine holds no stage list of its own. A new world starts with `AtmosSolverLayoutCatalog.Default`, which
+`Numos.Solvers` registers as `NumosLayouts.Euler`, or with the `AtmosSolverLayout` that the host passes. The default
+pipeline has seven stages. A host can disable, reorder, or replace each one:
 
 | Stage                        | Work performed                                                                                                             |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------|
@@ -444,68 +495,65 @@ boundary. The default pipeline (`AtmosTransportModel.Euler`) has seven stages. A
 
 `euler-flow` solves species, momentum, and energy per voxel with dimensionally split sweeps, an HLLC flux at every
 face, and CFL substeps (§5). Faces between chunks are ordinary faces of the sweep, so there is no separate boundary
-stage. `AtmosSimulation.LastFlowDiagnostics` reports what its latest run cost (§5.7).
+stage. `simulation.GetLastFlowDiagnostics()` reports what its latest run cost (§5.7).
 
-`AtmosTransportModel` names the two stage sets. The model is not stored on its own: it is implied by which built-in
-stages the pipeline holds. The world records that list and a restore adopts it, so a restored world runs the model it
-was captured with. `new AtmosWorld(config, AtmosTransportModel.Legacy)` or
-`world.Solvers.ResetToDefaults(AtmosTransportModel.Legacy)` (or `SetLayout`, which also works while recording) installs the pressure-relaxation pipeline that preceded
-`euler-flow`. It has eight stages: `derived-refresh` and `advection` in place of `euler-flow`, `boundary-flow` added after
+`Numos.Solvers.AtmosTransportModel` names the two stage sets. The model is not stored on its own: it is implied by
+which stages the pipeline holds. The world records that list and a restore adopts it, so a restored world runs the model
+it was captured with. `new AtmosWorld(config, NumosLayouts.Legacy)` or `world.Solvers.ResetToLayout(NumosLayouts.Legacy)`
+(or `SetLayout`, which also works while recording) installs the pressure-relaxation pipeline that preceded
+`euler-flow`. It has eight stages: `advection` in place of `euler-flow`, `boundary-flow` added after
 `explicit-gas-transport`, and the last four unchanged. `vacuum-cleanup` follows `advection`.
 
 | Legacy stage                 | Work performed                                                                                                             |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------|
-| `derived-refresh`            | Recomputes the pressure and heat capacity caches that `advection` reads (§6.3)                                             |
 | `advection`                  | Intra-chunk bulk flow and species diffusion (§6.1–§6.4)                                                                    |
 | `boundary-flow`              | Cartesian gas transport across ordinary chunk boundaries (§6.5)                                                            |
 
 Gas reactions are documented at the configuration level on `GasReactionConfig`. The rest of this document covers the
 other stages.
 
-One internal table holds each built-in stage's name, default rate, and place in each default layout. The pipeline, the
-schedule, and the standalone kernel tick read it, so they cannot disagree. Tools read the same table through
-`AtmosWorldSolverPipeline.BuiltInStageNames` (every built-in stage, in canonical order) and
-`AtmosWorldSolverPipeline.GetDefaultLayout(model)` (one model's stages, in execution order).
+`Numos.Solvers` holds the stage names and rates in `NumosStages` and the two layouts in `NumosLayouts`. Each stage's `[AtmosSolver]` declaration sets its rate, its
+`Description`, and, for `boundary-flow` and `thermal-boundary`, the producer it `SharesIntervalWith`. The pipeline
+creates each stage of a layout from its `AtmosSolverCatalog` entry, as it creates a mod's `[AtmosSolver]` stage, so
+every step of a default layout reports `AtmosWorldSolverKind.Catalog`.
 
 That order is what the default pipeline ships with, not a numerical requirement. Because `explicit-gas-transport` and
 `explicit-thermal-transport` are ordinary stages rather than a side effect of the transport and thermodynamics
 stages, a host can disable Numos' own portal/dock physics without touching Cartesian flow, and register a
 replacement in its place. See [Extending portal and dock transport](#extending-portal-and-dock-transport).
 
-A host can enable, disable, remove, or restore stages with `ResetToDefaults`. It adds a custom stage before or after
+A host can enable, disable, or remove stages, and restore them with `ResetToDefaults` or `ResetToLayout`. It adds a custom stage before or after
 any registered stage. The usual form is a class that declares its name, placement, and rate:
 
 ```csharp
-[AtmosSolver("game/reactions", After = AtmosBuiltInSolvers.EulerFlow, RunsPerSecond = 20)]
+[AtmosSolver("game/reactions", After = NumosStages.EulerFlow, RunsPerSecond = 20)]
 public sealed partial class GameReactionSolver : IAtmosWorldSolver
 {
     public void Solve(AtmosWorldSolverContext context)
     {
-        AtmosSimulation simulation = context.Simulations[0];
-        foreach (AtmosChunkHandle chunk in simulation.GetChunkHandles())
+        foreach (AtmosSolverChunk chunk in context.Chunks(context.Simulations[0]))
         {
-            AtmosChunkSnapshot snapshot = simulation.GetChunkSnapshot(chunk);
-            // Inspect the detached snapshot and apply results through validated simulation methods.
+            // Read the chunk's gas through the view, then commit through chunk.BeginWrite (§12.4).
         }
     }
 }
 
 simulation.World.Solvers.Add<GameReactionSolver>();
-simulation.World.Solvers.SetEnabled(AtmosBuiltInSolvers.Thermodynamics, false);
+simulation.World.Solvers.SetEnabled(NumosStages.Thermodynamics, false);
 ```
 
 `Register` is the manual form. It takes a delegate or a host-owned instance with the same placement options:
 
 ```csharp
-simulation.World.Solvers.Register("game/decay", context => Decay(context), after: AtmosBuiltInSolvers.EulerFlow);
+simulation.World.Solvers.Register("game/decay", context => Decay(context), after: NumosStages.EulerFlow);
 ```
 
 §12 covers the rest of the extension surface.
 
 Both layouts run `vacuum-cleanup` as its own stage. It is not part of `advection` or `euler-flow`, so a host can move,
-disable, or replace it. Every built-in stage leaves the pressure and heat capacity caches current to within a few ULP.
-That is why the Euler layout has no refresh stage. A custom stage that writes gas or temperature and runs before
-`advection` or `vacuum-cleanup` refreshes the caches itself (§12.4).
+disable, or replace it. Every built-in stage and every host write leaves the pressure and heat capacity caches with the
+bits of a full refresh, so neither layout has a refresh stage. A custom stage writes gas and temperature through a chunk
+writer or a transfer batch, which keep the caches current the same way (§12.4).
 
 Some built-in stages hand boundary work to each other through internal tick-tagged batches: `thermodynamics`
 publishes for `thermal-boundary`, and under the legacy model `advection` publishes for `boundary-flow`. That
@@ -524,25 +572,25 @@ The built-in intervals follow from runs per second, so they scale with the rate.
 | Stage                                                              | Runs per second | Ticks at 960 Hz |
 |--------------------------------------------------------------------|-----------------|-----------------|
 | `euler-flow`                                                       | 60              | 16              |
-| `derived-refresh`, `advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, `gas-reactions` | 20 | 48 |
+| `advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, `gas-reactions`          | 20              | 48              |
 | `thermodynamics`, `explicit-thermal-transport`, `thermal-boundary` | 10              | 96              |
 
 The gas and thermal intervals are exact at every legal tick rate, because the rate is a multiple of 20. The
 `euler-flow` interval rounds down when 60 does not divide the rate (1 tick at 20 Hz and at 100 Hz). Its CFL substeps
 follow fast gas inside each run. A run on every tick picks up a new disturbance up to 16 ms sooner, but each run pays
 a fixed cost to gather and write back its chunks. At 960 Hz a run on every tick costs up to twice as much for the same
-gas time. `SetInterval(AtmosBuiltInSolvers.EulerFlow, 1)` restores it for a host that wants the shorter reaction time.
+gas time. `SetInterval(NumosStages.EulerFlow, 1)` restores it for a host that wants the shorter reaction time.
 
 A custom stage takes its interval from the `RunsPerSecond` or `Interval` of its `[AtmosSolver]` declaration. A stage
 registered with `Register` defaults to interval 1. `SetInterval` changes one stage. The schedule is checkpointed, so a
 restored world runs the same stages on the same ticks.
 
 A producer and its consumer must share an interval, because the consumer drains what the producer published in the
-same tick. The pairs are `derived-refresh` with `advection`, `advection` with `boundary-flow`, and `thermodynamics` with `thermal-boundary`. The world does
+same tick. The pairs are `advection` with `boundary-flow`, and `thermodynamics` with `thermal-boundary`. The world does
 not check this.
 
-`IgniteVoxel` adds a source that lasts until the next `gas-reactions` pass, so a source added between passes can wait up
-to 50 ms before it acts.
+`IgniteVoxel` (an extension in `Numos.Solvers.GasReactions`) adds a source that lasts until the next `gas-reactions`
+pass, so a source added between passes can wait up to 50 ms before it acts.
 
 At 20 Hz the gas periods are one tick and the thermal period is two. The legacy stages then run as they did before
 the tick rate became configurable, and they give the same state at any rate once the same simulated time has elapsed.
@@ -581,7 +629,7 @@ its stage list.
 equations (conservation of species moles, momentum, and total energy, with no viscosity and no body forces) with a
 first-order finite-volume scheme: one HLLC Riemann problem per voxel face, and as many substeps inside each call
 as the fastest wave demands. The class remarks on `EulerFlowSolver`, `EulerSweep`, `HllcFlux`, and `EulerMixture` under
-`src/Numos.CoreSim/Solvers/Euler` carry the same arguments next to the code.
+`src/Numos.Solvers/Euler` carry the same arguments next to the code.
 
 ### 5.1 Why the legacy model can't carry a wave
 
@@ -702,7 +750,7 @@ so the bias averages out. The phase is checkpointed, so a restored world sweeps 
 
 An axis one voxel long with no neighbour chunk on either side is skipped, which saves a depth-one map a third of its
 sweeps. The two wall fluxes cancel for gas at rest, so the skip is exact. It is not exact for gas moving along that
-axis, which a real sweep would decelerate against the wall. Such momentum can only come from `SetVoxelMomentum` or a
+axis, which a real sweep would decelerate against the wall. Such momentum can only come from a host write or a
 checkpoint, and the velocity floor or damping removes it at the end of the tick.
 
 Within a sweep, work is cut into pencils. A pencil is a set of parallel lines that march along the sweep axis. X and Y
@@ -791,6 +839,22 @@ of both sides, repeating for each newly activated chunk until the set is closed.
 sleeping chunks therefore wakes all of them before any gas moves. Only a front that arrives mid-tick pays the
 one-sweep wall latency. Activation is derived from the chunk fields and the configuration and is never recorded.
 
+Both tests start from an active chunk, so they never see a sleeping chunk whose neighbours all sleep. Heat can still
+reach such a chunk through a thermal portal or dock. Heat never wakes a chunk by itself (§7). A heat-only commit on a
+sleeping chunk moves its `SleepStamp` to the next odd value instead, and a fall moves it to the next even value. Before
+it binds its chunks, the stage looks at each sleeping chunk whose stamp differs from the one in the
+`TransportHeatCheck` component, which `advection` shares (§9). It checks a chunk with an odd stamp, and wakes it when
+any face between two of its air voxels differs in pressure by more than `WakePressureDelta`. A chunk that stays asleep
+stores its stamp, so the next heat triggers the next check. A fall alone leaves an even stamp, so it triggers no
+check, and a frozen-in step does not wake the chunk without heat. Both values are checkpointed, so a restored world
+checks the same chunks. The world's `SleepRevision` advances with every stamp and on every restore. It tells the
+stage when to look, so a run with no new stamp costs one compare. A single cell heated through a portal at 0.5 J/K
+wakes its chunk 208 ticks after the first heat at 960 Hz (`EulerHeatWakeTests`).
+
+The check reads only faces inside the chunk. A face into a sleeping neighbour can hold a step that was frozen in when
+both fell asleep (§9), and the heat did not cause it. A step frozen in inside the chunk still wakes it at the first
+heat. A chunk heated evenly stays asleep.
+
 **Static chunks.** A resting room would otherwise pay the full substep cost every tick until its sleep timer runs
 out. The stage skips an awake chunk when sweeping it could not change one bit of it. The skip changes no bit of any
 chunk and no diagnostic, so it needs no configuration field.
@@ -844,16 +908,16 @@ and not workspaces. When every chunk is skipped the stage reports default `Atmos
 The test is one read-only pass per chunk with an early exit, run in parallel. A grid of 128 resting chunks costs
 about 0.4 ms per tick at 16 workers where it cost 33 ms. A source near the grid adds one walk over its box.
 
-Inside the chunk, conditions 1 to 3 read only the chunk's own fields. The stage stores the chunk version (generation
-and revision) at which they last passed and skips them while the version holds. The face checks (condition 4 and void
-across a chunk face) and the sound speed still run on every call, because a neighbour or the configuration can change
-without touching the chunk. The cache is exact only while
-every write to a chunk advances its revision. Supported mutations do. Before every stage but `euler-flow` and `vacuum-cleanup` runs, the
-pipeline advances the revision of each awake chunk. `euler-flow` marks each chunk it writes itself: the swept
-chunks and skipped chunks whose sleep timer moved. `vacuum-cleanup` marks only the chunks it empties and the sleeping
-chunks whose timer it clears, so an awake chunk it leaves alone keeps its revision and its cached static test. A raw write through
-`Numos.API.Dangerous` between ticks must call `MarkChanged`. A failed test is not stored, and restores and
-configuration changes clear the cache.
+Inside the chunk, the uniform-state part of conditions 1 to 3 reads only the chunk's gas, temperature, pressure, and
+room map. The stage stores the chunk version (generation and revision) at which it last passed and skips it while the
+version holds. The cache is exact only while every write to those fields advances the revision. Supported mutations do,
+and so do the chunk writer and the transfer batch, which are the only way a stage writes those fields. A stage that
+writes nothing to a chunk leaves its revision alone, so a resting chunk keeps its cached test across the other stages.
+Momentum is a public chunk field, and a custom stage can write it in place without `MarkChanged`, so the momentum
+check runs on every call for a chunk with momentum storage. Creating that storage advances the revision, so a chunk
+that had none when its test passed still has none. The face checks (condition 4 and void across a chunk face) and the
+sound speed also run on every call, because a neighbour or the configuration can change without touching the chunk. A
+failed test is not stored, and restores and configuration changes clear the cache.
 
 ### 5.7 Trace cells, repairs, and the write-back
 
@@ -875,10 +939,11 @@ temperature is then
 T = (E − K) / C
 ```
 
-clamped at zero: a cell whose kinetic energy exceeds its total energy after a lossy rounding is written at 0 K and
-counted in `NegativeInternalEnergyCount`. Pressure goes through the same `CalculatePressureAtVoxel` the rest of the
-kernel uses, so `IsVacuum` and the thermodynamics stage keep agreeing with it. The cached heat capacity and total moles
-are summed in channel order, not gas-id order, so they match what a later refresh would produce bit for bit.
+clamped at zero. A cell whose kinetic energy exceeds its total energy after a lossy rounding gets 0 K, which is not a
+valid stored temperature, so it is written at `DefaultTemperatureFallback` and counted in
+`NegativeInternalEnergyCount`. The write-back is a chunk writer's `SetState` with `U = E − K` (§12.4). The commit sums
+the heat capacity and total moles in channel order, not gas-id order. It computes the pressure and the vacuum flag in
+the same loop, so they match what every other stage writes bit for bit.
 
 Two more repairs are counted: a species update that went below zero is floored (`NegativeMolesCount`), and a speed
 above `MaxVelocity` (5000 m/s) is clamped (`ClampedVelocityCount`). All four counters are bug indicators rather than
@@ -905,7 +970,7 @@ This is Fick's law on the grid. The flow through a face is `D_g * (A / d) * c * 
 the neighbour distance is `Δx`, and the concentration is `n_g / Δx³`, which leaves `n_g / Δx²`. A room therefore
 mixes at the same physical rate whatever the voxel size.
 
-`D_g` is the gas's `DiffusionCoefficient` (or `DefaultDiffusionCoefficient` for unregistered IDs), in m²/s. The
+`D_g` is the gas's `DiffusionCoefficient` (or `GasTransportConfig.DefaultDiffusionCoefficient` for unregistered IDs), in m²/s. The
 `T^(3/2)/P` scaling is the kinetic-theory dependence of gas diffusivity: faster in hot, thin gas, slower in cold,
 dense gas. At the reference temperature and pressure with 1 m³ voxels `f_env = 1 m⁻²`, so the default
 `D_g = 0.02 m²/s` sends `0.02 × 0.05 = 0.1%` of a voxel's gas to each neighbour per 50 ms, and the `n_g/7` cap keeps
@@ -1126,17 +1191,10 @@ assigns whole chunks to workers. This avoids global barriers. It also lets a wor
 before taking another. Both schedules use the same source, direction, gas, and reduction order, so the choice never
 changes simulation results.
 
-**Derived state.** The `derived-refresh` stage runs right before `advection`. It clears the pressure and heat capacity
-caches of every awake chunk with gas, then recomputes them for the active-air voxels. It sums gas channels in channel
-order, so its rounding is part of the replay state. Voxels whose moles sum to zero or less are emptied there. `advection`
-reads both caches and does not recompute them. The two stages must share an interval. A host that disables
-`derived-refresh` must keep the caches current itself.
-
-The refresh also keeps each voxel's mole total, so the legacy layout sums the gas channels once per gas run. `advection`
-takes the kept totals only when the refresh ran on the same tick and the chunk's revision has advanced by exactly the one
-bump `advection` itself receives. Any stage between the two advances the revision again, so `advection` then sums the
-moles itself. The same happens when the refresh is disabled or due on another tick. Both paths give the same bits. The
-totals are scratch: a restore or config change drops them, and the next refresh rebuilds them.
+**Derived state.** `advection` reads the pressure and heat capacity caches and does not recompute them. Every
+commit and every host write through the supported API leaves them with the bits of a full refresh. The gas channels
+are summed in channel order, and a voxel whose moles sum to zero or less is emptied. That rounding is part of the
+replay state.
 
 **Phases.** Each phase finishes before the next begins:
 
@@ -1194,20 +1252,18 @@ All workspace arrays are rented from `ArrayPool<T>` and returned even when a pha
 ### 6.5 Moving gas across chunk faces (`boundary-flow`)
 
 Advection only moves gas between voxels of the same chunk. `boundary-flow` moves it across chunk faces, using the
-boundary batches advection published. Batches are sorted by chunk position, and each batch keeps its chunk's
-`ActiveAirIndices` order, so the result matches a fully sequential merge no matter how many workers ran.
+boundary batches advection published. Each simulation's transfers go through one transfer batch with
+`AtmosOverdraw.Share` (§12.4). The batch commits them in a fixed order, so the result matches a fully sequential merge
+no matter how many workers ran.
 
-Processing runs in three phases:
+Processing runs in two steps:
 
-- Compute (parallel, one worker per source chunk). Every transfer is written into a worker-exclusive pending
-  buffer. Nothing outside that buffer is touched, so the inputs are the post-advection state of every chunk.
-- Reserve (single-threaded). This pass walks sources in canonical order and claims each source's disjoint write range
-  within every target chunk's batch. It wakes a sleeping target the first time anything reserves space in its batch,
-  so a target wakes only when a transfer reaches it. This ordered pass keeps the result deterministic.
-- Scatter and apply (parallel). Every reserved range is disjoint, so writing events and applying them per target
-  chunk cannot conflict.
+- Compute (parallel, one worker per source chunk). Each source chunk appends its transfers to its own lane of the
+  batch. The step only reads chunk state, so its inputs are the post-advection state of every chunk.
+- `Apply` (§12.4). The batch orders the lanes by chunk position, scales overdrawn debits, nets each voxel's records in
+  that order, and commits each target chunk once.
 
-For each boundary voxel, the compute phase looks at every face that leaves the chunk:
+For each boundary voxel, the compute step looks at every face that leaves the chunk:
 
 1. Look up the neighboring chunk at `GridPosition + direction`. If it isn't registered, skip the face.
 2. Map the out-of-bounds coordinate into the neighbor's local space: `nX = (targetX + neighborWidth) % neighborWidth`.
@@ -1224,17 +1280,16 @@ For each boundary voxel, the compute phase looks at every face that leaves the c
    Diffusion is evaluated even when bulk flow is zero or points the other way. The neighbor's own boundary event sends
    its share back, so the net diffusive exchange is the difference, as it is inside a chunk. A deposit that would
    leave the target below `MinimumTrackedMoles` is dropped.
-6. Queue the moved moles as a debit against the source and, unless the target is void, a credit against the target.
-   Each species carries `molesMoved * c_effective * T_source` of sensible energy.
+6. Append the moved moles as a move from the source voxel to the target voxel, or as a vent when the target is void.
 
-Apply uses the same injection operation as `AddGasToVoxel` (§3.6), with the normalized gas properties and pressure
-coefficient captured for that tick. The first event for each target voxel recalculates its heat capacity from its
-current moles and the tick's normalized gas registry. This includes a chunk that was asleep before the transfer.
-Temperatures and pressures then follow from energy balance. A void target is an energy sink. The moles and their
-carried energy leave the source without being added anywhere.
+Each face computes its request from the same source moles. A voxel with two or three outward faces can therefore ask for
+more of a gas than it holds. The batch then scales every debit of that voxel and gas by `held / requested`, so no voxel
+goes negative and mass stays conserved. The batch adds the heat the gas carries from the source temperature. A target
+gets its new heat capacity, temperature, and pressure from the commit rule of §12.4, also a chunk that was asleep before
+the transfer. A void target is an energy sink. The moles and their energy leave the source without being added anywhere.
 
-Any source that moves gas is kept awake with its sleep timer reset, because the intra-chunk sleep scan cannot see a
-cross-chunk gradient.
+The batch wakes a sleeping chunk whose stored values the transfer changed. The stage also resets the sleep timer of
+every chunk that gave or got gas, because the intra-chunk sleep scan cannot see a cross-chunk gradient.
 
 ---
 
@@ -1243,9 +1298,9 @@ cross-chunk gradient.
 ### 7.1 When heat moves
 
 Thermodynamics runs every 100 ms by default (96 ticks at 960 Hz) to save computation. Each run integrates the time
-since the last one. `ThermalConductance` and `CondensationRateFactor` are defined per default interval. Each run
-scales them by `r = elapsedTicks / defaultInterval`. A host that calls `SetInterval` on the thermal stages therefore
-changes the step size and not the physics. The ratio comes from whole ticks, and at the default cadence it is exactly 1.
+since the last one. `ThermalConfig.ThermalConductance` and `ThermalConfig.CondensationRateFactor` are defined per
+default interval. Each run scales them by `r = elapsedTicks / defaultInterval`. A host that calls `SetInterval` on the
+thermal stages therefore changes the step size and not the physics. The ratio comes from whole ticks, and at the default cadence it is exactly 1.
 
 A thermodynamics run executes these steps:
 
@@ -1253,7 +1308,8 @@ A thermodynamics run executes these steps:
 2. Still within that per-chunk pass, phase changes (§8) run on the post-diffusion voxel state, after intra-chunk
    temperatures have been applied and before thermal-boundary events are drained.
 3. After every chunk is done, `thermal-boundary` deduplicates cross-chunk faces and solves them from one snapshot.
-   Boundary handling recalculates heat capacity and effective temperature, so it sees post-phase-change state.
+   Boundary handling reads each voxel's cached heat capacity and validated temperature. Phase change commits through a
+   chunk writer, which keeps the cache current, so boundary handling sees post-phase-change state.
 
 How the per-chunk pass splits across workers is covered in §10.2.
 
@@ -1292,12 +1348,14 @@ and keep their stored temperature.
 
 `thermal-boundary` is single-threaded. It deduplicates boundary faces, sorts them by chunk position and voxel index,
 snapshots their post-phase-change temperatures and heat capacities, and applies the same `g`, `G`, `s`, and `Q`
-equations across the whole boundary set (with `G` summed over boundary edges only). Equal-and-opposite energy deltas
-are buffered before any boundary temperature is written.
+equations across the whole boundary set (with `G` summed over boundary edges only). Each edge's heat goes into one
+transfer batch per simulation as a `Conduct` record, in edge order. The batch nets the heat per voxel and commits it
+with the `ApplyHeat` arithmetic (§12.4), so no boundary temperature changes before every edge is solved.
 
 Solid, void, and vacuum voxels do not conduct, and a missing adjacent chunk receives no heat. A depth-one chunk's
 single layer is both its top and bottom Z face, so it conducts through both when chunks are stacked on either side.
-Thermal transfer can update a sleeping neighbor without waking it.
+Thermal transfer can heat a sleeping neighbor without waking it. The heat advances the neighbor's `SleepStamp`
+instead, and the transport stage decides whether it wakes (§9).
 
 ---
 
@@ -1323,8 +1381,9 @@ constant vaporization enthalpy over the modeled temperature range, so a gas cond
 supersaturated rather than only below a fixed temperature. The approximation matches the integrated ideal-vapor
 derivation summarized in [NISTIR 5321](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir5321.pdf).
 
-**Which voxels condense.** A gas is considered only if it is registered, has `CondensationEnabled`, and has a finite
-positive `BoilingPoint` and `MolarEnthalpyOfVaporization`. Within a voxel, a gas needs more than `0.01` mol and must
+**Which voxels condense.** The `thermodynamics` stage considers a gas only if it is registered and has a
+`GasPhaseChange` component with `CondensationEnabled` and a finite positive `BoilingPoint` and
+`MolarEnthalpyOfVaporization`. Within a voxel, a gas needs more than `0.01` mol and must
 exceed its saturation amount at the voxel's effective temperature (`T_effective` is the stored temperature, or
 `DefaultTemperatureFallback` when that is non-finite or nonpositive). Gases in a voxel are processed in the chunk's
 fixed gas-channel order, because one gas's condensation changes the temperature the next gas sees.
@@ -1351,8 +1410,8 @@ one second then does not depend on the interval.
 The solve works on the remaining vapor amount in logarithmic mole space. A bounded Newton iteration (at most 24 steps)
 with a bisection fallback keeps the solution inside `[0, n0]`. It uses double-precision intermediates and avoids an
 overflow-prone pressure round trip for large inventories. The solve returns the supersaturated side of its bracket,
-and the conversion back to `float` rounds toward more remaining vapor, so the step never overshoots saturation. The
-same temperature curve picks the condensed amount and applies its energy change.
+and the conversion back to `float` rounds toward more remaining vapor, so the step never overshoots saturation. In a
+voxel with one condensing gas, the same temperature curve picks the condensed amount and applies its energy change.
 
 ### 8.2 Where the latent heat goes
 
@@ -1362,24 +1421,34 @@ system. Numos therefore approximates the released energy per mole as the interna
 `ΔU_vap = max(0, ΔH_vap − RT)`.
 The `RT` term is the `pV` work of the vapor, which disappears when it condenses into a liquid of negligible volume.
 
-Let `n_condensed` be the moles condensed and `C_after` the heat capacity of the remaining composition:
+Each voxel gets one commit after its last condensing gas. Let `n_c[g]` be the moles of gas `g` that condense,
+`C_after` the heat capacity of the remaining composition, and `T_effective` the voxel's temperature before the pass:
 
 ```
+ΔE′     = sum(n_c[g] * ΔU_vap[g])          // double, in channel order
 C_after = sum(remainingMoles[g] * c_effective[g])
-if C_after > 0:
-    T_after = max(0, T_effective + (n_condensed / C_after) * ΔU_vap)
+T_after = T_effective + ΔE′ / C_after
 ```
 
-This is the constant-volume energy equation after the departing vapor's sensible energy has canceled out:
-`(T * C_after + n_condensed * ΔU_vap) / C_after`, with the division done first so neither `T * C` term can overflow.
-The temperature changes at once, so the next gas in the voxel sees it. The voxel's cached `TotalHeatCapacity` and
-`TotalPressure` are current once the voxel's last condensing gas is done.
+The condensate leaves at `T_effective` and takes its own sensible energy with it, so only the latent heat stays. This
+is the constant-volume energy equation `(T * C_after + ΔE′) / C_after`, with the division done first so neither
+`T * C` term can overflow. It is the same commit rule that diffusion and flow use for gas that leaves a voxel. A result
+at or below 0 K stores `DefaultTemperatureFallback`. The commit also writes the voxel's `TotalHeatCapacity`,
+`TotalPressure`, and vacuum flag.
 
-The first gas in a voxel that reaches the solve sums `C_after` in `float`. The second and later gases in the same
-voxel build `C_other` from partial sums and sum `C_after` in double precision. Their results can therefore differ
-slightly from a pass that condenses one gas at a time. Temperatures differ only by rounding. The remaining vapor can
-differ by up to the solve's stopping tolerance, `max(1e-7 mol, n0 / 2^23)`. A voxel where only one gas reaches the
-solve gives the same result either way.
+To pick each gas's amount, the pass keeps a running temperature that it does not store. Each condensing gas warms the
+running temperature by `(n_c / C_after) * ΔU_vap`, so the next gas in the voxel solves against the warmer gas. Each
+`ΔU_vap` also uses the running temperature its gas saw. The first gas in a voxel that reaches the solve sums `C_after`
+in `float`. The second and later gases build `C_other` from partial sums and sum `C_after` in double precision. Their
+amounts can therefore differ from a pass that condenses one gas at a time by up to the solve's stopping tolerance,
+`max(1e-7 mol, n0 / 2^23)`.
+
+With two or more condensing gases, the final temperature is higher than a pass that commits one gas at a time. In that
+pass, the second gas's condensate leaves at the temperature that the first gas's latent heat raised, so it takes part
+of that heat away. Let `E1` be the first gas's latent heat, and `C1` and `C2` the heat capacities after the first and
+the second gas. The one-commit temperature is then higher by `E1 * n_c2 * Cv2 / (C1 * C2)`. The difference is large
+when the second gas holds most of `C1`: in the fuzz test of the solver, it reaches 38% of the pressure. A voxel where
+only one gas reaches the solve gives the same result either way.
 
 **Liquid-system integration.** Numos removes condensed moles from the gas channel and applies their energy effect
 immediately. It exposes no liquid state or precipitation-event output. A game that models liquids must provide that
@@ -1393,21 +1462,46 @@ Sleep is how Numos meets the work-proportional-cost goal: in a station with 500 
 pressure gradients consume CPU. Under the Euler model it matters even more, since a disturbed chunk pays for tens of
 substeps per 50 ms (§5.10). A static awake chunk out of reach of any source is skipped (§5.6), but it still counts
 down to sleep.
-Each chunk keeps a
-`SleepTimer` in ticks, updated at the end of the transport stage:
+Numos tracks only whether a chunk is awake. The transport stages own the sleep policy and its state. Each chunk
+keeps a sleep timer in ticks, in the `TransportSleep` chunk component, updated at the end of the transport stage:
 
 1. For each neighbor pair, divide the absolute pressure difference by the higher pressure. The largest percentage in the
    chunk is tracked. A gas-to-vacuum edge counts as a 100% difference.
-2. If that maximum is at least `SleepEpsilon` (3.5%), reset `SleepTimer` to 0.
-3. Otherwise add the stage's interval in ticks to `SleepTimer`. Once it exceeds `SleepDelay` converted to ticks
-   (`round(SleepDelay * TickRate)`: 4800 by default at 960 Hz, 100 at 20 Hz), the chunk sleeps and is skipped by every built-in stage.
+2. If that maximum is at least `SleepEpsilon` (3.5%), reset the timer to 0.
+3. Otherwise add the stage's interval in ticks to the timer. Once it exceeds `SleepDelay` converted to ticks
+   (`round(SleepDelay * TickRate)`: 4800 by default at 960 Hz, 100 at 20 Hz), the stage asks Numos to put the chunk
+   to sleep. Numos does so when the stage returns, and every built-in stage then skips the chunk.
+
+`advection` decides sleep between its bulk-flow commit and its diffusion commit. A diffusion commit that still changes
+the chunk cancels the request, so a chunk sleeps only once diffusion stops changing its bits. The score reads pressure
+only, so two gases mixing at one pressure would otherwise freeze their front. The cost is that such a chunk stays awake
+until the mix settles to float resolution. A test chunk of 8 by 8 by 4 voxels, half one gas and half another, slept
+after about 2700 s.
 
 The transport stage decides sleep before `vacuum-cleanup` runs, so a chunk can fall asleep holding gas that cleanup
-would remove. `vacuum-cleanup` therefore covers each chunk once after it falls asleep. Sleeping keeps the timer above
-the delay, and the stage sets it to zero once it has covered the chunk. A sleeping chunk with a positive timer is one
-the stage still owes. The timer is checkpointed, so a restored or replayed world covers the same chunks. The stage
-does not wake the chunk. It advances the chunk's revision, because snapshots carry the timer. Cleanup does not wake
-neighbours either, since every voxel it empties already had only sub-threshold air neighbours.
+would remove. `vacuum-cleanup` therefore covers a sleeping chunk each time its `SleepStamp` advances. The stamp
+advances when the chunk falls asleep and when heat changes it while it sleeps, since cooling can drop a voxel below
+the threshold. The stage stores the stamp it last covered in its own `VacuumCleanupCoverage` component, and covers a
+sleeping chunk whose two stamps differ. Both are checkpointed, so a restored or replayed world covers the same chunks.
+The stage does not wake the chunk, and it sets the transport timer to zero. Its `ClearToVacuum` writes leave the stamp
+alone, or else each cover would cause the next. Cleanup does not wake neighbours either, since every voxel it empties
+already had only sub-threshold air neighbours. A world where every chunk sleeps costs the stage one pass that counts
+the awake chunks. When the world's `SleepRevision` has not moved since that run, it returns there.
+
+The stage does not look at a covered sleeping chunk again until it wakes or its stamp advances. A new
+`VacuumThreshold`, a grid restore that brings back older stamps, and the removal of a neighbour chunk move no stamp, so
+a covered sleeping chunk keeps its gas through each of them. Awake chunks use the new threshold on the next run, and so
+does every chunk the stage has not yet covered.
+
+Heat never wakes a chunk by itself (§7), so heat that `thermal-boundary` or a thermal portal sends into a sleeping
+chunk stays in the voxels it reached. Under the legacy model, `advection` checks each sleeping chunk whose `SleepStamp`
+turned odd before it looks at the awake chunks. It scores the faces inside the chunk by the rule of step 1, and wakes
+the chunk when a face reaches `SleepEpsilon`. The woken chunk joins the same run. A chunk that stays asleep stores its
+stamp in the `TransportHeatCheck` component, which `euler-flow` shares (§5.6), so the next heat triggers the next
+check. The threshold is the sleep threshold. A lower one would wake a chunk that the stage puts back to sleep after
+`SleepDelay`, and then again at the next heat. A sleeping chunk beside one 107 K hotter warms its face layer by about
+0.6 K in 10 s at the default `ThermalConductance`, a 0.2% step, and stays asleep. At 100 times that conductance the
+face layer passes 3.5% about 2 s after the first heat, and the chunk wakes (`LegacyHeatWakeTests`).
 
 An awake chunk with no gas still advances its timer on every run of the transport stage, so an emptied chunk falls asleep on schedule. A
 skipped Euler chunk does the same with a score of zero. The
@@ -1420,11 +1514,13 @@ A sleeping chunk is woken by:
 - an explicit `AtmosSimulation.WakeChunk`;
 - activation by the Euler stage, when an open face from an active chunk finds the two sides differing by more than
   `WakePressureDelta` or the active side moving faster than `max(VelocityFloor, SleepSpeed)` (§5.6);
-- under the legacy model, a boundary-flow transfer that reaches one of its voxels (§6.5);
-- explicit-link gas or thermal transport that changes one of its cells, or activation of a link that ends in it (§11);
+- under the legacy model, a boundary-flow transfer that changes one of its voxels (§6.5);
+- explicit-link gas transport that changes one of its cells, or activation of a link that ends in it (§11);
+- the transport stage's check after heat reaches it while it sleeps (§5.6 for Euler, below for legacy);
 - registration of a chunk on one of its six faces.
 
-Waking resets the sleep timer and rebuilds the active-air list. Under the legacy model a chunk that sends gas across
+Waking rebuilds the active-air list, and it clears the sleep timer, because the timer component clears on every wake.
+A host write wakes an awake chunk too, so it restarts the timer. Under the legacy model a chunk that sends gas across
 a boundary is also kept awake with its timer reset (§6.5), because its intra-chunk scan cannot see that gradient.
 
 The Euler stage uses the same percentage metric with two additions. Open faces into neighbouring chunks are scored
@@ -1496,10 +1592,9 @@ flux (§5.6).
   when chunks fill the pool, otherwise voxel tiles with a barrier between phases. The cross-chunk exchange is two
   parallel phases over chunks, compute then apply, because the cells a chunk writes are the cells its neighbour reads
   (§5.8).
-- `derived-refresh` uses the same two schedules as advection: one item per chunk when chunks fill the pool, otherwise
-  voxel tiles. A tile writes only its own voxels. `vacuum-cleanup` always runs voxel tiles, with a barrier between
-  its two phases. It classifies the complete pressure field before it empties a voxel.
-  `AtmosParallel` in `Numos.API.Dangerous` gives a custom stage the same scheduler and worker limit (§12.4).
+- `vacuum-cleanup` classifies voxel tiles in parallel, then empties the marked voxels on the stage thread through one
+  writer per chunk. It classifies the complete pressure field before it empties a voxel.
+  `AtmosParallel` in `Numos.API` gives a custom stage the same scheduler and worker limit (§12.4).
 - Advection (legacy) dispatches voxel tiles across all awake chunks, so a single dense chunk can use multiple
   workers. Once the awake chunks already saturate the worker pool, it dispatches whole chunks to avoid extra barriers
   (§6.3).
@@ -1507,10 +1602,11 @@ flux (§5.6).
   change also split each chunk's voxels across workers, using a gather form that reproduces the sequential summation
   order bit for bit.
 - Thermal boundary processing is sequential: it works over a deduplicated, sorted edge set in dictionaries keyed
-  by voxel address.
-- Gas boundary processing (legacy) computes and applies transfers in parallel, but first reserves each source
-  chunk's disjoint write range within a target's batch in a single-threaded pass. That ordered reservation is what
-  removes the write race without giving up the parallel apply (§6.5).
+  by voxel address, and commits through one transfer batch.
+- Gas boundary processing (legacy) computes transfers in parallel, one lane per source chunk (§6.5). The batch's
+  `Apply` then reserves each lane's disjoint range in every target's entry buffer on the tick thread, in lane order. The
+  scatter and the commits run in parallel, because no two ranges overlap. That ordered reservation is what removes
+  the write race without giving up the parallel apply (§12.4).
 - Boundary event production (legacy) runs in parallel because each chunk writes only its own batch and the
   consumer sorts batches before applying cross-chunk work.
 
@@ -1569,14 +1665,12 @@ connection that a custom solver owns entirely.
 
 A link also has an opening size. `ExplicitLinkDefinition.AreaFraction` (the `areaFraction` argument on `CreatePortal`)
 is the open area as a fraction of one voxel face, `dx²`. Leave it unset and the link follows
-`EulerFlowConfig.DefaultLinkAreaFraction` from the applied configuration (1, a full face), resolved every run, so one
+`GasTransportConfig.DefaultLinkAreaFraction` from the applied configuration (1, a full face), resolved every run, so one
 configuration change resizes every unsized link at once. `explicit-gas-transport` multiplies both the bulk and the
 diffusion request through the link by that fraction before the shared per-cell limiter sees them, so a half-open hatch
 moves exactly half of what a full face would under the same pressure difference and several narrow links still cannot
 overdraw a shared cell. A fraction of 0 is a closed valve that keeps its place in the topology. This holds under both
-transport models: links are the same duct whether the grid runs `euler-flow` or legacy `advection`, and the default
-lives on `EulerFlowConfig` only because that is where link geometry was introduced, so a host on the legacy model
-that sets it to something other than 1 sees its unsized links scale too. Conduction through `ThermalTransport` is not
+transport models: links are the same duct whether the grid runs `euler-flow` or legacy `advection`. Conduction through `ThermalTransport` is not
 scaled: the conductance law in §7 is a heat-capacity-bounded relaxation rather than an area-based flux, and shrinking
 it with the opening is a separate modeling question.
 
@@ -1722,7 +1816,7 @@ Debug build of Numos checks this at each boundary and throws `InvalidOperationEx
 #### Declaring solver dependencies with `[SolverDependency]`
 
 A class solver declares the world services and other class solvers it needs as instance partial properties. The
-`Numos.API` source generator, the same one behind `[ChunkData]` (§12.3), fills them in:
+`Numos.API` source generator, the same one behind `[ChunkComponent]` (§12.3), fills them in:
 
 ```csharp
 public sealed partial class FireSolver : IAtmosWorldSolver
@@ -1785,8 +1879,8 @@ assemblies. `NUMOSSTATE044` checks declarations, and covers what the use check c
 | `NUMOSSOLVER001` | Warning  | A solver lambda assigns, increments, or passes by `ref` or `out` a local or parameter it captures. Replay can't see or restore that variable. Reads and calls on captured objects aren't reported.                                                                                                                                                         |
 | `NUMOSSOLVER002` | Warning  | A solver lambda reads `context.Topology`, but its `Register` call passes no `neighbors` (or `null`), so the view is empty. A member of an `[AtmosSolver]` class that sets no `Neighbors` and has no `[SolverNeighborSelector]` method gets the same warning.                                                                                               |
 | `NUMOSSOLVER003` | Warning  | Solver code uses `new Random(...)`, `Random.Shared`, `Guid.NewGuid()`, `DateTime.Now`, `UtcNow`, or `Today`, `DateTimeOffset.Now` or `UtcNow`, `Environment.TickCount` or `TickCount64`, a `HashCode` member, or `string.GetHashCode()`. Each one differs between a run and its replay, or keeps state outside the checkpoint. Draw random numbers from `context.Random(stream)` instead. `Stopwatch` isn't reported. |
-| `NUMOSSOLVER004` | Warning  | A field or auto-property has type `AtmosWorldSolverContext`, `AtmosSolverChunk`, `AtmosSolverChunks`, `AtmosSolverGasMixtures`, or `AtmosSolverGasMixturePage`. These views are valid only during the tick that handed them out. A field of a `ref struct` isn't reported.                                                                                 |
-| `NUMOSSOLVER005` | Warning  | Host code calls `GetChunk` or `GetChunkField` on `simulation.Dangerous()`. Writes through the view bypass recording, so a replay reaches a different state. Write with `SetChunkData` or `WriteChunkData`, or send a solver command. Solver code and the `Apply{Name}` method of a `[SolverCommand]` aren't reported.                                      |
+| `NUMOSSOLVER004` | Warning  | A field or auto-property has type `AtmosWorldSolverContext`, `AtmosSolverChunk`, `AtmosSolverChunks`, `AtmosSolverGasMixtures`, or `AtmosSolverGasMixturePage`. These views are valid only during the tick that handed them out. An instance field of a struct isn't reported, and neither is a field of a `ref struct`.                                                                              |
+| `NUMOSSOLVER005` | Warning  | Host code calls `GetChunkField` on `simulation.Dangerous()`. Writes through the view bypass recording, so a replay reaches a different state. Write with `SetChunkData` or `WriteChunkData`, or send a solver command. Solver code and the `Apply{Name}` method of a `[SolverCommand]` aren't reported.                                      |
 | `NUMOSSTATE042`  | Error    | Code can see the order of a `[NumosSerialize]` member with no `Codec`, or of a parameter of a `[SolverCommand]` method or its `Apply{Name}`. The rule covers members and parameters of type `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or `FrozenDictionary<TKey, TValue>`. A restore or replay fills such a collection in canonical order, not in the live order. The check allows these uses: `Count`, `Comparer`, the indexer, `Contains`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Add`, `TryAdd`, `Remove`, `Clear`, `EnsureCapacity`, and `TrimExcess`. It also allows the set operations and set predicates called on the member (`UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `RemoveWhere`, `IsSubsetOf`, `IsSupersetOf`, `IsProperSubsetOf`, `IsProperSupersetOf`, `Overlaps`, `SetEquals`), and `CollectionsMarshal.GetValueRefOrNullRef` and `GetValueRefOrAddDefault`. The member can be the argument of a set predicate on another set, of `new SortedSet<T>`, or of `new SortedDictionary<TKey, TValue>`. The allowed LINQ methods are `Count`, `LongCount`, `Any`, `All`, and `Contains`. The check also allows a sort with no ties, `Min` and `Max` with no ties, an assignment to the member, `nameof`, and a null check. A sort with no ties is `Order` or `OrderDescending`. It can be `OrderBy` or `OrderByDescending`, with a key selector that returns the element (`x => x`) of a set or the `Key` of a dictionary entry. Its comparer must be `StringComparer.Ordinal`, or the default comparer (none, or `Comparer<T>.Default`) of a tie-free type or `string`. A tie-free type is an integral type, `char`, `bool`, an enum, `float`, `double`, `decimal`, `AtmosSimulationId`, `AtmosCellRef`, `GasMixtureId`, or a value tuple of tie-free types. Two of its values that compare equal are equal values, so a set cannot hold both. `Min` and `Max` with no selector follow the same comparer rule, except that `string` needs `StringComparer.Ordinal`. With a selector, the selector must return an integral type, `char`, `bool`, or an enum. A sort, `Min`, or `Max` on any other type reports, with a message that says two elements can compare equal. The check reads only the element type, so it cannot see a set built with an equality comparer looser than the default one. The check ends there, so `set.Order().OrderBy(...)` and `dictionary.OrderBy(entry => entry.Key).ThenBy(...)` are fine. Every other use reports, including `foreach`, `GetEnumerator`, `Keys`, `Values`, `CopyTo`, other sorts, other LINQ, `string.Join`, and storing, returning, or passing it on. |
 | `NUMOSSTATE043`  | Warning  | A `[NumosSerialize]` member's initializer or an assignment gives it a `SortedSet<string>` or `SortedDictionary<string, TValue>` without a comparer. A sort that `NUMOSSTATE042` allows gets the same warning when it orders string elements or keys with no comparer or with `Comparer<string>.Default`. The default string comparer follows the current culture, which can differ on the machine that replays. Pass `StringComparer.Ordinal`. |
 | `NUMOSSTATE044`  | Error    | A `[NumosSerialize]` member with no `Codec`, or a `[SolverCommand]` parameter, holds a set or dictionary (any of the kinds above, or `SortedSet<T>` or `SortedDictionary<TKey, TValue>`) inside another collection. The inner one is a list or array element, a set element, or a dictionary value, at any depth. A restore rebuilds the inner collection in canonical order, and `NUMOSSTATE042` cannot follow it. Use a `List<T>`, or a nested state type whose own member holds the inner collection. A nullable `SortedSet<T>` or `SortedDictionary<TKey, TValue>` member gets the same error, because a restore that finds it null builds one with the canonical comparer. |
@@ -1810,6 +1904,7 @@ in `AtmosSolverCatalog` from the assembly's module initializer. It reports these
 | `NUMOSSOLVER019` | Error    | A `[SolverNeighborSelector]` method isn't `static bool M(AtmosExplicitLinkInfo)`, its key is blank, the class has more than one, or `Neighbors` is also set. A selector on a local function and an undefined `Neighbors` value are reported too. |
 | `NUMOSSOLVER020` | Error    | The class already declares `Descriptor` or implements `IAtmosSolverDefinition<T>` itself.                                                                                                                                                        |
 | `NUMOSSOLVER021` | Error    | `[SolverNeighborSelector]` is on a method of a class without `[AtmosSolver]`.                                                                                                                                                                    |
+| `NUMOSSOLVER022` | Error    | `Description` or `SharesIntervalWith` is set but blank, `SharesIntervalWith` names the solver's own stage, or `Configurations` lists a blank or repeated key.                                                                                    |
 
 #### Solver command diagnostics
 
@@ -1852,7 +1947,7 @@ public sealed partial class CombustionSettings(float rate) : IAtmosSolverConfigu
     [NumosSerialize] public float Rate { get; } = rate;
 }
 
-[AtmosSolver("game/combustion", After = AtmosBuiltInSolvers.EulerFlow, RunsPerSecond = 20)]
+[AtmosSolver("game/combustion", After = NumosStages.EulerFlow, RunsPerSecond = 20)]
 public sealed partial class CombustionSolver : IAtmosWorldSolver
 {
     public void Solve(AtmosWorldSolverContext context)
@@ -1885,10 +1980,17 @@ The generator also writes a `ReadState` that rebuilds the object through a const
 members by name (ignoring case) and sets the rest through `init` or `set` accessors. That lets a world archive carry
 the configuration (see "Save portable replay files" in `docs/deterministic_replay.md`). The generator writes
 `CreateSnapshot` unless the type has one. The snapshot is `this` when every marked member is fixed and of an immutable
-type, as in `CombustionSettings`. Otherwise it is a write-and-read copy against the gas registry, followed by an
-optional `partial void OnSnapshot(IGasRegistry gases)`. One module initializer per assembly registers every
+type, as in the `CombustionSettings` example above. Otherwise it is a write-and-read copy against the gas registry,
+followed by an optional `partial void OnSnapshot(IGasRegistry gases)`. One module initializer per assembly registers every
 configuration with `SolverConfigurationTypes` for loading. That needs the key at build time, so `Key`
 must return a constant string.
+
+Each of these types also gets the static `INumosState<T>.StateMembers`, one `AtmosStateMember` per marked member in
+declaration order. A number, `bool`, `string`, or enum member, or a nullable one, gets a `WithValue`. It fills the
+`ReadState` locals from the instance, replaces one, and builds the result through the same constructor and
+initializers. A type restored in place gets `SetValue` descriptors through `INumosStateDescribed` instead. Every
+descriptor carries the text of the member's `[Description]` and the bounds of its `[Range]`, which the generator reads
+at build time. A generated checkpoint snapshot returns an empty list.
 
 A member's wire id is FNV-1a over its name, or over the name passed as `[NumosSerialize("OldName")]` after a rename.
 Membership is opt-in. `[NumosIgnore]` marks a member as deliberately not state. On a class solver or a simulation
@@ -1971,10 +2073,16 @@ The generator reports:
 | `NUMOSSTATE035` | Error    | A member has `[NumosScratch]` together with `[NumosSerialize]` or `[NumosIgnore]`.                              |
 | `NUMOSSTATE036` | Error    | `[NumosScratch]` is outside a class solver, a simulation component, or a base class of one, or on a static, const, indexer, or backing-field target. |
 | `NUMOSSTATE037` | Error    | A `[NumosScratch]` member is `readonly`, get-only, or `init`, and its type is not a class or interface with a parameterless `Clear()`. |
-| `NUMOSSTATE038` | Error    | A `[NumosScratch]` initializer reads a primary constructor parameter, is an array initializer, or holds a preprocessor directive. |
+| `NUMOSSTATE038` | Error    | An assignable `[NumosScratch]` member has an initializer. The reset sets the member to `default` and does not repeat the initializer. |
 | `NUMOSSTATE039` | Error    | A `[SimulationComponent]` class is a record, static, or abstract, has no public or internal parameterless constructor, is private or protected (or nested in such a type), or also implements `IAtmosWorldSolver` or `IAtmosSolverConfiguration`. |
 | `NUMOSSTATE040` | Error    | The key passed to `[SimulationComponent]` is blank.                                                             |
 | `NUMOSSTATE041` | Warning  | `[NumosSerialize(HostEditable = false)]` is on a member of a type that is neither a class solver nor a simulation component, where it has no effect. |
+| `NUMOSSTATE045` | Error    | A `[GasComponent]` struct is not a record struct, is private or protected (or nested in such a type), or also implements `IAtmosSolverConfiguration`. |
+| `NUMOSSTATE046` | Error    | The key passed to `[GasComponent]` is blank.                                                                    |
+| `NUMOSSTATE047` | Error    | A `[NumosSerialize]` member of a `[GasComponent]` struct is not a primitive, enum, quantity alias, string, or `Int3`, or a nullable one of those. Arrays and collections are not allowed, because every copy of the configuration shares the component. Nested state types and `GasProperties` are not allowed either. |
+| `NUMOSSTATE048` | Error    | A `[GasComponent]` struct has no `[NumosSerialize]` member.                                                     |
+| `NUMOSSTATE049` | Error    | Two `[GasComponent]` structs in one assembly pass the same key.                                                 |
+| `NUMOSSTATE050` | Warning  | A `[NumosSerialize]` member with `[Range]` is not a number, a quantity alias, or a nullable one of those. Its member descriptor gets no range. |
 
 A solver can cache anything derived from the settings or the gas registry under a `SolverDataKey<T>`. Numos drops
 that value whenever the configuration changes.
@@ -2065,7 +2173,7 @@ the state hash. Use the view only to seed rollback fields before capturing the s
 change them through the recorded calls or deterministic solver callbacks. Replay re-runs the solver to regenerate its
 writes.
 
-While the world records, each `Dangerous().GetChunk` or `GetChunkField` call outside a tick raises
+While the world records, each `Dangerous().GetChunkField` call outside a tick raises
 `AtmosWorld.UnrecordedAccessCount`. The count measures views handed out, so a read-only use also counts. Calls from a
 solver callback do not count. `AtmosWorldRecording.UnrecordedAccessCount` holds the value at capture or stop. A
 nonzero value means replay of that recording may not match the original run. `StartRecording` resets the count and
@@ -2092,9 +2200,9 @@ length, rollback policy, and clear flags. Any difference throws `InvalidOperatio
 definitions. Two solvers cannot share incompatible storage. Each key holds a slot for the life of the process, so
 register fields once, not per tick or per simulation.
 
-An assembly registers its `[ChunkComponent]` fields, `[ChunkData]` fields, and solver configurations from one module
-initializer. The CLR runs it when something in the assembly first runs. A host that loads a `.numos` file before that
-point gets a `NotSupportedException` for an unknown key. To avoid it, call the generated
+An assembly registers its `[ChunkComponent]` fields, solver configurations, and gas components
+from module initializers. The CLR runs them when something in the assembly first runs. A host that loads a `.numos`
+file before that point gets a `NotSupportedException` for an unknown key. To avoid it, call the generated
 `MyMod.NumosModule.EnsureRegistered()` first. The class is public and lives in a namespace built from the assembly name
 (`MyMod` here), with each part made a valid identifier. Numos emits it once per assembly that has any of these
 registrations. An assembly that declares its own
@@ -2114,108 +2222,18 @@ never affect their order.
 
 #### Snapshots
 
-Field writes cannot advance chunk revisions. Conditional snapshot requests that include
-`AtmosChunkSnapshotFields.SolverArrays` therefore copy rollback fields every time. Requests for physical fields alone
-keep the usual revision check. Snapshot entries expose `Key` and `CopyValues<T>()`. `CopyValues<T>()` returns a copy,
-so inspecting a snapshot cannot change the saved state.
+A conditional snapshot request copies a chunk only when its version differs from the known one, also when the request
+includes `AtmosChunkSnapshotFields.SolverArrays`. That works because every rollback field write advances the revision:
 
-#### Declaring fields with `[ChunkData]`
+- A recorded host write (`SetChunkData`, `WriteChunkData`, `FillChunkData`) advances it.
+- Each `Dangerous().GetChunkField` call for a rollback field advances it. A write through an array kept past the next
+  snapshot does not, so the host gets the array again for each batch of writes.
+- A stage that writes a rollback field in place calls `AtmosSolverChunk.MarkChanged()` once per chunk and run. A writer
+  on the chunk that wrote a voxel in the same run already advanced it. The built-in stages follow this rule, and a
+  custom stage that skips the call leaves renderers with stale solver arrays.
 
-Calling `ChunkField<T>.Register` and then `chunk.Get(FireData.Exposure)` everywhere is repetitive. `Numos.API` ships a
-source generator that writes both halves. Put `[ChunkData]` on a `static partial` property, and the generator
-supplies the registration and a typed accessor on the chunk view.
-
-```csharp
-namespace MyMod;
-
-public static partial class FireChunkData
-{
-    [ChunkData("my-mod/fire/exposure")]
-    public static partial ChunkField<float> Exposure { get; }
-
-    [ChunkData("my-mod/fire/burn-count", Length = 1)]
-    public static partial ChunkField<int> BurnCount { get; }
-
-    // Keyed "MyMod.FireChunkData.Scratch".
-    [ChunkData(Transient = true)]
-    public static partial ChunkField<float> Scratch { get; }
-}
-```
-
-The generated property body calls `ChunkField<T>.Register` with the same arguments you would pass by hand.
-`[ChunkData("my-mod/fire/exposure")]` and `ChunkField<float>.Register("my-mod/fire/exposure", rollback: true)` return
-the same instance, so mods can mix the two styles. Registration lives in a nested holder class that initializes on first
-access. The property is therefore never null, even from one of the type's own static initializers. A generated module
-initializer also runs every holder when the assembly loads, so a replay file can load before any property has been read.
-It runs the holders only, not the declaring types' static constructors. A registration that conflicts with one from
-another assembly then fails there. The runtime reports a `TypeInitializationException` for `<Module>`, and its inner
-`InvalidOperationException` names the declaring type and the key.
-
-The attribute maps onto `Register` like this:
-
-- The constructor argument is the key. If you leave it out, the key becomes the property's full name,
-  `{Namespace}.{Type}.{Property}`. The name changes when someone renames the type or namespace, so a keyless field
-  requires `Transient = true`.
-- `Transient` is the inverse of `rollback:`. Fields are saved by default, which means an explicit key and an unmanaged
-  element type. `Transient = true` makes the field scratch space. Numos clears it on restore and never saves it.
-- `Length` makes a fixed-size field. The generator checks whether `Length` was assigned, not its value. Without it
-  the field is per-voxel, and `Length = 0` is a valid empty field.
-- `ClearOnSleep` is `clearOnSleep:`. The chunk resets the whole array when it goes to sleep.
-- `ClearOnVacuum` is `clearOnVacuum:`. Vacuuming a voxel resets that voxel's element of a per-voxel field.
-  Vacuuming a whole chunk resets any opted-in array, including a fixed-length one.
-- `AccessorName` renames the generated accessor. Use it when the property name clashes with a member of
-  `AtmosSolverChunk` or with another field's accessor in the same namespace.
-
-For each declaring type the generator also emits a `{Type}ChunkAccessors` class in the same namespace (a nested
-`Outer.Inner` gets `OuterInnerChunkAccessors`). It holds extension properties on `AtmosSolverChunk` that return the
-same `FlatArray<T>` as `chunk.Get(field)`:
-
-```csharp
-Parallel.For(0, chunks.Count, index =>
-{
-    AtmosSolverChunk chunk = chunks[index];
-    FlatArray<float> exposure = chunk.Exposure;
-    for (int voxel = 0; voxel < chunk.VoxelCount; voxel++)
-        exposure[voxel] += 1f;
-
-    chunk.BurnCount[0]++;
-});
-```
-
-`FlatArray<T>` indexers return by reference, so a one-off write like `chunk.Exposure[voxel] += 1f` goes straight to
-the chunk's storage. Every accessor call looks the field up again, so hoist it out of a voxel loop as above.
-
-Extension properties need C# 14, the default for `net10.0`. A project pinned to an older `LangVersion` gets a
-`NUMOSCHUNK013` error and no accessors.
-
-The generator catches most mistakes at compile time, before they can throw at registration:
-
-| ID              | Severity | Raised when                                                                                      |
-|-----------------|----------|--------------------------------------------------------------------------------------------------|
-| `NUMOSCHUNK001` | Error    | The property isn't a bodiless `partial` declaration with only a `get` accessor.                  |
-| `NUMOSCHUNK002` | Error    | The property isn't `static`.                                                                     |
-| `NUMOSCHUNK003` | Error    | The property type isn't `ChunkField<T>`.                                                         |
-| `NUMOSCHUNK004` | Error    | The containing type, or a type it's nested in, isn't `partial`.                                  |
-| `NUMOSCHUNK005` | Error    | A containing type is generic, which would register one field per construction.                   |
-| `NUMOSCHUNK006` | Error    | The key is blank.                                                                                |
-| `NUMOSCHUNK007` | Error    | A saved (non-`Transient`) field has no explicit key.                                             |
-| `NUMOSCHUNK008` | Error    | A saved (non-`Transient`) field's element type isn't unmanaged.                                  |
-| `NUMOSCHUNK009` | Error    | `Length` is negative.                                                                            |
-| `NUMOSCHUNK010` | Error    | The property or a containing type isn't `public` or `internal`, so the accessors can't reach it. |
-| `NUMOSCHUNK011` | Error    | Two declarations share a key with different element types, lengths, or rollback settings.        |
-| `NUMOSCHUNK012` | Warning  | Two declarations share a key with identical definitions; one is redundant.                       |
-| `NUMOSCHUNK013` | Error    | The project uses C# 13 or earlier; the accessors are C# 14 extension properties.                 |
-| `NUMOSCHUNK014` | Warning  | An accessor name collides with a chunk view member or another accessor.                          |
-| `NUMOSCHUNK015` | Error    | `AccessorName` isn't a valid C# identifier.                                                      |
-| `NUMOSCHUNK016` | Warning  | A saved field's element type isn't a primitive or enum, so a `.numos` file can't hold it.        |
-
-The key checks only see one compilation. A conflict between two assemblies still throws `InvalidOperationException`
-when the second one registers.
-
-The generator ships inside the `Numos.API` package under `analyzers/dotnet/cs`. `Numos.API.Dangerous`,
-`Numos.Serialization`, and `Numos.Viewer` pass it on. Projects in this repository that reference `src/Numos.API` with a
-`ProjectReference` do not get it that way. They reference `src/Numos.API.Generators` directly with
-`OutputItemType="Analyzer"`, as `tests/Numos.API.Tests` does.
+Snapshot entries expose `Key` and `CopyValues<T>()`. `CopyValues<T>()` returns a copy, so inspecting a snapshot cannot
+change the saved state.
 
 #### Grouping fields with `[ChunkComponent]`
 
@@ -2237,11 +2255,11 @@ The key of a field is `{component key}/{wire name}`. The wire name is the field 
 `[NumosSerialize("...")]`, which keeps a key stable through a rename. The fields map onto `Register` like this:
 
 - `[NumosSerialize]` is `rollback: true`. The element type must be a primitive or an enum, so a `.numos` file can
-  hold every saved component field. A struct element is an error here, where `[ChunkData]` only warns
-  (`NUMOSCHUNK016`).
+  hold every saved component field. A struct element is an error. A field registered by hand can hold one, but
+  then a `.numos` file cannot.
 - `[NumosScratch]` is `rollback: false`. The element type must be unmanaged.
 - `[PerChunk]` is `length: 1`, and `[PerChunk(Length = n)]` is `length: n`. Without it the field is per-voxel.
-- `ClearOnSleep` and `ClearOnVacuum` on the attribute apply to every field.
+- `ClearOnSleep`, `ClearOnWake`, and `ClearOnVacuum` on the attribute apply to every field.
 
 Fields are opt-in. Every instance field needs `[NumosSerialize]` or `[NumosScratch]`. An unmarked field is a warning,
 and the generator leaves it out. A mark on a static field or a property is an error. `[NumosIgnore]` on a field is an
@@ -2273,7 +2291,8 @@ The storage of the first declared `[NumosSerialize]` field records whether a chu
 scratch storage and keeps saved storage, so a saved field answers the same in a live run and after a restore.
 
 A component with only scratch fields gets a hidden saved field instead, the presence marker. Its key is
-`{component key}#present`. It holds one `byte` per chunk and has the component's `ClearOnSleep` and `ClearOnVacuum`.
+`{component key}#present`. It holds one `byte` per chunk and has the component's `ClearOnSleep`, `ClearOnWake`, and
+`ClearOnVacuum`.
 A clear zeroes the byte but keeps its storage, and only the storage counts. So presence lasts exactly as long as it
 does for a component with a saved field.
 
@@ -2282,7 +2301,7 @@ The marker sits in a file-local class next to the accessors. It is not in
 with presence. A `TryGetFire` that finds the marker after a restore creates zeroed scratch storage, so it can allocate.
 
 A field key has a slash after the component key, so no field of a component with the same key can produce the marker
-key. A shorter component key or a `[ChunkData]` key still can. A declaration that shares the marker's storage makes the
+key. A shorter component key still can. A declaration that shares the marker's storage makes the
 component present wherever the declared field has storage. Thus, any declaration of the marker key is an error
 (`NUMOSCOMPONENT016`), even one identical to the marker.
 
@@ -2299,10 +2318,10 @@ foreach (var (chunk, fire) in context.Chunks(simulation).WithFire())
 }
 ```
 
-A component field and a `[ChunkData]` property go through the same key checks. One key with two identical definitions
-is `NUMOSCHUNK012`, and one key with two different definitions is `NUMOSCHUNK011`. A component with a conflicting key
-generates nothing. The component accessors also share the name check with `[ChunkData]` accessors in the same
-namespace. The component diagnostics are:
+The generator checks field keys across the components of one compilation. One key with two identical definitions is
+`NUMOSCHUNK012`, and one key with two different definitions is `NUMOSCHUNK011`. A component with a conflicting key
+generates nothing. A conflict between two assemblies throws `InvalidOperationException` when the second one registers.
+The component diagnostics are:
 
 | ID                  | Severity | Raised when                                                                                         |
 |---------------------|----------|-----------------------------------------------------------------------------------------------------|
@@ -2326,121 +2345,128 @@ namespace. The component diagnostics are:
 An invalid mark under `NUMOSCOMPONENT005` is both marks on one field, a blank wire name, a `Codec` or `Count` setting,
 a `ref` field, or a fixed-size buffer.
 
-#### Reading and writing gas through the chunk view
+The generator ships inside the `Numos.API` package under `analyzers/dotnet/cs`. `Numos.API.Dangerous`,
+`Numos.Serialization`, and `Numos.Viewer` pass it on. Projects in this repository that reference `src/Numos.API` with a
+`ProjectReference` do not get it that way. They reference `src/Numos.API.Generators` directly with
+`OutputItemType="Analyzer"`, as `tests/Numos.API.Tests` does.
 
-A stage usually needs the gas state next to its own fields. The chunk view gives it read-only live spans, the same
-arrays that the dangerous view exposes:
+#### Reading gas through the chunk view
+
+A stage usually needs the gas state next to its own fields. The chunk view gives it read-only live spans:
 
 | Member                                  | Chunk view | Mixture page | Unit            |
 |-----------------------------------------|------------|--------------|-----------------|
 | `Temperature`                           | yes        | yes          | K               |
 | `Pressure`                              | yes        | yes          | Pa              |
 | `HeatCapacity`                          | yes        | yes          | J/K             |
-| `Moles(gasId)`, `HasGas(gasId)`         | yes        | yes          | mol             |
+| `Moles(gasId)`, `ColumnMoles(column)`   | yes        | yes          | mol             |
+| `IsVacuum`                              | yes        | no           | flag            |
 | `Classification`                        | yes        | no           | room ID         |
-| `MomentumX`, `MomentumY`, `MomentumZ`   | yes        | no           | kg·m/s          |
 
-Reads are always allowed during a stage. Writes go through `Edit()`. `chunk.Edit()` returns an
-`AtmosSolverChunkEditor` with writable `Temperature`, `Moles(gasId)`, and momentum spans. `page.Edit()` returns an
-`AtmosSolverGasMixturePageEditor` with `Temperature` and `Moles(gasId)`.
+Reads are always allowed during a stage. The spans are the chunk's own storage, so a read after a commit sees the new
+values. The view also gives the active-air list, the gas columns, `Version`, and `AirTopologyVersion`. Its in-chunk
+neighbor helpers are `ResolveNeighbors`, `IsBoundary`, and `NeighborDirections`. "Read gas from a stage" in
+[Using Numos](using.md#read-gas-from-a-stage) covers them.
 
-`Edit()` marks the chunk. When the stage returns, the pipeline repairs every marked chunk on the tick thread, in chunk
-grid order:
+### 12.4 How a stage writes gas state
 
-1. A sleeping chunk wakes, and its sleep timer restarts. A gas or temperature write through the facade does the same.
-2. Gas and momentum written into solid or void voxels are cleared.
-3. Pressure, heat capacity, and the vacuum flags are rebuilt with the arithmetic of `derived-refresh`.
-4. A voxel left without gas becomes vacuum, which zeroes its momentum.
-5. The chunk revision advances, and the mark is cleared.
+Gas, temperature, and the three caches (pressure, heat capacity, and the vacuum flag) must agree after every write.
+`advection`, `vacuum-cleanup`, and the thermal stages read the caches and do not recompute them, so one stale cache
+changes every later stage. A stage therefore writes gas and temperature through two calls only:
 
-A marked mixture page gets the pool's own refresh instead. Each allocated cell gets the pressure, heat capacity, and
-vacuum flag that its gas, temperature, and volume imply. Gas written into a free cell is cleared.
+- A chunk writer (`chunk.BeginWrite` or `page.BeginWrite`) commits changes inside one chunk or mixture page.
+- A transfer batch (`context.BeginTransfers`) moves gas and heat between cells in any chunk, simulation, or page.
 
-The repair runs after built-in stages too, and also when a stage throws, so a mark never outlives its stage. A stage
-that opened no editor pays one read of a flag on the tick scope. A stage that opened editors pays one pass over each
-opened chunk, whether or not it wrote anything. Until the repair, `Pressure` and `HeatCapacity` show the state from
-before the edit.
+Both run the same commit loop. It stores each voxel's moles and temperature and rebuilds its caches before the call
+returns, so no stage ever reads a stale cache. The built-in stages use the same two calls.
+[Using Numos](using.md#commit-gas-and-heat-with-a-chunk-writer) is the authoring guide. This section states the rules.
 
-`Edit()` is safe on `Parallel.For` workers when each worker edits its own chunks, as with chunk fields. Each repair
-reads only its own chunk, so the result does not depend on which worker made the edit. `Moles(gasId)` scans the
-chunk's short channel list. The read returns an empty span for a gas the chunk has never held. The editor creates the
-channel at the end of the list, as `AddGasToVoxel` does. A new channel enters the checkpoint and the state hash even if
-it stays zero.
+#### The commit rule
 
-Editor writes are not recorded. Replay re-runs the stage, so they must be deterministic, like field writes.
+A delta commit (`Apply`, `ApplyVoxel`, and the cells of a transfer batch that move gas) takes a mole change per gas
+and an energy `ΔE′` relative to the voxel's own temperature:
 
-### 12.4 Live storage through Numos.API.Dangerous
-
-Solvers with a measured need to avoid copying physical fields can opt into live storage from the same callback (§2.3
-covers what that gives up):
-
-```csharp
-simulation.World.Solvers.Register(
-    "fast-reaction",
-    context =>
-    {
-        AtmosSimulation simulation = context.Simulations[0];
-        foreach (AtmosChunkHandle handle in simulation.GetChunkHandles())
-        {
-            AtmosDangerousChunk chunk = simulation.Dangerous().GetChunk(handle);
-            Span<float> oxygen = chunk.GetGasChannel(0).Moles;
-            // Raw writes are unchecked. Repair affected caches/topology and call MarkChanged as required.
-        }
-    },
-    after: AtmosBuiltInSolvers.EulerFlow);
+```
+n_new   = n_old + Δn                                  // per column, in float
+C_new   = Σ max(n_new, 0) * Cv                         // GasPhysics.AddHeatCapacity, in column order
+ΔE′     = Q + Σ arrivals Δn * Cv * (T_in − T_old)      // heat added, plus what arriving gas brings
+T_new   = T_old + ΔE′ / C_new                          // GasPhysics.TemperatureAfterHeat
+P_new   = Σ n_new * T_new * R / V
 ```
 
-From an `AtmosSolverChunk` view, `chunk.Dangerous()` gives the same live chunk without a handle lookup. It is safe
-on `Parallel.For` workers. Custom fields stay on the safe view it came from. Reads of gas, temperature, momentum, and
-the caches are on the safe view too (§12.3), so a stage only needs the dangerous chunk for writes without repair or for
-the members below.
+Gas that leaves goes at `T_old`, so it adds nothing to `ΔE′`, and a drained voxel keeps its temperature bit for bit.
+The rule avoids the blend `(C_old * T_old + ΔE) / C_new`. In a nearly drained voxel that blend divides the rounding
+error of `C_old * T_old − Σ debits` by a near-zero heat capacity. The temperature can then be off by hundreds of
+kelvins.
 
-The dangerous view keeps what the chunk view leaves out:
+The other calls feed the same temperature rule:
 
-- Raw writable spans for gas, temperature, momentum, the caches, and `VoxelRoomMap`. Numos repairs none of these
-  writes.
-- `SleepTimer`, `ActiveAirIndices`, `RebuildActiveAirIndices`, `Wake`, `Sleep`, and `MarkChanged`.
-- The derived-state and neighbor helpers in the list further down.
-- Cell volumes of a mixture page.
+- `React` sets `ΔE′ = Q − Σ Δn * Cv * T_old` in column order, so `U = C * T` gains exactly the reaction heat `Q`. A
+  consumed gas leaves its sensible heat behind, and a produced gas takes its share from the mixture.
+- `ApplyHeat` and a transfer cell that only receives `Conduct` records keep their moles and read `C` from the cache.
+- `SetState` takes an internal energy `U` at a 0 K reference and stores `T = U / C`, with `C` summed in double. The
+  `euler-flow` write-back uses it with `U = E − K`.
 
-Standalone gas mixtures are pool cells, so they are not in `context.Chunks(simulation)`. Use
-`context.GasMixtures` for their pages. `page.Dangerous()` gives the live page storage plus a `Volumes` span, and
-`context.Dangerous().GetGasMixturePage(cell)` resolves one mixture. Raw writes there must keep each cell's pressure
-and heat-capacity caches equal to what its gas, temperature, and volume imply. `page.Edit()` keeps them equal for you.
+Phase change (§8.2) commits once per voxel with `ΔE′ = Σ n_c * ΔU_vap`, so the condensate leaves at `T_old`.
 
-The dangerous chunk also exposes the kernel's derived-state and neighbor helpers. They let a custom stage reuse the
-built-in arithmetic instead of copying it:
+Every commit reads `T_old` through `GetValidatedTemp`, and it never stores an invalid temperature. A result at or below
+0 K stores `DefaultTemperatureFallback`. A non-finite result keeps `T_old`. A mole result that is negative or not
+finite stores 0, and `React` also stores 0 for a positive result below 1e-10 mol.
 
-- `AtmosDangerousChunk.RefreshDerivedState()` rebuilds the pressure and heat capacity caches with the arithmetic of
-  `derived-refresh`. It also clears or sets `IsVacuum` per voxel, as the built-in refresh does.
-- `ResolveNeighbors`, `IsBoundary`, and `NeighborDirections` resolve the in-chunk neighbors of a voxel in the slot order
-  the built-in solvers use. `AtmosVoxelNeighborKind` classifies each slot as blocked, air, or void.
-- `context.Dangerous().ApplyVacuumCleanup(simulation)` runs the `vacuum-cleanup` pass on one simulation.
-- `AtmosParallel.Run` runs a phase on the scheduler the built-in stages use. `AtmosParallel.WorkerCount` is its worker
-  limit.
+A voxel whose moles sum to zero or less takes the vacuum branch. Its moles, pressure, and heat capacity become zero,
+its vacuum flag is set, and its `ClearOnVacuum` field values reset. Its temperature keeps its value, because no gas is
+left to hold another one. `ClearToVacuum` takes the same branch for one voxel, whatever it held. On a mixture page,
+`R / V` comes from each cell's own volume.
 
-A write through `Edit()` gets this refresh automatically. A stage that writes temperature through raw spans and runs
-before `advection` or `vacuum-cleanup` must itself refresh the caches that those stages read:
+#### Order and threading
 
-```csharp
-readonly struct RefreshAction(AtmosSolverChunks chunks) : IAtmosParallelAction
-{
-    public void Invoke(int index) => chunks[index].Dangerous().RefreshDerivedState();
-}
+A voxel's new state reads only that voxel, so the order of voxels and of range calls does not change a writer's
+result. Workers can commit disjoint ranges of one writer at the same time. A chunk has one open writer at a time.
 
-world.Solvers.Register(
-    "game/heater-refresh",
-    context =>
-    {
-        foreach (AtmosSimulation simulation in context.Simulations)
-        {
-            var chunks = context.Chunks(simulation);
-            // ...raw temperature writes through chunks[i].Dangerous() go here...
-            AtmosParallel.Run(chunks.Count, new RefreshAction(chunks));
-        }
-    },
-    before: AtmosBuiltInSolvers.VacuumCleanup);
-```
+A transfer batch must not depend on the worker that appended a record. `Apply` takes the direct records in append
+order, then each lane in storage order: grid chunks by simulation and position, then mixture pages by index. Each cell
+sums its debits and credits in that order, in double. The debits of one gas can add up to more than the cell holds.
+The batch then scales each of them by `held / requested`, so the cell cannot go negative and mass stays conserved. The
+batch reserves each lane's range in every target's entry buffer on the tick thread, in lane order. The scatter and the
+per-chunk commits then run in parallel, because no two ranges overlap.
+
+`AtmosParallel.Run` runs a custom stage's phase on the scheduler the built-in stages use, and
+`AtmosParallel.WorkerCount` is its worker limit. A phase must give the same result for any worker count and any item
+order.
+
+#### Revisions, wakes, and the sleep stamp
+
+A writer's `Complete()` and a batch's `Apply()` advance the revision of each chunk they wrote, once. A stage that
+changes a rollback chunk field without such a write calls `MarkChanged()`, which only advances the revision: it wakes
+nothing, leaves the sleep stamp alone, and cancels no sleep request. `Complete()` and `Apply()` also decide whether a
+sleeping chunk wakes:
+
+- A gas commit wakes a chunk that slept when the writer opened, under one condition. It must have stored a mole
+  amount or a temperature with different bits, or left a voxel without gas.
+- A heat-only commit (`ApplyHeat`, or a cell that only receives `Conduct` records) never wakes a chunk. Chunks with a
+  temperature difference across their face would otherwise keep waking each other and never sleep.
+- `ClearToVacuum` never wakes a chunk, so `vacuum-cleanup` can empty a chunk that just fell asleep.
+
+A write that leaves a sleeping chunk asleep moves its `SleepStamp` to the next odd value, once per writer or batch. A
+writer that only cleared voxels leaves the stamp alone. `euler-flow` and `advection` look at each chunk whose stamp
+turned odd and wake it when heat opened a pressure step across a face inside it (§5.6, §9).
+
+A stage asks for sleep with `RequestSleep()`. Numos applies the requests when the stage returns, simulations in tick
+order and chunks in grid order. A later commit in the same stage that changes the chunk by the wake test cancels the
+request. `RequestWake()` and a commit's wake run at once on the callback thread. On a worker they wait in a queue,
+which runs in grid order when the outermost `AtmosParallel.Run` returns or when the stage returns.
+
+#### Repairs, diagnostics, and checked mode
+
+Each check is a compare next to a load the commit loop already does. A repair is counted in an
+`AtmosCommitDiagnostics`, together with the moles and energy it created or removed. `Complete()` and `Apply()` return
+the counts, and `AtmosWorldSolverPipeline.GetCommitDiagnostics(stageName)` sums a stage's latest run.
+
+Rounding alone causes some repairs, such as a drained voxel that ends a few ulps below zero. With
+`AtmosWorldSolverPipeline.CheckedCommits` on, a repair larger than a relative error of 2⁻¹⁹ throws instead, and the
+message names the stage, chunk, voxel, and gas. A non-finite value always throws. So does an overdraw beyond rounding
+in an `AtmosOverdraw.Fail` batch. The default comes from the `Numos.CheckedCommits` `AppContext` switch, which the
+Numos test suites turn on. The switch is not state, so a run that throws nowhere gives the same bits with it on or off.
 
 ### 12.5 Stages that touch portals and docks
 
@@ -2455,27 +2481,35 @@ This stage replaces Numos' built-in portal and dock gas physics with its own:
 
 ```csharp
 // Disable Numos' own portal/dock gas physics world-wide. Cartesian flow keeps running unaffected.
-world.Solvers.SetEnabled(AtmosBuiltInSolvers.ExplicitGasTransport, false);
+world.Solvers.SetEnabled(NumosStages.ExplicitGasTransport, false);
 
 world.Solvers.Register(
     "game/custom-portal-gas",
     context =>
     {
+        AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
         foreach (AtmosNeighborEdge edge in context.Topology.GetOwnedEdges())
         {
             // edge.First and edge.Second are the two AtmosCellRef endpoints of one portal or dock link.
-            AtmosDangerousChunk first = context.Dangerous().GetChunk(edge.First);
-            AtmosDangerousChunk second = context.Dangerous().GetChunk(edge.Second);
-            // Read and mutate both endpoints directly to implement custom valve, filter, or reaction behavior.
-            // Skip solid/void endpoints, call Wake() on anything you change, and share one per-tick limiter
-            // across a cell's links; the rest of this section explains why.
+            // TryGetTransferCell returns false for a solid or void endpoint, which then moves nothing.
+            if (!context.TryGetTransferCell(edge.First, out AtmosTransferCell first) ||
+                !context.TryGetTransferCell(edge.Second, out AtmosTransferCell second))
+            {
+                continue;
+            }
+
+            // Compute the request from the state at the start of the run, then append it. The batch commits
+            // every record at once, so no link sees another link's result.
+            transfers.Move(first, second, oxygenId, ValveRequest(edge, context));
         }
+
+        transfers.Apply();
     },
     new AtmosNeighborSelection(
         "game/custom-portal-gas/v1",
         includeCartesian: false, // this solver only ever cares about explicit links, not ordinary walls
         static link => (link.Flags & ExplicitLinkFlags.GasTransport) != 0),
-    after: AtmosBuiltInSolvers.EulerFlow);
+    after: NumosStages.EulerFlow);
 ```
 
 `AtmosNeighborSelection` has two knobs. Picking the wrong one is the most common mistake.
@@ -2499,26 +2533,24 @@ folds it into world state hashing. Two builds that use the same key must agree o
 key (`"v1"` → `"v2"`) when you change what a selection includes. A reused key on a semantically different selection
 makes a restored checkpoint compile the wrong topology.
 
-`GetOwnedEdges()` is a convenience. It re-derives current chunk membership on every call and visits each physical
-adjacency exactly once. This suits a *conservative* transfer, where gas removed from one endpoint is added to the
-other exactly once, whichever endpoint you started from. A performance-sensitive tiled solver should instead call
-`context.Topology.GetChunk(simulation, chunk)` once per chunk and then `GetNeighbors(voxelIndex)` per voxel. That
-enumerable is allocation-free and does not re-derive chunk membership on every voxel.
+`GetOwnedEdges()` re-derives current chunk membership on every enumeration and visits each physical adjacency
+exactly once. This suits a *conservative* transfer, where gas removed from one endpoint is added to the other exactly
+once, whichever endpoint you started from. It returns a struct enumerable. A `foreach` over an explicit-only view
+allocates nothing, and the Cartesian walk copies the simulation list and each simulation's chunk handles once. A
+performance-sensitive tiled solver should instead call `context.Topology.GetChunk(simulation, chunk)` once per chunk
+and then `GetNeighbors(voxelIndex)` per voxel. That enumerable is allocation-free and does not re-derive chunk
+membership on every voxel.
 
-The compiled topology describes only structural adjacency, so two obligations stay with you:
-
-- Solid and void cells still appear as neighbors. A portal endpoint in a wall or a vacuum voxel is still a
-  valid edge in `GetOwnedEdges()`. Numos' own transport stages check `VoxelRoomMap` before moving anything. A
-  custom stage needs the same guard, or it will inject gas into a solid voxel.
-- Waking is your job after a raw write. A write through `chunk.Edit()` wakes the chunk for you (§12.3). If your stage
-  mutates gas or heat through `Numos.API.Dangerous` (see §2.3), call `Wake()` on every chunk you changed. Nothing else
-  notices a raw span write. A chunk that was asleep before your mutation stays marked asleep unless you wake it, so
-  Numos never re-evaluates its new pressure.
+The compiled topology describes only structural adjacency. Solid and void cells still appear as neighbors, so a
+portal endpoint in a wall is still a valid edge in `GetOwnedEdges()`. `context.TryGetTransferCell` returns `false` for
+such an endpoint, so a stage that resolves its cells that way cannot move gas into a solid voxel. A transfer batch also
+keeps the caches current and wakes each sleeping chunk whose gas it changed (§12.4).
 
 If your stage moves gas or energy across a link, treat a cell with multiple explicit neighbors the way the built-in
-stage does. Compute every edge's request from one unchanged snapshot of the tick's starting state. Apply a single
-shared limiter per `(cell, gas)` pair, so the sum of everything leaving a cell this tick cannot exceed what it had.
-Only then write the results.
+stage does. Compute every edge's request from one unchanged snapshot of the tick's starting state. Cap everything
+that leaves one cell for one gas with a single shared limiter, so the sum cannot exceed what the cell had. Then commit
+the results. A transfer batch does the last two steps. It reads each cell's moles when `Apply` starts, scales the
+debits of an overdrawn cell and gas, and commits every record at once.
 
 A cell can have any number of portals attached to it, while a Cartesian voxel has at most six neighbors. A naive loop
 that reads one edge, writes it, and moves to the next lets the first edge drain a shared cell dry and starve every
@@ -2547,19 +2579,17 @@ with theirs:
 ### 12.6 Reading velocity, momentum, and flow cost from a stage
 
 Velocity is derived, not stored. A custom stage that wants it reads momentum and divides by the voxel's gas mass,
-which is what `AtmosSimulation.GetVoxelVelocity` and `AtmosChunkSnapshotFields.Velocity` do for you from outside a
-tick. Inside one, the chunk view has `MomentumX`, `MomentumY`, and `MomentumZ` as read-only live spans next to the
-other physical fields (§12.3), in kg·m/s for the voxel's whole gas content. A vacuum voxel must end the tick with zero
-momentum (the Euler stage asserts it in debug builds). Writes through `chunk.Edit()` keep that rule, because the repair
-zeroes the momentum of every voxel left without gas. Raw writes through the dangerous view (§12.4) must keep it
-themselves. Neither kind is recorded, so both only replay as deterministic solver work. `SetVoxelMomentum` through the
-facade follows the same invariant by ignoring writes to empty voxels. A call from a callback is applied but not
-recorded.
+which is what `EulerMomentum.GetVelocity` and `EulerMomentum.TryGetVelocity` do for you from outside a tick. Inside
+one, a stage reads the `EulerMomentum` fields through the chunk view like any chunk field (§12.3), in kg·m/s for the
+voxel's whole gas content. `TryGet` reads a field without creating storage, and a chunk without storage for an axis
+has zero momentum on it. A vacuum voxel must end the tick with zero momentum (the Euler stage asserts it in debug
+builds). The component clears on vacuum, so a commit that leaves a voxel without gas zeroes its momentum. Momentum
+writes from a stage are not recorded, so they only replay as deterministic solver work.
 
-`AtmosSimulation.LastFlowDiagnostics` is the cost report of the latest `euler-flow` run (§5.7): substeps, simulated
+`simulation.GetLastFlowDiagnostics()` is the cost report of the latest `euler-flow` run (§5.7): substeps, simulated
 seconds, whether the cap engaged, the largest Courant number and signal speed, and the repair counters. It keeps its
 values on the ticks between runs. It is a measurement, not state: zero before the first run, under the legacy model,
-and after a restore. A stage that runs after `euler-flow` can read it to scale its own work by the gas time the run
+after a restore, and after a configuration change. A stage that runs after `euler-flow` can read it to scale its own work by the gas time the run
 actually covered when the cap engaged.
 
 ---
@@ -2570,9 +2600,9 @@ Numos has no networking layer. It provides the pieces a host can build replicati
 
 - `AtmosChunkSnapshot` is a detached copy of a chunk's state: grid position, dimensions, pressure, heat capacity,
   temperature, per-gas moles, classification, sleep state, and optionally rollback `ChunkField<T>` storage. Snapshots
-  carry a chunk version, so a host can skip chunks that have not changed since the last send. Requesting
-  `AtmosChunkSnapshotFields.Velocity` adds per-voxel velocity arrays. Numos derives them from momentum and gas mass at
-  capture time. Momentum itself is only in checkpoints.
+  carry a chunk version, so a host can skip chunks that have not changed since the last send. Momentum is a rollback
+  chunk field, so a snapshot with `AtmosChunkSnapshotFields.SolverArrays` carries it, and
+  `EulerMomentum.TryGetVelocity` derives the per-voxel velocity from it and the gas.
 - Checkpoints and recordings (see [deterministic_replay.md](deterministic_replay.md)) describe a full continuation
   state plus the external operations since it. `Numos.Serialization` encodes them in the versioned `.numos` binary
   format. Replaying operations against a shared checkpoint is an alternative to streaming voxel state.
@@ -2615,14 +2645,16 @@ The host owns wire serialization of individual snapshots, transport, quantizatio
   wake that chunk. Under the legacy model the same face is one-way for a tick instead: a sleeping chunk publishes no
   boundary events until a transfer has woken it.
 - Sleep is pressure-driven. Thermal diffusion can update a sleeping neighbor across a boundary, but a temperature
-  gradient alone does not wake a chunk or keep its thermodynamics stage running.
+  gradient alone does not wake a chunk or keep its thermodynamics stage running. The heat wakes the chunk once the
+  pressure step it causes inside the chunk passes the transport stage's threshold: `WakePressureDelta` under Euler
+  (§5.6), `SleepEpsilon` under legacy (§9). Heat that reaches every voxel of a sleeping chunk alike opens no step, so
+  it stays there until something else wakes the chunk.
 - Legacy boundary flow has no shared limiter. Inside a chunk, the conductance limiter (§6.2) bounds a voxel's total
   outflow. Across chunk faces, each face is only capped at the source's inventory on its own, and the intra-chunk
   outflow has already been applied, so an edge or corner voxel can request more than it holds when
-  `BulkFlowCoefficient` approaches 0.5. At the default 0.125 the total stays well below inventory.
-- Unused configuration fields. `MaxPressureTransferFractionPerNeighbor`, `AccumulatorWakeThreshold`,
-  `AccumulatorMaxAliveTicks`, and `SpaceTemperature` are captured, normalized, and checkpointed but not read by any
-  built-in solver.
+  `BulkFlowCoefficient` approaches 0.5. The transfer batch then scales the voxel's requests down to what it holds
+  (§6.5), so mass stays conserved. The faces split the gas by request, not by the limiter of §6.2. At the default
+  0.125 the total stays well below inventory.
 - Per-tick chunk ordering. Every world tick builds each simulation's chunk array by sorting the chunk map by grid
   position and copying it (`OrderBy(...).ToArray()`). With many chunks that is an O(n log n) sort and an array
   allocation per simulation per tick.
@@ -2635,9 +2667,18 @@ To implement this system in another engine or language, start from these pieces:
 
 - `AtmosWorld` and `AtmosSimulation`: the supported public facade (`Numos.API`).
 - `AtmosKernel`: the internal per-simulation lifecycle and tick context.
-- `Numos.CoreSim.Solvers`: the physics stages and shared solver math (`AtmosSolverMath`).
-- `Numos.CoreSim.Solvers.Pipeline`: the stage framework. It holds the execution context, the built-in stage table and
-  schedule, solver data and chunk field storage, boundary event batches, and parallel phases.
+- `Numos.Solvers`: the built-in stages and their boundary event batches. `Numos.Solvers.Transport` holds the chunk
+  view, gas property table, schedule, and pressure and diffusion helpers that the transport and thermal stages share.
+- `Numos.CoreSim.Solvers`: the solver math that the kernel itself uses (`AtmosSolverMath`), such as gas injection.
+  It also holds the derived-state refresh that restores and configuration changes run, and the commit loops behind
+  `AtmosChunkWriter`. `GasPhysics` in `Numos.CoreSim` holds the heat capacity and temperature rules that the
+  commits use. `TransportPhysics` in `Numos.Solvers.Transport` holds the conduction, bulk-flow, and diffusion rules of
+  the built-in stages.
+- `Numos.CoreSim.Solvers.Pipeline`: the stage framework. It holds the execution context, the rate and tick
+  conversions, solver data and chunk field storage, and parallel phases.
+- `AtmosWorldSolverPipeline`: the world pipeline in `Numos.API`. `AtmosSolverLayoutCatalog` holds the layouts that a
+  world can start with. The stage names and the two Numos layouts are `NumosStages` and `NumosLayouts` in
+  `Numos.Solvers`.
 - `AtmosChunk`: the parameterized voxel grid.
 - `AtmosConfig`: all tunable parameters.
 - `GasChannel` and `GasProperties`: simulation data structures.
@@ -2661,13 +2702,14 @@ To implement this system in another engine or language, start from these pieces:
 
 At 16×16×16 with one gas:
 
-- Per chunk: about **140 KB** for `VoxelRoomMap`, `TotalPressure`, `Temperature`, `TotalHeatCapacity`,
-  `MomentumX/Y/Z`, `IsVacuum`, `ActiveAirIndices`, and one `GasChannel`, excluding smaller metadata.
-  The three momentum arrays account for 48 KB of that.
+- Per chunk: about **92 KB** for `VoxelRoomMap`, `TotalPressure`, `Temperature`, `TotalHeatCapacity`, `IsVacuum`,
+  `ActiveAirIndices`, and one `GasChannel`, excluding smaller metadata.
+- Per chunk with moving gas: +48 KB for the three `EulerMomentum` fields. `euler-flow` creates them the first time a
+  voxel in the chunk moves.
 - Per additional gas: +16 KB.
-- 512 chunks (8×8×8 grid): about **70 MB** before metadata.
-- Checkpoints copy the same per-voxel arrays, so each voxel costs 28 bytes of built-in chunk state there (12 of them
-  momentum) plus 4 bytes per gas channel.
+- 512 chunks (8×8×8 grid): about **46 MB** before metadata, or **70 MB** when every chunk holds moving gas.
+- Checkpoints copy the same per-voxel arrays, so each voxel costs 16 bytes of built-in chunk state there, plus 4 bytes
+  per gas channel and 12 bytes when its chunk has momentum fields.
 - The Euler stage adds scratch per *active* chunk, pooled and reused across ticks rather than per chunk registered:
   two conserved buffers of 72 bytes per voxel (primitive state, energy, mass, moles, heat capacity, momentum) plus
   4 bytes per voxel per gas row in each, so about 600 KB plus 32 KB per gas for a 16³ chunk, and two 4 KB face masks.

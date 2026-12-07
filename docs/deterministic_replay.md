@@ -53,8 +53,8 @@ bool matches = world.ComputeStateHash() == expected;
 checkpoint. Restore keeps simulation objects that match the checkpoint. It disposes simulations that the checkpoint
 lacks. It recreates a missing simulation with its recorded identifier.
 
-Custom world solver names, kinds, and neighbor-selection keys are part of checkpoint compatibility. The whole stage list
-is part of the world state hash. So is any `[NumosSerialize]` state a class solver holds (see "Solver state is
+World solver names, kinds, solver types, and neighbor-selection keys are part of checkpoint compatibility. The whole
+stage list is part of the world state hash. So is any `[NumosSerialize]` state a class solver holds (see "Solver state is
 checkpointed and recorded" below). Numos adds a missing `[AtmosSolver]` stage from the solver catalog by its name.
 Register matching delegates and host instances before you restore or replay a checkpoint that uses them, because Numos
 cannot create those.
@@ -80,9 +80,9 @@ world.ReplayTo(start, recording.Operations, recording.Head);
 world.ResumeRecording(); // Replay ended at the unchanged stopped head, so the same recording can continue.
 ```
 
-`AtmosSimulation.CaptureCheckpoint()` and `RestoreCheckpoint()` still exist. They cover only the grid: chunks and
-rollback solver arrays. Restoring one leaves world time, configuration, and solver enablement alone. It is a quick
-rollback for a lone grid, not a replay starting point.
+`AtmosSimulation.CaptureCheckpoint()` and `RestoreCheckpoint()` still exist. They cover only the grid: chunks,
+rollback solver arrays, and the simulation's components. Restoring one leaves world time, configuration, solver
+enablement, and stage schedules alone. It is a quick rollback for a lone grid, not a replay starting point.
 
 Numos rejects a grid-only restore in three cases. The first is while the world is recording or replaying. The second is
 when the world has other simulations or explicit links, because those links could point at chunks that no longer exist.
@@ -167,17 +167,17 @@ grid's data:
 | State                 | Where      | Checkpoint behavior                                                                                                                                                        |
 |-----------------------|------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Timeline              | World      | Captures the completed tick and last semantic operation sequence.                                                                                                          |
-| Applied configuration | World      | Captures normalized scalar settings, ordered gas definitions, and immutable solver configurations. Gas IDs keep their existing index meaning; restore does not remap them. |
-| Solver pipeline       | World      | Captures names, custom/built-in kinds, execution order, enable flags, and neighbor-selection keys. Restore installs the layout, creating built-in and catalog stages.     |
+| Applied configuration | World      | Captures normalized scalar settings, ordered gas definitions with their gas components, and immutable solver configurations. Gas IDs keep their existing index meaning. Restore does not remap them. |
+| Solver pipeline       | World      | Captures names, catalog/host kinds, catalog solver types, execution order, enable flags, and neighbor-selection keys. Restore installs the layout, creating catalog stages. |
 | Tick rate             | World      | Captures `TickRate`. |
 | Stage schedule        | World      | Captures each stage's interval, next due tick, and last run tick. |
 | Solver state          | World      | Captures every class solver's `[NumosSerialize]` members and the schema fingerprint of its type, keyed by solver name in pipeline order. Delegates and solvers without marked members have no entry. |
-| Simulation components | World      | Captures every `[SimulationComponent]` instance as its simulation, key, `[NumosSerialize]` members, and schema fingerprint, by simulation and then ordinal key.            |
 | Membership, topology  | World      | Captures simulation registry generations, link-set slots in every lifecycle state, and the applied topology version.                                                       |
 | Gas mixtures          | World      | Captures the mixture pool's pages, cell volumes, slot generations, and allocation flags.                                                                                   |
-| Chunk storage         | Simulation | Captures position, dimensions, awake state, sleep timer, classifications, temperatures, per-voxel momentum (three components), valid gas channels, and per-voxel moles.    |
+| Chunk storage         | Simulation | Captures position, dimensions, awake state, sleep stamp, classifications, temperatures, valid gas channels, and per-voxel moles.                                            |
 | Continuation caches   | Simulation | Captures pressure, heat capacity, and the valid active-air prefix exactly. Disabled stages and sleeping chunks can leave meaningful cached state behind.                   |
 | Solver arrays         | Simulation | Captures `ChunkField<T>` storage registered with `rollback: true`: keys, exact element types, lengths, and values. Transient and private fields are excluded.              |
+| Simulation components | Simulation | Captures every `[SimulationComponent]` instance as its key, `[NumosSerialize]` members, and schema fingerprint, in ordinal key order.                                       |
 | Pooled storage        | Simulation | Copies only valid entries. Pool capacity and unused array tails are not simulation state.                                                                                  |
 
 `AtmosChunkSnapshot` is for presentation and replication reads. It is not a continuation checkpoint. Checkpoints use full
@@ -185,8 +185,8 @@ detached copies. The current implementation has no copy-on-write storage, delta 
 `AtmosSimulationCheckpoint.PayloadBytes` reports bytes in copied chunk and solver arrays. It excludes managed object
 headers and field names.
 
-The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 19. The grid schema inside it is format
-version 12, compatibility version 6. Replay is experimental, so Numos rejects older in-memory checkpoint schemas instead
+The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 20. The grid schema inside it is format
+version 13, compatibility version 7. Replay is experimental, so Numos rejects older in-memory checkpoint schemas instead
 of translating them. The version history is:
 
 - World 6 added the reference and per-gas molar masses to the configuration section.
@@ -194,7 +194,7 @@ of translating them. The version history is:
   comes a count, then each entry's key followed by its payload. Before version 7 the count was always zero.
 - World 8 gave every explicit link an area fraction. It is one float after the link's flags, in link-set slots and in
   `CreateAtmosLinkSetOperation` payloads. Numos writes NaN when the link defers to
-  `EulerFlowConfig.DefaultLinkAreaFraction`. Registration never accepts NaN as a value, so the marker cannot collide. The
+  `GasTransportConfig.DefaultLinkAreaFraction`. Registration never accepts NaN as a value, so the marker cannot collide. The
   hash covers the fraction the same way.
 - Grid 7 added the three per-voxel momentum arrays to every chunk. Numos hashes them like any other chunk array, so the
   compatibility version moved with them.
@@ -224,17 +224,52 @@ of translating them. The version history is:
   component entry also carries the `SchemaFingerprint` of the type that wrote it.
 - World 19 and compatibility 6 hash state with XxHash3 (64-bit, seed 0). The wire layout is the same as World 18. No
   older digest matches, so Numos rejects the older data.
+- World 20, grid 13, and compatibility 7 store the reaction ignition state as the `numos/gas-reactions/ignition` chunk
+  component, so the four ignition field keys changed. Opcode 15 is gone. A host ignition records a wake and two chunk
+  field writes.
+- The same versions store the `euler-flow` state as components. Per-voxel momentum is the
+  `numos/euler-flow/momentum` chunk component, and the momentum scale is the `numos/euler-flow/acoustic` chunk
+  component. The settle count and the sweep phase are the `numos/euler-flow/counters` simulation component. The chunk
+  checkpoint has no momentum arrays, and the grid checkpoint has no Euler counters. Opcode 13 (`SetVoxelMomentum`) is
+  gone, and `SetVoxelMixtureOperation` carries no momentum. A host momentum write records a chunk field write per axis.
+- The same versions move the simulation components from the world checkpoint into each grid checkpoint's
+  `SimulationComponents` list. `AtmosWorldCheckpoint.SimulationComponents` is a view of those lists.
+- The same versions replace the chunk's sleep timer with its sleep stamp. The stamp moves to the next even value
+  when the chunk falls asleep and to the next odd value when a write leaves it asleep, and it never resets. The sleep
+  timer of the transport stages is the `numos/transport/sleep` chunk component, which every wake clears.
+  `vacuum-cleanup` stores the stamp it last covered in the `numos/vacuum-cleanup/coverage` chunk component, and
+  covers a sleeping chunk when the two differ. `euler-flow` and `advection` store the stamp they last looked at in the
+  `numos/transport/heat-check` chunk component, so every chunk that fell asleep in either layout carries it.
+- The same versions move `SleepDelay`, `SleepEpsilon`, `BulkFlowCoefficient`, `DefaultDiffusionCoefficient`, and
+  `VacuumThreshold` from the configuration fields to the `numos/gas-transport` solver configuration
+  (`GasTransportConfig`). A configuration without that entry runs with `GasTransportConfig.Default`. They also move
+  `ThermalConductance` and `CondensationRateFactor` to the `numos/thermal` solver configuration (`ThermalConfig`), with
+  the same fallback to `ThermalConfig.Default`. `FlameSpeedScale`, `MinimumFlameSpeed`, `IgnitionTransferEnabled`,
+  `TransferSeedFraction`, and `DefaultThermalConductivity` move into the `numos/gas-reactions` solver configuration
+  (`GasReactionConfig`), after its reaction lists. Without an entry they take the defaults of `GasReactionConfig.Default`.
+- The same versions move the default link area fraction from `EulerFlowConfig` to `GasTransportConfig`, and the
+  `EulerFlowConfig` key becomes `numos/euler-flow`. The configuration drops `SpaceTemperature`,
+  `MaxPressureTransferFractionPerNeighbor`, `AccumulatorWakeThreshold`, and `AccumulatorMaxAliveTicks`.
+- The same versions reduce the solver kinds to `AtmosWorldSolverKind.Catalog` and `AtmosWorldSolverKind.Host`. The
+  Numos stages are catalog entries with their neighbor selection key, and each catalog entry stores its `SolverType`.
+- The same versions write each gas's components after the gas list of the gas registry (see "Gas components in the
+  file"). A gas with no components writes a count of zero, so every configuration payload and world hash moved.
+- The same versions drop `DiffusionCoefficient`, `ThermalConductivity`, `BoilingPoint`, `CondensationEnabled`, and
+  `MolarEnthalpyOfVaporization` from `GasProperties`. `Numos.Solvers` holds them in the `numos/gas/transport`
+  (`GasTransportProperties`) and `numos/gas/phase-change` (`GasPhaseChange`) gas components.
 
-`AtmosWorldCheckpoint.BuiltInSchemaFingerprint`, next to `CurrentFormatVersion`, pins one combined fingerprint over
-every generated state type in `Numos.CoreSim` and `Numos.API` (see "Schema fingerprints flag state saved with another
-shape"). A new, removed, or changed member in a checkpoint, configuration, or built-in solver type changes the value.
-`SchemaFingerprintTests.BuiltInSchemas_MatchThePinnedFingerprint` then fails. The pin exists so that no format change
-merges without a decision about the version. When the test fails:
+`AtmosWorldCheckpoint.SchemaFingerprint`, next to `CurrentFormatVersion`, pins one combined fingerprint over every
+generated state type in `Numos.CoreSim` and `Numos.API` (see "Schema fingerprints flag state saved with another
+shape"). A new, removed, or changed member in a checkpoint or configuration type changes the value.
+`SchemaFingerprintTests.EngineSchemas_MatchThePinnedFingerprint` then fails. The state types in `Numos.Solvers` have
+their own pin in `SolversSchemaFingerprintTests.SolverSchemas_MatchThePinnedFingerprint`, a constant in the test
+project that no checkpoint stores, and the steps below apply to it the same way. The pin exists so that no
+format change merges without a decision about the version. When the test fails:
 
 1. Decide whether `CurrentFormatVersion` moves. It moves when an older file would replay differently, or when the
    hashes stored in that file would no longer match (see World 16 above).
 2. If it moves, add a line to the list above.
-3. Set `BuiltInSchemaFingerprint` to the value in the failure message.
+3. Set the pin to the value in the failure message.
 
 ### Checkpoints are generated from the live types
 
@@ -307,8 +342,9 @@ Configuration scalars and gas properties use the same schema, but they live on o
   `AtmosConfig` and runs it through `CreateSnapshot()`. A loaded value therefore gets the same normalization as a live
   one. Solver configurations follow as their own keyed section. A new setting also needs normalization in the
   `AtmosConfigSnapshot` constructor and a snapshot property. `ConfigStateFieldTests` fails until both exist.
-- Gas properties are `GasProperties` fields. The registry writes each gas by value in gas-ID order. A `GasProperties`
-  field on any other schema type is a reference and writes only the name.
+- Gas properties are `GasProperties` fields. The registry writes each gas by value in gas-ID order, then the gas
+  components of each gas (see "Gas components in the file"). A `GasProperties` field on any other schema type is a
+  reference and writes only the name.
 
 Equality compares floats bitwise, the way the hash sees them. So `0f` and `-0f` count as different values. Fields carry
 ids and lengths, so a reader skips ids it does not know and leaves missing ones at their default. Files therefore still
@@ -333,18 +369,25 @@ Some data stays outside the checkpoint:
   data. Solvers reacquire them on each callback, and the key's factory rebuilds them from authoritative inputs.
   Per-simulation state that must survive a restore goes in a `[SimulationComponent]` class (see "Simulation components
   are per-simulation solver state").
+- `context.SleepRevision` is a process value, not state. Every restore advances it, so a stage that keeps the last
+  value it saw in a `[NumosIgnore]` field runs its next scan after a restore. The scan reads the checkpointed sleep
+  stamps, so the live run and a replay give the same result. `vacuum-cleanup` and `euler-flow` skip their scans this
+  way.
 - `ChunkField<T>` storage registered without `rollback: true` is transient. Restore discards it.
 - Profiling values, recorder bookkeeping, object identities, chunk generations, and presentation revisions are not
-  authoritative simulation state. `AtmosSimulation.LastFlowDiagnostics` is one of these: a restore zeroes it.
-- The `euler-flow` stage carries the chunks' momentum arrays, the settle count, and the sweep phase between ticks, and
-  the checkpoint holds all three. The sweep phase is a counter in [0, 6) that advances once per substep and picks the
+  authoritative simulation state. The `euler-flow` diagnostics (`GetLastFlowDiagnostics`) are one of these. They live
+  in solver data, so a restore zeroes them.
+- The `euler-flow` stage carries momentum, the momentum scale, the settle count, and the sweep phase between ticks. The
+  first two are chunk components and the last two are the `numos/euler-flow/counters` simulation component, so the
+  grid checkpoint holds all four. The sweep phase is a counter in [0, 6) that advances once per substep and picks the
   axis order. Its pooled buffers and activated chunks are rebuilt on every run from the checkpointed state, so a
   restored world sweeps exactly as the original run did.
 
-A transfer between a container and a voxel records both sides. The voxel side is a `SetVoxelMixtureOperation`. Its
-state includes the voxel's momentum, which the kernel zeroes when the write empties the voxel. The container side is a
-`SetGasMixtureOperation`. A custom solver must not depend on uncheckpointed closure state if its result needs to replay
-deterministically.
+A transfer between a container and a voxel records both sides. The voxel side is a `SetVoxelMixtureOperation`. The
+container side is a `SetGasMixtureOperation`. Neither operation carries chunk fields. A mixture write that leaves no gas resets the
+`ClearOnVacuum` fields of the voxel or cell. Replay of either operation does the same when no recorded amount is
+positive, so it reaches the same field values. A custom solver must not depend on uncheckpointed closure state if its
+result needs to replay deterministically.
 
 Store persistent per-chunk solver state in a `ChunkField<T>` registered with `ChunkField<T>.Register(key, rollback: true)`.
 Numos then captures and restores it automatically. A rollback field needs a stable key and elements that contain no
@@ -365,8 +408,8 @@ on `AtmosSimulation`, and those writes are recorded (see "Write chunk data from 
 `AtmosSimulation.Dangerous().GetChunkField` bypasses recording. Use that view only to seed state before the starting
 checkpoint. Creating a rollback field's storage changes the next checkpoint and state hash.
 
-Numos cannot see a write through a Dangerous view, but it can see the view handed out. While a world records,
-`Dangerous().GetChunk` and `Dangerous().GetChunkField` count each view they hand to host code outside a tick.
+Numos cannot see a write through a Dangerous array, but it can see the array handed out. While a world records,
+`Dangerous().GetChunkField` counts each array it hands to host code outside a tick.
 `AtmosWorld.UnrecordedAccessCount` reports the count since `StartRecording`, and
 `AtmosWorldRecording.UnrecordedAccessCount` keeps the value from the capture. A nonzero count means replay may not
 match the original run. A read-only use also counts, and access from a solver callback does not. The count is not part
@@ -499,7 +542,7 @@ replay than it did live.
 
 The cost is two hashes of each stateful solver's marked members per recorded tick. For settings and counters this is
 negligible. Three solvers with a few scalars each added about 0.15 µs to a tick and allocated nothing. A solver that
-marks a large array hashes all of it twice a tick while recording. Keep bulky per-voxel state in a `[ChunkData]` field
+marks a large array hashes all of it twice a tick while recording. Keep bulky per-voxel state in a chunk field
 instead. A 64-bit hash finds edits, so Numos would miss a change that hashes the same as the baseline. The world state
 hash relies on the same digest.
 
@@ -516,9 +559,9 @@ with one instance per simulation and key. A stage reaches it with `context.Get<T
 `simulation.GetComponent<T>()`. The rules that differ from solver state come from the fact that a component can come
 and go:
 
-- The checkpoint's `SimulationComponents` list holds one entry per component that exists: simulation, key, payload,
-  and schema fingerprint. Entries are ordered by simulation, then by ordinal key, so two worlds that hold the same
-  components hash the same.
+- Each grid checkpoint's `SimulationComponents` list holds one entry per component the simulation holds: key,
+  payload, and schema fingerprint. Entries are in ordinal key order, so two simulations that hold the same components
+  hash the same. `AtmosWorldCheckpoint.SimulationComponents` lists the entries of every grid with its simulation.
 - Restore validates every entry first. An unknown key fails the restore with an `ArgumentException` that names the key
   and points at `NumosModule.EnsureRegistered()`. In the phase that can fail, Numos restores an existing instance in
   place, creates a missing one from `SimulationComponentCatalog`, and drops one the checkpoint lacks. A later failure
@@ -530,30 +573,38 @@ and go:
   operation has been recorded for it yet, so replay never sees it.
 - A component that a stage or a solver command creates or changes is derived. Numos takes its baseline when the tick
   or the command ends.
-- Destroying a simulation drops its components. `AtmosSimulation.RestoreCheckpoint` restores only the grid, so it is
-  rejected while the simulation holds a component.
+- Destroying a simulation drops its components. `AtmosSimulation.RestoreCheckpoint` restores them with the same
+  rules and the same two phases. The restore keeps the world's tick and stage schedules, so a component whose stage
+  counts ticks continues from the restored count.
 
 ## Restore validates the receiving world
 
 `AtmosWorld.RestoreCheckpoint` replaces state only in a compatible, idle world. It validates the checkpoint format, the
-gas registry, and the solver pipeline's custom stages. For each simulation it validates the identity, the fixed chunk
+gas registry, and the solver pipeline's stages. For each simulation it validates the identity, the fixed chunk
 dimensions, and the unique chunk positions.
 
-A custom solver name is a promise from the host that the receiving world has the same deterministic implementation.
+A host stage name is a promise from the host that the receiving world has the same deterministic implementation.
 World services are part of that promise. Restore leaves whatever the host registered in place, so a service whose
 answers feed simulation state must behave the same in the receiving world.
 
-Numos can create every built-in stage by name, so restore installs the checkpoint's whole layout (order, enabled flags,
-and intervals). A legacy archive therefore restores into a world that starts on the Euler stages, and the world runs
-the legacy stages afterwards. The custom stages are checked by name. Their order may differ:
+Each checkpoint entry is a catalog stage, which the world created from an `AtmosSolverCatalog` entry, or a host stage,
+which the host registered with `Register`. The built-in stages are catalog stages. Numos can create every catalog stage
+by name, so restore installs the checkpoint's whole layout (order, enabled flags, and intervals). A checkpoint stores
+that stage list and not the `AtmosSolverLayout` that the world started with, so a restore never reads
+`AtmosSolverLayoutCatalog`. A legacy archive therefore restores into a world that starts on the Euler stages, and the
+world runs the legacy stages afterwards. The stages are checked by name. Their order may differ:
 
-- A custom stage that both have keeps its existing instance. Its neighbor-selection key must match.
-- A custom stage that only the checkpoint has must be in `AtmosSolverCatalog`. Numos adds it, and its catalog entry
-  must declare the checkpoint's neighbor-selection key. The stage gets the world's kept instance when the world had the
-  stage before, and a new instance otherwise. Numos reads its constructor state with the checkpoint's gas registry.
-  The message of a missing name lists every name the catalog lacks.
+- A world stage with the name of an entry must have the entry's kind, because the layout keeps it.
+- A catalog entry stores the full name of its solver class (`Type.FullName`). The world's stage, or the catalog entry
+  when the world lacks the stage, must have that class and the entry's neighbor-selection key. Numos adds a missing
+  stage with the world's kept instance when the world had the stage before, and a new instance otherwise. Numos reads
+  its constructor state with the checkpoint's gas registry.
+- A renamed or moved solver class therefore breaks the restore of every saved archive that holds its stage. The
+  descriptor rejects a generic solver class, because its full name holds the assembly versions of its type arguments.
+- A host entry needs a registered host stage with the same neighbor-selection key. Numos cannot create one.
+- The message of a missing stage lists every host stage the world lacks and every catalog name the catalog lacks.
 - Numos removes a catalog stage that only the world has. The world keeps its instance.
-- A stage registered with `Register` that only the world has fails the restore. Only `Unregister` removes such a stage.
+- A host stage that only the world has fails the restore. Only `Unregister` removes such a stage.
 
 Each failure is an `ArgumentException`. Numos validates everything it can before it changes anything, including the
 framing of each solver state payload. The restore then runs in two phases, so a restore that fails before
@@ -651,8 +702,7 @@ state. Numos fixes the order wherever concurrent scheduling could otherwise beco
 
 - Solver stages run in their configured pipeline order.
 - Each tick receives chunks ordered by grid X, then Y, then Z.
-- `derived-refresh` computes each voxel from that voxel's own gas and temperature. `vacuum-cleanup` classifies the
-  whole pressure field before it writes. Tiling therefore cannot change either result.
+- `vacuum-cleanup` classifies the whole pressure field before it writes. Tiling therefore cannot change its result.
 - Advection runs ordered phases. A voxel tile owns both its delta accumulation and its persistent voxel writes, and
   shared values are gathered in fixed source and gas order.
 - Euler sweeps are independent of worker count and tiling: each pencil writes only its own cells and reduction slot,
@@ -800,7 +850,7 @@ Two different hashes say only that two states differ. `AtmosWorldCheckpoint.Diff
 
 ```text
 Position / Tick: 0 vs 1
-Config / BulkFlowCoefficient: 0.125 vs 0.25
+Config / VoxelVolume: 1 vs 2
 Config / SolverConfigurations / euler-flow / CourantNumber: 0.5 vs 0.4
 SolverStates / my-mod/fire / SpreadRate: 1056964608 vs 1061158912 as int32, 0.5 vs 0.75 as float32
 Simulations / 0 / Chunks / (1,0,0) / Temperatures[412]: 300 vs 301.5; 17 of 4096 elements differ
@@ -836,8 +886,8 @@ When you add a public mutation, decide whether it represents an external cause. 
 - Define its no-op behavior.
 - Add coverage for replay to an exact position.
 
-Mutations through `Numos.API.Dangerous` bypass recording and invalidate the guarantee. The exceptions are deterministic
-solver work, writes inside a solver command (replay repeats the command), and mutations followed by a new
+Writes through a `Numos.API.Dangerous` chunk-field array bypass recording and invalidate the guarantee. The exceptions
+are deterministic solver work, writes inside a solver command (replay repeats the command), and writes followed by a new
 authoritative checkpoint.
 
 The replay benchmark shows checkpoint-copy costs and the effect of checkpoint spacing:
@@ -855,8 +905,8 @@ of operations, and the `.numos` file would grow to hundreds of megabytes. `Atmos
 
 The box uses global voxel coordinates, so it can span many chunks. Voxels in chunks that do not exist are skipped, and
 the edit never creates a chunk. Inside each chunk the kernel applies the selected parts in a fixed order:
-classification, gas removal, voxel temperature, gas injection, velocity. The live call and the replay run the same
-kernel code, so both give the same state hash.
+classification, gas removal, voxel temperature, gas injection. The live call and the replay run the same kernel code,
+so both give the same state hash.
 
 The result equals the same edit made with per-voxel calls. Two differences are deliberate. Gas removal skips solid and
 void voxels, where the per-voxel call throws. The kernel also wakes a chunk once and only when a per-voxel call would
@@ -901,9 +951,12 @@ it, because the pool has no finalizer.
 
 ### Ignite a voxel
 
-`AtmosSimulation.IgniteVoxel` records one `SetIgnitionSourceOperation` (opcode 15). The operation holds the voxel, the
-source temperature, and the source volume. Replay applies it before the next tick, as the original call did. The source lasts until the next `gas-reactions`
-pass, which at the default schedule can be up to 50 ms later.
+`IgniteVoxel` is an extension on `AtmosSimulation` in `Numos.Solvers.GasReactions`. It records three operations: a
+`WakeChunkOperation` (opcode 9), then a `WriteChunkFieldOperation` (opcode 17) for each of
+`ReactionIgnition.SourceTemperature` and `ReactionIgnition.SourceVolume`. Each write holds the merged value, the hotter
+and the larger of the new source and one already waiting in the voxel. Replay applies the three in order before the
+next tick, so it reaches the same state. A solid or void voxel records nothing. The source lasts until the next
+`gas-reactions` pass, which at the default schedule can be up to 50 ms later.
 
 ### Vent gas into a voxel
 
@@ -921,13 +974,13 @@ calls already record themselves. Three more paths cover what a mod adds:
 - Numos records a host edit of a `[NumosSerialize]` member on a class solver as solver state at the next boundary (see
   [Recording at the boundary](#recording-at-the-boundary)).
 
-A write through a Dangerous view takes none of these paths. Numos counts each view handed out in
+A write through a Dangerous chunk-field array takes none of these paths. Numos counts each array handed out in
 `UnrecordedAccessCount`, except inside a command.
 
 #### Write chunk data from host code
 
 A mod often keeps per-voxel state in a `ChunkField<T>` and changes it from game code between ticks. A write through a
-Dangerous view would not replay. Three calls on `AtmosSimulation` write the field and record the write:
+Dangerous chunk-field array would not replay. Three calls on `AtmosSimulation` write the field and record the write:
 
 ```csharp
 simulation.SetChunkData(chunk, FireData.BurnCount, 0, 3);
@@ -941,9 +994,8 @@ chunks that do not exist and never creates one. It accepts only per-voxel fields
 
 Only rollback fields accept these writes. A restore clears a transient field, so a recorded write to one would mean
 nothing. Such a call throws `ArgumentException`. An index outside the field's array also throws before anything
-changes. A write creates the field's storage when the chunk has none, which advances the chunk's revision once, as a
-solver's first `Get` does. Otherwise a write does not advance the revision, and it never wakes a sleeping chunk. A call
-from a solver callback applies and is not recorded, because replay reruns the solver.
+changes. A write advances the revision of each chunk it writes, and it never wakes a sleeping chunk. A call from a
+solver callback applies and is not recorded, because replay reruns the solver.
 
 Each operation holds the field's key, its element size, and the elements in the byte order of the checkpoint's
 chunk-field arrays (each element little-endian). Replay resolves the key in the process-wide field registry. An
@@ -966,7 +1018,7 @@ A class solver declares a command as a partial method. The generator writes the 
 `Apply{Name}`:
 
 ```csharp
-[AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20)]
+[AtmosSolver("my-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 public sealed partial class FireSolver : IAtmosWorldSolver
 {
     [NumosSerialize] public float IgnitionTemperature = 600f;
@@ -1003,8 +1055,8 @@ A call between ticks follows these steps:
 1. Numos records pending host edits of `[NumosSerialize]` solver state, as at the start of a tick.
 2. Numos takes the world gate and every gate a tick takes. A host call on another thread waits, so it cannot land
    between two of the command's changes.
-3. `Apply{Name}` runs. The grid, chunk-data, world, and mixture calls it makes apply without recording. A Dangerous view
-   handed out here does not count as unrecorded access.
+3. `Apply{Name}` runs. The grid, chunk-data, world, and mixture calls it makes apply without recording. A Dangerous
+   chunk-field array handed out here does not count as unrecorded access.
 4. When a recording is live, Numos records one `InvokeAtmosSolverCommandOperation` (world opcode 14). If
    `Apply{Name}` threw, Numos records an `InvokeAtmosSolverCommandThrownOperation` (world opcode 17) instead. That
    operation also holds the exception's type name and the world state digest right after the throw.
@@ -1073,7 +1125,7 @@ command is `NUMOSCOMMAND005`.
 ### Change the solver layout while recording
 
 A tool such as a pipeline editor needs to switch transport models or reorder stages in the middle of a session. Numos
-allows this because each built-in stage is a named piece of code that Numos can recreate. `AtmosWorldSolverPipeline.SetLayout`
+allows this because each catalog stage, the built-in stages included, is a named piece of code that Numos can recreate. `AtmosWorldSolverPipeline.SetLayout`
 takes the full ordered list of `(name, enabled, interval)` entries and records one `SetAtmosWorldSolverLayoutOperation`
 (opcode 8). An interval of zero keeps the stage's current interval. A call that changes nothing records nothing.
 `SetInterval` changes one stage's interval and records the same operation with every interval filled in.
@@ -1083,21 +1135,24 @@ The operation stores resolved intervals, never zero. A checkpoint stores them to
 original schedule even when a later Numos version changes a default interval. For example, an archive from before
 `euler-flow` defaulted to 60 runs per second still runs it on every tick.
 
-The same rule applies to the stage list. Vacuum cleanup became its own `vacuum-cleanup` stage, and the legacy layout
-gained a `derived-refresh` stage before `advection`. A checkpoint or archive saved before that change keeps its saved
-list, with no `vacuum-cleanup` and, for a legacy world, no `derived-refresh`. Replaying it is not guaranteed to match
-the original run. The format version did not change. A sleeping chunk saved before the change has a positive sleep
-timer, so a `vacuum-cleanup` stage covers it once after loading (technical documentation §9).
+The same rule applies to the stage list. Vacuum cleanup became its own `vacuum-cleanup` stage. A checkpoint or archive
+saved before that change keeps its saved list, with no `vacuum-cleanup`. Replaying it is not guaranteed to match the
+original run. The format version did not change.
 
-A catalog stage is the same kind of named code. A layout that names a catalog entry the world lacks adds the stage,
-and a layout that omits a catalog stage removes it. The world keeps one instance per catalog name, so a stage that
-comes back holds the same instance. A replay that needs a name the catalog lacks fails with an
-`ArgumentException` that names it.
+A catalog stage that the catalog no longer has cannot load. The legacy layout had a `derived-refresh` stage before
+`advection`. An archive from a release that had the stage has world checkpoint format 19 or older, so loading it fails
+on the format version first. A checkpoint object that lists the stage fails the restore with an `ArgumentException` that names it.
+A recorded layout change that names it fails the replay the same way, and the replay puts the world back. Every commit
+and every host write keeps the pressure and heat capacity caches current, so no layout needs the stage.
+
+A layout that names a catalog entry the world lacks adds the stage, and a layout that omits a catalog stage removes it.
+The world keeps one instance per catalog name, so a stage that comes back holds the same instance. A replay that needs
+a name the catalog lacks fails with an `ArgumentException` that names it.
 
 Stages added with `Register` are different. The checkpoint stores such a stage's name but not its delegate, so a replay
 can only reuse a registration that already exists. `SetLayout` therefore requires every such stage in the list and
-keeps its instance, topology, and injected dependencies. `Register`, `Unregister` of such a stage, and
-`ResetToDefaults` stay rejected during recording.
+keeps its instance, topology, and injected dependencies. `Register`, `Unregister` of such a stage, `ResetToDefaults`,
+and `ResetToLayout` stay rejected during recording.
 
 The same rule makes restore adopt the checkpoint's layout. Replay applies the operation through the non-recording core
 of the pipeline. A host that calls `SetLayout` from inside a solver tick is not recorded, because replay reproduces that
@@ -1115,7 +1170,7 @@ Two operation families follow the same recipe:
 - `AtmosWorldOperation`/`AtmosWorldOperationCode` for world-level mutations
 
 Configuration and the solver layout are world state, so they exist only as world operations. Simulation opcodes 1 and
-11 used to carry them and stay unassigned.
+11 used to carry them and stay unassigned. Simulation opcodes 13 and 15 are unassigned too.
 
 1. Add the enum member to `AtmosOperationCode` or `AtmosWorldOperationCode`.
 2. Add the operation record deriving from `AtmosOperation` or `AtmosWorldOperation`, with two overrides:
@@ -1145,15 +1200,15 @@ Numos.API). It writes fields in primary-constructor order. Primitives and Magnit
 through `BinaryWriter`.
 
 Any other field type needs a `Write{TypeName}`/`Read{TypeName}` pair on the family's codec or on `AtmosReplayCodec`.
-`Int3`, `string`, `VoxelClassification`, `AtmosSimulationId`, `ExplicitLinkSetHandle`, and a nested `AtmosOperation`
-already have one. A field type without one fails the build with `NUMOSREPLAYGEN001`.
+`Int3`, `string`, `VoxelClassification`, `AtmosSimulationId`, `ExplicitLinkSetHandle`, `AtmosConfigSnapshot`, and a
+nested `AtmosOperation` already have one. A field type without one fails the build with `NUMOSREPLAYGEN001`.
 
-When the record's shape does not fit (a nested snapshot, a variable-length list), hand-write
+When the record's shape does not fit (a variable-length list, or a field the reader must check), hand-write
 `static void Write{OperationName}(BinaryWriter, TOperation)` and
 `static TOperation Read{OperationName}(BinaryReader[, int maxStringBytes])` on the family's codec. The generator then
-calls those. A mismatched signature is `NUMOSREPLAYGEN007`. `SetVoxelMixtureOperation`,
-`SetAtmosWorldConfigOperation`, `CreateAtmosLinkSetOperation`, `SetAtmosWorldSolverStateOperation`,
-`InvokeAtmosSolverCommandOperation`, and `SetAtmosSimulationComponentStateOperation` are the worked examples.
+calls those. A mismatched signature is `NUMOSREPLAYGEN007`. `SetVoxelMixtureOperation`, `CreateAtmosLinkSetOperation`,
+`SetAtmosWorldSolverStateOperation`, `InvokeAtmosSolverCommandOperation`, and
+`SetAtmosSimulationComponentStateOperation` are the worked examples.
 
 The generator also fails the build for an enum member that no operation returns (`NUMOSREPLAYGEN008`). It fails the
 build for two operations that return the same code (`NUMOSREPLAYGEN004`).
@@ -1192,10 +1247,11 @@ A `.numos` replay contains a small provenance header, one complete initial world
 semantic opcodes. It stores initial and final state hashes. The Viewer verifies both hashes. After loading, the Viewer
 generates scrub checkpoints every 2.5 s of simulated time, so those large acceleration snapshots never enter the file.
 
-The checkpoint section holds the world checkpoint format version (18) and the archive's initial and head hashes. It ends
-with the generated payload of the checkpoint and its length. Each simulation inside carries the grid format version
-(12). A file from an older layout fails to load with an unsupported-schema error. Numos does not misread it. The
-version history above lists the layout changes.
+The checkpoint section holds the world checkpoint format version (`AtmosWorldCheckpoint.CurrentFormatVersion`) and the
+archive's initial and head hashes. It ends with the generated payload of the checkpoint and its length. Each simulation
+inside carries the grid format version (`AtmosSimulationCheckpoint.CurrentFormatVersion`). A file from an older layout
+fails to load with an unsupported-schema error. Numos does not misread it. The version history above lists the layout
+changes.
 
 A recording with a hash trail adds an optional fourth section after the operations. The section holds the hash count,
 then each hash's tick, operation sequence, and digest. The serializer writes it only when the trail is not empty, so a
@@ -1218,17 +1274,20 @@ Saving or loading rejects two things: rollback chunk fields whose element type i
 hand-written solver configurations. The format has no encoding for them. The built-in `EulerFlowConfig` and
 `GasReactionConfig` both carry `[NumosSerialize]` members, so a world with either one is portable.
 
-Custom world solvers are saved by name, with their `[NumosSerialize]` state. A file that has them loads anywhere.
-`AtmosWorldReplayArchive.RequiredSolvers` lists every custom stage name that replaying the file needs, from the initial
-checkpoint and from recorded layout operations. `AtmosWorldReplayTimeline.Import`, which the Viewer uses, accepts the
-file when the solver catalog holds every one of them, and the restore creates them. Load the declaring assembly, or call
-its `NumosModule.EnsureRegistered()`, before the import. A stage added with `Register` is not in the catalog.
-`EnsurePortable` rejects it as `custom world solver 'name' (not in the solver catalog)`. Only a host that registers the
-same solver can replay such a file, through `AtmosWorldReplayTimeline.Restore`. `RequiredSimulationComponents` lists the
+World solvers are saved by name, with their `[NumosSerialize]` state. A file with only catalog stages loads anywhere
+that has the same catalog. `AtmosWorldReplayArchive.RequiredSolvers` lists every stage name that replaying the file
+needs, the built-in stages included, from the initial checkpoint and from recorded layout operations.
+`AtmosWorldReplayTimeline.Import`, which the Viewer uses, accepts the file when the solver catalog holds every one of
+them, and the restore creates them. Load the declaring assembly, or call its `NumosModule.EnsureRegistered()`, before
+the import. A stage added with `Register` is a host stage, and the catalog cannot create it. `EnsurePortable` rejects
+it as `host world solver 'name' (registered with Register)`, and a catalog name that the catalog lacks as
+`world solver 'name' (not in the solver catalog)`. Only a host that registers the same host stages can replay such a
+file, through `AtmosWorldReplayTimeline.Restore`. `RequiredSimulationComponents` lists the
 simulation component keys that the file needs, from the initial checkpoint and from recorded component operations.
 
 Opening a file never loads an assembly, because a solver name cannot vouch for the code behind it. The Workbench checks
-`RequiredSolvers` first and throws `MissingSolversException`, which lists every name the catalog lacks. A JIT build of
+`RequiredSolvers` first and throws `MissingSolversException`, which lists every host stage and every name the catalog
+lacks. A JIT build of
 the Viewer loads the assemblies the user names, through `--solvers <path>` or File > Load Solvers. The release archives
 and `dotnet run` are JIT builds. A NativeAOT or trimmed publish turns both off. NativeAOT cannot run a loaded assembly,
 and trimming can remove members that the assembly calls.
@@ -1277,6 +1336,35 @@ decoded `Key` disagrees with the key it was saved under is corrupt data.
 Built-in configuration keys are namespaced, like `numos/gas-reactions`. Host keys should be too (`my-mod/fire`). The key
 is part of the format now. Renaming one means files saved under the old name no longer load.
 
+### Gas components in the file
+
+A gas component is typed per-gas data on the gas registry (see "Attach your own data to a gas" in
+[using.md](using.md)). It travels with the registry, so the checkpoint's configuration and every recorded
+`SetAtmosConfig` change carry it, and the state hash covers it. Numos needs no extra operation for it.
+
+The registry payload writes every gas first, in gas-ID order. Then it writes the components of each gas, in gas-ID
+order:
+
+```text
+repeat once per gas:
+  int32  count
+  repeat count times, in ordinal key order:
+    string key          (int32 UTF-8 byte length, then the bytes)
+    uint64 fingerprint  (the component type's SchemaFingerprint)
+    object payload      (the generated WriteState walk, length-prefixed like any nested value)
+```
+
+The fingerprint is there because a component has no other version check. Its fields could load into a changed type,
+and the solver would then run with values the host never set. A load therefore fails with an `InvalidDataException`
+when the saved fingerprint differs from the registered type's. It also fails when the keys of one gas are out of order.
+A key with no registered type fails the load with a `NotSupportedException`, as a solver configuration key does.
+
+Loading resolves keys through `NumosReplayReadOptions.GasComponents`. The generator registers every `[GasComponent]`
+struct from the module initializer of its assembly, so `GasComponentTypes` knows it after code in that assembly runs.
+`MyMod.NumosModule.EnsureRegistered()` covers a load that comes first. When two assemblies claim one key, the load
+fails with an `InvalidOperationException` until `Register<T>()` picks a winner. Two structs in one assembly cannot
+share a key, because the build fails (`NUMOSSTATE049`).
+
 ### Solver state in the file
 
 In the checkpoint, solver state is the world's `SolverStates` field. It is a list of entries. Each entry is a record
@@ -1290,14 +1378,14 @@ int32  length
 bytes  state        (the generated WriteState walk through StateBinarySink)
 ```
 
-Entries are in pipeline order. Each one must name a custom solver in the checkpoint's solver list, or the reader throws
+Entries are in pipeline order. Each one must name a solver in the checkpoint's solver list, or the reader throws
 an `InvalidDataException`. A world with no stateful solvers has an empty list. Numos learns whether the receiving
 world's solver can take the payload only at restore.
 
-Simulation components are the world's `SimulationComponents` field. Each entry is a record with the `Simulation`
-identifier, the component `Key`, the `State` payload, and the `SchemaFingerprint` of the component class. A recorded
-`SetAtmosSimulationComponentStateOperation` carries the first three fields, and a
-`RemoveAtmosSimulationComponentOperation` carries the first two:
+Simulation components are the `SimulationComponents` field of each grid checkpoint. Each entry is a record with the
+component `Key`, the `State` payload, and the `SchemaFingerprint` of the component class. A recorded
+`SetAtmosSimulationComponentStateOperation` carries the simulation identifier, the key, and the payload. A
+`RemoveAtmosSimulationComponentOperation` carries the simulation identifier and the key:
 
 ```text
 int32  simulation index
@@ -1308,13 +1396,14 @@ bytes  state        (set operation only, the generated WriteState walk through S
 ```
 
 Loading needs a class behind every key. A key that `SimulationComponentCatalog` lacks, in the checkpoint or in an
-operation, fails the load with an `InvalidDataException` that names it. The reader also rejects entries out of order
-and entries for a simulation the checkpoint does not list.
+operation, fails the load with an `InvalidDataException` that names it. The reader also rejects a blank key and keys
+out of ordinal order.
 
 ### Rollback chunk fields in the file
 
-Every rollback `ChunkField<T>` a chunk holds (`[ChunkData("key")]`, or `ChunkField<T>.Register(key, rollback: true)`)
-is saved with the chunk. Numos never saves transient fields (`[ChunkData(Transient = true)]`). The saved fields form the
+Every rollback `ChunkField<T>` a chunk holds (a `[NumosSerialize]` field of a `[ChunkComponent]`, or
+`ChunkField<T>.Register(key, rollback: true)`) is saved with the chunk. Numos never saves transient fields
+(`[NumosScratch]`, or `rollback: false`). The saved fields form the
 chunk's `SolverArrays` field. It holds a count, then one entry per field in ordinal key order, the same order the state
 hash uses:
 
@@ -1333,12 +1422,12 @@ Only primitives (`bool`, `byte`, `sbyte`, `short`, `ushort`, `int`, `uint`, `lon
 each element, the same way the codec handles the built-in float arrays. Numos rejects structs even when they contain no
 references and no padding, because nothing pins their layout. A rollback field of any other reference-free type still
 works for in-memory checkpoints and `AtmosWorldReplayTimeline.Restore`. `UnsupportedFeatures` lists it, and saving fails
-with a `NotSupportedException` that names the key. A `[ChunkData]` field of such a type gets the build warning
-`NUMOSCHUNK016`.
+with a `NotSupportedException` that names the key. A saved `[ChunkComponent]` field of such a type is a build error
+(`NUMOSCOMPONENT006`), so only a field registered by hand can reach this point.
 
 Loading looks each key up in the process-wide `ChunkField<T>` registry. Every field the file might contain must be
-registered before the load. The `[ChunkData]` generator emits a module initializer that registers every field the
-assembly declares. That initializer runs only after something in the assembly has run. The generator also emits a public
+registered before the load. The `[ChunkComponent]` generator emits a module initializer that registers every component
+field the assembly declares. That initializer runs only after something in the assembly has run. The generator also emits a public
 `NumosModule` class in a namespace named after the assembly (`MyMod.NumosModule` for an assembly named `MyMod`). Its
 `EnsureRegistered()` method forces the initializer. An assembly that registers solver configurations gets the same
 class. Call it before loading. A field made with

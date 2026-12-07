@@ -16,7 +16,7 @@ public sealed class AtmosSolverGeneratorTests
 
                                       namespace MyMod.Fire;
 
-                                      [AtmosSolver("my-mod/fire", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20,
+                                      [AtmosSolver("my-mod/fire", After = "thermodynamics", RunsPerSecond = 20,
                                           Neighbors = AtmosSolverNeighbors.All)]
                                       public sealed partial class FireSolver : IAtmosWorldSolver
                                       {
@@ -68,6 +68,8 @@ public sealed class AtmosSolverGeneratorTests
                     "neighbors: new global::Numos.API.AtmosNeighborSelection(\"my-mod/fire#all\", true, static _ => true)));"));
 
             Assert.That(source, Does.Not.Contain("before:").And.Not.Contain("interval:"));
+            Assert.That(source, Does.Not.Contain("marksOwnChanges:"));
+            Assert.That(source, Does.Not.Contain("description:").And.Not.Contain("sharesIntervalWith:"));
             Assert.That(
                 initializer,
                 Does.Contain("global::Numos.API.AtmosSolverCatalog.Register(global::MyMod.Fire.FireSolver.Descriptor);"));
@@ -86,6 +88,41 @@ public sealed class AtmosSolverGeneratorTests
         Assert.That(
             GeneratorHarness.GeneratedSource(result, "MyMod.Fire.FireSolver.AtmosSolver.g.cs"),
             Does.Contain("new global::Numos.API.AtmosNeighborSelection(\"" + key + "\", " + arguments + ")"));
+    }
+
+    [Test]
+    public void DescriptionAndSharedInterval_ArePassedLast()
+    {
+        string source = FireSource.Replace(
+            "Neighbors = AtmosSolverNeighbors.All)]",
+            "Neighbors = AtmosSolverNeighbors.All, Description = \"Burns \\\"fuel\\\".\", " +
+            "SharesIntervalWith = \"thermodynamics\")]");
+        GeneratorRunResult result = RunSolvers(out Compilation output, out var diagnostics, source);
+
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
+        string generated = GeneratorHarness.GeneratedSource(result, "MyMod.Fire.FireSolver.AtmosSolver.g.cs");
+        Assert.Multiple(() =>
+        {
+            Assert.That(generated, Does.Contain("static _ => true),\n"));
+            Assert.That(generated, Does.Contain("description: \"Burns \\\"fuel\\\".\",\n"));
+            Assert.That(generated, Does.Contain("sharesIntervalWith: \"thermodynamics\"));"));
+        });
+    }
+
+    [Test]
+    public void Configurations_ArePassedToTheDescriptorInOrder()
+    {
+        string source = FireSource.Replace(
+            "Neighbors = AtmosSolverNeighbors.All)]",
+            "Neighbors = AtmosSolverNeighbors.All, Configurations = [\"my-mod/fire-settings\", \"my-mod/fuel\"])]");
+        GeneratorRunResult result = RunSolvers(out Compilation output, out var diagnostics, source);
+
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
+        Assert.That(
+            GeneratorHarness.GeneratedSource(result, "MyMod.Fire.FireSolver.AtmosSolver.g.cs"),
+            Does.Contain("configurations: new string[] { \"my-mod/fire-settings\", \"my-mod/fuel\" }));"));
     }
 
     [Test]
@@ -109,7 +146,7 @@ public sealed class AtmosSolverGeneratorTests
 
                               namespace MyMod;
 
-                              [AtmosSolver("my-mod/portal-sound", Before = AtmosBuiltInSolvers.GasReactions, Interval = 4)]
+                              [AtmosSolver("my-mod/portal-sound", Before = "gas-reactions", Interval = 4)]
                               internal sealed partial class PortalSoundSolver : IAtmosWorldSolver
                               {
                                   [SolverNeighborSelector("my-mod/portal-sound#gas", IncludeCartesian = true)]

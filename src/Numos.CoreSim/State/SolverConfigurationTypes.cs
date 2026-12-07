@@ -1,4 +1,4 @@
-using Numos.CoreSim.GasReactions;
+using System.Diagnostics.CodeAnalysis;
 using Numos.CoreSim.State.Advanced;
 
 namespace Numos.CoreSim.State;
@@ -11,8 +11,7 @@ namespace Numos.CoreSim.State;
 ///     <para>
 ///         Usually nothing needs registering. A module initializer that the generator adds to the assembly registers
 ///         every solver configuration with <see cref="NumosSerializeAttribute" /> members. The configuration is
-///         therefore known as soon as that assembly is in use. That covers Numos's own configurations, such as
-///         <see cref="GasReactionConfig" />, and downstream ones alike. <see cref="Register{T}" /> is for types whose
+///         therefore known as soon as that assembly is in use. <see cref="Register{T}" /> is for types whose
 ///         assembly may not have run yet when a file loads, or that the generator could not name (private nested
 ///         types).
 ///     </para>
@@ -24,10 +23,11 @@ namespace Numos.CoreSim.State;
 public sealed class SolverConfigurationTypes
 {
     // Only read from, never handed out, so it can stand in for "no host registrations" without anyone mutating it.
-    internal static readonly SolverConfigurationTypes BuiltIn = new();
+    internal static readonly SolverConfigurationTypes NoHostRegistrations = new();
 
     private static readonly object DefaultsLock = new();
     private static readonly Dictionary<string, Entry> Defaults = new(StringComparer.Ordinal);
+    private static readonly Dictionary<Type, Func<IAtmosSolverConfiguration>> Factories = [];
 
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
@@ -57,9 +57,38 @@ public sealed class SolverConfigurationTypes
     /// </remarks>
     public static void RegisterDefault<T>() where T : IAtmosSolverConfiguration, INumosState<T>
     {
+        RegisterDefaultCore<T>(null);
+    }
+
+    /// <summary>
+    ///     Registers <typeparamref name="T" /> with every registry, under its key, with the factory that
+    ///     <see cref="TryCreateDefault" /> calls.
+    /// </summary>
+    /// <typeparam name="T">A solver configuration with <see cref="NumosSerializeAttribute" /> members.</typeparam>
+    /// <param name="createDefault">
+    ///     Creates the configuration's default value. Generated code passes <c>static () =&gt; new T()</c>.
+    /// </param>
+    /// <remarks>
+    ///     A generated module initializer calls this overload when it can write <c>new T()</c>: the type has one
+    ///     reachable constructor that takes no arguments, a parameterless one or one with only optional parameters.
+    ///     For any other type it calls <see cref="RegisterDefault{T}()" />. The key rules are the same.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="createDefault" /> is <see langword="null" />.</exception>
+    public static void RegisterDefault<T>(Func<T> createDefault) where T : IAtmosSolverConfiguration, INumosState<T>
+    {
+        ArgumentNullException.ThrowIfNull(createDefault);
+        RegisterDefaultCore<T>(() => createDefault());
+    }
+
+    private static void RegisterDefaultCore<T>(Func<IAtmosSolverConfiguration>? createDefault)
+        where T : IAtmosSolverConfiguration, INumosState<T>
+    {
         Entry entry = CreateEntry<T>();
         lock (DefaultsLock)
         {
+            if (createDefault is not null)
+                Factories[typeof(T)] = createDefault;
+
             if (!Defaults.TryGetValue(entry.Key, out Entry? existing))
                 Defaults.Add(entry.Key, entry);
             else if (existing.Type != typeof(T))
@@ -107,12 +136,50 @@ public sealed class SolverConfigurationTypes
     /// <returns><see langword="true" /> when a load can read configurations saved under <paramref name="key" />.</returns>
     public bool Contains(string key)
     {
-        ArgumentNullException.ThrowIfNull(key);
-        if (_entries.ContainsKey(key))
-            return true;
+        return Find(key) is not null;
+    }
 
+    /// <summary>
+    ///     Gets the member descriptors of the type registered under <paramref name="key" />.
+    /// </summary>
+    /// <param name="key">The configuration key.</param>
+    /// <param name="members">
+    ///     The descriptors, as <see cref="NumosState.StateMembers{T}" /> returns them, or <see langword="null" />.
+    /// </param>
+    /// <returns>
+    ///     <see langword="true" /> when <see cref="Contains" /> is <see langword="true" /> for <paramref name="key" />.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
+    public bool TryGetMembers(string key, [NotNullWhen(true)] out IReadOnlyList<AtmosStateMember>? members)
+    {
+        members = Find(key)?.Members();
+        return members is not null;
+    }
+
+    /// <summary>
+    ///     Creates the default value of the configuration registered under <paramref name="key" />: the value that
+    ///     <c>new T()</c> builds.
+    /// </summary>
+    /// <param name="key">The configuration key.</param>
+    /// <param name="configuration">A new instance on each call, or <see langword="null" />.</param>
+    /// <returns>
+    ///     <see langword="true" /> when <paramref name="key" /> is registered and its type has a factory from
+    ///     <see cref="RegisterDefault{T}(Func{T})" />. A type that the generated module initializer cannot write
+    ///     <c>new T()</c> for has none, and neither has a type that only <see cref="Register{T}" /> registered.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
+    public bool TryCreateDefault(string key, [NotNullWhen(true)] out IAtmosSolverConfiguration? configuration)
+    {
+        configuration = null;
+        if (Find(key) is not { } entry)
+            return false;
+
+        Func<IAtmosSolverConfiguration>? factory;
         lock (DefaultsLock)
-            return Defaults.TryGetValue(key, out Entry? entry) && entry.Conflict is null;
+            Factories.TryGetValue(entry.Type, out factory);
+
+        configuration = factory?.Invoke();
+        return configuration is not null;
     }
 
     /// <summary>
@@ -159,13 +226,33 @@ public sealed class SolverConfigurationTypes
         return configuration;
     }
 
+    /// <summary>
+    ///     Gets the entry that a load would use for <paramref name="key" />, or <see langword="null" /> when none is
+    ///     registered or two types claim the key.
+    /// </summary>
+    private Entry? Find(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (_entries.TryGetValue(key, out Entry? entry))
+            return entry;
+
+        lock (DefaultsLock)
+            return Defaults.TryGetValue(key, out entry) && entry.Conflict is null ? entry : null;
+    }
+
     private static Entry CreateEntry<T>() where T : IAtmosSolverConfiguration, INumosState<T>
     {
         string key = T.StateKey ?? throw new InvalidOperationException($"{typeof(T)} has no constant Key.");
-        return new Entry(key, typeof(T), static (ref StateReader reader, IGasRegistry gases) => T.ReadState(ref reader, gases));
+        return new Entry(
+            key,
+            typeof(T),
+            static (ref StateReader reader, IGasRegistry gases) => T.ReadState(ref reader, gases),
+            static () => T.StateMembers);
     }
 
     private delegate IAtmosSolverConfiguration ReadConfiguration(ref StateReader reader, IGasRegistry gases);
 
-    private sealed record Entry(string Key, Type Type, ReadConfiguration Read, Type? Conflict = null);
+    private sealed record Entry(
+        string Key, Type Type, ReadConfiguration Read, Func<IReadOnlyList<AtmosStateMember>> Members,
+        Type? Conflict = null);
 }

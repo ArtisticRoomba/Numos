@@ -1,6 +1,7 @@
 using System.Reflection;
 using Numos.CoreSim;
 using Numos.CoreSim.Replay;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -39,7 +40,7 @@ public sealed class AtmosWorldLongTickTests
 
         world.StartRecording();
         TickMany(world, 100);
-        world.Solvers.SetEnabled(AtmosBuiltInSolvers.EulerFlow, false);
+        world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
         TickMany(world, 100);
         var recording = world.StopRecording();
         var expected = world.ComputeStateHash();

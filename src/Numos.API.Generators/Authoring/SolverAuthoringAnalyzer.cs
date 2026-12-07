@@ -3,6 +3,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Numos.API.Generators.Common;
+using Numos.API.Generators.State;
 
 namespace Numos.API.Generators.Authoring;
 
@@ -17,7 +19,7 @@ namespace Numos.API.Generators.Authoring;
 ///         of a type that implements <c>IAtmosWorldSolver</c>. The checks do not follow calls into other types.
 ///     </para>
 ///     <para>
-///         A Dangerous chunk view from host code is reported too. An <c>Apply{Name}</c> method of a
+///         A Dangerous chunk field read from host code is reported too. An <c>Apply{Name}</c> method of a
 ///         <c>[SolverCommand]</c> in the same class counts as solver code for that check, because replay re-runs it.
 ///     </para>
 ///     <para>
@@ -34,9 +36,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
     private const string ContextMetadataName = "Numos.API.AtmosWorldSolverContext";
     private const string SolverAttributeMetadataName = "Numos.API.AtmosSolverAttribute";
     private const string SelectorAttributeMetadataName = "Numos.API.SolverNeighborSelectorAttribute";
-    private const string CommandAttributeMetadataName = "Numos.API.SolverCommandAttribute";
     private const string DangerousApiMetadataName = "Numos.API.Dangerous.AtmosDangerousApi";
-    private const string CommandApplyPrefix = "Apply";
 
     private static readonly string[] ViewMetadataNames =
     [
@@ -111,7 +111,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             _worldSolver = compilation.GetTypeByMetadataName(WorldSolverMetadataName);
             _solverAttribute = compilation.GetTypeByMetadataName(SolverAttributeMetadataName);
             _selectorAttribute = compilation.GetTypeByMetadataName(SelectorAttributeMetadataName);
-            _commandAttribute = compilation.GetTypeByMetadataName(CommandAttributeMetadataName);
+            _commandAttribute = compilation.GetTypeByMetadataName(SolverCommandGenerator.AttributeMetadataName);
             _dangerousApi = compilation.GetTypeByMetadataName(DangerousApiMetadataName);
             _views = [..ViewMetadataNames.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
             _random = compilation.GetTypeByMetadataName("System.Random");
@@ -197,16 +197,13 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
                 _solverAttribute is null ||
                 !SymbolEqualityComparer.Default.Equals(reference.Property.OriginalDefinition, _topology) ||
                 context.ContainingSymbol.ContainingType is not { } type ||
-                FindAttribute(type, _solverAttribute) is not { } attribute)
+                type.FindAttribute(_solverAttribute) is not { } attribute)
             {
                 return;
             }
 
-            foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
-            {
-                if (argument.Key == "Neighbors" && argument.Value.Value is byte mode && mode != 0)
-                    return;
-            }
+            if (attribute.TryGetNamed("Neighbors", out TypedConstant neighbors) && neighbors.Value is byte mode && mode != 0)
+                return;
 
             // A solver lambda registered from inside the class has its own neighbors, checked in AnalyzeRegister.
             for (IOperation? current = reference.Parent; current is not null; current = current.Parent)
@@ -219,7 +216,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             {
                 foreach (ISymbol member in type.GetMembers())
                 {
-                    if (member is IMethodSymbol && FindAttribute(member, _selectorAttribute) is not null)
+                    if (member is IMethodSymbol && member.HasAttribute(_selectorAttribute))
                         return;
                 }
             }
@@ -254,27 +251,33 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
 
         public void AnalyzeMember(SymbolAnalysisContext context)
         {
-            ITypeSymbol? type;
+            ITypeSymbol type;
             switch (context.Symbol)
             {
-                case IFieldSymbol field when !field.IsImplicitlyDeclared:
+                case IFieldSymbol { IsImplicitlyDeclared: false } field:
                     type = field.Type;
                     break;
-                case IPropertySymbol property when HasBackingField(property):
+                case IPropertySymbol property:
                     type = property.Type;
                     break;
                 default:
                     return;
             }
 
-            // A ref struct can't outlive the callback that created it, so holding a view in one is fine.
-            if (context.Symbol.ContainingType is { IsRefLikeType: true })
-                return;
-
             if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
                 type = nullable.TypeArguments[0];
 
             if (!_views.Contains(type, SymbolEqualityComparer.Default) || context.Symbol.Locations.IsDefaultOrEmpty)
+                return;
+
+            // A ref struct can't outlive the callback that created it, and a struct instance field lives only as
+            // long as its owner, which is how a per-call action holds a view. A class field or a static field
+            // can outlive the tick.
+            if (context.Symbol.ContainingType is { IsRefLikeType: true } ||
+                context.Symbol is { IsStatic: false, ContainingType.TypeKind: TypeKind.Struct })
+                return;
+
+            if (context.Symbol is IPropertySymbol stored && !stored.ContainingType.HasBackingField(stored))
                 return;
 
             context.ReportDiagnostic(Diagnostic.Create(
@@ -285,7 +288,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Reports a call to <c>AtmosDangerousApi.GetChunk</c> or <c>GetChunkField</c> outside solver code.
+        ///     Reports a call to <c>AtmosDangerousApi.GetChunkField</c> outside solver code.
         /// </summary>
         /// <remarks>
         ///     Replay re-runs solver code, so a deterministic write there lands again. A host write does not.
@@ -294,7 +297,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
         {
             var invocation = (IInvocationOperation)context.Operation;
             IMethodSymbol method = invocation.TargetMethod;
-            if (method.Name is not ("GetChunk" or "GetChunkField") ||
+            if (method.Name != "GetChunkField" ||
                 !SymbolEqualityComparer.Default.Equals(method.ContainingType, _dangerousApi) ||
                 IsInSolverCode(invocation, context.ContainingSymbol) ||
                 IsCommandApply(context.ContainingSymbol))
@@ -323,16 +326,14 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
         {
             if (_commandAttribute is null ||
                 symbol is not IMethodSymbol { ContainingType: { } type } method ||
-                method.Name.Length <= CommandApplyPrefix.Length ||
-                !method.Name.StartsWith(CommandApplyPrefix, StringComparison.Ordinal))
+                !SolverCommandGenerator.TryGetCommandName(method, out string command))
             {
                 return false;
             }
 
-            string command = method.Name.Substring(CommandApplyPrefix.Length);
             foreach (ISymbol member in type.GetMembers(command))
             {
-                if (member is IMethodSymbol && FindAttribute(member, _commandAttribute) is not null)
+                if (member is IMethodSymbol && member.HasAttribute(_commandAttribute))
                     return true;
             }
 
@@ -422,19 +423,14 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             if (neighbors is null || neighbors.ArgumentKind == ArgumentKind.DefaultValue)
                 return true;
 
-            IOperation value = neighbors.Value;
-            while (value is IConversionOperation conversion)
-                value = conversion.Operand;
-
-            return value is ILiteralOperation { ConstantValue: { HasValue: true, Value: null } };
+            return neighbors.Value.SkipConversions() is ILiteralOperation { ConstantValue: { HasValue: true, Value: null } };
         }
 
         private static IAnonymousFunctionOperation? AsLambda(IOperation value)
         {
-            while (value is IConversionOperation conversion)
-                value = conversion.Operand;
-
-            return value is IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda } ? lambda : null;
+            return value.SkipConversions() is IDelegateCreationOperation { Target: IAnonymousFunctionOperation lambda }
+                ? lambda
+                : null;
         }
 
         private bool IsInSolverCode(IOperation operation, ISymbol containingSymbol)
@@ -460,11 +456,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             if (lambda.Parent is not IDelegateCreationOperation creation)
                 return false;
 
-            IOperation? parent = creation.Parent;
-            while (parent is IConversionOperation)
-                parent = parent.Parent;
-
-            return parent is IArgumentOperation { Parameter: { } parameter } argument &&
+            return creation.WithParentConversions().Parent is IArgumentOperation { Parameter: { } parameter } argument &&
                    parameter.Ordinal == _solverParameter.Ordinal &&
                    argument.Parent is IInvocationOperation invocation &&
                    SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.OriginalDefinition, _register);
@@ -473,16 +465,16 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
         private string? DescribeMethod(IMethodSymbol method)
         {
             INamedTypeSymbol type = method.ContainingType;
-            bool banned = (Is(type, _guid) && method.Name == "NewGuid") ||
-                          Is(type, _hashCode) ||
-                          (Is(type, _string) && method.Name == "GetHashCode");
-            return banned ? Display(type) + "." + method.Name : null;
+            bool banned = (type.Is(_guid) && method.Name == "NewGuid") ||
+                          type.Is(_hashCode) ||
+                          (type.Is(_string) && method.Name == "GetHashCode");
+            return banned ? type.Display() + "." + method.Name : null;
         }
 
         private string? DescribeCreation(ITypeSymbol? type)
         {
-            return type is not null && (Is(type, _random) || Is(type, _hashCode))
-                ? "new " + Display(type) + "(...)"
+            return type is not null && (type.Is(_random) || type.Is(_hashCode))
+                ? "new " + type.Display() + "(...)"
                 : null;
         }
 
@@ -491,49 +483,14 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             INamedTypeSymbol type = property.ContainingType;
             bool banned = property.Name switch
             {
-                "Shared" => Is(type, _random),
-                "Now" or "UtcNow" => Is(type, _dateTime) || Is(type, _dateTimeOffset),
-                "Today" => Is(type, _dateTime),
-                "TickCount" or "TickCount64" => Is(type, _environment),
-                _ => Is(type, _hashCode),
+                "Shared" => type.Is(_random),
+                "Now" or "UtcNow" => type.Is(_dateTime) || type.Is(_dateTimeOffset),
+                "Today" => type.Is(_dateTime),
+                "TickCount" or "TickCount64" => type.Is(_environment),
+                _ => type.Is(_hashCode),
             };
 
-            return banned ? Display(type) + "." + property.Name : null;
-        }
-
-        private static bool HasBackingField(IPropertySymbol property)
-        {
-            foreach (ISymbol member in property.ContainingType.GetMembers())
-            {
-                if (member is IFieldSymbol { AssociatedSymbol: { } associated } &&
-                    SymbolEqualityComparer.Default.Equals(associated, property))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static AttributeData? FindAttribute(ISymbol symbol, INamedTypeSymbol attributeType)
-        {
-            foreach (AttributeData attribute in symbol.GetAttributes())
-            {
-                if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType))
-                    return attribute;
-            }
-
-            return null;
-        }
-
-        private static bool Is(ITypeSymbol type, INamedTypeSymbol? expected)
-        {
-            return expected is not null && SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, expected);
-        }
-
-        private static string Display(ITypeSymbol type)
-        {
-            return type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+            return banned ? type.Display() + "." + property.Name : null;
         }
     }
 }

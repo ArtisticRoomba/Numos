@@ -229,8 +229,8 @@ public sealed class TopologyAndSymmetryTests
     private static AtmosConfig CreateThermalOnlyConfig(float thermalConductance)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.ThermalConductance = thermalConductance;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new(t) { ThermalConductance = thermalConductance });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 1f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);

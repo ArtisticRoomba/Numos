@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
+using Magnitudo;
 using Numos.CoreSim;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.API;
 
@@ -64,13 +66,13 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 /// <example>
 ///     A solver that ages per-voxel heat exposure and keeps a transient per-tick counter:
 ///     <code>
-///     public static partial class FireData
+///     [ChunkComponent("my-mod/fire")]
+///     public partial struct Fire
 ///     {
-///         [ChunkData("my-mod/fire/exposure")]
-///         public static partial ChunkField&lt;float&gt; Exposure { get; }
+///         [NumosSerialize] public float Exposure;
 ///     }
 /// 
-///     [AtmosSolver("my-mod/exposure-decay", After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 10)]
+///     [AtmosSolver("my-mod/exposure-decay", After = "my-mod/heat", RunsPerSecond = 10)]
 ///     public sealed partial class ExposureDecaySolver : IAtmosWorldSolver
 ///     {
 ///         [NumosScratch] private int _chunksVisited; // transient, reset on restore
@@ -82,7 +84,7 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///                 var chunks = context.Chunks(simulation);
 ///                 Parallel.For(0, chunks.Count, index =>
 ///                 {
-///                     Span&lt;float&gt; exposure = chunks[index].Get(FireData.Exposure).AsSpan();
+///                     Span&lt;float&gt; exposure = chunks[index].Get(Fire.Fields.Exposure).AsSpan();
 ///                     for (int voxel = 0; voxel &lt; exposure.Length; voxel++)
 ///                         exposure[voxel] *= 0.9f;
 ///                 });
@@ -161,19 +163,22 @@ public interface IAtmosWorldSolver
 public delegate bool AtmosExplicitLinkSelector(AtmosExplicitLinkInfo link);
 
 /// <summary>
-///     Identifies whether a world solver stage is provided by Numos or its host.
+///     Identifies how a world solver stage was created.
 /// </summary>
 public enum AtmosWorldSolverKind : byte
 {
     /// <summary>
-    ///     A default Numos stage.
+    ///     A stage that the world created from an <see cref="AtmosSolverDescriptor" /> in
+    ///     <see cref="AtmosSolverCatalog" />. The world owns the instance, and a restore or replay can create the stage
+    ///     again from its name.
     /// </summary>
-    BuiltIn,
+    Catalog,
 
     /// <summary>
-    ///     A caller-provided stage.
+    ///     A stage that the host registered with <c>AtmosWorldSolverPipeline.Register</c>. The host owns the delegate
+    ///     or instance, so a restore needs the same registration in the receiving world.
     /// </summary>
-    Custom
+    Host
 }
 
 /// <summary>
@@ -246,7 +251,7 @@ public sealed class AtmosNeighborSelection(
 /// </remarks>
 public sealed class AtmosWorldSolverContext
 {
-    private readonly AtmosSolverTickScope _solverScope;
+    private AtmosSolverTickScope _solverScope;
 
     internal AtmosWorldSolverContext(AtmosSolverTickScope solverScope, AtmosWorldNeighborTopology topology)
     {
@@ -255,21 +260,20 @@ public sealed class AtmosWorldSolverContext
     }
 
     /// <summary>
-    ///     Runs the vacuum cleanup pass over one simulation of this tick.
+    ///     Points this context at the tick and topology of the next run of its stage.
     /// </summary>
-    /// <param name="simulation">A simulation from <see cref="Simulations" />.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentException"><paramref name="simulation" /> is not part of this tick.</exception>
-    /// <exception cref="InvalidOperationException">The tick has ended.</exception>
-    internal void ApplyVacuumCleanup(AtmosSimulation simulation)
+    /// <remarks>
+    ///     Each stage keeps one context and binds it on the tick thread before each run. Every other member reads
+    ///     the scope when it is called, so no value from an earlier run stays. A kept context points at a closed
+    ///     scope until its stage runs again, so a use from host code between ticks still throws.
+    /// </remarks>
+    internal void Bind(AtmosSolverTickScope solverScope, AtmosWorldNeighborTopology topology)
     {
-        ArgumentNullException.ThrowIfNull(simulation);
-        _solverScope.ThrowIfClosed();
-        int index = _solverScope.IndexOf(simulation);
-        if (index < 0)
-            throw new ArgumentException("The simulation is not registered in the world running this tick.", nameof(simulation));
+        _solverScope = solverScope;
 
-        VacuumCleanup.Apply(_solverScope.Contexts[index]);
+        // The topology changes only with the links, so most runs skip the store and its write barrier.
+        if (!ReferenceEquals(Topology, topology))
+            Topology = topology;
     }
 
     /// <summary>
@@ -295,7 +299,18 @@ public sealed class AtmosWorldSolverContext
     ///     <see cref="AtmosWorld.TickRate" /> while neither changes. Scale rates by this value instead of assuming a
     ///     fixed step.
     /// </remarks>
+    [Quantity("seconds")]
     public float DeltaTime => _solverScope.DeltaTime;
+
+    /// <summary>
+    ///     Gets the ticks since this stage last ran.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="DeltaTime" /> is the same gap in seconds. The count equals <see cref="Interval" /> while neither the
+    ///     interval nor the schedule changes. A stage that scales a rate by whole intervals reads this count, so its
+    ///     scale does not depend on how <see cref="DeltaTime" /> rounds.
+    /// </remarks>
+    public long ElapsedTicks => _solverScope.ElapsedTicks;
 
     /// <summary>
     ///     Gets the immutable configuration captured for this tick.
@@ -311,6 +326,46 @@ public sealed class AtmosWorldSolverContext
     public IReadOnlyList<AtmosSimulation> Simulations => _solverScope.PublicSimulations;
 
     /// <summary>
+    ///     Gets a revision that advances when any chunk's <see cref="AtmosSolverChunk.SleepStamp" /> advances, when a
+    ///     chunk or simulation joins or leaves the world, and on every restore.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A stage that scans the sleep stamps with <see cref="AtmosSolverChunks.FindSleepStampChanged" /> keeps
+    ///         the revision it last read in scratch state. While the revision holds, no stamp changed, so the stage can
+    ///         skip the scan. The read costs a few loads, where the scan walks every chunk.
+    ///     </para>
+    ///     <para>
+    ///         The revision only grows. A wake does not advance it.
+    ///     </para>
+    /// </remarks>
+    public long SleepRevision => _solverScope.World.LifecycleClock.Revision;
+
+    /// <summary>
+    ///     Gets the number of awake chunks over every simulation.
+    /// </summary>
+    /// <remarks>
+    ///     The count reads each chunk once and builds no view. A stage with nothing to do for a chunk that stays
+    ///     asleep can skip its run when the count is zero and <see cref="SleepRevision" /> holds.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The tick has ended.</exception>
+    public int AwakeChunkCount
+    {
+        get
+        {
+            _solverScope.ThrowIfClosed();
+            int awake = 0;
+            foreach (AtmosSolverExecutionContext simulation in _solverScope.Contexts)
+            {
+                foreach (AtmosChunk chunk in simulation.Chunks)
+                    awake += chunk.IsAwake ? 1 : 0;
+            }
+
+            return awake;
+        }
+    }
+
+    /// <summary>
     ///     Gets the solver-specific compiled neighborhood view.
     /// </summary>
     /// <remarks>
@@ -319,7 +374,7 @@ public sealed class AtmosWorldSolverContext
     ///     <see cref="AtmosWorldSolverPipeline.Register(string, AtmosWorldSolver, AtmosNeighborSelection?, string?, string?, int)" />
     ///     whenever the callback needs this property.
     /// </remarks>
-    public AtmosWorldNeighborTopology Topology { get; }
+    public AtmosWorldNeighborTopology Topology { get; private set; }
 
     /// <summary>
     ///     Gets lock-free views of one simulation's chunks for this tick.
@@ -547,6 +602,91 @@ public sealed class AtmosWorldSolverContext
     }
 
     /// <summary>
+    ///     Opens a batch of gas and heat transfers between cells.
+    /// </summary>
+    /// <param name="overdraw">
+    ///     What the batch does when the debits of a cell and gas add up to more than the cell holds. Both values scale
+    ///     the debits. <see cref="AtmosOverdraw.Fail" /> also throws in checked mode.
+    /// </param>
+    /// <returns>The batch. Call <see cref="AtmosTransferBatch.Apply" /> on it before the stage returns.</returns>
+    /// <remarks>
+    ///     A stage has one open batch at a time, and a stage that returns with a batch open throws after it returns.
+    ///     A stage can apply a batch and then begin another. A batch allocates nothing once the world's buffers have
+    ///     grown to the stage's size.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="overdraw" /> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Called from a thread other than the callback thread, after the tick has ended, or while a batch is open.
+    /// </exception>
+    /// <example>
+    ///     <code>
+    ///     AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+    ///     AtmosTransferLane lane = transfers.Lane(chunk);
+    ///     lane.Move(voxel, neighbor, oxygenId, request);
+    ///     AtmosCommitDiagnostics result = transfers.Apply();
+    ///     </code>
+    /// </example>
+    public AtmosTransferBatch BeginTransfers(AtmosOverdraw overdraw = AtmosOverdraw.Fail)
+    {
+        _solverScope.ThrowIfClosed();
+        if (Environment.CurrentManagedThreadId != _solverScope.ThreadId)
+            throw new InvalidOperationException("Begin a transfer batch on the solver callback thread.");
+
+        if (overdraw is not (AtmosOverdraw.Fail or AtmosOverdraw.Share))
+            throw new ArgumentOutOfRangeException(nameof(overdraw));
+
+        AtmosWorldSolverPipeline solvers = _solverScope.World.Solvers;
+        solvers.Transfers ??= new TransferEngine();
+        return solvers.Transfers.Begin(_solverScope, overdraw);
+    }
+
+    /// <summary>
+    ///     Resolves a world cell to a transfer cell.
+    /// </summary>
+    /// <param name="cell">A grid voxel of any simulation of this tick, or a standalone <see cref="GasMixture" />.</param>
+    /// <param name="result">The transfer cell when found; otherwise <see langword="default" />.</param>
+    /// <returns>
+    ///     <see langword="true" /> for an air voxel of an existing chunk, or a live mixture. A missing simulation,
+    ///     chunk, or page, a solid or void voxel, and a disposed mixture give <see langword="false" />.
+    /// </returns>
+    /// <remarks>
+    ///     The lookup finds the chunk or page each call, so resolve each cell once per run, outside a hot loop. Worker
+    ///     threads can call it.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The tick has ended.</exception>
+    public bool TryGetTransferCell(AtmosCellRef cell, out AtmosTransferCell result)
+    {
+        _solverScope.ThrowIfClosed();
+        if (cell.IsGasMixture)
+        {
+            AtmosGasMixturePool pool = _solverScope.World.GasMixtures;
+            if (cell.TryGetGasMixtureSlot(out int slot, out uint generation) && pool.IsLiveUnlocked(slot, generation))
+            {
+                int page = slot / AtmosGasMixturePool.PageSize;
+                result = new AtmosTransferCell(
+                    _solverScope, pool.GetPage(page), pool.GetPageVolumes(page), page,
+                    (ushort)(slot % AtmosGasMixturePool.PageSize));
+                return true;
+            }
+        }
+        else
+        {
+            int index = _solverScope.IndexOf(cell.Simulation);
+            if (index >= 0 &&
+                _solverScope.Contexts[index].TryGetChunk(cell.Chunk.Position, out AtmosChunk chunk) &&
+                cell.LocalVoxelIndex < chunk.VoxelCount &&
+                TransferEngine.IsAir(chunk.VoxelRoomMap[cell.LocalVoxelIndex]))
+            {
+                result = new AtmosTransferCell(_solverScope, chunk, null, index, cell.LocalVoxelIndex);
+                return true;
+            }
+        }
+
+        result = default;
+        return false;
+    }
+
+    /// <summary>
     ///     Creates a random generator for this tick, this stage, and one stream.
     /// </summary>
     /// <param name="stream">
@@ -591,7 +731,7 @@ public sealed class AtmosWorldSolverContext
 ///     Detached metadata for one registered world solver.
 /// </summary>
 /// <param name="Name">The unique stage name.</param>
-/// <param name="Kind">Whether Numos or the caller supplied the implementation.</param>
+/// <param name="Kind">Whether the stage came from the solver catalog or from a host registration.</param>
 /// <param name="IsEnabled">Whether the stage participates in subsequent ticks.</param>
 /// <param name="NeighborSelectionKey">The compiled-neighborhood policy key, or <see langword="null" />.</param>
 /// <param name="Interval">How many ticks pass between runs of the stage.</param>
@@ -605,10 +745,10 @@ public readonly record struct AtmosWorldSolverStep(
 /// <summary>
 ///     One stage of a requested solver layout.
 /// </summary>
-/// <param name="Name">A built-in stage name or the name of a registered custom stage.</param>
+/// <param name="Name">The name of a registered stage or of an <see cref="AtmosSolverCatalog" /> entry.</param>
 /// <param name="Enabled">Whether the stage participates in subsequent ticks.</param>
 /// <param name="Interval">
 ///     How many ticks pass between runs of the stage. Zero keeps the current interval of a registered stage and gives
-///     a new built-in stage its default.
+///     a new catalog stage its default.
 /// </param>
 public readonly record struct AtmosWorldSolverLayoutEntry(string Name, bool Enabled, int Interval = 0);

@@ -141,14 +141,13 @@ public sealed class AtmosRecordingHashTrailTests
         // eighth call. Replay continues counting from 24 and never does.
         world.Solvers.Register(
             "tests/hash-trail/leaky",
-            _ =>
+            context =>
             {
                 if (++calls != 8)
                     return;
 
-                var raw = simulation.Dangerous().GetChunk(chunk);
-                raw.GetGasChannel(0).Moles[0] += 1f;
-                raw.MarkChanged();
+                context.Chunks(simulation).TryGet(chunk, out AtmosSolverChunk view);
+                SolverWrites.AddMoles(view, 0, 0, 1f);
             });
 
         var start = world.CaptureCheckpoint();
@@ -180,10 +179,13 @@ public sealed class AtmosRecordingHashTrailTests
         int calls = 0;
         world.Solvers.Register(
             "tests/hash-trail/leaky-unchecked",
-            _ =>
+            context =>
             {
-                if (++calls == 2)
-                    simulation.Dangerous().GetChunk(chunk).GetGasChannel(0).Moles[0] += 1f;
+                if (++calls != 2)
+                    return;
+
+                context.Chunks(simulation).TryGet(chunk, out AtmosSolverChunk view);
+                SolverWrites.AddMoles(view, 0, 0, 1f);
             });
 
         var start = world.CaptureCheckpoint();

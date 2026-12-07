@@ -3,7 +3,7 @@ using Magnitudo;
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Physical constants used by the Numos ideal-gas and phase-change models.
+///     Physical constants used by the Numos ideal-gas model.
 /// </summary>
 public static class AtmosPhysicalConstants
 {
@@ -31,10 +31,4 @@ public static class AtmosPhysicalConstants
     /// </summary>
     [Quantity("temperature")]
     public const Kelvin RoomTemperature = 293.15f;
-
-    /// <summary>
-    ///     Boltzmann constant, in joules per kelvin (J/K).
-    /// </summary>
-    [Quantity("heatCapacity")]
-    public const JoulePerKelvin BoltzmannConstant = 1.380649E-23f;
 }

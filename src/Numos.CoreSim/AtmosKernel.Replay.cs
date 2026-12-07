@@ -50,26 +50,6 @@ internal sealed partial class AtmosKernel
     public Int3 Dimensions => _dimensions;
 
     /// <summary>
-    ///     Ticks the <c>euler-flow</c> stage has covered since its last settle pass.
-    /// </summary>
-    /// <remarks>
-    ///     The next settle pass depends on it, so a restored kernel must continue the count to stay on the
-    ///     uninterrupted run's schedule. Only the stage writes it, on the tick thread.
-    /// </remarks>
-    [NumosSerialize]
-    internal int EulerSettleTicks { get; set; }
-
-    /// <summary>
-    ///     Position in the six-order sweep cycle of the <c>euler-flow</c> stage, in [0, 6).
-    /// </summary>
-    /// <remarks>
-    ///     The stage advances it by one per substep, across ticks. A restored kernel must continue the cycle so every
-    ///     order stays followed by its reverse.
-    /// </remarks>
-    [NumosSerialize]
-    internal int EulerSweepPhase { get; set; }
-
-    /// <summary>
     ///     Every chunk's continuation data, in lexicographic chunk-position order.
     /// </summary>
     [NumosSerialize("Chunks")]
@@ -197,14 +177,16 @@ internal sealed partial class AtmosKernel
             CurrentTickConfig.Capture(_config);
             ClearSolverData();
             TickCount = tickCount;
-            EulerSettleTicks = prepared.Source.EulerSettleTicks;
-            EulerSweepPhase = prepared.Source.EulerSweepPhase;
-            _defaultSolvers.ClearTransientState();
             _chunkCollectionRevision++;
-            LastBoundaryTicks = 0;
-            LastFlowDiagnostics = default;
+            foreach (var chunk in replacement.Values)
+                chunk.LifecycleClock = LifecycleClock;
+
+            LifecycleClock.Advance();
             foreach (var chunk in previous.Values)
+            {
                 chunk.Release();
+                chunk.LifecycleClock = null;
+            }
         }
     }
 
@@ -305,11 +287,6 @@ internal sealed partial class AtmosKernel
         VentGasToVoxel(op.Position, op.LocalVoxelIndex, op.GasId, op.Moles, op.Temperature);
     }
 
-    internal void Apply(SetIgnitionSourceOperation op)
-    {
-        IgniteVoxel(op.Position, op.LocalVoxelIndex, op.Temperature, op.Volume);
-    }
-
     internal void Apply(WakeChunkOperation op)
     {
         WakeChunk(op.Position);
@@ -318,11 +295,6 @@ internal sealed partial class AtmosKernel
     internal void Apply(SleepChunkOperation op)
     {
         SleepChunk(op.Position);
-    }
-
-    internal void Apply(SetVoxelMomentumOperation op)
-    {
-        SetVoxelMomentum(op.Position, op.LocalVoxelIndex, op.MomentumX, op.MomentumY, op.MomentumZ);
     }
 
     internal void Apply(EditVoxelBoxOperation op)
@@ -340,11 +312,14 @@ internal sealed partial class AtmosKernel
         FillChunkFieldBox(op);
     }
 
+    /// <remarks>
+    ///     The operation carries no chunk fields. A recorded voxel without gas resets its vacuum-cleared fields, as
+    ///     the mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
+    /// </remarks>
     internal void Apply(SetVoxelMixtureOperation op)
     {
         var chunk = GetChunk(op.Position);
         ValidateVoxelIndex(chunk, op.LocalVoxelIndex);
-        ValidateMomentum(op.MomentumX, op.MomentumY, op.MomentumZ);
         chunk.Wake();
         foreach (var gas in op.Gases)
             chunk.ActiveGases[chunk.GetOrCreateGasChannel(gas.GasId)].Moles[op.LocalVoxelIndex] = gas.Moles;
@@ -352,10 +327,10 @@ internal sealed partial class AtmosKernel
         chunk.Temperature[op.LocalVoxelIndex] = op.Temperature;
         chunk.TotalPressure[op.LocalVoxelIndex] = op.Pressure;
         chunk.TotalHeatCapacity[op.LocalVoxelIndex] = op.HeatCapacity;
-        chunk.MomentumX[op.LocalVoxelIndex] = op.MomentumX;
-        chunk.MomentumY[op.LocalVoxelIndex] = op.MomentumY;
-        chunk.MomentumZ[op.LocalVoxelIndex] = op.MomentumZ;
         chunk.IsVacuum[op.LocalVoxelIndex] = op.Pressure <= 0f;
+        if (!GasMixtureCells.HoldsGas(chunk, op.LocalVoxelIndex))
+            chunk.ClearVacuumFields(op.LocalVoxelIndex);
+
         chunk.MarkChanged();
     }
 
@@ -372,14 +347,7 @@ internal sealed partial class AtmosKernel
         AtmosChunk[] chunks = _chunkMap.Values.ToArray();
         Array.Sort(
             chunks,
-            static (first, second) =>
-            {
-                int order = first.GridPosition.X.CompareTo(second.GridPosition.X);
-                if (order == 0)
-                    order = first.GridPosition.Y.CompareTo(second.GridPosition.Y);
-
-                return order != 0 ? order : first.GridPosition.Z.CompareTo(second.GridPosition.Z);
-            });
+            static (first, second) => Int3.CompareXYZ(first.GridPosition, second.GridPosition));
 
         _orderedChunks = new OrderedChunkCache(revision, chunks);
         return chunks;

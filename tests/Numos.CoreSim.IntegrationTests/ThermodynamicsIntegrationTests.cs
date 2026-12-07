@@ -2,6 +2,8 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Euler;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -12,7 +14,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void IntraChunkThermalDiffusion_RunsOnlyOnEvenTicks()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.SetVoxelTemperature(chunk, 0, 0, 0, 400f);
@@ -55,7 +57,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void IntraChunkThermalDiffusion_IsBlockedBySolidVoxel()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.VacuumThreshold = 1f;
+        config.WithGasTransport(t => new(t) { VacuumThreshold = 1f });
         using var simulation = new AtmosSimulation(config, 2, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.SetVoxelClassification(chunk, 1, 0, 0, VoxelClassification.RoomSolid);
@@ -74,8 +76,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void IntraChunkThermalDiffusion_IgnoresVacuumVoxel()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.VacuumThreshold = 1f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f, VacuumThreshold = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.SetVoxelTemperature(chunk, 0, 0, 0, 400f);
@@ -93,7 +94,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void CrossChunkThermalDiffusion_TransfersHeatAcrossBoundaryOnEvenTick()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var hot = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         var cold = SimSetup.CreateOpenChunk(simulation, new Int3(1, 0, 0));
@@ -127,7 +128,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void CrossChunkThermalDiffusion_LowCapacityVoxelsStopAtEquilibrium()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 0.01f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -167,8 +168,8 @@ public sealed class ThermodynamicsIntegrationTests
     public void CrossChunkThermalDiffusion_MultipleFacesUseOneSymmetricSnapshot()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.ThermalConductance = 1f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new(t) { ThermalConductance = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var center = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         Int3[] neighborPositions = [Int3.NegX, Int3.PosX, Int3.NegY, Int3.PosY];
@@ -211,7 +212,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void BoundaryGasFlow_OnEvenTickUpdatesCapacitiesBeforeThermalDiffusion()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         var first = config.GasRegistry[SimConfigs.FirstGasId];
         first.MolarHeatCapacityAtConstantVolume = 1f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, first);
@@ -230,7 +231,7 @@ public sealed class ThermodynamicsIntegrationTests
         float initialEnergy = SimMetrics.TotalThermalEnergy(config, initialSource, initialTarget);
 
         simulation.Tick();
-        config.BulkFlowCoefficient = 0.25f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.25f });
         simulation.SetAtmosConfig(config);
         simulation.Tick();
 
@@ -268,7 +269,7 @@ public sealed class ThermodynamicsIntegrationTests
         int targetX, int targetY, int targetZ)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 3, 3, 3);
         var source = SimSetup.CreateIsolatedVoxel(
             simulation,
@@ -329,7 +330,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void IntraChunkThermalDiffusion_LowCapacityVoxelsStopAtEquilibrium()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 0.01f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -367,8 +368,7 @@ public sealed class ThermodynamicsIntegrationTests
     {
         const int size = 3;
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.VacuumThreshold = 1f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f, VacuumThreshold = 1f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 0.01f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -405,8 +405,8 @@ public sealed class ThermodynamicsIntegrationTests
     {
         const int size = 4;
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.ThermalConductance = 0.7f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new(t) { ThermalConductance = 0.7f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 2.75f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -442,8 +442,8 @@ public sealed class ThermodynamicsIntegrationTests
     public void IntraChunkThermalDiffusion_LargeHeatCapacitiesAvoidIntermediateOverflow()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.ThermalConductance = float.MaxValue;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new(t) { ThermalConductance = float.MaxValue });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = float.MaxValue;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -477,7 +477,7 @@ public sealed class ThermodynamicsIntegrationTests
         float initialMoles = SimMetrics.TotalMoles(simulation.GetChunkSnapshot(chunk));
 
         simulation.Tick();
-        var flow = simulation.LastFlowDiagnostics;
+        var flow = simulation.GetLastFlowDiagnostics();
         simulation.Tick();
 
         var snapshot = simulation.GetChunkSnapshot(chunk);
@@ -487,7 +487,7 @@ public sealed class ThermodynamicsIntegrationTests
             Assert.That(flow.NonFiniteCellCount, Is.GreaterThan(0));
             Assert.That(snapshot.Temperature, Is.All.Matches<float>(float.IsFinite));
             Assert.That(snapshot.TotalPressure, Is.All.Matches<float>(float.IsFinite));
-            Assert.That(snapshot.VelocityX, Is.All.Zero);
+            Assert.That(snapshot.Velocity(simulation).X, Is.All.Zero);
             Assert.That(snapshot.Gases.Single().Moles, Is.All.Matches<float>(float.IsFinite));
             Assert.That(SimMetrics.TotalMoles(snapshot), Is.EqualTo(initialMoles).Within(SimTestHelpers.Tolerance));
         });
@@ -510,7 +510,7 @@ public sealed class ThermodynamicsIntegrationTests
         float initialPressureGap = initial.TotalPressure[0] - initial.TotalPressure[1];
 
         simulation.Tick();
-        var flow = simulation.LastFlowDiagnostics;
+        var flow = simulation.GetLastFlowDiagnostics();
         simulation.Tick();
 
         var snapshot = simulation.GetChunkSnapshot(chunk);
@@ -521,7 +521,7 @@ public sealed class ThermodynamicsIntegrationTests
             Assert.That(flow.Substeps, Is.GreaterThan(0));
             Assert.That(snapshot.Temperature, Is.All.Matches<float>(float.IsFinite));
             Assert.That(snapshot.TotalPressure, Is.All.Matches<float>(float.IsFinite));
-            Assert.That(snapshot.VelocityX, Is.All.Matches<float>(float.IsFinite));
+            Assert.That(snapshot.Velocity(simulation).X, Is.All.Matches<float>(float.IsFinite));
             Assert.That(
                 snapshot.TotalPressure[0] - snapshot.TotalPressure[1],
                 Is.LessThan(initialPressureGap),
@@ -534,8 +534,8 @@ public sealed class ThermodynamicsIntegrationTests
     public void CrossChunkThermalDiffusion_MaximumHeatCapacitiesAvoidIntermediateOverflow()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.ThermalConductance = float.MaxValue;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new(t) { ThermalConductance = float.MaxValue });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = float.MaxValue;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -567,7 +567,7 @@ public sealed class ThermodynamicsIntegrationTests
         const int width = 3;
         const int height = 3;
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, width, height, 1);
         var hot = SimSetup.CreateIsolatedVoxel(
             simulation,
@@ -617,7 +617,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void CrossChunkThermalDiffusion_IsBlockedBySolidNeighbor()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.VacuumThreshold = 1f;
+        config.WithGasTransport(t => new(t) { VacuumThreshold = 1f });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var hot = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         var solid = simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
@@ -642,8 +642,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void CrossChunkThermalDiffusion_IgnoresVacuumNeighbor()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
-        config.VacuumThreshold = 1f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f, VacuumThreshold = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var hot = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         var vacuum = SimSetup.CreateOpenChunk(simulation, new Int3(1, 0, 0));
@@ -667,7 +666,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void IntraChunkThermalDiffusion_VoidNeighborWithRetainedGasDoesNotConduct()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.BulkFlowCoefficient = 0f;
+        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         simulation.AddGasToVoxel(chunk, 0, 0, 0, SimConfigs.FirstGasName, 1f, 400f);
@@ -750,9 +749,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void Condensation_RequiresEnabledGate()
     {
         var config = CreateCondensationConfig();
-        var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.CondensationEnabled = false;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.GasRegistry.EditPhaseChange(SimConfigs.FirstGasId, gas => gas with { CondensationEnabled = false });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.AddGasToVoxel(chunk, 0, 0, 0, "Condensable", 10f, 200f);
@@ -791,7 +788,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void CondensationRateFactor_AboveOneIsClampedToOne()
     {
         var config = CreateCondensationConfig();
-        config.CondensationRateFactor = 2f;
+        config.WithThermal(t => new(t) { CondensationRateFactor = 2f });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         simulation.AddGasToVoxel(chunk, 0, 0, 0, "Condensable", 10f, 200f);
@@ -820,19 +817,16 @@ public sealed class ThermodynamicsIntegrationTests
         var config = SimConfigs.CreateDeterministicConfig();
         config.VoxelVolume = 1f;
         config.SaturationReferencePressure = AtmosPhysicalConstants.StandardAtmosphericPressure;
-        config.CondensationRateFactor = 1f;
+        config.WithThermal(t => new(t) { CondensationRateFactor = 1f });
         config.GasRegistry =
         [
             new GasProperties
             {
                 Name = "Water vapor",
-                MolarHeatCapacityAtConstantVolume = 33f,
-                BoilingPoint = 373f,
-                CondensationEnabled = true,
-                MolarEnthalpyOfVaporization = 40_650f,
-                DiffusionCoefficient = 0f
+                MolarHeatCapacityAtConstantVolume = 33f
             }
         ];
+        config.WithPhaseChange(0, 373f, 40_650f);
 
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
@@ -856,9 +850,10 @@ public sealed class ThermodynamicsIntegrationTests
                                  finalTemperature /
                                  config.VoxelVolume;
 
-        double exponent = -config.GasRegistry[0].MolarEnthalpyOfVaporization /
+        GasPhaseChange water = config.GasRegistry.GetPhaseChange(0);
+        double exponent = -water.MolarEnthalpyOfVaporization /
                           AtmosPhysicalConstants.MolarGasConstant *
-                          (1d / finalTemperature - 1d / config.GasRegistry[0].BoilingPoint);
+                          (1d / finalTemperature - 1d / water.BoilingPoint);
 
         double saturationPressure = config.SaturationReferencePressure * Math.Exp(exponent);
         double relativeSaturationError = Math.Abs(partialPressure - saturationPressure) /
@@ -898,7 +893,7 @@ public sealed class ThermodynamicsIntegrationTests
                                        molarInternalEnergyOfVaporization;
 
         var config = SimConfigs.CreateDeterministicConfig();
-        config.CondensationRateFactor = condensationRateFactor;
+        config.WithThermal(t => new(t) { CondensationRateFactor = condensationRateFactor });
         config.SaturationReferencePressure =
             (initialVaporMoles - equilibriumCondensedMoles) *
             (AtmosPhysicalConstants.MolarGasConstant / config.VoxelVolume) *
@@ -909,19 +904,15 @@ public sealed class ThermodynamicsIntegrationTests
             new GasProperties
             {
                 Name = "Condensable",
-                MolarHeatCapacityAtConstantVolume = molarHeatCapacity,
-                BoilingPoint = equilibriumTemperature,
-                CondensationEnabled = true,
-                MolarEnthalpyOfVaporization = molarEnthalpyOfVaporization,
-                DiffusionCoefficient = 0f
+                MolarHeatCapacityAtConstantVolume = molarHeatCapacity
             },
             new GasProperties
             {
                 Name = "Inert",
-                MolarHeatCapacityAtConstantVolume = molarHeatCapacity,
-                DiffusionCoefficient = 0f
+                MolarHeatCapacityAtConstantVolume = molarHeatCapacity
             }
         ];
+        config.WithPhaseChange(0, equilibriumTemperature, molarEnthalpyOfVaporization);
 
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
@@ -978,13 +969,17 @@ public sealed class ThermodynamicsIntegrationTests
     {
         const float initialTemperature = 200f;
         var config = CreateCondensationConfig();
-        config.CondensationRateFactor = 1f;
+        config.WithThermal(t => new(t) { CondensationRateFactor = 1f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 1e-9f;
-        gas.MolarEnthalpyOfVaporization =
-            AtmosPhysicalConstants.MolarGasConstant * initialTemperature;
-
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        GasPhaseChange phaseChange = config.GasRegistry.EditPhaseChange(
+            SimConfigs.FirstGasId,
+            current => current with
+            {
+                MolarEnthalpyOfVaporization = AtmosPhysicalConstants.MolarGasConstant * initialTemperature
+            });
+
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         simulation.AddGasToVoxel(
@@ -1003,7 +998,7 @@ public sealed class ThermodynamicsIntegrationTests
         Assert.Multiple(() =>
         {
             Assert.That(
-                gas.MolarEnthalpyOfVaporization -
+                phaseChange.MolarEnthalpyOfVaporization -
                 AtmosPhysicalConstants.MolarGasConstant * initialTemperature,
                 Is.Zero);
 
@@ -1021,9 +1016,9 @@ public sealed class ThermodynamicsIntegrationTests
         const float temperature = 150f;
         const float initialMoles = 6f;
         var config = CreateCondensationConfig();
-        var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.MolarEnthalpyOfVaporization = 1000f;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        GasPhaseChange gas = config.GasRegistry.EditPhaseChange(
+            SimConfigs.FirstGasId,
+            current => current with { MolarEnthalpyOfVaporization = 1000f });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.AddGasToVoxel(chunk, 0, 0, 0, "Condensable", initialMoles, temperature);
@@ -1037,7 +1032,8 @@ public sealed class ThermodynamicsIntegrationTests
 
         double saturationPressure = config.SaturationReferencePressure * Math.Exp(exponent);
         double expectedCondensedMoles =
-            (initialMoles * temperature - saturationPressure) / temperature * config.CondensationRateFactor;
+            (initialMoles * temperature - saturationPressure) / temperature *
+            simulation.Config.GetThermal().CondensationRateFactor;
 
         var snapshot = simulation.GetChunkSnapshot(chunk);
         Assert.That(
@@ -1052,8 +1048,10 @@ public sealed class ThermodynamicsIntegrationTests
         config.SaturationReferencePressure = 200f;
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = 1e37f;
-        gas.MolarEnthalpyOfVaporization = AtmosPhysicalConstants.MolarGasConstant * 200f;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.GasRegistry.EditPhaseChange(
+            SimConfigs.FirstGasId,
+            current => current with { MolarEnthalpyOfVaporization = AtmosPhysicalConstants.MolarGasConstant * 200f });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         simulation.AddGasToVoxel(chunk, 0, 0, 0, "Condensable", 2f, 200f);
@@ -1077,10 +1075,9 @@ public sealed class ThermodynamicsIntegrationTests
     public void Condensation_InfiniteSaturationPressureDoesNotCondense()
     {
         var config = CreateCondensationConfig();
-        var gas = config.GasRegistry[SimConfigs.FirstGasId];
-        gas.BoilingPoint = 1f;
-        gas.MolarEnthalpyOfVaporization = float.MaxValue;
-        config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
+        config.GasRegistry.EditPhaseChange(
+            SimConfigs.FirstGasId,
+            current => current with { BoilingPoint = 1f, MolarEnthalpyOfVaporization = float.MaxValue });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         simulation.AddGasToVoxel(chunk, 0, 0, 0, "Condensable", 10f, 200f);
@@ -1100,7 +1097,7 @@ public sealed class ThermodynamicsIntegrationTests
     public void Condensation_SkipsGasMissingFromRegistry()
     {
         var config = CreateCondensationConfig();
-        config.GasRegistry.Add(TestGases.Create(SimConfigs.SecondGasName, 0f));
+        config.GasRegistry.Add(TestGases.Create(SimConfigs.SecondGasName));
         using var simulation = new AtmosSimulation(config, 1, 1, 1, tickRate: SimTestHelpers.PinnedTickRate);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.AddGasToVoxel(chunk, 0, 0, 0, SimConfigs.SecondGasName, 10f, 200f);
@@ -1128,15 +1125,10 @@ public sealed class ThermodynamicsIntegrationTests
             {
                 Name = "Condensable",
                 MolarHeatCapacityAtConstantVolume = 5f,
-                BoilingPoint = 200f,
-                CondensationEnabled = true,
-                MolarEnthalpyOfVaporization =
-                    AtmosPhysicalConstants.MolarGasConstant * 200f + 10f,
-                LiquidId = 12,
-                DiffusionCoefficient = 0f
+                LiquidId = 12
             }
         ];
 
-        return config;
+        return config.WithPhaseChange(0, 200f, AtmosPhysicalConstants.MolarGasConstant * 200f + 10f);
     }
 }

@@ -1,0 +1,2130 @@
+using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Numos.Maths;
+
+namespace Numos.CoreSim.Solvers;
+
+/// <summary>
+///     The engine side of a chunk writer: the state of one open writer, the commit loops, and the repair counts the
+///     loops add up.
+/// </summary>
+/// <remarks>
+///     <para>
+///         Instances come from a <see cref="ChunkCommitPool" /> and go back when the writer closes, so a steady
+///         stream of writers allocates nothing. The generation advances on every open and every close, so a handle
+///         that captured an older generation fails <see cref="IsCurrent" />, also after the instance serves another
+///         chunk.
+///     </para>
+///     <para>
+///         Range calls can run on several workers at once over disjoint ranges. Each call counts in locals and adds
+///         its counts to the totals once, with interlocked adds.
+///     </para>
+/// </remarks>
+internal sealed class ChunkCommit
+{
+    /// <summary>
+    ///     The relative rounding that checked mode accepts in a repair, 2⁻¹⁹ or 16 float ulps.
+    /// </summary>
+    internal const double RelativeTolerance = 1.0 / (1 << 19);
+
+    /// <summary>
+    ///     The channel count up to which <see cref="Apply" /> keeps its heat capacity table on the stack.
+    /// </summary>
+    internal const int StackGasLimit = 64;
+
+    /// <summary>
+    ///     The number of voxels whose moles <see cref="ApplyHeat" /> sums together, a few gas channels at a time.
+    /// </summary>
+    private const int PressureBlockSize = 64;
+
+    /// <summary>
+    ///     Whether <see cref="SetState" /> takes contiguous voxels a vector at a time. It needs a double vector of
+    ///     half the float width, so each float lane widens into one double lane. Tests turn it off to compare the
+    ///     two paths.
+    /// </summary>
+    internal static bool VectorizeSetState = Vector.IsHardwareAccelerated && Vector<float>.Count >= 4 &&
+                                             Vector<double>.Count * 2 == Vector<float>.Count;
+
+    private int _generation;
+    private int _bitsChanged;
+    private int _cleared;
+    private CommitCounts _totals;
+    private Mole[]? _zeroRow;
+
+    /// <summary>
+    ///     The chunk of the open writer.
+    /// </summary>
+    internal AtmosChunk Chunk { get; private set; } = null!;
+
+    /// <summary>
+    ///     The gas law and gas tables of the stage that opened the writer.
+    /// </summary>
+    internal AtmosConfigSnapshot Config { get; private set; } = null!;
+
+    internal string StageName { get; private set; } = "";
+
+    /// <summary>
+    ///     Whether a repair beyond rounding throws instead of being counted.
+    /// </summary>
+    internal bool IsChecked { get; private set; }
+
+    /// <summary>
+    ///     The chunk's channel count when the writer opened. Range calls read this many columns.
+    /// </summary>
+    internal int ColumnCount { get; private set; }
+
+    /// <summary>
+    ///     Whether the chunk slept when the writer opened. Only such a chunk can be woken by the close. A mixture page
+    ///     never counts as asleep.
+    /// </summary>
+    internal bool OpenedAsleep { get; private set; }
+
+    /// <summary>
+    ///     Whether the chunk was awake with a sleep request of the running stage when the writer opened. The close
+    ///     cancels the request when the writer changed the chunk, so the chunk does not fall asleep with changes the
+    ///     stage made after it decided to sleep it.
+    /// </summary>
+    internal bool OpenedWithSleepRequest { get; private set; }
+
+    /// <summary>
+    ///     Whether the writer tracks <see cref="BitsChanged" />: it can wake its chunk or cancel a sleep request.
+    /// </summary>
+    internal bool TracksBits => OpenedAsleep || OpenedWithSleepRequest;
+
+    /// <summary>
+    ///     Whether a gas commit since the writer opened stored a mole amount or a temperature with different bits.
+    /// </summary>
+    /// <remarks>
+    ///     Only a writer that <see cref="TracksBits" /> tracks it, because only such a writer acts on it. The
+    ///     loops compare each stored value with the value they loaded. A repair, or a commit that leaves a voxel without
+    ///     gas, sets it without a compare. <see cref="ApplyHeat" /> and the heat-only voxels of
+    ///     <see cref="CommitTransfers" /> never set it, so a heat-only commit never wakes a chunk, or else chunks with
+    ///     any temperature difference across a face would keep waking each other. Each transport stage wakes a heated
+    ///     chunk by its own test. <see cref="ClearToVacuum" /> never sets it either.
+    /// </remarks>
+    internal bool BitsChanged => Volatile.Read(ref _bitsChanged) != 0;
+
+    /// <summary>
+    ///     The volume of each cell when the writer is on a mixture page, or <see langword="null" /> on a grid chunk,
+    ///     whose voxels have the configured voxel volume.
+    /// </summary>
+    internal CubicMetre[]? CellVolumes { get; private set; }
+
+    /// <summary>
+    ///     Starts a writer on <paramref name="chunk" />, whose <see cref="AtmosChunk.OpenWriter" /> the caller has set
+    ///     to this instance.
+    /// </summary>
+    /// <param name="chunk">The chunk, or the chunk storage of a mixture page.</param>
+    /// <param name="cellVolumes">The page's cell volumes, or <see langword="null" /> for a grid chunk.</param>
+    /// <param name="config">The gas law and gas tables of the stage.</param>
+    /// <param name="stageName">The stage name, for the messages of checked mode.</param>
+    /// <param name="isChecked">Whether a repair beyond rounding throws.</param>
+    /// <returns>The new generation, which the handle keeps.</returns>
+    /// <remarks>
+    ///     The caller creates the channels the writer needs after this returns, then calls
+    ///     <see cref="CaptureColumns" />.
+    /// </remarks>
+    internal int Open(
+        AtmosChunk chunk, CubicMetre[]? cellVolumes, AtmosConfigSnapshot config, string stageName, bool isChecked)
+    {
+        Chunk = chunk;
+        CellVolumes = cellVolumes;
+        Config = config;
+        StageName = stageName;
+        IsChecked = isChecked;
+        OpenedAsleep = cellVolumes == null && !chunk.IsAwake;
+        OpenedWithSleepRequest = cellVolumes == null && chunk.IsAwake && Volatile.Read(ref chunk.PendingSleep) != 0;
+        _bitsChanged = 0;
+        _cleared = 0;
+        _totals = default;
+        return Interlocked.Increment(ref _generation);
+    }
+
+    /// <summary>
+    ///     Fixes the column count at the chunk's channel count.
+    /// </summary>
+    internal void CaptureColumns()
+    {
+        ColumnCount = Chunk.ActiveGasCount;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool IsCurrent(int generation)
+    {
+        return Volatile.Read(ref _generation) == generation;
+    }
+
+    /// <summary>
+    ///     Closes the writer and returns the totals of every range call since it opened.
+    /// </summary>
+    /// <remarks>
+    ///     The caller clears <see cref="AtmosChunk.OpenWriter" /> and returns the instance to its pool after this.
+    /// </remarks>
+    internal CommitCounts Close()
+    {
+        Interlocked.Increment(ref _generation);
+        CellVolumes = null;
+        _totals.VoxelsWritten += _cleared;
+        _totals.VoxelsVacuumed += _cleared;
+        return _totals;
+    }
+
+    /// <summary>
+    ///     Adds mole and energy deltas to the voxels at [<paramref name="firstActive" />, <paramref name="endActive" />)
+    ///     of the active-air index, then rebuilds their heat capacity, temperature, pressure, and vacuum flag.
+    /// </summary>
+    /// <param name="firstActive">The first active-air position of the range.</param>
+    /// <param name="endActive">The end of the range, exclusive.</param>
+    /// <param name="deltas">The mole deltas, at <c>position · stride + column</c>.</param>
+    /// <param name="stride">The distance between two positions in <paramref name="deltas" />.</param>
+    /// <param name="energy">The energy relative to each voxel's old temperature, indexed by active-air position.</param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     <para>
+    ///         Per voxel, in this order: a voxel with every delta zero and zero energy is skipped. Each channel, in
+    ///         channel order, gets <c>n + Δn</c> in float, repaired to 0 when it is negative or not finite, and adds to
+    ///         <c>Σn</c> and to <c>C = Σ n · Cv</c> in float. A voxel with <c>Σn ≤ 0</c> becomes vacuum. Otherwise the
+    ///         loop stores <c>C</c>, then <c>T = T_old + (float)(ΔE / C)</c> when <c>C &gt; 0</c> (the arithmetic of
+    ///         <see cref="GasPhysics.TemperatureAfterHeat" />, with T_old validated) or T_old, then clears the vacuum
+    ///         flag and stores <c>P = Σn · T · R/V</c>.
+    ///     </para>
+    ///     <para>
+    ///         The gas loop keeps the largest bit pattern of the values it stores, and one compare per voxel sends a
+    ///         voxel with a bad value to <see cref="RepairMoles" />. The temperature and pressure checks are one compare
+    ///         each. The heat capacity table is built per call.
+    ///     </para>
+    ///     <para>
+    ///         On a mixture page, <c>R/V</c> is <c>R / V</c> of each cell's own volume.
+    ///     </para>
+    /// </remarks>
+    internal void Apply(
+        int firstActive, int endActive, ReadOnlySpan<Mole> deltas, int stride, ReadOnlySpan<Joule64> energy,
+        out CommitCounts counts)
+    {
+        CubicMetre[]? cellVolumes = CellVolumes;
+        if (cellVolumes != null)
+        {
+            ApplyCore<CellPressureCoefficient, ChangesUntracked>(
+                firstActive, endActive, deltas, stride, energy, new CellPressureCoefficient(cellVolumes), out counts);
+        }
+        else if (TracksBits)
+        {
+            ApplyCore<GridPressureCoefficient, ChangesTracked>(
+                firstActive, endActive, deltas, stride, energy, new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
+        }
+        else
+        {
+            ApplyCore<GridPressureCoefficient, ChangesUntracked>(
+                firstActive, endActive, deltas, stride, energy, new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
+        }
+    }
+
+    /// <summary>
+    ///     The loop of <see cref="Apply" />, specialized on how a voxel gets its <c>R/V</c>, so a grid chunk keeps one
+    ///     coefficient in a register, and on whether it tracks <see cref="BitsChanged" />.
+    /// </summary>
+    private void ApplyCore<TCoefficient, TTracking>(
+        int firstActive, int endActive, ReadOnlySpan<Mole> deltas, int stride, ReadOnlySpan<Joule64> energy,
+        TCoefficient pressureCoefficient, out CommitCounts counts)
+        where TCoefficient : struct, IPressureCoefficient
+        where TTracking : struct, IChangeTracking
+    {
+        counts = default;
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        int gasCount = ColumnCount;
+        GasChannel[] channels = chunk.ActiveGases;
+        ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
+        Span<Kelvin> temperatures = chunk.Temperature.AsSpan();
+        Span<JoulePerKelvin> heatCapacityCache = chunk.TotalHeatCapacity.AsSpan();
+        Span<Pascal> pressures = chunk.TotalPressure.AsSpan();
+        Span<bool> isVacuum = chunk.IsVacuum.AsSpan();
+        Kelvin fallbackTemperature = gasLaw.DefaultTemperatureFallback;
+        JoulePerMoleKelvin[]? rented = null;
+        Span<JoulePerMoleKelvin> heatCapacities = gasCount <= StackGasLimit
+            ? stackalloc JoulePerMoleKelvin[StackGasLimit]
+            : rented = ArrayPool<JoulePerMoleKelvin>.Shared.Rent(gasCount);
+
+        for (int gas = 0; gas < gasCount; gas++)
+            heatCapacities[gas] = gasLaw.GetMolarHeatCapacityAtConstantVolume(channels[gas].GasId);
+
+        int written = 0;
+        int vacuumed = 0;
+        uint changedBits = 0;
+        for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+        {
+            ushort voxelIndex = activeAir[activeIndex];
+            int deltaBase = activeIndex * stride;
+            Joule64 energyDelta = energy[activeIndex];
+            bool anyMoleChange = false;
+            for (int gas = 0; gas < gasCount; gas++)
+                anyMoleChange |= deltas[deltaBase + gas] != 0f;
+
+            if (energyDelta == 0d && !anyMoleChange)
+                continue;
+
+            written++;
+            Mole totalMoles = 0f;
+            JoulePerKelvin totalHeatCapacity = 0f;
+            uint largestBits = 0;
+            for (int gas = 0; gas < gasCount; gas++)
+            {
+                Mole[] channelMoles = channels[gas].Moles;
+                Mole oldMoles = channelMoles[voxelIndex];
+                Mole moles = oldMoles + deltas[deltaBase + gas];
+                channelMoles[voxelIndex] = moles;
+                largestBits = Math.Max(largestBits, BitConverter.SingleToUInt32Bits(moles));
+                if (TTracking.Enabled)
+                    changedBits |= BitConverter.SingleToUInt32Bits(oldMoles) ^ BitConverter.SingleToUInt32Bits(moles);
+
+                totalMoles += moles;
+                totalHeatCapacity += moles * heatCapacities[gas];
+            }
+
+            // As unsigned bits, +0 through the largest finite float lie below 0x7F800000. -0, negatives, infinities,
+            // and NaN lie at or above it. The repair sits outside the gas loop. A call inside the loop makes the JIT
+            // keep both sums on the stack, which costs the legacy flow cases about 3% of their instructions.
+            if (largestBits >= 0x7F800000u)
+            {
+                (totalMoles, totalHeatCapacity) = RepairMoles(
+                    voxelIndex, deltas.Slice(deltaBase, gasCount), heatCapacities, ref counts);
+            }
+
+            if (totalMoles <= 0f)
+            {
+                chunk.SetVoxelToVacuum(voxelIndex);
+                vacuumed++;
+                if (TTracking.Enabled)
+                    changedBits = 1;
+
+                continue;
+            }
+
+            heatCapacityCache[voxelIndex] = totalHeatCapacity;
+            Kelvin storedTemperature = temperatures[voxelIndex];
+            Kelvin oldTemperature = FloatMath.IsFinitePositive(storedTemperature)
+                ? storedTemperature
+                : fallbackTemperature;
+
+            Kelvin temperature = oldTemperature;
+            if (totalHeatCapacity > 0f)
+            {
+                temperature = oldTemperature + (Kelvin)(energyDelta / totalHeatCapacity);
+                if (!(temperature > 0f && temperature < float.PositiveInfinity))
+                {
+                    temperature = RepairTemperature(
+                        voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
+                }
+            }
+            else if (energyDelta != 0d)
+            {
+                DropHeat(voxelIndex, energyDelta, ref counts);
+            }
+
+            temperatures[voxelIndex] = temperature;
+            if (TTracking.Enabled)
+                changedBits |= BitConverter.SingleToUInt32Bits(storedTemperature) ^ BitConverter.SingleToUInt32Bits(temperature);
+
+            isVacuum[voxelIndex] = false;
+            Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, pressureCoefficient.At(voxelIndex));
+            if (!float.IsFinite(pressure))
+                ReportPressure(voxelIndex, pressure);
+
+            pressures[voxelIndex] = pressure;
+        }
+
+        // A rented table goes back only on the normal path. One lost to an exception is just collected.
+        if (rented != null)
+            ArrayPool<JoulePerMoleKelvin>.Shared.Return(rented);
+
+        if (TTracking.Enabled)
+            NoteBitsChanged(changedBits);
+
+        counts.VoxelsWritten = written;
+        counts.VoxelsVacuumed = vacuumed;
+        Accumulate(in counts);
+    }
+
+    /// <summary>
+    ///     Adds one grid voxel's mole deltas and energy, with the arithmetic of <see cref="Apply" />.
+    /// </summary>
+    /// <param name="voxelIndex">The voxel, which the caller has checked is air.</param>
+    /// <param name="deltas">The mole delta of each column, exactly <see cref="ColumnCount" /> long.</param>
+    /// <param name="energyDelta">The energy relative to the voxel's old temperature.</param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     The gas loop reads each column's molar heat capacity from the configuration, so a call for one voxel builds
+    ///     no table. The values are the ones in the table of <see cref="Apply" />, so the bits match.
+    /// </remarks>
+    internal void ApplyVoxel(ushort voxelIndex, ReadOnlySpan<Mole> deltas, Joule64 energyDelta, out CommitCounts counts)
+    {
+        if (TracksBits)
+            ApplyVoxelCore<ChangesTracked>(voxelIndex, deltas, energyDelta, out counts);
+        else
+            ApplyVoxelCore<ChangesUntracked>(voxelIndex, deltas, energyDelta, out counts);
+    }
+
+    private void ApplyVoxelCore<TTracking>(
+        ushort voxelIndex, ReadOnlySpan<Mole> deltas, Joule64 energyDelta, out CommitCounts counts)
+        where TTracking : struct, IChangeTracking
+    {
+        counts = default;
+        bool anyMoleChange = false;
+        for (int gas = 0; gas < deltas.Length; gas++)
+            anyMoleChange |= deltas[gas] != 0f;
+
+        if (energyDelta == 0d && !anyMoleChange)
+            return;
+
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        GasChannel[] channels = chunk.ActiveGases;
+        counts.VoxelsWritten = 1;
+        Mole totalMoles = 0f;
+        JoulePerKelvin totalHeatCapacity = 0f;
+        uint largestBits = 0;
+        uint changedBits = 0;
+        for (int gas = 0; gas < deltas.Length; gas++)
+        {
+            GasChannel channel = channels[gas];
+            Mole[] channelMoles = channel.Moles;
+            Mole oldMoles = channelMoles[voxelIndex];
+            Mole moles = oldMoles + deltas[gas];
+            channelMoles[voxelIndex] = moles;
+            largestBits = Math.Max(largestBits, BitConverter.SingleToUInt32Bits(moles));
+            if (TTracking.Enabled)
+                changedBits |= BitConverter.SingleToUInt32Bits(oldMoles) ^ BitConverter.SingleToUInt32Bits(moles);
+
+            totalMoles += moles;
+            totalHeatCapacity += moles * gasLaw.GetMolarHeatCapacityAtConstantVolume(channel.GasId);
+        }
+
+        // The unsigned bit test of Apply: -0, negatives, infinities, and NaN lie at or above 0x7F800000.
+        if (largestBits >= 0x7F800000u)
+            (totalMoles, totalHeatCapacity) = RepairVoxelMoles(voxelIndex, deltas, ref counts);
+
+        if (totalMoles <= 0f)
+        {
+            chunk.SetVoxelToVacuum(voxelIndex);
+            counts.VoxelsVacuumed = 1;
+            if (TTracking.Enabled)
+                NoteBitsChanged(1);
+
+            Accumulate(in counts);
+            return;
+        }
+
+        chunk.TotalHeatCapacity[voxelIndex] = totalHeatCapacity;
+        Kelvin storedTemperature = chunk.Temperature[voxelIndex];
+        Kelvin oldTemperature = FloatMath.IsFinitePositive(storedTemperature)
+            ? storedTemperature
+            : gasLaw.DefaultTemperatureFallback;
+
+        Kelvin temperature = oldTemperature;
+        if (totalHeatCapacity > 0f)
+        {
+            temperature = oldTemperature + (Kelvin)(energyDelta / totalHeatCapacity);
+            if (!(temperature > 0f && temperature < float.PositiveInfinity))
+            {
+                temperature = RepairTemperature(
+                    voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
+            }
+        }
+        else if (energyDelta != 0d)
+        {
+            DropHeat(voxelIndex, energyDelta, ref counts);
+        }
+
+        chunk.Temperature[voxelIndex] = temperature;
+        if (TTracking.Enabled)
+        {
+            changedBits |= BitConverter.SingleToUInt32Bits(storedTemperature) ^ BitConverter.SingleToUInt32Bits(temperature);
+            NoteBitsChanged(changedBits);
+        }
+
+        chunk.IsVacuum[voxelIndex] = false;
+        Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, gasLaw.PressurePerMoleKelvin);
+        if (!float.IsFinite(pressure))
+            ReportPressure(voxelIndex, pressure);
+
+        chunk.TotalPressure[voxelIndex] = pressure;
+        Accumulate(in counts);
+    }
+
+    /// <summary>
+    ///     Builds the heat capacity table that <see cref="RepairMoles" /> reads, then repairs one voxel of
+    ///     <see cref="ApplyVoxel" />.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (Mole TotalMoles, JoulePerKelvin TotalHeatCapacity) RepairVoxelMoles(
+        ushort voxelIndex, ReadOnlySpan<Mole> deltas, ref CommitCounts counts)
+    {
+        GasChannel[] channels = Chunk.ActiveGases;
+        JoulePerMoleKelvin[] heatCapacities = new JoulePerMoleKelvin[deltas.Length];
+        for (int gas = 0; gas < deltas.Length; gas++)
+            heatCapacities[gas] = Config.GetMolarHeatCapacityAtConstantVolume(channels[gas].GasId);
+
+        return RepairMoles(voxelIndex, deltas, heatCapacities, ref counts);
+    }
+
+    /// <summary>
+    ///     Applies the mole changes and heat of a reaction to the voxels at [<paramref name="firstActive" />,
+    ///     <paramref name="endActive" />) of the active-air index, then rebuilds their heat capacity, temperature,
+    ///     pressure, and vacuum flag.
+    /// </summary>
+    /// <param name="firstActive">The first active-air position of the range.</param>
+    /// <param name="endActive">The end of the range, exclusive.</param>
+    /// <param name="deltas">The mole deltas, at <c>position · stride + key</c>.</param>
+    /// <param name="stride">The distance between two positions in <paramref name="deltas" />.</param>
+    /// <param name="deltasByGasId">Whether a key is a gas ID. Otherwise it is a column.</param>
+    /// <param name="reactionHeat">The heat each voxel's reactions release, indexed by active-air position.</param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     <para>
+    ///         Per voxel, in this order: a voxel with zero heat and every delta zero is skipped. With <c>T</c> the
+    ///         validated old temperature, each channel in channel order with <c>Δn ≠ 0</c> subtracts
+    ///         <c>Δn · Cv · T</c> from the heat in double, then stores <c>n + Δn</c> in float, or 0 when that is below
+    ///         1e-10 mol. A channel with <c>Δn = 0</c> keeps its stored bits. Every channel adds its amount to
+    ///         <c>Σn</c> and to <c>C</c> with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />. A voxel with
+    ///         <c>Σn ≤ 0</c> becomes vacuum. Otherwise the loop stores <c>C</c>, then
+    ///         <c>T + (float)(ΔE′ / C)</c> when <c>C &gt; 0</c> (the arithmetic of
+    ///         <see cref="GasPhysics.TemperatureAfterHeat" />) or <c>T</c>, then clears the vacuum flag and stores
+    ///         <c>P = Σn · T · R/V</c>.
+    ///     </para>
+    ///     <para>
+    ///         The gas loop stores each result before it tests it, and a result that the snap drops sends the voxel to
+    ///         <see cref="RepairReaction" /> once, after the gas loop. That call counts the residue and stores 0. A
+    ///         call or a scratch row inside the gas loop makes the JIT keep the heat sum on the stack.
+    ///     </para>
+    /// </remarks>
+    internal void React(
+        int firstActive, int endActive, ReadOnlySpan<Mole> deltas, int stride, bool deltasByGasId,
+        ReadOnlySpan<Joule64> reactionHeat, out CommitCounts counts)
+    {
+        if (IsChecked && deltasByGasId)
+            CheckDeltasWithoutChannel(firstActive, endActive, deltas, stride);
+
+        CubicMetre[]? cellVolumes = CellVolumes;
+        if (cellVolumes != null)
+        {
+            ReactCore<CellPressureCoefficient, ChangesUntracked>(
+                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
+                new CellPressureCoefficient(cellVolumes), out counts);
+        }
+        else if (TracksBits)
+        {
+            ReactCore<GridPressureCoefficient, ChangesTracked>(
+                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+        }
+        else
+        {
+            ReactCore<GridPressureCoefficient, ChangesUntracked>(
+                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+        }
+    }
+
+    private void ReactCore<TCoefficient, TTracking>(
+        int firstActive, int endActive, ReadOnlySpan<Mole> deltas, int stride, bool deltasByGasId,
+        ReadOnlySpan<Joule64> reactionHeat, TCoefficient pressureCoefficient, out CommitCounts counts)
+        where TCoefficient : struct, IPressureCoefficient
+        where TTracking : struct, IChangeTracking
+    {
+        counts = default;
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        int gasCount = ColumnCount;
+        GasChannel[] channels = chunk.ActiveGases;
+        ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
+        Span<Kelvin> temperatures = chunk.Temperature.AsSpan();
+        Span<JoulePerKelvin> heatCapacityCache = chunk.TotalHeatCapacity.AsSpan();
+        Span<Pascal> pressures = chunk.TotalPressure.AsSpan();
+        Span<bool> isVacuum = chunk.IsVacuum.AsSpan();
+        Kelvin fallbackTemperature = gasLaw.DefaultTemperatureFallback;
+        ReactColumn[]? rented = null;
+        Span<ReactColumn> columns = gasCount <= StackGasLimit
+            ? stackalloc ReactColumn[StackGasLimit]
+            : rented = ArrayPool<ReactColumn>.Shared.Rent(gasCount);
+
+        columns = columns[..gasCount];
+        for (int gas = 0; gas < columns.Length; gas++)
+        {
+            int gasId = channels[gas].GasId;
+            columns[gas] = new ReactColumn(
+                deltasByGasId ? gasId : gas, gasLaw.GetMolarHeatCapacityAtConstantVolume(gasId));
+        }
+
+        int written = 0;
+        int vacuumed = 0;
+        uint changedBits = 0;
+        for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+        {
+            ushort voxelIndex = activeAir[activeIndex];
+            ReadOnlySpan<Mole> voxelDeltas = deltas.Slice(activeIndex * stride);
+            Joule64 heat = reactionHeat[activeIndex];
+            if (heat == 0d && !AnyDelta(voxelDeltas, columns))
+                continue;
+
+            written++;
+            Kelvin storedTemperature = temperatures[voxelIndex];
+            Kelvin oldTemperature = FloatMath.IsFinitePositive(storedTemperature)
+                ? storedTemperature
+                : fallbackTemperature;
+
+            // The reactions raise the energy U = C·T by the heat Q that they release, so C_new·T_new = C_old·T + Q.
+            // Relative to the old temperature T, that is ΔE′ = Q − Σ Δn·Cv·T, because C_new = C_old + Σ Δn·Cv.
+            // The Δn are the reacted amounts before the 1e-10 snap, so a snapped residue leaves or arrives at T.
+            Mole totalMoles = 0f;
+            JoulePerKelvin totalHeatCapacity = 0f;
+            bool snapped = false;
+            for (int gas = 0; gas < columns.Length; gas++)
+            {
+                ReactColumn column = columns[gas];
+                Mole[] channelMoles = channels[gas].Moles;
+                Mole moles = channelMoles[voxelIndex];
+                Mole delta = voxelDeltas[column.Key];
+                if (delta != 0f)
+                {
+                    heat -= (Mole64)delta * column.MolarHeatCapacity * oldTemperature;
+                    Mole oldMoles = moles;
+                    moles += delta;
+                    channelMoles[voxelIndex] = moles;
+                    if (TTracking.Enabled)
+                        changedBits |= BitConverter.SingleToUInt32Bits(oldMoles) ^ BitConverter.SingleToUInt32Bits(moles);
+
+                    // The residue stays in the channel until RepairReaction counts it and stores 0. Anything but +0
+                    // goes there, so a -0 result also stores +0.
+                    if (moles < 1e-10)
+                    {
+                        snapped |= BitConverter.SingleToUInt32Bits(moles) != 0;
+                        moles = 0f;
+                    }
+                }
+
+                totalMoles += moles;
+                totalHeatCapacity = GasPhysics.AddHeatCapacity(totalHeatCapacity, moles, column.MolarHeatCapacity);
+            }
+
+            // NaN and +∞ pass the snap test and reach the sum, which they leave not finite. The call hands the heat and
+            // the old temperature back, so neither is live across it. Every xmm register is caller-saved, so a float
+            // live across the call would sit on the stack through the whole gas loop.
+            if (snapped || !(totalMoles < float.PositiveInfinity))
+            {
+                (totalMoles, totalHeatCapacity, heat, oldTemperature) = RepairReaction(
+                    voxelIndex, voxelDeltas, columns, heat, oldTemperature, ref counts);
+            }
+
+            if (totalMoles <= 0f)
+            {
+                chunk.SetVoxelToVacuum(voxelIndex);
+                vacuumed++;
+                if (TTracking.Enabled)
+                    changedBits = 1;
+
+                continue;
+            }
+
+            Kelvin temperature = oldTemperature;
+            if (totalHeatCapacity > 0f)
+            {
+                temperature = oldTemperature + (Kelvin)(heat / totalHeatCapacity);
+                if (!(temperature > 0f && temperature < float.PositiveInfinity))
+                {
+                    temperature = RepairTemperature(
+                        voxelIndex, oldTemperature, totalHeatCapacity, heat, temperature, ref counts);
+                }
+            }
+            else if (heat != 0d)
+            {
+                DropHeat(voxelIndex, heat, ref counts);
+            }
+
+            temperatures[voxelIndex] = temperature;
+            if (TTracking.Enabled)
+                changedBits |= BitConverter.SingleToUInt32Bits(storedTemperature) ^ BitConverter.SingleToUInt32Bits(temperature);
+
+            heatCapacityCache[voxelIndex] = totalHeatCapacity;
+            Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, pressureCoefficient.At(voxelIndex));
+            if (!float.IsFinite(pressure))
+                ReportPressure(voxelIndex, pressure);
+
+            pressures[voxelIndex] = pressure;
+            isVacuum[voxelIndex] = false;
+        }
+
+        // A rented table goes back only on the normal path. One lost to an exception is just collected.
+        if (rented != null)
+            ArrayPool<ReactColumn>.Shared.Return(rented);
+
+        if (TTracking.Enabled)
+            NoteBitsChanged(changedBits);
+
+        counts.VoxelsWritten = written;
+        counts.VoxelsVacuumed = vacuumed;
+        Accumulate(in counts);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool AnyDelta(ReadOnlySpan<Mole> voxelDeltas, ReadOnlySpan<ReactColumn> columns)
+    {
+        foreach (ReactColumn column in columns)
+        {
+            if (voxelDeltas[column.Key] != 0f)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    ///     Stores 0 in each changed channel of a reacted voxel that holds a result below 1e-10 mol or not finite,
+    ///     counts it, then sums the voxel's moles and heat capacity again.
+    /// </summary>
+    /// <param name="voxelIndex">The voxel.</param>
+    /// <param name="voxelDeltas">The voxel's deltas, at each column's key.</param>
+    /// <param name="columns">The key and molar heat capacity of each column.</param>
+    /// <param name="heat">The voxel's <c>ΔE′</c>, returned as it is.</param>
+    /// <param name="oldTemperature">The voxel's validated old temperature, returned as it is.</param>
+    /// <param name="counts">The counts of the range call.</param>
+    /// <returns>The sums, in column order, as the gas loop forms them, and the two values passed through.</returns>
+    /// <remarks>
+    ///     <para>
+    ///         A positive residue counts as <see cref="CommitCounts.TinyMolesSnapped" />. A negative residue counts as
+    ///         <see cref="CommitCounts.NegativeMoles" /> and the moles that creates. In checked mode a negative residue
+    ///         below <c>ε · Δn</c> throws. For a negative result, <c>|Δn|</c> is larger than the old amount, so this
+    ///         is the rounding bound <c>-ε · max(n, |Δn|)</c>. A result that is not finite counts as
+    ///         <see cref="CommitCounts.NonFiniteMoles" />, and checked mode throws for it.
+    ///     </para>
+    ///     <para>
+    ///         A channel the reaction did not change keeps its bits.
+    ///     </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (Mole TotalMoles, JoulePerKelvin TotalHeatCapacity, Joule64 Heat, Kelvin OldTemperature) RepairReaction(
+        ushort voxelIndex, ReadOnlySpan<Mole> voxelDeltas, ReadOnlySpan<ReactColumn> columns, Joule64 heat,
+        Kelvin oldTemperature, ref CommitCounts counts)
+    {
+        GasChannel[] channels = Chunk.ActiveGases;
+        Mole totalMoles = 0f;
+        JoulePerKelvin totalHeatCapacity = 0f;
+        for (int gas = 0; gas < columns.Length; gas++)
+        {
+            Mole[] channelMoles = channels[gas].Moles;
+            Mole delta = voxelDeltas[columns[gas].Key];
+            Mole moles = channelMoles[voxelIndex];
+            if (delta != 0f && !(moles >= 1e-10 && moles < float.PositiveInfinity))
+            {
+                if (!float.IsFinite(moles))
+                {
+                    counts.NonFiniteMoles++;
+                    if (IsChecked)
+                        ThrowViolation(voxelIndex, gas, $"n + Δn is {moles} (Δn = {delta})");
+                }
+                else if (moles > 0f)
+                {
+                    counts.TinyMolesSnapped++;
+                    counts.MolesSnapped += moles;
+                }
+                else if (moles < 0f)
+                {
+                    counts.NegativeMoles++;
+                    counts.MolesCreated -= moles;
+                    if (IsChecked && moles < RelativeTolerance * delta)
+                        ThrowViolation(voxelIndex, gas, $"n + Δn is {moles} mol (Δn = {delta})");
+                }
+
+                moles = 0f;
+                channelMoles[voxelIndex] = moles;
+            }
+
+            totalMoles += moles;
+            totalHeatCapacity = GasPhysics.AddHeatCapacity(totalHeatCapacity, moles, columns[gas].MolarHeatCapacity);
+        }
+
+        return (totalMoles, totalHeatCapacity, heat, oldTemperature);
+    }
+
+    /// <summary>
+    ///     Throws in checked mode when a gas-ID key with no column holds a positive delta in the range. The commit does
+    ///     not read such a key, so the gas would be lost.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckDeltasWithoutChannel(int firstActive, int endActive, ReadOnlySpan<Mole> deltas, int stride)
+    {
+        ReadOnlySpan<ushort> activeAir = Chunk.ActiveAirIndices;
+        for (int gasId = 0; gasId < stride; gasId++)
+        {
+            int column = Chunk.FindGasChannel(gasId);
+            if ((uint)column < (uint)ColumnCount)
+                continue;
+
+            for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+            {
+                int index = activeIndex * stride + gasId;
+                if (index < deltas.Length && deltas[index] > 0f)
+                {
+                    ushort voxelIndex = activeAir[activeIndex];
+                    ThrowViolation(
+                        voxelIndex, -1,
+                        $"the delta of gas {gasId} is {deltas[index]} mol, but the chunk has no channel for it");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Stores absolute moles and internal energy for the voxels at [<paramref name="firstActive" />,
+    ///     <paramref name="endActive" />) of the active-air index, then rebuilds their heat capacity, temperature,
+    ///     pressure, and vacuum flag.
+    /// </summary>
+    /// <param name="firstActive">The first active-air position of the range.</param>
+    /// <param name="endActive">The end of the range, exclusive.</param>
+    /// <param name="rows">
+    ///     One voxel-indexed row per key, at least <see cref="AtmosChunk.VoxelCount" /> long. A null row, or a key past
+    ///     the end, reads as zeros.
+    /// </param>
+    /// <param name="rowsByGasId">Whether a row's key is a gas ID. Otherwise it is a column.</param>
+    /// <param name="internalEnergy">
+    ///     The internal energy of each voxel at a 0 K reference, indexed by voxel, at least
+    ///     <see cref="AtmosChunk.VoxelCount" /> long.
+    /// </param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     <para>
+    ///         Each column's row is first copied into its channel for the whole range. Then, per voxel, in channel
+    ///         order, each <c>n &gt; 0</c> adds to <c>Σn</c> and <c>C = Σ n · Cv</c> in float and to
+    ///         <c>C64 = Σ (double)n · Cv</c> in double. A voxel with <c>Σn ≤ 0</c> becomes vacuum. Otherwise
+    ///         <c>T = (float)(U / C64)</c>, or the stored temperature when <c>U</c> or <c>C64</c> is not usable, is
+    ///         validated and stored with <c>C</c>, the vacuum flag clears, and <c>P = Σn · T · R/V</c>. Every voxel of
+    ///         the range counts as written.
+    ///     </para>
+    ///     <para>
+    ///         The vector path takes a whole vector of voxels that are contiguous in memory. A vector with a voxel to
+    ///         vacuum, a row value that is negative, -0, or not finite, or an energy that is negative or not finite
+    ///         goes to the scalar path whole, which repairs and counts. Both paths give the same bits.
+    ///     </para>
+    /// </remarks>
+    internal void SetState(
+        int firstActive, int endActive, ReadOnlySpan<Mole[]?> rows, bool rowsByGasId,
+        ReadOnlySpan<Joule64> internalEnergy, out CommitCounts counts)
+    {
+        counts = default;
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        int gasCount = ColumnCount;
+        GasChannel[] channels = chunk.ActiveGases;
+        RowTable stackRows = default;
+        Mole[][]? rentedRows = null;
+        Span<Mole[]> columnRows = gasCount <= StackGasLimit
+            ? stackRows
+            : rentedRows = ArrayPool<Mole[]>.Shared.Rent(gasCount);
+
+        JoulePerMoleKelvin[]? rentedHeatCapacities = null;
+        Span<JoulePerMoleKelvin> heatCapacities = gasCount <= StackGasLimit
+            ? stackalloc JoulePerMoleKelvin[StackGasLimit]
+            : rentedHeatCapacities = ArrayPool<JoulePerMoleKelvin>.Shared.Rent(gasCount);
+
+        for (int gas = 0; gas < gasCount; gas++)
+        {
+            int gasId = channels[gas].GasId;
+            int key = rowsByGasId ? gasId : gas;
+            Mole[]? row = (uint)key < (uint)rows.Length ? rows[key] : null;
+            columnRows[gas] = row ?? ZeroRow(chunk.VoxelCount);
+            heatCapacities[gas] = gasLaw.GetMolarHeatCapacityAtConstantVolume(gasId);
+        }
+
+        if (IsChecked && rowsByGasId)
+            CheckRowsWithoutChannel(firstActive, endActive, rows);
+
+        ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices.AsSpan(0, chunk.ActiveAirCount);
+        Kelvin[]? oldTemperatures = TracksBits
+            ? CompareRowsAndKeepTemperatures(firstActive, endActive, columnRows[..gasCount])
+            : null;
+
+        // The active-air list is ascending, so in a chunk without solid or void voxels, positions are voxel indices.
+        bool full = activeAir.Length == chunk.VoxelCount;
+        for (int gas = 0; gas < gasCount; gas++)
+        {
+            Mole[] row = columnRows[gas];
+            Span<Mole> target = channels[gas].Moles;
+            if (full)
+            {
+                row.AsSpan(firstActive, endActive - firstActive).CopyTo(target.Slice(firstActive));
+                continue;
+            }
+
+            for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+            {
+                ushort voxelIndex = activeAir[activeIndex];
+                target[voxelIndex] = row[voxelIndex];
+            }
+        }
+
+        var targets = new StateTargets(
+            columnRows[..gasCount], heatCapacities[..gasCount], internalEnergy, chunk.Temperature.AsSpan(),
+            chunk.TotalHeatCapacity.AsSpan(), chunk.TotalPressure.AsSpan(), chunk.IsVacuum.AsSpan());
+
+        bool vector = VectorizeSetState;
+        for (int activeIndex = firstActive; activeIndex < endActive;)
+        {
+            int firstVoxel = activeAir[activeIndex];
+            int length = full ? endActive - activeIndex : ContiguousRunLength(activeAir, activeIndex, endActive);
+            int done = vector && length >= Vector<float>.Count
+                ? SetStateRun(in targets, firstVoxel, length, ref counts)
+                : 0;
+
+            for (int cell = done; cell < length; cell++)
+                SetStateVoxel(in targets, (ushort)(firstVoxel + cell), ref counts);
+
+            activeIndex += length;
+        }
+
+        // Rented tables go back only on the normal path. One lost to an exception is just collected.
+        if (rentedRows != null)
+            ArrayPool<Mole[]>.Shared.Return(rentedRows, clearArray: true);
+
+        if (rentedHeatCapacities != null)
+            ArrayPool<JoulePerMoleKelvin>.Shared.Return(rentedHeatCapacities);
+
+        if (oldTemperatures != null)
+            CompareTemperatures(firstActive, endActive, oldTemperatures, counts.VoxelsVacuumed != 0);
+
+        counts.VoxelsWritten = endActive - firstActive;
+        Accumulate(in counts);
+    }
+
+    /// <summary>
+    ///     Sets <see cref="BitsChanged" /> when a row value of the range has other bits than the channel value it
+    ///     replaces, and copies the range's temperatures for <see cref="CompareTemperatures" />.
+    /// </summary>
+    /// <returns>A rented array that holds the temperature at each position of the range.</returns>
+    /// <remarks>
+    ///     <see cref="SetState" /> copies rows in bulk and stores temperatures a vector at a time, so it cannot compare
+    ///     beside its stores. A writer on an awake chunk never calls this.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Kelvin[] CompareRowsAndKeepTemperatures(int firstActive, int endActive, ReadOnlySpan<Mole[]> columnRows)
+    {
+        AtmosChunk chunk = Chunk;
+        ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
+        GasChannel[] channels = chunk.ActiveGases;
+        uint changedBits = 0;
+        for (int gas = 0; gas < columnRows.Length; gas++)
+        {
+            Mole[] row = columnRows[gas];
+            Mole[] channelMoles = channels[gas].Moles;
+            for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+            {
+                ushort voxelIndex = activeAir[activeIndex];
+                changedBits |= BitConverter.SingleToUInt32Bits(row[voxelIndex]) ^
+                               BitConverter.SingleToUInt32Bits(channelMoles[voxelIndex]);
+            }
+        }
+
+        NoteBitsChanged(changedBits);
+        Kelvin[] temperatures = ArrayPool<Kelvin>.Shared.Rent(Math.Max(1, endActive - firstActive));
+        for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+            temperatures[activeIndex - firstActive] = chunk.Temperature[activeAir[activeIndex]];
+
+        return temperatures;
+    }
+
+    /// <summary>
+    ///     Sets <see cref="BitsChanged" /> when a voxel of the range vacuumed or stored a temperature with other bits
+    ///     than <paramref name="oldTemperatures" />, then returns the array to the pool.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CompareTemperatures(int firstActive, int endActive, Kelvin[] oldTemperatures, bool vacuumed)
+    {
+        AtmosChunk chunk = Chunk;
+        ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
+        uint changedBits = vacuumed ? 1u : 0u;
+        for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+        {
+            changedBits |= BitConverter.SingleToUInt32Bits(oldTemperatures[activeIndex - firstActive]) ^
+                           BitConverter.SingleToUInt32Bits(chunk.Temperature[activeAir[activeIndex]]);
+        }
+
+        NoteBitsChanged(changedBits);
+        ArrayPool<Kelvin>.Shared.Return(oldTemperatures);
+    }
+
+    /// <summary>
+    ///     Length of the run of consecutive voxel indices that starts at position <paramref name="activeIndex" /> of
+    ///     <paramref name="indices" /> and ends before position <paramref name="endActive" />. A run is contiguous in
+    ///     voxel memory, so a vector can load it.
+    /// </summary>
+    private static int ContiguousRunLength(ReadOnlySpan<ushort> indices, int activeIndex, int endActive)
+    {
+        int first = indices[activeIndex];
+        int length = 1;
+        while (activeIndex + length < endActive && indices[activeIndex + length] == first + length)
+            length++;
+
+        return length;
+    }
+
+    /// <summary>
+    ///     The scalar <see cref="SetState" /> of one voxel, for the voxels <see cref="SetStateRun" /> leaves.
+    /// </summary>
+    private void SetStateVoxel(scoped in StateTargets targets, ushort voxelIndex, ref CommitCounts counts)
+    {
+        ReadOnlySpan<Mole[]> rows = targets.Rows;
+        ReadOnlySpan<JoulePerMoleKelvin> molarHeatCapacities = targets.MolarHeatCapacities;
+        Mole totalMoles = 0f;
+        JoulePerKelvin heatCapacity = 0f;
+        JoulePerKelvin64 preciseHeatCapacity = 0d;
+        bool negative = false;
+        for (int gas = 0; gas < rows.Length; gas++)
+        {
+            Mole moles = rows[gas][voxelIndex];
+            if (moles <= 0f)
+            {
+                negative |= moles < 0f;
+                continue;
+            }
+
+            JoulePerMoleKelvin molarHeatCapacity = molarHeatCapacities[gas];
+
+            totalMoles += moles;
+            heatCapacity += moles * molarHeatCapacity;
+            preciseHeatCapacity += (Mole64)moles * molarHeatCapacity;
+        }
+
+        // NaN and +∞ pass the loop's test and reach the sum, which they leave not finite.
+        if (negative || !(totalMoles < float.PositiveInfinity))
+            (totalMoles, heatCapacity, preciseHeatCapacity) = RepairRow(in targets, voxelIndex, ref counts);
+
+        if (totalMoles <= 0f)
+        {
+            Chunk.SetVoxelToVacuum(voxelIndex);
+            counts.VoxelsVacuumed++;
+            return;
+        }
+
+        Joule64 internalEnergy = targets.Energy[voxelIndex];
+        Kelvin temperature = internalEnergy >= 0d && internalEnergy < double.PositiveInfinity &&
+                             preciseHeatCapacity > 0d && preciseHeatCapacity < double.PositiveInfinity
+            ? (float)(internalEnergy / preciseHeatCapacity)
+            : RepairEnergy(voxelIndex, internalEnergy, preciseHeatCapacity, targets.Temperature[voxelIndex], ref counts);
+
+        temperature = Config.GetValidatedTemp(temperature);
+        targets.Temperature[voxelIndex] = temperature;
+        targets.HeatCapacity[voxelIndex] = heatCapacity;
+        targets.IsVacuum[voxelIndex] = false;
+        Pascal pressure = Config.CalculatePressure(totalMoles, temperature, Config.PressurePerMoleKelvin);
+        if (!float.IsFinite(pressure))
+            ReportPressure(voxelIndex, pressure);
+
+        targets.Pressure[voxelIndex] = pressure;
+    }
+
+    /// <summary>
+    ///     The <see cref="SetState" /> of the voxels <c>[firstVoxel, firstVoxel + count)</c>, a whole vector at a
+    ///     time, with the same bits as <see cref="SetStateVoxel" />.
+    /// </summary>
+    /// <param name="targets">The rows, the energy, and the chunk storage.</param>
+    /// <param name="firstVoxel">The first voxel. The voxels are contiguous in voxel memory and all active air.</param>
+    /// <param name="count">Number of voxels.</param>
+    /// <param name="counts">The counts of the range call.</param>
+    /// <returns>Number of voxels done, a multiple of the vector width that is at most <paramref name="count" />.</returns>
+    /// <remarks>
+    ///     A vector with any lane that needs the vacuum path or a repair goes to <see cref="SetStateVoxel" /> whole.
+    ///     The temperature written is already validated, so the pressure is
+    ///     <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> without its second validation,
+    ///     which would return the same value.
+    /// </remarks>
+    private int SetStateRun(scoped in StateTargets targets, int firstVoxel, int count, ref CommitCounts counts)
+    {
+        ReadOnlySpan<Mole[]> rows = targets.Rows;
+        ReadOnlySpan<JoulePerMoleKelvin> molarHeatCapacities = targets.MolarHeatCapacities;
+        ref Joule64 energy = ref MemoryMarshal.GetReference(targets.Energy);
+        int width = Vector<float>.Count;
+        int halfWidth = Vector<double>.Count;
+        Span<Kelvin> temperatures = targets.Temperature;
+        Span<JoulePerKelvin> heatCapacities = targets.HeatCapacity;
+        Span<Pascal> pressures = targets.Pressure;
+        Span<bool> vacuum = targets.IsVacuum;
+        bool isChecked = IsChecked;
+        Vector<float> zero = Vector<float>.Zero;
+        Vector<float> infinity = new Vector<float>(float.PositiveInfinity);
+        Vector<double> infinityDouble = new Vector<double>(double.PositiveInfinity);
+        Vector<uint> firstBadBits = new Vector<uint>(0x7F800000u);
+        Vector<Kelvin> fallbackTemperature = new Vector<float>(Config.DefaultTemperatureFallback);
+        Vector<PascalPerMoleKelvin> pressurePerMoleKelvin = new Vector<float>(Config.PressurePerMoleKelvin);
+        int done = 0;
+        for (; done + width <= count; done += width)
+        {
+            int voxel = firstVoxel + done;
+            Vector<Mole> totalMoles = zero;
+            Vector<JoulePerKelvin> heatCapacity = zero;
+            Vector<JoulePerKelvin64> preciseLow = Vector<double>.Zero;
+            Vector<JoulePerKelvin64> preciseHigh = Vector<double>.Zero;
+            Vector<uint> largestBits = Vector<uint>.Zero;
+            for (int gas = 0; gas < rows.Length; gas++)
+            {
+                // A lane whose amount is not above zero skips the gas, as the scalar `continue` does. NaN is held.
+                Vector<Mole> moles = new Vector<float>(rows[gas], voxel);
+                largestBits = Vector.Max(largestBits, Vector.AsVectorUInt32(moles));
+                Vector<int> held = ~Vector.LessThanOrEqual(moles, zero);
+                Vector.Widen(held, out Vector<long> heldLow, out Vector<long> heldHigh);
+                Vector.Widen(moles, out Vector<Mole64> molesLow, out Vector<Mole64> molesHigh);
+                JoulePerMoleKelvin molarHeatCapacity = molarHeatCapacities[gas];
+                Vector<JoulePerMoleKelvin64> preciseMolarHeatCapacity = new Vector<double>((double)molarHeatCapacity);
+
+                totalMoles = Vector.ConditionalSelect(held, totalMoles + moles, totalMoles);
+                heatCapacity = Vector.ConditionalSelect(
+                    held, heatCapacity + moles * new Vector<float>(molarHeatCapacity), heatCapacity);
+                preciseLow = Vector.ConditionalSelect(heldLow, preciseLow + molesLow * preciseMolarHeatCapacity, preciseLow);
+                preciseHigh = Vector.ConditionalSelect(
+                    heldHigh, preciseHigh + molesHigh * preciseMolarHeatCapacity, preciseHigh);
+            }
+
+            Vector<Joule64> internalLow = Vector.LoadUnsafe(ref energy, (nuint)voxel);
+            Vector<Joule64> internalHigh = Vector.LoadUnsafe(ref energy, (nuint)(voxel + halfWidth));
+            Vector<long> usableLow = Vector.GreaterThanOrEqual(internalLow, Vector<double>.Zero) &
+                                     Vector.LessThan(internalLow, infinityDouble) &
+                                     Vector.GreaterThan(preciseLow, Vector<double>.Zero);
+            Vector<long> usableHigh = Vector.GreaterThanOrEqual(internalHigh, Vector<double>.Zero) &
+                                      Vector.LessThan(internalHigh, infinityDouble) &
+                                      Vector.GreaterThan(preciseHigh, Vector<double>.Zero);
+            // As unsigned bits, +0 through the largest finite float lie below 0x7F800000. -0, negatives, infinities,
+            // and NaN lie at or above it, so a -0 also takes the scalar path, which keeps it.
+            if (Vector.LessThanOrEqualAny(totalMoles, zero) ||
+                Vector.GreaterThanOrEqualAny(largestBits, firstBadBits) ||
+                !Vector.EqualsAll(usableLow & usableHigh, Vector<long>.AllBitsSet))
+            {
+                for (int lane = 0; lane < width; lane++)
+                    SetStateVoxel(in targets, (ushort)(voxel + lane), ref counts);
+
+                continue;
+            }
+
+            Vector<Kelvin> temperature = Vector.Narrow(internalLow / preciseLow, internalHigh / preciseHigh);
+
+            // GetValidatedTemp: a temperature that is not finite and positive becomes the fallback.
+            Vector<int> validTemperature = Vector.GreaterThan(temperature, zero) & Vector.LessThan(temperature, infinity);
+            temperature = Vector.ConditionalSelect(validTemperature, temperature, fallbackTemperature);
+
+            Vector<Pascal> pressure = totalMoles * temperature * pressurePerMoleKelvin;
+            if (isChecked && !Vector.LessThanAll(pressure, infinity))
+                ReportPressures(voxel, pressure);
+
+            // The analyzer sees a span store as unannotated float. Each span is the chunk field of the same unit.
+#pragma warning disable QNT002
+            temperature.CopyTo(temperatures.Slice(voxel));
+            heatCapacity.CopyTo(heatCapacities.Slice(voxel));
+            pressure.CopyTo(pressures.Slice(voxel));
+#pragma warning restore QNT002
+            vacuum.Slice(voxel, width).Fill(false);
+        }
+
+        return done;
+    }
+
+    /// <summary>
+    ///     Repairs the row values of a voxel that are negative or not finite, stores the voxel's channels again, and
+    ///     sums its moles and heat capacities again.
+    /// </summary>
+    /// <returns>The sums, in column order, as the scalar loop forms them.</returns>
+    /// <remarks>
+    ///     -0 stays, uncounted. A negative value becomes 0 and counts the moles that creates. A value that is not finite
+    ///     becomes 0. In checked mode both throw: the rows are absolute amounts, so no negative value is rounding.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (Mole TotalMoles, JoulePerKelvin HeatCapacity, JoulePerKelvin64 PreciseHeatCapacity) RepairRow(
+        scoped in StateTargets targets, ushort voxelIndex, ref CommitCounts counts)
+    {
+        GasChannel[] channels = Chunk.ActiveGases;
+        ReadOnlySpan<Mole[]> rows = targets.Rows;
+        Mole totalMoles = 0f;
+        JoulePerKelvin heatCapacity = 0f;
+        JoulePerKelvin64 preciseHeatCapacity = 0d;
+        for (int gas = 0; gas < rows.Length; gas++)
+        {
+            Mole moles = rows[gas][voxelIndex];
+            if (!float.IsFinite(moles))
+            {
+                counts.NonFiniteMoles++;
+                if (IsChecked)
+                    ThrowViolation(voxelIndex, gas, $"the row holds {moles} mol");
+
+                moles = 0f;
+            }
+            else if (moles < 0f)
+            {
+                counts.NegativeMoles++;
+                counts.MolesCreated -= moles;
+                if (IsChecked)
+                    ThrowViolation(voxelIndex, gas, $"the row holds {moles} mol");
+
+                moles = 0f;
+            }
+
+            channels[gas].Moles[voxelIndex] = moles;
+            if (moles <= 0f)
+                continue;
+
+            JoulePerMoleKelvin molarHeatCapacity = targets.MolarHeatCapacities[gas];
+            totalMoles += moles;
+            heatCapacity += moles * molarHeatCapacity;
+            preciseHeatCapacity += (Mole64)moles * molarHeatCapacity;
+        }
+
+        return (totalMoles, heatCapacity, preciseHeatCapacity);
+    }
+
+    /// <summary>
+    ///     Returns the temperature, not yet validated, for a voxel whose internal energy is negative or not finite, or
+    ///     whose heat capacity is not finite and positive.
+    /// </summary>
+    /// <remarks>
+    ///     A negative energy, -∞ included, becomes 0 and counts as <see cref="CommitCounts.EnergyClamped" />, with the
+    ///     energy that the stored temperature then holds above it. The temperature is then <c>U / C64</c> when both are
+    ///     usable. Otherwise the voxel keeps its stored temperature and counts as
+    ///     <see cref="CommitCounts.NonFiniteEnergy" />. Checked mode throws for both. The writer gets <c>U</c> and not
+    ///     <c>E</c> and <c>K</c>, so it has no scale to tell rounding in <c>E − K</c> from a bug.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Kelvin RepairEnergy(
+        ushort voxelIndex, Joule64 internalEnergy, JoulePerKelvin64 heatCapacity, Kelvin storedTemperature,
+        ref CommitCounts counts)
+    {
+        Joule64 givenEnergy = internalEnergy;
+        bool clamped = internalEnergy < 0d;
+        if (clamped)
+        {
+            counts.EnergyClamped++;
+            if (IsChecked)
+                ThrowViolation(voxelIndex, -1, $"the internal energy is {internalEnergy} J");
+
+            internalEnergy = 0d;
+        }
+
+        Kelvin temperature;
+        if (heatCapacity > 0d && double.IsFinite(heatCapacity) && double.IsFinite(internalEnergy))
+        {
+            temperature = (float)(internalEnergy / heatCapacity);
+        }
+        else
+        {
+            counts.NonFiniteEnergy++;
+            if (IsChecked)
+            {
+                ThrowViolation(
+                    voxelIndex, -1, $"the internal energy is {internalEnergy} J with C = {heatCapacity} J/K");
+            }
+
+            temperature = storedTemperature;
+        }
+
+        if (clamped && double.IsFinite(givenEnergy))
+            counts.EnergyCreated += heatCapacity * Config.GetValidatedTemp(temperature) - givenEnergy;
+
+        return temperature;
+    }
+
+    /// <summary>
+    ///     Throws in checked mode for the first lane of a vector whose pressure is not finite.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ReportPressures(int firstVoxel, Vector<Pascal> pressure)
+    {
+        for (int lane = 0; lane < Vector<float>.Count; lane++)
+        {
+            if (!float.IsFinite(pressure[lane]))
+                ReportPressure((ushort)(firstVoxel + lane), pressure[lane]);
+        }
+    }
+
+    /// <summary>
+    ///     Throws in checked mode when a gas-ID row with no channel in the chunk holds a positive amount in the range.
+    ///     The commit does not read such a row, so the gas would be lost.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void CheckRowsWithoutChannel(int firstActive, int endActive, ReadOnlySpan<Mole[]?> rows)
+    {
+        ReadOnlySpan<ushort> activeAir = Chunk.ActiveAirIndices;
+        for (int gasId = 0; gasId < rows.Length; gasId++)
+        {
+            Mole[]? row = rows[gasId];
+            if (row == null)
+                continue;
+
+            int column = Chunk.FindGasChannel(gasId);
+            if ((uint)column < (uint)ColumnCount)
+                continue;
+
+            for (int activeIndex = firstActive; activeIndex < endActive; activeIndex++)
+            {
+                ushort voxelIndex = activeAir[activeIndex];
+                if (row[voxelIndex] > 0f)
+                {
+                    ThrowViolation(
+                        voxelIndex, -1,
+                        $"the row of gas {gasId} holds {row[voxelIndex]} mol, but the chunk has no channel for it");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Returns a row of zeros at least <paramref name="voxelCount" /> long, for a key that has no row.
+    /// </summary>
+    /// <remarks>
+    ///     Concurrent calls may each create a row. Any of them serves, since nothing writes it.
+    /// </remarks>
+    private Mole[] ZeroRow(int voxelCount)
+    {
+        Mole[]? zeros = Volatile.Read(ref _zeroRow);
+        if (zeros == null || zeros.Length < voxelCount)
+        {
+            zeros = new Mole[voxelCount];
+            Volatile.Write(ref _zeroRow, zeros);
+        }
+
+        return zeros;
+    }
+
+    /// <summary>
+    ///     Adds heat to the voxels at [<paramref name="firstActive" />, <paramref name="endActive" />) of the
+    ///     active-air index, then refreshes their pressure.
+    /// </summary>
+    /// <param name="firstActive">The first active-air position of the range.</param>
+    /// <param name="endActive">The end of the range, exclusive.</param>
+    /// <param name="heatByVoxel">The heat of each voxel relative to its old temperature, indexed by voxel.</param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     <para>
+    ///         A voxel with zero heat is skipped. A voxel that is vacuum, or whose cached heat capacity is not finite
+    ///         and positive, keeps its temperature and counts as dropped heat. Every other voxel gets
+    ///         <c>T = T_old + (float)(ΔE / C)</c> with the cached <c>C</c> and T_old validated.
+    ///     </para>
+    ///     <para>
+    ///         The pressure refresh takes each gas channel once per block of <see cref="PressureBlockSize" /> voxels,
+    ///         not once per voxel. Each voxel still sums its moles in channel order from zero.
+    ///     </para>
+    /// </remarks>
+    internal void ApplyHeat(
+        int firstActive, int endActive, ReadOnlySpan<Joule64> heatByVoxel, out CommitCounts counts)
+    {
+        counts = default;
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
+        Span<Kelvin> temperatures = chunk.Temperature.AsSpan();
+        ReadOnlySpan<JoulePerKelvin> heatCapacities = chunk.TotalHeatCapacity.AsSpan();
+        Span<bool> isVacuum = chunk.IsVacuum.AsSpan();
+        Span<Pascal> pressures = chunk.TotalPressure.AsSpan();
+        int gasCount = ColumnCount;
+        PascalPerMoleKelvin pressurePerMoleKelvin = gasLaw.PressurePerMoleKelvin;
+        Kelvin fallbackTemperature = gasLaw.DefaultTemperatureFallback;
+        Span<ushort> block = stackalloc ushort[PressureBlockSize];
+        Span<Mole> blockMoles = stackalloc Mole[PressureBlockSize];
+        int written = 0;
+        int vacuumed = 0;
+        int activeIndex = firstActive;
+        while (activeIndex < endActive)
+        {
+            int count = 0;
+            for (; activeIndex < endActive && count < block.Length; activeIndex++)
+            {
+                ushort voxelIndex = activeAir[activeIndex];
+                Joule64 heat = heatByVoxel[voxelIndex];
+                if (heat == 0d)
+                    continue;
+
+                JoulePerKelvin heatCapacity = heatCapacities[voxelIndex];
+                if (!float.IsFinite(heatCapacity) || heatCapacity <= 0f || isVacuum[voxelIndex])
+                {
+                    DropHeat(voxelIndex, heat, ref counts);
+                    continue;
+                }
+
+                Kelvin storedTemperature = temperatures[voxelIndex];
+                Kelvin oldTemperature = FloatMath.IsFinitePositive(storedTemperature)
+                    ? storedTemperature
+                    : fallbackTemperature;
+
+                Kelvin temperature = oldTemperature + (Kelvin)(heat / heatCapacity);
+                if (!(temperature > 0f && temperature < float.PositiveInfinity))
+                    temperature = RepairTemperature(voxelIndex, oldTemperature, heatCapacity, heat, temperature, ref counts);
+
+                temperatures[voxelIndex] = temperature;
+                block[count++] = voxelIndex;
+            }
+
+            // The block fills up before the range ends, so an empty block means the range is done.
+            if (count == 0)
+                break;
+
+            written += count;
+            ReadOnlySpan<ushort> voxels = block[..count];
+            Span<Mole> totals = blockMoles[..count];
+            totals.Clear();
+            SumChannelMoles(chunk.ActiveGases, gasCount, voxels, totals);
+            for (int i = 0; i < totals.Length; i++)
+            {
+                ushort voxelIndex = voxels[i];
+                if (totals[i] <= 0f)
+                {
+                    chunk.SetVoxelToVacuum(voxelIndex);
+                    vacuumed++;
+                    pressures[voxelIndex] = 0f;
+                    continue;
+                }
+
+                isVacuum[voxelIndex] = false;
+                Pascal pressure = gasLaw.CalculatePressure(totals[i], temperatures[voxelIndex], pressurePerMoleKelvin);
+                if (!float.IsFinite(pressure))
+                    ReportPressure(voxelIndex, pressure);
+
+                pressures[voxelIndex] = pressure;
+            }
+        }
+
+        counts.VoxelsWritten = written;
+        counts.VoxelsVacuumed = vacuumed;
+        Accumulate(in counts);
+    }
+
+    /// <summary>
+    ///     Clears one voxel to vacuum with <see cref="AtmosChunk.SetVoxelToVacuum" /> and counts it as written and
+    ///     vacuumed.
+    /// </summary>
+    /// <param name="voxelIndex">The flat voxel index, inside the chunk.</param>
+    /// <remarks>
+    ///     The clear does not set <see cref="BitsChanged" />, so it never wakes a sleeping chunk. Workers can clear
+    ///     different voxels of one writer at the same time. The clears count in one interlocked counter that
+    ///     <see cref="Close" /> adds to both totals. Each locked add measured about 25 cycles, and a stage that empties
+    ///     whole chunks clears thousands of voxels per run.
+    /// </remarks>
+    internal void ClearToVacuum(ushort voxelIndex)
+    {
+        Chunk.SetVoxelToVacuum(voxelIndex);
+        Interlocked.Increment(ref _cleared);
+    }
+
+    /// <summary>
+    ///     Commits the nets of a transfer batch to a list of voxels: mole nets in double for the voxels that move gas,
+    ///     heat on the cached heat capacity for the voxels that only conduct.
+    /// </summary>
+    /// <param name="voxels">The voxels, each at most once, in any order.</param>
+    /// <param name="movesGas">For each voxel, whether a record moved gas into or out of it.</param>
+    /// <param name="deltas">The mole net of each voxel and column, at <c>slot · stride + column</c>.</param>
+    /// <param name="stride">The distance between two voxels in <paramref name="deltas" />, at least <see cref="ColumnCount" />.</param>
+    /// <param name="energy">
+    ///     For a voxel that moves gas, the energy relative to its old temperature. For one that only conducts, the heat.
+    /// </param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     <para>
+    ///         A voxel that moves gas, in this order: a voxel whose nets and energy are all zero is skipped. Each column
+    ///         with a net <c>Δ ≠ 0</c> stores <c>(float)(n + Δ)</c>, added in double. A column with <c>Δ = 0</c>
+    ///         keeps its bits, -0 included. A stored value that is negative or not finite becomes 0 and is counted, and
+    ///         -0 becomes +0 uncounted. Then <c>Σn</c> and <c>C</c> are summed over every column with
+    ///         <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />, and the voxel gets the temperature,
+    ///         pressure, and vacuum rules of <see cref="Apply" />.
+    ///     </para>
+    ///     <para>
+    ///         A voxel that only conducts gets the arithmetic of <see cref="ApplyHeat" /> for one voxel: zero heat is
+    ///         skipped, and the cached heat capacity sets the temperature.
+    ///     </para>
+    ///     <para>
+    ///         The double sum keeps a credit and a debit of the same voxel from rounding twice. This is the arithmetic
+    ///         that a transfer batch uses to commit its records.
+    ///     </para>
+    /// </remarks>
+    internal void CommitTransfers(
+        ReadOnlySpan<ushort> voxels, ReadOnlySpan<bool> movesGas, ReadOnlySpan<Mole64> deltas, int stride,
+        ReadOnlySpan<Joule64> energy, out CommitCounts counts)
+    {
+        CommitTransfersAs<RowsInOrder>(default, voxels, movesGas, deltas, stride, energy, out counts);
+    }
+
+    /// <summary>
+    ///     Commits the nets of a transfer batch as <see cref="CommitTransfers" /> does, for the rows that
+    ///     <paramref name="rows" /> lists.
+    /// </summary>
+    /// <param name="rows">The rows to commit, in this order. Each row names a different voxel of this chunk.</param>
+    /// <param name="voxels">The voxel of each row.</param>
+    /// <param name="movesGas">For each row, whether a record moved gas into or out of its voxel.</param>
+    /// <param name="deltas">The mole net of each row and column, at <c>row · stride + column</c>.</param>
+    /// <param name="stride">
+    ///     The distance between two rows in <paramref name="deltas" />, at least <see cref="ColumnCount" />.
+    /// </param>
+    /// <param name="energy">The energy or heat of each row.</param>
+    /// <param name="counts">Receives the counts of this call.</param>
+    /// <remarks>
+    ///     The tables can hold rows of other chunks, which this call does not read.
+    /// </remarks>
+    internal void CommitTransferRows(
+        ReadOnlySpan<int> rows, ReadOnlySpan<ushort> voxels, ReadOnlySpan<bool> movesGas, ReadOnlySpan<Mole64> deltas,
+        int stride, ReadOnlySpan<Joule64> energy, out CommitCounts counts)
+    {
+        CommitTransfersAs<RowsListed>(rows, voxels, movesGas, deltas, stride, energy, out counts);
+    }
+
+    private void CommitTransfersAs<TRows>(
+        ReadOnlySpan<int> rows, ReadOnlySpan<ushort> voxels, ReadOnlySpan<bool> movesGas, ReadOnlySpan<Mole64> deltas,
+        int stride, ReadOnlySpan<Joule64> energy, out CommitCounts counts)
+        where TRows : struct, ITransferRows
+    {
+        CubicMetre[]? cellVolumes = CellVolumes;
+        if (cellVolumes != null)
+        {
+            CommitTransfersCore<CellPressureCoefficient, ChangesUntracked, TRows>(
+                rows, voxels, movesGas, deltas, stride, energy, new CellPressureCoefficient(cellVolumes), out counts);
+        }
+        else if (TracksBits)
+        {
+            CommitTransfersCore<GridPressureCoefficient, ChangesTracked, TRows>(
+                rows, voxels, movesGas, deltas, stride, energy,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+        }
+        else
+        {
+            CommitTransfersCore<GridPressureCoefficient, ChangesUntracked, TRows>(
+                rows, voxels, movesGas, deltas, stride, energy,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+        }
+    }
+
+    private void CommitTransfersCore<TCoefficient, TTracking, TRows>(
+        ReadOnlySpan<int> rows, ReadOnlySpan<ushort> voxels, ReadOnlySpan<bool> movesGas, ReadOnlySpan<Mole64> deltas,
+        int stride, ReadOnlySpan<Joule64> energy, TCoefficient pressureCoefficient, out CommitCounts counts)
+        where TCoefficient : struct, IPressureCoefficient
+        where TTracking : struct, IChangeTracking
+        where TRows : struct, ITransferRows
+    {
+        counts = default;
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        int gasCount = ColumnCount;
+        GasChannel[] channels = chunk.ActiveGases;
+        Span<Kelvin> temperatures = chunk.Temperature.AsSpan();
+        Span<JoulePerKelvin> heatCapacityCache = chunk.TotalHeatCapacity.AsSpan();
+        Span<Pascal> pressures = chunk.TotalPressure.AsSpan();
+        Span<bool> isVacuum = chunk.IsVacuum.AsSpan();
+        Kelvin fallbackTemperature = gasLaw.DefaultTemperatureFallback;
+        JoulePerMoleKelvin[]? rented = null;
+        Span<JoulePerMoleKelvin> heatCapacities = gasCount <= StackGasLimit
+            ? stackalloc JoulePerMoleKelvin[StackGasLimit]
+            : rented = ArrayPool<JoulePerMoleKelvin>.Shared.Rent(gasCount);
+
+        heatCapacities = heatCapacities[..gasCount];
+        for (int gas = 0; gas < gasCount; gas++)
+            heatCapacities[gas] = gasLaw.GetMolarHeatCapacityAtConstantVolume(channels[gas].GasId);
+
+        int written = 0;
+        int vacuumed = 0;
+        uint changedBits = 0;
+        int rowCount = TRows.Listed ? rows.Length : voxels.Length;
+        for (int item = 0; item < rowCount; item++)
+        {
+            int slot = TRows.Listed ? rows[item] : item;
+            ushort voxelIndex = voxels[slot];
+            Joule64 energyDelta = energy[slot];
+            Mole totalMoles = 0f;
+            JoulePerKelvin totalHeatCapacity;
+            Kelvin storedTemperature = temperatures[voxelIndex];
+            Kelvin oldTemperature = FloatMath.IsFinitePositive(storedTemperature)
+                ? storedTemperature
+                : fallbackTemperature;
+
+            if (movesGas[slot])
+            {
+                ReadOnlySpan<Mole64> voxelDeltas = deltas.Slice(slot * stride, gasCount);
+                bool anyChange = energyDelta != 0d;
+                foreach (Mole64 delta in voxelDeltas)
+                    anyChange |= delta != 0d;
+
+                if (!anyChange)
+                    continue;
+
+                written++;
+                totalHeatCapacity = 0f;
+                uint largestBits = 0;
+                for (int gas = 0; gas < gasCount; gas++)
+                {
+                    Mole[] channelMoles = channels[gas].Moles;
+                    Mole moles = channelMoles[voxelIndex];
+                    Mole64 delta = voxelDeltas[gas];
+                    if (delta != 0d)
+                    {
+                        Mole oldMoles = moles;
+                        moles = (Mole)(oldMoles + delta);
+                        channelMoles[voxelIndex] = moles;
+                        largestBits = Math.Max(largestBits, BitConverter.SingleToUInt32Bits(moles));
+                        if (TTracking.Enabled)
+                            changedBits |= BitConverter.SingleToUInt32Bits(oldMoles) ^ BitConverter.SingleToUInt32Bits(moles);
+                    }
+
+                    totalMoles += moles;
+                    totalHeatCapacity = GasPhysics.AddHeatCapacity(totalHeatCapacity, moles, heatCapacities[gas]);
+                }
+
+                // The unsigned bit test of Apply. Here -0 also fails it, because only a negative sum that rounds to
+                // zero gives -0, and the repair stores +0 for it.
+                if (largestBits >= 0x7F800000u)
+                {
+                    (totalMoles, totalHeatCapacity) = RepairTransferMoles(
+                        voxelIndex, voxelDeltas, heatCapacities, ref counts);
+                }
+
+                if (totalMoles <= 0f)
+                {
+                    chunk.SetVoxelToVacuum(voxelIndex);
+                    vacuumed++;
+                    if (TTracking.Enabled)
+                        changedBits = 1;
+
+                    continue;
+                }
+
+                heatCapacityCache[voxelIndex] = totalHeatCapacity;
+            }
+            else
+            {
+                if (energyDelta == 0d)
+                    continue;
+
+                totalHeatCapacity = heatCapacityCache[voxelIndex];
+                if (!float.IsFinite(totalHeatCapacity) || totalHeatCapacity <= 0f || isVacuum[voxelIndex])
+                {
+                    DropHeat(voxelIndex, energyDelta, ref counts);
+                    continue;
+                }
+
+                // The order of ApplyHeat: the temperature is stored before the moles are summed, also for a voxel
+                // that then turns out to hold no gas.
+                written++;
+                Kelvin heated = oldTemperature + (Kelvin)(energyDelta / totalHeatCapacity);
+                if (!(heated > 0f && heated < float.PositiveInfinity))
+                {
+                    heated = RepairTemperature(
+                        voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, heated, ref counts);
+                }
+
+                temperatures[voxelIndex] = heated;
+                for (int gas = 0; gas < gasCount; gas++)
+                    totalMoles += channels[gas].Moles[voxelIndex];
+
+                if (totalMoles <= 0f)
+                {
+                    chunk.SetVoxelToVacuum(voxelIndex);
+                    vacuumed++;
+                    continue;
+                }
+
+                isVacuum[voxelIndex] = false;
+                Pascal heatedPressure = gasLaw.CalculatePressure(totalMoles, heated, pressureCoefficient.At(voxelIndex));
+                if (!float.IsFinite(heatedPressure))
+                    ReportPressure(voxelIndex, heatedPressure);
+
+                pressures[voxelIndex] = heatedPressure;
+                continue;
+            }
+
+            Kelvin temperature = oldTemperature;
+            if (totalHeatCapacity > 0f)
+            {
+                temperature = oldTemperature + (Kelvin)(energyDelta / totalHeatCapacity);
+                if (!(temperature > 0f && temperature < float.PositiveInfinity))
+                {
+                    temperature = RepairTemperature(
+                        voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
+                }
+            }
+            else if (energyDelta != 0d)
+            {
+                DropHeat(voxelIndex, energyDelta, ref counts);
+            }
+
+            temperatures[voxelIndex] = temperature;
+            if (TTracking.Enabled)
+                changedBits |= BitConverter.SingleToUInt32Bits(storedTemperature) ^ BitConverter.SingleToUInt32Bits(temperature);
+
+            isVacuum[voxelIndex] = false;
+            Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, pressureCoefficient.At(voxelIndex));
+            if (!float.IsFinite(pressure))
+                ReportPressure(voxelIndex, pressure);
+
+            pressures[voxelIndex] = pressure;
+        }
+
+        // A rented table goes back only on the normal path. One lost to an exception is just collected.
+        if (rented != null)
+            ArrayPool<JoulePerMoleKelvin>.Shared.Return(rented);
+
+        if (TTracking.Enabled)
+            NoteBitsChanged(changedBits);
+
+        counts.VoxelsWritten = written;
+        counts.VoxelsVacuumed = vacuumed;
+        Accumulate(in counts);
+    }
+
+    /// <summary>
+    ///     Repairs the changed channels of a transfer voxel that hold a negative, -0, or non-finite value, then sums the
+    ///     voxel's moles and heat capacity again.
+    /// </summary>
+    /// <returns>The sums, in column order, as the loop of <see cref="CommitTransfers" /> forms them.</returns>
+    /// <remarks>
+    ///     -0 becomes +0 uncounted. Otherwise the counts and the checked-mode bound are those of
+    ///     <see cref="RepairMoles" />. A column with a zero net keeps its bits and is not repaired.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (Mole TotalMoles, JoulePerKelvin TotalHeatCapacity) RepairTransferMoles(
+        ushort voxelIndex, ReadOnlySpan<Mole64> deltas, ReadOnlySpan<JoulePerMoleKelvin> heatCapacities,
+        ref CommitCounts counts)
+    {
+        GasChannel[] channels = Chunk.ActiveGases;
+        Mole totalMoles = 0f;
+        JoulePerKelvin totalHeatCapacity = 0f;
+        for (int gas = 0; gas < deltas.Length; gas++)
+        {
+            Mole[] channelMoles = channels[gas].Moles;
+            Mole moles = channelMoles[voxelIndex];
+            Mole64 delta = deltas[gas];
+            if (delta != 0d && BitConverter.SingleToUInt32Bits(moles) >= 0x7F800000u)
+            {
+                if (!float.IsFinite(moles))
+                {
+                    counts.NonFiniteMoles++;
+                    if (IsChecked)
+                        ThrowViolation(voxelIndex, gas, $"n + Δn is {moles} (Δn = {delta})");
+                }
+                else if (moles < 0f)
+                {
+                    counts.NegativeMoles++;
+                    counts.MolesCreated -= moles;
+                    Mole64 oldMoles = moles - delta;
+                    if (IsChecked && moles < -RelativeTolerance * Math.Max(oldMoles, Math.Abs(delta)))
+                        ThrowViolation(voxelIndex, gas, $"n + Δn is {moles} mol (Δn = {delta})");
+                }
+
+                moles = 0f;
+                channelMoles[voxelIndex] = moles;
+            }
+
+            totalMoles += moles;
+            totalHeatCapacity = GasPhysics.AddHeatCapacity(totalHeatCapacity, moles, heatCapacities[gas]);
+        }
+
+        return (totalMoles, totalHeatCapacity);
+    }
+
+    /// <summary>
+    ///     Adds the moles of every gas channel to the total of each voxel in <paramref name="voxels" />.
+    /// </summary>
+    /// <remarks>
+    ///     The loop takes four channels per pass, so each total is loaded and stored once per four gases. Each total
+    ///     still adds the channels one at a time in channel order, so it rounds as a loop over single channels does.
+    /// </remarks>
+    private static void SumChannelMoles(
+        GasChannel[] channels, int gasCount, ReadOnlySpan<ushort> voxels, Span<Mole> totals)
+    {
+        int gas = 0;
+        for (; gas + 4 <= gasCount; gas += 4)
+        {
+            AddMoles(
+                channels[gas].Moles,
+                channels[gas + 1].Moles,
+                channels[gas + 2].Moles,
+                channels[gas + 3].Moles,
+                voxels,
+                totals);
+        }
+
+        for (; gas < gasCount; gas++)
+        {
+            ReadOnlySpan<Mole> moles = channels[gas].Moles;
+            for (int i = 0; i < voxels.Length; i++)
+                totals[i] += moles[voxels[i]];
+        }
+    }
+
+    private static void AddMoles(
+        ReadOnlySpan<Mole> first, ReadOnlySpan<Mole> second, ReadOnlySpan<Mole> third, ReadOnlySpan<Mole> fourth,
+        ReadOnlySpan<ushort> voxels, Span<Mole> totals)
+    {
+        for (int i = 0; i < voxels.Length; i++)
+        {
+            int voxel = voxels[i];
+            totals[i] = totals[i] + first[voxel] + second[voxel] + third[voxel] + fourth[voxel];
+        }
+    }
+
+    /// <summary>
+    ///     Repairs the channels of a voxel that hold a negative or non-finite <c>n + Δn</c>, then sums the voxel's
+    ///     moles and heat capacity again.
+    /// </summary>
+    /// <param name="voxelIndex">The voxel.</param>
+    /// <param name="deltas">The voxel's deltas, one per column.</param>
+    /// <param name="heatCapacities">The molar heat capacity of each column.</param>
+    /// <param name="counts">The counts of the range call.</param>
+    /// <returns>The sums, in column order, as the gas loop forms them.</returns>
+    /// <remarks>
+    ///     <para>
+    ///         -0 stays, uncounted. A negative value becomes 0 and counts the moles that creates. A value that is not
+    ///         finite becomes 0. The sums start again from zero in column order, so they have the bits the gas loop
+    ///         gives when it repairs each value before it adds it.
+    ///     </para>
+    ///     <para>
+    ///         In checked mode, a value that is not finite throws, and so does a negative value below
+    ///         <c>-ε · max(n, |Δn|)</c>. The old amount <c>n</c> is gone by then, so the check takes
+    ///         <c>(n + Δn) − Δn</c> in double, which is close enough for a tolerance.
+    ///     </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private (Mole TotalMoles, JoulePerKelvin TotalHeatCapacity) RepairMoles(
+        ushort voxelIndex, ReadOnlySpan<Mole> deltas, ReadOnlySpan<JoulePerMoleKelvin> heatCapacities,
+        ref CommitCounts counts)
+    {
+        GasChannel[] channels = Chunk.ActiveGases;
+        Mole totalMoles = 0f;
+        JoulePerKelvin totalHeatCapacity = 0f;
+        for (int gas = 0; gas < deltas.Length; gas++)
+        {
+            Mole[] channelMoles = channels[gas].Moles;
+            Mole moles = channelMoles[voxelIndex];
+            if (!float.IsFinite(moles))
+            {
+                counts.NonFiniteMoles++;
+                if (IsChecked)
+                    ThrowViolation(voxelIndex, gas, $"n + Δn is {moles} (Δn = {deltas[gas]})");
+
+                moles = 0f;
+            }
+            else if (moles < 0f)
+            {
+                counts.NegativeMoles++;
+                counts.MolesCreated -= moles;
+                Mole64 oldMoles = (Mole64)moles - deltas[gas];
+                if (IsChecked && moles < -RelativeTolerance * Math.Max(oldMoles, Math.Abs(deltas[gas])))
+                    ThrowViolation(voxelIndex, gas, $"n + Δn is {moles} mol (Δn = {deltas[gas]})");
+
+                moles = 0f;
+            }
+
+            channelMoles[voxelIndex] = moles;
+            totalMoles += moles;
+            totalHeatCapacity += moles * heatCapacities[gas];
+        }
+
+        return (totalMoles, totalHeatCapacity);
+    }
+
+    /// <summary>
+    ///     Returns the stored temperature for a voxel whose <c>T_old + ΔE / C</c> is at or below 0 K or not finite.
+    /// </summary>
+    /// <remarks>
+    ///     A result that is not finite keeps <paramref name="oldTemperature" />. A result at or below 0 K stores the
+    ///     fallback temperature and counts the energy that creates, <c>C · T_fallback − (C · T_old + ΔE)</c>. In
+    ///     checked mode, a result that is not finite throws, and so does a deficit below 0 K beyond
+    ///     <c>ε · (C · T_old + |ΔE|)</c>.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private Kelvin RepairTemperature(
+        ushort voxelIndex, Kelvin oldTemperature, JoulePerKelvin heatCapacity, Joule64 heat, Kelvin result,
+        ref CommitCounts counts)
+    {
+        if (!float.IsFinite(result))
+        {
+            counts.NonFiniteEnergy++;
+            if (IsChecked)
+                ThrowViolation(voxelIndex, -1, $"T_old + ΔE / C is {result} (ΔE = {heat} J, C = {heatCapacity} J/K)");
+
+            return oldTemperature;
+        }
+
+        Kelvin fallbackTemperature = Config.DefaultTemperatureFallback;
+        Joule64 oldEnergy = (JoulePerKelvin64)heatCapacity * oldTemperature;
+        Joule64 deficit = -(oldEnergy + heat);
+        counts.EnergyClamped++;
+        counts.EnergyCreated += (JoulePerKelvin64)heatCapacity * fallbackTemperature + deficit;
+        if (IsChecked && deficit > RelativeTolerance * (oldEnergy + Math.Abs(heat)))
+        {
+            ThrowViolation(
+                voxelIndex, -1, $"ΔE = {heat} J takes the gas {deficit} J below 0 K (C = {heatCapacity} J/K)");
+        }
+
+        return fallbackTemperature;
+    }
+
+    /// <summary>
+    ///     Counts heat sent to a voxel that cannot hold it: vacuum, or no positive heat capacity. Checked mode throws.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DropHeat(ushort voxelIndex, Joule64 heat, ref CommitCounts counts)
+    {
+        counts.HeatDropped++;
+        if (IsChecked)
+            ThrowViolation(voxelIndex, -1, $"{heat} J of heat goes to a voxel without heat capacity");
+    }
+
+    /// <summary>
+    ///     Throws in checked mode for a pressure that is not finite. Otherwise the pressure is stored as it is.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ReportPressure(ushort voxelIndex, Pascal pressure)
+    {
+        if (IsChecked)
+            ThrowViolation(voxelIndex, -1, $"the pressure is {pressure} Pa");
+    }
+
+    [DoesNotReturn]
+    private void ThrowViolation(ushort voxelIndex, int column, string detail)
+    {
+        string gas = column < 0 ? "" : $", gas {Chunk.ActiveGases[column].GasId}";
+        throw new InvalidOperationException(
+            $"Checked commit: stage '{StageName}' wrote chunk {Chunk.GridPosition}, voxel {voxelIndex}{gas}: " +
+            $"{detail}.");
+    }
+
+    private void Accumulate(in CommitCounts counts)
+    {
+        CommitCounts.AddInterlocked(ref _totals, in counts);
+    }
+
+    /// <summary>
+    ///     Sets <see cref="BitsChanged" /> when <paramref name="changedBits" /> is not zero.
+    /// </summary>
+    /// <remarks>
+    ///     The flag only goes from 0 to 1 while the writer is open, so concurrent range calls need a plain store and
+    ///     no interlocked operation.
+    /// </remarks>
+    private void NoteBitsChanged(uint changedBits)
+    {
+        if (changedBits != 0 && _bitsChanged == 0)
+            Volatile.Write(ref _bitsChanged, 1);
+    }
+}
+
+/// <summary>
+///     Tells a commit loop at compile time whether it tracks <see cref="ChunkCommit.BitsChanged" />, so the loop of a
+///     writer on an awake chunk has no compare in it.
+/// </summary>
+internal interface IChangeTracking
+{
+    static abstract bool Enabled { get; }
+}
+
+internal readonly struct ChangesTracked : IChangeTracking
+{
+    public static bool Enabled => true;
+}
+
+internal readonly struct ChangesUntracked : IChangeTracking
+{
+    public static bool Enabled => false;
+}
+
+/// <summary>
+///     Says how a transfer commit finds its rows: each index in turn, or from a list.
+/// </summary>
+internal interface ITransferRows
+{
+    static abstract bool Listed { get; }
+}
+
+internal readonly struct RowsInOrder : ITransferRows
+{
+    public static bool Listed => false;
+}
+
+internal readonly struct RowsListed : ITransferRows
+{
+    public static bool Listed => true;
+}
+
+/// <summary>
+///     Gives the <c>R/V</c> of a voxel for the pressure a commit stores.
+/// </summary>
+internal interface IPressureCoefficient
+{
+    PascalPerMoleKelvin At(ushort voxelIndex);
+}
+
+/// <summary>
+///     The configured <c>R/V</c> of a grid voxel, the same for every voxel.
+/// </summary>
+internal readonly struct GridPressureCoefficient(PascalPerMoleKelvin pressurePerMoleKelvin) : IPressureCoefficient
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public PascalPerMoleKelvin At(ushort voxelIndex)
+    {
+        return pressurePerMoleKelvin;
+    }
+}
+
+/// <summary>
+///     The <c>R / V</c> of a mixture page cell, from the cell's own volume.
+/// </summary>
+internal readonly struct CellPressureCoefficient(CubicMetre[] cellVolumes) : IPressureCoefficient
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public PascalPerMoleKelvin At(ushort voxelIndex)
+    {
+        return AtmosPhysicalConstants.MolarGasConstant / cellVolumes[voxelIndex];
+    }
+}
+
+/// <summary>
+///     The rows, energy, and chunk storage one <see cref="ChunkCommit.SetState" /> call reads and writes, taken once
+///     for the call.
+/// </summary>
+internal readonly ref struct StateTargets(
+    ReadOnlySpan<Mole[]> rows,
+    ReadOnlySpan<JoulePerMoleKelvin> molarHeatCapacities,
+    ReadOnlySpan<Joule64> energy,
+    Span<Kelvin> temperature,
+    Span<JoulePerKelvin> heatCapacity,
+    Span<Pascal> pressure,
+    Span<bool> isVacuum)
+{
+    /// <summary>
+    ///     The row of each column, with a row of zeros for a column that has none.
+    /// </summary>
+    public ReadOnlySpan<Mole[]> Rows { get; } = rows;
+
+    public ReadOnlySpan<JoulePerMoleKelvin> MolarHeatCapacities { get; } = molarHeatCapacities;
+
+    public ReadOnlySpan<Joule64> Energy { get; } = energy;
+
+    public Span<Kelvin> Temperature { get; } = temperature;
+
+    public Span<JoulePerKelvin> HeatCapacity { get; } = heatCapacity;
+
+    public Span<Pascal> Pressure { get; } = pressure;
+
+    public Span<bool> IsVacuum { get; } = isVacuum;
+}
+
+/// <summary>
+///     What <see cref="ChunkCommit.React" /> reads for one column: where the column's delta sits in a voxel's run, and
+///     the column gas's molar heat capacity. One table keeps the gas loop to one base pointer and one bounds check.
+/// </summary>
+internal readonly record struct ReactColumn(int Key, JoulePerMoleKelvin MolarHeatCapacity);
+
+/// <summary>
+///     Room on the stack for the row of each column of a <see cref="ChunkCommit.SetState" /> call.
+/// </summary>
+[InlineArray(ChunkCommit.StackGasLimit)]
+internal struct RowTable
+{
+    private Mole[] _row;
+}
+
+/// <summary>
+///     Lends <see cref="ChunkCommit" /> instances to the writers of one world.
+/// </summary>
+/// <remarks>
+///     A world keeps one pool for its lifetime, so writers allocate nothing once the pool holds as many instances as
+///     writers are open at once. Any thread can rent and return.
+/// </remarks>
+internal sealed class ChunkCommitPool
+{
+    private readonly Lock _gate = new();
+    private ChunkCommit[] _free = new ChunkCommit[8];
+    private int _count;
+
+    internal ChunkCommit Rent()
+    {
+        lock (_gate)
+        {
+            if (_count > 0)
+            {
+                ChunkCommit commit = _free[--_count];
+                _free[_count] = null!;
+                return commit;
+            }
+        }
+
+        return new ChunkCommit();
+    }
+
+    internal void Return(ChunkCommit commit)
+    {
+        lock (_gate)
+        {
+            if (_count == _free.Length)
+                Array.Resize(ref _free, _count * 2);
+
+            _free[_count++] = commit;
+        }
+    }
+}
+
+/// <summary>
+///     The counts of one commit range call, or the totals of a writer.
+/// </summary>
+internal struct CommitCounts
+{
+    public int VoxelsWritten;
+    public int VoxelsVacuumed;
+    public int NegativeMoles;
+    public int NonFiniteMoles;
+    public int TinyMolesSnapped;
+    public int EnergyClamped;
+    public int NonFiniteEnergy;
+    public int HeatDropped;
+    public Mole64 MolesCreated;
+    public Mole64 MolesSnapped;
+    public Joule64 EnergyCreated;
+
+    public readonly bool HasRepairs =>
+        (NegativeMoles | NonFiniteMoles | TinyMolesSnapped | EnergyClamped | NonFiniteEnergy | HeatDropped) != 0;
+
+    /// <summary>
+    ///     Adds counts to totals that other threads add to at the same time.
+    /// </summary>
+    /// <remarks>
+    ///     Each field is added on its own, so a reader that runs during the adds can see some fields added and others
+    ///     not. Read the totals after every adder has returned.
+    /// </remarks>
+    public static void AddInterlocked(ref CommitCounts totals, in CommitCounts counts)
+    {
+        if (counts.VoxelsWritten != 0)
+            Interlocked.Add(ref totals.VoxelsWritten, counts.VoxelsWritten);
+
+        if (counts.VoxelsVacuumed != 0)
+            Interlocked.Add(ref totals.VoxelsVacuumed, counts.VoxelsVacuumed);
+
+        if (!counts.HasRepairs)
+            return;
+
+        Interlocked.Add(ref totals.NegativeMoles, counts.NegativeMoles);
+        Interlocked.Add(ref totals.NonFiniteMoles, counts.NonFiniteMoles);
+        Interlocked.Add(ref totals.TinyMolesSnapped, counts.TinyMolesSnapped);
+        Interlocked.Add(ref totals.EnergyClamped, counts.EnergyClamped);
+        Interlocked.Add(ref totals.NonFiniteEnergy, counts.NonFiniteEnergy);
+        Interlocked.Add(ref totals.HeatDropped, counts.HeatDropped);
+        AddDouble(ref totals.MolesCreated, counts.MolesCreated);
+        AddDouble(ref totals.MolesSnapped, counts.MolesSnapped);
+        AddDouble(ref totals.EnergyCreated, counts.EnergyCreated);
+    }
+
+    private static void AddDouble(ref double target, double value)
+    {
+        if (value == 0d)
+            return;
+
+        double current = Volatile.Read(ref target);
+        while (true)
+        {
+            double seen = Interlocked.CompareExchange(ref target, current + value, current);
+            if (seen.Equals(current))
+                return;
+
+            current = seen;
+        }
+    }
+}

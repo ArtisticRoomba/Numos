@@ -9,7 +9,7 @@
         <RootNamespace>Numos.API.Dangerous</RootNamespace>
         <PackageId>Numos.API.Dangerous</PackageId>
         <Title>Numos Dangerous API</Title>
-        <Description>Opt-in low-level APIs for Numos simulations that can bypass normal validation and safety checks.</Description>
+        <Description>Opt-in, unrecorded host access to the custom chunk field storage of Numos simulations.</Description>
         <PackageTags>simulation;atmospherics;voxel;low-level;dangerous;nativeaot</PackageTags>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
     </PropertyGroup>

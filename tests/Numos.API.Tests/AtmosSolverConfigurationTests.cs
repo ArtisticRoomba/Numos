@@ -1,5 +1,6 @@
 using Numos.CoreSim;
-using Numos.CoreSim.GasReactions;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -179,7 +180,7 @@ public sealed class AtmosSolverConfigurationTests
         var config = new AtmosConfig { GasRegistry = [fuel, product], SolverConfigurations = [CreateReactions(1f)] };
         using var simulation = new AtmosSimulation(config, 1, 1, 1);
         foreach (var step in simulation.World.Solvers.Steps)
-            simulation.World.Solvers.SetEnabled(step.Name, step.Name == AtmosBuiltInSolvers.GasReactions);
+            simulation.World.Solvers.SetEnabled(step.Name, step.Name == NumosStages.GasReactions);
 
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.AddGasToVoxel(chunk, 0, 0, 2f, 300f);

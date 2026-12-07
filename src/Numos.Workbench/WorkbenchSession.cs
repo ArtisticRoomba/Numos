@@ -13,8 +13,10 @@ namespace Numos.Workbench;
 /// <param name="ChunkHeight">Voxels per chunk along Y for the first simulation.</param>
 /// <param name="ChunkDepth">Voxels per chunk along Z for the first simulation.</param>
 /// <param name="IncludeDefaultGases">Whether the gas registry starts with <see cref="DefaultGases" />.</param>
-/// <param name="TransportModel">
-///     The preset that fills the initial stage list. <see cref="WorkbenchSession.ApplyTransportPreset" /> and
+/// <param name="Layout">
+///     The name of the <see cref="AtmosSolverLayoutCatalog" /> layout that fills the initial stage list, or
+///     <see langword="null" /> for <see cref="AtmosSolverLayoutCatalog.Default" />. The session keeps the name as
+///     <see cref="WorkbenchSession.LayoutName" />. <see cref="NumosToolDefaults.TryApplyTransportPreset" /> and
 ///     <see cref="WorkbenchSession.SetSolverLayout" /> change the stages later, and the timeline records each change.
 /// </param>
 /// <param name="TickRate">
@@ -27,7 +29,7 @@ public readonly record struct WorkbenchProjectOptions(
     int ChunkHeight = AtmosChunkConstants.DefaultHeight,
     int ChunkDepth = 1,
     bool IncludeDefaultGases = true,
-    AtmosTransportModel TransportModel = AtmosTransportModel.Euler,
+    string? Layout = null,
     int TickRate = AtmosWorld.DefaultTickRate);
 
 /// <summary>
@@ -102,6 +104,7 @@ public sealed partial class WorkbenchSession : IDisposable
     /// <param name="host">The hosting program, or <see langword="null" /> for an unnamed host.</param>
     public WorkbenchSession(WorkbenchLog? log = null, WorkbenchHostInfo? host = null)
     {
+        NumosToolDefaults.EnsureRegistered();
         Log = log ?? new WorkbenchLog();
         Fields.RegisterFlowFields(RequireConfig);
         Host = host ?? new WorkbenchHostInfo("Numos.Workbench", CoreSimBuildInfo.PackageVersion);
@@ -151,6 +154,15 @@ public sealed partial class WorkbenchSession : IDisposable
     ///     The project name, or <see langword="null" /> when no project is open.
     /// </summary>
     public string? ProjectName { get; private set; }
+
+    /// <summary>
+    ///     The name of the <see cref="AtmosSolverLayoutCatalog" /> layout that <see cref="CreateProject" /> started the
+    ///     world with, or <see langword="null" /> when no project is open or the project came from a replay.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="ResetSolvers" /> without a layout name installs this layout. Stage edits do not change it.
+    /// </remarks>
+    public string? LayoutName { get; private set; }
 
     /// <summary>
     ///     The chunk dimensions of the active simulation. The last known value stays after the active simulation goes
@@ -221,7 +233,13 @@ public sealed partial class WorkbenchSession : IDisposable
     ///     Runs against the new configuration before the old project is closed. The world applies the edits it makes
     ///     to the configuration. If it throws, the old project stays open.
     /// </param>
-    /// <exception cref="ArgumentException">The chunk dimensions are invalid.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The chunk dimensions are invalid, or <see cref="AtmosSolverLayoutCatalog" /> has no layout with the name in
+    ///     <see cref="WorkbenchProjectOptions.Layout" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     <see cref="WorkbenchProjectOptions.Layout" /> is <see langword="null" /> and no default layout is registered.
+    /// </exception>
     public void CreateProject(WorkbenchProjectOptions options, Action<AtmosConfig>? prepare = null)
     {
         ThrowIfDisposed();
@@ -232,7 +250,9 @@ public sealed partial class WorkbenchSession : IDisposable
         AtmosWorld? world = null;
         try
         {
-            world = new AtmosWorld(config, options.TransportModel, options.TickRate);
+            var layout = ResolveLayout(options.Layout) ?? AtmosSolverLayoutCatalog.Default ??
+                throw new InvalidOperationException("No default solver layout is registered.");
+            world = new AtmosWorld(config, layout, options.TickRate);
             var simulation = world.CreateSimulation(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth);
             if (prepare != null)
             {
@@ -242,6 +262,7 @@ public sealed partial class WorkbenchSession : IDisposable
 
             string name = string.IsNullOrWhiteSpace(options.Name) ? UntitledProjectName : options.Name.Trim();
             Open(world, config, name, new AtmosWorldReplayTimeline(world), simulation);
+            LayoutName = layout.Name;
             world = null;
             Info(
                 $"Created project '{ProjectName}' with chunk size {options.ChunkWidth} x {options.ChunkHeight} x " +
@@ -284,6 +305,24 @@ public sealed partial class WorkbenchSession : IDisposable
         _disposed = true;
     }
 
+    /// <summary>
+    ///     Finds a catalog layout by name.
+    /// </summary>
+    /// <returns>The layout, or <see langword="null" /> when <paramref name="name" /> is <see langword="null" />.</returns>
+    /// <exception cref="ArgumentException">The catalog has no layout named <paramref name="name" />.</exception>
+    private static AtmosSolverLayout? ResolveLayout(string? name)
+    {
+        if (name == null)
+            return null;
+
+        if (AtmosSolverLayoutCatalog.TryGet(name, out var layout))
+            return layout;
+
+        throw new ArgumentException(
+            $"No solver layout named '{name}' is registered. Registered layouts: " +
+            $"{string.Join(", ", AtmosSolverLayoutCatalog.Names)}.");
+    }
+
     private void Open(
         AtmosWorld world,
         AtmosConfig config,
@@ -316,6 +355,7 @@ public sealed partial class WorkbenchSession : IDisposable
         World = null;
         Config = null;
         ProjectName = null;
+        LayoutName = null;
         Branches = null;
         ActiveSimulationId = null;
         PlaybackElapsed = 0f;

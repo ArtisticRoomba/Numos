@@ -28,7 +28,9 @@ public sealed partial class WorkbenchSession
                 descriptor.After,
                 descriptor.RunsPerSecond,
                 descriptor.Interval,
-                steps.Any(step => step.Name == name)));
+                steps.Any(step => step.Name == name),
+                descriptor.Configurations,
+                descriptor.Description));
         }
 
         return entries;
@@ -46,9 +48,9 @@ public sealed partial class WorkbenchSession
     ///     no solver named <paramref name="name" />.
     /// </returns>
     /// <remarks>
-    ///     Without <paramref name="before" /> and <paramref name="after" />, the stage takes its declared placement. The
-    ///     world records the new stage, so a replay creates it at the same position. See
-    ///     <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" />.
+    ///     Without <paramref name="before" /> and <paramref name="after" />, the world places the stage by the order of
+    ///     its layout, as <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" /> describes. The
+    ///     world records the new stage, so a replay makes it at the same position.
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     The stage is already registered, or both <paramref name="before" /> and <paramref name="after" /> are given.
@@ -81,8 +83,7 @@ public sealed partial class WorkbenchSession
     ///     in the catalog or the pipeline does not hold the stage.
     /// </returns>
     /// <remarks>
-    ///     The world records the removal. Built-in stages leave the pipeline through <see cref="SetSolverLayout" />,
-    ///     and stages the host registered cannot leave while the timeline records.
+    ///     The world records the removal. Stages the host registered cannot leave while the timeline records.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public SolverEditResult RemoveSolver(string name)
@@ -110,7 +111,7 @@ public sealed partial class WorkbenchSession
     /// <param name="solver">The stage name.</param>
     /// <param name="members">The members in declaration order, or an empty list.</param>
     /// <returns>
-    ///     <see langword="true" /> when the stage holds a class solver. A built-in stage or a delegate stage returns
+    ///     <see langword="true" /> when the stage holds a class solver. A delegate stage returns
     ///     <see langword="false" />.
     /// </returns>
     /// <exception cref="InvalidOperationException">No project is open.</exception>
@@ -139,7 +140,9 @@ public sealed partial class WorkbenchSession
     ///     write at the next tick, as it does for any other host edit to the solver.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No stage holds a class solver named <paramref name="solver" />, or it has no such member.</exception>
-    /// <exception cref="ArgumentException">The text does not parse for the member's type.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The text does not parse for the member's type, or the value is outside the member's <c>[Range]</c>.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     The member is read-only, no project is open, or the timeline inspects history.
     /// </exception>
@@ -194,7 +197,10 @@ public sealed partial class WorkbenchSession
     ///     host edit to the component.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">The simulation holds no component under <paramref name="key" />, or it has no such member.</exception>
-    /// <exception cref="ArgumentException">The text does not parse for the member's type, or the simulation does not exist.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The text does not parse for the member's type, the value is outside the member's <c>[Range]</c>, or the
+    ///     simulation does not exist.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     The member is read-only, no project is open, there is no active simulation, or the timeline inspects
     ///     history.
@@ -219,7 +225,7 @@ public sealed partial class WorkbenchSession
             });
     }
 
-    private static WorkbenchStateMember[] ReadMembers(object instance, IReadOnlyList<AtmosStateMember> descriptors)
+    internal static WorkbenchStateMember[] ReadMembers(object instance, IReadOnlyList<AtmosStateMember> descriptors)
     {
         var members = new WorkbenchStateMember[descriptors.Count];
         for (int index = 0; index < members.Length; index++)
@@ -228,21 +234,34 @@ public sealed partial class WorkbenchSession
         return members;
     }
 
+    internal static AtmosStateMember FindMember(IReadOnlyList<AtmosStateMember> descriptors, string member, string owner)
+    {
+        return descriptors.FirstOrDefault(candidate => candidate.Name == member) ??
+               throw new KeyNotFoundException($"The {owner} has no state member '{member}'.");
+    }
+
+    internal static object? ParseValue(AtmosStateMember descriptor, string? text)
+    {
+        if (!WorkbenchStateValues.TryParse(descriptor.ValueType, text, out object? parsed, out string? error))
+            throw new ArgumentException(error, "value");
+
+        if (WorkbenchStateValues.ValidateRange(descriptor, parsed) is { } rangeError)
+            throw new ArgumentOutOfRangeException("value", rangeError);
+
+        return parsed;
+    }
+
     private static WorkbenchStateMember WriteMember(
         object instance, IReadOnlyList<AtmosStateMember> descriptors, string member, string? text, string owner)
     {
-        var descriptor = descriptors.FirstOrDefault(candidate => candidate.Name == member) ??
-                         throw new KeyNotFoundException($"The {owner} has no state member '{member}'.");
-
+        var descriptor = FindMember(descriptors, member, owner);
         if (descriptor.SetValue is not { } setValue)
         {
             throw new InvalidOperationException(
                 $"'{member}' of the {owner} is read-only to tools. Change it through a solver command.");
         }
 
-        if (!WorkbenchStateValues.TryParse(descriptor.ValueType, text, out object? parsed, out string? error))
-            throw new ArgumentException(error, nameof(text));
-
+        object? parsed = ParseValue(descriptor, text);
         setValue(instance, parsed);
         return WorkbenchStateValues.Read(descriptor, instance);
     }

@@ -2,6 +2,8 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Solvers.Transport;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -182,11 +184,11 @@ public sealed class AtmosWorldReplayTimelineTests
             {
                 GasRegistry =
                 [
-                    new GasProperties { Name = "A", DiffusionCoefficient = 0.025f },
+                    new GasProperties { Name = "A" },
                     new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f }
                 ],
-                SleepDelay = 0.4f
-            }, AtmosTransportModel.Euler, 20);
+                SolverConfigurations = { new GasTransportConfig { SleepDelay = 0.4f } }
+            }.WithTransport(0, 0.025f), NumosLayouts.Euler, 20);
 
         var simulation = world.CreateSimulation(4, 3, 2);
         var first = simulation.CreateAndRegisterChunk(default);
@@ -219,7 +221,7 @@ public sealed class AtmosWorldReplayTimelineTests
 
             if (tick == 7)
             {
-                world.SetAtmosConfig(new AtmosConfig(world.Config) { ThermalConductance = 0.2f });
+                world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.2f }));
                 Capture(world, live);
             }
 
@@ -243,7 +245,7 @@ public sealed class AtmosWorldReplayTimelineTests
     [TestCase(960)]
     public void Checkpoints_FollowTimeSpacingAtAnyTickRate(int tickRate)
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Legacy, tickRate);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Legacy, tickRate);
         world.CreateSimulation(1, 1, 1);
         var timeline = new AtmosWorldReplayTimeline(world, 0.5);
         for (int tick = 0; tick < tickRate * 2; tick++)
@@ -259,7 +261,7 @@ public sealed class AtmosWorldReplayTimelineTests
     [Test]
     public void Checkpoints_DefaultSpacingIsTwoAndAHalfSeconds()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Legacy, 960);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Legacy, 960);
         world.CreateSimulation(1, 1, 1);
         var timeline = new AtmosWorldReplayTimeline(world);
         for (int tick = 0; tick < 960 * 5; tick++)

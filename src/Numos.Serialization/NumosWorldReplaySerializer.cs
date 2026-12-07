@@ -124,8 +124,9 @@ public static class NumosWorldReplaySerializer
     /// </returns>
     /// <remarks>
     ///     The serializer finds rollback chunk fields in the process-wide <c>ChunkField&lt;T&gt;</c> registry.
-    ///     Before you load a file, register each field that the file can contain. To register a field, read its
-    ///     <c>[ChunkData]</c> property or call <c>ChunkField&lt;T&gt;.Register</c>.
+    ///     Before you load a file, register each field that the file can contain. A <c>[ChunkComponent]</c> field
+    ///     registers when its assembly loads or when you call the generated <c>NumosModule.EnsureRegistered()</c>.
+    ///     Register any other field with <c>ChunkField&lt;T&gt;.Register</c>.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="source" /> is not readable.</exception>
@@ -236,6 +237,7 @@ public static class NumosWorldReplaySerializer
             throw new ArgumentOutOfRangeException(nameof(options));
 
         ArgumentNullException.ThrowIfNull(options.SolverConfigurations, nameof(options));
+        ArgumentNullException.ThrowIfNull(options.GasComponents, nameof(options));
 
         using var reader = new BinaryReader(source, AtmosReplayCodec.Utf8, true);
         if (!reader.ReadBytes(Magic.Length).SequenceEqual(Magic)) throw new InvalidDataException("The stream is not a Numos file.");
@@ -272,7 +274,7 @@ public static class NumosWorldReplaySerializer
                 throw new InvalidDataException("The replay metadata exceeds the configured limit.");
 
             var limited = new LimitedReadStream(source, (long)rawLength);
-            using var section = new ReplayReader(limited, options.SolverConfigurations);
+            using var section = new ReplayReader(limited, options.SolverConfigurations, options.GasComponents);
             switch (id)
             {
                 case MetadataSection:
@@ -403,7 +405,7 @@ public static class NumosWorldReplaySerializer
         int count = AtmosReplayCodec.ReadCount(reader, options.MaxOperations, "world operation");
         var operations = new AtmosWorldRecordedOperation[count];
         var limited = new LimitedReadStream(reader.BaseStream, 0);
-        using var payload = new ReplayReader(limited, options.SolverConfigurations);
+        using var payload = new ReplayReader(limited, options.SolverConfigurations, options.GasComponents);
         for (int index = 0; index < count; index++)
         {
             var position = AtmosReplayCodec.ReadPosition(reader);

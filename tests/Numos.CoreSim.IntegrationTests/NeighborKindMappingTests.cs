@@ -1,4 +1,4 @@
-using Numos.API.Dangerous;
+using Numos.API;
 using Numos.CoreSim.Solvers;
 
 namespace Numos.CoreSim.IntegrationTests;
@@ -7,7 +7,7 @@ namespace Numos.CoreSim.IntegrationTests;
 public sealed class NeighborKindMappingTests
 {
     /// <summary>
-    ///     <c>AtmosDangerousChunk.ResolveNeighbors</c> casts its public kind span to the internal kind span without
+    ///     <c>AtmosSolverChunk.ResolveNeighbors</c> casts its public kind span to the internal kind span without
     ///     a copy, so every pair of members must share a value, and the types must share a size.
     /// </summary>
     [Test]

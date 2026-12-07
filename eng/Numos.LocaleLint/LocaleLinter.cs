@@ -20,7 +20,7 @@ internal static class LocaleLinter
 
     private readonly static Dictionary<string, Severity> Severities = new(StringComparer.Ordinal)
     {
-        ["LOC001"] = Severity.Error, ["LOC002"] = Severity.Error, ["LOC003"] = Severity.Error,
+        ["LOC001"] = Severity.Error, ["LOC002"] = Severity.Error, ["LOC003"] = Severity.Warning,
         ["LOC004"] = Severity.Error, ["LOC005"] = Severity.Error, ["LOC006"] = Severity.Error,
         ["LOC007"] = Severity.Error, ["LOC008"] = Severity.Error, ["LOC009"] = Severity.Error,
         ["LOC010"] = Severity.Error, ["LOC011"] = Severity.Error, ["LOC012"] = Severity.Error,
@@ -278,7 +278,7 @@ internal static class LocaleLinter
                     context.CulturePath(culture, entry.File),
                     1,
                     1,
-                    $"message {entry.Id} is missing (en defines it at {entry.File}:{entry.Line})",
+                    $"message {entry.Id} is untranslated and shows in English (en defines it at {entry.File}:{entry.Line})",
                     culture);
             }
         }
@@ -316,18 +316,33 @@ internal static class LocaleLinter
 
     private static void CompareShape(Context context, string culture, string path, FluentEntry entry, FluentEntry reference)
     {
-        var problems = new List<string>();
         if (entry.Value is null && reference.Value is not null)
-            problems.Add("has no value but en has one");
+        {
+            context.Add(
+                "LOC003",
+                path,
+                entry.Line,
+                1,
+                $"message {entry.Id} has no value, so its value is untranslated and shows in English",
+                culture);
+        }
 
+        foreach (string attribute in reference.Attributes.Keys.Except(entry.Attributes.Keys))
+        {
+            context.Add(
+                "LOC003",
+                path,
+                entry.Line,
+                1,
+                $"attribute {entry.Id}.{attribute} is untranslated and shows in English",
+                culture);
+        }
+
+        var problems = new List<string>();
         if (entry.Value is not null && reference.Value is null)
             problems.Add("has a value but en has none");
 
-        string[] missing = reference.Attributes.Keys.Except(entry.Attributes.Keys).ToArray();
         string[] extra = entry.Attributes.Keys.Except(reference.Attributes.Keys).ToArray();
-        if (missing.Length > 0)
-            problems.Add($"lacks attribute {string.Join(", ", missing.Select(static a => "." + a))}");
-
         if (extra.Length > 0)
             problems.Add($"has extra attribute {string.Join(", ", extra.Select(static a => "." + a))}");
 

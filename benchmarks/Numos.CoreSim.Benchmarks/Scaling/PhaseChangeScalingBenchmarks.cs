@@ -1,17 +1,18 @@
 using BenchmarkDotNet.Attributes;
 using Numos.CoreSim.Benchmarks.Infrastructure;
-using Numos.CoreSim.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
 /// <summary>
 ///     Separates saturation screening from condensation application work.
 /// </summary>
+/// <remarks>
+///     Each case runs the <c>thermodynamics</c> stage once. The chunks start at one temperature, so thermal diffusion
+///     has almost nothing to do and phase change sets the cost.
+/// </remarks>
 [BenchmarkCategory("PR", "PhaseChangeScaling")]
 public class PhaseChangeScalingBenchmarks : ScalingBenchmarkBase
 {
-    private readonly PhaseChangeSolver _solver = new();
-
     /// <summary>
     ///     Gets or sets phase-change-enabled gases while total gas count stays fixed.
     /// </summary>
@@ -47,7 +48,7 @@ public class PhaseChangeScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup(Target = nameof(PhaseChange_CondensingSpeciesScaling_Transient))]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Thermal.Reset();
     }
 
     /// <summary>
@@ -56,19 +57,19 @@ public class PhaseChangeScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void PhaseChange_CondensingSpeciesScaling_Transient()
     {
-        foreach (var chunk in Workload.Chunks)
-            _solver.Solve(chunk, Workload.Config, 1);
+        Thermal.Run();
     }
 }
 
 /// <summary>
 ///     Varies total gas-vector width with every gas eligible for phase change.
 /// </summary>
+/// <remarks>
+///     Each case runs the <c>thermodynamics</c> stage once, as <see cref="PhaseChangeScalingBenchmarks" /> does.
+/// </remarks>
 [BenchmarkCategory("Full", "PhaseChangeScaling", "GasScaling")]
 public class PhaseChangeGasScalingBenchmarks : ScalingBenchmarkBase
 {
-    private readonly PhaseChangeSolver _solver = new();
-
     /// <summary>
     ///     Gets or sets total and condensing gas count.
     /// </summary>
@@ -104,7 +105,7 @@ public class PhaseChangeGasScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup]
     public void ResetTransient()
     {
-        Workload.Reset();
+        Thermal.Reset();
     }
 
     /// <summary>
@@ -113,7 +114,6 @@ public class PhaseChangeGasScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void PhaseChange_GasScaling_Transient()
     {
-        foreach (var chunk in Workload.Chunks)
-            _solver.Solve(chunk, Workload.Config, 1);
+        Thermal.Run();
     }
 }

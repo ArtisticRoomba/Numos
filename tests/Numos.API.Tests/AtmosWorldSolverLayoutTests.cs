@@ -1,15 +1,17 @@
+using System.Runtime.InteropServices;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
 [TestFixture]
 public sealed class AtmosWorldSolverLayoutTests
 {
-    private static readonly AtmosWorldSolverLayoutEntry[] LegacyLayout = AtmosWorldSolverPipeline
-        .GetDefaultLayout(AtmosTransportModel.Legacy)
+    private static readonly AtmosWorldSolverLayoutEntry[] LegacyLayout = NumosLayouts.Legacy.Stages
         .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
         .ToArray();
 
@@ -39,7 +41,7 @@ public sealed class AtmosWorldSolverLayoutTests
     [Test]
     public void SetLayout_RecordsOnlyAnActualChange()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         world.StartRecording();
         var current = world.Solvers.Steps
             .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
@@ -53,9 +55,9 @@ public sealed class AtmosWorldSolverLayoutTests
         Assert.That(
             operation.Stages,
             Is.EqualTo(LegacyLayout.Select(static entry => entry with { Interval = entry.Name is
-                AtmosBuiltInSolvers.Thermodynamics or
-                AtmosBuiltInSolvers.ExplicitThermalTransport or
-                AtmosBuiltInSolvers.ThermalBoundary ? 2 : 1 })),
+                NumosStages.Thermodynamics or
+                NumosStages.ExplicitThermalTransport or
+                NumosStages.ThermalBoundary ? 2 : 1 })),
             "The operation records the resolved interval of every stage.");
     }
 
@@ -76,7 +78,7 @@ public sealed class AtmosWorldSolverLayoutTests
         world.Solvers.SetLayout(legacy);
         world.Tick();
         world.Tick();
-        world.Solvers.SetLayout(AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Euler)
+        world.Solvers.SetLayout(NumosLayouts.Get(AtmosTransportModel.Euler).Stages
             .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
             .ToArray());
 
@@ -89,7 +91,7 @@ public sealed class AtmosWorldSolverLayoutTests
         Assert.Multiple(() =>
         {
             Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
-            Assert.That(world.Solvers.Steps.First().Name, Is.EqualTo(AtmosBuiltInSolvers.EulerFlow));
+            Assert.That(world.Solvers.Steps.First().Name, Is.EqualTo(NumosStages.EulerFlow));
         });
     }
 
@@ -170,20 +172,20 @@ public sealed class AtmosWorldSolverLayoutTests
     [Test]
     public void ConvertTransportModel_SwapsOnlyTheTransportStages()
     {
-        var euler = AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Euler)
-            .Select(static name => new AtmosWorldSolverLayoutEntry(name, name != AtmosBuiltInSolvers.Thermodynamics))
+        var euler = NumosLayouts.Get(AtmosTransportModel.Euler).Stages
+            .Select(static name => new AtmosWorldSolverLayoutEntry(name, name != NumosStages.Thermodynamics))
             .ToArray();
 
-        var legacy = AtmosWorldSolverPipeline.ConvertTransportModel(euler, AtmosTransportModel.Legacy);
-        var back = AtmosWorldSolverPipeline.ConvertTransportModel(legacy, AtmosTransportModel.Euler);
+        var legacy = NumosLayouts.ConvertTransportModel(euler, AtmosTransportModel.Legacy);
+        var back = NumosLayouts.ConvertTransportModel(legacy, AtmosTransportModel.Euler);
 
         Assert.Multiple(() =>
         {
             Assert.That(
                 legacy.Select(static entry => entry.Name),
-                Is.EqualTo(AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Legacy)));
+                Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Legacy).Stages));
 
-            Assert.That(legacy.Single(static entry => entry.Name == AtmosBuiltInSolvers.Thermodynamics).Enabled, Is.False);
+            Assert.That(legacy.Single(static entry => entry.Name == NumosStages.Thermodynamics).Enabled, Is.False);
             Assert.That(back, Is.EqualTo(euler));
         });
     }
@@ -193,82 +195,196 @@ public sealed class AtmosWorldSolverLayoutTests
     {
         AtmosWorldSolverLayoutEntry[] euler =
         [
-            new(AtmosBuiltInSolvers.EulerFlow, true),
-            new(AtmosBuiltInSolvers.VacuumCleanup, true),
-            new(AtmosBuiltInSolvers.Thermodynamics, true)
+            new(NumosStages.EulerFlow, true),
+            new(NumosStages.VacuumCleanup, true),
+            new(NumosStages.Thermodynamics, true)
         ];
 
-        var legacy = AtmosWorldSolverPipeline.ConvertTransportModel(euler, AtmosTransportModel.Legacy);
+        var legacy = NumosLayouts.ConvertTransportModel(euler, AtmosTransportModel.Legacy);
 
         Assert.That(
             legacy.Select(static entry => entry.Name),
             Is.EqualTo(new[]
             {
-                AtmosBuiltInSolvers.DerivedRefresh,
-                AtmosBuiltInSolvers.Advection,
-                AtmosBuiltInSolvers.VacuumCleanup,
-                AtmosBuiltInSolvers.BoundaryFlow,
-                AtmosBuiltInSolvers.Thermodynamics
+                NumosStages.Advection,
+                NumosStages.VacuumCleanup,
+                NumosStages.BoundaryFlow,
+                NumosStages.Thermodynamics
             }));
     }
 
+    // derived-refresh was a legacy built-in stage that Numos removed. A layout that names it must throw, and the
+    // per-stage setters must report that no such stage exists.
     [Test]
-    public void ConvertTransportModel_DerivedRefreshFollowsAdvection()
+    public void RemovedDerivedRefreshStage_IsRejectedByName()
     {
-        AtmosWorldSolverLayoutEntry[] euler =
-        [
-            new(AtmosBuiltInSolvers.EulerFlow, false),
-            new(AtmosBuiltInSolvers.Thermodynamics, true)
-        ];
+        const string removed = "derived-refresh";
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        var before = world.Solvers.Steps;
+        var withRefresh = LegacyLayout.Prepend(new AtmosWorldSolverLayoutEntry(removed, true)).ToArray();
 
-        AtmosWorldSolverLayoutEntry[] legacyWithoutRefresh =
-        [
-            new(AtmosBuiltInSolvers.Advection, true, 4),
-            new(AtmosBuiltInSolvers.BoundaryFlow, true, 4)
-        ];
+        Assert.Multiple(() =>
+        {
+            Assert.That(AtmosSolverCatalog.TryGet(removed, out _), Is.False);
+            Assert.That(
+                () => world.Solvers.SetLayout(withRefresh),
+                Throws.ArgumentException.With.Message.Contain($"'{removed}'"));
+            Assert.That(world.Solvers.SetEnabled(removed, true), Is.False);
+            Assert.That(world.Solvers.SetInterval(removed, 48), Is.False);
+            Assert.That(world.Solvers.Steps, Is.EqualTo(before));
+        });
+    }
 
-        AtmosWorldSolverLayoutEntry[] legacyWithMovedRefresh =
-        [
-            new(AtmosBuiltInSolvers.Advection, true),
-            new(AtmosBuiltInSolvers.BoundaryFlow, true),
-            new(AtmosBuiltInSolvers.DerivedRefresh, false)
-        ];
+    [Test]
+    public void RestoreCheckpoint_RejectsACatalogStageTheCatalogLacks()
+    {
+        using var source = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        source.CreateSimulation(1, 1, 1);
+        var checkpoint = source.CaptureCheckpoint();
 
-        var legacy = AtmosWorldSolverPipeline.ConvertTransportModel(euler, AtmosTransportModel.Legacy);
+        // Renaming the first entry in place stands in for a checkpoint that a build with the derived-refresh stage
+        // wrote.
+        Span<AtmosWorldSolverCheckpoint> solvers = WritableSolvers(checkpoint);
+        Assert.That(solvers[0].Kind, Is.EqualTo(AtmosWorldSolverKind.Catalog));
+        solvers[0] = solvers[0] with { Name = "derived-refresh" };
+
+        using var target = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        var before = target.Solvers.Steps;
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => target.RestoreCheckpoint(checkpoint),
+                Throws.ArgumentException.With.Message.Contain("'derived-refresh'").And.Message
+                    .Contain("aren't in the solver catalog"));
+            Assert.That(target.Solvers.Steps, Is.EqualTo(before));
+        });
+    }
+
+    /// <summary>
+    ///     A catalog entry names its solver type. A checkpoint whose entry names another type must fail before the
+    ///     restore changes anything, or else the layout would run the catalog's class on state saved by another one.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public void RestoreCheckpoint_RejectsACatalogEntryWithADifferentSolverType(bool stageInTarget)
+    {
+        using var source = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        source.CreateSimulation(1, 1, 1);
+        var checkpoint = source.CaptureCheckpoint();
+
+        Span<AtmosWorldSolverCheckpoint> solvers = WritableSolvers(checkpoint);
+        Assert.That(solvers[0].Name, Is.EqualTo(NumosStages.Advection));
+        solvers[0] = solvers[0] with { SolverType = "Other.Mod.AdvectionSolver" };
+
+        using var target = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        if (!stageInTarget)
+            target.Solvers.Unregister(NumosStages.Advection);
+
+        var before = target.Solvers.Steps;
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => target.RestoreCheckpoint(checkpoint),
+                Throws.ArgumentException.With.Message.Contain($"'{NumosStages.Advection}'").And.Message
+                    .Contain("'Other.Mod.AdvectionSolver'"));
+            Assert.That(target.Solvers.Steps, Is.EqualTo(before));
+        });
+    }
+
+    /// <summary>
+    ///     A host stage under a Numos stage name must not satisfy the catalog entry of that name, or else the layout
+    ///     would keep the host stage and run it in place of the Numos solver.
+    /// </summary>
+    [Test]
+    public void RestoreCheckpoint_RejectsAHostStageInPlaceOfACatalogEntry()
+    {
+        using var source = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        source.CreateSimulation(1, 1, 1);
+        var checkpoint = source.CaptureCheckpoint();
+
+        using var target = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        target.Solvers.Unregister(NumosStages.GasReactions);
+        target.Solvers.Register(NumosStages.GasReactions, static _ => { });
+        var before = target.Solvers.Steps;
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => target.RestoreCheckpoint(checkpoint),
+                Throws.ArgumentException.With.Message.Contain("as a catalog stage").And.Message
+                    .Contain("host stage"));
+            Assert.That(target.Solvers.Steps, Is.EqualTo(before));
+        });
+    }
+
+    /// <summary>
+    ///     Gives write access to the solver entries of a checkpoint. The snapshot exposes its array only read-only, so
+    ///     the test writes through the span's reference.
+    /// </summary>
+    internal static Span<AtmosWorldSolverCheckpoint> WritableSolvers(AtmosWorldCheckpoint checkpoint)
+    {
+        var saved = ((StateArray<AtmosWorldSolverCheckpoint>)checkpoint.Solvers).Span;
+        return MemoryMarshal.CreateSpan(ref MemoryMarshal.GetReference(saved), saved.Length);
+    }
+
+    [Test]
+    public void ReplayTo_RejectsARecordedLayoutThatNamesARemovedStage()
+    {
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, 20);
+        world.CreateSimulation(1, 1, 1);
+        var initial = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Solvers.SetLayout(LegacyLayout
+            .Select(static entry => entry with { Enabled = entry.Name != NumosStages.GasReactions })
+            .ToArray());
+        var head = world.CaptureCheckpoint();
+        var recorded = world.StopRecording().Operations.Single();
+        var before = world.ComputeStateHash();
+
+        // Same position as the real layout change, with the removed stage in front, as a recording from a build that
+        // had the stage would hold it.
+        var forged = recorded with
+        {
+            Operation = new SetAtmosWorldSolverLayoutOperation(
+                LegacyLayout.Prepend(new AtmosWorldSolverLayoutEntry("derived-refresh", true)))
+        };
 
         Assert.Multiple(() =>
         {
             Assert.That(
-                legacy,
-                Is.EqualTo(new AtmosWorldSolverLayoutEntry[]
-                {
-                    new(AtmosBuiltInSolvers.DerivedRefresh, false),
-                    new(AtmosBuiltInSolvers.Advection, false),
-                    new(AtmosBuiltInSolvers.BoundaryFlow, false),
-                    new(AtmosBuiltInSolvers.Thermodynamics, true)
-                }),
-                "added before advection, with its enabled flag");
+                () => world.ReplayTo(initial, [forged], head.Position),
+                Throws.ArgumentException.With.Message.Contain("'derived-refresh'"));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(before), "a failed replay puts the world back");
+        });
+    }
 
-            Assert.That(
-                AtmosWorldSolverPipeline.ConvertTransportModel(legacyWithoutRefresh, AtmosTransportModel.Legacy),
-                Is.EqualTo(new AtmosWorldSolverLayoutEntry[]
-                {
-                    new(AtmosBuiltInSolvers.DerivedRefresh, true, 4),
-                    new(AtmosBuiltInSolvers.Advection, true, 4),
-                    new(AtmosBuiltInSolvers.BoundaryFlow, true, 4)
-                }),
-                "a legacy layout without it gains it, with the interval of advection");
+    [Test]
+    public void LegacyWorld_RoundTripsThroughACheckpointAndARecording()
+    {
+        var config = CreateConfig();
+        using var source = new AtmosWorld(config, NumosLayouts.Legacy, 20);
+        var simulation = source.CreateSimulation(4, 1, 1);
+        var chunk = CreateOpenChunk(simulation, Int3.Zero);
+        simulation.AddGasToVoxel(chunk, 0, 0, 0, 0, 8f, 320f);
+        var initial = source.CaptureCheckpoint();
+        source.StartRecording();
+        for (int tick = 0; tick < 4; tick++)
+            source.Tick();
 
-            Assert.That(
-                AtmosWorldSolverPipeline.ConvertTransportModel(legacyWithMovedRefresh, AtmosTransportModel.Legacy),
-                Is.EqualTo(legacyWithMovedRefresh),
-                "a present stage keeps its place and flag");
+        var head = source.CaptureCheckpoint();
+        var recording = source.StopRecording();
 
+        using var target = new AtmosWorld(config, NumosLayouts.Legacy, 20);
+        target.RestoreCheckpoint(head);
+        using var replayed = new AtmosWorld(config, NumosLayouts.Legacy, 20);
+        replayed.ReplayTo(initial, recording.Operations, head.Position);
+
+        Assert.Multiple(() =>
+        {
             Assert.That(
-                AtmosWorldSolverPipeline.ConvertTransportModel(legacyWithMovedRefresh, AtmosTransportModel.Euler)
-                    .Select(static entry => entry.Name),
-                Is.EqualTo(new[] { AtmosBuiltInSolvers.EulerFlow }),
-                "the Euler model drops it");
+                head.Solvers.Select(static solver => solver.Name),
+                Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Legacy).Stages));
+            Assert.That(target.ComputeStateHash(), Is.EqualTo(head.ComputeStateHash()), "restored");
+            Assert.That(replayed.ComputeStateHash(), Is.EqualTo(head.ComputeStateHash()), "replayed");
         });
     }
 
@@ -277,31 +393,31 @@ public sealed class AtmosWorldSolverLayoutTests
     {
         static AtmosWorldSolverStep Step(string name, bool enabled = true)
         {
-            return new AtmosWorldSolverStep(name, AtmosWorldSolverKind.BuiltIn, enabled, null, 1);
+            return new AtmosWorldSolverStep(name, AtmosWorldSolverKind.Catalog, enabled, null, 1);
         }
 
         static AtmosWorldSolverStep[] Steps(AtmosTransportModel model)
         {
-            return AtmosWorldSolverPipeline.GetDefaultLayout(model).Select(name => Step(name)).ToArray();
+            return NumosLayouts.Get(model).Stages.Select(name => Step(name)).ToArray();
         }
 
-        var both = Steps(AtmosTransportModel.Euler).Append(Step(AtmosBuiltInSolvers.Advection)).ToArray();
-        var disabledEuler = new[] { Step(AtmosBuiltInSolvers.EulerFlow, false) };
+        var both = Steps(AtmosTransportModel.Euler).Append(Step(NumosStages.Advection)).ToArray();
+        var disabledEuler = new[] { Step(NumosStages.EulerFlow, false) };
 
         Assert.Multiple(() =>
         {
             Assert.That(
-                AtmosWorldSolverPipeline.DetectTransportModel(Steps(AtmosTransportModel.Euler)),
+                NumosLayouts.DetectTransportModel(Steps(AtmosTransportModel.Euler)),
                 Is.EqualTo(AtmosTransportModel.Euler));
 
             Assert.That(
-                AtmosWorldSolverPipeline.DetectTransportModel(Steps(AtmosTransportModel.Legacy)),
+                NumosLayouts.DetectTransportModel(Steps(AtmosTransportModel.Legacy)),
                 Is.EqualTo(AtmosTransportModel.Legacy));
 
-            Assert.That(AtmosWorldSolverPipeline.DetectTransportModel(disabledEuler), Is.EqualTo(AtmosTransportModel.Euler));
-            Assert.That(AtmosWorldSolverPipeline.DetectTransportModel(both), Is.Null);
-            Assert.That(AtmosWorldSolverPipeline.DetectTransportModel([Step(AtmosBuiltInSolvers.Thermodynamics)]), Is.Null);
-            Assert.That(() => AtmosWorldSolverPipeline.DetectTransportModel(null!), Throws.ArgumentNullException);
+            Assert.That(NumosLayouts.DetectTransportModel(disabledEuler), Is.EqualTo(AtmosTransportModel.Euler));
+            Assert.That(NumosLayouts.DetectTransportModel(both), Is.Null);
+            Assert.That(NumosLayouts.DetectTransportModel([Step(NumosStages.Thermodynamics)]), Is.Null);
+            Assert.That(() => NumosLayouts.DetectTransportModel(null!), Throws.ArgumentNullException);
         });
     }
 
@@ -309,8 +425,8 @@ public sealed class AtmosWorldSolverLayoutTests
     {
         return new AtmosConfig
         {
-            GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }]
-        };
+            GasRegistry = [new GasProperties { Name = "Air" }]
+        }.WithTransport(0, 0.02f);
     }
 
     private static AtmosChunkHandle CreateOpenChunk(AtmosSimulation simulation, Int3 position)

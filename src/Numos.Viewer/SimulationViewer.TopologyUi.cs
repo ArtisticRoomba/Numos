@@ -58,7 +58,7 @@ public partial class SimulationViewer
             }
 
             if (selected.Links.Count > 24)
-                ImGui.TextDisabled(Locale.GetString("showing-links", ("count", 24), ("total", selected.Links.Count)));
+                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("showing-links", ("count", 24), ("total", selected.Links.Count)));
         }
 
         ImGui.BeginDisabled(selected.State == AtmosWorldLinkSetState.PendingRemoval || inspecting);
@@ -79,7 +79,7 @@ public partial class SimulationViewer
     {
         if (!string.IsNullOrWhiteSpace(_document.TopologyFeedback))
         {
-            ImGui.TextColored(
+            ImGuiExtensions.TextColoredUnformatted(
                 _document.TopologyFeedbackIsError ? ViewerTheme.Error : ViewerTheme.Running,
                 _document.TopologyFeedback);
         }
@@ -116,7 +116,7 @@ public partial class SimulationViewer
         ImGuiExtensions.QuestionTooltip(Locale.GetString("opening-area-tooltip"));
 
         if (!_document.Topology.Gas && !_document.Topology.Thermal)
-            ImGui.TextColored(ViewerTheme.Caution, Locale.GetString("enable-transport-mode"));
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, Locale.GetString("enable-transport-mode"));
 
         if (focus == PropertiesForm.NewPortal)
             ImGui.SetNextItemOpen(true);
@@ -126,7 +126,7 @@ public partial class SimulationViewer
             if (focus == PropertiesForm.NewPortal)
                 ImGui.SetScrollHereY(0f);
 
-            ImGui.TextWrapped(Locale.GetString("pick-portal-endpoints-instructions"));
+            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("pick-portal-endpoints-instructions"));
             RenderPortalEndpointPicks(inspecting);
 
             ImGui.BeginDisabled(
@@ -211,7 +211,7 @@ public partial class SimulationViewer
         if (target != PortalEndpoint.None)
         {
             ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Caution);
-            ImGui.TextWrapped(Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(target))));
+            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(target))));
             ImGui.PopStyleColor();
         }
     }
@@ -301,7 +301,7 @@ public partial class SimulationViewer
     {
         if (_document.Surfaces.Count == 0)
         {
-            ImGui.TextDisabled(Locale.GetString("no-simulation-for-endpoint", ("label", label)));
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("no-simulation-for-endpoint", ("label", label)));
             return false;
         }
 
@@ -363,7 +363,7 @@ public partial class SimulationViewer
 
         if (selected == null)
         {
-            ImGui.TextWrapped(Locale.GetString("selected-connection-no-longer-exists"));
+            ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("selected-connection-no-longer-exists"));
             if (ImGui.Button(Locale.GetString("common-close"), new Vector2(120, 0)))
             {
                 _document.RemoveTopologyModalOpen = false;
@@ -376,7 +376,7 @@ public partial class SimulationViewer
             return;
         }
 
-        ImGui.TextWrapped(
+        ImGuiExtensions.TextWrappedUnformatted(
             Locale.GetString(
                 "remove-connection-confirmation",
                 ("kind", FormatLinkSetKind(selected.Kind).ToLowerInvariant()),

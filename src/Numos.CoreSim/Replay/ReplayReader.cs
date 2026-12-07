@@ -6,15 +6,22 @@ namespace Numos.CoreSim.Replay;
 ///     A <see cref="BinaryReader" /> over replay payloads that also carries what decoding them needs from the host.
 /// </summary>
 /// <remarks>
-///     Operation readers are generated with a fixed <c>(BinaryReader, int maxStringBytes)</c> shape. The solver
-///     configuration registry therefore rides on the reader instead of being threaded through every generated call. A
-///     plain <see cref="BinaryReader" /> still works and decodes only the built-in configurations.
+///     The generator writes each operation reader with a fixed <c>(BinaryReader, int maxStringBytes)</c> shape. Thus,
+///     the reader holds the solver configuration and gas component registries, and the generated calls do not give
+///     them as arguments. You can also use a plain <see cref="BinaryReader" />, which decodes only the types that
+///     generated module initializers registered.
 /// </remarks>
-internal sealed class ReplayReader(Stream input, SolverConfigurationTypes solverConfigurations)
+internal sealed class ReplayReader(
+    Stream input, SolverConfigurationTypes solverConfigurations, GasComponentTypes gasComponents)
     : BinaryReader(input, AtmosReplayCodec.Utf8, true)
 {
     /// <summary>
     ///     Gets the registry that maps saved solver configuration keys to their types.
     /// </summary>
     public SolverConfigurationTypes SolverConfigurations { get; } = solverConfigurations;
+
+    /// <summary>
+    ///     Gets the registry that maps saved gas component keys to their types.
+    /// </summary>
+    public GasComponentTypes GasComponents { get; } = gasComponents;
 }

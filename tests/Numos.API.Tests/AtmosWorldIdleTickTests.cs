@@ -1,6 +1,9 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
+using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -12,7 +15,7 @@ public sealed class AtmosWorldIdleTickTests
     [Test]
     public void IdleTicks_AdvanceWorldAndEverySimulation()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, HighRate);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, HighRate);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
         int runs = 0;
@@ -57,7 +60,7 @@ public sealed class AtmosWorldIdleTickTests
                 Assert.That(actual.TotalPressure, Is.EqualTo(expected.TotalPressure));
                 Assert.That(actual.TotalHeatCapacity, Is.EqualTo(expected.TotalHeatCapacity));
                 Assert.That(actual.IsAwake, Is.EqualTo(expected.IsAwake));
-                Assert.That(actual.SleepTimer, Is.EqualTo(expected.SleepTimer));
+                Assert.That(actual.SleepTimer(), Is.EqualTo(expected.SleepTimer()));
             });
         }
     }
@@ -65,7 +68,7 @@ public sealed class AtmosWorldIdleTickTests
     [Test]
     public void TopologyChangeQueuedBeforeAnIdleTick_AppliesAtThatBoundary()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, HighRate);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, HighRate);
         var simulation = world.CreateSimulation(1, 1, 1);
         var first = simulation.CreateAndRegisterChunk(default);
         var second = simulation.CreateAndRegisterChunk(new Int3(2, 0, 0));
@@ -91,7 +94,7 @@ public sealed class AtmosWorldIdleTickTests
     [Test]
     public void Update_At960Hz_RunsExactly32TicksPerThirtiethOfASecond()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, HighRate);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, HighRate);
         world.CreateSimulation(1, 1, 1);
 
         for (int frame = 1; frame <= 600; frame++)
@@ -104,7 +107,7 @@ public sealed class AtmosWorldIdleTickTests
     [Test]
     public void Update_At960Hz_RunsOneTickPerStep()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, HighRate);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, HighRate);
         var simulation = world.CreateSimulation(1, 1, 1);
 
         world.Update(0.05f);
@@ -119,7 +122,7 @@ public sealed class AtmosWorldIdleTickTests
     [Test]
     public void Update_At960Hz_ClampsBacklogByTime()
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, HighRate);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, HighRate);
         world.CreateSimulation(1, 1, 1);
 
         world.Update(10f);
@@ -134,7 +137,7 @@ public sealed class AtmosWorldIdleTickTests
         out AtmosSimulation simulation,
         out AtmosChunkHandle[] chunks)
     {
-        var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Legacy, HighRate);
+        var world = new AtmosWorld(CreateConfig(), NumosLayouts.Legacy, HighRate);
         if (noOpStage)
             world.Solvers.Register("no-op", static _ => { });
 
@@ -157,9 +160,12 @@ public sealed class AtmosWorldIdleTickTests
     {
         return new AtmosConfig
         {
-            BulkFlowCoefficient = 0.25f,
-            ThermalConductance = 0.5f,
-            GasRegistry = [new GasProperties { Name = "TestGas", MolarHeatCapacityAtConstantVolume = 20f }]
+            GasRegistry = [new GasProperties { Name = "TestGas", MolarHeatCapacityAtConstantVolume = 20f }],
+            SolverConfigurations =
+            {
+                new GasTransportConfig { BulkFlowCoefficient = 0.25f },
+                new ThermalConfig { ThermalConductance = 0.5f }
+            }
         };
     }
 }

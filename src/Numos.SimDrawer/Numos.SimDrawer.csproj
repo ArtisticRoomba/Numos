@@ -16,6 +16,15 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="Magnitudo.Analyzers" Version="0.4.0-beta.1" PrivateAssets="all"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The quantity aliases, such as Metre and KilogramPerCubicMetre, come from the CoreSim catalog. -->
+        <AdditionalFiles Include="..\Numos.CoreSim\Numos.CoreSim.magnitudo" Link="Numos.CoreSim.magnitudo"/>
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Numos.CoreSim\Numos.CoreSim.csproj"/>
     </ItemGroup>
 

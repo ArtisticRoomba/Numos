@@ -8,11 +8,11 @@ version adds backwards-compatible capabilities. A patch version contains backwar
 There are two release families. Each has its own version and Git tag.
 
 - CoreSim releases version `Numos.Maths`, `Numos.Collections`, `Numos.CoreSim`, `Numos.API`, `Numos.API.Dangerous`,
-  `Numos.Serialization`, `Numos.Serialization.FileSystem`, and `Numos.Testing` together.
+  `Numos.Solvers`, `Numos.Serialization`, `Numos.Serialization.FileSystem`, and `Numos.Testing` together.
 - Viewer releases version `Numos.SimDrawer`, `Numos.Workbench`, and `Numos.Viewer` together.
 
-The `[ChunkData]` source generator (`src/Numos.API.Generators`) is not a package. It ships inside `Numos.API` under
-`analyzers/dotnet/cs`, so it always carries the CoreSim version.
+The source generators in `src/Numos.API.Generators` are not a package. They ship inside `Numos.API` under
+`analyzers/dotnet/cs`, so they always carry the CoreSim version.
 
 `Numos.Viewer` can depend on a CoreSim-family release. A new Viewer release does not require a new `Numos.CoreSim`
 version.

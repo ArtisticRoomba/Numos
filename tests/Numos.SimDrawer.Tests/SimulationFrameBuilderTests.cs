@@ -2,6 +2,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.SimDrawer.Tests;
 
@@ -87,10 +88,24 @@ public sealed class SimulationFrameBuilderTests
         });
     }
 
+    /// <summary>
+    ///     SimDrawer knows no transport stage, so a builder without a reader has no velocity to show.
+    /// </summary>
+    [Test]
+    public void WithoutAVelocityReader_EveryVoxelReadsNaNVelocity()
+    {
+        var builder = new SimulationFrameBuilder(VelocitySnapshots.UnitMassConfig());
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), new Int3(2, 1, 1), velocityX: [3f, 0f]);
+
+        var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 1);
+
+        Assert.That(frame.Chunks[snapshot.GridPosition].GetCell(0).VelocityX, Is.NaN);
+    }
+
     [Test]
     public void SpeedVisualization_MapsSpeedMagnitudeAndRequiresVelocityArrays()
     {
-        var builder = CreateBuilder();
+        var builder = new SimulationFrameBuilder(VelocitySnapshots.UnitMassConfig(), velocityReader: VelocitySnapshots.Reader);
         var snapshot = CreateSnapshot(
             new Int3(0, 0, 0),
             new Int3(2, 1, 1),
@@ -105,7 +120,7 @@ public sealed class SimulationFrameBuilderTests
         {
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.Speed),
-                Is.EqualTo(AtmosChunkSnapshotFields.VoxelClassification | AtmosChunkSnapshotFields.Velocity));
+                Is.EqualTo(AtmosChunkSnapshotFields.VoxelClassification | SimulationFrameBuilder.VelocitySnapshotFields));
 
             Assert.That(frame.Visualization.Range, Is.EqualTo(new VisualizationRange(0f, 5f)));
             Assert.That(frame.Visualization.Legend.Units, Is.EqualTo("m/s"));
@@ -115,6 +130,30 @@ public sealed class SimulationFrameBuilderTests
             Assert.That(
                 () => builder.BuildSimulation([withoutVelocity], BuiltInVisualizationIds.Speed, 2),
                 Throws.ArgumentException);
+        });
+    }
+
+    /// <summary>
+    ///     The builder captures its configuration for the velocity once and reuses the capture, so a molar mass edit
+    ///     must still reach the next frame. A capture that never refreshed would keep the 1 kg/mol velocity.
+    /// </summary>
+    [Test]
+    public void SpeedVisualization_FollowsAMolarMassEdit()
+    {
+        var config = VelocitySnapshots.UnitMassConfig();
+        var builder = new SimulationFrameBuilder(config, velocityReader: VelocitySnapshots.Reader);
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), new Int3(1, 1, 1), velocityX: [3f]);
+
+        float before = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 1)
+            .Chunks[snapshot.GridPosition].GetCell(0).VelocityX;
+        config.GasRegistry.Replace(0, new GasProperties { Name = "Unit", MolarMass = 2f });
+        float after = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 2)
+            .Chunks[snapshot.GridPosition].GetCell(0).VelocityX;
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(before, Is.EqualTo(3f));
+            Assert.That(after, Is.EqualTo(1.5f));
         });
     }
 
@@ -216,7 +255,7 @@ public sealed class SimulationFrameBuilderTests
     [Test]
     public void ActiveOnly_IncludesPositivePressureBelowConfiguredVacuumThreshold()
     {
-        var config = new AtmosConfig { VacuumThreshold = 1f };
+        var config = new AtmosConfig { SolverConfigurations = { new GasTransportConfig { VacuumThreshold = 1f } } };
         var builder = new SimulationFrameBuilder(config);
         var snapshot = CreateSnapshot(
             new Int3(0, 0, 0),
@@ -512,7 +551,7 @@ public sealed class SimulationFrameBuilderTests
     [Test]
     public void BuildSimulation_VacuumThresholdChange_DoesNotInvalidateActiveOnlyChunk()
     {
-        var config = new AtmosConfig { VacuumThreshold = 1f };
+        var config = new AtmosConfig { SolverConfigurations = { new GasTransportConfig { VacuumThreshold = 1f } } };
         var builder = new SimulationFrameBuilder(config);
         var snapshot = CreateSnapshot(
             new Int3(0, 0, 0),
@@ -525,7 +564,7 @@ public sealed class SimulationFrameBuilderTests
             BuiltInVisualizationIds.ActiveOnly,
             1);
 
-        config.VacuumThreshold = 3f;
+        config.SolverConfigurations[0] = new GasTransportConfig { VacuumThreshold = 3f };
         var second = builder.BuildSimulation(
             [snapshot],
             BuiltInVisualizationIds.ActiveOnly,
@@ -591,9 +630,9 @@ public sealed class SimulationFrameBuilderTests
         bool includeVelocity = true)
     {
         int count = dimensions.X * dimensions.Y * dimensions.Z;
-        // Custom visualizations default to requiring every field, so hand-built snapshots carry velocity unless a
-        // test deliberately leaves it out.
-        return new AtmosChunkSnapshot
+        // Custom visualizations default to requiring every field, so hand-built snapshots carry solver arrays unless
+        // a test deliberately leaves them out. A requested velocity needs the gas of VelocitySnapshots.UnitMassConfig.
+        var snapshot = new AtmosChunkSnapshot
         {
             Version = version,
             GridPosition = position,
@@ -602,12 +641,17 @@ public sealed class SimulationFrameBuilderTests
             Temperature = temperature ?? Enumerable.Repeat(293.15f, count).ToArray(),
             VoxelRoomMap = rooms ?? Enumerable.Repeat(1, count).ToArray(),
             Gases = gases ?? [],
-            VelocityX = includeVelocity ? velocityX ?? new float[count] : null!,
-            VelocityY = includeVelocity ? velocityY ?? new float[count] : null!,
-            VelocityZ = includeVelocity ? velocityZ ?? new float[count] : null!,
+            SolverArrays = includeVelocity ? [] : null!,
             ActiveAirCount = count,
             ActiveGasCount = gases?.Length ?? 0
         };
+
+        if (velocityX == null && velocityY == null && velocityZ == null)
+            return snapshot;
+
+        snapshot.Gases = gases ?? [VelocitySnapshots.UnitGas(count)];
+        return VelocitySnapshots.WithVelocity(
+            snapshot, VelocitySnapshots.UnitMassConfig(), velocityX, velocityY, velocityZ);
     }
 
     private sealed class RoomVisualization : IVisualizationMethod

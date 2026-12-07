@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <Import Project="..\Numos.CoreSim\Version.props"/>
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <RootNamespace>Numos.Solvers</RootNamespace>
+        <PackageId>Numos.Solvers</PackageId>
+        <Title>Numos Solvers</Title>
+        <Description>Built-in Numos solver stages. A host calls Numos.Solvers.NumosModule.EnsureRegistered() before it creates a world.</Description>
+        <PackageTags>simulation;atmospherics;voxel;solvers;nativeaot</PackageTags>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Numos.Solvers.Tests"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Magnitudo.Analyzers" Version="0.4.0-beta.1" PrivateAssets="all"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The quantity aliases, such as Mole and Kelvin, come from the CoreSim catalog. -->
+        <AdditionalFiles Include="..\Numos.CoreSim\Numos.CoreSim.magnitudo" Link="Numos.CoreSim.magnitudo"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- PrivateAssets="none" lets the Numos.API source generator reach consumers of this package. -->
+        <ProjectReference Include="..\Numos.API\Numos.API.csproj" PrivateAssets="none"/>
+        <!-- A project reference does not pass the Numos.API analyzers on, so the generator is referenced here. It
+             emits this assembly's solver descriptors and NumosModule.EnsureRegistered(). -->
+        <ProjectReference Include="..\Numos.API.Generators\Numos.API.Generators.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"
+                          PrivateAssets="all"
+                          GlobalPropertiesToRemove="PublishAot;PublishTrimmed;RuntimeIdentifier;SelfContained"/>
+    </ItemGroup>
+
+</Project>

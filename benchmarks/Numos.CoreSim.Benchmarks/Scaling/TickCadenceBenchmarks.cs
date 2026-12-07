@@ -1,5 +1,7 @@
 using BenchmarkDotNet.Attributes;
+using Numos.API;
 using Numos.CoreSim.Benchmarks.Infrastructure;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Scaling;
 
@@ -9,6 +11,8 @@ namespace Numos.CoreSim.Benchmarks.Scaling;
 [BenchmarkCategory("PR", "TickCadence")]
 public class TickCadenceBenchmarks : ScalingBenchmarkBase
 {
+    private WorldLegacyWorkload? _cadence;
+
     internal override ScalingWorkloadOptions Options => new()
     {
         RegisteredChunkCount = 8, AwakeChunkCount = 8, GasCount = 8,
@@ -16,13 +20,31 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     };
 
     /// <summary>
+    ///     Gets the world fixture that runs the legacy gas stages and both thermal stages, built on first use.
+    /// </summary>
+    /// <remarks>
+    ///     The world runs at 20 Hz, where the thermal stages run on even ticks only. A restore returns the world to
+    ///     tick 0, so the tick after it is light and the next one is heavy.
+    /// </remarks>
+    private WorldLegacyWorkload Cadence => _cadence ??= new WorldLegacyWorkload(
+        Options,
+        [
+            ..WorldLegacyWorkload.GasStages, NumosStages.Thermodynamics, NumosStages.ThermalBoundary
+        ]);
+
+    internal override void DisposeFixtures()
+    {
+        _cadence?.Dispose();
+        _cadence = null;
+    }
+
+    /// <summary>
     ///     Prepares an odd, light tick.
     /// </summary>
     [IterationSetup(Target = nameof(Tick_NoThermodynamics))]
     public void PrepareLightTick()
     {
-        Workload.Reset();
-        Workload.SetTickCount(0);
+        Cadence.Reset();
     }
 
     /// <summary>
@@ -31,7 +53,7 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Tick_NoThermodynamics()
     {
-        Workload.Kernel.Tick();
+        Cadence.Run();
     }
 
     /// <summary>
@@ -40,8 +62,8 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     [IterationSetup(Target = nameof(Tick_WithThermodynamics))]
     public void PrepareThermodynamicsTick()
     {
-        Workload.Reset();
-        Workload.SetTickCount(1);
+        Cadence.Reset();
+        Cadence.Run();
     }
 
     /// <summary>
@@ -50,7 +72,7 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Tick_WithThermodynamics()
     {
-        Workload.Kernel.Tick();
+        Cadence.Run();
     }
 
     /// <summary>
@@ -59,8 +81,7 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     [IterationSetup(Target = nameof(Tick_NormalCadencePair))]
     public void PrepareCadencePair()
     {
-        Workload.Reset();
-        Workload.SetTickCount(0);
+        Cadence.Reset();
     }
 
     /// <summary>
@@ -69,7 +90,7 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     [Benchmark(OperationsPerInvoke = 2)]
     public void Tick_NormalCadencePair()
     {
-        Workload.Kernel.Tick();
-        Workload.Kernel.Tick();
+        Cadence.Run();
+        Cadence.Run();
     }
 }

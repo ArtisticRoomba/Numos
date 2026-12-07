@@ -12,7 +12,7 @@ namespace Numos.API.Tests;
 [TestFixture]
 public sealed class GasMixturePoolApiTests
 {
-    // Vacuum cleanup clears this field, so it shows whether a canister write ran that cleanup.
+    // A write that leaves a canister without gas resets this field.
     private static readonly ChunkField<float> EmptyCellMark =
         ChunkField<float>.Register("tests/gas-mixture-pool/empty-cell-mark", rollback: true, clearOnVacuum: true);
 
@@ -419,7 +419,8 @@ public sealed class GasMixturePoolApiTests
         using var world = new AtmosWorld(CreateConfig());
         using var canister = world.CreateGasMixture(1f, 300f);
         canister.SetMoles("Fuel", 1f);
-        world.SetAtmosConfig(new AtmosConfig { GasRegistry = [SolverConfigurationArchiveTests.Air] });
+        world.SetAtmosConfig(
+            new AtmosConfig { GasRegistry = [SolverConfigurationArchiveTests.Air] }.WithTransport(0, 0.02f));
         var start = world.CaptureCheckpoint();
         world.StartRecording();
 
@@ -433,23 +434,46 @@ public sealed class GasMixturePoolApiTests
     }
 
     [Test]
-    public void TemperatureOfAnEmptyCanisterReplaysWithItsFieldsKept()
+    public void EmptiedCanisterResetsItsVacuumFieldsAndReplaysTheSame()
     {
         using var world = new AtmosWorld(CreateConfig());
         using var canister = world.CreateGasMixture(1f, 300f);
         canister.SetMoles("Air", 1f);
-        world.Solvers.Register("mark", context => context.GasMixtures[0].Get(EmptyCellMark)[0] = 5f);
+        float seen = -1f;
+
+        // Writes on the first tick and reads on the second, so replay repeats exactly what the live run did.
+        world.Solvers.Register(
+            "mark",
+            context =>
+            {
+                Span<float> values = context.GasMixtures[0].Get(EmptyCellMark).AsSpan();
+                if (world.TickCount == 0)
+                    values[0] = 5f;
+                else
+                    seen = values[0];
+            });
+
         var start = world.CaptureCheckpoint();
         world.StartRecording();
 
         world.Tick();
         canister.Clear();
         canister.Temperature = 280f;
+        world.Tick();
         var recording = world.StopRecording();
         var head = world.ComputeStateHash();
+        float live = seen;
+        seen = -1f;
 
+        // The recorded content carries no fields, so replay has to reset the mark from the empty amounts.
         world.ReplayTo(start, recording.Operations, head.Position);
-        Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(live, Is.Zero);
+            Assert.That(seen, Is.Zero);
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        });
     }
 
     [Test]
@@ -671,7 +695,12 @@ public sealed class GasMixturePoolApiTests
 
     private static AtmosConfig CreateConfig()
     {
-        return new AtmosConfig { GasRegistry = [SolverConfigurationArchiveTests.Air, SolverConfigurationArchiveTests.Fuel] };
+        return new AtmosConfig
+            {
+                GasRegistry = [SolverConfigurationArchiveTests.Air, SolverConfigurationArchiveTests.Fuel]
+            }
+            .WithTransport(0, 0.02f)
+            .WithTransport(1, 0.05f);
     }
 
     private static AtmosConfig CreateReactiveConfig()

@@ -309,7 +309,7 @@ public sealed partial class WorkbenchSession
         var config = Config!;
         config.GasRegistry = restored.GasRegistry;
         config.SolverConfigurations = restored.SolverConfigurations;
-        AtmosConfigSettings.CopyScalarSettings(restored, config);
+        AtmosConfigSettings.CopyAtmosScalars(restored, config);
     }
 
     private void Move(string action, Action body)

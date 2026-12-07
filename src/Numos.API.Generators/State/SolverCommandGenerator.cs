@@ -40,7 +40,8 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     internal const string MethodsStepName = "SolverCommandMethods";
     internal const string TypesStepName = "SolverCommandTypes";
 
-    private const string AttributeMetadataName = "Numos.API.SolverCommandAttribute";
+    internal const string AttributeMetadataName = "Numos.API.SolverCommandAttribute";
+    internal const string ApplyPrefix = "Apply";
     private const string WorldSolverMetadataName = "Numos.API.IAtmosWorldSolver";
     private const string WorldMetadataName = "Numos.API.AtmosWorld";
 
@@ -68,6 +69,22 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             static type => (type.Type.HintName + ".NumosCommands.g.cs", SolverCommandEmitter.Emit(type)));
     }
 
+    /// <summary>
+    ///     Gets the name of the command that <paramref name="apply" /> would hold the logic of, from its
+    ///     <c>Apply{Name}</c> method name.
+    /// </summary>
+    internal static bool TryGetCommandName(IMethodSymbol apply, out string command)
+    {
+        if (apply.Name.Length <= ApplyPrefix.Length || !apply.Name.StartsWith(ApplyPrefix, StringComparison.Ordinal))
+        {
+            command = "";
+            return false;
+        }
+
+        command = apply.Name.Substring(ApplyPrefix.Length);
+        return true;
+    }
+
     private static SolverCommandDeclaration? CreateDeclaration(
         GeneratorAttributeSyntaxContext context,
         CancellationToken cancellationToken)
@@ -87,47 +104,25 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
 
         var diagnostics = new List<DiagnosticInfo>();
         var typeDiagnostics = new List<DiagnosticInfo>();
+        void TypeProblem(string containing, string reason)
+        {
+            typeDiagnostics.Add(
+                DiagnosticInfo.Create(SolverCommandDiagnostics.NotSolverClass, typeLocation, displayName, containing, reason));
+        }
+
         foreach ((INamedTypeSymbol containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
         {
             if (containing.IsFileLocal)
-            {
-                typeDiagnostics.Add(
-                    DiagnosticInfo.Create(
-                        SolverCommandDiagnostics.NotSolverClass,
-                        typeLocation,
-                        displayName,
-                        containing.ToDisplayString(),
-                        "is file-local, so generated code cannot reopen it"));
-            }
+                TypeProblem(containing.ToDisplayString(), "is file-local, so generated code cannot reopen it");
 
             if (!isPartial)
-            {
-                typeDiagnostics.Add(
-                    DiagnosticInfo.Create(
-                        SolverCommandDiagnostics.NotSolverClass,
-                        typeLocation,
-                        displayName,
-                        containing.ToDisplayString(),
-                        "is not partial"));
-            }
+                TypeProblem(containing.ToDisplayString(), "is not partial");
         }
 
         if (type.TypeKind != TypeKind.Class)
-        {
-            typeDiagnostics.Add(
-                DiagnosticInfo.Create(
-                    SolverCommandDiagnostics.NotSolverClass, typeLocation, displayName, typeDisplayName, "is not a class"));
-        }
-        else if (!Implements(type, WorldSolverMetadataName))
-        {
-            typeDiagnostics.Add(
-                DiagnosticInfo.Create(
-                    SolverCommandDiagnostics.NotSolverClass,
-                    typeLocation,
-                    displayName,
-                    typeDisplayName,
-                    "does not implement IAtmosWorldSolver"));
-        }
+            TypeProblem(typeDisplayName, "is not a class");
+        else if (!type.Implements(WorldSolverMetadataName))
+            TypeProblem(typeDisplayName, "does not implement IAtmosWorldSolver");
 
         if (method.IsStatic ||
             !method.ReturnsVoid ||
@@ -139,17 +134,13 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 DiagnosticInfo.Create(SolverCommandDiagnostics.NotPartialDefinition, location, displayName, method.Name));
         }
 
-        string wireName = method.Name;
-        if (attribute.ConstructorArguments.Length == 1)
+        string wireName = GetWireName(method, attribute);
+        if (string.IsNullOrWhiteSpace(wireName))
         {
-            wireName = attribute.ConstructorArguments[0].Value as string ?? "";
-            if (string.IsNullOrWhiteSpace(wireName))
-            {
-                LocationInfo? attributeLocation =
-                    LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken)) ?? location;
+            LocationInfo? attributeLocation =
+                LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken)) ?? location;
 
-                diagnostics.Add(DiagnosticInfo.Create(SolverCommandDiagnostics.BlankWireName, attributeLocation, displayName));
-            }
+            diagnostics.Add(DiagnosticInfo.Create(SolverCommandDiagnostics.BlankWireName, attributeLocation, displayName));
         }
 
         var parameters = new List<SolverCommandParameterDeclaration>();
@@ -186,7 +177,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                     parameterLocation));
         }
 
-        string applyName = "Apply" + method.Name;
+        string applyName = ApplyPrefix + method.Name;
         bool? passesWorld = FindApply(type, applyName, method.Parameters);
         if (passesWorld is null)
         {
@@ -224,7 +215,6 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             command,
             parameters.ToEquatableArray(),
             location,
-            typeLocation,
             diagnostics.ToEquatableArray(),
             typeDiagnostics.ToEquatableArray(),
             hook,
@@ -252,13 +242,11 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             bool hasCommands = false;
             foreach (ISymbol member in current.GetMembers())
             {
-                if (member is not IMethodSymbol method || FindAttribute(method, attributeType) is not { } command)
+                if (member is not IMethodSymbol method || method.FindAttribute(attributeType) is not { } command)
                     continue;
 
                 hasCommands = true;
-                string wireName = command.ConstructorArguments.Length == 1
-                    ? command.ConstructorArguments[0].Value as string ?? ""
-                    : method.Name;
+                string wireName = GetWireName(method, command);
 
                 // A blank name is the base's own NUMOSCOMMAND006.
                 if (!string.IsNullOrWhiteSpace(wireName))
@@ -269,12 +257,21 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 continue;
 
             if (FindOverridableHook(current, type) is { } existing)
-                hook = new SolverCommandHookModel(true, OverrideAccessibility(existing, type));
+                hook = new SolverCommandHookModel(true, existing.OverrideAccessibility(type), !existing.IsAbstract);
             else if (hasCommands && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                hook = new SolverCommandHookModel(true, "protected");
+                hook = new SolverCommandHookModel(true, "protected", true);
         }
 
-        return (hook ?? new SolverCommandHookModel(false, type.IsSealed ? "private" : "protected"), commands.ToEquatableArray());
+        return (
+            hook ?? new SolverCommandHookModel(false, type.IsSealed ? "private" : "protected", false),
+            commands.ToEquatableArray());
+    }
+
+    private static string GetWireName(IMethodSymbol method, AttributeData command)
+    {
+        return command.ConstructorArguments.Length == 1
+            ? command.ConstructorArguments[0].Value as string ?? ""
+            : method.Name;
     }
 
     private static IMethodSymbol? FindOverridableHook(INamedTypeSymbol baseType, INamedTypeSymbol derived)
@@ -295,44 +292,8 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 continue;
             }
 
-            bool sameAssembly = SymbolEqualityComparer.Default.Equals(baseType.ContainingAssembly, derived.ContainingAssembly);
-            bool visible = method.DeclaredAccessibility switch
-            {
-                Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
-                Accessibility.Internal or Accessibility.ProtectedAndInternal => sameAssembly,
-                _ => false,
-            };
-
-            if (visible)
+            if (method.IsVisibleFromDerived(derived))
                 return method;
-        }
-
-        return null;
-    }
-
-    private static string OverrideAccessibility(IMethodSymbol method, INamedTypeSymbol derived)
-    {
-        bool sameAssembly = SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, derived.ContainingAssembly);
-        return method.DeclaredAccessibility switch
-        {
-            Accessibility.Public => "public",
-            Accessibility.Internal => "internal",
-            Accessibility.ProtectedAndInternal => "private protected",
-            // Overriding a protected internal member from another assembly has to drop the internal part.
-            Accessibility.ProtectedOrInternal => sameAssembly ? "protected internal" : "protected",
-            _ => "protected",
-        };
-    }
-
-    private static AttributeData? FindAttribute(IMethodSymbol method, INamedTypeSymbol? attributeType)
-    {
-        if (attributeType is null)
-            return null;
-
-        foreach (AttributeData attribute in method.GetAttributes())
-        {
-            if (SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, attributeType))
-                return attribute;
         }
 
         return null;
@@ -400,17 +361,6 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             return left.ToDisplayString() == right.ToDisplayString();
 
         return SymbolEqualityComparer.Default.Equals(left, right);
-    }
-
-    private static bool Implements(INamedTypeSymbol type, string interfaceMetadataName)
-    {
-        foreach (INamedTypeSymbol candidate in type.AllInterfaces)
-        {
-            if (PartialTypeModel.GetMetadataName(candidate) == interfaceMetadataName)
-                return true;
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -481,37 +431,29 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             var duplicates = new HashSet<int>();
             for (int index = 0; index < valid.Count; index++)
             {
+                int id = valid[index].Command.Id;
+
                 // The base's dispatch already has the id, so only the derived command is dropped.
-                if (members[0].BaseCommands.FirstOrDefault(entry => entry.Id == valid[index].Command.Id) is { } inherited)
+                string? clash = members[0].BaseCommands.FirstOrDefault(entry => entry.Id == id)?.DisplayName;
+                for (int other = 0; other < index && clash is null; other++)
                 {
-                    diagnostics.Add(
-                        DiagnosticInfo.Create(
-                            SolverCommandDiagnostics.DuplicateId,
-                            valid[index].Declaration.Location,
-                            inherited.DisplayName,
-                            valid[index].Declaration.DisplayName,
-                            valid[index].Declaration.TypeDisplayName));
+                    if (valid[other].Command.Id == id)
+                        clash = valid[other].Declaration.DisplayName;
+                }
 
-                    duplicates.Add(valid[index].Command.Id);
+                if (clash is null)
                     continue;
-                }
 
-                for (int other = 0; other < index; other++)
-                {
-                    if (valid[other].Command.Id != valid[index].Command.Id)
-                        continue;
+                SolverCommandDeclaration declaration = valid[index].Declaration;
+                diagnostics.Add(
+                    DiagnosticInfo.Create(
+                        SolverCommandDiagnostics.DuplicateId,
+                        declaration.Location,
+                        clash,
+                        declaration.DisplayName,
+                        declaration.TypeDisplayName));
 
-                    diagnostics.Add(
-                        DiagnosticInfo.Create(
-                            SolverCommandDiagnostics.DuplicateId,
-                            valid[index].Declaration.Location,
-                            valid[other].Declaration.DisplayName,
-                            valid[index].Declaration.DisplayName,
-                            valid[index].Declaration.TypeDisplayName));
-
-                    duplicates.Add(valid[index].Command.Id);
-                    break;
-                }
+                duplicates.Add(id);
             }
 
             SolverCommandModel[] commands = valid

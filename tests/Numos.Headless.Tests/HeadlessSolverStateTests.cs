@@ -103,7 +103,7 @@ public sealed class HeadlessSolverStateTests
             Request("again", "addSolver", $"\"name\":\"{name}\""),
             Request("unknown", "addSolver", "\"name\":\"numos-headless-tests/missing\""),
             Request("noName", "addSolver"),
-            Request("builtIn", "removeSolver", "\"name\":\"gas-reactions\""),
+            Request("numos", "removeSolver", "\"name\":\"gas-reactions\""),
             Request("remove", "removeSolver", $"\"name\":\"{name}\""),
             Request("removeAgain", "removeSolver", $"\"name\":\"{name}\""));
 
@@ -122,7 +122,11 @@ public sealed class HeadlessSolverStateTests
             Assert.That(run.ErrorCode("again"), Is.EqualTo("operationRejected"));
             Assert.That(run.ErrorCode("unknown"), Is.EqualTo("solverNotFound"));
             Assert.That(run.ErrorCode("noName"), Is.EqualTo("missingProperty"));
-            Assert.That(run.ErrorCode("builtIn"), Is.EqualTo("solverNotFound"));
+            // gas-reactions is a catalog stage, so removeSolver takes it out like any other catalog stage.
+            Assert.That(run.Result("numos").GetProperty("changed").GetBoolean(), Is.True);
+            Assert.That(
+                run.Result("numos").GetProperty("solvers").EnumerateArray().Select(static step => step.GetProperty("kind").GetString()),
+                Is.All.EqualTo("catalog"));
             Assert.That(run.Result("remove").GetProperty("changed").GetBoolean(), Is.True);
             Assert.That(run.Result("removeAgain").GetProperty("changed").GetBoolean(), Is.False);
         });
@@ -205,7 +209,7 @@ public sealed class HeadlessSolverStateTests
             Set("member", "Nope", "4"),
             Request("noValue", "setSolverState", solver + ",\"member\":\"Rate\""),
             Request("noMember", "setSolverState", solver + ",\"value\":1"),
-            Request("builtIn", "getSolverState", "\"solver\":\"gas-reactions\""),
+            Request("numos", "getSolverState", "\"solver\":\"gas-reactions\""),
             Request("missing", "setSolverState", "\"solver\":\"numos-headless-tests/missing\",\"member\":\"Rate\",\"value\":1"),
             Request("tick", "tick", "\"count\":2"),
             Request("seek", "seekTick", "\"tick\":1"),
@@ -222,7 +226,7 @@ public sealed class HeadlessSolverStateTests
             Assert.That(run.ErrorCode("member"), Is.EqualTo("memberNotFound"));
             Assert.That(run.ErrorCode("noValue"), Is.EqualTo("missingProperty"));
             Assert.That(run.ErrorCode("noMember"), Is.EqualTo("missingProperty"));
-            Assert.That(run.ErrorCode("builtIn"), Is.EqualTo("solverNotFound"));
+            Assert.That(run.Result("numos").GetProperty("members").GetArrayLength(), Is.Zero);
             Assert.That(run.ErrorCode("missing"), Is.EqualTo("solverNotFound"));
             Assert.That(run.ErrorCode("inspecting"), Is.EqualTo("operationRejected"));
             Assert.That(Member(run.Result("read").GetProperty("members"), "Rate").GetProperty("value").GetSingle(), Is.EqualTo(1f));

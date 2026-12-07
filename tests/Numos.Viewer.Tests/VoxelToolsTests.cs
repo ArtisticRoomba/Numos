@@ -15,17 +15,14 @@ public sealed class VoxelToolsTests
     }
 
     [Test]
-    public void ToolLabels_ExistInEveryCulture()
+    public void ToolLabels_ExistInEnglish()
     {
         var failures = new List<string>();
-        foreach (string culture in LocaleFiles.Cultures)
+        var ids = LocaleFiles.ReadMessageIds("en");
+        foreach (var info in VoxelTools.All)
         {
-            var ids = LocaleFiles.ReadMessageIds(culture);
-            foreach (var info in VoxelTools.All)
-            {
-                if (!ids.Contains(info.LabelKey))
-                    failures.Add($"{culture}: {info.LabelKey}");
-            }
+            if (!ids.Contains(info.LabelKey))
+                failures.Add(info.LabelKey);
         }
 
         Assert.That(failures, Is.Empty, string.Join(Environment.NewLine, failures));

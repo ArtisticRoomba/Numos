@@ -2,20 +2,20 @@ using Numos.API.Dangerous;
 using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.EulerFlow;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers.Euler;
 using Numos.Tests;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
 // The chunk field registry is process-wide, so the key is namespaced to this file.
-internal static partial class StateDiffData
+internal static class StateDiffData
 {
     public const string ExposureKey = "tests/state-diff/exposure";
 
-    [ChunkData(ExposureKey, AccessorName = "DiffExposure")]
-    public static partial ChunkField<float> Exposure { get; }
+    public static readonly ChunkField<float> Exposure = ChunkField<float>.Register(ExposureKey, rollback: true);
 }
 
 internal sealed partial class StateDiffFireSolver : IAtmosWorldSolver
@@ -61,8 +61,9 @@ public sealed class AtmosStateDiffTests
     [Test]
     public void VoxelTemperature_IsOneArrayElement()
     {
-        var left = Capture(static fixture => Voxels(fixture).Temperature[3] = 300f);
-        var right = Capture(static fixture => Voxels(fixture).Temperature[3] = 301.5f);
+        // Voxel 3 holds no gas, so a temperature write changes nothing else.
+        var left = Capture(static fixture => fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 3, 300f));
+        var right = Capture(static fixture => fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 3, 301.5f));
 
         Assert.That(
             left.Diff(right),
@@ -72,8 +73,8 @@ public sealed class AtmosStateDiffTests
     [Test]
     public void SignedZero_PrintsTheBits()
     {
-        var left = Capture(static fixture => Voxels(fixture).Temperature[2] = 0f);
-        var right = Capture(static fixture => Voxels(fixture).Temperature[2] = -0f);
+        var left = Capture(static fixture => fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 2, 0f));
+        var right = Capture(static fixture => fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 2, -0f));
 
         Assert.That(
             left.Diff(right).Single().Detail,
@@ -84,24 +85,25 @@ public sealed class AtmosStateDiffTests
     public void GasMoles_IsOneElementOfTheChannel()
     {
         var left = Capture();
-        var right = Capture(static fixture => Voxels(fixture).GetGasChannel(0).Moles[5] = 2.5f);
+        // The added gas also changes the voxel's caches, which the diff lists as their own elements.
+        var right = Capture(static fixture => fixture.Simulation.AddGasToVoxel(fixture.Chunk, 5, "TestGas0", 0.5f, 300f));
 
         Assert.That(
             left.Diff(right),
-            Is.EqualTo(new[] { new AtmosStateDifference(Chunk + " / Gases / 0 / Moles[5]", "2 vs 2.5; 1 of 16 elements differ") }));
+            Does.Contain(new AtmosStateDifference(Chunk + " / Gases / 0 / Moles[5]", "2 vs 2.5; 1 of 16 elements differ")));
     }
 
     [Test]
     public void ConfigScalar_IsNamed()
     {
         var left = Capture();
-        var config = new TestAtmosConfig { BulkFlowCoefficient = 0.25f };
+        var config = new TestAtmosConfig { ReferenceMolarMass = 0.25f };
         var right = Capture(config: config);
 
         var difference = left.Diff(right).Single();
         Assert.Multiple(() =>
         {
-            Assert.That(difference.Path, Is.EqualTo("Config / BulkFlowCoefficient"));
+            Assert.That(difference.Path, Is.EqualTo("Config / ReferenceMolarMass"));
             Assert.That(difference.Detail, Does.EndWith(" vs 0.25"));
         });
     }
@@ -119,11 +121,11 @@ public sealed class AtmosStateDiffTests
             Assert.That(
                 Capture(config: standard).Diff(Capture(config: slow)),
                 Is.EqualTo(
-                    new[] { new AtmosStateDifference("Config / SolverConfigurations / euler-flow / CourantNumber", "0.5 vs 0.4") }));
+                    new[] { new AtmosStateDifference("Config / SolverConfigurations / numos/euler-flow / CourantNumber", "0.5 vs 0.4") }));
 
             Assert.That(
                 Capture().Diff(Capture(config: slow)),
-                Is.EqualTo(new[] { new AtmosStateDifference("Config / SolverConfigurations / euler-flow", "present only on the right") }));
+                Is.EqualTo(new[] { new AtmosStateDifference("Config / SolverConfigurations / numos/euler-flow", "present only on the right") }));
         });
     }
 
@@ -226,7 +228,7 @@ public sealed class AtmosStateDiffTests
     public void UnmarkedCounterThatFeedsGas_DivergesInTheChunkItWrites()
     {
         using var world = new AtmosWorld(new TestAtmosConfig());
-        foreach (string stage in AtmosWorldSolverPipeline.GetDefaultLayout(AtmosTransportModel.Euler))
+        foreach (string stage in NumosLayouts.Get(AtmosTransportModel.Euler).Stages)
             world.Solvers.SetEnabled(stage, false);
 
         var simulation = world.CreateSimulation(4, 2, 2);
@@ -247,7 +249,7 @@ public sealed class AtmosStateDiffTests
                 foreach (var chunk in context.Chunks(simulation))
                 {
                     if (chunk.Position == new Int3(1, 0, 0))
-                        chunk.Dangerous().GetGasChannel(0).Moles[6] += 0.25f * counter;
+                        SolverWrites.AddMoles(chunk, 6, 0, 0.25f * counter);
                 }
             });
 
@@ -267,7 +269,9 @@ public sealed class AtmosStateDiffTests
         {
             Assert.That(first.ComputeStateHash(), Is.Not.EqualTo(second.ComputeStateHash()));
             Assert.That(differences, Is.Not.Empty);
-            Assert.That(differences[0].Path, Is.EqualTo("Simulations / 0 / Chunks / (1,0,0) / Gases / 0 / Moles[6]"));
+            Assert.That(
+                differences.Select(static difference => difference.Path),
+                Does.Contain("Simulations / 0 / Chunks / (1,0,0) / Gases / 0 / Moles[6]"));
         });
     }
 
@@ -278,16 +282,15 @@ public sealed class AtmosStateDiffTests
         var right = Capture(
             static fixture =>
             {
-                var voxels = Voxels(fixture);
-                voxels.Temperature[0] = 1f;
-                voxels.GetGasChannel(0).Moles[1] = 1f;
+                fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 0, 1f);
+                fixture.Simulation.AddGasToVoxel(fixture.Chunk, 1, "TestGas0", 1f, 300f);
                 fixture.Solver.TicksSinceSpread = 3;
                 fixture.World.Solvers.SetEnabled(SolverName, false);
             });
 
         Assert.Multiple(() =>
         {
-            Assert.That(left.Diff(right), Has.Count.EqualTo(4));
+            Assert.That(left.Diff(right), Has.Count.GreaterThanOrEqualTo(4));
             Assert.That(left.Diff(right, 2), Has.Count.EqualTo(2));
             Assert.That(left.Diff(right, 1), Has.Count.EqualTo(1));
             Assert.That(() => left.Diff(right, 0), Throws.TypeOf<ArgumentOutOfRangeException>());
@@ -304,17 +307,11 @@ public sealed class AtmosStateDiffTests
         int different = 0;
         for (int trial = 0; trial < 24; trial++)
         {
-            int voxel = random.Next(16);
+            // Voxel 5 holds the gas. Every other voxel is empty, so a temperature write changes one element.
+            int voxel = random.Next(15);
+            voxel += voxel >= 5 ? 1 : 0;
             float value = values[random.Next(values.Length)];
-            bool moles = random.Next(2) == 0;
-            var edited = Capture(fixture =>
-            {
-                var voxels = Voxels(fixture);
-                if (moles)
-                    voxels.GetGasChannel(0).Moles[voxel] = value;
-                else
-                    voxels.Temperature[voxel] = value;
-            });
+            var edited = Capture(fixture => fixture.Simulation.SetVoxelTemperature(fixture.Chunk, (ushort)voxel, value));
 
             bool sameHash = baseline.ComputeStateHash() == edited.ComputeStateHash();
             var differences = baseline.Diff(edited);
@@ -326,7 +323,7 @@ public sealed class AtmosStateDiffTests
             }
 
             different++;
-            string array = moles ? Chunk + " / Gases / 0 / Moles" : Chunk + " / Temperatures";
+            string array = Chunk + " / Temperatures";
             Assert.That(differences, Is.EqualTo(new[] { new AtmosStateDifference($"{array}[{voxel}]", differences[0].Detail) }), $"Trial {trial}");
         }
 
@@ -336,8 +333,6 @@ public sealed class AtmosStateDiffTests
             Assert.That(different, Is.GreaterThan(0));
         });
     }
-
-    private static AtmosDangerousChunk Voxels(Fixture fixture) => fixture.Simulation.Dangerous().GetChunk(fixture.Chunk);
 
     private static FlatArray<float> Exposure(Fixture fixture) =>
         fixture.Simulation.Dangerous().GetChunkField(fixture.Chunk, StateDiffData.Exposure);

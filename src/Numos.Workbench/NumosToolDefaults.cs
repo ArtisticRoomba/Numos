@@ -1,0 +1,353 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using Magnitudo;
+using Numos.API;
+using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.CoreSim.State;
+using Numos.Maths;
+using Numos.SimDrawer;
+using Numos.Solvers;
+using Numos.Solvers.Euler;
+using Numos.Solvers.GasReactions;
+using Numos.Solvers.Transport;
+
+namespace Numos.Workbench;
+
+/// <summary>
+///     The tool behavior that depends on the <c>Numos.Solvers</c> stages: the voxel velocity, the transport-model
+///     presets, the transport warnings of the pipeline editor, the gas component defaults, ignition, and the
+///     <c>euler-flow</c> diagnostics.
+/// </summary>
+/// <remarks>
+///     Apart from <see cref="DefaultGases" />, this is the one Workbench file that names <c>Numos.Solvers</c> types.
+///     Every other part of the tools reads stages, configurations and gas components through the generic catalogs.
+/// </remarks>
+public static class NumosToolDefaults
+{
+    private static readonly GasComponentTypes ComponentTypes = new();
+
+    /// <summary>
+    ///     Computes the velocity of every voxel of a chunk snapshot from its <see cref="EulerMomentum" />.
+    /// </summary>
+    /// <param name="snapshot">
+    ///     A snapshot taken with <see cref="AtmosChunkSnapshotFields.Gases" /> and
+    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" />.
+    /// </param>
+    /// <param name="config">The configuration that supplies the voxel volume and the molar masses.</param>
+    /// <param name="velocityX">Receives the X velocity of each voxel, in m/s.</param>
+    /// <param name="velocityY">Receives the Y velocity of each voxel, in m/s.</param>
+    /// <param name="velocityZ">Receives the Z velocity of each voxel, in m/s.</param>
+    /// <returns><see langword="false" /> when the snapshot lacks the fields. The spans are then unchanged.</returns>
+    /// <remarks>
+    ///     The method matches <see cref="ChunkVelocityReader" />, so a host passes it to
+    ///     <see cref="SimulationFrameBuilder" />. See
+    ///     <see cref="EulerMomentum.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" />
+    ///     for the voxels that read zero.
+    /// </remarks>
+    public static bool TryGetVelocity(
+        in AtmosChunkSnapshot snapshot, AtmosConfig config,
+        [ElementQuantity("velocity")] Span<float> velocityX,
+        [ElementQuantity("velocity")] Span<float> velocityY,
+        [ElementQuantity("velocity")] Span<float> velocityZ)
+    {
+        return EulerMomentum.TryGetVelocity(in snapshot, config, velocityX, velocityY, velocityZ);
+    }
+
+    /// <summary>
+    ///     Computes the velocity of every voxel of a chunk snapshot from its <see cref="EulerMomentum" />, with the
+    ///     detached configuration of a simulation.
+    /// </summary>
+    /// <param name="snapshot">
+    ///     A snapshot taken with <see cref="AtmosChunkSnapshotFields.Gases" /> and
+    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" />.
+    /// </param>
+    /// <param name="config">The configuration that supplies the voxel volume and the molar masses.</param>
+    /// <param name="velocityX">Receives the X velocity of each voxel, in m/s.</param>
+    /// <param name="velocityY">Receives the Y velocity of each voxel, in m/s.</param>
+    /// <param name="velocityZ">Receives the Z velocity of each voxel, in m/s.</param>
+    /// <returns><see langword="false" /> when the snapshot lacks the fields. The spans are then unchanged.</returns>
+    public static bool TryGetVelocity(
+        in AtmosChunkSnapshot snapshot, AtmosConfigSnapshot config,
+        [ElementQuantity("velocity")] Span<float> velocityX,
+        [ElementQuantity("velocity")] Span<float> velocityY,
+        [ElementQuantity("velocity")] Span<float> velocityZ)
+    {
+        return EulerMomentum.TryGetVelocity(in snapshot, config, velocityX, velocityY, velocityZ);
+    }
+
+    /// <summary>
+    ///     Gets the names of the layouts that <see cref="TryApplyTransportPreset" /> takes, in
+    ///     <see cref="AtmosTransportModel" /> order.
+    /// </summary>
+    public static IReadOnlyList<string> TransportPresetLayouts { get; } =
+        Enum.GetValues<AtmosTransportModel>().Select(static model => NumosLayouts.Get(model).Name).ToArray();
+
+    /// <summary>
+    ///     Switches the transport stages of the session's pipeline to the model of a <see cref="NumosLayouts" />
+    ///     layout, named by its layout name, and keeps every other stage as it is.
+    /// </summary>
+    /// <param name="session">The session with an open project.</param>
+    /// <param name="layout">A name from <see cref="TransportPresetLayouts" />, compared ordinally.</param>
+    /// <param name="result">
+    ///     Receives the logged message, or <see langword="default" /> when the method returns <see langword="false" />.
+    ///     <see cref="SolverEditResult.Applied" /> is <see langword="false" /> when the layout already matched.
+    /// </param>
+    /// <returns><see langword="false" /> when <paramref name="layout" /> names no transport preset.</returns>
+    /// <remarks>
+    ///     See <see cref="NumosLayouts.ConvertTransportModel" /> for how the stages move. The session records the new
+    ///     layout through <see cref="WorkbenchSession.SetSolverLayout" />.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The world rejected the resulting layout.</exception>
+    /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
+    public static bool TryApplyTransportPreset(this WorkbenchSession session, string layout, out SolverEditResult result)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(layout);
+        foreach (var model in Enum.GetValues<AtmosTransportModel>())
+        {
+            if (NumosLayouts.Get(model).Name != layout)
+                continue;
+
+            var current = SolverPipelineEditor.ToLayout(session.GetSolverSteps());
+            result = session.SetSolverLayout(NumosLayouts.ConvertTransportModel(current, model));
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    /// <summary>
+    ///     Lists what <c>euler-flow</c> reported about its most recent run on a simulation, from
+    ///     <see cref="EulerFlowDiagnosticsExtensions.GetLastFlowDiagnostics" />.
+    /// </summary>
+    /// <param name="simulation">The simulation to read.</param>
+    /// <returns>
+    ///     The same keys on every call. Every value is zero before the first run, after a restore, and under the legacy
+    ///     model. A count above zero, an engaged substep cap, and a Courant number above 1 are warnings.
+    /// </returns>
+    public static IReadOnlyList<WorkbenchStageDiagnostic> GetStageDiagnostics(AtmosSimulation simulation)
+    {
+        ArgumentNullException.ThrowIfNull(simulation);
+        AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
+        return
+        [
+            new("substepsLastTick", "Substeps", flow.Substeps, null, false),
+            new("simulatedSeconds", "Simulated time", (double)flow.SimulatedSeconds, "Second", false),
+            new("substepCapEngaged", "Substep cap engaged", flow.SubstepCapEngaged, null, flow.SubstepCapEngaged),
+            new("maxCourantNumber", "Max Courant number", (float)flow.MaxCourantNumber, null, flow.MaxCourantNumber > 1f),
+            new("maxSignalSpeedMps", "Max signal speed", (float)flow.MaxSignalSpeed, "MetrePerSecond", false),
+            Count("clampedVelocityCount", "Clamped velocities", flow.ClampedVelocityCount),
+            Count("negativeInternalEnergyCount", "Negative energies", flow.NegativeInternalEnergyCount),
+            Count("negativeMolesCount", "Negative moles", flow.NegativeMolesCount),
+            Count("nonFiniteCellCount", "Non-finite cells", flow.NonFiniteCellCount),
+            new("soundSpeedReduction", "Sound speed reduction", (float)flow.SoundSpeedReduction, null, false),
+            new("flowGroups", "Flow groups", flow.FlowGroups, null, false),
+            new("slowedChunks", "Slowed chunks", flow.SlowedChunks, null, false)
+        ];
+
+        static WorkbenchStageDiagnostic Count(string key, string label, int value)
+        {
+            return new WorkbenchStageDiagnostic(key, label, value, null, value > 0);
+        }
+    }
+
+    /// <summary>
+    ///     Registers the <c>Numos.Solvers</c> stages, layouts and types. Repeated calls do nothing.
+    /// </summary>
+    /// <remarks>
+    ///     A <see cref="WorkbenchSession" /> calls this when it is created. A host calls it first when it reads the
+    ///     catalogs before it creates a session.
+    /// </remarks>
+    public static void EnsureRegistered()
+    {
+        NumosModule.EnsureRegistered();
+    }
+
+    /// <summary>
+    ///     Creates the components that a gas a tool adds starts with: the
+    ///     <see cref="TryCreateGasComponent">tool default</see> of <see cref="GasTransportProperties" />.
+    /// </summary>
+    public static IReadOnlyList<GasComponentEntry> CreateNewGasComponents()
+    {
+        return [CreateTransportProperties()];
+    }
+
+    /// <summary>
+    ///     Creates the value a tool gives a gas component when it attaches it to a gas.
+    /// </summary>
+    /// <param name="key">The gas component key.</param>
+    /// <param name="entry">The component, or <see langword="null" /> when no type is registered under the key.</param>
+    /// <returns>Whether a type is registered under <paramref name="key" />.</returns>
+    /// <remarks>
+    ///     A <see cref="GasTransportProperties" /> gets the <see cref="GasTransportConfig.DefaultDiffusionCoefficient" />
+    ///     of <see cref="GasTransportConfig.Default" />. Any other key gets its registered default.
+    /// </remarks>
+    public static bool TryCreateGasComponent(string key, [NotNullWhen(true)] out GasComponentEntry? entry)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (key == GasTransportProperties.ComponentKey)
+        {
+            entry = CreateTransportProperties();
+            return true;
+        }
+
+        return ComponentTypes.TryCreateDefault(key, out entry);
+    }
+
+    private static GasComponentEntry CreateTransportProperties()
+    {
+        return GasComponentEntry.Create(
+            new GasTransportProperties { DiffusionCoefficient = GasTransportConfig.Default.DefaultDiffusionCoefficient });
+    }
+
+    /// <summary>
+    ///     Gets the <see cref="NumosLayouts" /> layout of the transport model that a stage list runs, or
+    ///     <see langword="null" /> when it runs neither model or both.
+    /// </summary>
+    /// <param name="steps">The stages in execution order. Disabled stages count.</param>
+    public static AtmosSolverLayout? DetectLayout(IReadOnlyList<AtmosWorldSolverStep> steps)
+    {
+        return NumosLayouts.DetectTransportModel(steps) is { } model ? NumosLayouts.Get(model) : null;
+    }
+
+    /// <summary>
+    ///     Adds the warnings about the Numos transport stages. A list without <c>euler-flow</c> or <c>advection</c>,
+    ///     enabled or not, gets none, because it can move gas with a stage that this method does not know.
+    /// </summary>
+    internal static void AddTransportWarnings(IReadOnlyList<AtmosWorldSolverStep> steps, List<string> warnings)
+    {
+        if (!steps.Any(static step => step.Name is NumosStages.EulerFlow or NumosStages.Advection))
+            return;
+
+        bool euler = IsRunning(steps, NumosStages.EulerFlow);
+        bool advection = IsRunning(steps, NumosStages.Advection);
+        bool boundary = IsRunning(steps, NumosStages.BoundaryFlow);
+        if (!euler && !advection)
+            warnings.Add("No enabled stage moves gas between voxels. Enable euler-flow or advection.");
+
+        if (euler && advection)
+            warnings.Add("Both euler-flow and advection are enabled. Gas moves twice per tick.");
+
+        if (boundary && !advection)
+            warnings.Add("boundary-flow is enabled without advection. Euler-flow already crosses chunk faces.");
+    }
+
+    private static bool IsRunning(IReadOnlyList<AtmosWorldSolverStep> steps, string name)
+    {
+        return steps.Any(step => step.Name == name && step.IsEnabled);
+    }
+
+    /// <summary>
+    ///     Adds an ignition source to one voxel through
+    ///     <see cref="ReactionIgnitionExtensions.IgniteVoxel(AtmosSimulation, AtmosChunkHandle, ushort, float, float)" />.
+    /// </summary>
+    internal static void IgniteVoxel(
+        AtmosSimulation simulation, AtmosChunkHandle handle, ushort localIndex, float temperature, float volume)
+    {
+        simulation.IgniteVoxel(handle, localIndex, temperature, volume);
+    }
+
+    /// <summary>
+    ///     Stores <see cref="EulerMomentum" /> equal to the gas mass times <paramref name="velocity" /> in every
+    ///     gas-bearing air voxel of the box, and returns how many voxels got it.
+    /// </summary>
+    /// <remarks>
+    ///     A voxel is skipped when it is solid or void, when its pressure is not positive, when its gas mass is not
+    ///     positive, or when a momentum component would not be finite. The mass is the density
+    ///     <c>sum(n_k M_k) / V</c> over the finite positive amounts, times <c>V</c>, so it rounds like
+    ///     <see cref="FlowFieldMath.GetDensity" />.
+    /// </remarks>
+    internal static long ApplyVelocity(AtmosSimulation target, VoxelBox box, Vector3 velocity)
+    {
+        const AtmosChunkSnapshotFields fields = AtmosChunkSnapshotFields.Gases |
+                                                AtmosChunkSnapshotFields.Pressure |
+                                                AtmosChunkSnapshotFields.VoxelClassification;
+
+        AtmosConfigSnapshot config = target.Config;
+        float volume = config.VoxelVolume;
+        Int3 dimensions = target.ChunkDimensions;
+        long voxels = 0;
+        foreach (AtmosChunkHandle handle in target.GetChunkHandles())
+        {
+            var origin = new Int3(handle.Position.X * dimensions.X, handle.Position.Y * dimensions.Y, handle.Position.Z * dimensions.Z);
+            var low = new Int3(Math.Max(box.Min.X - origin.X, 0), Math.Max(box.Min.Y - origin.Y, 0), Math.Max(box.Min.Z - origin.Z, 0));
+            var high = new Int3(
+                Math.Min(box.Max.X - origin.X, dimensions.X - 1),
+                Math.Min(box.Max.Y - origin.Y, dimensions.Y - 1),
+                Math.Min(box.Max.Z - origin.Z, dimensions.Z - 1));
+
+            if (low.X > high.X || low.Y > high.Y || low.Z > high.Z)
+                continue;
+
+            if (!target.TryGetChunkSnapshot(handle, default, fields, out AtmosChunkSnapshot snapshot))
+                continue;
+
+            int first = low.X + dimensions.X * (low.Y + dimensions.Y * low.Z);
+            int last = high.X + dimensions.X * (high.Y + dimensions.Y * high.Z);
+            var momentumX = ReadMomentum(target, handle, EulerMomentum.Fields.X, first, last);
+            var momentumY = ReadMomentum(target, handle, EulerMomentum.Fields.Y, first, last);
+            var momentumZ = ReadMomentum(target, handle, EulerMomentum.Fields.Z, first, last);
+            long chunkVoxels = 0;
+            for (int z = low.Z; z <= high.Z; z++)
+            for (int y = low.Y; y <= high.Y; y++)
+            for (int x = low.X; x <= high.X; x++)
+            {
+                int index = x + dimensions.X * (y + dimensions.Y * z);
+                int room = snapshot.VoxelRoomMap[index];
+                if (room == VoxelClassification.RoomSolid ||
+                    room == VoxelClassification.RoomVoid ||
+                    snapshot.TotalPressure[index] <= 0f)
+                    continue;
+
+                float gasMass = 0f;
+                foreach (GasSnapshot gas in snapshot.Gases)
+                {
+                    float moles = gas.Moles[index];
+                    if (float.IsFinite(moles) && moles > 0f)
+                        gasMass += moles * config.GetMolarMass(gas.GasId);
+                }
+
+                float density = gasMass / volume;
+                float mass = density * volume;
+                if (!(mass > 0f))
+                    continue;
+
+                float x0 = mass * velocity.X;
+                float y0 = mass * velocity.Y;
+                float z0 = mass * velocity.Z;
+                if (!float.IsFinite(x0) || !float.IsFinite(y0) || !float.IsFinite(z0))
+                    continue;
+
+                momentumX[index - first] = x0;
+                momentumY[index - first] = y0;
+                momentumZ[index - first] = z0;
+                chunkVoxels++;
+            }
+
+            if (chunkVoxels == 0)
+                continue;
+
+            // The region can cover sleeping chunks, and a chunk-field write does not wake one.
+            target.WakeChunk(handle);
+            target.WriteChunkData(handle, EulerMomentum.Fields.X, momentumX, first);
+            target.WriteChunkData(handle, EulerMomentum.Fields.Y, momentumY, first);
+            target.WriteChunkData(handle, EulerMomentum.Fields.Z, momentumZ, first);
+            voxels += chunkVoxels;
+        }
+
+        return voxels;
+    }
+
+    private static float[] ReadMomentum(
+        AtmosSimulation target, AtmosChunkHandle handle, ChunkField<float> field, int first, int last)
+    {
+        var values = new float[last - first + 1];
+        if (target.TryGetChunkField(handle, field, out var stored))
+            stored.AsSpan().Slice(first, values.Length).CopyTo(values);
+
+        return values;
+    }
+}

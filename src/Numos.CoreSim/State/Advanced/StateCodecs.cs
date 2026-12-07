@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Numos.CoreSim.Replay;
 
 namespace Numos.CoreSim.State.Advanced;
 
@@ -347,15 +348,8 @@ public static class StateCodecs
         public static bool StateEquals(Numos.Maths.Int3 left, Numos.Maths.Int3 right) => left.Equals(right);
 
         /// <inheritdoc />
-        public static int Compare(Numos.Maths.Int3 left, Numos.Maths.Int3 right)
-        {
-            int result = left.X.CompareTo(right.X);
-            if (result != 0)
-                return result;
-
-            result = left.Y.CompareTo(right.Y);
-            return result != 0 ? result : left.Z.CompareTo(right.Z);
-        }
+        public static int Compare(Numos.Maths.Int3 left, Numos.Maths.Int3 right) =>
+            Numos.Maths.Int3.CompareXYZ(left, right);
 
         /// <inheritdoc />
         public static Numos.Maths.Int3 Read(ref StateReader reader, IGasRegistry? gases)
@@ -408,11 +402,21 @@ public static class StateCodecs
 
     /// <summary>
     ///     Codec for a whole <see cref="Numos.CoreSim.GasRegistry" />, written as a count followed by each gas's
-    ///     <see cref="GasProperties" /> fields in gas-ID order.
+    ///     <see cref="GasProperties" /> fields in gas-ID order, then each gas's components in gas-ID order.
     /// </summary>
     /// <remarks>
-    ///     Unlike <see cref="Gas" />, this writes the gases by value: it's how a configuration saves the registry that
-    ///     gas references elsewhere are resolved against. Order is kept, since a gas's index is its ID.
+    ///     <para>
+    ///         Unlike <see cref="Gas" />, this codec writes the gases by value. A configuration uses it to save the
+    ///         registry that the gas references of other types resolve against. The order stays the same, because the
+    ///         index of a gas is its ID.
+    ///     </para>
+    ///     <para>
+    ///         The components of a gas are a count, then for each component in ordinal key order its key, its schema
+    ///         fingerprint, and its state. They are keyed and not typed fields, because their types are known only at
+    ///         run time. The reader finds each key in <see cref="StateReader.GasComponents" />, or in the registrations
+    ///         of the generated module initializers when the reader has none. It rejects a fingerprint that is
+    ///         different from the fingerprint of the registered type.
+    ///     </para>
     /// </remarks>
     public readonly struct GasRegistry : IStateCodec<Numos.CoreSim.GasRegistry>
     {
@@ -422,6 +426,19 @@ public static class StateCodecs
             sink.WriteCount(value.Count);
             for (int i = 0; i < value.Count; i++)
                 State<GasProperties>.Write(ref sink, value[i]);
+
+            for (int i = 0; i < value.Count; i++)
+            {
+                IReadOnlyList<GasComponentEntry> components = value.GetComponents(i);
+                sink.WriteCount(components.Count);
+                for (int index = 0; index < components.Count; index++)
+                {
+                    GasComponentEntry component = components[index];
+                    sink.WriteString(component.Key);
+                    sink.WriteUInt64(component.SchemaFingerprint);
+                    component.WriteState(ref sink);
+                }
+            }
         }
 
         /// <inheritdoc />
@@ -434,11 +451,21 @@ public static class StateCodecs
             for (int i = 0; result == 0 && i < left.Count; i++)
                 result = State<GasProperties>.Compare(left[i], right[i]);
 
+            for (int i = 0; result == 0 && i < left.Count; i++)
+                result = CompareComponents(left.GetComponents(i), right.GetComponents(i));
+
             return result;
         }
 
         /// <inheritdoc />
-        /// <exception cref="InvalidDataException">Two gases share a name.</exception>
+        /// <exception cref="InvalidDataException">
+        ///     Two gases share a name, the component keys of a gas are out of order, or a component's schema fingerprint
+        ///     differs from its registered type's.
+        /// </exception>
+        /// <exception cref="NotSupportedException">A component key has no registered type.</exception>
+        /// <exception cref="InvalidOperationException">
+        ///     Two types claim a component key, and no registry selects one.
+        /// </exception>
         public static Numos.CoreSim.GasRegistry Read(ref StateReader reader, IGasRegistry? gases)
         {
             int count = reader.ReadCount();
@@ -456,11 +483,42 @@ public static class StateCodecs
                 }
             }
 
+            GasComponentTypes types = reader.GasComponents ?? GasComponentTypes.NoHostRegistrations;
+            for (int gasId = 0; gasId < count; gasId++)
+            {
+                int componentCount = reader.ReadCount();
+                string? previousKey = null;
+                for (int index = 0; index < componentCount; index++)
+                {
+                    string key = reader.ReadString();
+                    AtmosReplayCodec.RequireAscendingKey(previousKey, key, "Gas components");
+                    previousKey = key;
+                    ulong fingerprint = reader.ReadUInt64();
+                    registry.AppendLoadedComponent(gasId, types.Read(key, fingerprint, ref reader));
+                }
+            }
+
             return registry;
         }
 
         /// <inheritdoc />
         public static Numos.CoreSim.GasRegistry Default => new();
+
+        private static int CompareComponents(IReadOnlyList<GasComponentEntry> left, IReadOnlyList<GasComponentEntry> right)
+        {
+            int result = left.Count.CompareTo(right.Count);
+            for (int index = 0; result == 0 && index < left.Count; index++)
+            {
+                result = string.CompareOrdinal(left[index].Key, right[index].Key);
+                if (result == 0)
+                    result = left[index].SchemaFingerprint.CompareTo(right[index].SchemaFingerprint);
+
+                if (result == 0)
+                    result = left[index].CompareState(right[index]);
+            }
+
+            return result;
+        }
     }
 
     /// <summary>

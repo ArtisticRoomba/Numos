@@ -686,7 +686,7 @@ public sealed partial class SolverCommandTests
             Assert.That(read.Command, Is.EqualTo(written.Command));
             Assert.That(read.Payload.ToArray(), Is.EqualTo(written.Payload.ToArray()));
             // The host-registered stage is the only thing a fresh world lacks. The command itself is portable.
-            Assert.That(loaded.UnsupportedFeatures, Is.EqualTo(new[] { $"custom world solver '{Name}' (not in the solver catalog)" }));
+            Assert.That(loaded.UnsupportedFeatures, Is.EqualTo(new[] { $"host world solver '{Name}' (registered with Register)" }));
         });
 
         using var target = CreateWorld(out var replayed, out _, out _);

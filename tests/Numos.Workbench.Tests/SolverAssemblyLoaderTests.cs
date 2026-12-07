@@ -249,4 +249,37 @@ public sealed class SolverAssemblyLoaderTests
             Directory.Delete(folder, true);
         }
     }
+
+    /// <summary>
+    ///     A host stage under a catalog name still needs its host. The session cannot register it, so the load lists it
+    ///     before the restore would reject it.
+    /// </summary>
+    [Test]
+    public void LoadReplay_ListsAHostStageUnderACatalogName()
+    {
+        string folder = CreateTemporaryFolder();
+        try
+        {
+            string path = Path.Combine(folder, "host.numos");
+            using (var world = new AtmosWorld(new AtmosConfig()))
+            {
+                world.CreateSimulation(1, 1, 1);
+                world.Solvers.Register(WorkbenchStateSolver.Name, static _ => { });
+                var timeline = new AtmosWorldReplayTimeline(world, 0.05);
+                world.Tick();
+                var metadata = new NumosReplayMetadata("Host", DateTimeOffset.UnixEpoch, "tests", "1", "1");
+                NumosReplayFile.Save(path, new NumosWorldReplayDocument(metadata, timeline.CaptureReplay()));
+            }
+
+            using var session = new WorkbenchSession();
+            Assert.That(AtmosSolverCatalog.TryGet(WorkbenchStateSolver.Name, out _), Is.True);
+            var exception = Assert.Throws<MissingSolversException>(() => session.LoadReplay(path))!;
+
+            Assert.That(exception.MissingSolvers, Is.EqualTo(new[] { WorkbenchStateSolver.Name }));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
 }

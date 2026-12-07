@@ -5,22 +5,8 @@
 
  Rule ID       | Category                   | Severity | Notes                                                           
 ---------------|----------------------------|----------|-----------------------------------------------------------------
- NUMOSCHUNK001 | Numos.API.ChunkData        | Error    | Chunk data property must be an unimplemented partial definition 
- NUMOSCHUNK002 | Numos.API.ChunkData        | Error    | Chunk data property must be static                              
- NUMOSCHUNK003 | Numos.API.ChunkData        | Error    | Chunk data property must have type ChunkField<T>                
- NUMOSCHUNK004 | Numos.API.ChunkData        | Error    | Type containing chunk data must be partial                      
- NUMOSCHUNK005 | Numos.API.ChunkData        | Error    | Type containing chunk data must not be generic                  
- NUMOSCHUNK006 | Numos.API.ChunkData        | Error    | Chunk data key is blank                                         
- NUMOSCHUNK007 | Numos.API.ChunkData        | Error    | Saved chunk data needs an explicit key                          
- NUMOSCHUNK008 | Numos.API.ChunkData        | Error    | Saved chunk data needs an unmanaged element type                
- NUMOSCHUNK009 | Numos.API.ChunkData        | Error    | Chunk data length is negative                                   
- NUMOSCHUNK010 | Numos.API.ChunkData        | Error    | Chunk data property must be visible to its namespace            
- NUMOSCHUNK011 | Numos.API.ChunkData        | Error    | Chunk data key registered with conflicting definitions          
- NUMOSCHUNK012 | Numos.API.ChunkData        | Warning  | Chunk data key declared more than once                          
- NUMOSCHUNK013 | Numos.API.ChunkData        | Error    | Chunk data requires C# 14                                       
- NUMOSCHUNK014 | Numos.API.ChunkData        | Warning  | Chunk data accessor name collides with another member           
- NUMOSCHUNK015 | Numos.API.ChunkData        | Error    | Chunk data accessor name is not a valid identifier              
- NUMOSCHUNK016 | Numos.API.ChunkData        | Warning  | Saved chunk field can't be written to a replay file             
+ NUMOSCHUNK011 | Numos.API.ChunkComponent   | Error    | Chunk field key registered with conflicting definitions         
+ NUMOSCHUNK012 | Numos.API.ChunkComponent   | Warning  | Chunk field key declared more than once                         
  NUMOSCOMMAND001 | Numos.API.SolverCommand  | Error    | Solver command must be declared in a partial class solver
  NUMOSCOMMAND002 | Numos.API.SolverCommand  | Error    | Solver command must be an instance partial void declaration
  NUMOSCOMMAND003 | Numos.API.SolverCommand  | Error    | Solver command parameter is not supported
@@ -57,7 +43,7 @@
  NUMOSSOLVER002 | Numos.API.Authoring       | Warning  | Solver reads a topology view that is always empty
  NUMOSSOLVER003 | Numos.API.Authoring       | Warning  | Solver code uses a value that differs on replay
  NUMOSSOLVER004 | Numos.API.Authoring       | Warning  | Solver view is stored in a field or property
- NUMOSSOLVER005 | Numos.API.Authoring       | Warning  | Dangerous chunk view used outside solver code
+ NUMOSSOLVER005 | Numos.API.Authoring       | Warning  | Dangerous chunk storage used outside solver code
  NUMOSSOLVER010 | Numos.API.Solver          | Error    | Type containing a solver class must be partial
  NUMOSSOLVER011 | Numos.API.Solver          | Error    | Solver class can't have a generated descriptor
  NUMOSSOLVER012 | Numos.API.Solver          | Error    | Solver class does not implement IAtmosWorldSolver
@@ -70,6 +56,7 @@
  NUMOSSOLVER019 | Numos.API.Solver          | Error    | Solver neighbor selection is invalid
  NUMOSSOLVER020 | Numos.API.Solver          | Error    | Solver class implements its descriptor by hand
  NUMOSSOLVER021 | Numos.API.Solver          | Error    | Neighbor selector is not in a solver class
+ NUMOSSOLVER022 | Numos.API.Solver          | Error    | Solver metadata is invalid
  NUMOSSTATE001 | Numos.State                | Error    | Serializable type must be partial
  NUMOSSTATE002 | Numos.State                | Error    | Serializable type must not be generic
  NUMOSSTATE005 | Numos.State                | Error    | Two serialized members hash to the same id
@@ -103,10 +90,16 @@
  NUMOSSTATE035 | Numos.State                | Error    | Member is marked scratch and serialized or ignored
  NUMOSSTATE036 | Numos.State                | Error    | [NumosScratch] is outside a class solver
  NUMOSSTATE037 | Numos.State                | Error    | Scratch member can't be reset
- NUMOSSTATE038 | Numos.State                | Error    | Scratch initializer can't be repeated
+ NUMOSSTATE038 | Numos.State                | Error    | Assignable scratch member has an initializer
  NUMOSSTATE039 | Numos.State                | Error    | Simulation component has the wrong shape
  NUMOSSTATE040 | Numos.State                | Error    | Simulation component key is blank
  NUMOSSTATE041 | Numos.State                | Warning  | HostEditable has no effect here
  NUMOSSTATE042 | Numos.State                | Error    | Code depends on the order of a restored set or dictionary
  NUMOSSTATE043 | Numos.State                | Warning  | String state is ordered by the current culture
  NUMOSSTATE044 | Numos.State                | Error    | Set or dictionary can't keep its order here
+ NUMOSSTATE045 | Numos.State                | Error    | Gas component has the wrong shape
+ NUMOSSTATE046 | Numos.State                | Error    | Gas component key is blank
+ NUMOSSTATE047 | Numos.State                | Error    | Gas component member type is not allowed
+ NUMOSSTATE048 | Numos.State                | Error    | Gas component has no state
+ NUMOSSTATE049 | Numos.State                | Error    | Two gas components use the same key
+ NUMOSSTATE050 | Numos.State                | Warning  | [Range] is on a member that is not a number

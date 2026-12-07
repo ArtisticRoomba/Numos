@@ -14,49 +14,31 @@ internal static class PartialSyntax
             SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     /// <summary>
-    ///     Gets <paramref name="type" /> and every type enclosing it, outermost first, with whether the declaration
-    ///     <paramref name="member" /> sits in is marked partial.
+    ///     Gets <paramref name="type" /> and every type enclosing it, outermost first, with whether each declaration
+    ///     around <paramref name="node" /> is marked partial.
     /// </summary>
+    /// <param name="type">The type that <paramref name="node" /> declares or sits in.</param>
+    /// <param name="node">The declaration of <paramref name="type" />, or of a method or property in it.</param>
     /// <remarks>
-    ///     Only the declarations around <paramref name="member" /> are read. Mixing partial and non-partial
+    ///     Only the declarations around <paramref name="node" /> are read. Mixing partial and non-partial
     ///     declarations of one type is already CS0260, so the type's other declarations can't disagree.
     /// </remarks>
     public static List<(INamedTypeSymbol Type, bool IsPartial)> GetContainingChain(
         INamedTypeSymbol type,
-        SyntaxNode member)
-    {
-        return GetChain(type, member.Parent);
-    }
-
-    /// <summary>
-    ///     Gets <paramref name="type" /> and every type enclosing it, outermost first, with whether
-    ///     <paramref name="declaration" /> and the declarations around it are marked partial.
-    /// </summary>
-    /// <remarks>
-    ///     This is the overload for a generator whose syntax node is the type declaration itself. The other overload
-    ///     starts one level up, at the declaration a member sits in.
-    /// </remarks>
-    public static List<(INamedTypeSymbol Type, bool IsPartial)> GetContainingChain(
-        INamedTypeSymbol type,
-        TypeDeclarationSyntax declaration)
-    {
-        return GetChain(type, declaration);
-    }
-
-    private static List<(INamedTypeSymbol Type, bool IsPartial)> GetChain(INamedTypeSymbol type, SyntaxNode? start)
+        SyntaxNode node)
     {
         var chain = new List<(INamedTypeSymbol Type, bool IsPartial)>();
-        SyntaxNode? node = start;
-        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        SyntaxNode? current = node;
+        for (INamedTypeSymbol? containing = type; containing is not null; containing = containing.ContainingType)
         {
-            while (node is not null and not TypeDeclarationSyntax)
-                node = node.Parent;
+            while (current is not null and not TypeDeclarationSyntax)
+                current = current.Parent;
 
             chain.Add(
-                (current, node is TypeDeclarationSyntax declaration &&
-                          declaration.Modifiers.Any(SyntaxKind.PartialKeyword)));
+                (containing, current is TypeDeclarationSyntax declaration &&
+                             declaration.Modifiers.Any(SyntaxKind.PartialKeyword)));
 
-            node = node?.Parent;
+            current = current?.Parent;
         }
 
         chain.Reverse();

@@ -10,5 +10,6 @@
         <PackageReference Include="BenchmarkDotNet" Version="0.15.8"/>
         <ProjectReference Include="../../src/Numos.CoreSim/Numos.CoreSim.csproj"/>
         <ProjectReference Include="../../src/Numos.API/Numos.API.csproj"/>
+        <ProjectReference Include="../../src/Numos.Solvers/Numos.Solvers.csproj"/>
     </ItemGroup>
 </Project>

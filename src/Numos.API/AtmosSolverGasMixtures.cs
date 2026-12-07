@@ -1,5 +1,6 @@
 using System.Collections;
 using JetBrains.Annotations;
+using Magnitudo;
 using Numos.Collections;
 using Numos.CoreSim;
 
@@ -30,7 +31,7 @@ namespace Numos.API;
 ///     </para>
 ///     <para>
 ///         Reads of gas, temperature, and the pressure and heat capacity caches are always allowed during a stage.
-///         Writes to them go through <see cref="Edit" />, and Numos repairs the page after the stage returns.
+///         Writes to them go through <see cref="BeginWrite" />, which keeps the caches current.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -105,6 +106,11 @@ public readonly struct AtmosSolverGasMixturePage
     }
 
     /// <summary>
+    ///     Gets the tick scope after checking that the view is still usable.
+    /// </summary>
+    internal AtmosSolverTickScope Scope => OpenScope;
+
+    /// <summary>
     ///     Tells whether a cell currently holds a mixture.
     /// </summary>
     /// <param name="cell">The cell index, in [0, <see cref="CellCount" />).</param>
@@ -127,6 +133,7 @@ public readonly struct AtmosSolverGasMixturePage
     /// <returns>The cell volume, or zero when the cell is free.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell" /> is outside the page.</exception>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [return: Quantity("volume")]
     public float GetVolume(ushort cell)
     {
         _ = GetSlotCore(cell);
@@ -179,10 +186,11 @@ public readonly struct AtmosSolverGasMixturePage
     ///         A transient field starts empty after a restore.
     ///     </para>
     ///     <para>
-    ///         Numos resets the element of a cell on allocation and on release only when the field clears on vacuum
-    ///         (<see cref="ChunkField{T}.ClearOnVacuum" />). Other fields keep the old value, so a new mixture can see
-    ///         what the previous mixture in its slot left behind. Initialize the element yourself when you first see
-    ///         a new mixture.
+    ///         Numos resets the element of a cell only when the field clears on vacuum
+    ///         (<see cref="ChunkField{T}.ClearOnVacuum" />). It does so on allocation, on release, and when a write
+    ///         leaves the mixture without gas. Other fields keep the old value, so a new mixture can see what the
+    ///         previous mixture in its slot left behind. Initialize the element yourself when you first see a new
+    ///         mixture.
     ///     </para>
     ///     <para>
     ///         Creating the storage of a rollback field adds an array to the next checkpoint and changes the state
@@ -240,25 +248,27 @@ public readonly struct AtmosSolverGasMixturePage
     ///     The span is live, one entry per cell. A free cell reads zero unless a solver wrote it.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("temperature")]
     public ReadOnlySpan<float> Temperature => Chunk.Temperature.AsSpan();
 
     /// <summary>
     ///     Gets the cached pressure of each cell, in pascals.
     /// </summary>
     /// <remarks>
-    ///     The pool keeps each allocated cell's value equal to what its gas, temperature, and volume imply. A write
-    ///     through <see cref="Edit" /> leaves it stale until the stage returns and Numos repairs the page.
+    ///     The pool keeps each allocated cell's value equal to what its gas, temperature, and volume imply.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("pressure")]
     public ReadOnlySpan<float> Pressure => Chunk.TotalPressure.AsSpan();
 
     /// <summary>
     ///     Gets the cached total heat capacity of each cell, in joules per kelvin.
     /// </summary>
     /// <remarks>
-    ///     It goes stale after a write through <see cref="Edit" /> in the same way as <see cref="Pressure" />.
+    ///     The pool keeps it current in the same way as <see cref="Pressure" />.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("heatCapacity")]
     public ReadOnlySpan<float> HeatCapacity => Chunk.TotalHeatCapacity.AsSpan();
 
     /// <summary>
@@ -273,6 +283,7 @@ public readonly struct AtmosSolverGasMixturePage
     ///     cell loop.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [return: ElementQuantity("amount")]
     public ReadOnlySpan<float> Moles(int gasId)
     {
         return SolverGasChannels.Read(Chunk, gasId);
@@ -290,41 +301,119 @@ public readonly struct AtmosSolverGasMixturePage
     }
 
     /// <summary>
-    ///     Opens the page's gas and temperature for writing and marks the page for repair.
+    ///     Gets the page's active-air list: the allocated cells, in ascending cell order.
     /// </summary>
-    /// <returns>An editor with writable spans over the same storage this view reads.</returns>
     /// <remarks>
-    ///     <para>
-    ///         After the stage returns, Numos repairs every page the stage opened, in index order, on the tick thread.
-    ///         Gas written into a free cell is cleared. Every allocated cell gets the pressure, heat capacity, and
-    ///         vacuum flag that its gas, temperature, and volume imply. A cell left without gas becomes vacuum. The
-    ///         page revision advances. A page never sleeps, so nothing wakes.
-    ///     </para>
-    ///     <para>
-    ///         The threading and replay rules of <see cref="AtmosSolverChunk.Edit" /> apply. Each worker edits its
-    ///         own pages.
-    ///     </para>
+    ///     The range methods of a page's <see cref="AtmosChunkWriter" /> take positions in this list. Allocation and
+    ///     release happen only outside a tick, so the list holds for the whole tick.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public ReadOnlySpan<ushort> ActiveAirIndices
+    {
+        get
+        {
+            AtmosChunk chunk = Chunk;
+            return chunk.ActiveAirIndices.AsSpan(0, chunk.ActiveAirCount);
+        }
+    }
+
+    /// <summary>
+    ///     Gets the number of gas columns: the page's gas channels, in the order the page created them.
+    /// </summary>
+    /// <remarks>
+    ///     Columns work as on <see cref="AtmosSolverChunk.ColumnCount" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int ColumnCount => Chunk.ActiveGasCount;
+
+    /// <summary>
+    ///     Returns the gas ID that a column holds.
+    /// </summary>
+    /// <param name="column">The column, in [0, <see cref="ColumnCount" />).</param>
+    /// <returns>The registered gas ID.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="column" /> is outside the columns.</exception>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public int GetColumnGasId(int column)
+    {
+        AtmosChunk chunk = Chunk;
+        if ((uint)column >= (uint)chunk.ActiveGasCount)
+            throw new ArgumentOutOfRangeException(nameof(column), column, "The column is outside the page's columns.");
+
+        return chunk.ActiveGases[column].GasId;
+    }
+
+    /// <summary>
+    ///     Gets the moles of the gas in one column, in each cell.
+    /// </summary>
+    /// <param name="column">The column, in [0, <see cref="ColumnCount" />).</param>
+    /// <returns>A live span with one entry per cell, in moles (mol).</returns>
+    /// <remarks>
+    ///     Each call checks the view and looks the page up in the pool, so take the span once per column outside a
+    ///     cell loop.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="column" /> is outside the columns.</exception>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [return: ElementQuantity("amount")]
+    public ReadOnlySpan<float> ColumnMoles(int column)
+    {
+        AtmosChunk chunk = Chunk;
+        if ((uint)column >= (uint)chunk.ActiveGasCount)
+            throw new ArgumentOutOfRangeException(nameof(column), column, "The column is outside the page's columns.");
+
+        return SolverGasChannels.Column(chunk.ActiveGases[column]);
+    }
+
+    /// <summary>
+    ///     Gets the volume of each cell, in cubic metres.
+    /// </summary>
+    /// <remarks>
+    ///     A free cell reads zero. The span is live, one entry per cell, and holds the values
+    ///     <see cref="GetVolume" /> returns.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("volume")]
+    public ReadOnlySpan<float> CellVolumes => Volumes;
+
+    /// <summary>
+    ///     Opens a writer that commits gas and temperature changes to this page's cells.
+    /// </summary>
+    /// <param name="gasIdsNeedingChannels">
+    ///     The gases the commits add to cells where the page has no channel for them yet. The call creates each missing
+    ///     channel, in list order, at the end of the channel list. Pass an empty span when every gas you write already
+    ///     has a channel.
+    /// </param>
+    /// <returns>The writer. Call <see cref="AtmosChunkWriter.Complete" /> on it before the stage returns.</returns>
+    /// <remarks>
+    ///     <para>
+    ///         The writer's active-air list holds the allocated cells, in ascending cell order. Each commit computes a
+    ///         cell's pressure from the cell's own volume and leaves the heat capacity, pressure, and vacuum flag
+    ///         current, so the page needs no repair after the stage. <see cref="AtmosChunkWriter.Complete" /> advances
+    ///         the page revision when a cell changed. A page never sleeps, so nothing wakes.
+    ///     </para>
+    ///     <para>
+    ///         A page writer supports the range
+    ///         <see cref="AtmosChunkWriter.Apply" /> and
+    ///         <see cref="AtmosChunkWriter.React" /> only. The other methods throw
+    ///         <see cref="NotSupportedException" />. The threading, channel-order, and one-writer rules of
+    ///         <see cref="AtmosSolverChunk.BeginWrite" /> apply.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">A gas ID is negative.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The view is default or its tick has ended, or a writer is already open on the page.
+    /// </exception>
     /// <example>
     ///     <code>
-    ///     foreach (AtmosSolverGasMixturePage page in context.GasMixtures)
-    ///     {
-    ///         Span&lt;float&gt; temperature = page.Edit().Temperature;
-    ///         for (ushort cell = 0; cell &lt; page.CellCount; cell++)
-    ///         {
-    ///             if (page.IsAllocated(cell))
-    ///                 temperature[cell] = MathF.Min(temperature[cell], 1000f);
-    ///         }
-    ///     }
+    ///     AtmosChunkWriter writer = page.BeginWrite([]);
+    ///     writer.Apply(0, page.ActiveAirIndices.Length, GasRows.Interleaved(deltas, page.ColumnCount, GasKey.Column), energy);
+    ///     writer.Complete();
     ///     </code>
     /// </example>
-    public AtmosSolverGasMixturePageEditor Edit()
+    public AtmosChunkWriter BeginWrite(ReadOnlySpan<int> gasIdsNeedingChannels)
     {
         var scope = OpenScope;
-        var page = scope.World.GasMixtures.GetPage(_index);
-        scope.MarkEdited(page, AtmosSolverTickScope.PageEdits);
-        return new AtmosSolverGasMixturePageEditor(page, scope.World.GasMixtures.CurrentTickConfig.GasPropertyCount);
+        AtmosGasMixturePool pool = scope.World.GasMixtures;
+        return AtmosChunkWriter.Begin(scope, pool.GetPage(_index), pool.GetPageVolumes(_index), gasIdsNeedingChannels);
     }
 
     /// <summary>

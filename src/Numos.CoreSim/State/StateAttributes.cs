@@ -271,9 +271,9 @@ public sealed class NumosIgnoreAttribute : Attribute;
 ///     <list type="bullet">
 ///         <item>
 ///             <description>
-///                 An assignable member with an initializer, such as <c>= new()</c>, gets the initializer again. An
-///                 assignable member is a field that is not <see langword="readonly" />, or a property with a
-///                 <see langword="set" /> accessor.
+///                 An assignable member gets <see langword="default" />. An assignable member is a field that is not
+///                 <see langword="readonly" />, or a property with a <see langword="set" /> accessor. An initializer on
+///                 one is a build error, because the reset would not repeat it.
 ///             </description>
 ///         </item>
 ///         <item>
@@ -283,16 +283,10 @@ public sealed class NumosIgnoreAttribute : Attribute;
 ///                 its items.
 ///             </description>
 ///         </item>
-///         <item>
-///             <description>
-///                 An assignable member with no initializer gets <see langword="default" />.
-///             </description>
-///         </item>
 ///     </list>
 ///     <para>
-///         Any other member is a build error. The generator copies an initializer into a method body, so an initializer
-///         that reads a primary constructor parameter is also an error. Reset such a member in <c>OnRestored</c> and mark
-///         it <see cref="NumosIgnoreAttribute" />. The attribute cannot combine with <see cref="NumosSerializeAttribute" />
+///         Any other member is a build error. Reset such a member in <c>OnRestored</c> and mark it
+///         <see cref="NumosIgnoreAttribute" />. The attribute cannot combine with <see cref="NumosSerializeAttribute" />
 ///         or <see cref="NumosIgnoreAttribute" />. It only applies to class solvers and <c>[SimulationComponent]</c>
 ///         classes. Numos resets a component's scratch members after a world checkpoint restore.
 ///     </para>

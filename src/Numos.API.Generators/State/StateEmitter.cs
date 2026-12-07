@@ -12,12 +12,23 @@ internal static class StateEmitter
     private const string ScratchInterface = "global::Numos.CoreSim.State.Advanced.INumosScratchTarget";
     private const string BulkInterface = "global::Numos.CoreSim.State.Advanced.INumosBulkStateTarget";
     private const string ComponentInterface = "global::Numos.API.ISimulationComponentDefinition";
+    private const string GasComponentInterface = "global::Numos.CoreSim.State.IGasComponent";
     private const string DescribedInterface = "global::Numos.CoreSim.State.INumosStateDescribed";
     internal const string SchemaInterface = "global::Numos.CoreSim.State.Advanced.INumosStateSchema";
     private const string SchemaField = SchemaFingerprints.ConstantName;
     private const string MemberType = "global::Numos.CoreSim.State.AtmosStateMember";
+    private const string MemberListType = "global::System.Collections.Generic.IReadOnlyList<" + MemberType + ">";
+    private const string ReadStateIntoSignature = "void " + TargetInterface + ".ReadStateInto" + ReaderParameters;
+
+    /// <summary>
+    ///     The parameter list of <c>ReadState</c> and <c>ReadStateInto</c>.
+    /// </summary>
+    internal const string ReaderParameters =
+        "(ref global::Numos.CoreSim.State.Advanced.StateReader reader, global::Numos.CoreSim.IGasRegistry? gases)";
+
     private const string BulkNamesField = "__numosBulkMemberNames";
     private const string MembersField = "__numosStateMembers";
+    private const string WithMemberMethod = "__NumosWithStateMember";
     private const string PendingType = "__NumosPendingState";
 
     public static string Emit(StateTypeModel model)
@@ -30,12 +41,16 @@ internal static class StateEmitter
 
         string self = model.TypeName;
         string stateInterface = StateInterface + "<" + self + ">";
+        string baseList = " : " + stateInterface + ", " + SchemaInterface;
+        if (model.IsGasComponent)
+            baseList += ", " + GasComponentInterface + "<" + self + ">";
+
         var writer = new CodeWriter();
         writer.Header();
         writer.OpenNamespace(model.Type);
-        writer.OpenTypeChain(model.Type, " : " + stateInterface + ", " + SchemaInterface);
+        writer.OpenTypeChain(model.Type, baseList);
 
-        EmitWalker(writer, model, stateInterface, walker => EmitReadState(walker, model, stateInterface));
+        EmitWalker(writer, model, stateInterface, walker => EmitReadState(walker, model, stateInterface), true);
 
         if (model.IsSolverConfiguration)
         {
@@ -51,41 +66,19 @@ internal static class StateEmitter
 
     /// <summary>
     ///     Writes a module initializer that registers the type's wire names, so a state diff prints names instead of
-    ///     field ids. Goes after the type, at the top level of the file.
+    ///     field ids.
     /// </summary>
-    /// <remarks>
-    ///     The initializer lives in its own top-level class, because the type itself may be private, nested, or generic,
-    ///     and a module initializer may be none of those. A hash of the type name keeps the class name unique.
-    /// </remarks>
     internal static void EmitFieldNames(CodeWriter writer, StateTypeModel model)
     {
         if (model.Fields.Count == 0)
             return;
 
-        ulong hash = 14695981039346656037;
-        foreach (char character in model.TypeName)
-        {
-            hash ^= character;
-            hash *= 1099511628211;
-        }
-
-        writer.Line();
-        writer.OpenModuleInitializer(
-            "Numos.CoreSim.State.Generated",
-            "StateFieldNames_" + hash.ToString("X16", System.Globalization.CultureInfo.InvariantCulture),
+        writer.EmitNameRegistration(
+            model.TypeName,
+            "StateFieldNames_",
             "RegisterFieldNames",
-            "State diffs print field names, which must be registered before any diff runs.");
-
-        writer.Line("global::Numos.CoreSim.State.Advanced.NumosState.RegisterFieldNames(");
-        for (int index = 0; index < model.Fields.Count; index++)
-        {
-            string literal = SymbolDisplay.FormatLiteral(model.Fields[index].WireName, true);
-            writer.Line("    " + literal + (index < model.Fields.Count - 1 ? "," : ");"));
-        }
-
-        writer.Close();
-        writer.Close();
-        writer.Close();
+            "State diffs print field names, which must be registered before any diff runs.",
+            model.Fields.Select(static field => field.WireName).ToArray());
     }
 
     /// <summary>
@@ -96,8 +89,12 @@ internal static class StateEmitter
     /// <param name="model">The type whose fields the members cover.</param>
     /// <param name="stateInterface">The interface to implement, with its type argument.</param>
     /// <param name="emitReadState">Writes <c>ReadState</c>, which a snapshot builds differently.</param>
+    /// <param name="describe">
+    ///     Whether <c>StateMembers</c> lists the fields. A snapshot passes false and gets an empty list, because no tool
+    ///     edits a checkpoint.
+    /// </param>
     internal static void EmitWalker(
-        CodeWriter writer, StateTypeModel model, string stateInterface, Action<CodeWriter> emitReadState)
+        CodeWriter writer, StateTypeModel model, string stateInterface, Action<CodeWriter> emitReadState, bool describe)
     {
         EmitStateKey(writer, model, stateInterface);
         writer.Line();
@@ -112,6 +109,8 @@ internal static class StateEmitter
         EmitCompareState(writer, model, stateInterface);
         writer.Line();
         EmitSchema(writer, model, stateInterface);
+        writer.Line();
+        EmitDataDescriptors(writer, model, stateInterface, describe);
     }
 
     /// <summary>
@@ -152,7 +151,7 @@ internal static class StateEmitter
     private static void EmitSchemaConstant(CodeWriter writer, SchemaModel schema)
     {
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line("private const ulong " + SchemaField + " = " + SchemaFingerprints.Literal(schema.Fingerprint) + ";");
     }
 
@@ -188,14 +187,11 @@ internal static class StateEmitter
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("void " + StateInterface + ".WriteState<TSink>(ref TSink sink)");
         writer.Open();
-        EmitFieldWrites(writer, model, "this");
+        EmitFieldWrites(writer, model.Fields, "this");
         writer.Close();
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(
-            "void " + TargetInterface +
-            ".ReadStateInto(ref global::Numos.CoreSim.State.Advanced.StateReader reader, global::Numos.CoreSim.IGasRegistry? gases)");
-
+        writer.Line(ReadStateIntoSignature);
         writer.Open();
         EmitReadFields(writer, model);
         EmitInPlaceWrites(writer, model);
@@ -216,7 +212,7 @@ internal static class StateEmitter
         if (model.Fields.Count > 0)
         {
             writer.Line();
-            EmitDescriptors(writer, model);
+            EmitMemberList(writer, model, MemberListType + " " + DescribedInterface + ".StateMembers", false);
         }
 
         writer.Line();
@@ -247,7 +243,7 @@ internal static class StateEmitter
     private static string EmitHooked(StateTypeModel model)
     {
         StateHooksModel hooks = model.Hooks!;
-        bool inPlace = !hooks.IsLevelOnly;
+        bool inPlace = model.RestoresInPlace;
         var interfaces = new List<string>();
         var sections = new List<Action<CodeWriter>>();
         if (inPlace)
@@ -317,10 +313,7 @@ internal static class StateEmitter
         writer.Close();
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(
-            "void " + TargetInterface +
-            ".ReadStateInto(ref global::Numos.CoreSim.State.Advanced.StateReader reader, global::Numos.CoreSim.IGasRegistry? gases)");
-
+        writer.Line(ReadStateIntoSignature);
         writer.Open();
         writer.Line("object? pending = null;");
         writer.Line("reader.BeginObject();");
@@ -347,7 +340,7 @@ internal static class StateEmitter
     private static void EmitHookedBulk(CodeWriter writer)
     {
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line("private static string[]? " + BulkNamesField + ";");
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -384,13 +377,12 @@ internal static class StateEmitter
     /// </summary>
     private static void EmitHookedDescriptors(CodeWriter writer)
     {
-        string list = "global::System.Collections.Generic.IReadOnlyList<" + MemberType + ">";
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
-        writer.Line("private static " + list + "? " + MembersField + ";");
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
+        writer.Line("private static " + MemberListType + "? " + MembersField + ";");
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(list + " " + DescribedInterface + ".StateMembers");
+        writer.Line(MemberListType + " " + DescribedInterface + ".StateMembers");
         writer.Open();
         writer.Line("get");
         writer.Open();
@@ -433,7 +425,7 @@ internal static class StateEmitter
         writer.Line("/// </summary>");
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line(CodeWriter.EditorBrowsableNeverAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line(
             "protected " + (hooks.HidesSchemaFields ? "new " : "") + "const string " + StateGenerator.SchemaFieldsName + " = " +
             SymbolDisplay.FormatLiteral(hooks.SchemaFields, true) + ";");
@@ -448,10 +440,8 @@ internal static class StateEmitter
     ///     The fields that hold nested types, and the base class in a different assembly, if there is one.
     /// </param>
     /// <param name="published">
-    ///     <see langword="true" /> to make the method protected, so a derived class in a different assembly can call
-    ///     it. That class cannot read the fields,
-    ///     so it folds their nested types into its fingerprint through this method. It calls the method for the
-    ///     ranges between its own fields, as with the write hook.
+    ///     <see langword="true" /> to make the method protected and documented, for a derived class in a different
+    ///     assembly.
     /// </param>
     /// <param name="hides">
     ///     <see langword="true" /> to add the <c>new</c> modifier, because a base class has the method.
@@ -673,9 +663,7 @@ internal static class StateEmitter
             if (!overrides)
                 writer.Line("var state = " + state + ";");
 
-            // A custom codec may be declared over the nullable form of the member's type.
-            string forgive = field.Shape.Kind == StateShapeKind.Custom ? "!" : "";
-            writer.Line("state.field" + field.Id + " = " + field.Shape.CodecExpression + ".Read(ref reader, gases)" + forgive + ";");
+            writer.Line("state.field" + field.Id + " = " + ReadExpression(field) + ";");
             if (!Assignable(field))
             {
                 // Nothing is written until every field is decoded, so the check can run here.
@@ -739,13 +727,7 @@ internal static class StateEmitter
         writer.Open();
         writer.Line(overrides ? "int index = base." + StateGenerator.HashHookName + "(hashes);" : "int index = 0;");
         foreach (StateFieldModel field in model.Fields.Where(static field => !field.HostEditable))
-        {
-            writer.Open();
-            writer.Line("var sink = new " + Advanced + "StateHashSink();");
-            writer.Line(field.Shape.CodecExpression + ".Write(ref sink, this." + field.MemberName + ");");
-            writer.Line("hashes[index++] = sink.Value;");
-            writer.Close();
-        }
+            EmitFieldHash(writer, field, "index++");
 
         writer.Line("return index;");
         writer.Close();
@@ -804,7 +786,7 @@ internal static class StateEmitter
     private static void EmitBulk(CodeWriter writer, StateTypeModel model, StateFieldModel[] bulk)
     {
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line(
             "private static readonly string[] " + BulkNamesField + " = { " +
             string.Join(", ", bulk.Select(static field => SymbolDisplay.FormatLiteral(field.Name, true))) + " };");
@@ -826,26 +808,133 @@ internal static class StateEmitter
         writer.Line("void " + BulkInterface + ".HashBulkMembers(global::System.Span<ulong> hashes)");
         writer.Open();
         for (int index = 0; index < bulk.Length; index++)
-        {
-            StateFieldModel field = bulk[index];
-            writer.Open();
-            writer.Line("var sink = new " + Advanced + "StateHashSink();");
-            writer.Line(field.Shape.CodecExpression + ".Write(ref sink, this." + field.MemberName + ");");
-            writer.Line("hashes[" + index + "] = sink.Value;");
-            writer.Close();
-        }
+            EmitFieldHash(writer, bulk[index], index.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         writer.Close();
     }
 
     /// <summary>
-    ///     Writes <c>INumosStateDescribed</c>: one <c>AtmosStateMember</c> per field in declaration order, built on first
-    ///     use and shared by every instance.
+    ///     Writes a block that hashes one field into <c>hashes[<paramref name="indexExpr" />]</c>.
+    /// </summary>
+    private static void EmitFieldHash(CodeWriter writer, StateFieldModel field, string indexExpr)
+    {
+        writer.Open();
+        writer.Line("var sink = new " + Advanced + "StateHashSink();");
+        writer.Line(field.Shape.CodecExpression + ".Write(ref sink, this." + field.MemberName + ");");
+        writer.Line("hashes[" + indexExpr + "] = sink.Value;");
+        writer.Close();
+    }
+
+    /// <summary>
+    ///     Writes <c>INumosState&lt;T&gt;.StateMembers</c> for a type built from data, and the copy method its
+    ///     descriptors call.
+    /// </summary>
+    private static void EmitDataDescriptors(CodeWriter writer, StateTypeModel model, string stateInterface, bool describe)
+    {
+        string property = "static " + MemberListType + " " + stateInterface + ".StateMembers";
+        if (!describe || model.Fields.Count == 0)
+        {
+            writer.Line(CodeWriter.GeneratedCodeAttribute);
+            writer.Line(property + " => global::System.Array.Empty<" + MemberType + ">();");
+            return;
+        }
+
+        EmitMemberList(writer, model, property, true);
+        if (model.Fields.Any(Copies))
+        {
+            writer.Line();
+            EmitWithMember(writer, model);
+        }
+    }
+
+    /// <summary>
+    ///     Writes the property <paramref name="property" /> (its declaration up to the arrow) over one
+    ///     <c>AtmosStateMember</c> per field in declaration order, built on first use and shared by every instance.
+    /// </summary>
+    /// <remarks>
+    ///     Two threads that ask first can each build the list. Both lists are equal and one of them stays, so the race
+    ///     costs one allocation.
+    /// </remarks>
+    private static void EmitMemberList(CodeWriter writer, StateTypeModel model, string property, bool copies)
+    {
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
+        writer.Line("private static " + MemberListType + "? " + MembersField + ";");
+        writer.Line();
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line(property + " =>");
+        writer.Line("    " + MembersField + " ??= global::System.Array.AsReadOnly(new " + MemberType + "[]");
+        writer.Line("    {");
+        foreach (StateFieldModel field in model.Fields.OrderBy(static field => field.Order))
+            EmitDescriptor(writer, model, field, "        ", ",", copies);
+
+        writer.Line("    });");
+    }
+
+    /// <summary>
+    ///     Whether a field of a type built from data gets a copy function: a scalar a tool can parse.
+    /// </summary>
+    private static bool Copies(StateFieldModel field) => field.Shape.IsToolScalar && field.HostEditable;
+
+    /// <summary>
+    ///     Writes the method behind each <c>WithValue</c>. It fills the <c>field{id}</c> locals from the instance,
+    ///     replaces the one with the given id, and builds the result the way <c>ReadState</c> does.
+    /// </summary>
+    /// <remarks>
+    ///     Every <c>has{id}</c> is true, so the result gets each state member of the instance and not a default.
+    /// </remarks>
+    private static void EmitWithMember(CodeWriter writer, StateTypeModel model)
+    {
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line("private static object " + WithMemberMethod + "(object target, int id, object? value)");
+        writer.Open();
+        writer.Line("var current = (" + model.TypeName + ")target;");
+        foreach (StateFieldModel field in model.Fields)
+        {
+            // The forgiveness covers a custom codec shape, whose type expression drops a nullable annotation.
+            writer.Line(field.Shape.TypeExpression + " field" + field.Id + " = current." + field.MemberName + "!;");
+            writer.Line("bool has" + field.Id + " = true;");
+        }
+
+        writer.Line();
+        writer.Line("switch (id)");
+        writer.Open();
+        foreach (StateFieldModel field in model.Fields.Where(Copies))
+        {
+            writer.Line("case " + field.Id + ":");
+            writer.Line("    field" + field.Id + " = " + ToolValue(field) + ";");
+            writer.Line("    break;");
+        }
+
+        writer.Line("default:");
+        writer.Line("    throw new global::System.ArgumentOutOfRangeException(nameof(id));");
+        writer.Close();
+        writer.Line();
+        EmitConstruction(writer, model);
+        writer.Close();
+    }
+
+    /// <summary>
+    ///     Gets the expression that casts the boxed <c>value</c> to the field's type, and throws on null for a field
+    ///     that is not nullable.
+    /// </summary>
+    private static string ToolValue(StateFieldModel field)
+    {
+        bool nullable = field.Shape.Kind is StateShapeKind.NullableValue or StateShapeKind.NullableReference;
+        return nullable
+            ? "(" + field.Shape.TypeExpression + ")value"
+            : "(" + field.Shape.TypeExpression + ")(value ?? throw new global::System.ArgumentNullException(\"value\"))";
+    }
+
+    /// <summary>
+    ///     Writes the <c>AtmosStateMember</c> construction for one field, with each line indented by
+    ///     <paramref name="indent" /> and the expression followed by <paramref name="suffix" />. An optional argument is
+    ///     written, by name, only when it has a value.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Two threads that ask first can each build the list. Both lists are equal and one of them stays, so the
-    ///         race costs one allocation.
+    ///         When <paramref name="copies" /> is true, the type is built from data, so a member a tool can change gets a
+    ///         copy function instead of a writer.
     ///     </para>
     ///     <para>
     ///         A field gets a writer only when it is a scalar a tool can parse, the generated reader can assign it, and
@@ -853,48 +942,65 @@ internal static class StateEmitter
     ///         write to it would never be recorded.
     ///     </para>
     /// </remarks>
-    private static void EmitDescriptors(CodeWriter writer, StateTypeModel model)
-    {
-        string list = "global::System.Collections.Generic.IReadOnlyList<" + MemberType + ">";
-        writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]");
-        writer.Line("private static " + list + "? " + MembersField + ";");
-        writer.Line();
-        writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(list + " " + DescribedInterface + ".StateMembers =>");
-        writer.Line("    " + MembersField + " ??= global::System.Array.AsReadOnly(new " + MemberType + "[]");
-        writer.Line("    {");
-        foreach (StateFieldModel field in model.Fields.OrderBy(static field => field.Order))
-            EmitDescriptor(writer, model, field, "        ", ",");
-
-        writer.Line("    });");
-    }
-
-    /// <summary>
-    ///     Writes the <c>AtmosStateMember</c> construction for one field, with each line indented by
-    ///     <paramref name="indent" /> and the expression followed by <paramref name="suffix" />.
-    /// </summary>
-    private static void EmitDescriptor(CodeWriter writer, StateTypeModel model, StateFieldModel field, string indent, string suffix)
+    private static void EmitDescriptor(
+        CodeWriter writer, StateTypeModel model, StateFieldModel field, string indent, string suffix, bool copies = false)
     {
         string target = "((" + model.TypeName + ")target)." + field.MemberName;
-        string setter = "null";
-        if (field.Shape.IsToolScalar && Assignable(field) && field.HostEditable)
+        var arguments = new List<string>
         {
-            bool nullable = field.Shape.Kind is StateShapeKind.NullableValue or StateShapeKind.NullableReference;
-            string value = nullable
-                ? "(" + field.Shape.TypeExpression + ")value"
-                : "(" + field.Shape.TypeExpression + ")(value ?? throw new global::System.ArgumentNullException(\"value\"))";
+            SymbolDisplay.FormatLiteral(field.Name, true),
+            SymbolDisplay.FormatLiteral(field.WireName, true),
+            "typeof(" + field.Shape.RuntimeTypeExpression + ")",
+            "static target => " + target,
+        };
 
-            setter = "static (target, value) => " + target + " = " + value;
+        if (field.Unit is not null)
+            arguments.Add("unit: " + SymbolDisplay.FormatLiteral(field.Unit, true));
+
+        if (copies)
+        {
+            if (Copies(field))
+                arguments.Add("withValue: static (target, value) => " + WithMemberMethod + "(target, " + field.Id + ", value)");
+        }
+        else if (field.Shape.IsToolScalar && Assignable(field) && field.HostEditable)
+        {
+            arguments.Add("setValue: static (target, value) => " + target + " = " + ToolValue(field));
+        }
+
+        if (field.Description is not null)
+            arguments.Add("description: " + SymbolDisplay.FormatLiteral(field.Description, true));
+
+        if (field.Range is { } range)
+        {
+            arguments.Add("minimum: " + DoubleLiteral(range.Minimum));
+            arguments.Add("maximum: " + DoubleLiteral(range.Maximum));
+            if (range.MinimumIsExclusive)
+                arguments.Add("minimumIsExclusive: true");
+
+            if (range.MaximumIsExclusive)
+                arguments.Add("maximumIsExclusive: true");
         }
 
         writer.Line(indent + "new " + MemberType + "(");
-        writer.Line(indent + "    " + SymbolDisplay.FormatLiteral(field.Name, true) + ",");
-        writer.Line(indent + "    " + SymbolDisplay.FormatLiteral(field.WireName, true) + ",");
-        writer.Line(indent + "    typeof(" + field.Shape.RuntimeTypeExpression + "),");
-        writer.Line(indent + "    " + (field.Unit is null ? "null" : SymbolDisplay.FormatLiteral(field.Unit, true)) + ",");
-        writer.Line(indent + "    static target => " + target + ",");
-        writer.Line(indent + "    " + setter + ")" + suffix);
+        for (int index = 0; index < arguments.Count; index++)
+            writer.Line(indent + "    " + arguments[index] + (index < arguments.Count - 1 ? "," : ")" + suffix));
+    }
+
+    /// <summary>
+    ///     Gets a C# literal that reads back as exactly <paramref name="value" />.
+    /// </summary>
+    private static string DoubleLiteral(double value)
+    {
+        if (double.IsNaN(value))
+            return "double.NaN";
+
+        if (double.IsPositiveInfinity(value))
+            return "double.PositiveInfinity";
+
+        if (double.IsNegativeInfinity(value))
+            return "double.NegativeInfinity";
+
+        return value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "d";
     }
 
     /// <summary>
@@ -1011,34 +1117,11 @@ internal static class StateEmitter
     /// <summary>
     ///     Emits a class solver's <c>ResetScratch</c>, which Numos calls after a restore and before <c>OnRestored</c>.
     /// </summary>
-    /// <remarks>
-    ///     Copied initializers bind as they do in their own file, because the file's using directives come along. The
-    ///     compiler already checked each initializer there, so the copy turns nullable warnings off.
-    /// </remarks>
     public static string EmitScratch(ScratchTypeModel model)
     {
-        bool copiesInitializers = model.Resets.Any(static reset => reset.Kind == ScratchResetKind.Initializer);
         var writer = new CodeWriter();
         writer.Header();
-        if (copiesInitializers)
-        {
-            writer.Line("#nullable disable warnings");
-            writer.Line();
-        }
-
-        foreach (string directive in model.FileUsings)
-            writer.Line(directive);
-
-        if (model.FileUsings.Count > 0)
-            writer.Line();
-
         writer.OpenNamespace(model.Type);
-        foreach (string directive in model.NamespaceUsings)
-            writer.Line(directive);
-
-        if (model.NamespaceUsings.Count > 0)
-            writer.Line();
-
         writer.OpenTypeChain(model.Type, model.ImplementsInterface ? " : " + ScratchInterface : "");
         if (model.ImplementsInterface)
         {
@@ -1094,22 +1177,9 @@ internal static class StateEmitter
 
         foreach (ScratchResetModel reset in model.Resets)
         {
-            string statement = reset.Kind switch
-            {
-                ScratchResetKind.Initializer => "this." + reset.MemberName + " = " + reset.Initializer + ";",
-                ScratchResetKind.Clear => "this." + reset.MemberName + ".Clear();",
-                _ => "this." + reset.MemberName + " = default!;",
-            };
-
-            if (!reset.NeedsBlock)
-            {
-                writer.Line(statement);
-                continue;
-            }
-
-            writer.Open();
-            writer.Line(statement);
-            writer.Close();
+            writer.Line(reset.Kind == ScratchResetKind.Clear
+                ? "this." + reset.MemberName + ".Clear();"
+                : "this." + reset.MemberName + " = default!;");
         }
 
         writer.Close();
@@ -1120,18 +1190,13 @@ internal static class StateEmitter
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("static void " + stateInterface + ".WriteState<TSink>(ref TSink sink, " + model.TypeName + " value)");
         writer.Open();
-        EmitFieldWrites(writer, model, "value");
+        EmitFieldWrites(writer, model.Fields, "value");
         writer.Close();
     }
 
     /// <summary>
     ///     Writes the statements that put each field of <paramref name="receiver" /> into <c>sink</c> as one object.
     /// </summary>
-    private static void EmitFieldWrites(CodeWriter writer, StateTypeModel model, string receiver)
-    {
-        EmitFieldWrites(writer, model.Fields, receiver);
-    }
-
     private static void EmitFieldWrites(CodeWriter writer, IEnumerable<StateFieldModel> fields, string receiver)
     {
         writer.Line("sink.BeginObject();");
@@ -1164,12 +1229,19 @@ internal static class StateEmitter
     private static void EmitReadState(CodeWriter writer, StateTypeModel model, string stateInterface)
     {
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(
-            "static " + model.TypeName + " " + stateInterface +
-            ".ReadState(ref global::Numos.CoreSim.State.Advanced.StateReader reader, global::Numos.CoreSim.IGasRegistry? gases)");
-
+        writer.Line("static " + model.TypeName + " " + stateInterface + ".ReadState" + ReaderParameters);
         writer.Open();
         EmitReadFields(writer, model);
+        EmitConstruction(writer, model);
+        writer.Close();
+    }
+
+    /// <summary>
+    ///     Writes the statements that build the type from the <c>field{id}</c>/<c>has{id}</c> locals through its read
+    ///     plan and return it.
+    /// </summary>
+    private static void EmitConstruction(CodeWriter writer, StateTypeModel model)
+    {
         StateReadPlan plan = model.Read;
         StateInitializerModel[] inline = plan.Initializers.Where(static initializer => !initializer.AfterConstruction).ToArray();
         StateInitializerModel[] after = plan.Initializers.Where(static initializer => initializer.AfterConstruction).ToArray();
@@ -1200,8 +1272,16 @@ internal static class StateEmitter
 
             writer.Line("return result;");
         }
+    }
 
-        writer.Close();
+    /// <summary>
+    ///     Gets the expression that decodes one field from <c>reader</c>.
+    /// </summary>
+    private static string ReadExpression(StateFieldModel field)
+    {
+        // A custom codec may be declared over the nullable form of the member's type.
+        string forgive = field.Shape.Kind == StateShapeKind.Custom ? "!" : "";
+        return field.Shape.CodecExpression + ".Read(ref reader, gases)" + forgive;
     }
 
     /// <summary>
@@ -1234,9 +1314,7 @@ internal static class StateEmitter
             foreach (StateFieldModel field in model.Fields)
             {
                 writer.Line("case " + field.Id + ":");
-                // A custom codec may be declared over the nullable form of the member's type.
-                string forgive = field.Shape.Kind == StateShapeKind.Custom ? "!" : "";
-                writer.Line("    field" + field.Id + " = " + field.Shape.CodecExpression + ".Read(ref reader, gases)" + forgive + ";");
+                writer.Line("    field" + field.Id + " = " + ReadExpression(field) + ";");
                 writer.Line("    has" + field.Id + " = true;");
                 writer.Line("    break;");
             }
@@ -1400,9 +1478,29 @@ internal static class StateEmitter
         foreach (string type in types)
             writer.Line("global::Numos.API.SimulationComponentCatalog.Register<" + type + ">();");
 
-        writer.Close();
-        writer.Close();
-        writer.Close();
+        writer.CloseModuleInitializer();
+        return writer.ToString();
+    }
+
+    /// <summary>
+    ///     Writes the assembly's module initializer that registers each gas component struct with
+    ///     <c>GasComponentTypes</c>, so a world archive with one can load without a host registration.
+    /// </summary>
+    /// <param name="types">The fully qualified gas component structs, in a stable order.</param>
+    public static string EmitGasComponentModuleInitializer(EquatableArray<string> types)
+    {
+        var writer = new CodeWriter();
+        writer.Header();
+        writer.OpenModuleInitializer(
+            "Numos.CoreSim.State.Generated",
+            "GasComponentModuleInitializer",
+            "RegisterGasComponents",
+            "Gas components must be registered before a file that holds them can load.");
+
+        foreach (string type in types)
+            writer.Line("global::Numos.CoreSim.State.GasComponentTypes.RegisterDefault<" + type + ">();");
+
+        writer.CloseModuleInitializer();
         return writer.ToString();
     }
 
@@ -1410,8 +1508,8 @@ internal static class StateEmitter
     ///     Writes the assembly's module initializer, which registers every solver configuration it can name so a world
     ///     archive holding one loads without the host registering anything.
     /// </summary>
-    /// <param name="types">The fully qualified solver configuration types, in a stable order.</param>
-    public static string EmitModuleInitializer(EquatableArray<string> types)
+    /// <param name="types">The solver configuration types, in a stable order.</param>
+    public static string EmitModuleInitializer(EquatableArray<SolverConfigurationRegistration> types)
     {
         var writer = new CodeWriter();
         writer.Header();
@@ -1421,12 +1519,14 @@ internal static class StateEmitter
             "RegisterSolverConfigurations",
             "Solver configurations must be registered before a file that holds them can load.");
 
-        foreach (string type in types)
-            writer.Line("global::Numos.CoreSim.State.SolverConfigurationTypes.RegisterDefault<" + type + ">();");
+        foreach (SolverConfigurationRegistration type in types)
+        {
+            writer.Line(
+                "global::Numos.CoreSim.State.SolverConfigurationTypes.RegisterDefault<" + type.Type + ">(" +
+                (type.Creatable ? "static () => new " + type.Type + "()" : "") + ");");
+        }
 
-        writer.Close();
-        writer.Close();
-        writer.Close();
+        writer.CloseModuleInitializer();
         return writer.ToString();
     }
 }

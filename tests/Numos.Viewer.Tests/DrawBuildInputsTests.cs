@@ -68,7 +68,7 @@ public sealed class DrawBuildInputsTests
             Assert.That(inputs.RequiresRemap(inputs with { VisualizationId = "pressure" }), Is.True);
             Assert.That(inputs.RequiresRemap(inputs with { MappingRevision = 1 }), Is.True);
             Assert.That(
-                inputs.RequiresRemap(inputs with { Fields = inputs.Fields | AtmosChunkSnapshotFields.Velocity }),
+                inputs.RequiresRemap(inputs with { Fields = inputs.Fields | AtmosChunkSnapshotFields.SolverArrays }),
                 Is.True);
 
             Assert.That(inputs.RequiresRemap(inputs with { Resolution = 8 }), Is.True);

@@ -1,6 +1,9 @@
 using System.Text;
 using Numos.CoreSim;
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
+using Numos.Maths;
 using Numos.Serialization;
 using Numos.Tests;
 
@@ -31,6 +34,33 @@ public sealed partial class TickTally
     [NumosSerialize] public float Rate = 1f;
     [NumosSerialize] public float Total;
     [NumosSerialize] public int Ticks;
+}
+
+/// <summary>
+///     Rejects a negative <see cref="Limit" /> while <see cref="Reject" /> is set, so a test can make a restore fail
+///     partway. Its key sorts after the other test components, so a restore writes it last.
+/// </summary>
+[SimulationComponent(Key)]
+public sealed partial class VetoedSetting
+{
+    public const string Key = "tests/components/vetoed";
+
+    [NumosIgnore] private float _limit;
+
+    [NumosIgnore] public bool Reject;
+
+    [NumosSerialize]
+    public float Limit
+    {
+        get => _limit;
+        set
+        {
+            if (Reject && value < 0f)
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The limit can't be negative.");
+
+            _limit = value;
+        }
+    }
 }
 
 [TestFixture]
@@ -264,18 +294,103 @@ public sealed class SimulationComponentTests
     }
 
     [Test]
-    public void GridOnlyRestore_IsRejectedWhileTheSimulationHoldsAComponent()
+    public void GridRestore_PutsTheComponentsBackInPlace_AndResetsScratch()
     {
-        using var simulation = new AtmosSimulation(new TestAtmosConfig(), 1, 1, 1);
+        using var world = CreateWorld(out var simulation, tally: true, pipes: true);
+        world.Tick();
+        world.Tick();
+        var tally = simulation.GetComponent<TickTally>();
+        var pipes = simulation.GetComponent<PipeNetwork>();
         var checkpoint = simulation.CaptureCheckpoint();
-        simulation.GetComponent<PipeNetwork>();
+        world.Tick();
+        pipes.Scratch.Add(9);
+        Assert.That(simulation.CaptureCheckpoint().ComputeStateHash(), Is.Not.EqualTo(checkpoint.ComputeStateHash()));
+
+        simulation.RestoreCheckpoint(checkpoint);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                checkpoint.SimulationComponents.Select(static entry => entry.Key),
+                Is.EqualTo(new[] { PipeNetwork.Key, TickTally.Key }));
+            Assert.That(simulation.GetComponent<TickTally>(), Is.SameAs(tally));
+            Assert.That(simulation.GetComponent<PipeNetwork>(), Is.SameAs(pipes));
+            Assert.That(tally.Ticks, Is.EqualTo(2));
+            Assert.That(pipes.Nodes, Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(pipes.Scratch, Is.Empty);
+            Assert.That(simulation.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
+        });
+    }
+
+    [Test]
+    public void GridRestore_CreatesAMissingComponent_AndDropsOneTheCheckpointLacks()
+    {
+        using var world = CreateWorld(out var simulation);
+        simulation.GetComponent<PipeNetwork>().NextId = 5;
+        var checkpoint = simulation.CaptureCheckpoint();
+        simulation.RemoveComponent<PipeNetwork>();
+        simulation.GetComponent<TickTally>().Rate = 3f;
+
+        simulation.RestoreCheckpoint(checkpoint);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(simulation.TryGetComponent(out PipeNetwork? pipes), Is.True);
+            Assert.That(pipes!.NextId, Is.EqualTo(5));
+            Assert.That(simulation.TryGetComponent<TickTally>(out _), Is.False);
+        });
+    }
+
+    [Test]
+    public void FailedGridRestore_LeavesTheGridAndEveryComponentAsTheyWere()
+    {
+        using var world = CreateWorld(out var simulation);
+        var pipes = simulation.GetComponent<PipeNetwork>();
+        var vetoed = simulation.GetComponent<VetoedSetting>();
+        pipes.NextId = 1;
+        vetoed.Limit = -1f;
+        var checkpoint = simulation.CaptureCheckpoint();
+        pipes.NextId = 2;
+        vetoed.Limit = 4f;
+        simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
+        var hash = simulation.CaptureCheckpoint().ComputeStateHash();
+
+        // The pipes are restored before the vetoed setting throws, so the rollback has to undo them.
+        vetoed.Reject = true;
+        Assert.That(() => simulation.RestoreCheckpoint(checkpoint), Throws.InstanceOf<ArgumentOutOfRangeException>());
+        Assert.Multiple(() =>
+        {
+            Assert.That(simulation.GetComponent<PipeNetwork>(), Is.SameAs(pipes));
+            Assert.That(simulation.GetComponent<VetoedSetting>(), Is.SameAs(vetoed));
+            Assert.That(pipes.NextId, Is.EqualTo(2));
+            Assert.That(vetoed.Limit, Is.EqualTo(4f));
+            Assert.That(simulation.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(hash));
+        });
+    }
+
+    [Test]
+    public void GridRestore_WithAnUnknownKey_FailsBeforeItChangesAnything()
+    {
+        using var world = CreateWorld(out var simulation);
+        var pipes = simulation.GetComponent<PipeNetwork>();
+        pipes.NextId = 1;
+        var sink = new StateBinarySink();
+        NumosState.Write(ref sink, simulation.CaptureCheckpoint());
+        const string unknown = "tests/components/pipez";
+        byte[] bytes = Replace(sink.WrittenSpan.ToArray(), Encoding.UTF8.GetBytes(PipeNetwork.Key), Encoding.UTF8.GetBytes(unknown));
+        var reader = new StateReader(bytes);
+        var checkpoint = NumosState.Read<AtmosSimulationCheckpoint>(ref reader);
+        pipes.NextId = 2;
+        var hash = simulation.CaptureCheckpoint().ComputeStateHash();
 
         Assert.That(
             () => simulation.RestoreCheckpoint(checkpoint),
-            Throws.InvalidOperationException.With.Message.Contains("simulation components"));
-
-        simulation.RemoveComponent<PipeNetwork>();
-        Assert.That(() => simulation.RestoreCheckpoint(checkpoint), Throws.Nothing);
+            Throws.ArgumentException.With.Message.Contains(unknown));
+        Assert.Multiple(() =>
+        {
+            Assert.That(pipes.NextId, Is.EqualTo(2));
+            Assert.That(simulation.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(hash));
+        });
     }
 
     [Test]
@@ -373,7 +488,7 @@ public sealed class SimulationComponentTests
 
         Assert.That(
             left.Diff(right).Select(static difference => difference.Path),
-            Is.EqualTo(new[] { "SimulationComponents / 0 / " + PipeNetwork.Key + " / NextId" }));
+            Is.EqualTo(new[] { "Simulations / 0 / SimulationComponents / " + PipeNetwork.Key + " / NextId" }));
     }
 
     [Test]

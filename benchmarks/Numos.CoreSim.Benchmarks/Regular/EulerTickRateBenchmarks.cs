@@ -3,6 +3,8 @@ using BenchmarkDotNet.Attributes;
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers.Transport;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Regular;
 
@@ -134,10 +136,13 @@ public class EulerTickRateBenchmarks
         {
             DefaultTemperatureFallback = Temperature,
             VoxelVolume = 1f,
-            DefaultDiffusionCoefficient = 0f,
-            VacuumThreshold = 0f,
-            SleepDelay = float.MaxValue,
-            SleepEpsilon = 0f,
+            SolverConfigurations =
+            {
+                new GasTransportConfig
+                {
+                    DefaultDiffusionCoefficient = 0f, VacuumThreshold = 0f, SleepDelay = float.MaxValue, SleepEpsilon = 0f
+                }
+            },
             GasRegistry =
             [
                 new GasProperties
@@ -145,8 +150,7 @@ public class EulerTickRateBenchmarks
                     Name = AirName,
                     MolarMass = 0.02897f,
                     MolarHeatCapacityAtConstantVolume =
-                        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-                    DiffusionCoefficient = 0f
+                        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume
                 }
             ]
         };
@@ -159,7 +163,7 @@ public class EulerTickRateBenchmarks
 
     private static AtmosSimulation CreateSimulation(int width, int height, int depth, int tickRate)
     {
-        return new AtmosSimulation(CreateConfig(), width, height, depth, AtmosTransportModel.Euler, tickRate);
+        return new AtmosSimulation(CreateConfig(), width, height, depth, NumosLayouts.Euler, tickRate);
     }
 
     private static AtmosChunkHandle OpenChunk(AtmosSimulation simulation, Int3 position)

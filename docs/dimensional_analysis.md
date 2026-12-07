@@ -17,14 +17,32 @@ covers only how Numos uses it.
 `src/Numos.CoreSim/Numos.CoreSim.magnitudo`, which the project includes as an `AdditionalFiles` item. The catalog
 declares each alias (`Kelvin`, `Pascal`, `Mole`, and their 64-bit variants) and the external unit conversions.
 
+`Numos.Solvers` runs the same analyzer with the same catalog, linked in as an `AdditionalFiles` item. It references
+only `Magnitudo.Analyzers`, because `Numos.CoreSim` already brings in `Magnitudo`. The analyzer cannot see the aliases
+of another assembly, so the members that solvers read and write carry attributes:
+
+- `AtmosSolverChunk` and `AtmosSolverGasMixturePage`: each `Temperature`, `Pressure`, and `HeatCapacity` span that the
+  type has, and the spans that `Moles(gasId)` and `ColumnMoles(column)` return. `AtmosSolverGasMixturePage.GetVolume`
+  returns a volume, and its `CellVolumes` span holds volumes.
+- `AtmosChunkWriter` and the transfer types: the energy and heat parameters of every commit and record, and the
+  amounts of `ApplyVoxel`, `GasRows.Interleaved`, and the transfer records.
+- `AtmosConfigSnapshot`: every quantity property, the `MolarHeatCapacitiesAtConstantVolume` span, and the returns and
+  parameters of its per-gas, temperature, and `CalculatePressure` methods.
+- `GasPhysics` and `TransportPhysics`: the returns and parameters of every method.
+- `AtmosWorldSolverContext.DeltaTime`, in seconds.
+
+A solver in `Numos.Solvers` can then pass a span of `Joule64` as a commit's energy with no suppression. Passing
+the wrong quantity is a `QNT002` error. A member without an attribute reads as unknown, so the analyzer cannot catch a
+wrong read from it. A store of a quantity into an unknown element is a `QNT002` error.
+
 `[UnitConversions]` on `Numos.CoreSim.UnitConversions` puts the generated conversions in that public class. Consumers
 can call them at their input boundaries, for example `UnitConversions.FromKilojoulePerMole(483.6f)`.
 
 The aliases are `global using` directives that the analyzer generates inside `Numos.CoreSim`. A project that references
 a Numos package does not get them, so `Kelvin` in mod code is a CS0246 error. To use the aliases in your own project,
 add the `Magnitudo` and `Magnitudo.Analyzers` packages and a `.magnitudo` catalog of your own as an `AdditionalFiles`
-item. The Numos generators read that catalog. A `Kelvin` command parameter, a `[NumosSerialize] Kelvin` member, a
-`[ChunkComponent]` `Kelvin` field, or a `[ChunkData]` `ChunkField<Kelvin>` property then works like a `float`.
+item. The Numos generators read that catalog. A `Kelvin` command parameter, a `[NumosSerialize] Kelvin` member, or a
+`[ChunkComponent]` `Kelvin` field then works like a `float`.
 
 To add a quantity to Numos, add a line to its catalog. Use the existing base dimensions where possible. A domain can
 add a new base dimension by name.

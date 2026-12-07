@@ -2,6 +2,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -130,7 +131,7 @@ public sealed class AtmosWorldEventsTests
     [Test]
     public void Update_DeliversEachTickBeforeTheNextTickStarts()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         world.CreateSimulation(1, 1, 1);
         world.Solvers.Register(Stage, context => context.Emit(new Spark(checked((int)context.TickCount))));
         var seen = new List<(int Value, long TickCount)>();
@@ -145,7 +146,7 @@ public sealed class AtmosWorldEventsTests
     [TestCase(true)]
     public void HandlerMutation_RecordsAfterTheEmittingTickAndReplays(bool useUpdate)
     {
-        using var world = new AtmosWorld(CreateConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, Int3.Zero);
         world.Solvers.Register(Stage, context =>
@@ -181,7 +182,7 @@ public sealed class AtmosWorldEventsTests
     [Test]
     public void HandlerEditToSolverState_DuringUpdate_RecordsAsHostEdit()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         world.CreateSimulation(1, 1, 1);
         var solver = new EmittingCounterSolver();
         world.Solvers.Register(Stage, solver);
@@ -336,7 +337,7 @@ public sealed class AtmosWorldEventsTests
     [Test]
     public void ThrowingHandler_EndsUpdateAfterTheEmittingTick()
     {
-        using var world = new AtmosWorld(new AtmosConfig(), AtmosTransportModel.Euler, 20);
+        using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, 20);
         world.CreateSimulation(1, 1, 1);
         world.Solvers.Register(Stage, context => context.Emit(new Spark(checked((int)context.TickCount))));
         var sparks = new List<int>();
@@ -459,8 +460,8 @@ public sealed class AtmosWorldEventsTests
     {
         return new AtmosConfig
         {
-            GasRegistry = [new GasProperties { Name = "Air", DiffusionCoefficient = 0.02f }]
-        };
+            GasRegistry = [new GasProperties { Name = "Air" }]
+        }.WithTransport(0, 0.02f);
     }
 
     private static Exception Catch(Action action)

@@ -34,7 +34,7 @@ public class ChunkScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Advection_AwakeChunkScaling()
     {
-        Workload.FlowStep.Solver(Workload.Context);
+        LegacyFlow.Run();
     }
 
     /// <summary>
@@ -43,7 +43,7 @@ public class ChunkScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Thermodynamics_AwakeChunkScaling()
     {
-        Workload.ThermodynamicsStep.Solver(Workload.Context);
+        Thermal.Run();
     }
 
     /// <summary>
@@ -52,7 +52,7 @@ public class ChunkScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Reactions_AwakeChunkScaling()
     {
-        Workload.ReactionsStep.Solver(Workload.Context);
+        Reaction.Run();
     }
 
     /// <summary>
@@ -61,7 +61,7 @@ public class ChunkScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Tick_AwakeChunkScaling_SteadyState()
     {
-        Workload.Kernel.Tick();
+        LegacyTick.Run();
     }
 
     /// <summary>
@@ -70,7 +70,7 @@ public class ChunkScalingBenchmarks : ScalingBenchmarkBase
     [IterationSetup(Target = nameof(Tick_AwakeChunkScaling_Transient))]
     public void ResetTransient()
     {
-        Workload.Reset();
+        LegacyTick.Reset();
     }
 
     /// <summary>
@@ -79,7 +79,7 @@ public class ChunkScalingBenchmarks : ScalingBenchmarkBase
     [Benchmark]
     public void Tick_AwakeChunkScaling_Transient()
     {
-        Workload.Kernel.Tick();
+        LegacyTick.Run();
     }
 }
 

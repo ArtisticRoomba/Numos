@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -18,6 +19,12 @@ internal sealed class CodeWriter
     /// </summary>
     public const string EditorBrowsableNeverAttribute =
         "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]";
+
+    /// <summary>
+    ///     Hides a generated member from the debugger's variable views.
+    /// </summary>
+    public const string DebuggerBrowsableNeverAttribute =
+        "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]";
 
     private readonly StringBuilder _builder = new();
     private int _indent;
@@ -89,6 +96,56 @@ internal sealed class CodeWriter
             "Justification = \"" + justification + "\")]");
         Line("internal static void " + methodName + "()");
         Open();
+    }
+
+    /// <summary>
+    ///     Closes the method, the class, and the namespace that <see cref="OpenModuleInitializer" /> opened.
+    /// </summary>
+    public void CloseModuleInitializer()
+    {
+        Close();
+        Close();
+        Close();
+    }
+
+    /// <summary>
+    ///     Writes a module initializer that passes <paramref name="names" /> to <c>NumosState.RegisterFieldNames</c>.
+    ///     Goes after the type, at the top level of the file.
+    /// </summary>
+    /// <remarks>
+    ///     The initializer lives in its own top-level class, because the type itself may be private, nested, or generic,
+    ///     and a module initializer may be none of those. A hash of the type name keeps the class name unique.
+    /// </remarks>
+    /// <param name="typeName">The type the names belong to, hashed into the class name.</param>
+    /// <param name="classPrefix">The class name before the hash.</param>
+    /// <param name="methodName">The module initializer method to declare.</param>
+    /// <param name="justification">Why the module initializer is needed, for the CA2255 suppression.</param>
+    /// <param name="names">The wire names to register. Pass at least one, or else the call never closes.</param>
+    public void EmitNameRegistration(
+        string typeName, string classPrefix, string methodName, string justification, IReadOnlyList<string> names)
+    {
+        ulong hash = 14695981039346656037;
+        foreach (char character in typeName)
+        {
+            hash ^= character;
+            hash *= 1099511628211;
+        }
+
+        Line();
+        OpenModuleInitializer(
+            "Numos.CoreSim.State.Generated",
+            classPrefix + hash.ToString("X16", CultureInfo.InvariantCulture),
+            methodName,
+            justification);
+
+        Line("global::Numos.CoreSim.State.Advanced.NumosState.RegisterFieldNames(");
+        for (int index = 0; index < names.Count; index++)
+        {
+            string literal = SymbolDisplay.FormatLiteral(names[index], true);
+            Line("    " + literal + (index < names.Count - 1 ? "," : ");"));
+        }
+
+        CloseModuleInitializer();
     }
 
     /// <summary>

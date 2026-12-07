@@ -4,6 +4,7 @@ using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Serialization;
+using Numos.Solvers;
 using Numos.Tests;
 
 namespace Numos.API.Tests;
@@ -18,12 +19,12 @@ public sealed class AtmosSolverPipelineAddTests
         PipelineFireSolver fire = world.Solvers.Add<PipelineFireSolver>();
 
         var steps = world.Solvers.Steps;
-        int thermodynamics = IndexOf(steps, AtmosBuiltInSolvers.Thermodynamics);
+        int thermodynamics = IndexOf(steps, NumosStages.Thermodynamics);
         var step = steps[thermodynamics + 1];
         Assert.Multiple(() =>
         {
             Assert.That(step.Name, Is.EqualTo(PipelineFireSolver.Name));
-            Assert.That(step.Kind, Is.EqualTo(AtmosWorldSolverKind.Custom));
+            Assert.That(step.Kind, Is.EqualTo(AtmosWorldSolverKind.Catalog));
             Assert.That(step.IsEnabled, Is.True);
             Assert.That(step.Interval, Is.EqualTo(AtmosWorld.DefaultTickRate / 20));
             Assert.That(step.NeighborSelectionKey, Is.EqualTo(PipelineFireSolver.Name + "#all"));
@@ -35,15 +36,15 @@ public sealed class AtmosSolverPipelineAddTests
     public void AddT_ArgumentsOverrideThePlacementAndRate()
     {
         using var world = CreateWorld();
-        world.Solvers.Add<PipelineFireSolver>(before: AtmosBuiltInSolvers.EulerFlow, interval: 5);
-        world.Solvers.Add<CatalogPortalSolver>(after: AtmosBuiltInSolvers.EulerFlow);
+        world.Solvers.Add<PipelineFireSolver>(before: NumosStages.EulerFlow, interval: 5);
+        world.Solvers.Add<CatalogPortalSolver>(after: NumosStages.EulerFlow);
 
         var steps = world.Solvers.Steps;
         Assert.Multiple(() =>
         {
             Assert.That(steps[0].Name, Is.EqualTo(PipelineFireSolver.Name));
             Assert.That(steps[0].Interval, Is.EqualTo(5));
-            Assert.That(steps[1].Name, Is.EqualTo(AtmosBuiltInSolvers.EulerFlow));
+            Assert.That(steps[1].Name, Is.EqualTo(NumosStages.EulerFlow));
             Assert.That(steps[2].Name, Is.EqualTo(CatalogPortalSolver.Name));
             Assert.That(steps[2].Interval, Is.EqualTo(7), "a declared interval does not depend on the tick rate");
         });
@@ -52,7 +53,7 @@ public sealed class AtmosSolverPipelineAddTests
     [Test]
     public void AddT_RateFollowsTheTickRate()
     {
-        using var world = new AtmosWorld(new TestAtmosConfig(), AtmosTransportModel.Euler, 480);
+        using var world = new AtmosWorld(new TestAtmosConfig(), NumosLayouts.Euler, 480);
         world.Solvers.Add<PipelineFireSolver>();
         AtmosSolverCatalog.Register(PipelineQuietSolver.Descriptor);
         world.Solvers.Add(PipelineQuietSolver.Name);
@@ -72,7 +73,7 @@ public sealed class AtmosSolverPipelineAddTests
         IAtmosWorldSolver solver = world.Solvers.Add(CatalogPortalSolver.Name);
 
         var steps = world.Solvers.Steps;
-        int reactions = IndexOf(steps, AtmosBuiltInSolvers.GasReactions);
+        int reactions = IndexOf(steps, NumosStages.GasReactions);
         Assert.Multiple(() =>
         {
             Assert.That(solver, Is.TypeOf<CatalogPortalSolver>());
@@ -80,6 +81,48 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(steps[reactions - 1].Interval, Is.EqualTo(7));
             Assert.That(steps[reactions - 1].NeighborSelectionKey, Is.EqualTo("numos-tests/catalog/portal#gas-links"));
         });
+    }
+
+    [Test]
+    public void AddByName_WithNoPlacement_PutsALayoutStageBackWhereTheLayoutHasIt()
+    {
+        using var world = CreateWorld();
+        Assert.That(world.Solvers.Unregister(NumosStages.Thermodynamics), Is.True);
+
+        world.Solvers.Add(NumosStages.Thermodynamics);
+
+        Assert.That(world.Solvers.Steps.Select(static step => step.Name), Is.EqualTo(NumosLayouts.Euler.Stages));
+    }
+
+    [Test]
+    public void AddByName_StageTheWorldsLayoutLacks_TakesItsPlaceFromTheDefaultLayout()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig(), NumosLayouts.Legacy);
+        Assume.That(AtmosSolverLayoutCatalog.Default, Is.SameAs(NumosLayouts.Euler));
+
+        world.Solvers.Add(NumosStages.EulerFlow);
+
+        // euler-flow is first in the Euler layout, so it goes before vacuum-cleanup, the next stage the world holds.
+        var steps = world.Solvers.Steps;
+        Assert.That(IndexOf(steps, NumosStages.EulerFlow), Is.EqualTo(IndexOf(steps, NumosStages.VacuumCleanup) - 1));
+    }
+
+    [Test]
+    public void AddByName_AfterResetToLayout_UsesTheInstalledLayoutBeforeTheDefault()
+    {
+        using var world = CreateWorld();
+        world.Solvers.ResetToLayout(
+            new AtmosSolverLayout(
+                "numos-api-tests/placement",
+                [NumosStages.GasReactions, NumosStages.Thermodynamics, NumosStages.VacuumCleanup]));
+        Assert.That(world.Solvers.Unregister(NumosStages.Thermodynamics), Is.True);
+
+        world.Solvers.Add(NumosStages.Thermodynamics);
+
+        Assert.That(
+            world.Solvers.Steps.Select(static step => step.Name),
+            Is.EqualTo(new[] { NumosStages.GasReactions, NumosStages.Thermodynamics, NumosStages.VacuumCleanup }),
+            "the Euler layout would put thermodynamics before gas-reactions");
     }
 
     [Test]
@@ -94,6 +137,36 @@ public sealed class AtmosSolverPipelineAddTests
                 .With.Message.Contain("numos-tests/pipeline/missing")
                 .And.Message.Contain("[AtmosSolver"));
         Assert.That(world.Solvers.Steps, Is.EqualTo(before));
+    }
+
+    /// <summary>
+    ///     The method reads the default interval from the catalog entry. Thus the default interval agrees with the
+    ///     interval that a new world gives each stage, and a later <see cref="AtmosWorldSolverPipeline.SetInterval" />
+    ///     does not change it. A recorded layout that gives this interval sets the stage back to its declared rate.
+    /// </summary>
+    [Test]
+    public void GetDefaultInterval_IsTheIntervalANewStageGets_AndSetLayoutWithItResetsAChangedInterval()
+    {
+        using var world = CreateWorld();
+        var fresh = world.Solvers.Steps.ToDictionary(static step => step.Name, static step => step.Interval);
+        world.StartRecording();
+        world.Solvers.SetInterval(NumosStages.Thermodynamics, 8);
+
+        Assert.Multiple(() =>
+        {
+            foreach ((string name, int interval) in fresh)
+                Assert.That(world.Solvers.GetDefaultInterval(name), Is.EqualTo(interval), name);
+
+            Assert.That(
+                () => world.Solvers.GetDefaultInterval("numos-tests/pipeline/missing"),
+                Throws.TypeOf<KeyNotFoundException>());
+        });
+
+        world.Solvers.SetLayout(world.Solvers.Steps
+            .Select(step => new AtmosWorldSolverLayoutEntry(step.Name, true, world.Solvers.GetDefaultInterval(step.Name)))
+            .ToArray());
+
+        Assert.That(StepOf(world, NumosStages.Thermodynamics).Interval, Is.EqualTo(fresh[NumosStages.Thermodynamics]));
     }
 
     [Test]
@@ -215,6 +288,61 @@ public sealed class AtmosSolverPipelineAddTests
         });
     }
 
+    /// <summary>
+    ///     A world constructor that threw on a later stage did not dispose the catalog instances of the earlier
+    ///     stages, because the caller gets no world to dispose.
+    /// </summary>
+    [Test]
+    public void FailedWorldConstruction_DisposesTheCatalogInstancesItMade()
+    {
+        AtmosSolverCatalog.Register(ConstructionProbeSolver.Descriptor);
+        AtmosSolverCatalog.Register(ConstructionFailSolver.Descriptor);
+        var layout = new AtmosSolverLayout(
+            "numos-tests/pipeline/failing",
+            [ConstructionProbeSolver.Name, ConstructionFailSolver.Name]);
+        var created = ConstructionProbeSolver.Created;
+        created.Clear();
+
+        ConstructionFailSolver.Armed = true;
+        try
+        {
+            Assert.That(
+                () => new AtmosWorld(new AtmosConfig(), layout),
+                Throws.InvalidOperationException.With.Message.Contains(ConstructionFailSolver.Name));
+        }
+        finally
+        {
+            ConstructionFailSolver.Armed = false;
+        }
+
+        Assert.That(created, Has.Count.EqualTo(1));
+        Assert.That(created[0].DisposeCount, Is.EqualTo(1));
+    }
+
+    /// <summary>
+    ///     A simulation that owns its world and then fails on its chunk dimensions would leave the world without an
+    ///     owner. The constructor rejects the dimensions before it makes the world, so no stage instance exists.
+    /// </summary>
+    [Test]
+    public void InvalidChunkDimensions_MakeNoWorldAndNoStageInstance()
+    {
+        AtmosSolverCatalog.Register(ConstructionProbeSolver.Descriptor);
+        var layout = new AtmosSolverLayout("numos-tests/pipeline/probe-only", [ConstructionProbeSolver.Name]);
+        var created = ConstructionProbeSolver.Created;
+        created.Clear();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                () => new AtmosSimulation(new AtmosConfig(), chunkWidth: 0, layout: layout),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(
+                () => new AtmosSimulation(chunkWidth: 0, layout: layout),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(created, Is.Empty);
+        });
+    }
+
     [Test]
     public void SetLayout_CreatesACatalogStageByName()
     {
@@ -242,7 +370,7 @@ public sealed class AtmosSolverPipelineAddTests
         var start = source.CaptureCheckpoint();
         source.StartRecording();
         source.Tick();
-        var counter = source.Solvers.Add<PipelineCounterSolver>(before: AtmosBuiltInSolvers.EulerFlow);
+        var counter = source.Solvers.Add<PipelineCounterSolver>(before: NumosStages.EulerFlow);
         source.Tick();
         simulation.AddGasToVoxel(chunk, 0, 0, 1f, 300f);
         source.Tick();
@@ -264,7 +392,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(counter.Ticks, Is.EqualTo(3));
         });
 
-        using var replay = CreateWorld();
+        using var replay = new AtmosWorld(new TestAtmosConfig());
         replay.ReplayTo(start, recording);
 
         Assert.Multiple(() =>
@@ -297,7 +425,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(counter.Total, Is.EqualTo(6f));
         });
 
-        using var replay = CreateWorld();
+        using var replay = new AtmosWorld(new TestAtmosConfig());
         replay.ReplayTo(start, recording);
 
         var replayed = replay.Solvers.Get<PipelineCounterSolver>();
@@ -552,10 +680,50 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(() => world.Solvers.Register("tests/delegate", static _ => { }), Throws.InvalidOperationException);
             Assert.That(() => world.Solvers.Unregister("tests/hosted"), Throws.InvalidOperationException);
             Assert.That(() => world.Solvers.Remove<PlainSolver>(), Throws.InvalidOperationException);
-            Assert.That(() => world.Solvers.Unregister(AtmosBuiltInSolvers.GasReactions), Throws.InvalidOperationException);
         });
 
         Assert.That(world.StopRecording().Operations, Is.Empty);
+    }
+
+    /// <summary>
+    ///     A Numos stage is a catalog stage, so its removal during recording records a layout. Replay must remove it at
+    ///     the same tick, and a later tick must not run it.
+    /// </summary>
+    [Test]
+    public void Recording_UnregisterOfANumosStage_RecordsALayoutThatReplaysToTheSameHash()
+    {
+        // Two chunks at different temperatures, so thermal-boundary has heat to move until it leaves.
+        using var world = new AtmosWorld(new TestAtmosConfig());
+        var simulation = world.CreateSimulation(2, 2, 2);
+        var cold = simulation.CreateAndRegisterChunk(Int3.Zero);
+        var hot = simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
+        for (ushort voxel = 0; voxel < 8; voxel++)
+        {
+            simulation.AddGasToVoxel(cold, voxel, 0, 1f, 300f);
+            simulation.AddGasToVoxel(hot, voxel, 0, 1f, 400f);
+        }
+
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        for (int tick = 0; tick < 100; tick++)
+            world.Tick();
+
+        Assert.That(world.Solvers.Unregister(NumosStages.ThermalBoundary), Is.True);
+        for (int tick = 0; tick < 200; tick++)
+            world.Tick();
+
+        var expected = world.ComputeStateHash();
+        var recording = world.StopRecording();
+        var layout = recording.Operations.Select(static op => op.Operation).OfType<SetAtmosWorldSolverLayoutOperation>().Single();
+
+        using var replay = new AtmosWorld(new TestAtmosConfig());
+        replay.ReplayTo(start, recording);
+        Assert.Multiple(() =>
+        {
+            Assert.That(layout.Stages.Select(static stage => stage.Name), Does.Not.Contain(NumosStages.ThermalBoundary));
+            Assert.That(replay.Solvers.Steps.Select(static step => step.Name), Does.Not.Contain(NumosStages.ThermalBoundary));
+            Assert.That(replay.ComputeStateHash(), Is.EqualTo(expected));
+        });
     }
 
     [Test]
@@ -670,6 +838,68 @@ public sealed class AtmosSolverPipelineAddTests
 
         world.SetAtmosConfig(CreateFuelConfig());
         Assert.That(() => world.Solvers.Add<PipelineFuelSolver>(), Throws.Nothing, "a failed Add keeps no instance");
+    }
+
+    /// <summary>
+    ///     A layout reset set the counter stage back to its constructor state before it made the fuel stage. Thus,
+    ///     after the reset threw, the counter was at zero in a pipeline that continued to run it.
+    /// </summary>
+    [Test]
+    public void ResetToLayout_ThatFailsToMakeALaterStage_LeavesTheRunningStagesAsTheyWere()
+    {
+        using var world = CreateWorld();
+        var counter = world.Solvers.Add<PipelineCounterSolver>();
+        counter.Rate = 5f;
+        world.Tick(3);
+        var steps = world.Solvers.Steps;
+        var hash = world.ComputeStateHash();
+        (float Rate, float Total, int Ticks) before = (counter.Rate, counter.Total, counter.Ticks);
+        var layout = new AtmosSolverLayout(
+            "numos-tests/pipeline/fails-on-fuel",
+            [PipelineCounterSolver.Name, PipelineFuelSolver.Name]);
+
+        Assert.That(() => world.Solvers.ResetToLayout(layout), Throws.TypeOf<InvalidDataException>());
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((counter.Rate, counter.Total, counter.Ticks), Is.EqualTo(before));
+            Assert.That(world.Solvers.Steps, Is.EqualTo(steps));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(hash));
+        });
+    }
+
+    /// <summary>
+    ///     Here the failure occurs after the reset of the counter: the kept fuel instance cannot read its constructor
+    ///     state when the gas registry does not contain the fuel gas. The reset must write the state of the counter
+    ///     back.
+    /// </summary>
+    [Test]
+    public void ResetToLayout_ThatFailsToResetALaterKeptStage_WritesBackTheStatesItReset()
+    {
+        using var world = CreateWorld(CreateFuelConfig());
+        world.Solvers.Add<PipelineFuelSolver>();
+        world.Solvers.Remove<PipelineFuelSolver>();
+        world.SetAtmosConfig(new TestAtmosConfig());
+        var counter = world.Solvers.Add<PipelineCounterSolver>();
+        counter.Rate = 5f;
+        world.Tick(3);
+        var steps = world.Solvers.Steps;
+        var hash = world.ComputeStateHash();
+        (float Rate, float Total, int Ticks) before = (counter.Rate, counter.Total, counter.Ticks);
+        var layout = new AtmosSolverLayout(
+            "numos-tests/pipeline/fails-on-kept-fuel",
+            [PipelineCounterSolver.Name, PipelineFuelSolver.Name]);
+
+        Assert.That(
+            () => world.Solvers.ResetToLayout(layout),
+            Throws.TypeOf<InvalidDataException>().With.Message.Contain(PipelineFuelSolver.Name));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That((counter.Rate, counter.Total, counter.Ticks), Is.EqualTo(before));
+            Assert.That(world.Solvers.Steps, Is.EqualTo(steps));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(hash));
+        });
     }
 
     [Test]
@@ -795,7 +1025,8 @@ public sealed class AtmosSolverPipelineAddTests
     private static TestAtmosConfig CreateFuelConfig()
     {
         var config = new TestAtmosConfig();
-        config.GasRegistry.Add(TestGases.Create(PipelineFuelSolver.FuelName));
+        config.GasRegistry.AddGas(
+            TestGases.Create(PipelineFuelSolver.FuelName), diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
         return config;
     }
 
@@ -843,7 +1074,61 @@ public sealed class AtmosSolverPipelineAddTests
     }
 }
 
-[AtmosSolver(Name, After = AtmosBuiltInSolvers.Thermodynamics, RunsPerSecond = 20, Neighbors = AtmosSolverNeighbors.All)]
+/// <summary>
+///     Adds each new instance to a list of the thread that makes it. A test can then make sure that a world that
+///     threw disposed the instance.
+/// </summary>
+/// <remarks>
+///     The class makes its descriptor in code, not with [AtmosSolver], so the catalog holds the solver only after a
+///     test registers it.
+/// </remarks>
+public sealed class ConstructionProbeSolver : IAtmosWorldSolver, IDisposable
+{
+    public const string Name = "numos-tests/pipeline/construction-probe";
+
+    public static readonly AtmosSolverDescriptor Descriptor =
+        new(Name, typeof(ConstructionProbeSolver), static () => new ConstructionProbeSolver(), interval: 1);
+
+    [ThreadStatic] private static List<ConstructionProbeSolver>? _created;
+
+    public ConstructionProbeSolver() => Created.Add(this);
+
+    public static List<ConstructionProbeSolver> Created => _created ??= [];
+
+    [NumosIgnore] public int DisposeCount { get; private set; }
+
+    public void Dispose() => DisposeCount++;
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     Throws from its constructor while <see cref="Armed" /> is true on the thread that makes the instance. A test on
+///     a different thread that reads each catalog entry or makes worlds thus does not see an exception.
+/// </summary>
+public sealed class ConstructionFailSolver : IAtmosWorldSolver
+{
+    public const string Name = "numos-tests/pipeline/construction-fail";
+
+    public static readonly AtmosSolverDescriptor Descriptor =
+        new(Name, typeof(ConstructionFailSolver), static () => new ConstructionFailSolver(), interval: 1);
+
+    [ThreadStatic] public static bool Armed;
+
+    public ConstructionFailSolver()
+    {
+        if (Armed)
+            throw new InvalidOperationException($"Solver '{Name}' failed in its constructor.");
+    }
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+[AtmosSolver(Name, After = NumosStages.Thermodynamics, RunsPerSecond = 20, Neighbors = AtmosSolverNeighbors.All)]
 public sealed partial class PipelineFireSolver : IAtmosWorldSolver, IDisposable
 {
     public const string Name = "numos-tests/pipeline/fire";

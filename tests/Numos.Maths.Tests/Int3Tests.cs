@@ -200,4 +200,18 @@ public sealed class Int3Tests
             Assert.That(new Int3(-4, 0, 0).IsWithin(min, max), Is.False);
         });
     }
+
+    [TestCase(1, 0, 0, 2, -5, -5, -1)]
+    [TestCase(2, 0, 0, 1, 9, 9, 1)]
+    [TestCase(3, 1, 9, 3, 2, -9, -1)]
+    [TestCase(3, 2, -9, 3, 1, 9, 1)]
+    [TestCase(3, 2, 1, 3, 2, 2, -1)]
+    [TestCase(3, 2, 2, 3, 2, 1, 1)]
+    [TestCase(3, 2, 1, 3, 2, 1, 0)]
+    public void CompareXYZ_OrdersByXThenYThenZ(int lx, int ly, int lz, int rx, int ry, int rz, int sign)
+    {
+        int result = Int3.CompareXYZ(new Int3(lx, ly, lz), new Int3(rx, ry, rz));
+
+        Assert.That(Math.Sign(result), Is.EqualTo(sign));
+    }
 }

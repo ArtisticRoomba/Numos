@@ -10,25 +10,14 @@ namespace Numos.API.Generators.State;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The fingerprint is FNV-1a (64-bit) over each field in ascending id order. A field adds its wire name, a zero
-///         byte, its shape description (see <see cref="Describe" />), and another zero byte, all as UTF-8. A result of 0
-///         maps to 1, so 0 can mean "not recorded".
+///         The remarks on <c>INumosStateSchema</c> give the rule that the generated code and the run-time fold must
+///         both follow. Here, each field adds its wire name, a zero byte, its shape description (see
+///         <see cref="Describe" />), and another zero byte, all as UTF-8. A result of 0 maps to 1, so 0 can mean "not
+///         recorded".
 ///     </para>
 ///     <para>
-///         Only what reaches the wire goes in. A rename that keeps its wire name with <c>[NumosSerialize("Old")]</c>
-///         keeps the fingerprint, and so does moving a member in source, because ids order the fields. A change of
-///         wire name or of shape changes it.
-///     </para>
-///     <para>
-///         A class restored in place shares its wire object with its base classes, so its fingerprint covers their
-///         fields too. Moving a member between a base and a derived class keeps it.
-///     </para>
-///     <para>
-///         Then the generator folds the fingerprint of each nested state type into this fingerprint (see
-///         <see cref="Combine" />), in ascending field id order. In one field, the types are in the order that
+///         <see cref="Combine" /> folds in the nested types. In one field, they are in the order that
 ///         <see cref="AddNestedTypes" /> adds them. <see cref="SchemaGraph" /> calculates each nested fingerprint.
-///         The contribution of a nested type is its own fingerprint, so if you move that type to a different
-///         assembly, the parent keeps its value.
 ///     </para>
 /// </remarks>
 internal static class SchemaFingerprints
@@ -52,15 +41,6 @@ internal static class SchemaFingerprints
 
     private const ulong OffsetBasis = 14695981039346656037;
     private const ulong Prime = 1099511628211;
-
-    /// <summary>
-    ///     Gets the fingerprint of a type with these fields.
-    /// </summary>
-    /// <param name="fields">The type's state fields with resolved shapes, in any order.</param>
-    public static ulong Compute(IEnumerable<StateFieldModel> fields)
-    {
-        return Compute(fields.Select(Entry));
-    }
 
     /// <summary>
     ///     Gets the fingerprint of a type with these schema entries.
@@ -133,10 +113,8 @@ internal static class SchemaFingerprints
     ///         before this method runs.
     ///     </para>
     ///     <para>
-    ///         A nested state type gives only the word <c>State</c>, so its name is not in the description. After the
-    ///         field entries, the generator folds the fingerprint of the nested type into the fingerprint of the parent
-    ///         type (see <see cref="SchemaGraph" />).
-    ///         A custom codec gives its codec type, because only the codec writes the bytes.
+    ///         A nested state type gives only the word <c>State</c>, so its name is not in the description. A custom
+    ///         codec gives its codec type, because only the codec writes the bytes.
     ///     </para>
     /// </remarks>
     public static string Describe(StateShape shape)

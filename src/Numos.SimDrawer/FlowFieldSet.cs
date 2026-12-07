@@ -60,7 +60,7 @@ internal sealed class FlowFieldSet
         if (!includeGradient)
             return set;
 
-        float edge = FlowFieldMath.GetVoxelEdge(config);
+        Metre edge = FlowFieldMath.GetVoxelEdge(config);
         float[] padded = [];
         foreach (var snapshot in snapshots)
         {

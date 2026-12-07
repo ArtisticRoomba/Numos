@@ -53,7 +53,7 @@ class DependencyAssetTests(unittest.TestCase):
         self.check(
             {
                 "Numos.CoreSim": {"exclude": "Build,Analyzers"},
-                "Numos.SimDrawer": {"exclude": "Build,Analyzers"},
+                "Numos.Collections": {"exclude": "Build,Analyzers"},
                 "Raylib-cs": {"exclude": "Build,Analyzers"},
             }
         )

@@ -1,0 +1,196 @@
+using Numos.API;
+using Numos.CoreSim.Datatypes.Primitives;
+using Numos.Maths;
+using Numos.Solvers.Transport;
+
+namespace Numos.Solvers.Tests;
+
+[TestFixture]
+public sealed class ThermalDiffusionSolverTests
+{
+    /// <summary>
+    ///     <see cref="ThermalDiffusionSolver.Solve" /> picks between a parallel per-voxel gather and a fully sequential
+    ///     scatter, based on <c>awakeChunkCount</c>. This test runs the same 4x4x4 block of voxels on each branch for
+    ///     several runs. Temperatures and heat capacities span nine orders of magnitude in every direction, and one
+    ///     interior solid voxel blocks its neighbors. The two chunks must end bit-identical on the stored temperature
+    ///     and pressure. The gather's neighbor visitation order exists to reproduce the scatter form's floating-point
+    ///     summation order.
+    /// </summary>
+    [Test]
+    public void Solve_ParallelGatherMatchesSequentialScatter()
+    {
+        // A huge global cap keeps every edge's conductance at its own heat-capacity-derived equilibrium value
+        // (TransportPhysics.LimitThermalConductance's MathF.Min). Otherwise every edge collapses to the same constant,
+        // and summation order stops mattering.
+        var config = new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 1e9f });
+
+        // Generated once and replayed into both chunks. Calling BuildChunk twice against a shared Random would give
+        // each chunk different starting conditions.
+        var random = new Random(20260920);
+        var initialTemperatures = new float[64];
+        var initialMoles = new float[64];
+        for (int i = 0; i < 64; i++)
+        {
+            // Wide, irregular magnitudes in temperature and moles (heat capacity) expose a summation-order bug. Values
+            // that differ by orders of magnitude round differently depending on which term is added first.
+            initialTemperatures[i] = MathF.Pow(10f, -2f + random.NextSingle() * 9f);
+            initialMoles[i] = MathF.Pow(10f, -6f + random.NextSingle() * 9f);
+        }
+
+        void BuildChunk(SingleChunkHarness harness)
+        {
+            // An interior solid voxel blocks conductance and flux from every direction. This exercises the
+            // neighbor-validity short-circuit from both sides of the gather.
+            harness.Simulation.SetVoxelClassification(harness.Chunk, 2, 1, 1, VoxelClassification.RoomSolid);
+            for (int x = 0; x < 4; x++)
+            for (int y = 0; y < 4; y++)
+            for (int z = 0; z < 4; z++)
+            {
+                if (x == 2 && y == 1 && z == 1)
+                    continue;
+
+                int flatIndex = x * 16 + y * 4 + z;
+                harness.Simulation.AddGasToVoxel(
+                    harness.Chunk, x, y, z, 0, initialMoles[flatIndex], initialTemperatures[flatIndex]);
+            }
+        }
+
+        using var sequential = new SingleChunkHarness(config);
+        using var parallel = new SingleChunkHarness(config);
+        BuildChunk(sequential);
+        BuildChunk(parallel);
+        var initial = sequential.Capture();
+        var sequentialEvents = new ushort[initial.VoxelCount];
+        var parallelEvents = new ushort[initial.VoxelCount];
+
+        int sequentialBoundaryCount = 0;
+        int parallelBoundaryCount = 0;
+        for (int tick = 0; tick < 20; tick++)
+        {
+            // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 always takes the
+            // parallel branch, because a real chunk count is never below 1. Neither depends on the machine's core count.
+            sequential.Run((context, chunk) => sequentialBoundaryCount = ThermalDiffusionSolver.Solve(
+                chunk,
+                Tables(context),
+                sequentialEvents,
+                int.MaxValue,
+                1f));
+
+            parallel.Run((context, chunk) => parallelBoundaryCount = ThermalDiffusionSolver.Solve(
+                chunk,
+                Tables(context),
+                parallelEvents,
+                1,
+                1f));
+        }
+
+        var sequentialState = sequential.Capture();
+        var parallelState = parallel.Capture();
+        ushort corner = GetIndex(0, 0, 0);
+
+        // Guards against a vacuous pass. The scenario must produce boundary events and move heat, or the bit-exact
+        // comparisons below would match on unchanged state.
+        Assert.That(sequentialBoundaryCount, Is.GreaterThan(0));
+        Assert.That(sequentialState.Temperature[corner], Is.Not.EqualTo(initial.Temperature[corner]));
+        Assert.That(parallelBoundaryCount, Is.EqualTo(sequentialBoundaryCount));
+        Assert.That(
+            parallelEvents.Take(parallelBoundaryCount).Order().ToArray(),
+            Is.EqualTo(sequentialEvents.Take(sequentialBoundaryCount).Order().ToArray()));
+
+        for (int i = 0; i < sequentialState.VoxelCount; i++)
+        {
+            Assert.That(parallelState.Temperature[i], Is.EqualTo(sequentialState.Temperature[i]), $"voxel {i} temperature");
+            Assert.That(parallelState.Pressure[i], Is.EqualTo(sequentialState.Pressure[i]), $"voxel {i} pressure");
+        }
+    }
+
+    /// <summary>
+    ///     A chunk whose valid voxels share one temperature must come out unchanged and must still report every boundary
+    ///     voxel. The solid case has a stored temperature that differs, and it leaves the other voxels as they were.
+    /// </summary>
+    [TestCase(true, 1)]
+    [TestCase(false, 1)]
+    [TestCase(true, int.MaxValue)]
+    [TestCase(false, int.MaxValue)]
+    public void Solve_UniformTemperature_LeavesChunkUnchangedAndEmitsBoundaries(bool solidVoxel, int awakeChunkCount)
+    {
+        using var harness = new SingleChunkHarness(new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f }));
+        BuildUniformChunk(harness, 300f, solidVoxel);
+        var before = harness.Capture();
+        var events = new ushort[before.VoxelCount];
+        int count = 0;
+        int expectedBoundaryCount = 0;
+
+        harness.Run((context, chunk) =>
+        {
+            count = ThermalDiffusionSolver.Solve(chunk, Tables(context), events, awakeChunkCount, 1f);
+            ReadOnlySpan<int> rooms = chunk.Classification;
+            for (int index = 0; index < chunk.VoxelCount; index++)
+            {
+                var p = chunk.GetVoxelPosition(index);
+                bool onFace = p.X == 0 || p.X == 15 || p.Y == 0 || p.Y == 15 || p.Z == 0 || p.Z == 15;
+                if (onFace && rooms[index] != VoxelClassification.RoomSolid)
+                    expectedBoundaryCount++;
+            }
+        });
+
+        var after = harness.Capture();
+        Assert.That(expectedBoundaryCount, Is.GreaterThan(0));
+        Assert.That(count, Is.EqualTo(expectedBoundaryCount));
+        Assert.That(after.Temperature, Is.EqualTo(before.Temperature));
+        Assert.That(after.Pressure, Is.EqualTo(before.Pressure));
+    }
+
+    /// <summary>
+    ///     One warmer voxel is enough to defeat the skip, in the full-air span scan and in the active-list scan.
+    /// </summary>
+    [TestCase(true, 1)]
+    [TestCase(false, 1)]
+    [TestCase(true, int.MaxValue)]
+    [TestCase(false, int.MaxValue)]
+    public void Solve_OneWarmerVoxel_StillDiffuses(bool solidVoxel, int awakeChunkCount)
+    {
+        using var harness = new SingleChunkHarness(new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f }));
+        ushort warm = GetIndex(0, 0, 0);
+        ushort neighbor = GetIndex(1, 0, 0);
+        BuildUniformChunk(harness, 300f, solidVoxel);
+        harness.Simulation.SetVoxelTemperature(harness.Chunk, warm, 400f);
+
+        var events = new ushort[16 * 16 * 16];
+        harness.Run((context, chunk) => ThermalDiffusionSolver.Solve(chunk, Tables(context), events, awakeChunkCount, 1f));
+
+        var after = harness.Capture();
+        Assert.That(after.Temperature[warm], Is.LessThan(400f));
+        Assert.That(after.Temperature[neighbor], Is.GreaterThan(300f));
+    }
+
+    private static void BuildUniformChunk(SingleChunkHarness harness, float temperature, bool solidVoxel)
+    {
+        AtmosSimulation simulation = harness.Simulation;
+        ushort solid = GetIndex(2, 1, 1);
+        for (ushort index = 0; index < 16 * 16 * 16; index++)
+        {
+            if (solidVoxel && index == solid)
+                continue;
+
+            simulation.AddGasToVoxel(harness.Chunk, index, 0, 1f + index % 5, temperature);
+        }
+
+        if (solidVoxel)
+        {
+            simulation.SetVoxelTemperature(harness.Chunk, solid, temperature * 3f);
+            simulation.SetVoxelClassification(harness.Chunk, solid, VoxelClassification.RoomSolid);
+        }
+    }
+
+    private static TransportConfig Tables(AtmosWorldSolverContext context)
+    {
+        TransportConfig? cache = null;
+        return TransportConfig.Get(ref cache, context.Config);
+    }
+
+    private static ushort GetIndex(int x, int y, int z)
+    {
+        return (ushort)(x + y * 16 + z * 256);
+    }
+}

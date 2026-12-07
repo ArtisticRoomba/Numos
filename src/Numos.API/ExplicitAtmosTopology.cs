@@ -131,18 +131,8 @@ public readonly partial record struct AtmosCellRef(
         if (comparison != 0)
             return comparison;
 
-        comparison = CompareChunkPositions(Chunk.Position, other.Chunk.Position);
+        comparison = Int3.CompareXYZ(Chunk.Position, other.Chunk.Position);
         return comparison != 0 ? comparison : LocalVoxelIndex.CompareTo(other.LocalVoxelIndex);
-    }
-
-    private static int CompareChunkPositions(Int3 left, Int3 right)
-    {
-        int comparison = left.X.CompareTo(right.X);
-        if (comparison != 0)
-            return comparison;
-
-        comparison = left.Y.CompareTo(right.Y);
-        return comparison != 0 ? comparison : left.Z.CompareTo(right.Z);
     }
 }
 
@@ -150,14 +140,13 @@ public readonly partial record struct AtmosCellRef(
 ///     Selects the physical interactions allowed to cross an explicit atmosphere link.
 /// </summary>
 /// <remarks>
-///     <see cref="GasTransport" /> and <see cref="ThermalTransport" /> are the only bits Numos' own built-in
-///     <see cref="AtmosBuiltInSolvers.ExplicitGasTransport" />/<see cref="AtmosBuiltInSolvers.ExplicitThermalTransport" />
-///     stages act on. The remaining bits of this <see langword="byte" />-backed flag set are reserved for hosts.
-///     A link can carry a host-defined bit (for example <c>(ExplicitLinkFlags)(1 &lt;&lt; 2)</c>) so a
-///     host-registered <see cref="AtmosExplicitLinkSelector" /> can pick it out. Numos' built-in stages ignore bits
-///     they do not recognize. A link can mix built-in capabilities with host-defined ones. A link can also use only
-///     host-defined bits to opt out of default physics. It still takes part in checkpointing, recording, and
-///     topology enumeration like any other link.
+///     <see cref="GasTransport" /> and <see cref="ThermalTransport" /> are the bits that the explicit-link
+///     transport stages read. The remaining bits of this <see langword="byte" />-backed flag set
+///     are reserved for hosts. A link can carry a host-defined bit (for example
+///     <c>(ExplicitLinkFlags)(1 &lt;&lt; 2)</c>) so a host-registered <see cref="AtmosExplicitLinkSelector" /> can pick
+///     it out. Those stages ignore bits they do not recognize. A link can mix <see cref="GasTransport" /> and
+///     <see cref="ThermalTransport" /> with host-defined bits. A link can also use only host-defined bits to opt out of
+///     default physics. It still takes part in checkpointing, recording, and topology enumeration like any other link.
 /// </remarks>
 [Flags]
 public enum ExplicitLinkFlags : byte
@@ -178,7 +167,7 @@ public enum ExplicitLinkFlags : byte
     ThermalTransport = 1 << 1,
 
     /// <summary>
-    ///     Enables every currently supported built-in interaction across the link.
+    ///     Enables all the Numos interactions across the link.
     /// </summary>
     All = GasTransport | ThermalTransport
 }
@@ -216,13 +205,12 @@ public enum ExplicitLinkSetKind : byte
 /// <param name="Flags">The interactions allowed across the adjacency.</param>
 /// <param name="AreaFraction">
 ///     The open area of the link as a fraction of one voxel face, in [0, 1], or <see langword="null" /> to use
-///     <see cref="Numos.CoreSim.EulerFlow.EulerFlowConfig.DefaultLinkAreaFraction" /> from the applied configuration.
+///     the gas transport stage's configured default.
 /// </param>
 /// <remarks>
-///     The built-in <see cref="AtmosBuiltInSolvers.ExplicitGasTransport" /> stage scales the gas it moves through the
-///     link by <paramref name="AreaFraction" />. A fraction of 0 lets no gas through. Conductive heat transfer through
-///     <see cref="ExplicitLinkFlags.ThermalTransport" /> is not scaled. Registration rejects a fraction that is not
-///     finite or lies outside [0, 1].
+///     The gas transport stage scales the gas it moves through the link by <paramref name="AreaFraction" />. A fraction
+///     of 0 lets no gas through. Conductive heat transfer through <see cref="ExplicitLinkFlags.ThermalTransport" /> is
+///     not scaled. Registration rejects a fraction that is not finite or lies outside [0, 1].
 /// </remarks>
 public readonly partial record struct ExplicitLinkDefinition(
     [property: NumosSerialize] AtmosCellRef First,
