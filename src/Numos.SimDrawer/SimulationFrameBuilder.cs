@@ -11,6 +11,9 @@ namespace Numos.SimDrawer;
 /// </summary>
 public sealed class SimulationFrameBuilder
 {
+    private const VisualizationDataRequirements FaceDataRequirements =
+        VisualizationDataRequirements.BlockedFaces | VisualizationDataRequirements.Permeability;
+
     private const VisualizationDataRequirements FlowFieldRequirements =
         VisualizationDataRequirements.Density | VisualizationDataRequirements.DensityGradient;
 
@@ -81,29 +84,43 @@ public sealed class SimulationFrameBuilder
     ///     Returns the minimal detached snapshot fields needed to map one visualization.
     /// </summary>
     /// <param name="visualizationId">Registered visualization ID, compared case-insensitively.</param>
+    /// <param name="additionalData">
+    ///     Data the frame carries on top of what the visualization needs, such as
+    ///     <see cref="VisualizationDataRequirements.BlockedFaces" /> for a face overlay. Pass the same value to
+    ///     <see cref="BuildSimulation" />.
+    /// </param>
     /// <returns>
-    ///     Voxel classification plus whichever of temperature, pressure, and gases the visualization declares in
-    ///     <see cref="IVisualizationMethod.RequiredData" />. Density and density gradient need the gases. Velocity
-    ///     needs the gases and the solver arrays, because it is the stored momentum divided by the gas mass.
+    ///     Voxel classification plus whichever of temperature, pressure, gases, blocked faces and permeability the
+    ///     visualization declares in <see cref="IVisualizationMethod.RequiredData" /> or
+    ///     <paramref name="additionalData" /> adds. Density and density gradient need the gases. Velocity needs the
+    ///     gases and the solver arrays, because it is the stored momentum divided by the gas mass.
     /// </returns>
     /// <exception cref="KeyNotFoundException">
     ///     No visualization is registered under <paramref name="visualizationId" />.
     /// </exception>
-    public AtmosChunkSnapshotFields GetRequiredSnapshotFields(string visualizationId)
+    public AtmosChunkSnapshotFields GetRequiredSnapshotFields(
+        string visualizationId,
+        VisualizationDataRequirements additionalData = VisualizationDataRequirements.None)
     {
-        var visualization = Visualizations.GetRequired(visualizationId);
+        var requirements = Visualizations.GetRequired(visualizationId).RequiredData | additionalData;
         var fields = AtmosChunkSnapshotFields.VoxelClassification;
-        if ((visualization.RequiredData & VisualizationDataRequirements.Temperature) != 0)
+        if ((requirements & VisualizationDataRequirements.Temperature) != 0)
             fields |= AtmosChunkSnapshotFields.Temperature;
 
-        if ((visualization.RequiredData & VisualizationDataRequirements.Pressure) != 0)
+        if ((requirements & VisualizationDataRequirements.Pressure) != 0)
             fields |= AtmosChunkSnapshotFields.Pressure;
 
-        if ((visualization.RequiredData & (VisualizationDataRequirements.Gases | FlowFieldRequirements)) != 0)
+        if ((requirements & (VisualizationDataRequirements.Gases | FlowFieldRequirements)) != 0)
             fields |= AtmosChunkSnapshotFields.Gases;
 
-        if ((visualization.RequiredData & VisualizationDataRequirements.Velocity) != 0)
+        if ((requirements & VisualizationDataRequirements.Velocity) != 0)
             fields |= VelocityFieldSet.RequiredFields;
+
+        if ((requirements & VisualizationDataRequirements.BlockedFaces) != 0)
+            fields |= AtmosChunkSnapshotFields.BlockedFaces;
+
+        if ((requirements & VisualizationDataRequirements.Permeability) != 0)
+            fields |= AtmosChunkSnapshotFields.Permeability;
 
         return fields;
     }
@@ -132,9 +149,17 @@ public sealed class SimulationFrameBuilder
     ///     Fixed range to use instead of the automatic one. Its resolution is replaced by
     ///     <paramref name="resolution" />.
     /// </param>
+    /// <param name="additionalData">
+    ///     Data the frame carries beyond what the visualization needs. Only
+    ///     <see cref="VisualizationDataRequirements.BlockedFaces" /> and
+    ///     <see cref="VisualizationDataRequirements.Permeability" /> have an effect: every in-scope snapshot must carry
+    ///     the matching field, and every cell gets <see cref="VoxelDrawData.BlockedFaces" /> or
+    ///     <see cref="VoxelDrawData.Permeability" />.
+    /// </param>
     /// <returns>A new frame with a fresh <see cref="SimulationDrawData.FrameVersion" />.</returns>
     /// <exception cref="ArgumentException">
-    ///     Two snapshots share a grid position, or <paramref name="rangeOverride" /> is not finite and increasing.
+    ///     Two snapshots share a grid position, <paramref name="rangeOverride" /> is not finite and increasing, or an
+    ///     in-scope snapshot lacks a field that the visualization or <paramref name="additionalData" /> requires.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     ///     No visualization is registered under <paramref name="visualizationId" />.
@@ -142,8 +167,8 @@ public sealed class SimulationFrameBuilder
     /// <remarks>
     ///     The automatic range spans the finite temperature, pressure, or speed values in <paramref name="snapshots" />,
     ///     depending on what the visualization requires. A chunk is reused only when its identity, visualization,
-    ///     mapping revision, and snapshot revision all match and the range is unchanged. A range change therefore
-    ///     remaps every in-scope chunk.
+    ///     mapping revision, snapshot revision and face data all match and the range is unchanged. A range change
+    ///     therefore remaps every in-scope chunk.
     ///     A visualization that requires <see cref="VisualizationDataRequirements.DensityGradient" /> also reads the six
     ///     face neighbors of each chunk. Such a chunk is reused only when its neighbors match the previous frame too.
     ///     Include the neighbor snapshots of the chunks in <paramref name="mappingScope" />, otherwise the voxels at
@@ -158,7 +183,8 @@ public sealed class SimulationFrameBuilder
         bool forceRemap = false,
         int resolution = 32,
         float automaticRangeOffset = 0f,
-        VisualizationRange? rangeOverride = null)
+        VisualizationRange? rangeOverride = null,
+        VisualizationDataRequirements additionalData = VisualizationDataRequirements.None)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
         IReadOnlyCollection<AtmosChunkSnapshot> snapshotList =
@@ -166,6 +192,7 @@ public sealed class SimulationFrameBuilder
 
         var visualization = Visualizations.GetRequired(visualizationId);
         ulong visualizationMappingRevision = visualization.MappingRevision;
+        var faceData = (visualization.RequiredData | additionalData) & FaceDataRequirements;
         bool needsGradient = (visualization.RequiredData & VisualizationDataRequirements.DensityGradient) != 0;
         FlowFieldSet? flowFields = (visualization.RequiredData & FlowFieldRequirements) != 0
             ? FlowFieldSet.Build(snapshotList, mappingScope, _config, needsGradient)
@@ -226,6 +253,7 @@ public sealed class SimulationFrameBuilder
                     previousFrame,
                     visualizationId,
                     visualizationMappingRevision,
+                    faceData,
                     snapshot,
                     identity,
                     out var previousChunk) &&
@@ -240,7 +268,7 @@ public sealed class SimulationFrameBuilder
         }
 
         BuildPendingChunks(
-            pending, chunks, visualization, visualizationMappingRevision, range, flowFields, velocityFields);
+            pending, chunks, visualization, faceData, visualizationMappingRevision, range, flowFields, velocityFields);
 
         var legend = visualization.CreateLegend(activeGasIds, range);
         legend.Range = range;
@@ -264,6 +292,7 @@ public sealed class SimulationFrameBuilder
         List<(AtmosChunkSnapshot Snapshot, ChunkIdentity Identity)> pending,
         Dictionary<Int3, ChunkDrawData> destination,
         IVisualizationMethod visualization,
+        VisualizationDataRequirements faceData,
         ulong visualizationMappingRevision,
         VisualizationRange range,
         FlowFieldSet? flowFields,
@@ -283,6 +312,7 @@ public sealed class SimulationFrameBuilder
                         pending[index].Snapshot,
                         pending[index].Identity,
                         visualization,
+                        faceData,
                         visualizationMappingRevision,
                         range,
                         flowFields,
@@ -302,6 +332,7 @@ public sealed class SimulationFrameBuilder
                     pending[index].Snapshot,
                     pending[index].Identity,
                     visualization,
+                    faceData,
                     visualizationMappingRevision,
                     range,
                     flowFields,
@@ -348,6 +379,8 @@ public sealed class SimulationFrameBuilder
 
         switch (visualization.RangeSource)
         {
+            case VisualizationRangeSource.UnitInterval:
+                return new VisualizationRange(0f, 1f, safeResolution);
             case VisualizationRangeSource.DensityGradientFromZero:
                 float gradient = flowFields?.GetMaximumGradient() ?? 0f;
                 return gradient > 0f
@@ -725,6 +758,57 @@ public sealed class SimulationFrameBuilder
     }
 
     /// <summary>
+    ///     Places a voxel's faces on the sides of its cell in a slice cut along <paramref name="axis" />.
+    /// </summary>
+    /// <param name="axis">The slice axis, matching <see cref="SimulationSliceDrawData.Axis" />.</param>
+    /// <param name="faces">Any combination of voxel faces, such as <see cref="VoxelDrawData.BlockedFaces" />.</param>
+    /// <returns>
+    ///     The cell edges the in-plane faces land on, plus <see cref="SliceCellSides.AlongAxis" /> when either face
+    ///     along the slice axis is set.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis" /> is not a defined axis.</exception>
+    /// <remarks>
+    ///     The U/V mapping is the one the slices use: an X slice has U = z and V = y, a Y slice has U = x and V = z, and
+    ///     a Z slice has U = x and V = y.
+    /// </remarks>
+    /// <example>
+    ///     A blocked +X face is the right-hand edge of its cell in a Z slice and faces the viewer in an X slice:
+    ///     <code>
+    ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.Z, VoxelFaces.PosX); // SliceCellSides.PositiveU
+    ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.X, VoxelFaces.PosX); // SliceCellSides.AlongAxis
+    ///     </code>
+    /// </example>
+    public static SliceCellSides ProjectFacesOntoSlice(SliceAxis axis, VoxelFaces faces)
+    {
+        (VoxelFaces negativeU, VoxelFaces positiveU, VoxelFaces negativeV, VoxelFaces positiveV) = axis switch
+        {
+            SliceAxis.X => (VoxelFaces.NegZ, VoxelFaces.PosZ, VoxelFaces.NegY, VoxelFaces.PosY),
+            SliceAxis.Y => (VoxelFaces.NegX, VoxelFaces.PosX, VoxelFaces.NegZ, VoxelFaces.PosZ),
+            SliceAxis.Z => (VoxelFaces.NegX, VoxelFaces.PosX, VoxelFaces.NegY, VoxelFaces.PosY),
+            _ => throw new ArgumentOutOfRangeException(nameof(axis))
+        };
+
+        var alongAxis = VoxelFaces.All & ~(negativeU | positiveU | negativeV | positiveV);
+        var sides = SliceCellSides.None;
+        if ((faces & negativeU) != 0)
+            sides |= SliceCellSides.NegativeU;
+
+        if ((faces & positiveU) != 0)
+            sides |= SliceCellSides.PositiveU;
+
+        if ((faces & negativeV) != 0)
+            sides |= SliceCellSides.NegativeV;
+
+        if ((faces & positiveV) != 0)
+            sides |= SliceCellSides.PositiveV;
+
+        if ((faces & alongAxis) != 0)
+            sides |= SliceCellSides.AlongAxis;
+
+        return sides;
+    }
+
+    /// <summary>
     ///     Gets the number of slices a chunk has along <paramref name="axis" />.
     /// </summary>
     /// <param name="dimensions">Chunk dimensions.</param>
@@ -746,12 +830,15 @@ public sealed class SimulationFrameBuilder
         AtmosChunkSnapshot snapshot,
         ChunkIdentity identity,
         IVisualizationMethod visualization,
+        VisualizationDataRequirements faceData,
         ulong visualizationMappingRevision,
         VisualizationRange range,
         FlowFieldSet? flowFields,
         VelocityFieldSet? velocityFields)
     {
-        int voxelCount = ValidateSnapshot(snapshot, visualization.RequiredData);
+        int voxelCount = ValidateSnapshot(snapshot, visualization.RequiredData | faceData);
+        bool includeBlockedFaces = (faceData & VisualizationDataRequirements.BlockedFaces) != 0;
+        bool includePermeability = (faceData & VisualizationDataRequirements.Permeability) != 0;
         if (voxelCount == 0)
         {
             return new ChunkDrawData(
@@ -764,6 +851,8 @@ public sealed class SimulationFrameBuilder
                 0,
                 0,
                 0,
+                0,
+                faceData,
                 0);
         }
 
@@ -775,6 +864,7 @@ public sealed class SimulationFrameBuilder
         topologyHash.Add(snapshot.Dimensions.Y);
         topologyHash.Add(snapshot.Dimensions.Z);
         styleHash.Add(visualization.Id);
+        var faceHash = new StableHash64();
 
         int visibleCount = 0;
         bool summarizeGases = (visualization.RequiredData & VisualizationDataRequirements.Gases) != 0;
@@ -810,6 +900,13 @@ public sealed class SimulationFrameBuilder
             float velocityY = hasVelocity ? velocity.Y[index] : float.NaN;
             float velocityZ = hasVelocity ? velocity.Z[index] : float.NaN;
 
+            // Snapshots can be built by hand, so reserved bits are dropped here instead of reaching a renderer.
+            var blockedFaces = includeBlockedFaces
+                ? snapshot.BlockedFaces[index] & VoxelFaces.All
+                : VoxelFaces.None;
+
+            float permeability = includePermeability ? snapshot.Permeability[index] : float.NaN;
+
             var sample = new VoxelSample(
                 localIndex,
                 roomId,
@@ -824,7 +921,9 @@ public sealed class SimulationFrameBuilder
             {
                 Range = range,
                 Density = densities != null ? densities[index] : float.NaN,
-                DensityGradient = gradients != null ? gradients[index] : float.NaN
+                DensityGradient = gradients != null ? gradients[index] : float.NaN,
+                BlockedFaces = blockedFaces,
+                Permeability = permeability
             };
 
             var color = default(ColorRgba);
@@ -843,7 +942,15 @@ public sealed class SimulationFrameBuilder
                 sample.TotalMoles,
                 sample.PrimaryGasId,
                 sample.RoomId,
-                visible ? color : default);
+                visible ? color : default,
+                blockedFaces,
+                permeability);
+
+            if (faceData != VisualizationDataRequirements.None)
+            {
+                faceHash.Add((byte)blockedFaces);
+                faceHash.Add(BitConverter.SingleToUInt32Bits(permeability));
+            }
 
             if (visible)
             {
@@ -866,7 +973,9 @@ public sealed class SimulationFrameBuilder
             topologyHash.Value,
             styleHash.Value,
             visibleCount,
-            surfaceFaceCount);
+            surfaceFaceCount,
+            faceData,
+            faceData == VisualizationDataRequirements.None ? 0 : faceHash.Value);
     }
 
     private static int AddVisibleFaceMasks(
@@ -937,6 +1046,7 @@ public sealed class SimulationFrameBuilder
         SimulationDrawData? previousFrame,
         string visualizationId,
         ulong visualizationMappingRevision,
+        VisualizationDataRequirements faceData,
         AtmosChunkSnapshot snapshot,
         ChunkIdentity identity,
         out ChunkDrawData chunk)
@@ -947,6 +1057,7 @@ public sealed class SimulationFrameBuilder
             chunk.Identity == identity &&
             string.Equals(chunk.VisualizationId, visualizationId, StringComparison.OrdinalIgnoreCase) &&
             chunk.VisualizationMappingRevision == visualizationMappingRevision &&
+            chunk.FaceData == faceData &&
             chunk.SourceRevision == snapshot.Version.Revision)
         {
             return true;
@@ -1050,6 +1161,14 @@ public sealed class SimulationFrameBuilder
         if ((requirements & VisualizationDataRequirements.Velocity) != 0 &&
             !snapshot.HasFields(VelocityFieldSet.RequiredFields))
             throw new ArgumentException("The visualization requires the gas channels and solver arrays.", nameof(snapshot));
+
+        if ((requirements & VisualizationDataRequirements.BlockedFaces) != 0 &&
+            snapshot.BlockedFaces?.Length != voxelCount)
+            throw new ArgumentException("The frame requires a complete blocked-face field.", nameof(snapshot));
+
+        if ((requirements & VisualizationDataRequirements.Permeability) != 0 &&
+            snapshot.Permeability?.Length != voxelCount)
+            throw new ArgumentException("The frame requires a complete permeability field.", nameof(snapshot));
 
         if (snapshot.Gases == null)
             throw new ArgumentException("Snapshot gas channels are not initialized.", nameof(snapshot));

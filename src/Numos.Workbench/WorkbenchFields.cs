@@ -216,8 +216,9 @@ public sealed class WorkbenchField
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`, and a
-///         parametric `moles:&lt;gasId&gt;` (mol) for each gas. Solid voxels and missing chunks read as NaN, except for
+///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`,
+///         `blockedFaces` (the face mask as a number), `permeability`, and a parametric `moles:&lt;gasId&gt;` (mol) for
+///         each gas. Solid voxels and missing chunks read as NaN, except for
 ///         `classification`, which has no value only for a missing chunk.
 ///     </para>
 ///     <para>
@@ -269,6 +270,18 @@ public sealed class WorkbenchFieldRegistry
             AtmosChunkSnapshotFields.VoxelClassification,
             static (in snapshot, index) => snapshot.VoxelRoomMap[index],
             true));
+
+        registry.Register(new WorkbenchField(
+            "blockedFaces",
+            string.Empty,
+            AtmosChunkSnapshotFields.BlockedFaces,
+            static (in snapshot, index) => (float)snapshot.BlockedFaces[index]));
+
+        registry.Register(new WorkbenchField(
+            "permeability",
+            string.Empty,
+            AtmosChunkSnapshotFields.Permeability,
+            static (in snapshot, index) => snapshot.Permeability[index]));
 
         registry.RegisterResolver(static name =>
         {

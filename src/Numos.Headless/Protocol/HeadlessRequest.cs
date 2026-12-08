@@ -53,6 +53,17 @@ internal sealed class HeadlessRequest
     public int? Classification { get; init; }
 
     /// <summary>
+    ///     A face mask for setVoxelBlockedFaces and editRegion: an integer from 0 to 63, or an array of face names
+    ///     such as <c>["NegX", "PosY"]</c>.
+    /// </summary>
+    public JsonElement? BlockedFaces { get; init; }
+
+    /// <summary>
+    ///     A permeability in (0, 1] for setVoxelPermeability and editRegion.
+    /// </summary>
+    public float? Permeability { get; init; }
+
+    /// <summary>
     ///     A <see cref="GasDefinition" /> object for addGas, or an array of <see cref="RegionGasRequest" /> for editRegion.
     /// </summary>
     public JsonElement? Gas { get; init; }

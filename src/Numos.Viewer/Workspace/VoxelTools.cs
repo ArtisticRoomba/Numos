@@ -15,7 +15,17 @@ internal enum VoxelEditTool
     /// <summary>
     ///     Ignites the clicked voxel for one tick with the toolbar's temperature and volume.
     /// </summary>
-    Ignite
+    Ignite,
+
+    /// <summary>
+    ///     Sets, blocks or unblocks the toolbar's faces on each painted air voxel.
+    /// </summary>
+    PaintFaces,
+
+    /// <summary>
+    ///     Gives each painted air voxel the toolbar's permeability.
+    /// </summary>
+    PaintPermeability
 }
 
 /// <summary>
@@ -61,7 +71,9 @@ internal static class VoxelTools
         new(VoxelEditTool.PaintClassification, Icons.Paintbrush, "paint-room-tool"),
         new(VoxelEditTool.PaintGas, Icons.SprayCan, "paint-gas-tool"),
         new(VoxelEditTool.EraseGas, Icons.Eraser, "erase-gas-tool"),
-        new(VoxelEditTool.Ignite, Icons.Flame, "ignite-tool")
+        new(VoxelEditTool.Ignite, Icons.Flame, "ignite-tool"),
+        new(VoxelEditTool.PaintFaces, Icons.BlockedFace, "paint-faces-tool"),
+        new(VoxelEditTool.PaintPermeability, Icons.Grille, "paint-permeability-tool")
     ];
 
     /// <summary>

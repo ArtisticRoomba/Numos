@@ -161,6 +161,10 @@ public static class BuiltInVisualizationIds
     ///     Gets the numerical-schlieren visualization ID.
     /// </summary>
     public const string Schlieren = "schlieren";
+    /// <summary>
+    ///     Gets the permeability visualization ID.
+    /// </summary>
+    public const string Permeability = "permeability";
 }
 
 /// <summary>
@@ -266,6 +270,18 @@ public readonly record struct VoxelSample(
     ///     requires <see cref="VisualizationDataRequirements.DensityGradient" />, or when the voxel has no air.
     /// </summary>
     public float DensityGradient { get; init; } = float.NaN;
+
+    /// <summary>
+    ///     Gets the faces the voxel blocks by its own mask. <see cref="VoxelFaces.None" /> unless the frame requires
+    ///     <see cref="VisualizationDataRequirements.BlockedFaces" />.
+    /// </summary>
+    public VoxelFaces BlockedFaces { get; init; }
+
+    /// <summary>
+    ///     Gets the voxel's permeability, in (0, 1]. NaN unless the frame requires
+    ///     <see cref="VisualizationDataRequirements.Permeability" />.
+    /// </summary>
+    public float Permeability { get; init; } = float.NaN;
 }
 
 /// <summary>
@@ -304,7 +320,16 @@ public enum VisualizationDataRequirements
     /// </summary>
     DensityGradient = 1 << 5,
     /// <summary>
-    ///     Requires every supported source field.
+    ///     Requires each voxel's blocked-face mask.
+    /// </summary>
+    BlockedFaces = 1 << 6,
+    /// <summary>
+    ///     Requires each voxel's permeability.
+    /// </summary>
+    Permeability = 1 << 7,
+    /// <summary>
+    ///     Requires every gas-state field. It leaves out <see cref="BlockedFaces" /> and <see cref="Permeability" />,
+    ///     which a visualization or an overlay asks for by name.
     /// </summary>
     All = Temperature | Pressure | Gases | Velocity | Density | DensityGradient
 }
@@ -333,7 +358,11 @@ public enum VisualizationRangeSource
     /// <summary>
     ///     Spans zero to the largest density gradient magnitude.
     /// </summary>
-    DensityGradientFromZero
+    DensityGradientFromZero,
+    /// <summary>
+    ///     Spans 0 to 1, for a fraction such as the permeability.
+    /// </summary>
+    UnitInterval
 }
 
 /// <summary>
@@ -486,7 +515,7 @@ public sealed class VisualizationRegistry
     /// <summary>
     ///     Creates a registry containing the built-in visualizations, in the order temperature, pressure, gas
     ///     composition, active air, voxel classification, speed, density, velocity x, velocity y, velocity z,
-    ///     schlieren.
+    ///     schlieren, permeability.
     /// </summary>
     /// <param name="config">
     ///     Simulation configuration. The gas-composition visualization reads its gas registry, and the density and
@@ -548,6 +577,16 @@ public sealed class VisualizationRegistry
             static (in VoxelSample sample) => sample.VelocityZ));
 
         registry.Register(new SchlierenVisualization(config));
+        registry.Register(new ThreeStopVisualization(
+            BuiltInVisualizationIds.Permeability,
+            "Permeability",
+            "",
+            VisualizationDataRequirements.Permeability,
+            (new ColorRgba(0.45f, 0.08f, 0.1f), new ColorRgba(0.95f, 0.6f, 0.2f), new ColorRgba(0.85f, 0.9f, 0.95f)),
+            static (in VoxelSample sample) => sample.Permeability,
+            VisualizationRangeSource.UnitInterval,
+            new VisualizationRange(0f, 1f)));
+
         return registry;
     }
 

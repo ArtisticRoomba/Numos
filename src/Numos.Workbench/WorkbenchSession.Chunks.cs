@@ -1,6 +1,8 @@
+using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.SimDrawer;
 
@@ -20,6 +22,40 @@ public readonly record struct VoxelCell(Int3 ChunkPosition, ushort LocalIndex)
     {
         return new VoxelCell(address.Chunk.Position, address.LocalIndex);
     }
+}
+
+/// <summary>
+///     The face data of one voxel, read from the live simulation.
+/// </summary>
+/// <param name="Classification">The voxel's room id. Solid and void voxels always hold open face data.</param>
+/// <param name="BlockedFaces">The faces the voxel blocks by its own mask.</param>
+/// <param name="Permeability">The voxel's permeability, in (0, 1].</param>
+/// <param name="FaceFactors">
+///     The six face factors from <see cref="AtmosSimulation.GetFaceFactor" />, in the order -X, +X, -Y, +Y, -Z, +Z. Each
+///     is in [0, 1] and counts both voxels of the face.
+/// </param>
+public sealed record VoxelFaceState(
+    int Classification,
+    VoxelFaces BlockedFaces,
+    float Permeability,
+    IReadOnlyList<float> FaceFactors);
+
+/// <summary>
+///     The classification and the voxel's own face data, read from the live simulation without the face factors.
+/// </summary>
+/// <param name="Classification">The voxel's room id.</param>
+/// <param name="BlockedFaces">
+///     The faces the voxel blocks by its own mask. Solid and void voxels hold <see cref="VoxelFaces.None" />.
+/// </param>
+/// <param name="Permeability">The voxel's permeability, in (0, 1].</param>
+public readonly record struct VoxelFaceData(int Classification, VoxelFaces BlockedFaces, float Permeability)
+{
+    /// <summary>
+    ///     Whether the voxel is air, which means neither solid nor void. Only air voxels take blocked faces and
+    ///     permeability edits.
+    /// </summary>
+    public bool IsAir =>
+        Classification != VoxelClassification.RoomSolid && Classification != VoxelClassification.RoomVoid;
 }
 
 public sealed partial class WorkbenchSession
@@ -186,6 +222,157 @@ public sealed partial class WorkbenchSession
                 new AtmosChunkHandle(cell.ChunkPosition),
                 cell.LocalIndex,
                 new VoxelClassification(classification)));
+    }
+
+    /// <summary>
+    ///     Sets the blocked faces of one air voxel.
+    /// </summary>
+    public void SetVoxelBlockedFaces(VoxelCell cell, VoxelFaces faces, AtmosSimulationId? simulation = null)
+    {
+        SetVoxelBlockedFaces([cell], faces, simulation);
+    }
+
+    /// <summary>
+    ///     Sets the blocked faces of each distinct voxel in <paramref name="cells" />.
+    /// </summary>
+    /// <returns>The number of distinct voxels edited.</returns>
+    /// <remarks>
+    ///     The edit stops at the first failure. Voxels edited before it keep the new mask.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="faces" /> sets a bit outside <see cref="VoxelFaces.All" />.</exception>
+    /// <exception cref="InvalidOperationException">A voxel is solid or void, or edits are blocked.</exception>
+    public int SetVoxelBlockedFaces(
+        IEnumerable<VoxelCell> cells,
+        VoxelFaces faces,
+        AtmosSimulationId? simulation = null)
+    {
+        return EditVoxels(
+            cells,
+            simulation,
+            $"Set blocked faces {VoxelFaceLabels.Format(faces)} for",
+            (target, cell) => target.SetVoxelBlockedFaces(
+                new AtmosChunkHandle(cell.ChunkPosition),
+                cell.LocalIndex,
+                faces));
+    }
+
+    /// <summary>
+    ///     Sets the permeability of one air voxel.
+    /// </summary>
+    public void SetVoxelPermeability(VoxelCell cell, float permeability, AtmosSimulationId? simulation = null)
+    {
+        SetVoxelPermeability([cell], permeability, simulation);
+    }
+
+    /// <summary>
+    ///     Sets the permeability of each distinct voxel in <paramref name="cells" />.
+    /// </summary>
+    /// <returns>The number of distinct voxels edited.</returns>
+    /// <remarks>
+    ///     The edit stops at the first failure. Voxels edited before it keep the new value.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="permeability" /> fails <see cref="VoxelPermeability.IsValid" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">A voxel is solid or void, or edits are blocked.</exception>
+    public int SetVoxelPermeability(
+        IEnumerable<VoxelCell> cells,
+        float permeability,
+        AtmosSimulationId? simulation = null)
+    {
+        return EditVoxels(
+            cells,
+            simulation,
+            string.Create(CultureInfo.InvariantCulture, $"Set permeability {permeability:G6} for"),
+            (target, cell) => target.SetVoxelPermeability(
+                new AtmosChunkHandle(cell.ChunkPosition),
+                cell.LocalIndex,
+                permeability));
+    }
+
+    /// <summary>
+    ///     Reads the classification, blocked faces and permeability of one voxel.
+    /// </summary>
+    /// <remarks>
+    ///     This skips the face factors and the gas copy of <see cref="GetVoxelFaceState" />. Use the list overload for
+    ///     many voxels, because it copies each chunk's classification once.
+    /// </remarks>
+    /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The local index is outside the chunk.</exception>
+    public VoxelFaceData GetVoxelFaceData(VoxelCell cell, AtmosSimulationId? simulation = null)
+    {
+        return GetVoxelFaceData([cell], simulation)[0];
+    }
+
+    /// <summary>
+    ///     Reads the classification, blocked faces and permeability of each voxel in <paramref name="cells" />.
+    /// </summary>
+    /// <param name="cells">The voxels. Duplicates are read again.</param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
+    /// <returns>One entry per voxel, in the order of <paramref name="cells" />.</returns>
+    /// <remarks>
+    ///     The session copies the classification of each chunk once, then reads each voxel's mask and permeability
+    ///     with <see cref="AtmosSimulation.GetBlockedFaces" /> and <see cref="AtmosSimulation.GetPermeability" />.
+    /// </remarks>
+    /// <exception cref="KeyNotFoundException">A voxel's chunk does not exist.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A local index is outside its chunk.</exception>
+    public VoxelFaceData[] GetVoxelFaceData(IReadOnlyList<VoxelCell> cells, AtmosSimulationId? simulation = null)
+    {
+        ArgumentNullException.ThrowIfNull(cells);
+        var target = RequireSimulation(simulation);
+        var classifications = new Dictionary<Int3, int[]>();
+        var result = new VoxelFaceData[cells.Count];
+        for (int index = 0; index < result.Length; index++)
+        {
+            var cell = cells[index];
+            var handle = new AtmosChunkHandle(cell.ChunkPosition);
+            if (!classifications.TryGetValue(cell.ChunkPosition, out int[]? rooms))
+            {
+                if (!target.TryGetChunkSnapshot(
+                        handle,
+                        default,
+                        AtmosChunkSnapshotFields.VoxelClassification,
+                        out var snapshot))
+                {
+                    throw new InvalidOperationException(
+                        $"Chunk {FormatChunk(cell.ChunkPosition)} returned no classification snapshot.");
+                }
+
+                rooms = snapshot.VoxelRoomMap;
+                classifications.Add(cell.ChunkPosition, rooms);
+            }
+
+            if (cell.LocalIndex >= rooms.Length)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(cells),
+                    $"Voxel {cell.LocalIndex} is outside chunk {FormatChunk(cell.ChunkPosition)}.");
+            }
+
+            result[index] = new VoxelFaceData(
+                rooms[cell.LocalIndex],
+                target.GetBlockedFaces(handle, cell.LocalIndex),
+                target.GetPermeability(handle, cell.LocalIndex));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    ///     Reads the classification, blocked faces, permeability and face factors of one voxel.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The local index is outside the chunk.</exception>
+    public VoxelFaceState GetVoxelFaceState(VoxelCell cell, AtmosSimulationId? simulation = null)
+    {
+        var target = RequireSimulation(simulation);
+        var handle = new AtmosChunkHandle(cell.ChunkPosition);
+        var snapshot = target.GetVoxelSnapshot(handle, cell.LocalIndex);
+        float[] factors = new float[6];
+        for (int slot = 0; slot < factors.Length; slot++)
+            factors[slot] = target.GetFaceFactor(handle, cell.LocalIndex, VoxelFaceDirections.FromSlot(slot));
+
+        return new VoxelFaceState(snapshot.RoomId, snapshot.BlockedFaces, snapshot.Permeability, factors);
     }
 
     /// <summary>

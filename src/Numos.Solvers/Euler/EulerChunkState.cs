@@ -432,6 +432,28 @@ internal sealed class EulerChunkWorkspace
     public byte[] VoidMask = [];
 
     /// <summary>
+    ///     Whether some face of the chunk can be blocked or partly open, because the chunk or a registered neighbour
+    ///     has <see cref="AtmosSolverChunk.HasRestrictedFaces" />. Filled with <see cref="OpenMask" />.
+    /// </summary>
+    /// <remarks>
+    ///     While it is <see langword="false" />, every face that <see cref="OpenMask" /> or <see cref="VoidMask" />
+    ///     marks has the factor 1, and <see cref="FaceFactors" /> holds nothing for the chunk.
+    /// </remarks>
+    public bool RestrictedFaces;
+
+    /// <summary>
+    ///     The face factor <c>k</c> of slot <c>d</c> of voxel <c>v</c> at <c>v * FaceDirections.Count + d</c>,
+    ///     filled by <see cref="EulerFaceTopology.BuildFaceFactors" /> only while <see cref="RestrictedFaces" /> is
+    ///     set.
+    /// </summary>
+    /// <remarks>
+    ///     A face that <see cref="OpenMask" /> or <see cref="VoidMask" /> marks holds a factor in (0, 1]. Every other
+    ///     entry of the chunk's voxels holds 0. The array keeps the size of the largest restricted chunk it served,
+    ///     so it can be longer than the chunk needs.
+    /// </remarks>
+    public Scalar[] FaceFactors = [];
+
+    /// <summary>
     ///     Directions whose inactive neighbour a sweep asked to have activated.
     /// </summary>
     public bool[] WakeRequests = new bool[FaceDirections.Count];
@@ -539,14 +561,36 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Whether <see cref="OpenMask" />, <see cref="VoidMask" />, <see cref="AirMap" />, and
-    ///     <see cref="AirRunLength" /> were built for the attached chunk and neighbours in their current state.
+    ///     Builds <see cref="OpenMask" />, <see cref="VoidMask" />, <see cref="AirMap" />, <see cref="AirRunLength" />,
+    ///     <see cref="RestrictedFaces" />, and <see cref="FaceFactors" /> for the attached chunk and neighbours, and
+    ///     records the geometry key. Call it after <see cref="Prepare" /> and after the neighbour slots are linked.
+    /// </summary>
+    internal void BuildGeometry()
+    {
+        TransportChunk chunk = Chunk;
+        RestrictedFaces = EulerFaceTopology.Build(chunk, NeighborChunks, OpenMask, VoidMask);
+        EulerFaceTopology.BuildAirMap(chunk, AirMap, AirRunLength);
+        if (RestrictedFaces)
+        {
+            int length = chunk.VoxelCount * FaceDirections.Count;
+            if (FaceFactors.Length < length)
+                FaceFactors = new Scalar[length];
+
+            EulerFaceTopology.BuildFaceFactors(chunk, NeighborChunks, OpenMask, VoidMask, FaceFactors);
+        }
+
+        RecordGeometry();
+    }
+
+    /// <summary>
+    ///     Whether the geometry that <see cref="BuildGeometry" /> fills was built for the attached chunk and
+    ///     neighbours in their current state.
     /// </summary>
     /// <remarks>
-    ///     The masks read the chunk's room map and active-air list, the room maps of the neighbours, and which
-    ///     neighbours are registered. The key covers each of them through the chunk reference, its generation,
-    ///     and <see cref="TransportChunk.AirTopologyVersion" /> of the chunk and of every neighbour. Call it after
-    ///     <see cref="Prepare" />, which drops the key when it replaces the arrays.
+    ///     The geometry reads the room map, active-air list, blocked faces and permeabilities of the chunk, the same
+    ///     fields of the neighbours, and which neighbours are registered. The key covers each of them through the
+    ///     chunk reference, its generation, and <see cref="TransportChunk.AirTopologyVersion" /> of the chunk and of
+    ///     every neighbour. Call it after <see cref="Prepare" />, which drops the key when it replaces the arrays.
     /// </remarks>
     internal bool HasGeometryForBinding()
     {

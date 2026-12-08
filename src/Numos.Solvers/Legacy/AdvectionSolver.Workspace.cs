@@ -111,7 +111,7 @@ internal sealed partial class AdvectionSolver
                 BoundaryEligible = ArrayPool<bool>.Shared.Rent(Math.Max(1, activeAirCount));
                 BulkMoleFractions = ArrayPool<Scalar>.Shared.Rent(edgeSlotCount);
                 Capacitance = ArrayPool<MolePerPascal>.Shared.Rent(voxelCount);
-                Diffusion.Initialize(chunk);
+                Diffusion.Initialize(chunk, chunk.Solver.HasRestrictedFaces);
                 EdgeConductance = ArrayPool<MolePerPascal>.Shared.Rent(edgeSlotCount);
                 IncidentConductance = ArrayPool<MolePerPascal>.Shared.Rent(voxelCount);
                 MaximumRelativePressureDeltas = ArrayPool<Scalar>.Shared.Rent(Math.Max(1, activeAirCount));

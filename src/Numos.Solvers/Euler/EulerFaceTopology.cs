@@ -27,6 +27,11 @@ namespace Numos.Solvers.Euler;
 ///         Solid and void voxels carry zero masks. The sweep decides a face from the masks of both cells, so the
 ///         two air cells of a shared face always agree by construction.
 ///     </para>
+///     <para>
+///         A face that <see cref="AtmosSolverChunk.BlockedFaces" /> blocks on either side gets neither bit, also
+///         toward a void neighbour, so it is a wall. When neither the chunk nor a registered neighbour has
+///         <see cref="AtmosSolverChunk.HasRestrictedFaces" />, no mask is read.
+///     </para>
 /// </remarks>
 internal static class EulerFaceTopology
 {
@@ -44,7 +49,43 @@ internal static class EulerFaceTopology
     /// <param name="voidMask">
     ///     Receives the void-face bits, at least <see cref="TransportChunk.VoxelCount" /> long.
     /// </param>
-    internal static void Build(TransportChunk chunk, TransportChunk?[] neighborChunks, byte[] openMask, byte[] voidMask)
+    /// <returns>
+    ///     <see cref="HasRestrictedFaces" /> of the chunk and its neighbours, which says whether the masks honour
+    ///     blocked faces.
+    /// </returns>
+    internal static bool Build(TransportChunk chunk, TransportChunk?[] neighborChunks, byte[] openMask, byte[] voidMask)
+    {
+        if (HasRestrictedFaces(chunk, neighborChunks))
+        {
+            Build<RestrictedFaces>(chunk, neighborChunks, openMask, voidMask);
+            return true;
+        }
+
+        Build<OpenFaces>(chunk, neighborChunks, openMask, voidMask);
+        return false;
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="chunk" /> or a registered neighbour has
+    ///     <see cref="AtmosSolverChunk.HasRestrictedFaces" />, so some face of the chunk can be blocked or partly open.
+    /// </summary>
+    internal static bool HasRestrictedFaces(TransportChunk chunk, TransportChunk?[] neighborChunks)
+    {
+        if (chunk.Solver.HasRestrictedFaces)
+            return true;
+
+        foreach (TransportChunk? neighbor in neighborChunks)
+        {
+            if (neighbor != null && neighbor.Solver.HasRestrictedFaces)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void Build<TFaces>(
+        TransportChunk chunk, TransportChunk?[] neighborChunks, byte[] openMask, byte[] voidMask)
+        where TFaces : struct, IFaceScaling
     {
         Array.Clear(openMask, 0, chunk.VoxelCount);
         Array.Clear(voidMask, 0, chunk.VoxelCount);
@@ -52,6 +93,7 @@ internal static class EulerFaceTopology
         AtmosSolverChunk view = chunk.Solver;
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         ReadOnlySpan<int> rooms = view.Classification;
+        ReadOnlySpan<VoxelFaces> faces = TFaces.IsRestricted ? view.BlockedFaces : default;
         var neighborRooms = new NeighborRoomMaps(neighborChunks);
         int width = chunk.Width;
         int height = chunk.Height;
@@ -68,7 +110,7 @@ internal static class EulerFaceTopology
             byte sink = 0;
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
-                TransportChunk neighborChunk;
+                ReadOnlySpan<VoxelFaces> neighborFaces;
                 ushort neighborIndex;
                 int room;
                 bool onEdge = direction switch
@@ -91,7 +133,7 @@ internal static class EulerFaceTopology
                         4 => -slabStride,
                         _ => slabStride
                     };
-                    neighborChunk = chunk;
+                    neighborFaces = faces;
                     neighborIndex = (ushort)(voxelIndex + step);
                     room = rooms[neighborIndex];
                 }
@@ -101,15 +143,18 @@ internal static class EulerFaceTopology
                     if (across == null)
                         continue;
 
-                    neighborChunk = across;
+                    neighborFaces = TFaces.IsRestricted ? across.Solver.BlockedFaces : default;
                     neighborIndex = NeighborIndexAcrossFace(chunk, voxelIndex, direction);
                     room = neighborRooms[direction][neighborIndex];
                 }
 
+                // The mask test comes before the void test, so a blocked face toward void is a wall and not a sink.
+                if (TFaces.IsRestricted && !IsFaceOpen(faces, voxelIndex, direction, neighborFaces, neighborIndex))
+                    continue;
+
                 if (room == VoxelClassification.RoomVoid)
                     sink |= (byte)(1 << direction);
-                else if (room != VoxelClassification.RoomSolid &&
-                         IsFaceOpen(chunk, voxelIndex, direction, neighborChunk, neighborIndex))
+                else if (room != VoxelClassification.RoomSolid)
                     open |= (byte)(1 << direction);
             }
 
@@ -156,23 +201,80 @@ internal static class EulerFaceTopology
     }
 
     /// <summary>
-    ///     Whether gas may cross the face from an air voxel to an air neighbour, in the same chunk or across a
-    ///     chunk face.
+    ///     Whether neither voxel's mask blocks the face between a voxel and its neighbour, in the same chunk or across
+    ///     a chunk face.
     /// </summary>
-    /// <param name="chunk">The chunk holding <paramref name="voxelIndex" />.</param>
+    /// <param name="faces">
+    ///     The <see cref="AtmosSolverChunk.BlockedFaces" /> of the chunk holding <paramref name="voxelIndex" />.
+    /// </param>
     /// <param name="voxelIndex">The voxel the face belongs to.</param>
     /// <param name="direction">The face's direction slot.</param>
-    /// <param name="neighborChunk">The chunk holding the air voxel on the other side, or <paramref name="chunk" /> for an interior face.</param>
-    /// <param name="neighborIndex">The air voxel on the other side, indexed in <paramref name="neighborChunk" />.</param>
+    /// <param name="neighborFaces">
+    ///     The <see cref="AtmosSolverChunk.BlockedFaces" /> of the chunk holding <paramref name="neighborIndex" />, or
+    ///     <paramref name="faces" /> for an interior face.
+    /// </param>
+    /// <param name="neighborIndex">The voxel on the other side, indexed in its own chunk.</param>
     /// <remarks>
-    ///     Always <see langword="true" />: there are no blocked faces between two air voxels. A per-voxel
-    ///     blocked-face bit set would be consulted here, and nothing else in the sweep inspects the classification
-    ///     of an air-to-air face.
+    ///     The test ignores classification. When neither chunk has <see cref="AtmosSolverChunk.HasRestrictedFaces" />,
+    ///     every mask is <see cref="VoxelFaces.None" />, so the callers skip the test.
     /// </remarks>
     internal static bool IsFaceOpen(
-        TransportChunk chunk, ushort voxelIndex, int direction, TransportChunk neighborChunk, ushort neighborIndex)
+        ReadOnlySpan<VoxelFaces> faces, ushort voxelIndex, int direction, ReadOnlySpan<VoxelFaces> neighborFaces,
+        ushort neighborIndex)
     {
-        return true;
+        return !VoxelFaceDirections.IsFaceBlocked(faces[voxelIndex], neighborFaces[neighborIndex], direction);
+    }
+
+    /// <summary>
+    ///     Fills the face factor <c>k</c> of every face that <paramref name="openMask" /> or
+    ///     <paramref name="voidMask" /> marks, from
+    ///     <see cref="AtmosSolverChunk.GetFaceFactor(int, int, AtmosSolverChunk, int)" />.
+    /// </summary>
+    /// <param name="chunk">The chunk the masks describe.</param>
+    /// <param name="neighborChunks">The neighbours that <see cref="Build" /> read.</param>
+    /// <param name="openMask">The open-face bits that <see cref="Build" /> filled.</param>
+    /// <param name="voidMask">The void-face bits that <see cref="Build" /> filled.</param>
+    /// <param name="faceFactors">
+    ///     Receives the factor of slot <c>d</c> of voxel <c>v</c> at <c>v * FaceDirections.Count + d</c>. It must be
+    ///     at least <see cref="TransportChunk.VoxelCount" /> times <see cref="FaceDirections.Count" /> long. Every
+    ///     other entry is set to 0.
+    /// </param>
+    /// <remarks>
+    ///     A marked face has a factor in (0, 1], and both sides of a shared face hold the same float. When
+    ///     <see cref="Build" /> returns <see langword="false" />, every factor is 1, so the caller skips this method.
+    /// </remarks>
+    internal static void BuildFaceFactors(
+        TransportChunk chunk, TransportChunk?[] neighborChunks, byte[] openMask, byte[] voidMask, Scalar[] faceFactors)
+    {
+        Array.Clear(faceFactors, 0, chunk.VoxelCount * FaceDirections.Count);
+        AtmosSolverChunk view = chunk.Solver;
+        Int3 last = chunk.Dimensions - new Int3(1, 1, 1);
+        foreach (ushort voxelIndex in view.ActiveAirIndices)
+        {
+            int marked = openMask[voxelIndex] | voidMask[voxelIndex];
+            if (marked == 0)
+                continue;
+
+            Int3 position = chunk.GetXyzInt3(voxelIndex);
+            int slotBase = voxelIndex * FaceDirections.Count;
+            for (int direction = 0; direction < FaceDirections.Count; direction++)
+            {
+                if ((marked & (1 << direction)) == 0)
+                    continue;
+
+                if (!IsOnEdge(position, last, direction))
+                {
+                    faceFactors[slotBase + direction] = view.GetFaceFactor(voxelIndex, direction);
+                    continue;
+                }
+
+                // A marked face on the chunk edge always has a registered chunk across it.
+                TransportChunk across = neighborChunks[direction]!;
+                ushort neighborIndex = NeighborIndexAcrossFace(chunk, voxelIndex, direction);
+                faceFactors[slotBase + direction] =
+                    view.GetFaceFactor(voxelIndex, direction, across.Solver, neighborIndex);
+            }
+        }
     }
 
     /// <summary>
@@ -187,14 +289,19 @@ internal static class EulerFaceTopology
     ///     and <see cref="IsFaceOpen" /> holds for the pair.
     /// </returns>
     /// <remarks>
-    ///     This is the test <see cref="Build" /> uses for the open bits of that face, read from the room maps, so it
-    ///     needs no workspace. A void voxel passes nothing on, so a pair with a void side does not count. The result
-    ///     is the same seen from either chunk. The walk stops at the first open pair.
+    ///     This is the test <see cref="Build" /> uses for the open bits of that face, read from the room maps and
+    ///     blocked faces, so it needs no workspace. A void voxel passes nothing on, so a pair with a void side does
+    ///     not count. The result is the same seen from either chunk. The walk stops at the first open pair.
     /// </remarks>
     internal static bool HasOpenFace(TransportChunk chunk, int direction, TransportChunk neighbor)
     {
-        ReadOnlySpan<int> rooms = chunk.Solver.Classification;
-        ReadOnlySpan<int> neighborRooms = neighbor.Solver.Classification;
+        AtmosSolverChunk view = chunk.Solver;
+        AtmosSolverChunk neighborView = neighbor.Solver;
+        ReadOnlySpan<int> rooms = view.Classification;
+        ReadOnlySpan<int> neighborRooms = neighborView.Classification;
+        bool restricted = view.HasRestrictedFaces || neighborView.HasRestrictedFaces;
+        ReadOnlySpan<VoxelFaces> faces = restricted ? view.BlockedFaces : default;
+        ReadOnlySpan<VoxelFaces> neighborFaces = restricted ? neighborView.BlockedFaces : default;
         FacePlane plane = GetFacePlane(chunk, direction);
         for (int outer = 0; outer < plane.OuterCount; outer++)
         {
@@ -206,7 +313,7 @@ internal static class EulerFaceTopology
 
                 ushort neighborIndex = NeighborIndexAcrossFace(chunk, voxelIndex, direction);
                 if (TransportChunk.IsAirRoom(neighborRooms[neighborIndex]) &&
-                    IsFaceOpen(chunk, voxelIndex, direction, neighbor, neighborIndex))
+                    (!restricted || IsFaceOpen(faces, voxelIndex, direction, neighborFaces, neighborIndex)))
                     return true;
             }
         }

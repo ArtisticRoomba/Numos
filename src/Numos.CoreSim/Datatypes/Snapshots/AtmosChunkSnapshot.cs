@@ -1,3 +1,4 @@
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Magnitudo;
 
@@ -51,6 +52,16 @@ public struct AtmosChunkSnapshot
     ///     Gets the room ID for each voxel.
     /// </summary>
     public int[] VoxelRoomMap;
+    /// <summary>
+    ///     Gets the blocked faces of each voxel, or an empty array when <see cref="AtmosChunkSnapshotFields.BlockedFaces" />
+    ///     was not requested.
+    /// </summary>
+    public VoxelFaces[] BlockedFaces;
+    /// <summary>
+    ///     Gets the permeability of each voxel, or an empty array when
+    ///     <see cref="AtmosChunkSnapshotFields.Permeability" /> was not requested.
+    /// </summary>
+    public float[] Permeability;
     /// <summary>
     ///     Gets the number of active air voxels.
     /// </summary>
@@ -119,6 +130,12 @@ public struct AtmosChunkSnapshot
 
             if (SolverArrays != null)
                 available |= AtmosChunkSnapshotFields.SolverArrays;
+
+            if (BlockedFaces is { Length: > 0 })
+                available |= AtmosChunkSnapshotFields.BlockedFaces;
+
+            if (Permeability is { Length: > 0 })
+                available |= AtmosChunkSnapshotFields.Permeability;
         }
 
         return (available & fields) == fields;

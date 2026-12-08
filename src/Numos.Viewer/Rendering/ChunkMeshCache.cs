@@ -154,6 +154,45 @@ internal sealed class ChunkMeshCache : IDisposable
     }
 
     /// <summary>
+    ///     Draws the blocked-face slabs of <paramref name="frame" /> from cached meshes. Call it after
+    ///     <see cref="Draw" /> for the same frame, inside the same raylib 3D mode.
+    /// </summary>
+    /// <param name="frame">Frame to draw. Chunks that its visualization did not map are skipped.</param>
+    /// <param name="focusedChunk">When set, only this chunk's slabs are drawn.</param>
+    /// <remarks>
+    ///     A chunk's slab mesh is rebuilt only when its identity, <see cref="ChunkDrawData.FaceData" /> or
+    ///     <see cref="ChunkDrawData.FaceDataVersion" /> changes. Slabs are few next to the voxel faces, so they skip
+    ///     the vertex budget.
+    /// </remarks>
+    public void DrawBlockedFaces(SimulationDrawData frame, ChunkIdentity? focusedChunk)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_hasMaterial)
+            return;
+
+        foreach (var chunk in frame.Chunks.Values)
+        {
+            if (!frame.HasCurrentVisualizationMapping(chunk) ||
+                focusedChunk.HasValue && chunk.Identity != focusedChunk.Value ||
+                !_entries.TryGetValue(chunk.ChunkPosition, out var entry))
+            {
+                continue;
+            }
+
+            if (!entry.PanesBuilt ||
+                entry.PaneIdentity != chunk.Identity ||
+                entry.PaneFaceData != chunk.FaceData ||
+                entry.PaneFaceDataVersion != chunk.FaceDataVersion)
+            {
+                BuildPanes(entry, chunk);
+            }
+
+            entry.PaneMesh?.Draw(_material);
+        }
+    }
+
+    /// <summary>
     ///     Frees every mesh and the material. Call it before the raylib window closes.
     /// </summary>
     public void Dispose()
@@ -163,7 +202,10 @@ internal sealed class ChunkMeshCache : IDisposable
 
         _disposed = true;
         foreach (var entry in _entries.Values)
+        {
             entry.Mesh?.Dispose();
+            entry.PaneMesh?.Dispose();
+        }
 
         _entries.Clear();
         if (_hasMaterial)
@@ -244,6 +286,33 @@ internal sealed class ChunkMeshCache : IDisposable
         entry.Transparent = transparent;
     }
 
+    private static void BuildPanes(Entry entry, ChunkDrawData chunk)
+    {
+        entry.PaneMesh?.Dispose();
+        entry.PaneMesh = null;
+        int vertices = BlockedFacePaneBuilder.CountVertices(chunk);
+        if (vertices > 0)
+        {
+            float[] positions = ArrayPool<float>.Shared.Rent(vertices * 3);
+            byte[] colors = ArrayPool<byte>.Shared.Rent(vertices * 4);
+            try
+            {
+                BlockedFacePaneBuilder.Write(chunk, positions, colors);
+                entry.PaneMesh = GpuMesh.Upload(positions, colors, vertices);
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(positions);
+                ArrayPool<byte>.Shared.Return(colors);
+            }
+        }
+
+        entry.PanesBuilt = true;
+        entry.PaneIdentity = chunk.Identity;
+        entry.PaneFaceData = chunk.FaceData;
+        entry.PaneFaceDataVersion = chunk.FaceDataVersion;
+    }
+
     private void EvictMissing(SimulationDrawData frame)
     {
         _evicted.Clear();
@@ -256,6 +325,7 @@ internal sealed class ChunkMeshCache : IDisposable
         foreach (var position in _evicted)
         {
             _entries[position].Mesh?.Dispose();
+            _entries[position].PaneMesh?.Dispose();
             _entries.Remove(position);
         }
     }
@@ -282,6 +352,11 @@ internal sealed class ChunkMeshCache : IDisposable
         public bool IsBuilt;
         public ChunkIdentity Identity;
         public GpuMesh? Mesh;
+        public bool PanesBuilt;
+        public ChunkIdentity PaneIdentity;
+        public VisualizationDataRequirements PaneFaceData;
+        public ulong PaneFaceDataVersion;
+        public GpuMesh? PaneMesh;
         public ulong StyleVersion;
         public ulong TopologyVersion;
         public bool Transparent;

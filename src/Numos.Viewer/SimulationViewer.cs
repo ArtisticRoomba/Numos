@@ -106,9 +106,11 @@ public partial class SimulationViewer : IDisposable
     private int _programSettingsTab;
     private bool _requestExit;
     private VoxelAddress? _selectedCell;
+    private bool _show2DBlockedFaces;
     private bool _show2DChunkOutlines;
     private bool _show2DVelocityArrows;
     private bool _show2DVoxelOutlines = true;
+    private bool _show3DBlockedFaces;
     private bool _show3DChunkOutlines;
     private bool _show3DVelocityArrows;
     private bool _show3DViewport = true;
@@ -1170,7 +1172,8 @@ public partial class SimulationViewer : IDisposable
             _show3DVoxelOutlines,
             _transparent3DVoxels,
             _show3DVelocityArrows,
-            _velocityArrowScaleSeconds);
+            _velocityArrowScaleSeconds,
+            _show3DBlockedFaces);
     }
 
     private Render2DStyleOptions Get2DRenderStyleOptions()
@@ -1180,16 +1183,24 @@ public partial class SimulationViewer : IDisposable
             _show2DVoxelOutlines,
             _transparent2DVoxels,
             _show2DVelocityArrows,
-            _velocityArrowScaleSeconds);
+            _velocityArrowScaleSeconds,
+            _show2DBlockedFaces);
+    }
+
+    private VisualizationDataRequirements GetOverlayData()
+    {
+        return RenderOverlayData.Get(Get3DRenderStyleOptions(), Get2DRenderStyleOptions());
     }
 
     /// <summary>
-    ///     Fields the visualization needs, plus velocity whenever either viewport draws arrows: the arrows read
-    ///     <see cref="VoxelDrawData.VelocityX" /> and friends, which are NaN unless the snapshot carried them.
+    ///     Fields the visualization and the face overlays need, plus velocity whenever either viewport draws arrows:
+    ///     the arrows read <see cref="VoxelDrawData.VelocityX" /> and friends, which are NaN unless the snapshot carried
+    ///     them.
     /// </summary>
     private AtmosChunkSnapshotFields GetDrawSnapshotFields()
     {
-        var fields = _document.FrameBuilder?.GetRequiredSnapshotFields(_currentVisualizationId) ?? AtmosChunkSnapshotFields.All;
+        var fields = _document.FrameBuilder?.GetRequiredSnapshotFields(_currentVisualizationId, GetOverlayData()) ??
+                     AtmosChunkSnapshotFields.All;
         if (_show3DVelocityArrows || _show2DVelocityArrows)
             fields |= SimulationFrameBuilder.VelocitySnapshotFields;
 

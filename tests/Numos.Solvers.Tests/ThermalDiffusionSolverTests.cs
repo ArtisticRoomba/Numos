@@ -164,6 +164,48 @@ public sealed class ThermalDiffusionSolverTests
         Assert.That(after.Temperature[neighbor], Is.GreaterThan(300f));
     }
 
+    /// <summary>
+    ///     A blocked face between two air voxels conducts no heat in the scatter and the gather form, on every axis,
+    ///     whichever voxel stores the mask. A face at half permeability conducts the same heat as an open face.
+    /// </summary>
+    [Test]
+    public void Solve_BlockedFaceConductsNothing_AndAPartialFaceConductsInFull(
+        [Values(0, 1, 2)] int axis, [Values(1, int.MaxValue)] int awakeChunkCount)
+    {
+        var config = new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f });
+        int[] size = [1, 1, 1];
+        size[axis] = 2;
+
+        // Slot 2 * axis + 1 is the positive face of the axis, and slot 2 * axis its negative face.
+        var positive = (VoxelFaces)(1 << (2 * axis + 1));
+        var negative = (VoxelFaces)(1 << (2 * axis));
+        float[] open = SolvePair(_ => { });
+        float[] partial = SolvePair(h => h.Simulation.SetVoxelPermeability(h.Chunk, 1, 0.5f));
+        float[] maskOnWarm = SolvePair(h => h.Simulation.SetVoxelBlockedFaces(h.Chunk, 0, positive));
+        float[] maskOnCold = SolvePair(h => h.Simulation.SetVoxelBlockedFaces(h.Chunk, 1, negative));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(open[0], Is.LessThan(400f), "the open face must conduct, or the test proves nothing");
+            Assert.That(partial, Is.EqualTo(open));
+            Assert.That(maskOnWarm, Is.EqualTo(new[] { 400f, 300f }));
+            Assert.That(maskOnCold, Is.EqualTo(new[] { 400f, 300f }));
+        }
+
+        float[] SolvePair(Action<SingleChunkHarness> edit)
+        {
+            using var harness = new SingleChunkHarness(config, size[0], size[1], size[2]);
+            harness.Simulation.AddGasToVoxel(harness.Chunk, 0, 0, 10f, 400f);
+            harness.Simulation.AddGasToVoxel(harness.Chunk, 1, 0, 10f, 300f);
+            edit(harness);
+            var events = new ushort[2];
+            harness.Run((context, chunk) =>
+                ThermalDiffusionSolver.Solve(chunk, Tables(context), events, awakeChunkCount, 1f));
+
+            return harness.Capture().Temperature;
+        }
+    }
+
     private static void BuildUniformChunk(SingleChunkHarness harness, float temperature, bool solidVoxel)
     {
         AtmosSimulation simulation = harness.Simulation;

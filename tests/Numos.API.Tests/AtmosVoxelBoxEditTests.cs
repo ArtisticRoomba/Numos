@@ -326,6 +326,10 @@ public sealed class AtmosVoxelBoxEditTests
             new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, 1f)], GasTemperatureK = -5f })
             .SetName("NegativeGasTemperature");
 
+        yield return new TestCaseData(
+            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { BlockedFaces = (VoxelFaces)0b1000_0000 })
+            .SetName("ReservedFaceBit");
+
     }
 
     [TestCaseSource(nameof(InvalidEdits))]

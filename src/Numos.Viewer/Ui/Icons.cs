@@ -16,7 +16,7 @@ internal static class Icons
     /// <summary>
     ///     Last codepoint of the icon block.
     /// </summary>
-    public const ushort Last = 0xE02A;
+    public const ushort Last = 0xE02C;
 
     /// <summary>
     ///     Number of icons on the sheet.
@@ -87,4 +87,6 @@ internal static class Icons
     public const string Trash2 = "\uE028";
     public const string Loader = "\uE029";
     public const string LogOut = "\uE02A";
+    public const string BlockedFace = "\uE02B";
+    public const string Grille = "\uE02C";
 }

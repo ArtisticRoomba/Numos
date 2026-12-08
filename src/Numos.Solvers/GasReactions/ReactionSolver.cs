@@ -4,6 +4,7 @@ using System.Numerics.Tensors;
 using Numos.API;
 using Numos.Collections;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Solvers.Transport;
@@ -586,7 +587,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     /// <param name="chunks">The chunks of the simulation, for the neighbor lookup.</param>
     /// <param name="index">The chunk whose voxels receive ignition from their neighbors.</param>
     /// <param name="tables">Supplies the seed fraction.</param>
-    private static void TransferIgnition(AtmosSolverChunks chunks, int index, ReactionTables tables)
+    /// <remarks>
+    ///     A donor behind a blocked face does not count. A face with a permeability below 1 lets the flame through.
+    /// </remarks>
+    internal static void TransferIgnition(AtmosSolverChunks chunks, int index, ReactionTables tables)
     {
         // TODO: This currently finds donors from neighbours, it should really find neighbours from donors
         // This is not trivial with parralisation in mind
@@ -603,6 +607,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         FlatArray<Kelvin> ignitedVolumeTemps = chunk.Get(ReactionIgnition.Fields.IgnitedVolumeTemperature);
         ReadOnlySpan<Kelvin> temperatures = chunk.Temperature;
         Int3 dimensions = chunk.Dimensions;
+        bool restricted = chunk.HasRestrictedFaces;
+        ReadOnlySpan<VoxelFaces> blockedFaces = chunk.BlockedFaces;
         bool seeded = false;
 
         for (int activeIndex = 0; activeIndex < activeAir.Length; activeIndex++)
@@ -619,12 +625,19 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             {
                 // TODO: This is a bad way to do this, it should do something similar to advection
                 Int3 direction = Int3.CardinalOffsets[face];
+
+                // CardinalOffsets lists +X, -X, +Y, -Y, +Z, -Z, so flipping the low bit gives the direction slot.
+                int slot = face ^ 1;
                 Int3 neighborPosition = position + direction;
                 if (neighborPosition.IsWithin(dimensions))
                 {
                     // Interior faces skip the per-chunk array lookups.
                     int neighborIndex = ignitionPercents.GetIndexUnsafe(neighborPosition);
                     if (!(ignitionPercents[neighborIndex] >= 1f))
+                        continue;
+
+                    if (restricted &&
+                        VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxelIndex], blockedFaces[neighborIndex], slot))
                         continue;
 
                     donorCount++;
@@ -644,6 +657,11 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 Int3 neighborDimensions = neighborPercents.Dimensions;
                 int wrappedIndex = neighborPercents.GetIndexUnsafe((neighborPosition + neighborDimensions) % neighborDimensions);
                 if (!(neighborPercents[wrappedIndex] >= 1f))
+                    continue;
+
+                if ((restricted || neighbor.HasRestrictedFaces) &&
+                    VoxelFaceDirections.IsFaceBlocked(
+                        blockedFaces[voxelIndex], neighbor.BlockedFaces[wrappedIndex], slot))
                     continue;
 
                 FlatArray<Kelvin> neighborTemps = neighbor.Get(ReactionIgnition.Fields.IgnitedVolumeTemperature);

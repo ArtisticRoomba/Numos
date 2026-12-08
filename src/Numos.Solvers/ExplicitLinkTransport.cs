@@ -24,6 +24,8 @@ namespace Numos.Solvers;
 ///         A link is a duct. It carries mass and the energy that mass holds, never momentum.
 ///         Gas requests scale with the link's area fraction, so a half-open hatch moves half of what a full face
 ///         moves under the same pressure difference.
+///         They also scale by <see cref="VoxelPermeability.FaceFactor" /> of the two endpoints' permeabilities.
+///         A mixture cell counts as open, and the endpoints' blocked faces do not apply to a link.
 ///         Conduction through <see cref="ExplicitLinkFlags.ThermalTransport" /> is not scaled.
 ///         The conductance law is a heat-capacity-bounded relaxation and not an area-based flux.
 ///         Shrinking it with the opening is a separate modeling question.
@@ -384,11 +386,14 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 
             ReadOnlySpan<Kelvin> temperatures = chunk.Temperature;
             ReadOnlySpan<int> rooms = chunk.Classification;
+            bool restricted = chunk.HasRestrictedFaces;
+            ReadOnlySpan<float> permeability = chunk.Permeability;
             for (int cellIndex = first; cellIndex >= 0; cellIndex = nextChunkCell[cellIndex])
             {
                 ref Endpoint endpoint = ref cells[cellIndex];
                 endpoint.Temperature = config.GetValidatedTemp(temperatures[endpoint.Voxel]);
                 endpoint.CanTransport = TransportChunk.IsAirRoom(rooms[endpoint.Voxel]);
+                endpoint.Permeability = restricted ? permeability[endpoint.Voxel] : VoxelPermeability.Open;
             }
         }
 
@@ -417,6 +422,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             endpoint.Temperature = config.GetValidatedTemp(storage.Temperature[voxel]);
             endpoint.HeatCapacity = heatCapacity;
             endpoint.CanTransport = storage.IsAir(voxel);
+            endpoint.Permeability = VoxelPermeability.Open;
         }
     }
 
@@ -449,6 +455,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             if (!first.CanTransport || !second.CanTransport)
                 continue;
 
+            areaFraction *= VoxelPermeability.FaceFactor(first.Permeability, second.Permeability);
             int firstOffset = edge.First * gasCount;
             int secondOffset = edge.Second * gasCount;
             int edgeOffset = edgeIndex * gasCount;
@@ -841,6 +848,12 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         ///     Whether the cell is air, and not solid or void.
         /// </summary>
         internal bool CanTransport;
+
+        /// <summary>
+        ///     The voxel's <see cref="AtmosSolverChunk.Permeability" />, or <see cref="VoxelPermeability.Open" /> for a
+        ///     mixture cell.
+        /// </summary>
+        internal float Permeability;
 
         internal readonly AtmosTransferCell CreateTransferCell()
         {

@@ -6,8 +6,54 @@ using Numos.Maths;
 
 namespace Numos.CoreSim;
 
+/// <summary>
+///     What a classification edit does with the gas of a voxel that turns solid or void.
+/// </summary>
+internal enum GasDisplacement : byte
+{
+    /// <summary>
+    ///     Delete the gas.
+    /// </summary>
+    Delete
+}
+
 internal sealed partial class AtmosKernel
 {
+    /// <summary>
+    ///     Which voxels of a local box a classification edit covers.
+    /// </summary>
+    private enum ClassificationShape : byte
+    {
+        /// <summary>
+        ///     Every voxel of the chunk, stored with one
+        ///     <see cref="AtmosChunk.SetChunkClassification(VoxelClassification)" /> call.
+        /// </summary>
+        Chunk,
+
+        /// <summary>
+        ///     Every voxel of the box.
+        /// </summary>
+        Box,
+
+        /// <summary>
+        ///     The voxels on the outer faces of the box. The Z faces count only when the box has more than one layer.
+        /// </summary>
+        Shell
+    }
+
+    [Flags]
+    private enum ChunkFaces : byte
+    {
+        None = 0,
+        NegX = 1,
+        PosX = 2,
+        NegY = 4,
+        PosY = 8,
+        NegZ = 16,
+        PosZ = 32,
+        All = NegX | PosX | NegY | PosY | NegZ | PosZ
+    }
+
     /// <summary>
     ///     Gets the number of chunks currently registered with the kernel.
     /// </summary>
@@ -281,6 +327,8 @@ internal sealed partial class AtmosKernel
             position,
             localVoxelIndex,
             chunk.VoxelRoomMap[localVoxelIndex],
+            chunk.BlockedFaces[localVoxelIndex],
+            chunk.Permeability[localVoxelIndex],
             chunk.TotalPressure[localVoxelIndex],
             chunk.Temperature[localVoxelIndex],
             gases);
@@ -373,16 +421,19 @@ internal sealed partial class AtmosKernel
     /// </summary>
     /// <param name="position">The target chunk's grid position.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
-    /// <remarks>If the chunk is awake, its active-voxel topology is rebuilt immediately.</remarks>
+    /// <remarks>
+    ///     A change between air, solid and void wakes the chunk and its face neighbours, as
+    ///     <see cref="ApplyClassification" /> describes.
+    /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
     internal void SetChunkClassification(Int3 position, VoxelClassification classification)
     {
         lock (StateGate)
         {
             var chunk = GetChunk(position);
-            chunk.SetChunkClassification(classification);
-            RebuildActiveTopology(chunk);
-            chunk.MarkChanged();
+            ApplyClassification(
+                chunk, ClassificationShape.Chunk, default, default, classification, GasDisplacement.Delete);
+
             if (ShouldRecord) RecordOperation(new SetChunkClassificationOperation(position, classification));
         }
     }
@@ -393,7 +444,8 @@ internal sealed partial class AtmosKernel
     /// <remarks>
     ///     X and Y faces are always included. Z faces are included only for chunks with more than one
     ///     layer, since sealing a single-layer chunk's only Z layer would classify every voxel in it
-    ///     rather than just its perimeter.
+    ///     rather than just its perimeter. A change between air, solid and void wakes the chunk and its face
+    ///     neighbours, as <see cref="ApplyClassification" /> describes.
     /// </remarks>
     internal void SetChunkBoundaryClassification(Int3 position, VoxelClassification classification)
     {
@@ -401,24 +453,14 @@ internal sealed partial class AtmosKernel
         {
             var chunk = GetChunk(position);
             var dimensions = chunk.Dimensions;
+            ApplyClassification(
+                chunk,
+                ClassificationShape.Shell,
+                Int3.Zero,
+                new Int3(dimensions.X - 1, dimensions.Y - 1, dimensions.Z - 1),
+                classification,
+                GasDisplacement.Delete);
 
-            for (int z = 0; z < dimensions.Z; z++)
-            for (int y = 0; y < dimensions.Y; y++)
-            for (int x = 0; x < dimensions.X; x++)
-            {
-                bool isBoundary =
-                    x == 0 ||
-                    x == dimensions.X - 1 ||
-                    y == 0 ||
-                    y == dimensions.Y - 1 ||
-                    dimensions.Z > 1 && (z == 0 || z == dimensions.Z - 1);
-
-                if (isBoundary)
-                    chunk.SetVoxelClassification(chunk.GetIndex(new Int3(x, y, z)), classification);
-            }
-
-            RebuildActiveTopology(chunk);
-            chunk.MarkChanged();
             if (ShouldRecord) RecordOperation(new SetChunkBoundaryClassificationOperation(position, classification));
         }
     }
@@ -429,7 +471,10 @@ internal sealed partial class AtmosKernel
     /// <param name="position">The target chunk's grid position.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
-    /// <remarks>If the chunk is awake, its active-voxel topology is rebuilt immediately.</remarks>
+    /// <remarks>
+    ///     A change between air, solid and void wakes the chunk and its face neighbours, as
+    ///     <see cref="ApplyClassification" /> describes.
+    /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
     internal void SetVoxelClassification(
@@ -440,9 +485,8 @@ internal sealed partial class AtmosKernel
         {
             var chunk = GetChunk(position);
             ValidateVoxelIndex(chunk, localVoxelIndex);
-            chunk.SetVoxelClassification(localVoxelIndex, classification);
-            RebuildActiveTopology(chunk);
-            chunk.MarkChanged();
+            var voxel = chunk.GetXyzInt3(localVoxelIndex);
+            ApplyClassification(chunk, ClassificationShape.Box, voxel, voxel, classification, GasDisplacement.Delete);
             if (ShouldRecord) RecordOperation(new SetVoxelClassificationOperation(position, localVoxelIndex, classification));
         }
     }
@@ -466,6 +510,366 @@ internal sealed partial class AtmosKernel
             var chunk = GetChunk(position);
             SetVoxelClassification(position, GetValidatedVoxelIndex(chunk, x, y, z), classification);
         }
+    }
+
+    /// <summary>
+    ///     Stores the blocked faces of one air voxel addressed by its flat local index, and records the edit.
+    /// </summary>
+    /// <param name="position">The target chunk's grid position.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="faces">The mask to store.</param>
+    /// <remarks>
+    ///     The edit is recorded even when the mask does not change. A change wakes the chunk and each sleeping
+    ///     neighbour chunk across a changed face on the chunk edge.
+    /// </remarks>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="faces" /> sets a reserved bit.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void.</exception>
+    internal void SetVoxelBlockedFaces(Int3 position, ushort localVoxelIndex, VoxelFaces faces)
+    {
+        VoxelFaceDirections.ThrowIfInvalid(faces, nameof(faces));
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            ValidateVoxelIndex(chunk, localVoxelIndex);
+            if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[localVoxelIndex]))
+            {
+                throw new InvalidOperationException(
+                    "Only an air voxel can block faces. A solid or void voxel always has none.");
+            }
+
+            if (ApplyBlockedFaces(chunk, localVoxelIndex, faces, out var edgeFaces))
+            {
+                chunk.KeepAwake();
+                WakeSleepingNeighbors(position, edgeFaces);
+            }
+
+            chunk.MarkChanged();
+            if (ShouldRecord) RecordOperation(new SetVoxelBlockedFacesOperation(position, localVoxelIndex, faces));
+        }
+    }
+
+    /// <summary>
+    ///     Stores the blocked faces of one air voxel addressed by local coordinates, and records the edit.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A local coordinate is outside the chunk, or <paramref name="faces" /> sets a reserved bit.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void.</exception>
+    internal void SetVoxelBlockedFaces(Int3 position, int x, int y, int z, VoxelFaces faces)
+    {
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            SetVoxelBlockedFaces(position, GetValidatedVoxelIndex(chunk, x, y, z), faces);
+        }
+    }
+
+    /// <summary>
+    ///     Reads the blocked faces of one voxel.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    internal VoxelFaces GetBlockedFaces(Int3 position, ushort localVoxelIndex)
+    {
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            ValidateVoxelIndex(chunk, localVoxelIndex);
+            return chunk.BlockedFaces[localVoxelIndex];
+        }
+    }
+
+    /// <summary>
+    ///     Stores the permeability of one air voxel addressed by its flat local index, and records the edit.
+    /// </summary>
+    /// <param name="position">The target chunk's grid position.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="permeability">The permeability to store.</param>
+    /// <remarks>
+    ///     The edit is recorded even when the value does not change. A change wakes the chunk and the sleeping
+    ///     neighbour chunk across each chunk edge that the voxel sits on, because the value affects all six faces.
+    /// </remarks>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="permeability" /> fails
+    ///     <see cref="VoxelPermeability.IsValid" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void.</exception>
+    internal void SetVoxelPermeability(Int3 position, ushort localVoxelIndex, float permeability)
+    {
+        VoxelPermeability.ThrowIfInvalid(permeability, nameof(permeability));
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            ValidateVoxelIndex(chunk, localVoxelIndex);
+            if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[localVoxelIndex]))
+            {
+                throw new InvalidOperationException(
+                    "Only an air voxel can have a permeability. A solid or void voxel is always open.");
+            }
+
+            if (ApplyPermeability(chunk, localVoxelIndex, permeability, out var edgeFaces))
+            {
+                chunk.KeepAwake();
+                WakeSleepingNeighbors(position, edgeFaces);
+            }
+
+            chunk.MarkChanged();
+            if (ShouldRecord) RecordOperation(new SetVoxelPermeabilityOperation(position, localVoxelIndex, permeability));
+        }
+    }
+
+    /// <summary>
+    ///     Stores the permeability of one air voxel addressed by local coordinates, and records the edit.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A local coordinate is outside the chunk, or <paramref name="permeability" /> fails
+    ///     <see cref="VoxelPermeability.IsValid" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void.</exception>
+    internal void SetVoxelPermeability(Int3 position, int x, int y, int z, float permeability)
+    {
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            SetVoxelPermeability(position, GetValidatedVoxelIndex(chunk, x, y, z), permeability);
+        }
+    }
+
+    /// <summary>
+    ///     Reads the permeability of one voxel.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    internal float GetPermeability(Int3 position, ushort localVoxelIndex)
+    {
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            ValidateVoxelIndex(chunk, localVoxelIndex);
+            return chunk.Permeability[localVoxelIndex];
+        }
+    }
+
+    /// <summary>
+    ///     Returns the factor of the face between one voxel and its neighbour in one direction, across a chunk edge
+    ///     when the face lies on one.
+    /// </summary>
+    /// <param name="position">The chunk's grid position.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="face">Exactly one face of the voxel.</param>
+    /// <returns>
+    ///     The factor from <see cref="VoxelFaceRule.GetFaceFactor" />, or 0 when the neighbour lies in a chunk that is
+    ///     not registered.
+    /// </returns>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentException"><paramref name="face" /> is not exactly one face.</exception>
+    internal float GetFaceFactor(Int3 position, ushort localVoxelIndex, VoxelFaces face)
+    {
+        int slot = face switch
+        {
+            VoxelFaces.NegX or VoxelFaces.PosX or VoxelFaces.NegY or VoxelFaces.PosY or VoxelFaces.NegZ
+                or VoxelFaces.PosZ => face.ToSlot(),
+            _ => throw new ArgumentException("Exactly one face must be set.", nameof(face))
+        };
+
+        lock (StateGate)
+        {
+            var chunk = GetChunk(position);
+            ValidateVoxelIndex(chunk, localVoxelIndex);
+            if (VoxelFaceRule.TryGetInChunkNeighbor(chunk, localVoxelIndex, slot, out ushort neighborIndex))
+                return VoxelFaceRule.GetFaceFactor(chunk, localVoxelIndex, chunk, neighborIndex, slot);
+
+            var direction = NeighborResolution.NeighborDirections[slot];
+            if (!_chunkMap.TryGetValue(position + direction, out var neighborChunk))
+                return 0f;
+
+            // The neighbour sits on the opposite edge of its own chunk, at the same coordinates on the other two axes.
+            var voxel = chunk.GetXyzInt3(localVoxelIndex);
+            var neighborDimensions = neighborChunk.Dimensions;
+            var neighbor = new Int3(
+                WrapAcrossEdge(voxel.X, direction.X, neighborDimensions.X),
+                WrapAcrossEdge(voxel.Y, direction.Y, neighborDimensions.Y),
+                WrapAcrossEdge(voxel.Z, direction.Z, neighborDimensions.Z));
+
+            if (!neighbor.IsWithin(neighborDimensions))
+                return 0f;
+
+            return VoxelFaceRule.GetFaceFactor(chunk, localVoxelIndex, neighborChunk, neighborChunk.GetIndexUnsafe(neighbor), slot);
+        }
+    }
+
+    private static int WrapAcrossEdge(int coordinate, int step, int neighborSize)
+    {
+        return step switch
+        {
+            < 0 => neighborSize - 1,
+            > 0 => 0,
+            _ => coordinate
+        };
+    }
+
+    /// <summary>
+    ///     Stores the permeability of one air voxel. The single-voxel setter and the box edit both use it.
+    /// </summary>
+    /// <param name="chunk">The chunk that holds the voxel.</param>
+    /// <param name="index">The flat index of an air voxel.</param>
+    /// <param name="permeability">A validated permeability.</param>
+    /// <param name="edgeFaces">
+    ///     The chunk edges the voxel sits on when the value changed. The neighbour chunk across each one must wake,
+    ///     because the flow across every face of the voxel changes.
+    /// </param>
+    /// <returns><see langword="true" /> when the value changed. The caller then wakes the chunk.</returns>
+    private static bool ApplyPermeability(AtmosChunk chunk, ushort index, float permeability, out ChunkFaces edgeFaces)
+    {
+        if (!chunk.SetPermeability(index, permeability))
+        {
+            edgeFaces = ChunkFaces.None;
+            return false;
+        }
+
+        var voxel = chunk.GetXyzInt3(index);
+        edgeFaces = GetChunkFaces(chunk.Dimensions, voxel.X, voxel.Y, voxel.Z);
+        return true;
+    }
+
+    /// <summary>
+    ///     Stores the blocked faces of one air voxel. The single-voxel setter and the box edit both use it.
+    /// </summary>
+    /// <param name="chunk">The chunk that holds the voxel.</param>
+    /// <param name="index">The flat index of an air voxel.</param>
+    /// <param name="faces">A validated mask.</param>
+    /// <param name="edgeFaces">
+    ///     The changed faces that lie on the chunk edge. The neighbour chunk across each one must wake, because the flow
+    ///     across that face changes.
+    /// </param>
+    /// <returns><see langword="true" /> when the mask changed. The caller then wakes the chunk.</returns>
+    private static bool ApplyBlockedFaces(AtmosChunk chunk, ushort index, VoxelFaces faces, out ChunkFaces edgeFaces)
+    {
+        var previous = chunk.BlockedFaces[index];
+        if (!chunk.SetBlockedFaces(index, faces))
+        {
+            edgeFaces = ChunkFaces.None;
+            return false;
+        }
+
+        // ChunkFaces and VoxelFaces share the bit layout, so the changed bits select the chunk faces directly.
+        var voxel = chunk.GetXyzInt3(index);
+        edgeFaces = (ChunkFaces)(byte)(previous ^ faces) & GetChunkFaces(chunk.Dimensions, voxel.X, voxel.Y, voxel.Z);
+        return true;
+    }
+
+    /// <summary>
+    ///     Assigns a classification to a region of one chunk. Every classification edit runs through this method,
+    ///     replayed ones included.
+    /// </summary>
+    /// <param name="chunk">The registered chunk to edit.</param>
+    /// <param name="shape">Which voxels of the box the edit covers.</param>
+    /// <param name="min">
+    ///     The inclusive minimum corner, in local voxel coordinates. <see cref="ClassificationShape.Chunk" /> ignores it.
+    /// </param>
+    /// <param name="max">
+    ///     The inclusive maximum corner, in local voxel coordinates. <see cref="ClassificationShape.Chunk" /> ignores it.
+    /// </param>
+    /// <param name="classification">The classification to assign.</param>
+    /// <param name="displacement">What happens to the gas of a voxel that turns solid or void.</param>
+    /// <returns>
+    ///     <see langword="true" /> when at least one voxel changed between air, solid and void.
+    /// </returns>
+    /// <remarks>
+    ///     <para>
+    ///         A voxel that turns solid or void loses its gas. The method stores every covered voxel, also one that
+    ///         already holds <paramref name="classification" />.
+    ///     </para>
+    ///     <para>
+    ///         When a voxel changes between air, solid and void, the chunk wakes. An awake chunk resets its
+    ///         clear-on-wake fields, so its sleep timer restarts. Each sleeping neighbour across a face that a changed
+    ///         voxel sits on wakes too, because the flow across that face changes. A move from one air room to
+    ///         another wakes nothing, because no stage reads the room ID.
+    ///     </para>
+    /// </remarks>
+    private bool ApplyClassification(
+        AtmosChunk chunk,
+        ClassificationShape shape,
+        Int3 min,
+        Int3 max,
+        VoxelClassification classification,
+        GasDisplacement displacement)
+    {
+        if (displacement != GasDisplacement.Delete)
+            throw new ArgumentOutOfRangeException(nameof(displacement), displacement, "Unknown gas displacement.");
+
+        var dimensions = chunk.Dimensions;
+        bool wholeChunk = shape == ClassificationShape.Chunk;
+        if (wholeChunk)
+        {
+            min = Int3.Zero;
+            max = new Int3(dimensions.X - 1, dimensions.Y - 1, dimensions.Z - 1);
+        }
+
+        bool shell = shape == ClassificationShape.Shell;
+        bool shellHasZFaces = max.Z > min.Z;
+        int roomId = classification.RoomId;
+        bool airRoom = VoxelClassification.IsAirRoom(roomId);
+        var changedFaces = ChunkFaces.None;
+        bool changed = false;
+
+        for (int z = min.Z; z <= max.Z; z++)
+        for (int y = min.Y; y <= max.Y; y++)
+        {
+            int row = dimensions.X * (y + dimensions.Y * z);
+            for (int x = min.X; x <= max.X; x++)
+            {
+                if (shell &&
+                    x != min.X && x != max.X && y != min.Y && y != max.Y &&
+                    !(shellHasZFaces && (z == min.Z || z == max.Z)))
+                {
+                    continue;
+                }
+
+                var index = (ushort)(row + x);
+                int previous = chunk.VoxelRoomMap[index];
+                if (previous != roomId && !(VoxelClassification.IsAirRoom(previous) && airRoom))
+                {
+                    changed = true;
+                    changedFaces |= GetChunkFaces(dimensions, x, y, z);
+                }
+
+                if (!wholeChunk)
+                    chunk.SetVoxelClassification(index, classification);
+            }
+        }
+
+        if (wholeChunk)
+            chunk.SetChunkClassification(classification);
+
+        RebuildActiveTopology(chunk);
+        if (changed)
+        {
+            chunk.KeepAwake();
+            WakeSleepingNeighbors(chunk.GridPosition, changedFaces);
+        }
+
+        chunk.MarkChanged();
+        return changed;
+    }
+
+    private static ChunkFaces GetChunkFaces(Int3 dimensions, int x, int y, int z)
+    {
+        var faces = ChunkFaces.None;
+        if (x == 0) faces |= ChunkFaces.NegX;
+        if (x == dimensions.X - 1) faces |= ChunkFaces.PosX;
+        if (y == 0) faces |= ChunkFaces.NegY;
+        if (y == dimensions.Y - 1) faces |= ChunkFaces.PosY;
+        if (z == 0) faces |= ChunkFaces.NegZ;
+        if (z == dimensions.Z - 1) faces |= ChunkFaces.PosZ;
+        return faces;
     }
 
     /// <summary>
@@ -675,14 +1079,14 @@ internal sealed partial class AtmosKernel
             chunk.RebuildActiveAirIndices();
     }
 
-    private void WakeSleepingNeighbors(Int3 position)
+    private void WakeSleepingNeighbors(Int3 position, ChunkFaces faces = ChunkFaces.All)
     {
-        WakeSleepingChunk(position + Int3.NegX);
-        WakeSleepingChunk(position + Int3.PosX);
-        WakeSleepingChunk(position + Int3.NegY);
-        WakeSleepingChunk(position + Int3.PosY);
-        WakeSleepingChunk(position + Int3.NegZ);
-        WakeSleepingChunk(position + Int3.PosZ);
+        if ((faces & ChunkFaces.NegX) != 0) WakeSleepingChunk(position + Int3.NegX);
+        if ((faces & ChunkFaces.PosX) != 0) WakeSleepingChunk(position + Int3.PosX);
+        if ((faces & ChunkFaces.NegY) != 0) WakeSleepingChunk(position + Int3.NegY);
+        if ((faces & ChunkFaces.PosY) != 0) WakeSleepingChunk(position + Int3.PosY);
+        if ((faces & ChunkFaces.NegZ) != 0) WakeSleepingChunk(position + Int3.NegZ);
+        if ((faces & ChunkFaces.PosZ) != 0) WakeSleepingChunk(position + Int3.PosZ);
     }
 
     private void WakeSleepingChunk(Int3 position)

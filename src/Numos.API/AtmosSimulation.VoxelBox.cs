@@ -24,8 +24,8 @@ public sealed partial class AtmosSimulation
     ///     <para>
     ///         The result equals the same edit made with one per-voxel call for each part and voxel, except for the
     ///         cost. The edit takes the kernel lock once per box and records one operation, where the per-voxel calls
-    ///         record one operation each. Gas removal skips solid and void voxels, where the per-voxel removal call
-    ///         throws.
+    ///         record one operation each. Blocked faces, permeability and gas removal skip solid and void voxels, where
+    ///         the per-voxel calls throw.
     ///     </para>
     ///     <para>
     ///         Numos validates the box and the edit before it changes any state. An invalid edit throws and leaves the
@@ -34,7 +34,8 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     <paramref name="min" /> exceeds <paramref name="max" /> on an axis, a gas ID is not registered, an amount
-    ///     is not positive and finite, or a temperature is not finite or is negative.
+    ///     is not positive and finite, a temperature is not finite or is negative, the blocked-face mask sets a bit
+    ///     outside <see cref="VoxelFaces.All" />, or the permeability fails <see cref="VoxelPermeability.IsValid" />.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -49,6 +50,20 @@ public sealed partial class AtmosSimulation
             {
                 parts |= AtmosVoxelBoxParts.Classification;
                 classification = assigned;
+            }
+
+            var blockedFaces = VoxelFaces.None;
+            if (edit.BlockedFaces is { } faces)
+            {
+                parts |= AtmosVoxelBoxParts.BlockedFaces;
+                blockedFaces = faces;
+            }
+
+            float permeability = 0f;
+            if (edit.Permeability is { } assignedPermeability)
+            {
+                parts |= AtmosVoxelBoxParts.Permeability;
+                permeability = assignedPermeability;
             }
 
             if (edit.ClearGas)
@@ -75,6 +90,8 @@ public sealed partial class AtmosSimulation
                 max,
                 parts,
                 classification,
+                blockedFaces,
+                permeability,
                 voxelTemperature,
                 gasTemperature,
                 gases));
@@ -82,7 +99,8 @@ public sealed partial class AtmosSimulation
             return new AtmosVoxelBoxEditResult(
                 counts.VoxelsEdited,
                 counts.VoxelsSkipped,
-                counts.ChunksTouched);
+                counts.ChunksTouched,
+                counts.SolidOrVoidVoxelsSkipped);
         }
     }
 }

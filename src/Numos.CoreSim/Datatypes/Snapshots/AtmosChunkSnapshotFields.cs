@@ -35,7 +35,16 @@ public enum AtmosChunkSnapshotFields
     /// </summary>
     SolverArrays = 1 << 5,
     /// <summary>
+    ///     Selects the blocked faces of each voxel.
+    /// </summary>
+    BlockedFaces = 1 << 6,
+    /// <summary>
+    ///     Selects the permeability of each voxel.
+    /// </summary>
+    Permeability = 1 << 7,
+    /// <summary>
     ///     Selects every detached field.
     /// </summary>
-    All = Pressure | Temperature | Gases | VoxelClassification | TotalHeatCapacity | SolverArrays
+    All = Pressure | Temperature | Gases | VoxelClassification | TotalHeatCapacity | SolverArrays | BlockedFaces |
+          Permeability
 }

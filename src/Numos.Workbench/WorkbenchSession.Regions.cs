@@ -27,8 +27,8 @@ public readonly record struct RegionGas(int GasId, float? Moles = null, float? P
 ///     The changes <see cref="WorkbenchSession.EditRegion" /> applies to a box of voxels.
 /// </summary>
 /// <remarks>
-///     The session applies the changes in this order: classification, gas removal, temperature, gas injection,
-///     velocity.
+///     The session applies the changes in this order: classification, blocked faces, permeability, gas removal,
+///     temperature, gas injection, velocity.
 /// </remarks>
 /// <param name="CreateChunks">Whether to create missing chunks inside the box, with classification 0, first.</param>
 /// <param name="Classification">The classification for every voxel, or <see langword="null" /> to keep it.</param>
@@ -44,6 +44,14 @@ public readonly record struct RegionGas(int GasId, float? Moles = null, float? P
 ///     the momentum. The session stores momentum equal to the voxel's gas mass times the velocity, after all other
 ///     changes. A voxel with no gas keeps zero momentum.
 /// </param>
+/// <param name="BlockedFaces">
+///     The blocked faces for every air voxel, or <see langword="null" /> to keep each mask. Solid and void voxels are
+///     skipped and counted in <see cref="RegionEditResult.SolidOrVoidVoxelsSkipped" />.
+/// </param>
+/// <param name="Permeability">
+///     The permeability for every air voxel, in (0, 1], or <see langword="null" /> to keep each value. Solid and void
+///     voxels are skipped like they are for <paramref name="BlockedFaces" />.
+/// </param>
 public sealed record RegionEdit(
     bool CreateChunks = false,
     int? Classification = null,
@@ -51,7 +59,9 @@ public sealed record RegionEdit(
     float? TemperatureK = null,
     IReadOnlyList<RegionGas>? Gases = null,
     float? GasTemperatureK = null,
-    Vector3? Velocity = null);
+    Vector3? Velocity = null,
+    VoxelFaces? BlockedFaces = null,
+    float? Permeability = null);
 
 /// <summary>
 ///     What <see cref="WorkbenchSession.EditRegion" /> did.
@@ -62,13 +72,18 @@ public sealed record RegionEdit(
 /// <param name="ChunksCreated">Chunks the edit created.</param>
 /// <param name="MolesPerVoxel">The moles added to each voxel for each entry of <see cref="RegionEdit.Gases" />.</param>
 /// <param name="VelocityVoxels">The voxels that received momentum from <see cref="RegionEdit.Velocity" />.</param>
+/// <param name="SolidOrVoidVoxelsSkipped">
+///     Solid and void voxels that <see cref="RegionEdit.BlockedFaces" /> or <see cref="RegionEdit.Permeability" />
+///     skipped, counted after the classification change.
+/// </param>
 public sealed record RegionEditResult(
     long VoxelsEdited,
     long VoxelsSkipped,
     int ChunksTouched,
     int ChunksCreated,
     IReadOnlyList<float> MolesPerVoxel,
-    long VelocityVoxels = 0);
+    long VelocityVoxels = 0,
+    long SolidOrVoidVoxelsSkipped = 0);
 
 public sealed partial class WorkbenchSession
 {
@@ -162,7 +177,9 @@ public sealed partial class WorkbenchSession
     ///         chunks created so far.
     ///     </para>
     /// </remarks>
-    /// <exception cref="ArgumentException">The box, a gas, a temperature, or a pressure is invalid.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The box, a gas, a temperature, a pressure, the blocked faces, or the permeability is invalid.
+    /// </exception>
     /// <exception cref="InvalidOperationException">Edits are blocked, or the edit would create too many chunks.</exception>
     public RegionEditResult EditRegion(VoxelBox box, RegionEdit edit, AtmosSimulationId? simulation = null)
     {
@@ -218,6 +235,8 @@ public sealed partial class WorkbenchSession
                     Classification = edit.Classification is { } classification
                         ? new VoxelClassification(classification)
                         : null,
+                    BlockedFaces = edit.BlockedFaces,
+                    Permeability = edit.Permeability,
                     ClearGas = clearGas,
                     TemperatureK = edit.TemperatureK,
                     Gases = plan.Gases
@@ -239,7 +258,8 @@ public sealed partial class WorkbenchSession
                     touched,
                     created,
                     plan.Gases.Select(static gas => gas.Moles).ToArray(),
-                    velocityVoxels);
+                    velocityVoxels,
+                    applied.SolidOrVoidVoxelsSkipped);
 
                 Info(DescribeRegionEdit(box, edit, result));
                 return result;
@@ -296,6 +316,12 @@ public sealed partial class WorkbenchSession
             throw new ArgumentException("velocity components must be finite.");
         }
 
+        if (edit.BlockedFaces is { } faces && !VoxelFaceDirections.IsValid(faces))
+            throw new ArgumentException($"blockedFaces must be a mask from 0 to {(int)VoxelFaces.All}.");
+
+        if (edit.Permeability is { } permeability && !VoxelPermeability.IsValid(permeability))
+            throw new ArgumentException("permeability must be a normal number above 0 and at most 1.");
+
         return new RegionGasPlan(planned, gasTemperature, edit.Velocity);
     }
 
@@ -304,6 +330,12 @@ public sealed partial class WorkbenchSession
         var parts = new List<string>();
         if (edit.Classification is { } classification)
             parts.Add($"classification {classification}");
+
+        if (edit.BlockedFaces is { } faces)
+            parts.Add($"blocked faces {VoxelFaceLabels.Format(faces)}");
+
+        if (edit.Permeability is { } permeability)
+            parts.Add(string.Create(CultureInfo.InvariantCulture, $"permeability {permeability:G6}"));
 
         if (edit.ClearGas)
             parts.Add("cleared gas");
@@ -332,6 +364,9 @@ public sealed partial class WorkbenchSession
 
         if (result.VoxelsSkipped > 0)
             text += $", {result.VoxelsSkipped} voxels skipped outside chunks";
+
+        if (result.SolidOrVoidVoxelsSkipped > 0)
+            text += $", {result.SolidOrVoidVoxelsSkipped} solid or void voxels left without face data";
 
         return text + ".";
     }

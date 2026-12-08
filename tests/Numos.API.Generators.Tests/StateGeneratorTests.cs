@@ -306,6 +306,53 @@ public sealed class StateGeneratorTests
     }
 
     [Test]
+    public void EnumLists_TakeTheBlockCodec()
+    {
+        // An enum list on the per-element codec hashed each voxel's blocked-face mask through its own call, which
+        // tripled the chunk checkpoint hash cost.
+        const string source = """
+                              using System.Collections.Generic;
+                              using Numos.CoreSim.State;
+
+                              namespace MyMod;
+
+                              public enum Faces : byte { None, North }
+
+                              public enum Wide : short { Low = -1, High = 300 }
+
+                              public partial struct Settings
+                              {
+                                  [NumosSerialize] public Faces[] Masks;
+                                  [NumosSerialize] public IReadOnlyList<Wide> Levels;
+                                  [NumosSerialize] public bool[] Flags;
+                              }
+                              """;
+
+        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+
+        const string codecs = "global::Numos.CoreSim.State.Advanced.StateCodecs.";
+        string generated = GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs");
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                generated,
+                Does.Contain(
+                    codecs + "UnmanagedList<global::MyMod.Faces[], global::MyMod.Faces, " + codecs +
+                    "Enum<global::MyMod.Faces, byte, " + codecs + "Byte>>.Write(ref sink, value.Masks);"));
+
+            Assert.That(
+                generated,
+                Does.Contain(
+                    codecs + "UnmanagedList<global::System.Collections.Generic.IReadOnlyList<global::MyMod.Wide>, global::MyMod.Wide, " +
+                    codecs + "Enum<global::MyMod.Wide, short, " + codecs + "Int16>>.Write(ref sink, value.Levels);"));
+
+            Assert.That(generated, Does.Contain(codecs + "List<bool[], bool, " + codecs + "Boolean>.Write(ref sink, value.Flags);"));
+        });
+    }
+
+    [Test]
     public void Reader_SkipsUnknownIdsAndDefaultsMissingFields()
     {
         GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, EveryShapeSource);

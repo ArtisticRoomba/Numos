@@ -33,6 +33,10 @@ namespace Numos.Solvers.Legacy;
 ///         can ask for more of a gas than it holds. The batch then scales that voxel's requests of the gas to what it
 ///         holds.
 ///     </para>
+///     <para>
+///         A blocked face moves nothing. Across a partly open face, each gas's bulk flow and diffusion scale by
+///         <see cref="TransportPhysics.EffectiveFaceFactor" />, as <c>advection</c> scales them inside a chunk.
+///     </para>
 /// </remarks>
 [AtmosSolver(
     NumosStages.BoundaryFlow,
@@ -188,8 +192,9 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         Int3 dimensions = source.Dimensions;
         int gasCount = sourceView.ColumnCount;
 
-        // Per-channel tables: gas ids, diffusivities, the current voxel's moles, and the moles one face asks for.
-        const int valuesPerGas = 3;
+        // Per-channel tables: gas ids, diffusivities, Graham factors, the current voxel's moles, and the moles one
+        // face asks for.
+        const int valuesPerGas = 4;
         int[]? rentedIds = null;
         float[]? rentedValues = null;
         Span<int> gasIds = gasCount <= StackGasLimit
@@ -204,11 +209,13 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         Span<SquareMetrePerSecond> diffusivities = values[..gasCount];
         Span<Mole> sourceMoles = values.Slice(gasCount, gasCount);
         Span<Mole> requests = values.Slice(gasCount * 2, gasCount);
+        Span<Scalar> grahamFactors = values.Slice(gasCount * 3, gasCount);
         for (int gas = 0; gas < gasCount; gas++)
         {
             int gasId = sourceView.GetColumnGasId(gas);
             gasIds[gas] = gasId;
             diffusivities[gas] = config.GetDiffusionCoefficient(gasId);
+            grahamFactors[gas] = config.GetGrahamFactor(gasId);
         }
 
         ushort[] voxels = batch.Voxels;
@@ -240,6 +247,14 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                 int neighborRoom = neighborView.Classification[neighborIndex];
                 if (neighborRoom == VoxelClassification.RoomSolid)
                     continue;
+
+                Scalar faceFactor = 1f;
+                if (sourceView.HasRestrictedFaces || neighborView.HasRestrictedFaces)
+                {
+                    faceFactor = sourceView.GetFaceFactor(sourceIndex, direction, neighborView, neighborIndex);
+                    if (faceFactor == 0f)
+                        continue;
+                }
 
                 if (!sourceChecked)
                 {
@@ -279,9 +294,10 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
                 var edge = new BoundaryEdge(
                     sourceIndex, neighbor, neighborIndex, direction, isVoid, totalMoles, advectedMoles,
-                    environmentFactor);
+                    environmentFactor, faceFactor);
 
-                RequestSpecies(in edge, sourceMoles, gasIds, diffusivities, inputs.DeltaTime, requests);
+                RequestSpecies(
+                    in edge, sourceMoles, gasIds, diffusivities, grahamFactors, inputs.DeltaTime, requests);
                 QueueTransfers(in edge, gasIds, requests, pending);
             }
         }
@@ -299,11 +315,13 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     /// </summary>
     /// <remarks>
     ///     The math is the one <c>advection</c> applies inside a chunk, for one edge. The neighbor is only read here.
-    ///     Its writes wait for <see cref="AtmosTransferBatch.Apply" />.
+    ///     Its writes wait for <see cref="AtmosTransferBatch.Apply" />. A partly open face scales both amounts before
+    ///     the suppression test, so the test judges what crosses the face.
     /// </remarks>
     private static void RequestSpecies(
         scoped in BoundaryEdge edge, ReadOnlySpan<Mole> sourceMoles, ReadOnlySpan<int> gasIds,
-        ReadOnlySpan<SquareMetrePerSecond> diffusivities, Second deltaTime, Span<Mole> requests)
+        ReadOnlySpan<SquareMetrePerSecond> diffusivities, ReadOnlySpan<Scalar> grahamFactors, Second deltaTime,
+        Span<Mole> requests)
     {
         for (int gas = 0; gas < sourceMoles.Length; gas++)
         {
@@ -311,6 +329,13 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
             Mole molesAdvected = edge.AdvectedMoles * (moles / edge.TotalMoles);
             Mole molesDiffused =
                 TransportPhysics.DiffusedMoles(diffusivities[gas], edge.EnvironmentFactor, moles, deltaTime);
+
+            if (edge.FaceFactor < 1f)
+            {
+                Scalar gasFactor = TransportPhysics.EffectiveFaceFactor(edge.FaceFactor, grahamFactors[gas]);
+                molesAdvected *= gasFactor;
+                molesDiffused *= gasFactor;
+            }
 
             // The channel search on the neighbor only runs for a deposit that could be dropped.
             if (molesDiffused < TransportSchedule.MinimumTrackedMoles &&
@@ -388,6 +413,11 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     /// <summary>
     ///     One source voxel and the neighbor voxel it flows into, with the inputs every gas of the edge shares.
     /// </summary>
+    /// <remarks>
+    ///     <c>FaceFactor</c> is the factor from
+    ///     <see cref="AtmosSolverChunk.GetFaceFactor(int, int, AtmosSolverChunk, int)" />, and 1 when neither chunk
+    ///     has restricted faces.
+    /// </remarks>
     private readonly record struct BoundaryEdge(
         ushort SourceIndex,
         TransportChunk Neighbor,
@@ -396,7 +426,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         bool IsVoid,
         Mole TotalMoles,
         Mole AdvectedMoles,
-        PerSquareMetre EnvironmentFactor);
+        PerSquareMetre EnvironmentFactor,
+        Scalar FaceFactor);
 
     /// <summary>
     ///     The inputs of one run that the compute pass reads.

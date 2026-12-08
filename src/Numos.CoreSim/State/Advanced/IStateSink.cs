@@ -133,8 +133,8 @@ public interface IStateSink
     /// <remarks>
     ///     The bulk path for primitive arrays such as per-voxel chunk data. It produces the same bytes as writing each
     ///     element on its own, so it is only a speedup. Sinks swap the bytes of each element on a big-endian host. That
-    ///     is correct only for primitives, and generated code passes nothing else here. Callers that write a collection
-    ///     still write its count first.
+    ///     is correct only for primitives and enums over them, and generated code passes nothing else here. Callers that
+    ///     write a collection still write its count first.
     /// </remarks>
     void WriteElements(ReadOnlySpan<byte> elements, int elementSize);
 }

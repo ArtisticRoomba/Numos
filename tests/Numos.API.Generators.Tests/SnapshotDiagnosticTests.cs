@@ -436,6 +436,33 @@ public sealed class SnapshotDiagnosticTests
     }
 
     [Test]
+    public void FlatArrayOfEnum_TakesTheBlockCodec()
+    {
+        string live = """
+                      public enum Faces : byte { None, North }
+
+                      internal sealed class Grid
+                      {
+                          [NumosSerialize] public Numos.Collections.FlatArray<Faces> Masks;
+                      }
+                      """;
+
+        GeneratorRunResult[] results = GeneratorHarness.RunSnapshots(
+            out Compilation output, out var diagnostics,
+            Source(live, "[NumosSnapshotOf(typeof(Grid))] internal sealed partial class GridSnapshot;"));
+
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.GridSnapshot.NumosSnapshot.g.cs");
+        Assert.That(
+            generated,
+            Does.Contain(
+                "StateCodecs.UnmanagedList<global::System.Collections.Generic.IReadOnlyList<global::MyMod.Faces>, global::MyMod.Faces, " +
+                "global::Numos.CoreSim.State.Advanced.StateCodecs.Enum<global::MyMod.Faces, byte, " +
+                "global::Numos.CoreSim.State.Advanced.StateCodecs.Byte>>.Write(ref sink, value.Masks);"));
+    }
+
+    [Test]
     public void SnapshotWithoutFlatArrayMembers_GetsNeitherFlatArrayMember()
     {
         Ids(Source(Tank), out Compilation output);

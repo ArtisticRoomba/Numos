@@ -539,6 +539,13 @@ public partial class SimulationViewer
             ref _show2DVelocityArrows,
             Locale.GetString("velocity-arrows-tooltip", ("max-arrows", VelocityArrows.MaxArrows)));
 
+        RenderRenderingStyleRow(
+            Locale.GetString("blocked-faces-overlay"),
+            "blocked-faces",
+            ref _show3DBlockedFaces,
+            ref _show2DBlockedFaces,
+            Locale.GetString("blocked-faces-overlay-tooltip"));
+
         ImGui.EndTable();
 
         ImGui.BeginDisabled(!_show3DVelocityArrows && !_show2DVelocityArrows);
@@ -1381,6 +1388,7 @@ public partial class SimulationViewer
 
                     ImGuiExtensions.DefinitionRow(Locale.GetString("primary-gas"), FormatGas(summary.PrimaryGasId));
                     ImGuiExtensions.DefinitionRow(Locale.GetString("room"), FormatRoomId(details.RoomId));
+                    DrawVoxelFaceRows(address, details, wrapped);
                 }
             }
         }
@@ -1393,6 +1401,52 @@ public partial class SimulationViewer
             DrawGasMakeupBar(details.Gases, summary);
 
         ImGui.PopID();
+    }
+
+    /// <summary>
+    ///     Draws the voxel's own blocked faces and permeability, and in Properties its six face factors.
+    /// </summary>
+    /// <remarks>
+    ///     The mask shows only this voxel's bits. A neighbour can still block the shared face from its side, which the
+    ///     face factors show. The factors come from the host, so tooltips leave them out.
+    /// </remarks>
+    private void DrawVoxelFaceRows(VoxelAddress address, in AtmosVoxelSnapshot details, bool withFactors)
+    {
+        if (details.BlockedFaces == VoxelFaces.None)
+        {
+            ImGuiExtensions.DefinitionRow(Locale.GetString("blocked-faces"), Locale.GetString("blocked-faces-none"));
+        }
+        else
+        {
+            ImGuiExtensions.DefinitionRow(
+                Locale.GetString("blocked-faces"),
+                VoxelFaceLabels.Format(details.BlockedFaces, Locale.GetString("blocked-faces-none")),
+                ViewerTheme.Caution);
+        }
+
+        if (details.Permeability < VoxelPermeability.Open)
+        {
+            ImGuiExtensions.DefinitionRow(
+                Locale.GetString("permeability"),
+                VoxelFaceLabels.FormatPermeability(details.Permeability),
+                ViewerTheme.Caution);
+        }
+        else
+        {
+            ImGuiExtensions.DefinitionRow(
+                Locale.GetString("permeability"),
+                Locale.GetString("permeability-open", ("value", VoxelFaceLabels.FormatPermeability(details.Permeability))));
+        }
+
+        if (!withFactors)
+            return;
+
+        var state = GetVoxelFaceState(address);
+        ImGuiExtensions.DefinitionRow(
+            Locale.GetString("face-factors"),
+            state != null ? VoxelFaceLabels.FormatFactors(state.FaceFactors) : Locale.GetString("face-factors-pending"));
+
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("face-factors-tooltip"));
     }
 
     private void DrawGasMakeupBar(

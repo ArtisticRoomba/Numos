@@ -475,9 +475,9 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         StateShapeKind.Enum => Codecs + "Enum<" + Name + ", " + Arguments[0].TypeExpression + ", " +
                                Arguments[0].CodecExpression + ">",
         StateShapeKind.State => Codecs + "State<" + Name + ">",
-        // Primitive elements take the block path. It writes the same bytes as the per-element one.
-        StateShapeKind.List or StateShapeKind.Array when Arguments[0] is { Kind: StateShapeKind.Primitive, Name: not "Boolean" } =>
-            Generic("UnmanagedList", Arguments[0]),
+        // Primitive and enum elements take the block path. It writes the same bytes as the per-element one, because an
+        // enum writes its underlying value.
+        StateShapeKind.List or StateShapeKind.Array when Arguments[0].IsBlockElement => Generic("UnmanagedList", Arguments[0]),
         StateShapeKind.List or StateShapeKind.Array => Generic("List", Arguments[0]),
         StateShapeKind.Set => Generic("Set", Arguments[0]),
         StateShapeKind.Dictionary => Generic("Dictionary", Arguments[0], Arguments[1]),
@@ -486,6 +486,14 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         StateShapeKind.NullableValue => Codecs + "NullableValue<" + Arguments[0].TypeExpression + ", " +
                                         Arguments[0].CodecExpression + ">",
         _ => throw new InvalidOperationException("No codec for " + Kind + " '" + Name + "'."),
+    };
+
+    // Booleans stay on the per-element path, so the written byte is always 0 or 1.
+    private bool IsBlockElement => Kind switch
+    {
+        StateShapeKind.Primitive => Name != "Boolean",
+        StateShapeKind.Enum => Arguments[0].IsBlockElement,
+        _ => false,
     };
 
     private string Generic(string codec, params StateShape[] elements)

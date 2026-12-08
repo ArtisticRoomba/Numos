@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Workbench;
 
@@ -24,7 +25,9 @@ internal static class VoxelDetails
         AtmosChunkSnapshotFields.Pressure |
         AtmosChunkSnapshotFields.Temperature |
         AtmosChunkSnapshotFields.Gases |
-        AtmosChunkSnapshotFields.SolverArrays;
+        AtmosChunkSnapshotFields.SolverArrays |
+        AtmosChunkSnapshotFields.BlockedFaces |
+        AtmosChunkSnapshotFields.Permeability;
 
     // A snapshot is a value, so the velocity of its chunk is cached on its solver array list, which every copy shares.
     // Snapshots without solver arrays can share one empty list, so they are not cached. The molar masses of the
@@ -77,6 +80,8 @@ internal static class VoxelDetails
             chunk.GridPosition,
             localIndex,
             chunk.VoxelRoomMap[localIndex],
+            chunk.BlockedFaces is { Length: > 0 } faces ? faces[localIndex] : VoxelFaces.None,
+            chunk.Permeability is { Length: > 0 } permeability ? permeability[localIndex] : VoxelPermeability.Open,
             chunk.TotalPressure[localIndex],
             chunk.Temperature[localIndex],
             gases);

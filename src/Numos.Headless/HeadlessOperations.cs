@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text.Json;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Headless.Diagnostics;
 using Numos.Headless.Protocol;
 using Numos.Maths;
@@ -173,6 +174,14 @@ internal sealed partial class HeadlessOperations
             ["simulation", "position", "voxel", "classification"],
             static (o, r) => o.SetVoxelClassification(r));
         AddProject(
+            "setVoxelBlockedFaces",
+            ["simulation", "position", "voxel", "blockedFaces"],
+            static (o, r) => o.SetVoxelBlockedFaces(r));
+        AddProject(
+            "setVoxelPermeability",
+            ["simulation", "position", "voxel", "permeability"],
+            static (o, r) => o.SetVoxelPermeability(r));
+        AddProject(
             "setVoxelTemperature",
             ["simulation", "position", "voxel", "temperatureK"],
             static (o, r) => o.SetVoxelTemperature(r));
@@ -188,8 +197,8 @@ internal sealed partial class HeadlessOperations
         AddProject(
             "editRegion",
             [
-                "simulation", "min", "max", "createChunks", "classification", "clearGas", "temperatureK", "gas",
-                "gasTemperatureK", "velocity"
+                "simulation", "min", "max", "createChunks", "classification", "blockedFaces", "permeability",
+                "clearGas", "temperatureK", "gas", "gasTemperatureK", "velocity"
             ],
             static (o, r) => o.EditRegion(r));
         AddProject(
@@ -558,6 +567,91 @@ internal sealed partial class HeadlessOperations
         return new CommandExecution();
     }
 
+    private CommandExecution SetVoxelBlockedFaces(HeadlessRequest request)
+    {
+        var cell = Cell(request);
+        var faces = ParseBlockedFaces(Require(request.BlockedFaces, "blockedFaces"));
+        var simulation = ResolveSimulation(request.Simulation);
+        RequireAirVoxel(cell, simulation);
+        _session.SetVoxelBlockedFaces(cell, faces, simulation);
+        return new CommandExecution();
+    }
+
+    private CommandExecution SetVoxelPermeability(HeadlessRequest request)
+    {
+        var cell = Cell(request);
+        float permeability = ParsePermeability(Require(request.Permeability, "permeability"));
+        var simulation = ResolveSimulation(request.Simulation);
+        RequireAirVoxel(cell, simulation);
+        _session.SetVoxelPermeability(cell, permeability, simulation);
+        return new CommandExecution();
+    }
+
+    private void RequireAirVoxel(VoxelCell cell, AtmosSimulationId? simulation)
+    {
+        var classification = new VoxelClassification(_session.GetVoxelFaceData(cell, simulation).Classification);
+        if (classification.IsSolid || classification.IsVoid)
+        {
+            throw new HeadlessRequestException(
+                "voxelNotAir",
+                $"Voxel {cell.LocalIndex} of chunk {cell.ChunkPosition} is {(classification.IsSolid ? "solid" : "void")}. " +
+                "Only air voxels hold blocked faces and permeability.");
+        }
+    }
+
+    private static VoxelFaces ParseBlockedFaces(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Number when value.TryGetInt32(out int mask):
+                if (mask < 0 || mask > (int)VoxelFaces.All)
+                {
+                    throw new HeadlessRequestException(
+                        "invalidValue",
+                        $"blockedFaces must be a mask from 0 to {(int)VoxelFaces.All}, not {mask}.");
+                }
+
+                return (VoxelFaces)mask;
+            case JsonValueKind.Array:
+                var faces = VoxelFaces.None;
+                foreach (var item in value.EnumerateArray())
+                {
+                    int slot = item.ValueKind == JsonValueKind.String
+                        ? Array.IndexOf(VoxelFaceNames.Names, item.GetString())
+                        : -1;
+
+                    if (slot < 0)
+                    {
+                        throw new HeadlessRequestException(
+                            "invalidValue",
+                            $"blockedFaces names must be {string.Join(", ", VoxelFaceNames.Names)}, not {item.GetRawText()}.");
+                    }
+
+                    faces |= VoxelFaceDirections.FromSlot(slot);
+                }
+
+                return faces;
+            default:
+                throw new HeadlessRequestException(
+                    "invalidValue",
+                    "blockedFaces must be an integer mask or an array of face names.");
+        }
+    }
+
+    private static float ParsePermeability(float permeability)
+    {
+        if (!VoxelPermeability.IsValid(permeability))
+        {
+            throw new HeadlessRequestException(
+                "invalidValue",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"permeability must be a normal number above 0 and at most 1, not {permeability:G9}."));
+        }
+
+        return permeability;
+    }
+
     private CommandExecution SetVoxelTemperature(HeadlessRequest request)
     {
         var cell = Cell(request);
@@ -624,7 +718,9 @@ internal sealed partial class HeadlessOperations
             request.TemperatureK,
             gases,
             request.GasTemperatureK,
-            ParseVelocity(request.Velocity));
+            ParseVelocity(request.Velocity),
+            request.BlockedFaces is { ValueKind: not JsonValueKind.Null } faces ? ParseBlockedFaces(faces) : null,
+            request.Permeability is { } permeability ? ParsePermeability(permeability) : null);
 
         var result = _session.EditRegion(box, edit, ResolveSimulation(request.Simulation));
         return Result(new CommandResult
@@ -636,7 +732,8 @@ internal sealed partial class HeadlessOperations
                 ChunksTouched = result.ChunksTouched,
                 ChunksCreated = result.ChunksCreated,
                 MolesPerVoxel = result.MolesPerVoxel.ToArray(),
-                VelocityVoxels = result.VelocityVoxels
+                VelocityVoxels = result.VelocityVoxels,
+                SolidOrVoidVoxelsSkipped = result.SolidOrVoidVoxelsSkipped
             }
         });
     }

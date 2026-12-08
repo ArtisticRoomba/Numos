@@ -138,6 +138,8 @@ Each chunk stores:
 | Array               | Type           | Description                                                                                               |
 |---------------------|----------------|-----------------------------------------------------------------------------------------------------------|
 | `VoxelRoomMap`      | `int[]`        | Classifies each voxel (see §3.3)                                                                          |
+| `BlockedFaces`      | `VoxelFaces[]` | Faces of each air voxel that block gas flow (see §3.4)                                                    |
+| `Permeability`      | `float[]`      | How easily gas crosses each air voxel, relative to open air (see §3.4)                                    |
 | `TotalPressure`     | `float[]`      | Cached pressure per voxel in pascals (Pa), rewritten by the transport stage and refreshed as state changes |
 | `Temperature`       | `float[]`      | Temperature in kelvins (K) per voxel                                                                      |
 | `TotalHeatCapacity` | `float[]`      | Cached total heat capacity per voxel, in J/K                                                              |
@@ -227,7 +229,122 @@ Each voxel in `VoxelRoomMap` holds an integer that determines its behavior:
 | `-1`  | `RoomVoid`            | Infinite sink / true vacuum. Gas entering this voxel is destroyed. Used for map boundaries or active vents. Pressure is always treated as 0. |
 | `-2`  | `RoomSolid`           | Solid obstruction (wall/floor). Blocks gas flow and conduction completely.                                                                   |
 
-### 3.4 Gas properties registry
+### 3.4 Blocked faces and permeability
+
+Classification works on whole voxels. A thin window, a windoor, or an edge firelock blocks one edge of a tile and
+leaves the tile's air in place. A plastic flap curtain or a grille lets some gas through. Two per-voxel chunk fields
+describe these cases. `BlockedFaces` marks faces that gas cannot cross, and `Permeability` scales how easily gas
+crosses a voxel. Both are checkpointed, and the host changes them only through recorded operations
+([deterministic_replay.md](deterministic_replay.md)).
+
+**The mask.** `BlockedFaces` holds one `VoxelFaces` byte per voxel. Bit `i` is the face toward direction slot `i`, in
+the order −X, +X, −Y, +Y, −Z, +Z. That is the order of `AtmosSolverChunk.NeighborDirections`, so the opposite of slot
+`i` is `i ^ 1`. Bits 6 and 7 are reserved, and every setter and reader rejects them. The face between two voxels is
+blocked when either voxel blocks its own side of it. Setting a bit never writes to the neighbour, so a thin window
+belongs to the voxel it sits in. Removing the window touches that voxel only. An air voxel's bit toward a solid neighbour
+or toward a missing chunk still counts. It has no effect while the wall stands or the chunk is missing, and it blocks the face once
+the neighbour is air.
+
+**Permeability.** `Permeability` holds one float `φ` per voxel, relative to open air. `1` is open air and the default.
+Rough starting points are `0.02` for a cracked window, `0.1` for a flap curtain, and about `0.7` for a grille. A
+permeability must be a normal float in (0, 1]. Zero is not allowed, because the mask already seals a voxel. A
+second way to say the same thing would give every stage two cases to handle. Subnormals are rejected so that the face
+factor below never divides by infinity and never rounds to 0.
+
+#### Only air voxels carry face data
+
+A solid or void voxel always holds the mask `None` and `φ = 1`. Every stage can then skip the face data of a solid or
+void voxel, and the face rule needs no case for a void neighbour. Each write path keeps the invariant:
+
+- A classification edit that makes a voxel solid or void resets its mask and permeability in the same recorded
+  operation that deletes its gas. This covers the voxel and chunk setters, the classification part of `EditVoxelBox`,
+  and the replay of each. A voxel that turns back into air has open faces until the host sends its data again.
+- `SetVoxelBlockedFaces` and `SetVoxelPermeability` throw `InvalidOperationException` on a solid or void voxel, and
+  record nothing.
+- The `BlockedFaces` and `Permeability` parts of `EditVoxelBox` apply after its classification part and write air
+  voxels only. `AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped` counts the voxels they skip, so painting faces over
+  a room with walls in it is not silent.
+- A checkpoint restore throws `ArgumentException`, and a `.numos` load throws `InvalidDataException`, for a chunk whose
+  solid or void voxels carry face data. The same happens for a reserved mask bit or an invalid permeability.
+
+There are two deliberate ways to stop flow out of a voxel. An air voxel with the mask `All` is a sealed pocket that
+keeps its gas, such as a closed airlock or a holofan. A solid voxel holds no gas at all, and making a voxel solid
+deletes the gas it held. The gas in the voxel is the difference, so both exist. They match SS14's two cases for a
+fully blocked tile ([using.md](using.md#map-space-station-14-airtight-data)).
+
+#### The face rule
+
+`VoxelFaceRule` in `Numos.CoreSim` gives the factor `k` of the face between a voxel `A` and its neighbour `B`:
+
+```
+k = 0                       if A or B is solid
+k = 0                       if A and B are both void
+k = 0                       if A's mask blocks the face, or B's mask blocks the opposite face
+k = 1                       if φA = 1 and φB = 1
+k = 2·φA·φB / (φA + φB)     otherwise, in (0, 1]
+```
+
+Gas that crosses a face passes through half of each voxel, so the two halves act as resistances in series and `k` is
+their harmonic mean. The tighter side dominates. An open voxel beside a 0.1 flap curtain gives `k ≈ 0.18`. The code
+evaluates `2 / (1/φA + 1/φB)`, which cannot underflow and gives the same float from either side. A face between air
+and void takes the air side's value, because the void voxel holds `None` and `1`.
+
+A stage reads the rule through `AtmosSolverChunk.GetFaceFactor(voxel, slot)`, or the overload that takes the neighbour
+chunk for a face on the chunk edge. The host reads it through `AtmosSimulation.GetFaceFactor`. `ResolveNeighbors`
+reports a face that a mask blocks as `AtmosVoxelNeighborKind.Blocked`, the same as a solid neighbour. Permeability
+does not change its result.
+
+**The open-chunk gate.** `AtmosChunk.RestrictedVoxelCount` counts the voxels with any mask bit or `φ < 1`. The setters
+keep it, a restore rebuilds it, and it is not checkpointed. `AtmosSolverChunk.HasRestrictedFaces` reads it. Every
+built-in stage tests the gate for the chunk, and for the neighbour chunk at a chunk face, before it reads any face
+data. A chunk without restricted faces therefore runs the unscaled arithmetic, and its result does not depend on the
+face fields. The legacy phases compile one copy per case through a struct type argument, so the open copy pays no
+per-face test. A change to either field advances the chunk's `AirTopologyVersion` and revision, so cached Euler face
+geometry rebuilds.
+
+#### What each stage does with a face
+
+| Stage | Blocked face (`k = 0`) | Partly open face (`0 < k < 1`) |
+|---|---|---|
+| `euler-flow`, bulk flux | A wall on each side. A blocked face toward void is a wall, not a sink. | Split by area into an open part and a wall part (§5.3). The mixture crosses as one fluid with factor `k`. |
+| `euler-flow`, species diffusion | No exchange. | Each gas scales by its `k_eff` (§5.8). |
+| `advection`, bulk flow and diffusion | No transfer. | Each gas scales by its `k_eff`. The limiter uses `k_eff(k, f_max)` (§6.2). |
+| `boundary-flow` | The face is skipped. | Each gas's bulk and diffusion amounts scale by its `k_eff` (§6.5). |
+| `explicit-gas-transport` | Masks do not apply to a link. | The request scales by the face factor of the endpoints' `φ` (§11.1). |
+| `thermodynamics`, `thermal-boundary` | No conduction. | Full conduction. |
+| `explicit-thermal-transport` | Masks do not apply to a link. | Full conduction. |
+| `vacuum-cleanup` | The neighbour does not count. | The neighbour counts as across an open face. |
+| Sleep score and heat wake, both models | The face is not scored. | The face is scored as open. |
+| Flame spread in `gas-reactions` | The flame does not cross. | The flame crosses. |
+
+Permeability scales gas only. Conduction uses a heat-capacity-bounded relaxation (§7.2), not an area flux, so a partly
+open face conducts the full amount and a blocked face conducts nothing.
+
+**Graham's term.** A light gas leaks through a crack faster than a heavy one. Graham's law scales effusion through a
+small opening by `1/√M`, so each gas gets the factor `f = √(M_ref / M)`, with `M_ref` the configuration's
+`ReferenceMolarMass` (dry air, 0.02897 kg/mol). A face is only partly a small opening. Its resistance `R₀/k` splits into
+the open-face part `R₀`, which every gas sees alike, and the extra `R₀(1/k − 1)` that the restriction adds. Only the
+extra part divides by `f`:
+
+```
+k_eff = f·k / (f·k + 1 − k)
+```
+
+A narrow crack passes about `f·k`, and a wide grille barely separates gases. `k = 1` gives exactly 1, `k = 0` gives
+exactly 0, and `f = 1` gives exactly `k`. Through a face with `k = 0.1`, hydrogen (`f ≈ 3.8`) gets `k_eff ≈ 0.30`, and
+carbon dioxide (`f ≈ 0.81`) gets about 0.083. `TransportPhysics` in `Numos.Solvers` holds both formulas.
+
+The legacy model applies `k_eff` to bulk flow and to diffusion. The Euler model applies it to species diffusion only.
+Its bulk flux moves every gas in the proportion it has in the upwind cell (§5.3). A per-gas factor on that flux
+would break the proportion. The two layouts differ here on purpose.
+
+**The legacy limiter.** The conductance limiter of §6.2 sums one conductance per edge, but each gas now crosses an
+edge with its own factor. The limiter scales each edge by `k_eff(k, f_max)`, where `f_max` is the largest Graham
+factor among the gases the chunk holds, so the lightest gas. `k_eff` grows with `f`, so no gas moves a larger share of
+an edge's flow than the limiter assumed. The bounds of §6.2 therefore hold for every gas. A heavier gas moves less than the
+limiter allowed for it, which errs on the safe side.
+
+### 3.5 Gas properties registry
 
 A `GasProperties` struct defines each gas species. It holds the data that the engine itself needs:
 
@@ -260,7 +377,7 @@ Numos stores the values as given, and each stage applies the rules below when it
 
 The registry is a `GasRegistry` list indexed by gas ID; zero is a valid gas ID.
 
-### 3.5 Configuration and the per-tick snapshot
+### 3.6 Configuration and the per-tick snapshot
 
 Tunable parameters live on an editable `AtmosConfig`. Construction and `SetAtmosConfig(...)` capture an immutable
 `AtmosConfigSnapshot`. Later edits to the builder do not change the simulation until they are applied again. This
@@ -296,7 +413,7 @@ capture, and the entry is checkpointed, hashed, and saved in `.numos` archives l
 | `SleepEpsilon`                | 3.5     | Maximum relative pressure difference considered "at rest" (% of the higher neighboring pressure). Invalid or negative values normalize to zero.                                                                                                          |
 | `BulkFlowCoefficient`         | 0.125   | Legacy model and explicit links only: fraction `k` of a pressure difference requested as bulk flow per gas stage step (§6.1). Finite values are clamped to [0, 1] and the solver further caps them at 0.5. Non-finite values disable bulk flow.          |
 | `DefaultDiffusionCoefficient` | 0.02    | Diffusivity in m²/s for gas IDs without a registry entry. Negative values clamp to zero. Non-finite values disable fallback diffusion.                                                                                                                   |
-| `VacuumThreshold`             | 1 Pa    | Below this pressure, `vacuum-cleanup` zeroes a voxel's contents when every neighboring air voxel is also below the threshold. Invalid or negative values normalize to zero.                                                                              |
+| `VacuumThreshold`             | 1 Pa    | Below this pressure, `vacuum-cleanup` zeroes a voxel's contents when every neighboring air voxel that no blocked face separates is also below the threshold. Invalid or negative values normalize to zero.                                                  |
 | `DefaultLinkAreaFraction`     | 1       | Open fraction of a voxel face assumed for a portal or dock that declares no area (§11.1). Clamped to [0, 1]. 0 closes such links to gas transport.                                                                                                       |
 
 **Thermal settings.** The thermal stages (`thermodynamics`, `thermal-boundary`, and `explicit-thermal-transport`)
@@ -319,7 +436,7 @@ once for each captured configuration.
 |------------------------------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `FlameSpeedScale`            | 1            | Dimensionless multiplier on the speed of every flame kernel. Non-finite and negative values normalize to zero.                                                                        |
 | `MinimumFlameSpeed`          | 0.01 m/s     | Slowest flame speed that still sustains a flame. Below it a flame kernel recedes, and a voxel that burns across its whole volume stops counting as ignited. Non-finite and negative values normalize to zero. |
-| `IgnitionTransferEnabled`    | `true`       | Whether a fully ignited voxel may start a flame kernel in its face neighbors.                                                                                                          |
+| `IgnitionTransferEnabled`    | `true`       | Whether a fully ignited voxel may start a flame kernel in its face neighbors. A blocked face stops it (§3.4).                                                                          |
 | `TransferSeedFraction`       | 0.01         | Fraction of a voxel that a transferred flame kernel starts with. Non-finite and negative values normalize to zero.                                                                    |
 | `DefaultThermalConductivity` | 0.024 W/(m·K) | Thermal conductivity of a gas whose `ThermalConductivity` is not finite and positive. Non-finite and nonpositive values normalize to the default.                                      |
 
@@ -368,7 +485,7 @@ applications are deterministic internal work, so the recorder does not log them 
 `GetValidatedTemp` and multiplies `n · T · R/V` in that order, the order of every built-in pressure write.
 `MolarHeatCapacitiesAtConstantVolume` holds the `Cv` of each registered gas that the built-in stages sum.
 
-### 3.6 Container and voxel gas mixtures
+### 3.7 Container and voxel gas mixtures
 
 `IGasMixture` gives portable containers and individual voxels one interaction model without breaking the solver's
 structure-of-arrays layout:
@@ -708,8 +825,8 @@ identical pressure on both faces of each cell and never develops a round-off win
 reflection (swap the cells, negate the velocities), so a mirrored tube produces the mirrored bits. The shortcut
 `p* = p_L + a·(S* − u_L)` is only exact on one side and breaks that.
 
-**Walls.** A face into a solid voxel, the edge of the grid, or a chunk that is not active this sweep (§5.6) is a
-reflective wall: the Riemann problem against the cell's own mirror image. Its contact speed is exactly zero, so no
+**Walls.** A face into a solid voxel, a face that a mask blocks (§3.4), the edge of the grid, or a chunk that is not
+active this sweep (§5.6) is a reflective wall: the Riemann problem against the cell's own mirror image. Its contact speed is exactly zero, so no
 mass, energy, or tangential momentum crosses, and the only flux is the wall pressure:
 
 ```
@@ -719,6 +836,29 @@ p_wall = max(0, p + ρ·u_n·(u_n − S_L)),    S_L = −(|u_n| + c)
 where `u_n` is the velocity toward the wall. At rest it is `p`, the same value an interior face of a uniform gas
 carries. Gas running into the wall sees `p + ρ·u_n·(2u_n + c)`, the linearised reflected-shock pressure. Gas pulling
 away sees `p − ρ·c·|u_n|`, clamped at zero.
+
+**Partly open faces.** A face with factor `0 < k < 1` (§3.4) is split by area. The open part `k·A` takes the two-sided
+HLLC flux. The rest, `(1 − k)·A`, is a wall, and each cell takes the wall flux of its own state over it:
+
+```
+F_lower = k·F_open + (1 − k)·F_wall(lower)
+F_upper = k·F_open + (1 − k)·F_wall(upper)
+```
+
+The wall flux carries no mass, species, tangential momentum, or energy, so those cross only through the open part and
+stay conserved. Only the normal momentum differs between the two sides, because each cell pushes on the wall with its
+own pressure. A thin wall with `k = 0` holds a pressure difference indefinitely, and `k = 1` takes the open-face path
+exactly. A face into void with `k < 1` is split the same way, with the vacuum state on the open part.
+
+The code adds the normal momentum of each side as `F_wall·A + (F_open − F_wall)·k·A`. Gas at rest has
+`F_open = F_wall = p`, so the second term is exactly zero and the face gives the bits of an open face, `p·A`. The two
+products of `k·F_open + (1 − k)·F_wall` round on their own and can miss `p·A` by an ulp. That would give resting gas
+momentum, and a uniform chunk with a partly open face would never become static.
+
+The vector kernel assumes that two air cells share one flux. A chunk with restricted faces, or one beside such a chunk,
+therefore solves its faces one at a time. Its species and cell passes keep their vector kernels. At a chunk face both
+chunks read the same `k` and solve the same open flux, so what crosses still matches bit for bit. A face into an
+inactive neighbour is a wall whatever its factor.
 
 **Void and trace cells.** A `RoomVoid` neighbour, and any cell with no mass or fewer than `MinimumTrackedMoles`
 moles, is presented to the flux as the vacuum state (all zeros). The Riemann problem against vacuum is the expansion
@@ -844,7 +984,7 @@ reach such a chunk through a thermal portal or dock. Heat never wakes a chunk by
 sleeping chunk moves its `SleepStamp` to the next odd value instead, and a fall moves it to the next even value. Before
 it binds its chunks, the stage looks at each sleeping chunk whose stamp differs from the one in the
 `TransportHeatCheck` component, which `advection` shares (§9). It checks a chunk with an odd stamp, and wakes it when
-any face between two of its air voxels differs in pressure by more than `WakePressureDelta`. A chunk that stays asleep
+any face between two of its air voxels that no mask blocks differs in pressure by more than `WakePressureDelta`. A chunk that stays asleep
 stores its stamp, so the next heat triggers the next check. A fall alone leaves an even stamp, so it triggers no
 check, and a frozen-in step does not wake the chunk without heat. Both values are checkpointed, so a restored world
 checks the same chunks. The world's `SleepRevision` advances with every stamp and on every restore. It tells the
@@ -956,8 +1096,8 @@ never mix. After the write-back the stage runs species diffusion and a momentum 
 that order, on the chunk fields. The legacy model (§6) runs diffusion inside `advection` with the same kernel. Vacuum
 cleanup is a separate stage in both models.
 
-**Species diffusion.** Each voxel sends a fixed share of each gas to every non-solid neighbour. Both voxels of a pair
-do this, so the net exchange of gas `g` between `i` and `j` is `q_g,i − q_g,j`, from the richer voxel to the poorer.
+**Species diffusion.** Each voxel sends a fixed share of each gas to every non-solid neighbour across a face that no
+mask blocks. Both voxels of a pair do this, so the net exchange of gas `g` between `i` and `j` is `q_g,i − q_g,j`, from the richer voxel to the poorer.
 For a voxel with total pressure `P`, effective temperature `T`, and `n_g` moles of gas `g`:
 
 ```
@@ -980,6 +1120,9 @@ stay below `MinimumTrackedMoles`, and the source keeps that share. Transfers int
 source temperature. Diffusion carries no momentum (a swap of species at equal pressure has no bulk velocity), so the
 momentum arrays are untouched.
 
+Across a partly open face each share is multiplied by the gas's `k_eff` (§3.4) before the deposit test. The voxel's
+own debit is the sum of the shares it sends, so the two sides of each face still agree on the amount.
+
 Inside a chunk this is the legacy `SpeciesDiffusionKernel`, run on the chunk fields rather than the Euler buffers, so a
 chunk at rest diffuses bit for bit what `advection` would have.
 
@@ -993,7 +1136,8 @@ is a sink, as inside a chunk.
 
 **Vacuum cleanup.** The `vacuum-cleanup` stage runs it, after `euler-flow` or `advection` in the default layouts. Trace amounts of gas would otherwise keep chunks awake forever as they spread out. Voxels with
 `TotalPressure < VacuumThreshold` (1 Pa) have all gas zeroed, but only when every orthogonally adjacent air voxel is
-also below the threshold. Solid walls, void voxels, and missing chunks do not prevent cleanup. The complete pressure
+also below the threshold. A neighbour behind a blocked face does not count, and a partly open face counts as open.
+Solid walls, void voxels, blocked faces, and missing chunks do not prevent cleanup. The complete pressure
 field is classified before any gas is removed, so traversal order cannot turn neighbouring trace voxels into a
 cascade. A low-pressure expansion front survives while it is next to pressurised gas, and an isolated region is
 removed once it and all of its neighbours fall below the threshold. An emptied voxel has its momentum zeroed with the
@@ -1176,6 +1320,9 @@ When `s_ij = 1` the same chain holds with `G_i ≤ C_i`. The neighbor term appli
 side, which limits how far simultaneous inflows can raise a destination in one tick. The self term `k C_i` and the
 doubled air-edge count make both bounds strictly conservative.
 
+In a chunk with restricted faces each gas's amount on an edge is multiplied by its `k_eff`, and the limiter scales each
+edge conductance by `k_eff(k, f_max)` (§3.4). A blocked face is not an edge.
+
 Cross-chunk boundary flow does not use this limiter (§14).
 
 ### 6.3 How the advection stage runs
@@ -1267,7 +1414,7 @@ For each boundary voxel, the compute step looks at every face that leaves the ch
 
 1. Look up the neighboring chunk at `GridPosition + direction`. If it isn't registered, skip the face.
 2. Map the out-of-bounds coordinate into the neighbor's local space: `nX = (targetX + neighborWidth) % neighborWidth`.
-3. Skip the face if the target voxel is solid (or the source is solid or void).
+3. Skip the face if the target voxel is solid (or the source is solid or void), or if a mask blocks the face.
 4. If the source pressure exceeds the target's (void counts as 0 Pa), request bulk flow
    `k * (P_source − P_target)` as in §6.1, converted to moles at the source temperature. Boundary flow does **not**
    apply the conductance limiter from §6.2.
@@ -1277,6 +1424,7 @@ For each boundary voxel, the compute step looks at every face that leaves the ch
    molesDiffused = min(D_g * f_env * sourceMoles * DeltaTime, sourceMoles / 7)
    molesMoved    = min(sourceMoles, molesAdvected + molesDiffused)
    ```
+   Across a partly open face both amounts are first multiplied by the gas's `k_eff` (§3.4).
    Diffusion is evaluated even when bulk flow is zero or points the other way. The neighbor's own boundary event sends
    its share back, so the net diffusive exchange is the difference, as it is inside a chunk. A deposit that would
    leave the target below `MinimumTrackedMoles` is dropped.
@@ -1320,7 +1468,7 @@ capacity next to a large one must not swing past its neighbor's temperature. A v
 receive six independent "full" transfers.
 
 Numos solves every edge from one immutable snapshot of temperature `T` and heat capacity `C`. For each undirected edge
-`(i, j)` between gas-bearing, non-vacuum voxels:
+`(i, j)` between gas-bearing, non-vacuum voxels whose face no mask blocks (§3.4):
 
 ```
 g_ij = min(r * ThermalConductance, C_i * C_j / (C_i + C_j))   // pair conductance, J/K
@@ -1342,7 +1490,8 @@ and buffers equal-and-opposite energy deltas.
 Because `s_ij` keeps the total conductance applied at either endpoint at or below that endpoint's heat capacity, each
 new temperature is a convex combination of snapshot temperatures. The update conserves energy, has no
 traversal-direction bias, and cannot create new temperature extrema. Voxels with zero heat capacity do not participate
-and keep their stored temperature.
+and keep their stored temperature. Permeability does not scale conduction, so a partly open face conducts the full
+amount.
 
 ### 7.3 Thermal diffusion across chunk faces
 
@@ -1352,7 +1501,8 @@ equations across the whole boundary set (with `G` summed over boundary edges onl
 transfer batch per simulation as a `Conduct` record, in edge order. The batch nets the heat per voxel and commits it
 with the `ApplyHeat` arithmetic (§12.4), so no boundary temperature changes before every edge is solved.
 
-Solid, void, and vacuum voxels do not conduct, and a missing adjacent chunk receives no heat. A depth-one chunk's
+Solid, void, and vacuum voxels do not conduct, a face that a mask blocks conducts nothing, and a missing adjacent chunk
+receives no heat. A depth-one chunk's
 single layer is both its top and bottom Z face, so it conducts through both when chunks are stacked on either side.
 Thermal transfer can heat a sleeping neighbor without waking it. The heat advances the neighbor's `SleepStamp`
 instead, and the transport stage decides whether it wakes (§9).
@@ -1465,7 +1615,8 @@ down to sleep.
 Numos tracks only whether a chunk is awake. The transport stages own the sleep policy and its state. Each chunk
 keeps a sleep timer in ticks, in the `TransportSleep` chunk component, updated at the end of the transport stage:
 
-1. For each neighbor pair, divide the absolute pressure difference by the higher pressure. The largest percentage in the
+1. For each neighbor pair across a face that no mask blocks, divide the absolute pressure difference by the higher
+   pressure. The largest percentage in the
    chunk is tracked. A gas-to-vacuum edge counts as a 100% difference.
 2. If that maximum is at least `SleepEpsilon` (3.5%), reset the timer to 0.
 3. Otherwise add the stage's interval in ticks to the timer. Once it exceeds `SleepDelay` converted to ticks
@@ -1485,7 +1636,7 @@ the threshold. The stage stores the stamp it last covered in its own `VacuumClea
 sleeping chunk whose two stamps differ. Both are checkpointed, so a restored or replayed world covers the same chunks.
 The stage does not wake the chunk, and it sets the transport timer to zero. Its `ClearToVacuum` writes leave the stamp
 alone, or else each cover would cause the next. Cleanup does not wake neighbours either, since every voxel it empties
-already had only sub-threshold air neighbours. A world where every chunk sleeps costs the stage one pass that counts
+already had only sub-threshold air neighbours across its unblocked faces. A world where every chunk sleeps costs the stage one pass that counts
 the awake chunks. When the world's `SleepRevision` has not moved since that run, it returns there.
 
 The stage does not look at a covered sleeping chunk again until it wakes or its stamp advances. A new
@@ -1512,6 +1663,10 @@ A sleeping chunk is woken by:
 
 - a gas mutation through the public API, such as `AddGasToVoxel` or a write through a voxel gas mixture;
 - an explicit `AtmosSimulation.WakeChunk`;
+- a classification edit that turns one of its voxels between air, solid and void, or a neighbour's voxel on the face
+  the two chunks share (a move between air rooms wakes nothing);
+- a blocked-face or permeability edit that changes one of its voxels, or a neighbour's voxel on the shared chunk face
+  (§3.4);
 - activation by the Euler stage, when an open face from an active chunk finds the two sides differing by more than
   `WakePressureDelta` or the active side moving faster than `max(VelocityFloor, SleepSpeed)` (§5.6);
 - under the legacy model, a boundary-flow transfer that changes one of its voxels (§6.5);
@@ -1673,6 +1828,11 @@ overdraw a shared cell. A fraction of 0 is a closed valve that keeps its place i
 transport models: links are the same duct whether the grid runs `euler-flow` or legacy `advection`. Conduction through `ThermalTransport` is not
 scaled: the conductance law in §7 is a heat-capacity-bounded relaxation rather than an area-based flux, and shrinking
 it with the opening is a separate modeling question.
+
+The gas request also scales by the face factor of the two endpoints' permeabilities, `2·φ₁·φ₂ / (φ₁ + φ₂)` (§3.4). A
+mixture endpoint counts as open, and the request carries no Graham term. An endpoint voxel's blocked faces do not
+apply, because a link is not one of the voxel's six faces. A link into a voxel with the mask `All` still moves gas and
+heat (§14). To close a link, remove it, or create it with an area fraction of 0.
 
 Under the Euler transport solver a link stays a duct. It moves mass and the energy that mass carries, never momentum,
 using the legacy bulk law (§6.1): a fraction of the pressure difference per run, limited by what the source holds,
@@ -2609,7 +2769,7 @@ Numos has no networking layer. It provides the pieces a host can build replicati
 
 Recording belongs to `AtmosWorld`. Call `world.StartRecording()` to begin an operation interval across every
 registered simulation. `SetAtmosConfig(...)` records a `SetAtmosWorldConfigOperation` only when the applied semantic
-snapshot changes (§3.5). `CaptureRecording()` reads the interval without stopping it. `StopRecording()` returns the
+snapshot changes (§3.6). `CaptureRecording()` reads the interval without stopping it. `StopRecording()` returns the
 detached operations. Each operation carries the completed world tick and a monotonically increasing operation
 sequence. See [Deterministic replay state model](deterministic_replay.md).
 
@@ -2655,6 +2815,16 @@ The host owns wire serialization of individual snapshots, transport, quantizatio
   `BulkFlowCoefficient` approaches 0.5. The transfer batch then scales the voxel's requests down to what it holds
   (§6.5), so mass stays conserved. The faces split the gas by request, not by the limiter of §6.2. At the default
   0.125 the total stays well below inventory.
+- Permeability is per voxel, not per face. A mask can block one face, but `φ` applies to all six faces of its voxel. A
+  cracked thin window on one edge of a tile therefore also slows flow through the tile's other five faces. Per-face
+  permeability would need six values per voxel.
+- Explicit links ignore masks. A portal or dock endpoint in a voxel with blocked faces, even the mask `All`, still
+  carries gas and heat through the link (§11.1). The host closes the link itself.
+- A restricted face costs a neighbour read even when the voxel blocks the face itself. The face rule reads both voxels
+  before it tests either mask. A test of the voxel's own bit first would skip the neighbour lookup for every face
+  the voxel blocks, and the chunk lookup at a chunk edge. Numos does not do that yet. Chunks without restricted faces
+  pay nothing either way. Under `euler-flow` a restricted chunk and its neighbours also solve their faces one at a time
+  instead of with the vector kernel (§5.3).
 - Per-tick chunk ordering. Every world tick builds each simulation's chunk array by sorting the chunk map by grid
   position and copying it (`OrderBy(...).ToArray()`). With many chunks that is an O(n log n) sort and an array
   allocation per simulation per tick.
@@ -2692,7 +2862,7 @@ To implement this system in another engine or language, start from these pieces:
 |-------------------------|---------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Tick driver integration | Provided                  | Call `Update(deltaSeconds)` on the world or simulation from your engine's update loop.                                                                         |
 | Chunk lifecycle         | Provided                  | Call `CreateAndRegisterChunk` / `UnregisterChunk`; chunks remain owned by the simulation.                                                                      |
-| Voxel topology          | API provided              | Populate topology through `SetChunkClassification` and `SetVoxelClassification`.                                                                               |
+| Voxel topology          | API provided              | Populate topology through `SetChunkClassification` and `SetVoxelClassification`, and thin barriers through `SetVoxelBlockedFaces` and `SetVoxelPermeability`. |
 | Gas source API          | API provided              | Use `VentGasToVoxel` for pipes and vents, and `AddGasToVoxel` or voxel gas mixtures for fires.                                                                  |
 | Liquid system           | Not provided              | Condensation updates atmospheric state only. Build liquid state and integration if needed.                                                                     |
 | Visualization           | Not provided in the core  | Pressure, temperature, and gas composition are available per voxel. `Numos.SimDrawer` extracts render data; the overlays, particle effects, and fog are yours. |
@@ -2702,13 +2872,13 @@ To implement this system in another engine or language, start from these pieces:
 
 At 16×16×16 with one gas:
 
-- Per chunk: about **92 KB** for `VoxelRoomMap`, `TotalPressure`, `Temperature`, `TotalHeatCapacity`, `IsVacuum`,
-  `ActiveAirIndices`, and one `GasChannel`, excluding smaller metadata.
+- Per chunk: about **112 KB** for `VoxelRoomMap`, `BlockedFaces`, `Permeability`, `TotalPressure`, `Temperature`,
+  `TotalHeatCapacity`, `IsVacuum`, `ActiveAirIndices`, and one `GasChannel`, excluding smaller metadata.
 - Per chunk with moving gas: +48 KB for the three `EulerMomentum` fields. `euler-flow` creates them the first time a
   voxel in the chunk moves.
 - Per additional gas: +16 KB.
-- 512 chunks (8×8×8 grid): about **46 MB** before metadata, or **70 MB** when every chunk holds moving gas.
-- Checkpoints copy the same per-voxel arrays, so each voxel costs 16 bytes of built-in chunk state there, plus 4 bytes
+- 512 chunks (8×8×8 grid): about **56 MB** before metadata, or **80 MB** when every chunk holds moving gas.
+- Checkpoints copy the same per-voxel arrays, so each voxel costs 21 bytes of built-in chunk state there, plus 4 bytes
   per gas channel and 12 bytes when its chunk has momentum fields.
 - The Euler stage adds scratch per *active* chunk, pooled and reused across ticks rather than per chunk registered:
   two conserved buffers of 72 bytes per voxel (primitive state, energy, mass, moles, heat capacity, momentum) plus

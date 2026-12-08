@@ -25,6 +25,12 @@ namespace Numos.Solvers.Legacy;
 ///         The stage reads the pressure and heat capacity caches as it finds them. Every commit leaves them current.
 ///     </para>
 ///     <para>
+///         A blocked face moves nothing. In a chunk with <see cref="AtmosSolverChunk.HasRestrictedFaces" />, each
+///         gas's bulk flow and diffusion across a face scale by <see cref="TransportPhysics.EffectiveFaceFactor" /> of
+///         the face factor and the gas's <see cref="TransportPhysics.GrahamFactor" />, so a light gas leaks through a
+///         partly open face faster than a heavy one. The sleep score counts a partly open face like an open one.
+///     </para>
+///     <para>
 ///         Each awake chunk publishes its face voxels into <see cref="ChunkBoundaryEvents" />, and
 ///         <c>boundary-flow</c> reads them in the same tick. The two stages therefore share their rate.
 ///     </para>
@@ -278,6 +284,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         AtmosVoxelNeighborKind[] neighborKinds = workspace.Diffusion.NeighborKinds;
         int[] neighborCounts = workspace.Diffusion.NeighborCounts;
         bool[] boundaryEligible = workspace.BoundaryEligible;
+        bool restricted = workspace.Diffusion.RestrictedFaces;
+        Scalar[] faceFactors = workspace.Diffusion.FaceFactors;
         for (activeIndex = workItem.Start; activeIndex < end; activeIndex++)
         {
             ushort voxelIndex = activeAir[activeIndex];
@@ -289,6 +297,14 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                 neighborKinds.AsSpan(slotBase, FaceDirections.Count));
 
             boundaryEligible[activeIndex] = view.IsBoundary(position);
+            if (!restricted)
+                continue;
+
+            for (int direction = 0; direction < FaceDirections.Count; direction++)
+            {
+                if (neighborKinds[slotBase + direction] != AtmosVoxelNeighborKind.Blocked)
+                    faceFactors[slotBase + direction] = view.GetFaceFactor(voxelIndex, direction);
+            }
         }
     }
 
@@ -331,7 +347,22 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <param name="workspace">The workspace containing resolved geometry and conductance output.</param>
     /// <param name="workItem">The active-air range owned by this invocation.</param>
     /// <param name="config">The configuration table of the run.</param>
+    /// <remarks>
+    ///     In a restricted chunk the conductance of a face scales by
+    ///     <see cref="TransportPhysics.EffectiveFaceFactor" /> for the lightest gas in the chunk. No gas moves a larger share of the bulk flow across the face, so the
+    ///     limiter in <see cref="ComputeBulkFlow" /> still bounds every gas.
+    /// </remarks>
     private static void ComputeConductance(ref ChunkWorkspace workspace, VoxelWorkItem workItem, TransportConfig config)
+    {
+        if (workspace.Diffusion.RestrictedFaces)
+            ComputeConductance<RestrictedFaces>(ref workspace, workItem, config);
+        else
+            ComputeConductance<OpenFaces>(ref workspace, workItem, config);
+    }
+
+    private static void ComputeConductance<TFaces>(
+        ref ChunkWorkspace workspace, VoxelWorkItem workItem, TransportConfig config)
+        where TFaces : struct, IFaceScaling
     {
         AtmosSolverChunk view = workspace.Chunk.Solver;
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
@@ -341,6 +372,14 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         MolePerPascal[] capacitance = workspace.Capacitance;
         ushort[] neighborIndices = workspace.Diffusion.NeighborIndices;
         AtmosVoxelNeighborKind[] neighborKinds = workspace.Diffusion.NeighborKinds;
+        Scalar[] faceFactors = workspace.Diffusion.FaceFactors;
+        Scalar maximumGrahamFactor = 0f;
+        if (TFaces.IsRestricted)
+        {
+            for (int gas = 0; gas < view.ColumnCount; gas++)
+                maximumGrahamFactor = MathF.Max(maximumGrahamFactor, config.GetGrahamFactor(view.GetColumnGasId(gas)));
+        }
+
         int end = workItem.Start + workItem.Length;
         for (int activeIndex = workItem.Start; activeIndex < end; activeIndex++)
         {
@@ -357,13 +396,21 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                 if (neighborKind == AtmosVoxelNeighborKind.Blocked)
                     continue;
 
-                edgeConductance[edgeBase + direction] = CalculateBulkConductance(
+                MolePerPascal conductance = CalculateBulkConductance(
                     config,
                     pressures,
                     temperatures,
                     voxelIndex,
                     neighborIndices[neighborBase + direction],
                     neighborKind == AtmosVoxelNeighborKind.Void);
+
+                if (TFaces.IsRestricted)
+                {
+                    conductance *= TransportPhysics.EffectiveFaceFactor(
+                        faceFactors[neighborBase + direction], maximumGrahamFactor);
+                }
+
+                edgeConductance[edgeBase + direction] = conductance;
             }
         }
     }
@@ -543,8 +590,23 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     ///         Each source's own terms stay in direction order. Reordering them changes floating-point rounding and
     ///         therefore deterministic replay state.
     ///     </para>
+    ///     <para>
+    ///         In a restricted chunk each term's moles of a gas scale by
+    ///         <see cref="TransportPhysics.EffectiveFaceFactor" /> of the term's face and the gas. The source's debit
+    ///         and the neighbor's credit read the same moles, fraction, and face factor, so they move the same amount.
+    ///     </para>
     /// </remarks>
     private static void GatherBulkDeltas(ref ChunkWorkspace workspace, VoxelWorkItem workItem, TransportConfig config)
+    {
+        if (workspace.Diffusion.RestrictedFaces)
+            GatherBulkDeltas<RestrictedFaces>(ref workspace, workItem, config);
+        else
+            GatherBulkDeltas<OpenFaces>(ref workspace, workItem, config);
+    }
+
+    private static void GatherBulkDeltas<TFaces>(
+        ref ChunkWorkspace workspace, VoxelWorkItem workItem, TransportConfig config)
+        where TFaces : struct, IFaceScaling
     {
         AtmosSolverChunk view = workspace.Chunk.Solver;
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
@@ -555,6 +617,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         AtmosVoxelNeighborKind[] neighborKinds = workspace.Diffusion.NeighborKinds;
         Mole[] moleDeltas = workspace.Diffusion.MoleDeltas;
         Joule64[] energyDeltas = workspace.Diffusion.EnergyDeltas;
+        Scalar[] faceFactors = workspace.Diffusion.FaceFactors;
         int gasCount = view.ColumnCount;
         int end = workItem.Start + workItem.Length;
         JoulePerMoleKelvin[]? rentedHeatCapacities = null;
@@ -564,6 +627,17 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 
         for (int gas = 0; gas < gasCount; gas++)
             heatCapacities[gas] = config.GetMolarHeatCapacityAtConstantVolume(view.GetColumnGasId(gas));
+
+        Scalar[]? rentedGrahamFactors = null;
+        Span<Scalar> grahamFactors = TFaces.IsRestricted && gasCount > StackGasLimit
+            ? rentedGrahamFactors = ArrayPool<Scalar>.Shared.Rent(gasCount)
+            : stackalloc Scalar[TFaces.IsRestricted ? StackGasLimit : 0];
+
+        if (TFaces.IsRestricted)
+        {
+            for (int gas = 0; gas < gasCount; gas++)
+                grahamFactors[gas] = config.GetGrahamFactor(view.GetColumnGasId(gas));
+        }
 
         Span<BulkTransferTerm> terms = stackalloc BulkTransferTerm[GatherBlock * MaximumTerms];
         Span<int> termCounts = stackalloc int[GatherBlock];
@@ -593,7 +667,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                             if (moleFraction <= 0f)
                                 continue;
 
-                            terms[termBase + termCount++] = new BulkTransferTerm(voxelIndex, moleFraction, 0d, true);
+                            Scalar outgoingFactor = TFaces.IsRestricted ? faceFactors[slotBase + outgoing] : 1f;
+                            terms[termBase + termCount++] =
+                                new BulkTransferTerm(voxelIndex, moleFraction, 0d, true, outgoingFactor);
                         }
 
                         continue;
@@ -613,7 +689,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                         neighborIndex,
                         inboundFraction,
                         (Kelvin64)config.GetValidatedTemp(temperatures[neighborIndex]) - destinationTemperature,
-                        false);
+                        false,
+                        TFaces.IsRestricted ? faceFactors[slotBase + direction] : 1f);
                 }
 
                 termCounts[index] = termCount;
@@ -641,6 +718,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                         if (molesToMove <= 0f)
                             continue;
 
+                        if (TFaces.IsRestricted)
+                            molesToMove *= TransportPhysics.EffectiveFaceFactor(term.FaceFactor, grahamFactors[gas]);
+
                         if (term.IsDebit)
                         {
                             moleDelta -= molesToMove;
@@ -663,6 +743,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 
         if (rentedHeatCapacities != null)
             ArrayPool<JoulePerMoleKelvin>.Shared.Return(rentedHeatCapacities);
+
+        if (rentedGrahamFactors != null)
+            ArrayPool<Scalar>.Shared.Return(rentedGrahamFactors);
     }
 
     /// <summary>
@@ -786,6 +869,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     ///     at the destination's own temperature.
     /// </param>
     /// <param name="IsDebit">Whether the term leaves the destination rather than entering it.</param>
+    /// <param name="FaceFactor">The factor of the term's face. It is 1 in an open chunk.</param>
     private readonly record struct BulkTransferTerm(
-        ushort Source, Scalar Fraction, Kelvin64 TemperatureDifference, bool IsDebit);
+        ushort Source, Scalar Fraction, Kelvin64 TemperatureDifference, bool IsDebit, Scalar FaceFactor);
 }

@@ -58,8 +58,10 @@ internal static class NeighborResolution
     /// <returns>The number of non-solid neighbors, including void neighbors.</returns>
     /// <remarks>
     ///     The method takes spans so that a caller with a small stack buffer can use it. Pass
-    ///     <paramref name="slotBase" /> zero for a buffer of one voxel. A direction that is solid or outside the chunk
-    ///     leaves its index entry untouched and gets <see cref="NeighborKind.Blocked" />.
+    ///     <paramref name="slotBase" /> zero for a buffer of one voxel. A direction that is solid, outside the chunk, or
+    ///     across a face that either voxel's mask blocks leaves its index entry untouched and gets
+    ///     <see cref="NeighborKind.Blocked" />. Only a chunk with <see cref="AtmosChunk.HasRestrictedFaces" /> reads the
+    ///     masks.
     /// </remarks>
     internal static int ResolveNeighbors(
         AtmosChunk chunk,
@@ -71,11 +73,16 @@ internal static class NeighborResolution
         neighborKinds.Slice(slotBase, NeighborDirections.Length).Clear();
         int count = 0;
         var dimensions = chunk.Dimensions;
+        bool restricted = chunk.HasRestrictedFaces;
+        var faces = restricted ? chunk.BlockedFaces[chunk.GetIndexUnsafe(position)] : VoxelFaces.None;
         for (int direction = 0; direction < NeighborDirections.Length; direction++)
         {
             var neighborPosition = position + NeighborDirections[direction];
             if (neighborPosition.IsWithin(dimensions))
             {
+                if (restricted && IsMaskBlocked(chunk, faces, neighborPosition, direction))
+                    continue;
+
                 ResolveNeighbor(
                     chunk,
                     neighborPosition,
@@ -134,6 +141,13 @@ internal static class NeighborResolution
             room == VoxelClassification.RoomVoid ? NeighborKind.Void : NeighborKind.Air;
 
         count++;
+    }
+
+    // Permeability never reaches zero, so a mask is the only way an air or void neighbour's face can close.
+    private static bool IsMaskBlocked(AtmosChunk chunk, VoxelFaces faces, Int3 neighborPosition, int direction)
+    {
+        var neighborFaces = chunk.BlockedFaces[chunk.GetIndexUnsafe(neighborPosition)];
+        return VoxelFaceDirections.IsFaceBlocked(faces, neighborFaces, direction);
     }
 
     /// <summary>

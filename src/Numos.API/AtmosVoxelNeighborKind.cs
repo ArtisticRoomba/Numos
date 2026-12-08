@@ -9,7 +9,8 @@ namespace Numos.API;
 public enum AtmosVoxelNeighborKind : byte
 {
     /// <summary>
-    ///     No transfer. The neighbor is solid, or the direction leaves the chunk.
+    ///     No transfer. The neighbor is solid, a mask blocks the face between the voxels, or the direction leaves the
+    ///     chunk.
     /// </summary>
     Blocked = 0,
 

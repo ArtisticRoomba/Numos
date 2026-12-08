@@ -193,6 +193,55 @@ public sealed class EngineTests
         });
     }
 
+    // The gas-shift stage moves gas only in awake chunks, so a replay that missed a classification wake would
+    // reach a different state hash.
+    [Test]
+    public void TheReplayCheck_PassesWhenClassificationEditsWakeSleepingChunks()
+    {
+        var result = AtmosReplayCheck.Run(CreateWorld, EditClassification, Ticks);
+
+        using var direct = CreateWorld();
+        var simulation = direct.Simulations[0];
+        simulation.SleepChunk(new AtmosChunkHandle(Int3.PosX));
+        simulation.SetVoxelClassification(new AtmosChunkHandle(Int3.Zero), 3, 2, 0, VoxelClassification.RoomSolid);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Passed, Is.True, () => string.Join(Environment.NewLine, result.Failures));
+            Assert.That(
+                simulation.GetChunkSnapshot(new AtmosChunkHandle(Int3.PosX)).IsAwake,
+                Is.True,
+                "the edited voxel sits on the face toward +X");
+        });
+    }
+
+    private static void EditClassification(AtmosWorld world, long tick)
+    {
+        var simulation = world.Simulations[0];
+        var origin = new AtmosChunkHandle(Int3.Zero);
+        var east = new AtmosChunkHandle(Int3.PosX);
+        switch (tick)
+        {
+            case 10:
+                simulation.SleepChunk(origin);
+                simulation.SleepChunk(east);
+                break;
+            case 20:
+                simulation.SetVoxelClassification(origin, 3, 2, 0, VoxelClassification.RoomSolid);
+                break;
+            case 40:
+                simulation.SleepChunk(origin);
+                simulation.SleepChunk(east);
+                break;
+            case 50:
+                simulation.EditVoxelBox(
+                    new Int3(3, 0, 0),
+                    new Int3(4, 1, 0),
+                    new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid });
+                break;
+        }
+    }
+
     private static void Tick(AtmosWorld world, int count)
     {
         for (int tick = 0; tick < count; tick++)

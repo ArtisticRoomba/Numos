@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using Magnitudo;
+using Numos.API;
 using Numos.CoreSim;
+using Numos.Maths;
 
 namespace Numos.Solvers.Transport;
 
@@ -161,5 +163,64 @@ public static class TransportPhysics
             molesDiffused = sourceMoles / 7;
 
         return molesDiffused;
+    }
+
+    /// <summary>
+    ///     Returns how much faster than the reference gas a gas effuses through a narrow opening, by Graham's law:
+    ///     <c>f = √(M_ref / M)</c>.
+    /// </summary>
+    /// <param name="molarMass">The gas's molar mass, in kilograms per mole (kg/mol).</param>
+    /// <param name="referenceMolarMass">The reference molar mass, in kilograms per mole (kg/mol).</param>
+    /// <returns>
+    ///     The factor. It is above 1 for a gas lighter than the reference and below 1 for a heavier one. It is exactly
+    ///     1 when the two masses are equal, and also when either mass or the result is not finite and positive.
+    /// </returns>
+    /// <remarks>
+    ///     Pass the factor to <see cref="EffectiveFaceFactor" />. The factor depends only on the gas, so a stage
+    ///     computes it once per gas and run, not once per face.
+    /// </remarks>
+    [return: Quantity("dimensionless")]
+    public static Scalar GrahamFactor(
+        [Quantity("molarMass")] KilogramPerMole molarMass,
+        [Quantity("molarMass")] KilogramPerMole referenceMolarMass)
+    {
+        if (!FloatMath.IsFinitePositive(molarMass) || !FloatMath.IsFinitePositive(referenceMolarMass))
+            return 1f;
+
+        Scalar factor = MathF.Sqrt(referenceMolarMass / molarMass);
+        return FloatMath.IsFinitePositive(factor) ? factor : 1f;
+    }
+
+    /// <summary>
+    ///     Returns the fraction of an open face's transfer that one gas gets through a partly open face:
+    ///     <c>k_eff = f·k / (f·k + 1 − k)</c>.
+    /// </summary>
+    /// <param name="faceFactor">
+    ///     The face factor <c>k</c>, in [0, 1], from <see cref="AtmosSolverChunk.GetFaceFactor(int, int)" />.
+    /// </param>
+    /// <param name="grahamFactor">The gas's <see cref="GrahamFactor" />. It must be finite and positive.</param>
+    /// <returns>The gas's factor for the face, in [0, 1].</returns>
+    /// <remarks>
+    ///     <para>
+    ///         Graham's law scales effusion through a small opening by <c>1/√M</c>, and a face is only partly a small
+    ///         opening. Split the face's resistance <c>R₀/k</c> into the open-face part <c>R₀</c>, which every gas
+    ///         sees alike, and the extra <c>R₀(1/k − 1)</c> that the restriction adds. Only the extra part is divided
+    ///         by <c>f</c>, so <c>R = R₀ + R₀(1/k − 1)/f</c>, and <c>k_eff = R₀ / R</c>. A narrow crack is almost all
+    ///         restriction and passes about <c>f·k</c>. A wide grille barely separates gases.
+    ///     </para>
+    ///     <para>
+    ///         Three cases are exact in float arithmetic. <c>k = 1</c> gives exactly 1, so an open face passes every
+    ///         gas unscaled. <c>k = 0</c> gives exactly 0. <c>f = 1</c> gives exactly <c>k</c>, because
+    ///         <c>k + (1 − k)</c> rounds to 1 for every float in [0, 1].
+    ///     </para>
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    [return: Quantity("dimensionless")]
+    public static Scalar EffectiveFaceFactor(
+        [Quantity("dimensionless")] Scalar faceFactor,
+        [Quantity("dimensionless")] Scalar grahamFactor)
+    {
+        Scalar scaled = grahamFactor * faceFactor;
+        return scaled / (scaled + (1f - faceFactor));
     }
 }

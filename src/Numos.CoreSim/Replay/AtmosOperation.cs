@@ -79,7 +79,17 @@ public enum AtmosOperationCode : ushort
     /// <summary>
     ///     Store one element in every voxel of a box for a per-voxel rollback chunk field.
     /// </summary>
-    FillChunkFieldBox = 18
+    FillChunkFieldBox = 18,
+
+    /// <summary>
+    ///     Store the blocked faces of one air voxel.
+    /// </summary>
+    SetVoxelBlockedFaces = 19,
+
+    /// <summary>
+    ///     Store the permeability of one air voxel.
+    /// </summary>
+    SetVoxelPermeability = 20
 }
 
 /// <summary>

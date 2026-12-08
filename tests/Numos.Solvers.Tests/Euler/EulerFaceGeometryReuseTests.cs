@@ -4,6 +4,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Testing;
 using Numos.Maths;
 using Numos.Solvers.Euler;
+using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -94,6 +95,63 @@ public sealed class EulerFaceGeometryReuseTests
         rebuilding.RestoreCheckpoint(rebuildingCheckpoint);
         Both((simulation, chunks) => simulation.SetVoxelClassification(chunks[0], 3, 0, 0, VoxelClassification.RoomVoid));
         TickBoth(3);
+    }
+
+    /// <summary>
+    ///     A mask or permeability edit on the chunk or on a neighbour changes the face factors, so the cached geometry
+    ///     must not survive it. Each rebuild must also pick up the new factor.
+    /// </summary>
+    [Test]
+    public void MaskAndPermeabilityEdits_InvalidateTheCachedGeometry()
+    {
+        var dimensions = new Int3(2, 1, 1);
+        using var world = new EulerTestWorld(new AtmosConfig(), dimensions);
+        var own = world.AddChunk(default);
+        var east = world.AddChunk(Int3.PosX);
+        var workspace = new EulerChunkWorkspace();
+        const int eastFace = 1 * FaceDirections.Count + 1;
+
+        (bool Reused, float Factor) Bind()
+        {
+            bool reused = false;
+            world.Run(context =>
+            {
+                workspace.Bind(EulerTestWorld.Chunk(context, default), context.TickConfig);
+                workspace.NeighborChunks[1] = EulerTestWorld.Chunk(context, Int3.PosX);
+                reused = workspace.HasGeometryForBinding();
+                if (!reused)
+                    workspace.BuildGeometry();
+            });
+
+            return (reused, workspace.RestrictedFaces ? workspace.FaceFactors[eastFace] : 1f);
+        }
+
+        Bind();
+        var unchanged = Bind();
+        world.Simulation.SetVoxelPermeability(own, 1, 0, 0, 0.5f);
+        var ownPermeability = Bind();
+        world.Simulation.SetVoxelPermeability(east, 0, 0, 0, 0.5f);
+        var eastPermeability = Bind();
+        var unchangedAgain = Bind();
+        world.Simulation.SetVoxelBlockedFaces(east, 0, 0, 0, VoxelFaces.NegX);
+        var eastMask = Bind();
+        byte maskedOpenFaces = workspace.OpenMask[1];
+        world.Simulation.SetVoxelBlockedFaces(east, 0, 0, 0, VoxelFaces.None);
+        world.Simulation.SetVoxelPermeability(own, 1, 0, 0, 1f);
+        world.Simulation.SetVoxelPermeability(east, 0, 0, 0, 1f);
+        var open = Bind();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(unchanged.Reused, Is.True, "no edit");
+            Assert.That(ownPermeability, Is.EqualTo((false, VoxelPermeability.FaceFactor(0.5f, 1f))), "own permeability");
+            Assert.That(eastPermeability, Is.EqualTo((false, 0.5f)), "neighbour permeability");
+            Assert.That(unchangedAgain.Reused, Is.True, "no edit after the rebuild");
+            Assert.That(eastMask.Reused, Is.False, "neighbour mask");
+            Assert.That(maskedOpenFaces, Is.EqualTo(1 << 0), "the neighbour mask closes the face toward it");
+            Assert.That(open, Is.EqualTo((false, 1f)), "every edit undone");
+            Assert.That(workspace.RestrictedFaces, Is.False, "every edit undone");
+        });
     }
 
     /// <summary>

@@ -329,6 +329,8 @@ public partial class SimulationViewer
                 : $"{FormatGas(Math.Clamp(_injectionGasId, 0, Gases.Count - 1))}, " +
                   $"{QuantityFormat.Amount(_injectionMoles)}, {QuantityFormat.Temperature(_injectionTemperature)}");
 
+        RenderSelectedVoxelFaceActions();
+
         if (ImGui.Button(Locale.GetString("common-clear-gas")))
             ApplyClearGas(_selectedCells);
 

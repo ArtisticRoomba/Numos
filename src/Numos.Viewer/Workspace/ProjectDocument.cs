@@ -1,6 +1,7 @@
 using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering.Viewport;
@@ -206,8 +207,8 @@ internal sealed class TopologyDraft
 }
 
 /// <summary>
-///     The chunk forms of Properties: the new chunk, the fill classification, and the inject-by-coordinates voxel.
-///     The chunk they act on is the selected chunk node.
+///     The chunk forms of Properties: the new chunk, the fill classification, faces and permeability, and the
+///     inject-by-coordinates voxel. The chunk they act on is the selected chunk node.
 /// </summary>
 internal sealed class ChunkDraft
 {
@@ -216,6 +217,8 @@ internal sealed class ChunkDraft
     public int NewZ;
     public int NewRoomId = 1;
     public int ToolClassification;
+    public VoxelFaces ToolBlockedFaces = VoxelFaces.All;
+    public float ToolPermeability = VoxelPermeability.Open;
     public int InjectionX;
     public int InjectionY;
     public int InjectionZ;

@@ -755,7 +755,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
-    /// <remarks>If the chunk is awake, its active-voxel topology is rebuilt immediately.</remarks>
+    /// <remarks>
+    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
+    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -773,7 +776,8 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <remarks>
     ///     X and Y faces are always included. Z faces are included only when the chunk has more than one layer, so a
     ///     two-dimensional chunk gets a perimeter and is not classified entirely.
-    ///     Numos rebuilds the active-voxel topology once after the bulk update.
+    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
+    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -792,7 +796,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
-    /// <remarks>If the chunk is awake, its active-voxel topology is rebuilt immediately.</remarks>
+    /// <remarks>
+    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
+    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -813,6 +820,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="y">The zero-based local y-coordinate.</param>
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
+    /// <remarks>
+    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
+    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -823,6 +834,201 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         ThrowIfDisposed();
         _kernel.SetVoxelClassification(chunk.Position, x, y, z, classification);
+    }
+
+    /// <summary>
+    ///     Stores which faces of one air voxel block gas flow, for a voxel addressed by its flat local index.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="faces">
+    ///     The blocked faces. <see cref="VoxelFaces.None" /> opens every face, and <see cref="VoxelFaces.All" /> seals the
+    ///     voxel with its gas inside.
+    /// </param>
+    /// <remarks>
+    ///     <para>
+    ///         The face between two voxels is blocked when either voxel blocks its side of it
+    ///         (<see cref="VoxelFaceDirections.IsFaceBlocked" />). The mask never writes to the neighbour.
+    ///     </para>
+    ///     <para>
+    ///         Only air voxels carry a mask. Making a voxel solid or void resets its mask to
+    ///         <see cref="VoxelFaces.None" />, so send the mask again when the voxel turns back into air.
+    ///     </para>
+    ///     <para>
+    ///         The call is recorded even when the mask does not change. A change wakes the chunk. It also wakes the
+    ///         sleeping neighbour chunk across each changed face that lies on the chunk edge.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="faces" /> sets a bit outside
+    ///     <see cref="VoxelFaces.All" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public void SetVoxelBlockedFaces(AtmosChunkHandle chunk, ushort localVoxelIndex, VoxelFaces faces)
+    {
+        ThrowIfDisposed();
+        _kernel.SetVoxelBlockedFaces(chunk.Position, localVoxelIndex, faces);
+    }
+
+    /// <summary>
+    ///     Stores which faces of one air voxel block gas flow, for a voxel addressed by local coordinates.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="x">The zero-based local x-coordinate.</param>
+    /// <param name="y">The zero-based local y-coordinate.</param>
+    /// <param name="z">The zero-based local z-coordinate.</param>
+    /// <param name="faces">The blocked faces.</param>
+    /// <remarks>
+    ///     This overload behaves as <see cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" /> does.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A local coordinate is outside the chunk, or <paramref name="faces" /> sets a bit outside
+    ///     <see cref="VoxelFaces.All" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public void SetVoxelBlockedFaces(AtmosChunkHandle chunk, int x, int y, int z, VoxelFaces faces)
+    {
+        ThrowIfDisposed();
+        _kernel.SetVoxelBlockedFaces(chunk.Position, x, y, z, faces);
+    }
+
+    /// <summary>
+    ///     Gets the blocked faces stored on one voxel.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the chunk.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <returns>
+    ///     The voxel's own mask, without the neighbours' masks. A solid or void voxel returns
+    ///     <see cref="VoxelFaces.None" />.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public VoxelFaces GetBlockedFaces(AtmosChunkHandle chunk, ushort localVoxelIndex)
+    {
+        ThrowIfDisposed();
+        return _kernel.GetBlockedFaces(chunk.Position, localVoxelIndex);
+    }
+
+    /// <summary>
+    ///     Stores how easily gas crosses one air voxel, for a voxel addressed by its flat local index.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="permeability">
+    ///     The permeability relative to open air, a normal float greater than 0 and at most 1 (see
+    ///     <see cref="VoxelPermeability.IsValid" />). <see cref="VoxelPermeability.Open" /> is open air.
+    /// </param>
+    /// <remarks>
+    ///     <para>
+    ///         The value affects all six faces of the voxel. Each face combines the two voxels' values with
+    ///         <see cref="VoxelPermeability.FaceFactor" />, and <see cref="GetFaceFactor" /> returns the result. To seal
+    ///         a voxel, block its faces with <see cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />.
+    ///     </para>
+    ///     <para>
+    ///         Only air voxels carry a permeability. Making a voxel solid or void resets it to
+    ///         <see cref="VoxelPermeability.Open" />, so send the value again when the voxel turns back into air.
+    ///     </para>
+    ///     <para>
+    ///         The call is recorded even when the value does not change. A change wakes the chunk. It also wakes the
+    ///         sleeping neighbour chunk across each chunk edge that the voxel sits on.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="permeability" /> fails
+    ///     <see cref="VoxelPermeability.IsValid" />. Nothing is recorded.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public void SetVoxelPermeability(AtmosChunkHandle chunk, ushort localVoxelIndex, float permeability)
+    {
+        ThrowIfDisposed();
+        _kernel.SetVoxelPermeability(chunk.Position, localVoxelIndex, permeability);
+    }
+
+    /// <summary>
+    ///     Stores how easily gas crosses one air voxel, for a voxel addressed by local coordinates.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="x">The zero-based local x-coordinate.</param>
+    /// <param name="y">The zero-based local y-coordinate.</param>
+    /// <param name="z">The zero-based local z-coordinate.</param>
+    /// <param name="permeability">The permeability relative to open air, in (0, 1].</param>
+    /// <remarks>
+    ///     This overload behaves as <see cref="SetVoxelPermeability(AtmosChunkHandle, ushort, float)" /> does.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A local coordinate is outside the chunk, or <paramref name="permeability" /> fails
+    ///     <see cref="VoxelPermeability.IsValid" />. Nothing is recorded.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public void SetVoxelPermeability(AtmosChunkHandle chunk, int x, int y, int z, float permeability)
+    {
+        ThrowIfDisposed();
+        _kernel.SetVoxelPermeability(chunk.Position, x, y, z, permeability);
+    }
+
+    /// <summary>
+    ///     Gets the permeability stored on one voxel.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the chunk.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <returns>
+    ///     The voxel's own permeability, in (0, 1], without the neighbours' values. A solid or void voxel returns
+    ///     <see cref="VoxelPermeability.Open" />.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public float GetPermeability(AtmosChunkHandle chunk, ushort localVoxelIndex)
+    {
+        ThrowIfDisposed();
+        return _kernel.GetPermeability(chunk.Position, localVoxelIndex);
+    }
+
+    /// <summary>
+    ///     Gets how much gas the face between one voxel and its neighbour lets through, relative to an open face.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the chunk.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="face">Exactly one face of the voxel. It selects the neighbour.</param>
+    /// <returns>
+    ///     A factor in [0, 1]. It is 0 when either voxel is solid, when both are void, when either voxel's mask blocks
+    ///     the face, or when the neighbour lies in a chunk that is not registered. Otherwise it is
+    ///     <see cref="VoxelPermeability.FaceFactor" /> of the two permeabilities.
+    /// </returns>
+    /// <remarks>
+    ///     The neighbour can lie in the next chunk of this simulation. Explicit links (portals and docks) are not faces,
+    ///     and this method ignores them. The result is the same from both sides of the face.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="face" /> is not exactly one face.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <example>
+    ///     <code>
+    ///     simulation.SetVoxelPermeability(chunk, 5, 0.1f);
+    ///     float k = simulation.GetFaceFactor(chunk, 5, VoxelFaces.PosX); // about 0.18 beside open air
+    ///     </code>
+    /// </example>
+    [PublicAPI]
+    public float GetFaceFactor(AtmosChunkHandle chunk, ushort localVoxelIndex, VoxelFaces face)
+    {
+        ThrowIfDisposed();
+        return _kernel.GetFaceFactor(chunk.Position, localVoxelIndex, face);
     }
 
     /// <summary>

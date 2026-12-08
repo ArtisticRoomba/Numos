@@ -128,6 +128,43 @@ public sealed class ThermalBoundarySolverTests
         }
     }
 
+    /// <summary>
+    ///     A blocked face on the chunk edge conducts no heat, whichever chunk's voxel stores the mask. A face at half
+    ///     permeability conducts.
+    /// </summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ThermalBoundary_SkipsABlockedChunkFace(bool maskOnWarmSide)
+    {
+        using var world = CreateWorld(out var simulation, out var cold);
+        var warm = new AtmosChunkHandle(default);
+        for (int z = 0; z < Size; z++)
+        for (int y = 0; y < Size; y++)
+        {
+            if (maskOnWarmSide)
+                simulation.SetVoxelBlockedFaces(warm, Size - 1, y, z, VoxelFaces.PosX);
+            else
+                simulation.SetVoxelBlockedFaces(cold, 0, y, z, VoxelFaces.NegX);
+        }
+
+        world.Tick(ThermalInterval);
+
+        Assert.That(FaceTemperature(simulation, cold), Is.EqualTo(300f));
+    }
+
+    [Test]
+    public void ThermalBoundary_ConductsAcrossAPartialChunkFace()
+    {
+        using var world = CreateWorld(out var simulation, out var cold);
+        for (int z = 0; z < Size; z++)
+        for (int y = 0; y < Size; y++)
+            simulation.SetVoxelPermeability(cold, 0, y, z, 0.5f);
+
+        world.Tick(ThermalInterval);
+
+        Assert.That(FaceTemperature(simulation, cold), Is.GreaterThan(300f));
+    }
+
     private static long LastRunTick(AtmosWorld world, string stage)
     {
         return world.CaptureCheckpoint().Solvers.Single(solver => solver.Name == stage).LastRunTick;

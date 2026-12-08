@@ -189,12 +189,17 @@ public sealed record FloatVector(float X, float Y, float Z);
 
 /// <summary>
 ///     Detailed raw and derived values for one voxel. <c>VelocityMps</c> is the bulk velocity derived from the
-///     voxel's momentum and gas mass, and <c>SpeedMps</c> is its magnitude.
+///     voxel's momentum and gas mass, and <c>SpeedMps</c> is its magnitude. <c>BlockedFaces</c> names the faces the
+///     voxel's own mask blocks. <c>FaceFactors</c> holds the face factor toward each neighbour in the order -X, +X, -Y,
+///     +Y, -Z, +Z, counting both voxels of the face.
 /// </summary>
 public sealed record VoxelStateReport(
     int LocalIndex,
     Coordinate Position,
     int RoomId,
+    string[] BlockedFaces,
+    float Permeability,
+    float[] FaceFactors,
     bool IsGasCapable,
     bool IsGasBearing,
     float PressurePa,

@@ -232,6 +232,40 @@ public readonly struct AtmosSolverChunk
     public ReadOnlySpan<int> Classification => Chunk.VoxelRoomMap.AsSpan();
 
     /// <summary>
+    ///     Gets the blocked faces that each voxel stores.
+    /// </summary>
+    /// <remarks>
+    ///     Each entry is the voxel's own mask. A face is blocked when either voxel blocks its side, so use
+    ///     <see cref="GetFaceFactor(int, int)" /> to evaluate a face. A solid or void voxel holds
+    ///     <see cref="VoxelFaces.None" />. Read <see cref="HasRestrictedFaces" /> first: when it is
+    ///     <see langword="false" />, every entry is <see cref="VoxelFaces.None" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public ReadOnlySpan<VoxelFaces> BlockedFaces => Chunk.BlockedFaces.AsSpan();
+
+    /// <summary>
+    ///     Gets the permeability that each voxel stores, in (0, 1].
+    /// </summary>
+    /// <remarks>
+    ///     A solid or void voxel holds <see cref="VoxelPermeability.Open" />. Read <see cref="HasRestrictedFaces" />
+    ///     first: when it is <see langword="false" />, every entry is <see cref="VoxelPermeability.Open" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public ReadOnlySpan<float> Permeability => Chunk.Permeability.AsSpan();
+
+    /// <summary>
+    ///     Gets whether any voxel of the chunk has a blocked face or a permeability below
+    ///     <see cref="VoxelPermeability.Open" />.
+    /// </summary>
+    /// <remarks>
+    ///     When it is <see langword="false" />, every face between two air voxels of the chunk is fully open, so a stage
+    ///     can skip <see cref="BlockedFaces" />, <see cref="Permeability" /> and <see cref="GetFaceFactor(int, int)" />.
+    ///     A face on the chunk edge also depends on the neighbour chunk's face data.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public bool HasRestrictedFaces => Chunk.HasRestrictedFaces;
+
+    /// <summary>
     ///     Gets the internal chunk after checking that the view is still usable.
     /// </summary>
     internal AtmosChunk Chunk
@@ -651,8 +685,10 @@ public readonly struct AtmosSolverChunk
     /// <returns>The number of non-solid neighbors, void neighbors included.</returns>
     /// <remarks>
     ///     Only neighbors inside this chunk are resolved. A direction that leaves the chunk reports
-    ///     <see cref="AtmosVoxelNeighborKind.Blocked" />. Use <see cref="IsBoundary" /> to find voxels whose neighbors
-    ///     may live in another chunk. The method reads <see cref="Classification" /> and writes only the two spans.
+    ///     <see cref="AtmosVoxelNeighborKind.Blocked" />, and so does a face that either voxel's mask blocks
+    ///     (<see cref="BlockedFaces" />). Permeability does not change the result. Use <see cref="IsBoundary" /> to find
+    ///     voxels whose neighbors may live in another chunk. The method reads <see cref="Classification" /> and
+    ///     <see cref="BlockedFaces" />, and writes only the two spans.
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     A span is shorter than <see cref="NeighborDirectionCount" />.
@@ -691,6 +727,74 @@ public readonly struct AtmosSolverChunk
     public bool IsBoundary(Int3 position)
     {
         return NeighborResolution.IsBoundary(Chunk, position);
+    }
+
+    /// <summary>
+    ///     Gets how much gas the face between a voxel and its in-chunk neighbour lets through, relative to an open face.
+    /// </summary>
+    /// <param name="voxelIndex">The voxel's flat local index, in [0, <see cref="VoxelCount" />).</param>
+    /// <param name="slot">The direction slot of <see cref="NeighborDirections" />, from 0 to 5.</param>
+    /// <returns>
+    ///     A factor in [0, 1]. It is 0 when either voxel is solid, when both are void, or when either voxel's mask
+    ///     blocks the face. Otherwise it is <see cref="VoxelPermeability.FaceFactor" /> of the two permeabilities.
+    /// </returns>
+    /// <remarks>
+    ///     The result is the same float from both sides of the face. For a face on the chunk edge, call
+    ///     <see cref="GetFaceFactor(int, int, AtmosSolverChunk, int)" /> with the neighbour chunk.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="voxelIndex" /> is outside the chunk, <paramref name="slot" /> is outside 0 to 5, or the
+    ///     neighbour in <paramref name="slot" /> lies outside the chunk.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public float GetFaceFactor(int voxelIndex, int slot)
+    {
+        var chunk = Chunk;
+        ThrowIfInvalidFace(chunk, voxelIndex, slot);
+        if (!VoxelFaceRule.TryGetInChunkNeighbor(chunk, voxelIndex, slot, out ushort neighborIndex))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(slot), slot, "The neighbour lies in another chunk. Pass that chunk to the other overload.");
+        }
+
+        return VoxelFaceRule.GetFaceFactor(chunk, voxelIndex, chunk, neighborIndex, slot);
+    }
+
+    /// <summary>
+    ///     Gets how much gas the face between a voxel and a neighbour in another chunk lets through, relative to an open
+    ///     face.
+    /// </summary>
+    /// <param name="voxelIndex">The voxel's flat local index, in [0, <see cref="VoxelCount" />).</param>
+    /// <param name="slot">The direction slot from the voxel to the neighbour, from 0 to 5.</param>
+    /// <param name="neighborChunk">The chunk that holds the neighbour. It can be this chunk.</param>
+    /// <param name="neighborIndex">The neighbour's flat local index in <paramref name="neighborChunk" />.</param>
+    /// <returns>The factor that <see cref="GetFaceFactor(int, int)" /> describes.</returns>
+    /// <remarks>
+    ///     The method does not check that the two voxels touch. When they do not, the result has no meaning.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="voxelIndex" /> or <paramref name="neighborIndex" /> is outside its chunk, or
+    ///     <paramref name="slot" /> is outside 0 to 5.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">Either view is default or its tick has ended.</exception>
+    public float GetFaceFactor(int voxelIndex, int slot, AtmosSolverChunk neighborChunk, int neighborIndex)
+    {
+        var chunk = Chunk;
+        var neighbor = neighborChunk.Chunk;
+        ThrowIfInvalidFace(chunk, voxelIndex, slot);
+        if ((uint)neighborIndex >= (uint)neighbor.VoxelCount)
+            throw new ArgumentOutOfRangeException(nameof(neighborIndex));
+
+        return VoxelFaceRule.GetFaceFactor(chunk, voxelIndex, neighbor, neighborIndex, slot);
+    }
+
+    private static void ThrowIfInvalidFace(AtmosChunk chunk, int voxelIndex, int slot)
+    {
+        if ((uint)voxelIndex >= (uint)chunk.VoxelCount)
+            throw new ArgumentOutOfRangeException(nameof(voxelIndex));
+
+        if ((uint)slot >= NeighborDirectionCount)
+            throw new ArgumentOutOfRangeException(nameof(slot), slot, "A direction slot must be from 0 to 5.");
     }
 
     [DoesNotReturn]

@@ -40,3 +40,5 @@ focus-chunk-id = Focus##chunk-focus
 frame-view = Frame View
 show-all-chunks = Show All Chunks
 slice-cell-2d = 2D Slice Cell
+blocked-faces-overlay = Blocked faces
+blocked-faces-overlay-tooltip = Shows each voxel's blocked faces as light panes in 3D and thick cell edges in 2D. In 2D, an inset square marks a blocked face along the slice axis. A face that the neighbour blocks shows on the neighbour.

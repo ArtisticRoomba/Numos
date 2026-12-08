@@ -615,11 +615,7 @@ internal sealed class EulerFlowSolver
     {
         workspace.Prepare(config);
         if (!ReuseFaceGeometry || !workspace.HasGeometryForBinding())
-        {
-            EulerFaceTopology.Build(workspace.Chunk, workspace.NeighborChunks, workspace.OpenMask, workspace.VoidMask);
-            EulerFaceTopology.BuildAirMap(workspace.Chunk, workspace.AirMap, workspace.AirRunLength);
-            workspace.RecordGeometry();
-        }
+            workspace.BuildGeometry();
 
         workspace.BeginGather();
     }

@@ -224,7 +224,8 @@ public partial class SimulationViewer
                 GetLegendResolution(),
                 _legendRangeRevision,
                 _legendAutomaticBounds ? _legendAutomaticRangeOffset : 0f,
-                _legendAutomaticBounds ? null : new VisualizationRange(_legendMinimum, _legendMaximum));
+                _legendAutomaticBounds ? null : new VisualizationRange(_legendMinimum, _legendMaximum),
+                GetOverlayData());
 
             if (inputs != surface.BuiltInputs)
                 StartSurfaceBuild(surface, inputs);
@@ -246,7 +247,8 @@ public partial class SimulationViewer
             forceRemap: forceRemap,
             resolution: inputs.Resolution,
             automaticRangeOffset: inputs.AutomaticRangeOffset,
-            rangeOverride: inputs.RangeOverride));
+            rangeOverride: inputs.RangeOverride,
+            additionalData: inputs.AdditionalData));
     }
 
     private void CollectSurfaceBuild(SimulationSurface surface)

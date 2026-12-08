@@ -115,6 +115,104 @@ Every simulation in a world shares one immutable configuration snapshot. Calling
 world or any registered simulation replaces that snapshot for all of them. Each chunk belongs to exactly one
 simulation. Docking never copies, shares, or migrates chunk storage.
 
+## Block faces and slow gas with permeability
+
+Classification makes a whole voxel air, solid, or void. A thin window, a windoor, or an edge firelock needs less: it
+blocks one edge of a tile and keeps the tile's air. Each air voxel stores two values for this. A mask of blocked faces
+stops gas at those faces. A permeability in (0, 1] scales how easily gas crosses the voxel, where 1 is open air.
+
+```csharp
+using Numos.CoreSim.Datatypes.Primitives;
+
+// A thin window on the +Y edge of voxel (3, 4, 0).
+simulation.SetVoxelBlockedFaces(chunk, 3, 4, 0, VoxelFaces.PosY);
+
+// A closed airlock: a sealed pocket that keeps its gas.
+simulation.SetVoxelBlockedFaces(chunk, 5, 4, 0, VoxelFaces.All);
+
+// A plastic flap curtain lets about a tenth as much gas through.
+simulation.SetVoxelPermeability(chunk, 7, 4, 0, 0.1f);
+```
+
+A face is blocked when either voxel blocks its own side of it, so the window above also seals the voxel at
+`(3, 5, 0)` from below. The mask never writes to the neighbour. A permeability must be a normal float greater than 0
+and at most 1. Use the mask `All` to seal a voxel, because 0 is rejected. The face between two voxels combines their
+permeabilities as a harmonic mean. An open voxel beside the 0.1 curtain gives a face of about 0.18. The
+[technical documentation](atmospherics_technical_documentation.md#34-blocked-faces-and-permeability) says what each
+stage does with a blocked or partly open face.
+
+`EditVoxelBox` sets either value over a box with one recorded operation. The two parts write air voxels only, and the
+result counts the solid and void voxels they skipped:
+
+```csharp
+var result = simulation.EditVoxelBox(
+    new Int3(0, 8, 0),
+    new Int3(15, 8, 0),
+    new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.PosY | VoxelFaces.NegY });
+
+// Walls inside the box keep no mask. result.SolidOrVoidVoxelsSkipped counts them.
+```
+
+Three calls read the values back:
+
+```csharp
+VoxelFaces faces = simulation.GetBlockedFaces(chunk, localVoxelIndex);
+float permeability = simulation.GetPermeability(chunk, localVoxelIndex);
+float k = simulation.GetFaceFactor(chunk, localVoxelIndex, VoxelFaces.PosX);
+```
+
+`GetBlockedFaces` and `GetPermeability` return the voxel's own value, without its neighbours'. `GetFaceFactor` returns
+the factor of one face from both sides, in [0, 1]. It is 0 when either voxel is solid, when both are void, or when a mask
+blocks the face. It is also 0 when the neighbour's chunk is not registered. It crosses chunk edges inside one simulation, and it
+ignores portals and docks. A machine that reaches into the neighbouring tiles, such as a scrubber, can use `k > 0` to
+find the tiles it can reach.
+
+Only air voxels carry a mask or a permeability. Making a voxel solid or void deletes its gas and resets both values to
+`None` and 1. When the voxel turns back into air its faces are open, so send its mask and permeability again, after
+the classification. The single-voxel setters throw `InvalidOperationException` on a solid or void voxel and record
+nothing.
+
+Every set call is recorded, also when the value does not change. A change wakes the voxel's chunk, and the sleeping
+neighbour chunk across each changed face on the chunk edge. A classification edit that turns a voxel between air,
+solid, and void wakes the same way. A move from one air room to another wakes nothing. Numos applies each edit at
+once, between ticks, so the stages see it from the next tick on.
+
+### Map Space Station 14 airtight data
+
+SS14 stores airtightness per tile as an `AtmosDirection` mask on `Airtight` entities. Convert each direction bit to a
+face. Do not cast, because the two enums use different bit values:
+
+| `AtmosDirection` | `VoxelFaces` |
+|------------------|--------------|
+| `North`          | `PosY`       |
+| `South`          | `NegY`       |
+| `East`           | `PosX`       |
+| `West`           | `NegX`       |
+
+```csharp
+static VoxelFaces ToVoxelFaces(AtmosDirection directions)
+{
+    var faces = VoxelFaces.None;
+    if ((directions & AtmosDirection.North) != 0) faces |= VoxelFaces.PosY;
+    if ((directions & AtmosDirection.South) != 0) faces |= VoxelFaces.NegY;
+    if ((directions & AtmosDirection.East) != 0) faces |= VoxelFaces.PosX;
+    if ((directions & AtmosDirection.West) != 0) faces |= VoxelFaces.NegX;
+    return faces;
+}
+```
+
+A diagonal wall blocks two cardinal directions, so it becomes two faces. Numos stores one mask per voxel and knows
+nothing about entities. The host keeps the union of every airtight entity on a tile, applies each entity's rotation,
+and sends the result when any of them changes.
+
+A fully blocked tile has two forms in SS14, and each has its own Numos form:
+
+- With `noAirWhenFullyAirBlocked` set, make the voxel `RoomSolid`. Numos deletes the gas, as SS14 does.
+- Without it, set the mask `All` on the air voxel. The voxel keeps its gas as a sealed pocket.
+
+Numos has no `FixVacuum`. A solid voxel that turns back into air starts as vacuum, and flow from its neighbours refills
+it.
+
 ## Connect cells with portals and docks
 
 Ordinary neighbors stay implicit Cartesian neighbors. A sparse explicit link connects cells that chunk coordinates
@@ -475,7 +573,7 @@ Numos stages read the rest from two gas components in `Numos.Solvers` (see the n
 - `GasPhaseChange` holds the boiling point, the condensation flag, and the enthalpy of vaporization.
 
 A gas without `GasTransportProperties` does not diffuse, and a gas without `GasPhaseChange` never condenses. The
-[technical documentation](atmospherics_technical_documentation.md#34-gas-properties-registry) lists the fields and
+[technical documentation](atmospherics_technical_documentation.md#35-gas-properties-registry) lists the fields and
 their rules.
 
 ### Attach your own data to a gas
@@ -742,7 +840,7 @@ keys, allocation, the generator's diagnostics, and the hand-written `ChunkField<
 ### Read gas from a stage
 
 A chunk view shows the chunk's own state as live read-only spans: `Temperature`, `Pressure`, `HeatCapacity`,
-`IsVacuum`, `Classification`, and `Moles(gasId)`. Reads are always allowed during a stage. `Moles(gasId)` returns an
+`IsVacuum`, `Classification`, `BlockedFaces`, `Permeability`, and `Moles(gasId)`. Reads are always allowed during a stage. `Moles(gasId)` returns an
 empty span when the chunk has never held the gas. It finds the gas with a short scan, so call it outside the voxel loop.
 
 A chunk keeps one column per gas it has held, in the order it first held them. `ColumnCount`, `GetColumnGasId(column)`,
@@ -752,11 +850,17 @@ voxel that is neither solid nor void, in ascending order. The range calls of a c
 
 `ResolveNeighbors(position, indices, kinds)` finds the in-chunk neighbors of a voxel. It fills the slots in the order
 of `NeighborDirections` (-X, +X, -Y, +Y, -Z, +Z), which is the order the built-in stages sum in. Each slot is an
-`AtmosVoxelNeighborKind`: `Blocked`, `Air`, or `Void`. A direction that leaves the chunk reads `Blocked`, and
-`IsBoundary(position)` tells you which voxels can have a neighbor in another chunk.
+`AtmosVoxelNeighborKind`: `Blocked`, `Air`, or `Void`. A direction that leaves the chunk reads `Blocked`, and so does
+a face that a mask blocks. `IsBoundary(position)` tells you which voxels can have a neighbor in another chunk.
+
+`HasRestrictedFaces` says whether any voxel of the chunk has a blocked face or a permeability below 1. When it is
+false, every face between two air voxels of the chunk is fully open, so a stage can skip the face data.
+`GetFaceFactor(voxel, slot)` returns the factor of one face inside the chunk, and the overload that takes the
+neighbour chunk covers a face on the chunk edge. Built-in stages scale gas transport by that factor.
 
 `Version` changes on every write to the chunk's gas or temperature, so a stage can key a cache of the chunk's state on
-it. `AirTopologyVersion` changes when the classification or the active-air list changes. Momentum is the
+it. `AirTopologyVersion` changes when the classification, the blocked faces, the permeability, or the active-air list
+changes. Momentum is the
 `EulerMomentum` chunk component, so a stage reads and writes it like any other chunk field.
 
 ### Commit gas and heat with a chunk writer
@@ -1287,7 +1391,7 @@ usable. The settings most hosts touch:
 
 `EulerFlowConfig` marks its settings `[NumosSerialize]` like any other configuration (see below), so a `.numos`
 archive carries it. Its module initializer registers it for loading. The
-[technical documentation](atmospherics_technical_documentation.md#35-configuration-and-the-per-tick-snapshot)
+[technical documentation](atmospherics_technical_documentation.md#36-configuration-and-the-per-tick-snapshot)
 tabulates every setting with the physics behind it.
 
 Each entry implements `IAtmosSolverConfiguration`. Numos captures a snapshot when the configuration is applied. It
@@ -2250,8 +2354,11 @@ simulation.SetChunkData(chunk, EulerMomentum.Fields.X, 0, mass * 2f); // 2 m/s a
 
 `EditVoxelBox` changes a whole box of voxels in global voxel coordinates with one call and one recorded operation.
 Use it instead of a loop of per-voxel calls when you fill or reshape a region. The edit applies the selected parts in a
-fixed order: classification, gas removal, temperature, gas injection. It skips voxels in chunks that do not exist. A
-temperature or gas edit wakes each chunk it changes. `TemperatureK` sets the temperature of every
+fixed order: classification, blocked faces, permeability, gas removal, temperature, gas injection. It skips voxels in
+chunks that do not exist. The blocked-faces and permeability parts skip solid and void voxels and count each one once in
+`result.SolidOrVoidVoxelsSkipped`. A
+temperature or gas edit wakes each chunk it changes. A classification edit wakes each chunk where a voxel changes
+between air, solid and void, and the sleeping neighbour chunks across the faces those voxels sit on. `TemperatureK` sets the temperature of every
 voxel in the box. `GasTemperatureK` is only the temperature of the gas that `Gases` adds, so it does nothing without
 `Gases`.
 

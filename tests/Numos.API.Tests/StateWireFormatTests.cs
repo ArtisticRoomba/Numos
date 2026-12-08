@@ -81,6 +81,61 @@ public sealed partial class StateWireFormatTests
     }
 
     [Test]
+    public void EnumBlocks_MatchPerElementWrites()
+    {
+        // The generator puts enum lists such as the chunk's blocked-face masks on the block codec. If the bytes differ
+        // from the per-element codec, every checkpoint and state hash with a mask list moves. The values outside the
+        // named members check that neither codec validates them.
+        AssertEnumBlockMatchesPerElement<ByteMode, byte, StateCodecs.Byte>([ByteMode.Off, ByteMode.On, (ByteMode)255]);
+        AssertEnumBlockMatchesPerElement<ShortMode, short, StateCodecs.Int16>(
+            [ShortMode.Low, ShortMode.High, (ShortMode)short.MinValue, (ShortMode)0x1234]);
+    }
+
+    private enum ByteMode : byte
+    {
+        Off,
+        On,
+    }
+
+    private enum ShortMode : short
+    {
+        Low = -1,
+        High = 300,
+    }
+
+    private static void AssertEnumBlockMatchesPerElement<TEnum, TUnderlying, TCodec>(TEnum[] values)
+        where TEnum : unmanaged, Enum
+        where TUnderlying : unmanaged
+        where TCodec : IStateCodec<TUnderlying>
+    {
+        var single = new StateBinarySink();
+        var singleHash = new StateHashSink();
+        StateCodecs.List<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Write(ref single, values);
+        StateCodecs.List<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Write(ref singleHash, values);
+
+        var block = new StateBinarySink();
+        var blockHash = new StateHashSink();
+        StateCodecs.UnmanagedList<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Write(ref block, values);
+        StateCodecs.UnmanagedList<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Write(ref blockHash, values);
+
+        var blockReader = new StateReader(single.WrittenSpan);
+        TEnum[] readByBlock = StateCodecs.UnmanagedList<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Read(
+            ref blockReader, null);
+
+        var singleReader = new StateReader(block.WrittenSpan);
+        TEnum[] readBySingle = StateCodecs.List<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Read(
+            ref singleReader, null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(block.WrittenSpan.ToArray(), Is.EqualTo(single.WrittenSpan.ToArray()));
+            Assert.That(blockHash.Value, Is.EqualTo(singleHash.Value));
+            Assert.That(readByBlock, Is.EqualTo(values));
+            Assert.That(readBySingle, Is.EqualTo(values));
+        });
+    }
+
+    [Test]
     public void HashSink_IsXxHash3OfTheLittleEndianPayload()
     {
         // The state hash is XxHash3 with seed 0 over the wire payload without lengths. Object and field brackets add no

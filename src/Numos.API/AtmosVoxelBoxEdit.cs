@@ -10,11 +10,11 @@ namespace Numos.API;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Every part is optional. Numos applies the selected parts to each chunk in this order: classification, gas
-///         removal, voxel temperature, gas injection.
+///         Every part is optional. Numos applies the selected parts to each chunk in this order: classification,
+///         blocked faces, permeability, gas removal, voxel temperature, gas injection.
 ///     </para>
 ///     <para>
-///         Gas removal and gas injection skip solid and void voxels.
+///         Blocked faces, permeability, gas removal and gas injection skip solid and void voxels.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -35,9 +35,32 @@ public readonly record struct AtmosVoxelBoxEdit
     /// </summary>
     /// <remarks>
     ///     A solid or void classification removes the gas of the voxel and resets its element of every field that clears
-    ///     on vacuum (<see cref="ChunkField{T}.ClearOnVacuum" />).
+    ///     on vacuum (<see cref="ChunkField{T}.ClearOnVacuum" />). A voxel that changes between air, solid and void
+    ///     wakes the chunk, and the sleeping neighbour chunk across each face that it sits on.
     /// </remarks>
     public VoxelClassification? Classification { get; init; }
+
+    /// <summary>
+    ///     Gets the blocked faces to store in every air voxel, or <see langword="null" /> to keep each voxel's mask.
+    /// </summary>
+    /// <remarks>
+    ///     The part applies after <see cref="Classification" />. It skips solid and void voxels and counts them in
+    ///     <see cref="AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped" />, so painting faces over a room with walls
+    ///     leaves the walls without a mask. A changed mask wakes the chunk, and the sleeping neighbour chunk across
+    ///     each changed face on the chunk edge. The mask must not set a bit outside <see cref="VoxelFaces.All" />.
+    /// </remarks>
+    public VoxelFaces? BlockedFaces { get; init; }
+
+    /// <summary>
+    ///     Gets the permeability to store in every air voxel, or <see langword="null" /> to keep each voxel's value.
+    /// </summary>
+    /// <remarks>
+    ///     The part applies after <see cref="BlockedFaces" />. It skips solid and void voxels like that part does, and a
+    ///     voxel that both parts skip counts once in <see cref="AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped" />.
+    ///     A changed value wakes the chunk, and the sleeping neighbour chunk across each chunk edge the voxel sits on.
+    ///     The value must pass <see cref="VoxelPermeability.IsValid" />.
+    /// </remarks>
+    public float? Permeability { get; init; }
 
     /// <summary>
     ///     Gets whether to remove the gas from every air voxel before Numos adds any.
@@ -82,8 +105,14 @@ public readonly record struct AtmosVoxelBoxEdit
 /// <param name="VoxelsEdited">Voxels of the box inside an existing chunk. Solid voxels count.</param>
 /// <param name="VoxelsSkipped">Voxels of the box outside every chunk.</param>
 /// <param name="ChunksTouched">Existing chunks that intersect the box.</param>
+/// <param name="SolidOrVoidVoxelsSkipped">
+///     Solid and void voxels that <see cref="AtmosVoxelBoxEdit.BlockedFaces" /> or
+///     <see cref="AtmosVoxelBoxEdit.Permeability" /> skipped, counted after the classification part. A voxel counts once.
+///     Zero when the edit sets neither.
+/// </param>
 [PublicAPI]
 public readonly record struct AtmosVoxelBoxEditResult(
     long VoxelsEdited,
     long VoxelsSkipped,
-    int ChunksTouched);
+    int ChunksTouched,
+    long SolidOrVoidVoxelsSkipped);

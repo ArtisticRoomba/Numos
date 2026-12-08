@@ -285,6 +285,7 @@ internal sealed class RegionEditInfo
     public required int ChunksCreated { get; init; }
     public required float[] MolesPerVoxel { get; init; }
     public required long VelocityVoxels { get; init; }
+    public required long SolidOrVoidVoxelsSkipped { get; init; }
 }
 
 internal sealed class SampleInfo

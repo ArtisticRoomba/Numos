@@ -69,6 +69,46 @@ public sealed record SetVoxelClassificationOperation(Int3 Position, ushort Local
 }
 
 /// <summary>
+///     Stores the blocked faces of one air voxel.
+/// </summary>
+/// <remarks>
+///     A change wakes the chunk and each sleeping neighbour chunk across a changed face on the chunk edge. Replay
+///     throws <see cref="InvalidOperationException" /> when the voxel is solid or void.
+/// </remarks>
+/// <param name="Position">Target chunk-grid address.</param>
+/// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
+/// <param name="Faces">The mask to store. It has no reserved bit set.</param>
+public sealed record SetVoxelBlockedFacesOperation(Int3 Position, ushort LocalVoxelIndex, VoxelFaces Faces)
+    : AtmosOperation
+{
+    /// <inheritdoc />
+    public override AtmosOperationCode Code => AtmosOperationCode.SetVoxelBlockedFaces;
+
+    internal override void Apply(AtmosKernel kernel) => kernel.Apply(this);
+}
+
+/// <summary>
+///     Stores the permeability of one air voxel.
+/// </summary>
+/// <remarks>
+///     A change wakes the chunk and each sleeping neighbour chunk across a chunk edge that the voxel sits on. Replay
+///     throws <see cref="InvalidOperationException" /> when the voxel is solid or void, and
+///     <see cref="ArgumentOutOfRangeException" /> when <paramref name="Permeability" /> fails
+///     <see cref="VoxelPermeability.IsValid" />.
+/// </remarks>
+/// <param name="Position">Target chunk-grid address.</param>
+/// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
+/// <param name="Permeability">The permeability to store, in (0, 1].</param>
+public sealed record SetVoxelPermeabilityOperation(Int3 Position, ushort LocalVoxelIndex, float Permeability)
+    : AtmosOperation
+{
+    /// <inheritdoc />
+    public override AtmosOperationCode Code => AtmosOperationCode.SetVoxelPermeability;
+
+    internal override void Apply(AtmosKernel kernel) => kernel.Apply(this);
+}
+
+/// <summary>
 ///     Stores raw voxel temperature and refreshes its pressure cache.
 /// </summary>
 /// <param name="Position">Target chunk-grid address.</param>
@@ -144,8 +184,9 @@ public sealed record SleepChunkOperation(Int3 Position) : AtmosOperation
 ///     The optional parts of an <see cref="EditVoxelBoxOperation" />.
 /// </summary>
 /// <remarks>
-///     The kernel applies the parts in the order of this list: classification, gas removal, temperature, gas
-///     injection. Gas injection has no flag, because a nonempty gas list selects it. The value 8 is unassigned.
+///     The kernel applies the parts in this order: classification, blocked faces, permeability, gas removal,
+///     temperature, gas injection. Gas injection has no flag, because a nonempty gas list selects it. The value 8 is
+///     unassigned.
 /// </remarks>
 [Flags]
 public enum AtmosVoxelBoxParts : byte
@@ -168,7 +209,17 @@ public enum AtmosVoxelBoxParts : byte
     /// <summary>
     ///     Store the voxel temperature in every voxel.
     /// </summary>
-    Temperature = 4
+    Temperature = 4,
+
+    /// <summary>
+    ///     Store the blocked faces in every air voxel. Solid and void voxels are skipped.
+    /// </summary>
+    BlockedFaces = 16,
+
+    /// <summary>
+    ///     Store the permeability in every air voxel. Solid and void voxels are skipped.
+    /// </summary>
+    Permeability = 32
 }
 
 /// <summary>
@@ -188,6 +239,11 @@ public enum AtmosVoxelBoxParts : byte
 /// <param name="Max">Inclusive maximum corner, in global voxel coordinates.</param>
 /// <param name="Parts">The selected parts.</param>
 /// <param name="Classification">The classification to assign when <see cref="AtmosVoxelBoxParts.Classification" /> is set.</param>
+/// <param name="BlockedFaces">The mask to store in every air voxel when <see cref="AtmosVoxelBoxParts.BlockedFaces" /> is set.</param>
+/// <param name="Permeability">
+///     The permeability to store in every air voxel when <see cref="AtmosVoxelBoxParts.Permeability" /> is set. It must
+///     then pass <see cref="VoxelPermeability.IsValid" />.
+/// </param>
 /// <param name="VoxelTemperature">The stored temperature, in kelvins, when <see cref="AtmosVoxelBoxParts.Temperature" /> is set.</param>
 /// <param name="GasTemperature">The temperature of the injected gas, in kelvins. It matters when <paramref name="Gases" /> is not empty.</param>
 /// <param name="Gases">The gases to add to every air voxel, in injection order. Each amount is positive and finite.</param>
@@ -196,10 +252,19 @@ public sealed record EditVoxelBoxOperation(
     Int3 Max,
     AtmosVoxelBoxParts Parts,
     VoxelClassification Classification,
+    VoxelFaces BlockedFaces,
+    float Permeability,
     Kelvin VoxelTemperature,
     Kelvin GasTemperature,
     IReadOnlyList<AtmosGasAmount> Gases) : AtmosOperation
 {
+    /// <summary>
+    ///     Every defined part. A kernel or codec that meets another bit rejects the operation.
+    /// </summary>
+    internal const AtmosVoxelBoxParts KnownParts = AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.ClearGas |
+                                                   AtmosVoxelBoxParts.Temperature | AtmosVoxelBoxParts.BlockedFaces |
+                                                   AtmosVoxelBoxParts.Permeability;
+
     /// <inheritdoc />
     public override AtmosOperationCode Code => AtmosOperationCode.EditVoxelBox;
 

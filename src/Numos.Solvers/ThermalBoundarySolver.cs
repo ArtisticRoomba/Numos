@@ -15,8 +15,8 @@ namespace Numos.Solvers;
 ///     <para>
 ///         The stage reads the chunk-face voxels that <c>thermodynamics</c> wrote into
 ///         <see cref="ChunkBoundaryEvents" /> in the same tick, and does nothing in a tick without them. A face edge
-///         joins two air voxels in face-adjacent chunks. Each edge is solved once, in canonical voxel order, so the
-///         result does not depend on the order of the batches.
+///         joins two air voxels in face-adjacent chunks when neither voxel blocks the face between them. Each edge is
+///         solved once, in canonical voxel order, so the result does not depend on the order of the batches.
 ///     </para>
 ///     <para>
 ///         The stage runs on the callback thread. It reads each voxel's cached heat capacity, and it commits the heat
@@ -128,22 +128,31 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
             sourceIndex / dimensions.X % dimensions.Y,
             sourceIndex / (dimensions.X * dimensions.Y));
 
+        // The last argument is the direction slot of AtmosSolverChunk.NeighborDirections.
         if (localPosition.X == 0)
-            TryAddEdge(in faces, localPosition + Int3.NegX, Int3.NegX, faces.NegX);
+            TryAddEdge(in faces, localPosition + Int3.NegX, Int3.NegX, faces.NegX, 0);
         if (localPosition.X == dimensions.X - 1)
-            TryAddEdge(in faces, localPosition + Int3.PosX, Int3.PosX, faces.PosX);
+            TryAddEdge(in faces, localPosition + Int3.PosX, Int3.PosX, faces.PosX, 1);
         if (localPosition.Y == 0)
-            TryAddEdge(in faces, localPosition + Int3.NegY, Int3.NegY, faces.NegY);
+            TryAddEdge(in faces, localPosition + Int3.NegY, Int3.NegY, faces.NegY, 2);
         if (localPosition.Y == dimensions.Y - 1)
-            TryAddEdge(in faces, localPosition + Int3.PosY, Int3.PosY, faces.PosY);
+            TryAddEdge(in faces, localPosition + Int3.PosY, Int3.PosY, faces.PosY, 3);
         if (localPosition.Z == 0)
-            TryAddEdge(in faces, localPosition + Int3.NegZ, Int3.NegZ, faces.NegZ);
+            TryAddEdge(in faces, localPosition + Int3.NegZ, Int3.NegZ, faces.NegZ, 4);
         if (localPosition.Z == dimensions.Z - 1)
-            TryAddEdge(in faces, localPosition + Int3.PosZ, Int3.PosZ, faces.PosZ);
+            TryAddEdge(in faces, localPosition + Int3.PosZ, Int3.PosZ, faces.PosZ, 5);
     }
 
+    /// <summary>
+    ///     Adds the edge between a source voxel and its neighbour across the chunk face, when both are air and the
+    ///     face is not blocked.
+    /// </summary>
+    /// <remarks>
+    ///     A blocked face conducts no heat, like a face against a solid voxel. A face with a permeability below 1
+    ///     conducts the full amount.
+    /// </remarks>
     private void TryAddEdge(
-        scoped in ChunkFaces faces, Int3 targetPosition, Int3 direction, ChunkRooms neighbor)
+        scoped in ChunkFaces faces, Int3 targetPosition, Int3 direction, ChunkRooms neighbor, int slot)
     {
         ChunkRooms source = faces.Source;
         if (!neighbor.Exists || targetPosition.IsWithin(default, source.Dimensions))
@@ -160,6 +169,11 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         ushort sourceIndex = source.GetIndex(targetPosition - direction);
         int sourceRoom = source.Rooms[sourceIndex];
         if (sourceRoom == VoxelClassification.RoomSolid || sourceRoom == VoxelClassification.RoomVoid)
+            return;
+
+        if ((source.HasRestrictedFaces || neighbor.HasRestrictedFaces) &&
+            VoxelFaceDirections.IsFaceBlocked(
+                source.BlockedFaces[sourceIndex], neighbor.BlockedFaces[neighborIndex], slot))
             return;
 
         var sourceAddress = new ThermalVoxelAddress(faces.Position, sourceIndex);
@@ -299,7 +313,8 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Holds the room map and dimensions of one chunk, or of no chunk when <see cref="Exists" /> is false.
+    ///     Holds the room map, face masks and dimensions of one chunk, or of no chunk when <see cref="Exists" /> is
+    ///     false.
     /// </summary>
     private readonly ref struct ChunkRooms
     {
@@ -308,6 +323,8 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
             Exists = true;
             Dimensions = chunk.Dimensions;
             Rooms = chunk.Classification;
+            HasRestrictedFaces = chunk.HasRestrictedFaces;
+            BlockedFaces = chunk.BlockedFaces;
         }
 
         internal bool Exists { get; }
@@ -315,6 +332,10 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         internal Int3 Dimensions { get; }
 
         internal ReadOnlySpan<int> Rooms { get; }
+
+        internal bool HasRestrictedFaces { get; }
+
+        internal ReadOnlySpan<VoxelFaces> BlockedFaces { get; }
 
         /// <exception cref="IndexOutOfRangeException"><paramref name="position" /> is outside the chunk.</exception>
         internal ushort GetIndex(Int3 position)

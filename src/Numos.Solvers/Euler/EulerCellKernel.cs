@@ -22,8 +22,8 @@ internal readonly struct EulerCellRun
         KilogramMetrePerSecond[] writeNormal, KilogramMetrePerSecond[] writeTangential1,
         KilogramMetrePerSecond[] writeTangential2, Joule64[] writeEnergy,
         Kilogram[] writeMass, Mole[] writeTotalMoles, JoulePerKelvin64[] writeHeatCapacity, EulerChunkState cells,
-        Newton[] faceNormal, Newton[] faceTangential1, Newton[] faceTangential2, Watt[] faceEnergy,
-        Kilogram[] mass, Mole[] totalMoles, JoulePerKelvin64[] heatCapacity, bool[] nonFiniteSpecies)
+        Newton[] faceNormal, Newton[] faceNormalUpper, Newton[] faceTangential1, Newton[] faceTangential2,
+        Watt[] faceEnergy, Kilogram[] mass, Mole[] totalMoles, JoulePerKelvin64[] heatCapacity, bool[] nonFiniteSpecies)
     {
         Axis = axis;
         TimeStep = timeStep;
@@ -43,6 +43,7 @@ internal readonly struct EulerCellRun
         WriteHeatCapacity = writeHeatCapacity;
         Cells = cells;
         FaceNormal = faceNormal;
+        FaceNormalUpper = faceNormalUpper;
         FaceTangential1 = faceTangential1;
         FaceTangential2 = faceTangential2;
         FaceEnergy = faceEnergy;
@@ -77,7 +78,22 @@ internal readonly struct EulerCellRun
     public readonly Mole[] WriteTotalMoles;
     public readonly JoulePerKelvin64[] WriteHeatCapacity;
     public readonly EulerChunkState Cells;
+
+    /// <summary>
+    ///     The normal momentum rate of each face as its lower cell takes it.
+    /// </summary>
     public readonly Newton[] FaceNormal;
+
+    /// <summary>
+    ///     The normal momentum rate of each face as its upper cell takes it.
+    /// </summary>
+    /// <remarks>
+    ///     It is the same array as <see cref="FaceNormal" /> unless the chunk has
+    ///     <see cref="EulerChunkWorkspace.RestrictedFaces" />. There a partly open face gives each side its own wall
+    ///     pressure, so the two sides of one face take different rates.
+    /// </remarks>
+    public readonly Newton[] FaceNormalUpper;
+
     public readonly Newton[] FaceTangential1;
     public readonly Newton[] FaceTangential2;
     public readonly Watt[] FaceEnergy;
@@ -205,7 +221,8 @@ internal static class EulerCellKernel
 
             Vector<Second> timeStep = new Vector<float>(run.TimeStep);
             Vector<KilogramMetrePerSecond> normal = new Vector<float>(run.ReadNormal, voxel) -
-                         timeStep * (new Vector<float>(run.FaceNormal, front) - new Vector<float>(run.FaceNormal, back));
+                         timeStep * (new Vector<float>(run.FaceNormal, front) -
+                                     new Vector<float>(run.FaceNormalUpper, back));
             Vector<KilogramMetrePerSecond> tangential1 = new Vector<float>(run.ReadTangential1, voxel) -
                               timeStep * (new Vector<float>(run.FaceTangential1, front) -
                                           new Vector<float>(run.FaceTangential1, back));
@@ -435,7 +452,7 @@ internal static class EulerCellKernel
             counters.NonFiniteCells++;
 
         KilogramMetrePerSecond normal = run.ReadNormal[voxelIndex] -
-                                        timeStep * (run.FaceNormal[ahead] - run.FaceNormal[behind]);
+                                        timeStep * (run.FaceNormal[ahead] - run.FaceNormalUpper[behind]);
 
         KilogramMetrePerSecond tangential1 = run.ReadTangential1[voxelIndex] -
                                              timeStep * (run.FaceTangential1[ahead] - run.FaceTangential1[behind]);

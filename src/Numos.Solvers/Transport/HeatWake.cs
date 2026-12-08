@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Numos.API;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
 namespace Numos.Solvers.Transport;
@@ -42,7 +43,8 @@ internal interface IHeatWakeTest
 ///     <para>
 ///         The test reads only faces inside the chunk. A face into a sleeping neighbour can hold a pressure step that
 ///         was there when both fell asleep (§9 of the technical documentation), and the heat did not cause it. A step
-///         frozen in inside the chunk still wakes it at the first heat. A chunk heated evenly stays asleep.
+///         frozen in inside the chunk still wakes it at the first heat. A chunk heated evenly stays asleep. A blocked
+///         face never wakes the chunk, because no gas crosses it.
 ///     </para>
 ///     <para>
 ///         Call it on the tick thread before the stage reads <see cref="AtmosSolverChunk.IsAwake" />, so a woken chunk
@@ -91,12 +93,57 @@ internal static class HeatWake
     }
 
     /// <summary>
-    ///     Whether <paramref name="test" /> passes any face between two voxels of the chunk.
+    ///     Whether <paramref name="test" /> passes any face between two voxels of the chunk that is not blocked.
     /// </summary>
     private static bool HasWakingFace<TTest>(AtmosSolverChunk chunk, TTest test)
         where TTest : struct, IHeatWakeTest
     {
-        return HasWakingFace(chunk.Classification, chunk.Pressure, chunk.Dimensions, test);
+        return chunk.HasRestrictedFaces
+            ? HasWakingOpenFace(chunk.Classification, chunk.Pressure, chunk.BlockedFaces, chunk.Dimensions, test)
+            : HasWakingFace(chunk.Classification, chunk.Pressure, chunk.Dimensions, test);
+    }
+
+    /// <summary>
+    ///     Whether <paramref name="test" /> passes any face between two voxels of a chunk with
+    ///     <paramref name="dimensions" /> that neither voxel's mask blocks.
+    /// </summary>
+    /// <remarks>
+    ///     A chunk with restricted faces is rare, so this scalar scan visits the +X, +Y and +Z face of each voxel and
+    ///     skips a blocked one. A face with a permeability below 1 can wake the chunk.
+    /// </remarks>
+    internal static bool HasWakingOpenFace<TTest>(
+        ReadOnlySpan<int> rooms, ReadOnlySpan<Pascal> pressures, ReadOnlySpan<VoxelFaces> blockedFaces,
+        Int3 dimensions, TTest test)
+        where TTest : struct, IHeatWakeTest
+    {
+        // The slots of +X, +Y and +Z in AtmosSolverChunk.NeighborDirections.
+        const int posXSlot = 1;
+        const int posYSlot = 3;
+        const int posZSlot = 5;
+        int row = dimensions.X;
+        int slab = dimensions.X * dimensions.Y;
+        int voxel = 0;
+        for (int z = 0; z < dimensions.Z; z++)
+        for (int y = 0; y < dimensions.Y; y++)
+        for (int x = 0; x < dimensions.X; x++, voxel++)
+        {
+            if ((x + 1 < dimensions.X && WakesOpenFace(rooms, pressures, blockedFaces, voxel, 1, posXSlot, test)) ||
+                (y + 1 < dimensions.Y && WakesOpenFace(rooms, pressures, blockedFaces, voxel, row, posYSlot, test)) ||
+                (z + 1 < dimensions.Z && WakesOpenFace(rooms, pressures, blockedFaces, voxel, slab, posZSlot, test)))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool WakesOpenFace<TTest>(
+        ReadOnlySpan<int> rooms, ReadOnlySpan<Pascal> pressures, ReadOnlySpan<VoxelFaces> blockedFaces, int voxel,
+        int stride, int slot, TTest test)
+        where TTest : struct, IHeatWakeTest
+    {
+        int other = voxel + stride;
+        return !VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxel], blockedFaces[other], slot) &&
+               test.Wakes(rooms[voxel], pressures[voxel], rooms[other], pressures[other]);
     }
 
     /// <summary>

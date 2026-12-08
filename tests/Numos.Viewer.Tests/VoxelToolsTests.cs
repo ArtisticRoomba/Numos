@@ -38,6 +38,10 @@ public sealed class VoxelToolsTests
     [TestCase("Ignite", true, false, ExpectedResult = true)]
     [TestCase("Ignite", true, true, ExpectedResult = false)]
     [TestCase("Ignite", false, false, ExpectedResult = false)]
+    [TestCase("PaintFaces", true, false, ExpectedResult = true)]
+    [TestCase("PaintFaces", true, true, ExpectedResult = false)]
+    [TestCase("PaintPermeability", true, false, ExpectedResult = true)]
+    [TestCase("PaintPermeability", true, true, ExpectedResult = false)]
     public bool IsEnabled_BlocksEditingToolsWhileInspectingOrBusy(
         string tool,
         bool hasSimulation,
@@ -60,6 +64,12 @@ public sealed class VoxelToolsTests
         Assert.That(VoxelTools.GetPointerAction(false, VoxelEditTool.Select), Is.EqualTo(VoxelPointerAction.SelectOrPaint));
         Assert.That(
             VoxelTools.GetPointerAction(false, VoxelEditTool.PaintGas),
+            Is.EqualTo(VoxelPointerAction.SelectOrPaint));
+        Assert.That(
+            VoxelTools.GetPointerAction(false, VoxelEditTool.PaintFaces),
+            Is.EqualTo(VoxelPointerAction.SelectOrPaint));
+        Assert.That(
+            VoxelTools.GetPointerAction(false, VoxelEditTool.PaintPermeability),
             Is.EqualTo(VoxelPointerAction.SelectOrPaint));
     }
 }

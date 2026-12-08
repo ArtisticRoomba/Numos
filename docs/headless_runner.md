@@ -174,7 +174,8 @@ An unreadable script also produces one error response with code `scriptUnavailab
 | `solverNotFound` | No solver stage has that name, or no class solver for the state commands. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name. |
 | `memberNotFound` | The class solver, simulation component, configuration, or gas component has no state member with that name. |
 | `memberReadOnly` | Tools cannot write that state member. |
-| `invalidValue` | A state member value does not parse for the member's type or is outside its range, or a `setChunkField` value does not fit the field's element type. |
+| `invalidValue` | A state member value does not parse for the member's type or is outside its range, a `setChunkField` value does not fit the field's element type, or a `blockedFaces` mask or `permeability` is invalid. |
+| `voxelNotAir` | `setVoxelBlockedFaces` or `setVoxelPermeability` names a solid or void voxel. |
 | `componentNotFound` | The simulation holds no simulation component with that key, no gas component type is registered under it, or `updateGas` removes a component that the gas does not hold. |
 | `branchNotFound` | No branch has that id. |
 | `ioError` | A file operation failed, such as saving over an existing replay. |
@@ -251,12 +252,30 @@ The default gases add a `GasReactionConfig` solver configuration. A replay file 
 | `wakeChunk`, `sleepChunk` | `position` | Wakes a chunk or puts it to sleep. |
 | `fillChunk` | `position`, `classification` | Sets every voxel of a chunk. |
 | `setVoxelClassification` | `position`, local `voxel`, `classification` | Sets one voxel. |
+| `setVoxelBlockedFaces` | `position`, local `voxel`, `blockedFaces` | Sets the faces an air voxel blocks. |
+| `setVoxelPermeability` | `position`, local `voxel`, `permeability` | Sets the permeability of an air voxel. |
 | `setVoxelTemperature` | `position`, local `voxel`, `temperatureK` | Sets the stored temperature. |
 | `setChunkField` | `position`, `key`, local `voxel` or element `index`, `value` | Writes one element or a run of elements of a registered rollback chunk field. |
 | `injectGas` | `position`, local `voxel`, `gasId`, `moles`, `temperatureK`, optional `vent` | Adds gas to an air voxel. |
 | `clearVoxelGas` | `position`, local `voxel` | Removes the gas from one voxel. |
 
 All of these take the optional `simulation`.
+
+`blockedFaces` is either an integer mask or an array of face names. The names are `NegX`, `PosX`, `NegY`, `PosY`,
+`NegZ` and `PosZ`, and their bits are 1, 2, 4, 8, 16 and 32, so `["NegX","PosX"]` and `3` block both X faces and `63`
+blocks all six. The face between two voxels is blocked when either voxel blocks its side of it. A blocked face stops gas
+and conducted heat like a solid wall. `permeability` is a number above 0 and at most 1 that slows gas through every face
+of the voxel. The face between two voxels lets through a fraction `2ab / (a + b)` of an open face, where `a` and `b` are
+their permeabilities. Portals and docks ignore the mask. The physical model is in
+[using.md](using.md#block-faces-and-slow-gas-with-permeability).
+
+Only air voxels hold face data. Both operations fail with `voxelNotAir` on a solid or void voxel, and with
+`invalidValue` on a mask outside 0 to 63, an unknown face name, or a permeability outside (0, 1]. Making a voxel solid
+or void resets its mask and permeability, so send them again when it turns back into air.
+
+```json
+{"protocolVersion":3,"id":"wall","op":"setVoxelBlockedFaces","position":{"x":0,"y":0,"z":0},"voxel":{"x":3,"y":0,"z":0},"blockedFaces":["PosX"]}
+```
 
 `setChunkField` finds the field by its key. The element type must be a number type or `bool`. `voxel` gives the first
 element as local voxel coordinates, and `index` gives it as an element index. `value` is one JSON value, or an array
@@ -289,10 +308,12 @@ order:
 
 1. `createChunks`: when `true`, create each missing chunk inside the box with classification `0`.
 2. `classification`: set it on every voxel.
-3. `clearGas`: when `true`, remove the gas from every voxel.
-4. `temperatureK`: set the stored temperature.
-5. `gas`: add an array of `{gasId, moles}` or `{gasId, partialPressurePa}` to every voxel.
-6. `velocity`: set the bulk velocity `{x, y, z}` in m/s of the gas in every air voxel.
+3. `blockedFaces`: set the mask on every air voxel, in the form `setVoxelBlockedFaces` takes.
+4. `permeability`: set it on every air voxel.
+5. `clearGas`: when `true`, remove the gas from every voxel.
+6. `temperatureK`: set the stored temperature.
+7. `gas`: add an array of `{gasId, moles}` or `{gasId, partialPressurePa}` to every voxel.
+8. `velocity`: set the bulk velocity `{x, y, z}` in m/s of the gas in every air voxel.
 
 `gasTemperatureK` sets the temperature of the added gas. It defaults to `temperatureK`, then to the configured fallback
 temperature. Give each gas exactly one of `moles` and `partialPressurePa`.
@@ -309,6 +330,8 @@ want the pressure you asked for and not the sum with the gas already there.
 
 The result reports `voxelsEdited`, `voxelsSkipped` (inside the box but outside every chunk), `chunksTouched`,
 `chunksCreated`, and `molesPerVoxel` for each gas. A solid voxel counts as edited but ignores gas.
+`solidOrVoidVoxelsSkipped` counts the solid and void voxels that `blockedFaces` and `permeability` left alone, after
+the classification step. An invalid mask or permeability fails with `invalidValue` before anything changes.
 
 A region edit costs about 9 microseconds per voxel for gas and 0.1 microseconds for temperature. Each voxel edit is
 also one recorded operation, so a large region makes a large replay. A classification that covers a whole chunk uses
@@ -326,6 +349,8 @@ The built-in fields are:
 | `totalMoles` | mol | Sum of all gases. |
 | `moles:<gasId>` | mol | One gas, such as `moles:0`. |
 | `classification` | | The voxel classification. |
+| `blockedFaces` | | The voxel's own face mask as an integer, from 0 to 63. |
+| `permeability` | | The voxel's permeability, in (0, 1]. |
 | `density` | kg/m3 | Mass density, the sum of moles times molar mass over the voxel volume. |
 | `velocityX`, `velocityY`, `velocityZ` | m/s | One component of the bulk velocity. |
 | `speed` | m/s | The magnitude of the bulk velocity. |
@@ -397,7 +422,8 @@ multiple of `every`. Sampling copies only the fields it needs from the chunks th
 contain commas or quotes. A voxel outside every chunk reads as NaN.
 
 `renderSlice` colors every voxel of a slice with a SimDrawer visualization, so the picture matches the viewer. The
-`visualization` is a visualization id such as `pressure` (the default), `temperature`, or `voxel-classification`.
+`visualization` is a visualization id such as `pressure` (the default), `temperature`, `voxel-classification`, or
+`permeability`. `permeability` colors air voxels on a fixed 0 to 1 range.
 `scale` is the pixel size of one voxel. `levels` is the number of color steps (default 256).
 
 The flow visualizations are `density`, `velocity-x`, `velocity-y`, `velocity-z`, and `schlieren`. `density` uses a
@@ -653,7 +679,7 @@ Gas totals and definitions are ordered by gas ID. Statistics report the full sam
 
 Dense voxel data is opt-in because it can dominate output for normal chunk sizes. Set `includeVoxels` to `true` for it. Set `onlyGasBearingVoxels` to keep occupied voxels only. A chunk `position` limits the report to one chunk. With `position` and a local `voxel`, the report returns that voxel even when `includeVoxels` is `false`. A `voxel` without `position` is invalid. `maxIssueLocations` caps the coordinate samples on invalid-value diagnostics (default 32, maximum 1024).
 
-Each voxel has a stable local index, local coordinates, classification, gas-capable and gas-bearing flags, raw pressure and temperature, total moles, estimated sensible energy, and per-gas moles. It also reports the derived velocity vector (`velocityMps`) and its magnitude (`speedMps`). Numos derives velocity from the voxel's momentum and gas mass at observation time. A voxel with no gas reports zero.
+Each voxel has a stable local index, local coordinates, classification, gas-capable and gas-bearing flags, raw pressure and temperature, total moles, estimated sensible energy, and per-gas moles. `blockedFaces` lists the names of the faces its own mask blocks, `permeability` is its permeability, and `faceFactors` holds the fraction of an open face that each face lets through, in the order `NegX`, `PosX`, `NegY`, `PosY`, `NegZ`, `PosZ`. A face factor counts both voxels of the face. It is 0 toward a solid voxel, across a blocked face, and toward a chunk that does not exist. It also reports the derived velocity vector (`velocityMps`) and its magnitude (`speedMps`). Numos derives velocity from the voxel's momentum and gas mass at observation time. A voxel with no gas reports zero.
 
 ## Determinism and comparison
 
@@ -679,6 +705,11 @@ the tube after 0.05 s, 0.25 s, and 1 s, so the `flow` block and the per-voxel ve
 [`examples/headless/euler-moving-shock.jsonl`](../examples/headless/euler-moving-shock.jsonl) starts a Mach 1.53 shock in a
 400-voxel air tube. The left quarter holds the post-shock state, with 260 kPa, 393 K, and a gas velocity of 251 m/s set by
 `editRegion`. The script exports `density`, `schlieren`, and `velocityX` and renders the schlieren after each of two 0.05 s steps.
+
+[`examples/headless/blocked-faces.jsonl`](../examples/headless/blocked-faces.jsonl) builds two air rows on the Euler
+model, separated by a solid row. Each row starts at 2 atmospheres on the left and 1 atmosphere on the right. A blocked
+`PosX` face holds the difference in the bottom row. Two voxels with permeability 0.05 slow the flow in the top row. The
+script samples pressure before and after 0.5 s.
 
 [`examples/headless/shock-tube-1d.jsonl`](../examples/headless/shock-tube-1d.jsonl) builds a 2000-voxel tube with solid
 walls. The left half starts at 2 atmospheres and the right half at 1 atmosphere. The script uses one `editRegion` call

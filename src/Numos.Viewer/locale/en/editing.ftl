@@ -50,3 +50,34 @@ voxels-selected =
 clear-selection-button = Clear Selection
 
 ignite-tool = Ignite
+paint-faces-tool = Paint Faces
+paint-permeability-tool = Paint Permeability
+faces-all = All
+faces-none = None
+faces-mode-set = Set
+faces-mode-block = Block
+faces-mode-unblock = Unblock
+blocked-faces-mode-tooltip = Set replaces a voxel's mask with the ticked faces. Block adds them, and Unblock clears them. A face stays shut while the neighbour blocks its own side of it. Portals and docks ignore the mask.
+set-blocked-faces-menu = Set Faces ({ $faces })
+block-faces-menu = Block Faces ({ $faces })
+unblock-faces-menu = Unblock Faces ({ $faces })
+set-blocked-faces-action = Set blocked faces to { $faces } for
+block-faces-action = Blocked faces { $faces } on
+unblock-faces-action = Unblocked faces { $faces } on
+permeability-tooltip = Permeability: how easily gas crosses the voxel, from 1 (open air) down to 0.001. Ctrl+click to type a value. To seal a face, block it with Paint Faces.
+permeability-presets = Presets
+permeability-preset-open = Open air ({ $value })
+permeability-preset-grille = Grille ({ $value })
+permeability-preset-flap-curtain = Flap curtain ({ $value })
+permeability-preset-cracked-window = Cracked window ({ $value })
+set-permeability-menu = Set Permeability to { $value }
+set-permeability-button = Set Permeability
+set-permeability-action = Set permeability to { $value } for
+face-edit-solid-or-void-skipped = Skipped { $skipped } solid or void voxel{ $skipped ->
+    [one] , which holds no face data.
+   *[other] s, which hold no face data.
+    }
+face-edit-solid-or-void-only = Solid and void voxels hold no face data, so { $skipped ->
+    [one] the voxel was not
+   *[other] none of the { $skipped } voxels were
+    } changed.

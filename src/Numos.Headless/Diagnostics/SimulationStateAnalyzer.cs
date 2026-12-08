@@ -97,7 +97,8 @@ public static class SimulationStateAnalyzer
                                            (!options.OnlyGasBearingVoxels || voxel.IsGasBearing);
 
                 if (explicitlySelected || includeFromFullScan)
-                    voxelReports.Add(CreateVoxelReport(snapshot, velocity, localIndex, localPosition, voxel, config));
+                    voxelReports.Add(
+                        CreateVoxelReport(simulation, snapshot, velocity, localIndex, localPosition, voxel, config));
             }
 
             chunkReports[chunkIndex] = new ChunkStateReport(
@@ -253,6 +254,7 @@ public static class SimulationStateAnalyzer
     }
 
     private static VoxelStateReport CreateVoxelReport(
+        AtmosSimulation simulation,
         AtmosChunkSnapshot snapshot,
         Velocity velocity,
         int localIndex,
@@ -268,10 +270,23 @@ public static class SimulationStateAnalyzer
                 gas.Moles[localIndex]))
             .ToArray();
 
+        var handle = new AtmosChunkHandle(snapshot.GridPosition);
+        float[] faceFactors = new float[6];
+        for (int slot = 0; slot < faceFactors.Length; slot++)
+        {
+            faceFactors[slot] = simulation.GetFaceFactor(
+                handle,
+                checked((ushort)localIndex),
+                VoxelFaceDirections.FromSlot(slot));
+        }
+
         return new VoxelStateReport(
             localIndex,
             localPosition,
             snapshot.VoxelRoomMap[localIndex],
+            VoxelFaceNames.Format(snapshot.BlockedFaces[localIndex]),
+            snapshot.Permeability[localIndex],
+            faceFactors,
             voxel.IsGasCapable,
             voxel.IsGasBearing,
             snapshot.TotalPressure[localIndex],

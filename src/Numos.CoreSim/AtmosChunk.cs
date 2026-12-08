@@ -230,6 +230,40 @@ internal class AtmosChunk
     public FlatArray<int> VoxelRoomMap;
 
     /// <summary>
+    ///     The blocked faces of each voxel, indexed like <see cref="VoxelRoomMap" />.
+    /// </summary>
+    /// <remarks>
+    ///     A solid or void voxel always holds <see cref="VoxelFaces.None" />, because the classification setters reset
+    ///     it. Write the mask through <see cref="SetBlockedFaces" />, or <see cref="RestrictedVoxelCount" /> goes stale.
+    /// </remarks>
+    [NumosSerialize("BlockedFaces")]
+    public FlatArray<VoxelFaces> BlockedFaces;
+
+    /// <summary>
+    ///     The permeability of each voxel, indexed like <see cref="VoxelRoomMap" />. Every value passes
+    ///     <see cref="VoxelPermeability.IsValid" />, and the default is <see cref="VoxelPermeability.Open" />.
+    /// </summary>
+    /// <remarks>
+    ///     A solid or void voxel always holds <see cref="VoxelPermeability.Open" />, because the classification setters
+    ///     reset it. Write the value through <see cref="SetPermeability" />, or <see cref="RestrictedVoxelCount" />
+    ///     goes stale.
+    /// </remarks>
+    [NumosSerialize("Permeability")]
+    public FlatArray<float> Permeability;
+
+    /// <summary>
+    ///     The number of voxels with at least one blocked face or a permeability below
+    ///     <see cref="VoxelPermeability.Open" />. A voxel with both counts once.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="SetBlockedFaces" />, <see cref="SetPermeability" />, the classification setters,
+    ///     <see cref="Initialize" /> and a checkpoint restore keep it. A stage reads <see cref="HasRestrictedFaces" />
+    ///     before it reads any face data, so an open chunk skips that work.
+    /// </remarks>
+    [NumosIgnore]
+    public int RestrictedVoxelCount;
+
+    /// <summary>
     ///     The number of voxels along the x-axis.
     /// </summary>
     [NumosIgnore]
@@ -277,6 +311,11 @@ internal class AtmosChunk
     }
 
     internal bool HasCapturedSolverArrays => Volatile.Read(ref _capturedFieldCount) > 0;
+
+    /// <summary>
+    ///     Gets whether any voxel of the chunk has a face that is not fully open.
+    /// </summary>
+    public bool HasRestrictedFaces => RestrictedVoxelCount > 0;
 
     /// <summary>
     ///     Identity and revision used by conditional snapshot consumers.
@@ -360,6 +399,17 @@ internal class AtmosChunk
     {
         var dimensions = Dimensions;
         EnsureInitialized(ref VoxelRoomMap, dimensions);
+        EnsureInitialized(ref BlockedFaces, dimensions);
+        if (!Permeability.IsInitialized || Permeability.Length != VoxelCount)
+        {
+            Permeability = new FlatArray<float>(new float[VoxelCount], dimensions);
+            Permeability.Fill(VoxelPermeability.Open);
+        }
+        else if (Permeability.Dimensions != dimensions)
+        {
+            Permeability = Permeability.Reshape(dimensions);
+        }
+
         if (ActiveAirIndices == null || ActiveAirIndices.Length != VoxelCount)
             ActiveAirIndices = new ushort[VoxelCount];
 
@@ -409,6 +459,9 @@ internal class AtmosChunk
         SleepStamp = 0;
 
         VoxelRoomMap.Clear();
+        BlockedFaces.Clear();
+        Permeability.Fill(VoxelPermeability.Open);
+        RestrictedVoxelCount = 0;
         AirTopologyVersion++;
         Array.Clear(ActiveAirIndices, 0, ActiveAirIndices.Length);
         TotalPressure.Clear();
@@ -918,7 +971,11 @@ internal class AtmosChunk
     public void SetVoxelClassification(ushort idx, VoxelClassification classification)
     {
         if (classification.IsSolid || classification.IsVoid)
+        {
             SetVoxelToVacuum(idx);
+            SetBlockedFaces(idx, VoxelFaces.None);
+            SetPermeability(idx, VoxelPermeability.Open);
+        }
 
         VoxelRoomMap[idx] = classification.RoomId;
         AirTopologyVersion++;
@@ -943,9 +1000,108 @@ internal class AtmosChunk
     public void SetChunkClassification(VoxelClassification classification)
     {
         if (classification.IsSolid || classification.IsVoid)
+        {
             SetChunkToVacuum();
+            BlockedFaces.Clear();
+            Permeability.Fill(VoxelPermeability.Open);
+            RestrictedVoxelCount = 0;
+        }
 
         VoxelRoomMap.Fill(classification.RoomId);
+        AirTopologyVersion++;
+    }
+
+    /// <summary>
+    ///     Stores the blocked faces of one voxel and keeps <see cref="RestrictedVoxelCount" />.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    /// <param name="faces">A mask without reserved bits. A solid or void voxel only accepts <see cref="VoxelFaces.None" />.</param>
+    /// <returns><see langword="true" /> when the stored mask changed.</returns>
+    /// <remarks>
+    ///     A change advances <see cref="AirTopologyVersion" />, so cached face geometry rebuilds. The caller validates
+    ///     the mask and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
+    /// </remarks>
+    internal bool SetBlockedFaces(ushort idx, VoxelFaces faces)
+    {
+        Debug.Assert(VoxelFaceDirections.IsValid(faces));
+        Debug.Assert(faces == VoxelFaces.None || VoxelClassification.IsAirRoom(VoxelRoomMap[idx]));
+        if (BlockedFaces[idx] == faces)
+            return false;
+
+        bool wasRestricted = IsRestricted(idx);
+        BlockedFaces[idx] = faces;
+        UpdateRestrictedVoxelCount(idx, wasRestricted);
+        return true;
+    }
+
+    /// <summary>
+    ///     Stores the permeability of one voxel and keeps <see cref="RestrictedVoxelCount" />.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    /// <param name="permeability">
+    ///     A value that passes <see cref="VoxelPermeability.IsValid" />. A solid or void voxel only accepts
+    ///     <see cref="VoxelPermeability.Open" />.
+    /// </param>
+    /// <returns><see langword="true" /> when the stored value changed.</returns>
+    /// <remarks>
+    ///     A change advances <see cref="AirTopologyVersion" />, so cached face geometry rebuilds. The caller validates
+    ///     the value and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
+    /// </remarks>
+    internal bool SetPermeability(ushort idx, float permeability)
+    {
+        Debug.Assert(VoxelPermeability.IsValid(permeability));
+        Debug.Assert(permeability == VoxelPermeability.Open || VoxelClassification.IsAirRoom(VoxelRoomMap[idx]));
+        if (Permeability[idx] == permeability)
+            return false;
+
+        bool wasRestricted = IsRestricted(idx);
+        Permeability[idx] = permeability;
+        UpdateRestrictedVoxelCount(idx, wasRestricted);
+        return true;
+    }
+
+    /// <summary>
+    ///     Recounts <see cref="RestrictedVoxelCount" /> from the stored face data.
+    /// </summary>
+    internal void RebuildRestrictedVoxelCount()
+    {
+        // Most chunks carry no face data, so the count starts at the first voxel that does.
+        ReadOnlySpan<VoxelFaces> faces = BlockedFaces.AsSpan();
+        ReadOnlySpan<float> permeabilities = Permeability.AsSpan();
+        int firstMask = MemoryMarshal.AsBytes(faces).IndexOfAnyExcept((byte)VoxelFaces.None);
+        int firstPermeability = MemoryMarshal.Cast<float, int>(permeabilities)
+            .IndexOfAnyExcept(BitConverter.SingleToInt32Bits(VoxelPermeability.Open));
+
+        int start = firstMask < 0 ? firstPermeability
+            : firstPermeability < 0 ? firstMask
+            : Math.Min(firstMask, firstPermeability);
+
+        int count = 0;
+        if (start >= 0)
+        {
+            for (int index = start; index < faces.Length; index++)
+            {
+                if (faces[index] != VoxelFaces.None || permeabilities[index] != VoxelPermeability.Open)
+                    count++;
+            }
+        }
+
+        RestrictedVoxelCount = count;
+    }
+
+    private bool IsRestricted(int idx)
+    {
+        return BlockedFaces[idx] != VoxelFaces.None || Permeability[idx] != VoxelPermeability.Open;
+    }
+
+    private void UpdateRestrictedVoxelCount(ushort idx, bool wasRestricted)
+    {
+        bool isRestricted = IsRestricted(idx);
+        if (isRestricted && !wasRestricted)
+            RestrictedVoxelCount++;
+        else if (wasRestricted && !isRestricted)
+            RestrictedVoxelCount--;
+
         AirTopologyVersion++;
     }
 
@@ -1020,6 +1176,12 @@ internal class AtmosChunk
                 : [],
             VoxelRoomMap = fields.HasFlag(AtmosChunkSnapshotFields.VoxelClassification)
                 ? VoxelRoomMap.ToArray()
+                : [],
+            BlockedFaces = fields.HasFlag(AtmosChunkSnapshotFields.BlockedFaces)
+                ? BlockedFaces.ToArray()
+                : [],
+            Permeability = fields.HasFlag(AtmosChunkSnapshotFields.Permeability)
+                ? Permeability.ToArray()
                 : [],
             SolverArrays = fields.HasFlag(AtmosChunkSnapshotFields.SolverArrays)
                 ? SolverArrays

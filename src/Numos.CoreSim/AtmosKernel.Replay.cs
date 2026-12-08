@@ -272,6 +272,16 @@ internal sealed partial class AtmosKernel
         SetVoxelClassification(op.Position, op.LocalVoxelIndex, op.Classification);
     }
 
+    internal void Apply(SetVoxelBlockedFacesOperation op)
+    {
+        SetVoxelBlockedFaces(op.Position, op.LocalVoxelIndex, op.Faces);
+    }
+
+    internal void Apply(SetVoxelPermeabilityOperation op)
+    {
+        SetVoxelPermeability(op.Position, op.LocalVoxelIndex, op.Permeability);
+    }
+
     internal void Apply(SetVoxelTemperatureOperation op)
     {
         SetVoxelTemperature(op.Position, op.LocalVoxelIndex, op.Temperature);

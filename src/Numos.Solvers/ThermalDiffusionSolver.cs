@@ -13,6 +13,13 @@ namespace Numos.Solvers;
 /// </summary>
 internal static class ThermalDiffusionSolver
 {
+    private const int NegXSlot = 0;
+    private const int PosXSlot = 1;
+    private const int NegYSlot = 2;
+    private const int PosYSlot = 3;
+    private const int NegZSlot = 4;
+    private const int PosZSlot = 5;
+
     /// <summary>
     ///     Solves one chunk's thermal diffusion for this run.
     /// </summary>
@@ -181,15 +188,18 @@ internal static class ThermalDiffusionSolver
 
             var position = grid.GetPosition(voxelIndex);
             AccumulateConductanceScatter(
-                in grid, thermalConductance, position + Int3.PosX, voxelIndex, heatCapacity, incidentConductances);
+                in grid, thermalConductance, position + Int3.PosX, PosXSlot, voxelIndex, heatCapacity,
+                incidentConductances);
 
             AccumulateConductanceScatter(
-                in grid, thermalConductance, position + Int3.PosY, voxelIndex, heatCapacity, incidentConductances);
+                in grid, thermalConductance, position + Int3.PosY, PosYSlot, voxelIndex, heatCapacity,
+                incidentConductances);
 
             if (grid.Dimensions.Z > 1)
             {
                 AccumulateConductanceScatter(
-                    in grid, thermalConductance, position + Int3.PosZ, voxelIndex, heatCapacity, incidentConductances);
+                    in grid, thermalConductance, position + Int3.PosZ, PosZSlot, voxelIndex, heatCapacity,
+                incidentConductances);
             }
 
             if (grid.IsBoundary(position))
@@ -212,27 +222,27 @@ internal static class ThermalDiffusionSolver
 
             var position = grid.GetPosition(voxelIndex);
             AccumulateFluxScatter(
-                in grid, thermalConductance, position + Int3.PosX, voxelIndex, temperature, heatCapacity,
+                in grid, thermalConductance, position + Int3.PosX, PosXSlot, voxelIndex, temperature, heatCapacity,
                 incidentConductances, energyDeltas);
 
             AccumulateFluxScatter(
-                in grid, thermalConductance, position + Int3.PosY, voxelIndex, temperature, heatCapacity,
+                in grid, thermalConductance, position + Int3.PosY, PosYSlot, voxelIndex, temperature, heatCapacity,
                 incidentConductances, energyDeltas);
 
             if (grid.Dimensions.Z > 1)
             {
                 AccumulateFluxScatter(
-                    in grid, thermalConductance, position + Int3.PosZ, voxelIndex, temperature, heatCapacity,
+                    in grid, thermalConductance, position + Int3.PosZ, PosZSlot, voxelIndex, temperature, heatCapacity,
                     incidentConductances, energyDeltas);
             }
         }
     }
 
     private static void AccumulateConductanceScatter(
-        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, ushort voxelIndex,
-        JoulePerKelvin currentHeatCapacity, JoulePerKelvin64[] incidentConductances)
+        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, int slot,
+        ushort voxelIndex, JoulePerKelvin currentHeatCapacity, JoulePerKelvin64[] incidentConductances)
     {
-        if (!grid.TryGetAirNeighbor(neighborPosition, out ushort neighborIndex))
+        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out ushort neighborIndex))
             return;
 
         if (!grid.TryGetThermalState(neighborIndex, out _, out JoulePerKelvin neighborHeatCapacity))
@@ -248,11 +258,11 @@ internal static class ThermalDiffusionSolver
     }
 
     private static void AccumulateFluxScatter(
-        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, ushort voxelIndex,
-        Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity, JoulePerKelvin64[] incidentConductances,
-        Joule64[] energyDeltas)
+        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, int slot,
+        ushort voxelIndex, Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity,
+        JoulePerKelvin64[] incidentConductances, Joule64[] energyDeltas)
     {
-        if (!grid.TryGetAirNeighbor(neighborPosition, out ushort neighborIndex))
+        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out ushort neighborIndex))
             return;
 
         if (!grid.TryGetThermalState(
@@ -355,18 +365,25 @@ internal static class ThermalDiffusionSolver
                 if (hasDepth)
                 {
                     AccumulateConductanceGather(
-                        in grid, thermalConductance, position + Int3.NegZ, heatCapacity, ref sum);
+                        in grid, thermalConductance, position + Int3.NegZ, NegZSlot, voxelIndex, heatCapacity, ref sum);
                 }
 
-                AccumulateConductanceGather(in grid, thermalConductance, position + Int3.NegY, heatCapacity, ref sum);
-                AccumulateConductanceGather(in grid, thermalConductance, position + Int3.NegX, heatCapacity, ref sum);
-                AccumulateConductanceGather(in grid, thermalConductance, position + Int3.PosX, heatCapacity, ref sum);
-                AccumulateConductanceGather(in grid, thermalConductance, position + Int3.PosY, heatCapacity, ref sum);
+                AccumulateConductanceGather(
+                    in grid, thermalConductance, position + Int3.NegY, NegYSlot, voxelIndex, heatCapacity, ref sum);
+
+                AccumulateConductanceGather(
+                    in grid, thermalConductance, position + Int3.NegX, NegXSlot, voxelIndex, heatCapacity, ref sum);
+
+                AccumulateConductanceGather(
+                    in grid, thermalConductance, position + Int3.PosX, PosXSlot, voxelIndex, heatCapacity, ref sum);
+
+                AccumulateConductanceGather(
+                    in grid, thermalConductance, position + Int3.PosY, PosYSlot, voxelIndex, heatCapacity, ref sum);
 
                 if (hasDepth)
                 {
                     AccumulateConductanceGather(
-                        in grid, thermalConductance, position + Int3.PosZ, heatCapacity, ref sum);
+                        in grid, thermalConductance, position + Int3.PosZ, PosZSlot, voxelIndex, heatCapacity, ref sum);
                 }
 
                 _incidentConductances[voxelIndex] = sum;
@@ -423,31 +440,31 @@ internal static class ThermalDiffusionSolver
                 if (hasDepth)
                 {
                     AccumulateFluxGather(
-                        in grid, thermalConductance, position + Int3.NegZ, voxelIndex, temperature, heatCapacity,
-                        incident, ref sum);
+                        in grid, thermalConductance, position + Int3.NegZ, NegZSlot, voxelIndex, temperature,
+                        heatCapacity, incident, ref sum);
                 }
 
                 AccumulateFluxGather(
-                    in grid, thermalConductance, position + Int3.NegY, voxelIndex, temperature, heatCapacity,
-                    incident, ref sum);
+                    in grid, thermalConductance, position + Int3.NegY, NegYSlot, voxelIndex, temperature,
+                    heatCapacity, incident, ref sum);
 
                 AccumulateFluxGather(
-                    in grid, thermalConductance, position + Int3.NegX, voxelIndex, temperature, heatCapacity,
-                    incident, ref sum);
+                    in grid, thermalConductance, position + Int3.NegX, NegXSlot, voxelIndex, temperature,
+                    heatCapacity, incident, ref sum);
 
                 AccumulateFluxGather(
-                    in grid, thermalConductance, position + Int3.PosX, voxelIndex, temperature, heatCapacity,
-                    incident, ref sum);
+                    in grid, thermalConductance, position + Int3.PosX, PosXSlot, voxelIndex, temperature,
+                    heatCapacity, incident, ref sum);
 
                 AccumulateFluxGather(
-                    in grid, thermalConductance, position + Int3.PosY, voxelIndex, temperature, heatCapacity,
-                    incident, ref sum);
+                    in grid, thermalConductance, position + Int3.PosY, PosYSlot, voxelIndex, temperature,
+                    heatCapacity, incident, ref sum);
 
                 if (hasDepth)
                 {
                     AccumulateFluxGather(
-                        in grid, thermalConductance, position + Int3.PosZ, voxelIndex, temperature, heatCapacity,
-                        incident, ref sum);
+                        in grid, thermalConductance, position + Int3.PosZ, PosZSlot, voxelIndex, temperature,
+                        heatCapacity, incident, ref sum);
                 }
 
                 _energyDeltas[voxelIndex] = sum;
@@ -456,10 +473,10 @@ internal static class ThermalDiffusionSolver
     }
 
     private static void AccumulateConductanceGather(
-        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition,
-        JoulePerKelvin currentHeatCapacity, ref JoulePerKelvin64 sum)
+        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, int slot,
+        ushort voxelIndex, JoulePerKelvin currentHeatCapacity, ref JoulePerKelvin64 sum)
     {
-        if (!grid.TryGetAirNeighbor(neighborPosition, out ushort neighborIndex))
+        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out ushort neighborIndex))
             return;
 
         if (!grid.TryGetThermalState(neighborIndex, out _, out JoulePerKelvin neighborHeatCapacity))
@@ -472,11 +489,11 @@ internal static class ThermalDiffusionSolver
     }
 
     private static void AccumulateFluxGather(
-        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, ushort voxelIndex,
-        Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity, JoulePerKelvin64[] incidentConductances,
-        ref Joule64 sum)
+        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, int slot,
+        ushort voxelIndex, Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity,
+        JoulePerKelvin64[] incidentConductances, ref Joule64 sum)
     {
-        if (!grid.TryGetAirNeighbor(neighborPosition, out ushort neighborIndex))
+        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out ushort neighborIndex))
             return;
 
         if (!grid.TryGetThermalState(
@@ -523,6 +540,8 @@ internal static class ThermalDiffusionSolver
             Dimensions = view.Dimensions;
             ActiveAirIndices = view.ActiveAirIndices;
             Rooms = view.Classification;
+            HasRestrictedFaces = view.HasRestrictedFaces;
+            BlockedFaces = view.BlockedFaces;
             HeatCapacity = view.HeatCapacity;
             IsVacuum = view.IsVacuum;
             Temperature = view.Temperature;
@@ -537,6 +556,10 @@ internal static class ThermalDiffusionSolver
         internal ReadOnlySpan<ushort> ActiveAirIndices { get; }
 
         internal ReadOnlySpan<int> Rooms { get; }
+
+        internal bool HasRestrictedFaces { get; }
+
+        internal ReadOnlySpan<VoxelFaces> BlockedFaces { get; }
 
         internal ReadOnlySpan<JoulePerKelvin> HeatCapacity { get; }
 
@@ -566,9 +589,19 @@ internal static class ThermalDiffusionSolver
         }
 
         /// <summary>
-        ///     Finds the in-chunk voxel at <paramref name="position" /> when it is neither solid nor void.
+        ///     Finds the in-chunk voxel at <paramref name="position" /> when it is neither solid nor void and the face
+        ///     toward it is not blocked.
         /// </summary>
-        internal bool TryGetAirNeighbor(Int3 position, out ushort index)
+        /// <param name="position">The neighbour's position.</param>
+        /// <param name="voxelIndex">The voxel whose neighbour this is.</param>
+        /// <param name="slot">The direction slot from <paramref name="voxelIndex" /> to the neighbour.</param>
+        /// <param name="index">The neighbour's flat index.</param>
+        /// <remarks>
+        ///     A blocked face conducts no heat, like a face against a solid voxel. A face with a permeability below 1
+        ///     conducts the full amount. The face rule is symmetric, so the scatter and gather forms skip the same
+        ///     edges.
+        /// </remarks>
+        internal bool TryGetAirNeighbor(Int3 position, ushort voxelIndex, int slot, out ushort index)
         {
             if (!position.IsWithin(default, Dimensions))
             {
@@ -578,7 +611,11 @@ internal static class ThermalDiffusionSolver
 
             index = (ushort)(position.X + position.Y * Dimensions.X + position.Z * Dimensions.X * Dimensions.Y);
             int room = Rooms[index];
-            return room != VoxelClassification.RoomSolid && room != VoxelClassification.RoomVoid;
+            if (room == VoxelClassification.RoomSolid || room == VoxelClassification.RoomVoid)
+                return false;
+
+            return !HasRestrictedFaces ||
+                   !VoxelFaceDirections.IsFaceBlocked(BlockedFaces[voxelIndex], BlockedFaces[index], slot);
         }
 
         internal Int3 GetPosition(ushort index)

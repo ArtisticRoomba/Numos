@@ -17,7 +17,7 @@ namespace Numos.Solvers.Euler;
 /// <remarks>
 ///     <para>
 ///         A chunk is static when every air voxel has zero momentum and bit-identical pressure, temperature, and
-///         moles of every gas. It must hold no trace cells and have no face into void. Each open face into a
+///         moles of every gas. It must hold no trace cells and have no unblocked face into void. Each open face into a
 ///         registered neighbour chunk, asleep or awake, must meet a cell with the same bits.
 ///         No pressure threshold takes part. A sweep over such a chunk gives every face the flux of a resting gas,
 ///         so the chunk keeps its bits.
@@ -32,13 +32,13 @@ namespace Numos.Solvers.Euler;
 ///         the result does not depend on the worker count.
 ///     </para>
 ///     <para>
-///         The interior and void passes read only the chunk's gas, temperature, pressure, and room map. While the
-///         chunk's <see cref="TransportChunk.Version" /> holds, those hold too, so the caller keeps the version at
-///         which both passed and the test skips them. Momentum is a public chunk field, and a custom stage can write
-///         it in place without <see cref="AtmosSolverChunk.MarkChanged" />, so the momentum pass runs on every call
-///         for a chunk that has momentum storage. Creating that storage advances the version, so a chunk without it
-///         at the stored version still has none. The signal speed and the face passes also run every call, because
-///         they read the config and the neighbours, which change on their own.
+///         The interior and void passes read only the chunk's gas, temperature, pressure, room map, and blocked
+///         faces. While the chunk's <see cref="TransportChunk.Version" /> holds, those hold too, so the caller keeps
+///         the version at which both passed and the test skips them. Momentum is a public chunk field, and a custom
+///         stage can write it in place without <see cref="AtmosSolverChunk.MarkChanged" />, so the momentum pass runs
+///         on every call for a chunk that has momentum storage. Creating that storage advances the version, so a
+///         chunk without it at the stored version still has none. The signal speed and the face passes also run every
+///         call, because they read the config and the neighbours, which change on their own.
 ///     </para>
 /// </remarks>
 internal static class EulerStaticChunk
@@ -148,7 +148,7 @@ internal static class EulerStaticChunk
 
             AtmosSolverChunk acrossView = across.Solver;
             if (!FaceMatchesNeighbor(
-                    chunk, in view, direction, across, in acrossView, referenceBits, pressureBits, temperatureBits,
+                    chunk, in view, direction, in acrossView, referenceBits, pressureBits, temperatureBits,
                     ref channels))
                 return false;
         }
@@ -260,14 +260,17 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether no air voxel has a void neighbour inside the chunk. Faces that leave the chunk are tested by
-    ///     <see cref="FaceMatchesNeighbor" />.
+    ///     Whether no air voxel has a void neighbour inside the chunk behind a face that neither mask blocks. Faces
+    ///     that leave the chunk are tested by <see cref="FaceMatchesNeighbor" />.
     /// </summary>
     private static bool HasNoVoidNeighbor(TransportChunk chunk, scoped in AtmosSolverChunk view)
     {
         ReadOnlySpan<int> rooms = view.Classification;
         if (!rooms[..chunk.VoxelCount].Contains(VoxelClassification.RoomVoid))
             return true;
+
+        bool restricted = view.HasRestrictedFaces;
+        ReadOnlySpan<VoxelFaces> faces = restricted ? view.BlockedFaces : default;
 
         Int3 last = chunk.Dimensions - new Int3(1, 1, 1);
         int rowStride = chunk.Width;
@@ -292,7 +295,9 @@ internal static class EulerStaticChunk
                     _ => slabStride
                 };
 
-                if (rooms[otherIndex] == VoxelClassification.RoomVoid)
+                if (rooms[otherIndex] == VoxelClassification.RoomVoid &&
+                    (!restricted ||
+                     EulerFaceTopology.IsFaceOpen(faces, voxelIndex, direction, faces, (ushort)otherIndex)))
                     return false;
             }
         }
@@ -301,8 +306,8 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether every air voxel on one chunk face meets a non-void cell, and an air cell across an open face has
-    ///     the reference state and no extra gas.
+    ///     Whether every air voxel on one chunk face meets a non-void cell or a blocked face, and an air cell across an
+    ///     open face has the reference state and no extra gas.
     /// </summary>
     /// <remarks>
     ///     The walk collects the open cells across the face in batches of <see cref="FaceBatchLength" />, and
@@ -310,12 +315,14 @@ internal static class EulerStaticChunk
     ///     batch and not once per cell. Every check must pass, so the order of the checks does not change the result.
     /// </remarks>
     private static bool FaceMatchesNeighbor(
-        TransportChunk chunk, scoped in AtmosSolverChunk view, int direction, TransportChunk neighbor,
-        scoped in AtmosSolverChunk neighborView, ReadOnlySpan<int> referenceBits, int pressureBits,
-        int temperatureBits, scoped ref FaceGasChannels channels)
+        TransportChunk chunk, scoped in AtmosSolverChunk view, int direction, scoped in AtmosSolverChunk neighborView,
+        ReadOnlySpan<int> referenceBits, int pressureBits, int temperatureBits, scoped ref FaceGasChannels channels)
     {
         ReadOnlySpan<int> rooms = view.Classification;
         ReadOnlySpan<int> neighborRooms = neighborView.Classification;
+        bool restricted = view.HasRestrictedFaces || neighborView.HasRestrictedFaces;
+        ReadOnlySpan<VoxelFaces> faces = restricted ? view.BlockedFaces : default;
+        ReadOnlySpan<VoxelFaces> neighborFaces = restricted ? neighborView.BlockedFaces : default;
         var neighborState = new CellStateBits(neighborView);
         ReadOnlySpan<int> ownToNeighbor = channels.OwnToNeighbor(direction, in neighborView);
         ReadOnlySpan<int> neighborToOwn = channels.NeighborToOwn(direction, in neighborView);
@@ -333,12 +340,13 @@ internal static class EulerStaticChunk
 
                 ushort otherIndex = EulerFaceTopology.NeighborIndexAcrossFace(chunk, voxelIndex, direction);
                 int room = neighborRooms[otherIndex];
+                if (room == VoxelClassification.RoomSolid ||
+                    (restricted &&
+                     !EulerFaceTopology.IsFaceOpen(faces, voxelIndex, direction, neighborFaces, otherIndex)))
+                    continue;
+
                 if (room == VoxelClassification.RoomVoid)
                     return false;
-
-                if (room == VoxelClassification.RoomSolid ||
-                    !EulerFaceTopology.IsFaceOpen(chunk, voxelIndex, direction, neighbor, otherIndex))
-                    continue;
 
                 cells[count++] = otherIndex;
                 if (count < cells.Length)

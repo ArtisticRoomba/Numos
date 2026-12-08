@@ -145,7 +145,10 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     ///     Whether a fully ignited voxel may start a flame kernel in its face neighbors. Heat transfer is the main
     ///     way fire spreads between voxels; this is only a supplement.
     /// </summary>
-    /// <remarks>The default is <see langword="true" />.</remarks>
+    /// <remarks>
+    ///     A blocked face stops the flame kernel. A face with a permeability below 1 lets it through. The default is
+    ///     <see langword="true" />.
+    /// </remarks>
     [NumosSerialize]
     [Description("Lets a fully ignited voxel start a flame kernel in its face neighbors.")]
     public bool IgnitionTransferEnabled { get; init; } = true;

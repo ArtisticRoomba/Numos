@@ -3,6 +3,8 @@ using ImGuiNET;
 using Numos.Workbench;
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering.Viewport;
 using Numos.Viewer.Ui;
@@ -14,6 +16,21 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     private float _contextInjectionMoles = 1f;
+    private BlockedFacesEditMode _blockedFacesEditMode = BlockedFacesEditMode.Set;
+    private VoxelFaces _voxelBlockedFacesDraft = VoxelFaces.All;
+    private float _voxelPermeabilityDraft = VoxelPermeability.Open;
+
+    /// <summary>
+    ///     The voxel, simulation and chunk version of the last face state the host returned, and the state itself.
+    ///     Properties shows the face factors from it, so a request runs only when the key changes.
+    /// </summary>
+    /// <remarks>
+    ///     The key follows the voxel's own chunk. An edit in a neighbouring chunk can change a factor on the chunk
+    ///     boundary and leave the readout stale until this chunk changes too.
+    /// </remarks>
+    private (VoxelAddress Address, AtmosSimulationId Simulation, AtmosChunkVersion Version)? _faceStateKey;
+    private VoxelFaceState? _faceState;
+    private bool _faceStateInFlight;
 
     private void Update3DPicking()
     {
@@ -438,8 +455,57 @@ public partial class SimulationViewer
 
     private void SyncVoxelDraft(VoxelAddress address)
     {
-        if (TryGetVoxelDetails(address, out var details, out _))
-            _voxelClassificationDraft = details.RoomId;
+        if (!TryGetVoxelDetails(address, out var details, out _))
+            return;
+
+        _voxelClassificationDraft = details.RoomId;
+
+        // Block and Unblock treat the draft as the faces to change, not a mask to copy, so picking a voxel must not
+        // overwrite it with the voxel's own faces.
+        if (_blockedFacesEditMode == BlockedFacesEditMode.Set)
+            _voxelBlockedFacesDraft = details.BlockedFaces;
+
+        if (VoxelPermeability.IsValid(details.Permeability))
+            _voxelPermeabilityDraft = details.Permeability;
+    }
+
+    /// <summary>
+    ///     Returns the host's face state of <paramref name="address" />, and asks the host for a newer one when the
+    ///     voxel or its chunk changed.
+    /// </summary>
+    /// <returns>
+    ///     The latest state the host returned for this voxel, which can be one chunk revision old, or
+    ///     <see langword="null" /> before the first reply.
+    /// </returns>
+    private VoxelFaceState? GetVoxelFaceState(VoxelAddress address)
+    {
+        if (_simulation is not { } simulation ||
+            !simulation.Snapshots.TryGetValue(address.Chunk.Position, out var chunk))
+        {
+            return null;
+        }
+
+        var key = (address, simulation.Id, chunk.Version);
+        if (_faceStateKey != key && !_faceStateInFlight)
+        {
+            _faceStateInFlight = true;
+            var cell = VoxelCell.From(address);
+            var id = simulation.Id;
+            Send(
+                session => session.GetVoxelFaceState(cell, id),
+                result =>
+                {
+                    _faceStateInFlight = false;
+
+                    // A failed read keeps its key too, so a missing chunk does not send a request every frame.
+                    _faceStateKey = key;
+                    _faceState = result.Value;
+                });
+        }
+
+        return _faceStateKey is { } last && last.Address == address && last.Simulation == simulation.Id
+            ? _faceState
+            : null;
     }
 
     private void ApplyPaintMutation(VoxelAddress address)
@@ -454,6 +520,12 @@ public partial class SimulationViewer
                 break;
             case VoxelEditTool.EraseGas:
                 ApplyClearGas([address]);
+                break;
+            case VoxelEditTool.PaintFaces:
+                ApplyBlockedFaces([address], _voxelBlockedFacesDraft, _blockedFacesEditMode);
+                break;
+            case VoxelEditTool.PaintPermeability:
+                ApplyPermeability([address], _voxelPermeabilityDraft);
                 break;
         }
     }
@@ -530,6 +602,17 @@ public partial class SimulationViewer
 
         if (ImGui.MenuItem(Locale.GetString("set-temperature", ("temperature", _injectionTemperature.ToString("F1")))))
             ApplyTemperature(_selectedCells, _injectionTemperature);
+
+        if (ImGui.MenuItem(GetBlockedFacesActionLabel()))
+            ApplyBlockedFaces(_selectedCells, _voxelBlockedFacesDraft, _blockedFacesEditMode);
+
+        if (ImGui.MenuItem(
+                Locale.GetString(
+                    "set-permeability-menu",
+                    ("value", VoxelFaceLabels.FormatPermeability(_voxelPermeabilityDraft)))))
+        {
+            ApplyPermeability(_selectedCells, _voxelPermeabilityDraft);
+        }
 
         if (editingBlocked)
             ImGui.EndDisabled();
@@ -683,6 +766,84 @@ public partial class SimulationViewer
             addresses,
             Locale.GetString("set-temperature-for", ("temperature", temperature.ToString("F1"))),
             (session, cells, id) => session.SetVoxelTemperature(cells, temperature, id));
+    }
+
+    private void ApplyBlockedFaces(IEnumerable<VoxelAddress> addresses, VoxelFaces faces, BlockedFacesEditMode mode)
+    {
+        string label = VoxelFaceLabels.Format(faces, Locale.GetString("blocked-faces-none"));
+        string action = mode switch
+        {
+            BlockedFacesEditMode.Block => Locale.GetString("block-faces-action", ("faces", label)),
+            BlockedFacesEditMode.Unblock => Locale.GetString("unblock-faces-action", ("faces", label)),
+            _ => Locale.GetString("set-blocked-faces-action", ("faces", label))
+        };
+
+        ApplyFaceMutation(
+            addresses,
+            action,
+            (session, cells, dimensions, id) => VoxelFaceEdits.SetBlockedFaces(session, cells, faces, mode, dimensions, id));
+    }
+
+    private void ApplyPermeability(IEnumerable<VoxelAddress> addresses, float permeability)
+    {
+        ApplyFaceMutation(
+            addresses,
+            Locale.GetString("set-permeability-action", ("value", VoxelFaceLabels.FormatPermeability(permeability))),
+            (session, cells, dimensions, id) =>
+                VoxelFaceEdits.SetPermeability(session, cells, permeability, dimensions, id));
+    }
+
+    /// <summary>
+    ///     Returns the label of the button and menu item that apply the face draft to the selection, such as
+    ///     <c>Block Faces (-X, +X)</c>.
+    /// </summary>
+    private string GetBlockedFacesActionLabel()
+    {
+        string faces = VoxelFaceLabels.Format(_voxelBlockedFacesDraft, Locale.GetString("blocked-faces-none"));
+        string key = _blockedFacesEditMode switch
+        {
+            BlockedFacesEditMode.Block => "block-faces-menu",
+            BlockedFacesEditMode.Unblock => "unblock-faces-menu",
+            _ => "set-blocked-faces-menu"
+        };
+
+        return Locale.GetString(key, ("faces", faces));
+    }
+
+    /// <summary>
+    ///     Sends a face edit for the active simulation and shows its outcome. A failure shows the session's message,
+    ///     and an edit that met only solid or void voxels shows an error.
+    /// </summary>
+    /// <param name="addresses">The voxels. The cells are copied before the command is queued.</param>
+    /// <param name="action">The localized action for the feedback line.</param>
+    /// <param name="mutation">
+    ///     Runs on the host thread with the cells, the chunk dimensions and the simulation id. It must capture only
+    ///     copied values.
+    /// </param>
+    private void ApplyFaceMutation(
+        IEnumerable<VoxelAddress> addresses,
+        string action,
+        Func<WorkbenchSession, VoxelCell[], Int3, AtmosSimulationId, VoxelFaceEditResult> mutation)
+    {
+        VoxelCell[] targets = addresses.Select(VoxelCell.From).Distinct().ToArray();
+        if (targets.Length == 0 || _simulation is not { } simulation || IsEditingBlocked)
+            return;
+
+        var id = simulation.Id;
+        var dimensions = simulation.ChunkDimensions;
+        Send(
+            session => mutation(session, targets, dimensions, id),
+            result =>
+            {
+                if (result.Exception is { } exception)
+                {
+                    _document.VoxelFeedback = new FeedbackMessage(DescribeFailure(exception), true);
+                    return;
+                }
+
+                var feedback = VoxelFaceEdits.Describe(action, result.Value);
+                _document.VoxelFeedback = feedback.IsError ? Report(feedback.Message, true) : feedback;
+            });
     }
 
     /// <summary>

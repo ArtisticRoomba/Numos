@@ -39,3 +39,18 @@ message-project-seal-chunk-failed = Could not seal chunk { $position }: { $messa
 message-project-unsleep-chunk = Unslept chunk { $position }.
 message-project-fill-chunk = Filled chunk { $position } with classification { $classification }.
 message-project-fill-chunk-failed = Could not fill chunk { $position }: { $message }
+chunk-faces-section = Faces and permeability
+fill-chunk-faces = Fill Chunk Faces
+clear-chunk-faces = Clear Chunk Faces
+chunk-faces-tooltip = Fill Chunk Faces gives every air voxel in the chunk the ticked faces. Clear Chunk Faces unblocks them all. Solid and void voxels are skipped.
+fill-chunk-permeability = Fill Chunk Permeability
+reset-chunk-permeability = Reset Chunk Permeability
+message-project-fill-chunk-faces = Set blocked faces { $faces } on { $edited } voxel{ $edited ->
+    [one] {""}
+   *[other] s
+    } in chunk { $position }.
+message-project-fill-chunk-permeability = Set permeability { $value } on { $edited } voxel{ $edited ->
+    [one] {""}
+   *[other] s
+    } in chunk { $position }.
+message-project-chunk-faces-failed = Could not edit the faces of chunk { $position }: { $message }

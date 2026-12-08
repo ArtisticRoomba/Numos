@@ -260,6 +260,179 @@ public sealed class EulerStaticChunkTests
     }
 
     /// <summary>
+    ///     A void voxel behind a blocked face drains nothing, so it must not keep a uniform chunk from being static,
+    ///     inside the chunk or across a chunk face. Clearing the mask advances the chunk version, so a void pass stored
+    ///     at the blocked state runs again.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void VoidBehindABlockedFace_DoesNotStopAStaticChunk(bool acrossChunkFace)
+    {
+        var config = SimTestHelpers.CreateEulerConfig();
+        var dimensions = new Int3(3, 1, 1);
+        using var world = new EulerTestWorld(config, dimensions);
+        var chunk = world.AddChunk(default);
+        int lastAir = acrossChunkFace ? 2 : 1;
+        if (acrossChunkFace)
+            world.AddChunk(Int3.PosX, VoxelClassification.RoomVoid);
+        else
+            world.Simulation.SetVoxelClassification(chunk, 2, 0, 0, VoxelClassification.RoomVoid);
+
+        float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
+        for (int x = 0; x <= lastAir; x++)
+            world.Simulation.AddGasToVoxel(chunk, x, 0, 0, SimTestHelpers.EulerAirGasName, moles, Temperature);
+
+        AtmosChunkVersion passedAt = default;
+        bool hadMomentum = false;
+        bool Static()
+        {
+            bool result = false;
+            world.Run(context => result = EulerStaticChunk.IsStatic(
+                EulerTestWorld.Chunk(context, default), context, ref passedAt, ref hadMomentum, out _));
+            return result;
+        }
+
+        bool openToVoid = Static();
+        world.Simulation.SetVoxelBlockedFaces(chunk, lastAir, 0, 0, VoxelFaces.PosX);
+        bool blocked = Static();
+        world.Simulation.SetVoxelBlockedFaces(chunk, lastAir, 0, 0, VoxelFaces.None);
+        bool reopened = Static();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(openToVoid, Is.False, "an open face into void");
+            Assert.That(blocked, Is.True, "the only face into void is blocked");
+            Assert.That(reopened, Is.False, "the mask is cleared again");
+        });
+    }
+
+    /// <summary>
+    ///     The restricted faces that <see cref="CreateRestrictedRoom" /> puts into two chunks of air at rest.
+    /// </summary>
+    public enum RestrictedFaceScene
+    {
+        /// <summary>
+        ///     One voxel with permeability 0.1, so its six faces have <c>k = 2/11</c>.
+        /// </summary>
+        PorousVoxel,
+
+        /// <summary>
+        ///     Two neighbouring voxels with permeability 0.1, so the face between them has <c>k = 0.1</c>.
+        /// </summary>
+        PorousPair,
+
+        /// <summary>
+        ///     One mask bit between two air voxels, so every other face of the chunk is a restricted face with
+        ///     <c>k = 1</c>.
+        /// </summary>
+        BlockedFace,
+
+        /// <summary>
+        ///     A voxel with permeability 0.1 on each side of the chunk face.
+        /// </summary>
+        PorousAtChunkEdge,
+
+        /// <summary>
+        ///     A void voxel whose air neighbours block their faces toward it. One of them has permeability 0.1.
+        /// </summary>
+        BlockedTowardVoid
+    }
+
+    /// <summary>
+    ///     A sweep over uniform air at rest keeps every bit when the chunk has restricted faces. A partly open face
+    ///     adds an open part and a wall part of normal momentum, and the sum must have the bits of <c>p·A</c>, the
+    ///     rate of an open face. The sum <c>p·(k·A) + p·((1 − k)·A)</c> missed it by an ulp at some pressures, which
+    ///     gave a voxel next to an open face momentum from nothing. The velocity floor is off, so that momentum would
+    ///     stay.
+    /// </summary>
+    [Test]
+    public void UniformAirAtRest_KeepsEveryBitAcrossRestrictedFaces([Values] RestrictedFaceScene scene)
+    {
+        EulerFlowSolver.SkipStaticChunks = false;
+        foreach (float pressure in RestPressures)
+        {
+            using var simulation = CreateRestrictedRoom(CreateRestConfig(velocityFloor: 0f), scene, pressure, out var chunks);
+            ulong before = GasDigest(simulation, chunks);
+            for (int tick = 1; tick <= 40; tick++)
+            {
+                simulation.Tick();
+                Assert.That(simulation.GetLastFlowDiagnostics().Substeps, Is.GreaterThan(0), $"swept at {pressure} Pa, tick {tick}");
+            }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(GasDigest(simulation, chunks), Is.EqualTo(before), $"gas at {pressure} Pa");
+                AssertAtRest(simulation, chunks, $"{pressure} Pa");
+            });
+        }
+    }
+
+    /// <summary>
+    ///     Skipping the static chunks of a room with restricted faces changes no bit. The skipping copy never sweeps
+    ///     the room, so the hashes differ if a sweep over resting gas moves any bit. A separate chunk with a lump of
+    ///     gas keeps <c>euler-flow</c> sweeping in both copies, or else the stage would not advance its own state in
+    ///     the skipping copy.
+    /// </summary>
+    [Test]
+    public void RestrictedFacesAtRest_SkipAndSweepGiveTheSameState([Values] RestrictedFaceScene scene)
+    {
+        foreach (float pressure in RestPressures)
+        {
+            using var skipping = CreateRestrictedRoomBesideALump(scene, pressure);
+            using var sweeping = CreateRestrictedRoomBesideALump(scene, pressure);
+            for (int tick = 1; tick <= 20; tick++)
+            {
+                EulerFlowSolver.SkipStaticChunks = true;
+                skipping.Tick();
+                int skipped = EulerFlowSolver.LastSkippedCount;
+                EulerFlowSolver.SkipStaticChunks = false;
+                sweeping.Tick();
+                Assert.Multiple(() =>
+                {
+                    Assert.That(skipped, Is.EqualTo(2), $"both room chunks skipped at {pressure} Pa, tick {tick}");
+                    Assert.That(skipping.GetLastFlowDiagnostics().Substeps, Is.GreaterThan(0), $"the lump is swept at {pressure} Pa, tick {tick}");
+                    Assert.That(
+                        skipping.CaptureCheckpoint().ComputeStateHash(),
+                        Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), $"state hash at {pressure} Pa, tick {tick}");
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    ///     A momentum below the velocity floor next to the restricted faces makes its chunk sweep once. The motion is
+    ///     too small to move a bit of the gas, and the floor stops it, so both chunks are static again on the next
+    ///     tick. The floor is low, so the momentum that a porous face could give resting gas stays above it and keeps
+    ///     the chunk moving.
+    /// </summary>
+    [Test]
+    public void TinyDisturbanceNextToRestrictedFaces_SettlesBackToStatic([Values] RestrictedFaceScene scene)
+    {
+        foreach (float pressure in RestPressures)
+        {
+            using var simulation = CreateRestrictedRoom(CreateRestConfig(velocityFloor: 1e-6f), scene, pressure, out var chunks);
+            ushort voxel = (ushort)SimTestHelpers.Index(RestrictedVoxel.X, RestrictedVoxel.Y, RestrictedVoxel.Z, ChunkSize, ChunkSize);
+            simulation.Tick();
+            ulong before = GasDigest(simulation, chunks);
+            simulation.SetChunkData(chunks[0], EulerMomentum.Fields.Y, voxel, 1e-8f);
+            simulation.Tick();
+            Assert.That(EulerFlowSolver.LastSkippedCount, Is.LessThan(2), $"the disturbed chunk is swept at {pressure} Pa");
+
+            for (int tick = 0; tick < 10; tick++)
+            {
+                simulation.Tick();
+                Assert.That(EulerFlowSolver.LastSkippedCount, Is.EqualTo(2), $"static again at {pressure} Pa, tick {tick}");
+            }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(GasDigest(simulation, chunks), Is.EqualTo(before), $"gas at {pressure} Pa");
+                AssertAtRest(simulation, chunks, $"{pressure} Pa");
+            });
+        }
+    }
+
+    /// <summary>
     ///     At 960 Hz <c>euler-flow</c> runs alone on tick 32, and the gas stages run after it on tick 48. A stage
     ///     advances only the revisions of the chunks it writes, so on both ticks only the swept chunk moves.
     /// </summary>
@@ -765,6 +938,107 @@ public sealed class EulerStaticChunkTests
         }
 
         return simulation;
+    }
+
+    /// <summary>
+    ///     Pressures for the rooms with restricted faces. Each one picks other roundings for the face split, so
+    ///     together they cover a split that misses <c>p·A</c>.
+    /// </summary>
+    private static readonly float[] RestPressures = [Atmosphere, 0.93f * Atmosphere, 1.07f * Atmosphere, 50000.5f, 0.31f * Atmosphere, 2.3f * Atmosphere];
+
+    /// <summary>
+    ///     A voxel of the first chunk on its face toward the second chunk. The scenes restrict the faces of this voxel
+    ///     and of the voxel next to it inside the chunk.
+    /// </summary>
+    private static readonly Int3 RestrictedVoxel = new(ChunkSize - 1, 1, 2);
+
+    private static AtmosConfig CreateRestConfig(float velocityFloor = 0.005f)
+    {
+        var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { VelocityFloor = velocityFloor });
+        config.WithGasTransport(t => new(t) { SleepDelay = 1000f });
+        return config;
+    }
+
+    /// <summary>
+    ///     Two <see cref="ChunkSize" />-cubed chunks along X, filled with air at <paramref name="pressure" />, with the
+    ///     restricted faces of <paramref name="scene" /> around <see cref="RestrictedVoxel" />.
+    /// </summary>
+    private static AtmosSimulation CreateRestrictedRoom(
+        AtmosConfig config, RestrictedFaceScene scene, float pressure, out AtmosChunkHandle[] chunks)
+    {
+        var simulation = SimTestHelpers.CreateEulerSimulation(config, ChunkSize, ChunkSize, ChunkSize, out var first);
+        chunks = [first, SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX)];
+        Int3 voxel = RestrictedVoxel;
+        Int3 inner = voxel - Int3.PosX;
+        if (scene == RestrictedFaceScene.BlockedTowardVoid)
+            simulation.SetVoxelClassification(first, inner.X, inner.Y, inner.Z, VoxelClassification.RoomVoid);
+
+        float moles = SimTestHelpers.MolesFor(config, pressure, Temperature);
+        foreach (var chunk in chunks)
+        {
+            for (int z = 0; z < ChunkSize; z++)
+            for (int y = 0; y < ChunkSize; y++)
+            for (int x = 0; x < ChunkSize; x++)
+            {
+                if (scene == RestrictedFaceScene.BlockedTowardVoid && chunk.Equals(first) && new Int3(x, y, z) == inner)
+                    continue;
+
+                simulation.AddGasToVoxel(chunk, x, y, z, SimTestHelpers.EulerAirGasName, moles, Temperature);
+            }
+        }
+
+        switch (scene)
+        {
+            case RestrictedFaceScene.PorousVoxel:
+                simulation.SetVoxelPermeability(first, inner.X, inner.Y, inner.Z, 0.1f);
+                break;
+            case RestrictedFaceScene.PorousPair:
+                simulation.SetVoxelPermeability(first, inner.X, inner.Y, inner.Z, 0.1f);
+                simulation.SetVoxelPermeability(first, inner.X - 1, inner.Y, inner.Z, 0.1f);
+                break;
+            case RestrictedFaceScene.BlockedFace:
+                simulation.SetVoxelBlockedFaces(first, inner.X, inner.Y, inner.Z, VoxelFaces.NegY);
+                break;
+            case RestrictedFaceScene.PorousAtChunkEdge:
+                simulation.SetVoxelPermeability(first, voxel.X, voxel.Y, voxel.Z, 0.1f);
+                simulation.SetVoxelPermeability(chunks[1], 0, voxel.Y, voxel.Z, 0.1f);
+                break;
+            case RestrictedFaceScene.BlockedTowardVoid:
+                simulation.SetVoxelBlockedFaces(first, voxel.X, voxel.Y, voxel.Z, VoxelFaces.NegX);
+                simulation.SetVoxelPermeability(first, voxel.X, voxel.Y, voxel.Z, 0.1f);
+                simulation.SetVoxelBlockedFaces(first, inner.X - 1, inner.Y, inner.Z, VoxelFaces.PosX);
+                simulation.SetVoxelBlockedFaces(first, inner.X, inner.Y - 1, inner.Z, VoxelFaces.PosY);
+                simulation.SetVoxelBlockedFaces(first, inner.X, inner.Y + 1, inner.Z, VoxelFaces.NegY);
+                simulation.SetVoxelBlockedFaces(first, inner.X, inner.Y, inner.Z - 1, VoxelFaces.PosZ);
+                simulation.SetVoxelBlockedFaces(first, inner.X, inner.Y, inner.Z + 1, VoxelFaces.NegZ);
+                break;
+        }
+
+        return simulation;
+    }
+
+    private static AtmosSimulation CreateRestrictedRoomBesideALump(RestrictedFaceScene scene, float pressure)
+    {
+        var config = CreateRestConfig();
+        var simulation = CreateRestrictedRoom(config, scene, pressure, out _);
+        var lump = SimTestHelpers.CreateOpenChunk(simulation, 3 * Int3.PosX);
+        Fill(simulation, lump, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), 0f, Temperature);
+        simulation.AddGasToVoxel(lump, 1, 1, 1, SimTestHelpers.EulerAirGasName, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
+        return simulation;
+    }
+
+    private static void AssertAtRest(AtmosSimulation simulation, AtmosChunkHandle[] chunks, string label)
+    {
+        for (int c = 0; c < chunks.Length; c++)
+        {
+            var velocity = simulation.GetChunkSnapshot(chunks[c]).Velocity();
+            for (int index = 0; index < velocity.X.Length; index++)
+            {
+                Assert.That(
+                    velocity.X[index] == 0f && velocity.Y[index] == 0f && velocity.Z[index] == 0f, Is.True,
+                    $"velocity of chunk {c} at {index}, {label}: ({velocity.X[index]}, {velocity.Y[index]}, {velocity.Z[index]})");
+            }
+        }
     }
 
     private static AtmosConfig CreateConfig(int substepCap, float settlePeriod = 0.05f)

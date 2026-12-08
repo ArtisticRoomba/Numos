@@ -203,6 +203,8 @@ internal static partial class AtmosReplayCodec
         WriteInt3(writer, operation.Max);
         writer.Write((byte)operation.Parts);
         WriteVoxelClassification(writer, operation.Classification);
+        WriteVoxelFaces(writer, operation.BlockedFaces);
+        writer.Write(operation.Permeability);
         writer.Write(operation.VoxelTemperature);
         writer.Write(operation.GasTemperature);
         WriteGasAmounts(writer, operation.Gases);
@@ -213,13 +215,15 @@ internal static partial class AtmosReplayCodec
         var min = ReadInt3(reader);
         var max = ReadInt3(reader);
         var parts = (AtmosVoxelBoxParts)reader.ReadByte();
-        if ((parts & ~(AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.ClearGas |
-                       AtmosVoxelBoxParts.Temperature)) != 0)
-        {
+        if ((parts & ~EditVoxelBoxOperation.KnownParts) != 0)
             throw new InvalidDataException("The voxel box operation selects an unknown part.");
-        }
 
         var classification = ReadVoxelClassification(reader);
+        var blockedFaces = ReadVoxelFaces(reader);
+        float permeability = reader.ReadSingle();
+        if (parts.HasFlag(AtmosVoxelBoxParts.Permeability) && !VoxelPermeability.IsValid(permeability))
+            throw new InvalidDataException("The voxel box permeability is outside (0, 1] or is not a normal float.");
+
         Kelvin voxelTemperature = reader.ReadSingle();
         Kelvin gasTemperature = reader.ReadSingle();
         var gases = ReadGasAmounts(reader, "voxel box gas");
@@ -229,6 +233,8 @@ internal static partial class AtmosReplayCodec
             max,
             parts,
             classification,
+            blockedFaces,
+            permeability,
             voxelTemperature,
             gasTemperature,
             gases);
@@ -313,6 +319,20 @@ internal static partial class AtmosReplayCodec
     private static VoxelClassification ReadVoxelClassification(BinaryReader reader)
     {
         return new VoxelClassification(reader.ReadInt32());
+    }
+
+    private static void WriteVoxelFaces(BinaryWriter writer, VoxelFaces value)
+    {
+        writer.Write((byte)value);
+    }
+
+    private static VoxelFaces ReadVoxelFaces(BinaryReader reader)
+    {
+        var faces = (VoxelFaces)reader.ReadByte();
+        if (!VoxelFaceDirections.IsValid(faces))
+            throw new InvalidDataException("A blocked-face mask sets a reserved bit.");
+
+        return faces;
     }
 
     internal static void WritePosition(BinaryWriter writer, AtmosTimelinePosition position)

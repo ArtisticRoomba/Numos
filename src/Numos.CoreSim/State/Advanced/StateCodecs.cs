@@ -733,16 +733,17 @@ public static class StateCodecs
     }
 
     /// <summary>
-    ///     Codec for an ordered sequence of primitives (other than <see langword="bool" />), written like
-    ///     <see cref="List{TList, T, TCodec}" /> but as one block through <see cref="IStateSink.WriteElements" />.
+    ///     Codec for an ordered sequence of primitives (other than <see langword="bool" />) or enums over them, written
+    ///     like <see cref="List{TList, T, TCodec}" /> but as one block through <see cref="IStateSink.WriteElements" />.
     /// </summary>
     /// <typeparam name="TList">The declared collection type.</typeparam>
-    /// <typeparam name="T">The primitive element type.</typeparam>
+    /// <typeparam name="T">The primitive or enum element type.</typeparam>
     /// <typeparam name="TCodec">The element codec, which orders elements the same way it would in a plain list.</typeparam>
     /// <remarks>
-    ///     The bytes and the hash are identical to <see cref="List{TList, T, TCodec}" />. The generator picks this codec
-    ///     for primitive elements, because per-voxel chunk arrays go through it on every checkpoint hash. Booleans stay
-    ///     on the per-element path, so the stored byte is always 0 or 1.
+    ///     The bytes and the hash are identical to <see cref="List{TList, T, TCodec}" />. An enum element writes its
+    ///     underlying value either way, and a read does not check it against the named members. The generator picks
+    ///     this codec for primitive and enum elements, because per-voxel chunk arrays go through it on every checkpoint
+    ///     hash. Booleans stay on the per-element path, so the stored byte is always 0 or 1.
     /// </remarks>
     public readonly struct UnmanagedList<TList, T, TCodec> : IStateCodec<TList>
         where TList : IReadOnlyList<T>

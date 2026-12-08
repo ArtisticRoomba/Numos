@@ -1,3 +1,4 @@
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Magnitudo;
 
@@ -19,6 +20,10 @@ public readonly record struct VoxelGasSnapshot(
 /// <param name="ChunkPosition">Grid position of the source chunk.</param>
 /// <param name="LocalIndex">Local voxel index within the chunk.</param>
 /// <param name="RoomId">ID of the voxel's room.</param>
+/// <param name="BlockedFaces">The voxel's blocked faces. Always <see cref="VoxelFaces.None" /> for a solid or void voxel.</param>
+/// <param name="Permeability">
+///     The voxel's permeability, in (0, 1]. Always <see cref="VoxelPermeability.Open" /> for a solid or void voxel.
+/// </param>
 /// <param name="Pressure">Pressure in pascals (Pa).</param>
 /// <param name="Temperature">Temperature in kelvins (K).</param>
 /// <param name="Gases">Gas-channel values at the voxel.</param>
@@ -27,6 +32,8 @@ public readonly record struct AtmosVoxelSnapshot(
     Int3 ChunkPosition,
     ushort LocalIndex,
     int RoomId,
+    VoxelFaces BlockedFaces,
+    float Permeability,
     [property: Quantity("pressure")] Pascal Pressure,
     [property: Quantity("temperature")] Kelvin Temperature,
     VoxelGasSnapshot[] Gases);

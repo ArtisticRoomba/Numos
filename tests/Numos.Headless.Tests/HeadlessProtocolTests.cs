@@ -149,7 +149,8 @@ public sealed class HeadlessProtocolTests
     private static readonly string[] OperationsNeedingAProject =
     [
         "addSimulation", "removeSimulation", "selectSimulation", "listSimulations", "addChunk", "removeChunk",
-        "sealChunk", "wakeChunk", "sleepChunk", "fillChunk", "setVoxelClassification", "setVoxelTemperature",
+        "sealChunk", "wakeChunk", "sleepChunk", "fillChunk", "setVoxelClassification", "setVoxelBlockedFaces",
+        "setVoxelPermeability", "setVoxelTemperature",
         "setChunkField", "injectGas", "clearVoxelGas", "editRegion", "sampleVoxels", "exportField", "renderSlice",
         "addGas", "removeGas", "updateGas", "listGases", "updateConfig", "getConfig", "describeConfig", "resetSolverConfig",
         "listSolvers", "setSolverEnabled", "setSolverInterval", "resetSolvers", "setSolverLayout",

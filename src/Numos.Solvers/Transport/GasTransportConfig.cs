@@ -132,7 +132,8 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// <remarks>
     ///     <para>
     ///         The stage removes the voxel's gas only when every orthogonally adjacent air voxel is also below this
-    ///         threshold. Non-finite and negative values normalize to 0, which disables the cleanup. The default is
+    ///         threshold. A neighbor behind a blocked face does not count, and a partly open face counts like an open
+    ///         one. Non-finite and negative values normalize to 0, which disables the cleanup. The default is
     ///         1 Pa.
     ///     </para>
     ///     <para>
@@ -144,7 +145,7 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("pressure")]
-    [Description("Below this pressure a voxel's gas is removed, provided every adjacent air voxel is also below it. A sleeping chunk the stage already covered is not checked again until it wakes.")]
+    [Description("Below this pressure a voxel's gas is removed, provided every adjacent air voxel that no blocked face separates is also below it. A sleeping chunk the stage already covered is not checked again until it wakes.")]
     [Range(0, double.MaxValue)]
     public Pascal VacuumThreshold { get; init; } = 1f;
 

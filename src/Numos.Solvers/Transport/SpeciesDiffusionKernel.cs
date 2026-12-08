@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Buffers;
+using Magnitudo;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Maths;
@@ -12,8 +13,8 @@ namespace Numos.Solvers.Transport;
 /// <remarks>
 ///     <para>
 ///         The owning solver fills <see cref="NeighborIndices" />, <see cref="NeighborKinds" />, and
-///         <see cref="NeighborCounts" /> before the kernel runs. The delta buffers are plain destination
-///         accumulators.
+///         <see cref="NeighborCounts" /> before the kernel runs. When <see cref="RestrictedFaces" /> is set, it
+///         also fills <see cref="FaceFactors" />. The delta buffers are plain destination accumulators.
 ///     </para>
 ///     <para>
 ///         Buffers that a voxel reads only for itself stay active-indexed.
@@ -46,10 +47,31 @@ internal struct DiffusionWorkspace
     public AtmosVoxelNeighborKind[] NeighborKinds;
 
     /// <summary>
+    ///     The face factor <c>k</c> of each slot, in the layout of <see cref="NeighborKinds" />, from
+    ///     <see cref="AtmosSolverChunk.GetFaceFactor(int, int)" />.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="SpeciesDiffusionKernel.GatherDiffusionDeltas" /> reads it only when
+    ///     <see cref="RestrictedFaces" /> is set, and then only at slots whose kind is air or void. The owning solver
+    ///     must fill those slots for every voxel of the tile before the gather, or the gather reads stale factors.
+    /// </remarks>
+    public Scalar[] FaceFactors;
+
+    /// <summary>
+    ///     Whether the gather scales each gas's diffusion across a face by
+    ///     <see cref="TransportPhysics.EffectiveFaceFactor" /> of <see cref="FaceFactors" />.
+    /// </summary>
+    public bool RestrictedFaces;
+
+    /// <summary>
     ///     Rents the scratch storage required to diffuse one chunk.
     /// </summary>
     /// <param name="chunk">The chunk that will own this workspace for the tick.</param>
-    public void Initialize(TransportChunk chunk)
+    /// <param name="restrictedFaces">
+    ///     Whether to rent <see cref="FaceFactors" /> and set <see cref="RestrictedFaces" />. Pass
+    ///     <see cref="AtmosSolverChunk.HasRestrictedFaces" /> when the solver fills the factors.
+    /// </param>
+    public void Initialize(TransportChunk chunk, bool restrictedFaces = false)
     {
         this = default;
         Chunk = chunk;
@@ -70,6 +92,11 @@ internal struct DiffusionWorkspace
             NeighborCounts = ArrayPool<int>.Shared.Rent(voxelCount);
             NeighborIndices = ArrayPool<ushort>.Shared.Rent(Math.Max(1, slotCount));
             NeighborKinds = ArrayPool<AtmosVoxelNeighborKind>.Shared.Rent(Math.Max(1, slotCount));
+            if (restrictedFaces)
+            {
+                FaceFactors = ArrayPool<Scalar>.Shared.Rent(Math.Max(1, slotCount));
+                RestrictedFaces = true;
+            }
         }
         catch
         {
@@ -90,6 +117,7 @@ internal struct DiffusionWorkspace
         PooledBuffer.Return(NeighborCounts);
         PooledBuffer.Return(NeighborIndices);
         PooledBuffer.Return(NeighborKinds);
+        PooledBuffer.Return(FaceFactors);
         this = default;
     }
 
@@ -97,6 +125,10 @@ internal struct DiffusionWorkspace
     ///     Prepares the workspace for one chunk and keeps its buffers across ticks.
     /// </summary>
     /// <param name="chunk">The chunk that will own this workspace for the tick.</param>
+    /// <param name="restrictedFaces">
+    ///     Whether to size <see cref="FaceFactors" /> and set <see cref="RestrictedFaces" />, as for
+    ///     <see cref="Initialize" />.
+    /// </param>
     /// <remarks>
     ///     <para>
     ///         A buffer is replaced only when it is too small, so a workspace whose owner outlives the tick stops
@@ -109,7 +141,7 @@ internal struct DiffusionWorkspace
     ///         come from the shared pool.
     ///     </para>
     /// </remarks>
-    public void InitializeRetained(TransportChunk chunk)
+    public void InitializeRetained(TransportChunk chunk, bool restrictedFaces = false)
     {
         Chunk = chunk;
         AtmosSolverChunk view = chunk.Solver;
@@ -127,6 +159,9 @@ internal struct DiffusionWorkspace
         Grow(ref NeighborCounts, voxelCount);
         Grow(ref NeighborIndices, Math.Max(1, slotCount));
         Grow(ref NeighborKinds, Math.Max(1, slotCount));
+        RestrictedFaces = restrictedFaces;
+        if (restrictedFaces)
+            Grow(ref FaceFactors, Math.Max(1, slotCount));
     }
 
     /// <summary>
@@ -349,12 +384,32 @@ internal static class SpeciesDiffusionKernel
     ///         This fixes the floating-point accumulation order.
     ///         Changing it changes rounding and therefore deterministic replay state.
     ///     </para>
+    ///     <para>
+    ///         With <see cref="DiffusionWorkspace.RestrictedFaces" />, each deposit across a face is the source's
+    ///         transfer times <see cref="TransportPhysics.EffectiveFaceFactor" /> of the face and the gas. The self
+    ///         debit is the transfer times the sum of those factors over the voxel's air and void faces. Both sides of
+    ///         a face read the same face factor, so the deposit and the matching term of the debit agree. Where every
+    ///         factor is 1, the sum is the neighbor count exactly, so the result matches an open chunk bit for bit.
+    ///     </para>
     /// </remarks>
     internal static void GatherDiffusionDeltas(
         ref DiffusionWorkspace workspace,
         int start,
         int length,
         TransportConfig config)
+    {
+        if (workspace.RestrictedFaces)
+            GatherDiffusionDeltas<RestrictedFaces>(ref workspace, start, length, config);
+        else
+            GatherDiffusionDeltas<OpenFaces>(ref workspace, start, length, config);
+    }
+
+    private static void GatherDiffusionDeltas<TFaces>(
+        ref DiffusionWorkspace workspace,
+        int start,
+        int length,
+        TransportConfig config)
+        where TFaces : struct, IFaceScaling
     {
         AtmosSolverChunk chunk = workspace.Chunk.Solver;
         int gasCount = chunk.ColumnCount;
@@ -369,15 +424,30 @@ internal static class SpeciesDiffusionKernel
         int voxelCount = workspace.Chunk.VoxelCount;
         Mole[] moleDeltas = workspace.MoleDeltas;
         Joule64[] energyDeltas = workspace.EnergyDeltas;
+        Scalar[] faceFactors = workspace.FaceFactors;
         int end = start + length;
         Span<DiffusionSource> sources = stackalloc DiffusionSource[ascendingSlots.Length];
         Span<ushort> outgoingNeighbors = stackalloc ushort[FaceDirections.Count];
+        Span<Scalar> outgoingFactors = stackalloc Scalar[FaceDirections.Count];
+        Span<Scalar> debitFactors = stackalloc Scalar[FaceDirections.Count];
+        int debitCount = 0;
         JoulePerMoleKelvin[]? rented = null;
         Span<JoulePerMoleKelvin> heatCapacities = gasCount <= StackGasLimit
             ? stackalloc JoulePerMoleKelvin[StackGasLimit]
             : rented = ArrayPool<JoulePerMoleKelvin>.Shared.Rent(gasCount);
 
         FillHeatCapacities(in chunk, config, heatCapacities);
+
+        Scalar[]? rentedGraham = null;
+        Span<Scalar> grahamFactors = TFaces.IsRestricted && gasCount > StackGasLimit
+            ? rentedGraham = ArrayPool<Scalar>.Shared.Rent(gasCount)
+            : stackalloc Scalar[TFaces.IsRestricted ? StackGasLimit : 0];
+
+        if (TFaces.IsRestricted)
+        {
+            for (int gas = 0; gas < gasCount; gas++)
+                grahamFactors[gas] = config.GetGrahamFactor(chunk.GetColumnGasId(gas));
+        }
 
         for (int activeIndex = start; activeIndex < end; activeIndex++)
         {
@@ -409,13 +479,26 @@ internal static class SpeciesDiffusionKernel
                     ? 0d
                     : (Kelvin64)config.GetValidatedTemp(temperatures[sourceIndex]) - destinationTemperature;
 
-                sources[sourceCount++] = new DiffusionSource(sourceIndex, temperatureDifference, isSelf);
+                Scalar faceFactor = TFaces.IsRestricted && !isSelf ? faceFactors[slotBase + direction] : 1f;
+                sources[sourceCount++] = new DiffusionSource(sourceIndex, temperatureDifference, isSelf, faceFactor);
             }
+
+            if (TFaces.IsRestricted)
+                debitCount = 0;
 
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
-                if (neighborKinds[slotBase + direction] == AtmosVoxelNeighborKind.Air)
+                AtmosVoxelNeighborKind kind = neighborKinds[slotBase + direction];
+                if (TFaces.IsRestricted && kind != AtmosVoxelNeighborKind.Blocked)
+                    debitFactors[debitCount++] = faceFactors[slotBase + direction];
+
+                if (kind == AtmosVoxelNeighborKind.Air)
+                {
+                    if (TFaces.IsRestricted)
+                        outgoingFactors[outgoingCount] = faceFactors[slotBase + direction];
+
                     outgoingNeighbors[outgoingCount++] = neighborIndices[slotBase + direction];
+                }
             }
 
             int deltaBase = activeIndex * gasCount;
@@ -443,11 +526,27 @@ internal static class SpeciesDiffusionKernel
 
                     if (!source.IsSelf)
                     {
+                        if (TFaces.IsRestricted)
+                        {
+                            molesDiffused *=
+                                TransportPhysics.EffectiveFaceFactor(source.FaceFactor, grahamFactors[gas]);
+                        }
+
                         if (IsSuppressed(molesDiffused, destinationMoles))
                             continue;
 
                         moleDelta += molesDiffused;
                         energyDelta += (Mole64)molesDiffused * molarHeatCapacity * source.TemperatureDifference;
+                        continue;
+                    }
+
+                    if (TFaces.IsRestricted)
+                    {
+                        moleDelta = DebitRestricted(
+                            moleDelta, molesDiffused, grahamFactors[gas], debitFactors[..debitCount],
+                            outgoingNeighbors[..outgoingCount], outgoingFactors[..outgoingCount], voxelMoles,
+                            columnBase);
+
                         continue;
                     }
 
@@ -479,6 +578,50 @@ internal static class SpeciesDiffusionKernel
         // A rented table goes back only on the normal path. One lost to an exception is just collected.
         if (rented != null)
             ArrayPool<JoulePerMoleKelvin>.Shared.Return(rented);
+
+        if (rentedGraham != null)
+            ArrayPool<Scalar>.Shared.Return(rentedGraham);
+    }
+
+    /// <summary>
+    ///     Applies a voxel's own debit and refunds for one gas across restricted faces.
+    /// </summary>
+    /// <param name="moleDelta">The voxel's mole delta for the gas so far.</param>
+    /// <param name="molesDiffused">The voxel's transfer of the gas to one open face.</param>
+    /// <param name="grahamFactor">The gas's <see cref="TransportPhysics.GrahamFactor" />.</param>
+    /// <param name="debitFactors">The face factor of each air or void face, in slot order.</param>
+    /// <param name="outgoingNeighbors">The air neighbors, in slot order.</param>
+    /// <param name="outgoingFactors">
+    ///     The face factor toward each entry of <paramref name="outgoingNeighbors" />.
+    /// </param>
+    /// <param name="voxelMoles">The workspace's <see cref="DiffusionWorkspace.VoxelMoles" />.</param>
+    /// <param name="columnBase">The gas's first entry in <paramref name="voxelMoles" />.</param>
+    /// <returns>The updated mole delta.</returns>
+    /// <remarks>
+    ///     A refund repeats the neighbor's suppression test on the same scaled deposit, so both voxels agree on which
+    ///     deposits drop. The test runs for every neighbor, because a transfer above
+    ///     <see cref="TransportSchedule.MinimumTrackedMoles" /> can scale below it.
+    /// </remarks>
+    private static Mole DebitRestricted(
+        Mole moleDelta, Mole molesDiffused, [Quantity("dimensionless")] Scalar grahamFactor,
+        ReadOnlySpan<Scalar> debitFactors,
+        ReadOnlySpan<ushort> outgoingNeighbors, ReadOnlySpan<Scalar> outgoingFactors, Mole[] voxelMoles,
+        int columnBase)
+    {
+        Scalar debitScale = 0f;
+        for (int face = 0; face < debitFactors.Length; face++)
+            debitScale += TransportPhysics.EffectiveFaceFactor(debitFactors[face], grahamFactor);
+
+        moleDelta -= molesDiffused * debitScale;
+        for (int outgoing = 0; outgoing < outgoingNeighbors.Length; outgoing++)
+        {
+            Scalar factor = TransportPhysics.EffectiveFaceFactor(outgoingFactors[outgoing], grahamFactor);
+            Mole deposit = molesDiffused * factor;
+            if (IsSuppressed(deposit, voxelMoles[columnBase + outgoingNeighbors[outgoing]]))
+                moleDelta += deposit;
+        }
+
+        return moleDelta;
     }
 
     /// <summary>
@@ -527,8 +670,13 @@ internal static class SpeciesDiffusionKernel
     ///     The source's validated temperature minus the destination's. It is zero for the destination itself.
     /// </param>
     /// <param name="IsSelf">Whether the source is the destination, which pays a debit instead of a deposit.</param>
+    /// <param name="FaceFactor">
+    ///     The factor of the face between the source and the destination. It is 1 for the destination itself and in
+    ///     an open chunk.
+    /// </param>
     private readonly record struct DiffusionSource(
         ushort Voxel,
         Kelvin64 TemperatureDifference,
-        bool IsSelf);
+        bool IsSelf,
+        Scalar FaceFactor);
 }

@@ -11,10 +11,15 @@ namespace Numos.CoreSim;
 /// <param name="VoxelsEdited">Voxels of the box that lie inside an existing chunk. Solid voxels count.</param>
 /// <param name="VoxelsSkipped">Voxels of the box that lie outside every chunk.</param>
 /// <param name="ChunksTouched">Existing chunks that intersect the box.</param>
+/// <param name="SolidOrVoidVoxelsSkipped">
+///     Solid and void voxels that the blocked-faces and permeability parts skipped. A voxel counts once when both parts
+///     are selected. Zero when the edit has neither part.
+/// </param>
 internal readonly record struct VoxelBoxEditCounts(
     long VoxelsEdited,
     long VoxelsSkipped,
-    int ChunksTouched);
+    int ChunksTouched,
+    long SolidOrVoidVoxelsSkipped);
 
 internal sealed partial class AtmosKernel
 {
@@ -26,14 +31,17 @@ internal sealed partial class AtmosKernel
     /// <remarks>
     ///     <para>
     ///         Each existing chunk gets the same sequence that the per-voxel calls would give. The sequence is
-    ///         classification, gas removal, temperature, gas injection. The kernel wakes a chunk once, and
-    ///         only when a per-voxel call would have woken it.
+    ///         classification, blocked faces, permeability, gas removal, temperature, gas injection. The kernel wakes a
+    ///         chunk once, and only when a per-voxel call would have woken it.
     ///     </para>
     ///     <para>
-    ///         Gas removal and injection skip solid and void voxels. The per-voxel removal call throws for them.
+    ///         Blocked faces, permeability, gas removal and gas injection skip solid and void voxels. The per-voxel
+    ///         blocked-faces, permeability and removal calls throw for them.
     ///     </para>
     /// </remarks>
-    /// <exception cref="ArgumentException">The box, a gas, or a temperature is invalid.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The box, a gas, a temperature, the blocked-face mask, or a selected permeability is invalid.
+    /// </exception>
     internal VoxelBoxEditCounts EditVoxelBox(EditVoxelBoxOperation op)
     {
         ArgumentNullException.ThrowIfNull(op);
@@ -42,8 +50,9 @@ internal sealed partial class AtmosKernel
             ValidateVoxelBoxEdit(op);
             var chunks = CollectBoxChunks(op.Min, op.Max);
             long edited = 0;
+            long solidOrVoid = 0;
             foreach (var chunk in chunks)
-                edited += ApplyVoxelBoxToChunk(chunk, op);
+                edited += ApplyVoxelBoxToChunk(chunk, op, ref solidOrVoid);
 
             Int128 total = (Int128)((long)op.Max.X - op.Min.X + 1) *
                            ((long)op.Max.Y - op.Min.Y + 1) *
@@ -53,7 +62,8 @@ internal sealed partial class AtmosKernel
             var counts = new VoxelBoxEditCounts(
                 edited,
                 skipped > long.MaxValue ? long.MaxValue : (long)skipped,
-                chunks.Length);
+                chunks.Length,
+                solidOrVoid);
 
             if (ShouldRecord) RecordOperation(op);
             return counts;
@@ -63,11 +73,14 @@ internal sealed partial class AtmosKernel
     private void ValidateVoxelBoxEdit(EditVoxelBoxOperation op)
     {
         ArgumentNullException.ThrowIfNull(op.Gases);
-        const AtmosVoxelBoxParts known = AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.ClearGas |
-                                         AtmosVoxelBoxParts.Temperature;
-
-        if ((op.Parts & ~known) != 0)
+        if ((op.Parts & ~EditVoxelBoxOperation.KnownParts) != 0)
             throw new ArgumentException("The voxel box selects an unknown part.", nameof(op));
+
+        if (!VoxelFaceDirections.IsValid(op.BlockedFaces))
+            throw new ArgumentException("The blocked-face mask sets a reserved bit.", nameof(op));
+
+        if (op.Parts.HasFlag(AtmosVoxelBoxParts.Permeability) && !VoxelPermeability.IsValid(op.Permeability))
+            throw new ArgumentException("The permeability must be a normal float greater than 0 and at most 1.", nameof(op));
 
         if (op.Min.X > op.Max.X || op.Min.Y > op.Max.Y || op.Min.Z > op.Max.Z)
             throw new ArgumentException("The voxel box minimum must not exceed its maximum.", nameof(op));
@@ -161,7 +174,7 @@ internal sealed partial class AtmosKernel
         return chunks;
     }
 
-    private long ApplyVoxelBoxToChunk(AtmosChunk chunk, EditVoxelBoxOperation op)
+    private long ApplyVoxelBoxToChunk(AtmosChunk chunk, EditVoxelBoxOperation op, ref long solidOrVoidSkipped)
     {
         var dimensions = chunk.Dimensions;
         long originX = (long)chunk.GridPosition.X * dimensions.X;
@@ -182,23 +195,48 @@ internal sealed partial class AtmosKernel
                               y0 == 0 && y1 == dimensions.Y - 1 &&
                               z0 == 0 && z1 == dimensions.Z - 1;
 
-            if (wholeChunk)
+            awake = ApplyClassification(
+                chunk,
+                wholeChunk ? ClassificationShape.Chunk : ClassificationShape.Box,
+                new Int3(x0, y0, z0),
+                new Int3(x1, y1, z1),
+                op.Classification,
+                GasDisplacement.Delete);
+        }
+
+        bool setFaces = op.Parts.HasFlag(AtmosVoxelBoxParts.BlockedFaces);
+        bool setPermeability = op.Parts.HasFlag(AtmosVoxelBoxParts.Permeability);
+        if (setFaces || setPermeability)
+        {
+            var edgeFaces = ChunkFaces.None;
+            for (int z = z0; z <= z1; z++)
+            for (int y = y0; y <= y1; y++)
             {
-                chunk.SetChunkClassification(op.Classification);
-            }
-            else
-            {
-                for (int z = z0; z <= z1; z++)
-                for (int y = y0; y <= y1; y++)
+                int row = dimensions.X * (y + dimensions.Y * z);
+                for (int x = x0; x <= x1; x++)
                 {
-                    int row = dimensions.X * (y + dimensions.Y * z);
-                    for (int x = x0; x <= x1; x++)
-                        chunk.SetVoxelClassification((ushort)(row + x), op.Classification);
+                    var index = (ushort)(row + x);
+                    if (IsSolidOrVoid(chunk, index))
+                    {
+                        solidOrVoidSkipped++;
+                        continue;
+                    }
+
+                    if (setFaces && ApplyBlockedFaces(chunk, index, op.BlockedFaces, out var changedEdges))
+                    {
+                        WakeOnce(chunk, ref awake);
+                        edgeFaces |= changedEdges;
+                    }
+
+                    if (setPermeability && ApplyPermeability(chunk, index, op.Permeability, out changedEdges))
+                    {
+                        WakeOnce(chunk, ref awake);
+                        edgeFaces |= changedEdges;
+                    }
                 }
             }
 
-            RebuildActiveTopology(chunk);
-            chunk.MarkChanged();
+            WakeSleepingNeighbors(chunk.GridPosition, edgeFaces);
         }
 
         if (op.Parts.HasFlag(AtmosVoxelBoxParts.ClearGas))

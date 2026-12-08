@@ -1,4 +1,5 @@
 using System.Numerics;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.SimDrawer;
 using Numos.Viewer.Ui;
 using Raylib_cs;
@@ -44,8 +45,17 @@ public sealed class SliceRenderer : IDisposable
     /// </summary>
     public const int MaxOutlinedCells = 40_000;
 
+    /// <summary>
+    ///     Most cells in view that the blocked-face pass reads in one frame. It reads every cell, not only those with
+    ///     faces, so a zoomed-out plane of millions of cells skips the pass.
+    /// </summary>
+    public const int MaxBlockedFaceCells = 250_000;
+
     private const byte TransparentAlpha = 89;
     private const float ArrowThickness = 0.06f;
+    private const float BlockedEdgeThickness = 0.12f;
+    private const float AlongAxisInset = 0.25f;
+    private const float AlongAxisLineThickness = 0.05f;
     private readonly static Color CellBorder = new(0f, 0f, 0f, 0.5f);
 
     private bool _disposed;
@@ -67,7 +77,7 @@ public sealed class SliceRenderer : IDisposable
     /// <param name="camera">2D camera for the slice. This method begins and ends its 2D mode.</param>
     /// <param name="viewportSize">Size in pixels of the render target, which decides the part in view.</param>
     /// <param name="options">Voxel highlights to outline.</param>
-    /// <param name="style">Outline, transparency, and velocity-arrow treatments.</param>
+    /// <param name="style">Outline, transparency, velocity-arrow, and blocked-face treatments.</param>
     /// <exception cref="ArgumentNullException"><paramref name="slice" /> is <see langword="null" />.</exception>
     public void Draw(
         SimulationSliceDrawData slice,
@@ -95,6 +105,9 @@ public sealed class SliceRenderer : IDisposable
 
             if (style.ShowVoxelOutlines)
                 DrawVoxelOutlines(slice, camera.Zoom, view);
+
+            if (style.ShowBlockedFaces)
+                DrawBlockedFaces(slice, camera.Zoom, view);
 
             if (style.ShowVelocityArrows)
                 DrawVelocityArrows(slice, style.VelocityArrowScale, view);
@@ -305,6 +318,69 @@ public sealed class SliceRenderer : IDisposable
                 Raylib.DrawLineEx(tip, left, ArrowThickness, color);
                 Raylib.DrawLineEx(tip, right, ArrowThickness, color);
             }
+        }
+    }
+
+    /// <summary>
+    ///     Strokes the blocked faces of every cell in view, filtered or not, so a wall shows beside hidden air. The
+    ///     edges stay at least 2 px thick when zoomed out, up to half a cell.
+    /// </summary>
+    private static void DrawBlockedFaces(
+        SimulationSliceDrawData slice,
+        float zoom,
+        (int U, int V, int Columns, int Rows) view)
+    {
+        if ((long)view.Columns * view.Rows > MaxBlockedFaceCells)
+            return;
+
+        var color = SimulationRenderer.ToRaylibColor(BlockedFacePaneBuilder.Color);
+        float thickness = Math.Clamp(2f / zoom, BlockedEdgeThickness, 0.5f);
+        float lineThickness = Math.Clamp(1f / zoom, AlongAxisLineThickness, AlongAxisInset);
+        for (int v = view.V; v < view.V + view.Rows; v++)
+        {
+            for (int u = view.U; u < view.U + view.Columns; u++)
+            {
+                if (!slice.TryGetCell(u, v, out var cell) || cell.Voxel.BlockedFaces == VoxelFaces.None)
+                    continue;
+
+                var sides = SimulationFrameBuilder.ProjectFacesOntoSlice(slice.Axis, cell.Voxel.BlockedFaces);
+                DrawBlockedSides(GetCellRectangle(slice, u, v), sides, thickness, lineThickness, color);
+            }
+        }
+    }
+
+    private static void DrawBlockedSides(
+        Rectangle cell,
+        SliceCellSides sides,
+        float thickness,
+        float lineThickness,
+        Color color)
+    {
+        // GetCellRectangle flips V, so the +V edge is the rectangle's top and the -V edge its bottom.
+        if ((sides & SliceCellSides.NegativeU) != 0)
+            Raylib.DrawRectangleRec(new Rectangle(cell.X, cell.Y, thickness, cell.Height), color);
+
+        if ((sides & SliceCellSides.PositiveU) != 0)
+            Raylib.DrawRectangleRec(new Rectangle(cell.X + cell.Width - thickness, cell.Y, thickness, cell.Height), color);
+
+        if ((sides & SliceCellSides.PositiveV) != 0)
+            Raylib.DrawRectangleRec(new Rectangle(cell.X, cell.Y, cell.Width, thickness), color);
+
+        if ((sides & SliceCellSides.NegativeV) != 0)
+            Raylib.DrawRectangleRec(new Rectangle(cell.X, cell.Y + cell.Height - thickness, cell.Width, thickness), color);
+
+        // A face along the slice axis points at or away from the viewer, so it has no edge to stroke. The inset square
+        // says that one of the two is blocked, and the tooltip says which.
+        if ((sides & SliceCellSides.AlongAxis) != 0)
+        {
+            Raylib.DrawRectangleLinesEx(
+                new Rectangle(
+                    cell.X + AlongAxisInset,
+                    cell.Y + AlongAxisInset,
+                    cell.Width - AlongAxisInset * 2f,
+                    cell.Height - AlongAxisInset * 2f),
+                lineThickness,
+                color);
         }
     }
 

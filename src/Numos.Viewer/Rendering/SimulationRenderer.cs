@@ -38,7 +38,7 @@ public static class SimulationRenderer
     ///     Voxel outlines to draw; entries that do not resolve to a drawn chunk are ignored.
     /// </param>
     /// <param name="meshes">Mesh cache of the simulation that owns <paramref name="frame" />.</param>
-    /// <param name="options">Outline, transparency, and velocity-arrow treatments.</param>
+    /// <param name="options">Outline, transparency, velocity-arrow, and blocked-face treatments.</param>
     internal static void Draw(
         SimulationDrawData frame,
         ChunkIdentity? focusedChunk,
@@ -51,6 +51,8 @@ public static class SimulationRenderer
         // Meshes go first. Their draw call is not batched, and the overlays below are, so this order keeps depth
         // testing and blending consistent.
         meshes.Draw(frame, focusedChunk, options.TransparentVoxels);
+        if (options.ShowBlockedFaces)
+            meshes.DrawBlockedFaces(frame, focusedChunk);
 
         bool voxelOutlines = options.ShowVoxelOutlines && ShouldOutlineVoxels(frame, focusedChunk);
         foreach (var chunk in frame.Chunks.Values)

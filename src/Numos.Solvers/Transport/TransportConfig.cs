@@ -1,3 +1,4 @@
+using Magnitudo;
 using Numos.CoreSim;
 using Numos.Maths;
 using Numos.Solvers.Euler;
@@ -18,6 +19,7 @@ namespace Numos.Solvers.Transport;
 internal sealed class TransportConfig
 {
     private readonly KilogramPerMole[] _molarMasses;
+    private readonly Scalar[] _grahamFactors;
     private readonly SquareMetrePerSecond[] _diffusionCoefficients;
 
     // The array index is the gas ID. A gas that does not condense has the default value.
@@ -28,6 +30,7 @@ internal sealed class TransportConfig
         Source = config;
         GasPropertyCount = config.GasPropertyCount;
         _molarMasses = new KilogramPerMole[GasPropertyCount];
+        _grahamFactors = new Scalar[GasPropertyCount];
         _diffusionCoefficients = new SquareMetrePerSecond[GasPropertyCount];
         _condensingGases = new CondensingGasProperties[GasPropertyCount];
         GasComponentColumn<GasTransportProperties> transport = config.GetGasComponents<GasTransportProperties>();
@@ -35,6 +38,7 @@ internal sealed class TransportConfig
         for (int gasId = 0; gasId < GasPropertyCount; gasId++)
         {
             _molarMasses[gasId] = config.GetMolarMass(gasId);
+            _grahamFactors[gasId] = TransportPhysics.GrahamFactor(_molarMasses[gasId], config.ReferenceMolarMass);
             _diffusionCoefficients[gasId] = transport.TryGet(gasId, out GasTransportProperties gasTransport)
                 ? FloatMath.GetNonnegativeFinite(gasTransport.DiffusionCoefficient)
                 : 0f;
@@ -158,6 +162,16 @@ internal sealed class TransportConfig
     internal KilogramPerMole GetMolarMass(int gasId)
     {
         return (uint)gasId < (uint)GasPropertyCount ? _molarMasses[gasId] : ReferenceMolarMass;
+    }
+
+    /// <summary>
+    ///     Gets the <see cref="TransportPhysics.GrahamFactor" /> of a gas against the reference molar mass. A gas
+    ///     outside the registry gets 1.
+    /// </summary>
+    [return: Quantity("dimensionless")]
+    internal Scalar GetGrahamFactor(int gasId)
+    {
+        return (uint)gasId < (uint)GasPropertyCount ? _grahamFactors[gasId] : 1f;
     }
 
     /// <summary>

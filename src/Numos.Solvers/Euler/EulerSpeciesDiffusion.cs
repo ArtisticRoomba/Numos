@@ -100,7 +100,7 @@ internal static class EulerSpeciesDiffusion
     /// </summary>
     private static void Initialize(EulerChunkWorkspace workspace)
     {
-        workspace.Diffusion.InitializeRetained(workspace.Chunk);
+        workspace.Diffusion.InitializeRetained(workspace.Chunk, workspace.RestrictedFaces);
         workspace.Diffusion.Writer = workspace.Chunk.Solver.BeginWrite([]);
     }
 
@@ -112,6 +112,9 @@ internal static class EulerSpeciesDiffusion
     {
         ref DiffusionWorkspace diffusion = ref workspace.Diffusion;
         ClassifyNeighbors(workspace.Chunk, workspace.OpenMask, workspace.VoidMask, ref diffusion, start, length);
+        if (diffusion.RestrictedFaces)
+            CopyFaceFactors(workspace.FaceFactors, ref diffusion, start, length);
+
         SpeciesDiffusionKernel.PrepareDiffusion(ref diffusion, start, length, config, deltaTime);
     }
 
@@ -178,6 +181,28 @@ internal static class EulerSpeciesDiffusion
             }
 
             diffusion.NeighborCounts[voxelIndex] = count;
+        }
+    }
+
+    /// <summary>
+    ///     Copies the face factors of one tile of voxels from the workspace's per-voxel layout into the kernel's
+    ///     per-active-index layout.
+    /// </summary>
+    /// <remarks>
+    ///     All six slots are copied. The kernel reads only the air and void slots, and
+    ///     <see cref="EulerChunkWorkspace.FaceFactors" /> holds their factors whatever <see cref="ClassifyNeighbors" />
+    ///     made of a chunk-edge face.
+    /// </remarks>
+    private static void CopyFaceFactors(
+        Scalar[] faceFactors, ref DiffusionWorkspace diffusion, int start, int length)
+    {
+        ReadOnlySpan<ushort> activeAir = diffusion.Chunk.Solver.ActiveAirIndices;
+        int end = start + length;
+        for (int activeIndex = start; activeIndex < end; activeIndex++)
+        {
+            Array.Copy(
+                faceFactors, activeAir[activeIndex] * FaceDirections.Count, diffusion.FaceFactors,
+                activeIndex * FaceDirections.Count, FaceDirections.Count);
         }
     }
 
@@ -314,12 +339,16 @@ internal static class EulerSpeciesDiffusion
             }
 
             AtmosSolverChunk neighborView = toNeighbor ? neighbors[direction] : default;
+            Scalar faceFactor = workspace.RestrictedFaces
+                ? workspace.FaceFactors[voxelIndex * FaceDirections.Count + direction]
+                : 1f;
+
             ExchangeFace(
                 in view, voxelIndex, toNeighbor, in neighborView,
                 EulerFaceTopology.NeighborIndexAcrossFace(chunk, voxelIndex, direction),
                 toNeighbor ? channels.OwnToNeighbor(direction, in neighborView) : default,
                 toNeighbor ? channels.NeighborToOwn(direction, in neighborView) : default,
-                config, voxelEdge, deltaTime, exchange, ref energyDelta);
+                workspace.RestrictedFaces, faceFactor, config, voxelEdge, deltaTime, exchange, ref energyDelta);
         }
 
         if (begun)
@@ -343,6 +372,10 @@ internal static class EulerSpeciesDiffusion
     ///     The channel of <paramref name="chunk" /> for each channel of <paramref name="neighborChunk" />, or -1.
     ///     Empty for a void face.
     /// </param>
+    /// <param name="restricted">
+    ///     Whether to scale each gas's amounts by <see cref="TransportPhysics.EffectiveFaceFactor" />.
+    /// </param>
+    /// <param name="faceFactor">The face factor <c>k</c>. Read only when <paramref name="restricted" /> is set.</param>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <param name="voxelEdge">The voxel edge from <see cref="SpeciesDiffusionKernel.GetVoxelEdge" />.</param>
     /// <param name="deltaTime">The gas time the amounts cover.</param>
@@ -365,11 +398,16 @@ internal static class EulerSpeciesDiffusion
     ///         A void face pays the cell's amount of every gas into the sink without the suppression test, since
     ///         nothing receives it.
     ///     </para>
+    ///     <para>
+    ///         A restricted face scales each amount by the gas's effective factor before the suppression test, as the
+    ///         in-chunk gather does. Both sides read the same <c>k</c> and the same gas factor, so the net stays an
+    ///         exact negative of the neighbour's.
+    ///     </para>
     /// </remarks>
     private static void ExchangeFace(
         scoped in AtmosSolverChunk chunk, ushort voxelIndex, bool toNeighbor,
         scoped in AtmosSolverChunk neighborChunk, ushort neighborIndex,
-        ReadOnlySpan<int> ownToNeighbor, ReadOnlySpan<int> neighborToOwn,
+        ReadOnlySpan<int> ownToNeighbor, ReadOnlySpan<int> neighborToOwn, bool restricted, Scalar faceFactor,
         TransportConfig config, Metre voxelEdge, Second deltaTime, EulerBoundaryExchange exchange,
         ref Joule64 energyDelta)
     {
@@ -390,6 +428,9 @@ internal static class EulerSpeciesDiffusion
 
                 int gasId = chunk.GetColumnGasId(gas);
                 Mole debit = TransportPhysics.DiffusedMoles(config.GetDiffusionCoefficient(gasId), factor, moles, deltaTime);
+                if (restricted)
+                    debit *= GasFaceFactor(faceFactor, gasId, config);
+
                 if (debit == 0f)
                     continue;
 
@@ -415,8 +456,9 @@ internal static class EulerSpeciesDiffusion
             int neighborChannel = ownToNeighbor[gas];
             Mole neighborMoles = neighborChannel >= 0 ? neighborChunk.ColumnMoles(neighborChannel)[neighborIndex] : 0f;
             SquareMetrePerSecond diffusivity = config.GetDiffusionCoefficient(gasId);
-            Mole debit = Amount(diffusivity, factor, moles, neighborMoles, deltaTime);
-            Mole deposit = Amount(diffusivity, neighborFactor, neighborMoles, moles, deltaTime);
+            Scalar gasFaceFactor = restricted ? GasFaceFactor(faceFactor, gasId, config) : 1f;
+            Mole debit = Amount(diffusivity, factor, moles, neighborMoles, gasFaceFactor, deltaTime);
+            Mole deposit = Amount(diffusivity, neighborFactor, neighborMoles, moles, gasFaceFactor, deltaTime);
             Record(gasId, deposit, debit, temperatureDifference, config, exchange, ref energyDelta);
         }
 
@@ -429,7 +471,7 @@ internal static class EulerSpeciesDiffusion
             int gasId = neighborChunk.GetColumnGasId(gas);
             Mole deposit = Amount(
                 config.GetDiffusionCoefficient(gasId), neighborFactor, neighborChunk.ColumnMoles(gas)[neighborIndex], 0f,
-                deltaTime);
+                restricted ? GasFaceFactor(faceFactor, gasId, config) : 1f, deltaTime);
 
             Record(gasId, deposit, 0f, temperatureDifference, config, exchange, ref energyDelta);
         }
@@ -439,15 +481,29 @@ internal static class EulerSpeciesDiffusion
     ///     The amount a source cell sends across one face, zero when the source has none of the gas or the
     ///     suppression rule drops the deposit.
     /// </summary>
+    /// <remarks>
+    ///     An open face passes <paramref name="gasFaceFactor" /> as exactly 1, and the product keeps the bits of the
+    ///     unscaled amount.
+    /// </remarks>
     private static Mole Amount(
         SquareMetrePerSecond diffusivity, PerSquareMetre sourceFactor, Mole sourceMoles, Mole destinationMoles,
-        Second deltaTime)
+        Scalar gasFaceFactor, Second deltaTime)
     {
         if (sourceMoles <= 0f || sourceFactor == 0f)
             return 0f;
 
-        Mole molesDiffused = TransportPhysics.DiffusedMoles(diffusivity, sourceFactor, sourceMoles, deltaTime);
+        Mole molesDiffused =
+            TransportPhysics.DiffusedMoles(diffusivity, sourceFactor, sourceMoles, deltaTime) * gasFaceFactor;
         return SpeciesDiffusionKernel.IsSuppressed(molesDiffused, destinationMoles) ? 0f : molesDiffused;
+    }
+
+    /// <summary>
+    ///     The fraction of an open face's diffusion that one gas gets through a face with factor
+    ///     <paramref name="faceFactor" />.
+    /// </summary>
+    private static Scalar GasFaceFactor(Scalar faceFactor, int gasId, TransportConfig config)
+    {
+        return TransportPhysics.EffectiveFaceFactor(faceFactor, config.GetGrahamFactor(gasId));
     }
 
     /// <summary>

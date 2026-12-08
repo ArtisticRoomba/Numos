@@ -174,7 +174,7 @@ grid's data:
 | Solver state          | World      | Captures every class solver's `[NumosSerialize]` members and the schema fingerprint of its type, keyed by solver name in pipeline order. Delegates and solvers without marked members have no entry. |
 | Membership, topology  | World      | Captures simulation registry generations, link-set slots in every lifecycle state, and the applied topology version.                                                       |
 | Gas mixtures          | World      | Captures the mixture pool's pages, cell volumes, slot generations, and allocation flags.                                                                                   |
-| Chunk storage         | Simulation | Captures position, dimensions, awake state, sleep stamp, classifications, temperatures, valid gas channels, and per-voxel moles.                                            |
+| Chunk storage         | Simulation | Captures position, dimensions, awake state, sleep stamp, classifications, blocked faces, permeabilities, temperatures, valid gas channels, and per-voxel moles.              |
 | Continuation caches   | Simulation | Captures pressure, heat capacity, and the valid active-air prefix exactly. Disabled stages and sleeping chunks can leave meaningful cached state behind.                   |
 | Solver arrays         | Simulation | Captures `ChunkField<T>` storage registered with `rollback: true`: keys, exact element types, lengths, and values. Transient and private fields are excluded.              |
 | Simulation components | Simulation | Captures every `[SimulationComponent]` instance as its key, `[NumosSerialize]` members, and schema fingerprint, in ordinal key order.                                       |
@@ -257,6 +257,15 @@ of translating them. The version history is:
 - The same versions drop `DiffusionCoefficient`, `ThermalConductivity`, `BoilingPoint`, `CondensationEnabled`, and
   `MolarEnthalpyOfVaporization` from `GasProperties`. `Numos.Solvers` holds them in the `numos/gas/transport`
   (`GasTransportProperties`) and `numos/gas/phase-change` (`GasPhaseChange`) gas components.
+- The same versions add the per-voxel `BlockedFaces` mask (one byte per voxel) to every chunk, so every chunk hash
+  moved. A chunk whose solid or void voxels carry a mask fails to load with `InvalidDataException` and fails to
+  restore with `ArgumentException`.
+- The same versions add the per-voxel `Permeability` (one float per voxel, 1 by default) to every chunk, so every
+  chunk hash moved. A chunk fails to load and to restore in the same way when a value is not a normal float in
+  (0, 1], or when a solid or void voxel holds a value other than 1.
+- The same versions add the blocked-face mask (one byte) and the permeability (one float) to the
+  `EditVoxelBoxOperation` (opcode 14) payload, after the classification. Format 20 was never released, so Numos does not
+  read a format 20 recording written before this payload change.
 
 `AtmosWorldCheckpoint.SchemaFingerprint`, next to `CurrentFormatVersion`, pins one combined fingerprint over every
 generated state type in `Numos.CoreSim` and `Numos.API` (see "Schema fingerprints flag state saved with another
@@ -905,16 +914,20 @@ of operations, and the `.numos` file would grow to hundreds of megabytes. `Atmos
 
 The box uses global voxel coordinates, so it can span many chunks. Voxels in chunks that do not exist are skipped, and
 the edit never creates a chunk. Inside each chunk the kernel applies the selected parts in a fixed order:
-classification, gas removal, voxel temperature, gas injection. The live call and the replay run the same kernel code,
-so both give the same state hash.
+classification, blocked faces, permeability, gas removal, voxel temperature, gas injection. The live call and the replay
+run the same kernel code, so both give the same state hash.
 
-The result equals the same edit made with per-voxel calls. Two differences are deliberate. Gas removal skips solid and
-void voxels, where the per-voxel call throws. The kernel also wakes a chunk once and only when a per-voxel call would
-have woken it.
+The result equals the same edit made with per-voxel calls. Two differences are deliberate. Blocked faces, permeability
+and gas removal skip solid and void voxels, where the per-voxel calls throw.
+`AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped` counts the voxels that the blocked-faces and permeability parts
+skipped, each voxel once. The kernel also wakes a chunk once and only when a per-voxel call would have woken it.
 
-The operation holds the corner voxels, a parts mask, the scalar values, and a gas list. A hand-written codec pair writes
-the list, because the generator cannot encode a variable-length field. Numos validates the whole edit before it
-changes state, so an invalid edit throws and records nothing.
+The operation holds the corner voxels, a parts mask, the classification, the blocked-face mask (one byte), the
+permeability (one float), the two temperatures, and a gas list. The mask byte and the permeability are on the wire even
+when their parts are not selected. The permeability is then zero, and the reader checks it only when its part
+(`AtmosVoxelBoxParts.Permeability`, bit 32) is selected. A hand-written codec pair writes the list, because the
+generator cannot encode a variable-length field. Numos validates the whole edit before it changes state, so an invalid
+edit throws and records nothing.
 
 Numos adds opcodes without a checkpoint or file format bump, because a checkpoint holds the same fields as before. A
 reader that predates an opcode rejects a file that contains it.
@@ -957,6 +970,22 @@ it, because the pool has no finalizer.
 and the larger of the new source and one already waiting in the voxel. Replay applies the three in order before the
 next tick, so it reaches the same state. A solid or void voxel records nothing. The source lasts until the next
 `gas-reactions` pass, which at the default schedule can be up to 50 ms later.
+
+### Block the faces of a voxel
+
+`AtmosSimulation.SetVoxelBlockedFaces` records one `SetVoxelBlockedFacesOperation` (opcode 19), also when the mask does
+not change. The mask is one byte on the wire, and a reader rejects a byte with bit 6 or 7 set. Only air voxels carry a
+mask, so the call throws `InvalidOperationException` on a solid or void voxel and records nothing. A classification
+edit that makes a voxel solid or void resets its mask in the same recorded operation, so replay needs no extra
+operation for it.
+
+### Set the permeability of a voxel
+
+`AtmosSimulation.SetVoxelPermeability` records one `SetVoxelPermeabilityOperation` (opcode 20), also when the value
+does not change. The generated codec writes the permeability as a float. The reader accepts any float, and replay of an
+invalid value throws `ArgumentOutOfRangeException`, as the live call does. The live call checks the value and the
+classification before it records, so a recording made through the API never holds an invalid value. The reset rule is
+the same as for the mask: a classification edit that makes a voxel solid or void sets its permeability back to 1.
 
 ### Vent gas into a voxel
 
@@ -1200,7 +1229,7 @@ Numos.API). It writes fields in primary-constructor order. Primitives and Magnit
 through `BinaryWriter`.
 
 Any other field type needs a `Write{TypeName}`/`Read{TypeName}` pair on the family's codec or on `AtmosReplayCodec`.
-`Int3`, `string`, `VoxelClassification`, `AtmosSimulationId`, `ExplicitLinkSetHandle`, `AtmosConfigSnapshot`, and a
+`Int3`, `string`, `VoxelClassification`, `VoxelFaces`, `AtmosSimulationId`, `ExplicitLinkSetHandle`, `AtmosConfigSnapshot`, and a
 nested `AtmosOperation` already have one. A field type without one fails the build with `NUMOSREPLAYGEN001`.
 
 When the record's shape does not fit (a variable-length list, or a field the reader must check), hand-write

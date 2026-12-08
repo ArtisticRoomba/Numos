@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
 namespace Numos.SimDrawer;
@@ -124,6 +125,19 @@ public enum VoxelFaceMask : byte
 /// <param name="PrimaryGasId">Registry ID of the primary gas.</param>
 /// <param name="RoomId">ID of the voxel's room.</param>
 /// <param name="Color">Mapped display color.</param>
+/// <param name="BlockedFaces">
+///     Faces the voxel blocks by its own mask, or <see cref="VoxelFaces.None" /> when the frame did not require
+///     <see cref="VisualizationDataRequirements.BlockedFaces" />. A face that the neighbour blocks from its side is on
+///     the neighbour's cell.
+/// </param>
+/// <param name="Permeability">
+///     The voxel's permeability, in (0, 1], or NaN when the frame did not require
+///     <see cref="VisualizationDataRequirements.Permeability" />.
+/// </param>
+/// <remarks>
+///     The face data is filled in for every cell of a chunk, visible or not, so an overlay does not depend on the
+///     visualization's color mapping.
+/// </remarks>
 public readonly record struct VoxelDrawData(
     bool IsVisible,
     VoxelFaceMask VisibleFaces,
@@ -135,7 +149,46 @@ public readonly record struct VoxelDrawData(
     float TotalMoles,
     int PrimaryGasId,
     int RoomId,
-    ColorRgba Color);
+    ColorRgba Color,
+    VoxelFaces BlockedFaces = VoxelFaces.None,
+    float Permeability = float.NaN);
+
+/// <summary>
+///     Sides of a slice cell, used to place a voxel's faces in a two-dimensional slice.
+/// </summary>
+/// <remarks>
+///     U and V are the slice's horizontal and vertical coordinates, with V growing upward. Four of a voxel's six faces
+///     are edges of its slice cell. The other two face along the slice axis, toward and away from the viewer, and both
+///     map to <see cref="AlongAxis" />.
+/// </remarks>
+[Flags]
+public enum SliceCellSides : byte
+{
+    /// <summary>
+    ///     Selects no sides.
+    /// </summary>
+    None = 0,
+    /// <summary>
+    ///     The edge toward lower U.
+    /// </summary>
+    NegativeU = 1 << 0,
+    /// <summary>
+    ///     The edge toward higher U.
+    /// </summary>
+    PositiveU = 1 << 1,
+    /// <summary>
+    ///     The edge toward lower V.
+    /// </summary>
+    NegativeV = 1 << 2,
+    /// <summary>
+    ///     The edge toward higher V.
+    /// </summary>
+    PositiveV = 1 << 3,
+    /// <summary>
+    ///     Either face along the slice axis, which the slice shows face-on instead of as an edge.
+    /// </summary>
+    AlongAxis = 1 << 4
+}
 
 /// <summary>
 ///     A box of global voxel coordinates.
@@ -228,7 +281,9 @@ public sealed class ChunkDrawData
         ulong topologyVersion,
         ulong styleVersion,
         int visibleCellCount,
-        int surfaceFaceCount)
+        int surfaceFaceCount,
+        VisualizationDataRequirements faceData,
+        ulong faceDataVersion)
     {
         Identity = identity;
         Dimensions = dimensions;
@@ -240,6 +295,8 @@ public sealed class ChunkDrawData
         StyleVersion = styleVersion;
         VisibleCellCount = visibleCellCount;
         SurfaceFaceCount = surfaceFaceCount;
+        FaceData = faceData;
+        FaceDataVersion = faceDataVersion;
     }
 
     /// <summary>
@@ -298,6 +355,21 @@ public sealed class ChunkDrawData
     ///     Gets the number of exposed faces.
     /// </summary>
     public int SurfaceFaceCount { get; }
+
+    /// <summary>
+    ///     Gets the face data the cells carry: <see cref="VisualizationDataRequirements.BlockedFaces" />,
+    ///     <see cref="VisualizationDataRequirements.Permeability" />, both, or
+    ///     <see cref="VisualizationDataRequirements.None" />. A frame that asks for different face data does not reuse
+    ///     the chunk.
+    /// </summary>
+    public VisualizationDataRequirements FaceData { get; }
+
+    /// <summary>
+    ///     Gets a hash of every cell's <see cref="VoxelDrawData.BlockedFaces" /> and
+    ///     <see cref="VoxelDrawData.Permeability" />. It changes when the face data changes, and is 0 when the chunk
+    ///     carries none.
+    /// </summary>
+    public ulong FaceDataVersion { get; }
 
     /// <summary>
     ///     Gets the cells in local-index order.

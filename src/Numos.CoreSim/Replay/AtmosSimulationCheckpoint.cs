@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -206,21 +208,79 @@ public sealed partial class AtmosChunkCheckpoint
         }
     }
 
+    /// <exception cref="ArgumentException">
+    ///     A blocked-face mask sets a reserved bit, a permeability fails <see cref="VoxelPermeability.IsValid" />, or a
+    ///     solid or void voxel carries a mask or a permeability below 1. The restore then fails before the chunk reaches a
+    ///     grid.
+    /// </exception>
     partial void OnRestored(AtmosChunk live)
     {
+        if (FindFaceDataError() is { } error)
+            throw new ArgumentException(error, nameof(live));
+
         // Vacuum flags are derived from the pressures rather than stored.
         ReadOnlySpan<float> pressures = live.TotalPressure.AsSpan();
         Span<bool> isVacuum = live.IsVacuum.AsSpan();
         for (int index = 0; index < pressures.Length; index++)
             isVacuum[index] = pressures[index] <= 0f;
 
+        live.RebuildRestrictedVoxelCount();
         live.MarkChanged();
+    }
+
+    // Only air voxels carry face data, so every stage can skip the mask and permeability of a solid or void voxel.
+    // Most chunks carry no face data, so each scan jumps over runs of default values and checks only the voxels
+    // between them.
+    private string? FindFaceDataError()
+    {
+        ReadOnlySpan<int> classifications = SpanOf(Classifications);
+        ReadOnlySpan<byte> masks = MemoryMarshal.AsBytes(SpanOf(BlockedFaces));
+        for (int index = NextExcept(masks, (byte)VoxelFaces.None, 0); index >= 0;
+             index = NextExcept(masks, (byte)VoxelFaces.None, index + 1))
+        {
+            if (!VoxelFaceDirections.IsValid((VoxelFaces)masks[index]))
+                return $"The blocked-face mask of voxel {index} sets a reserved bit.";
+
+            if (!VoxelClassification.IsAirRoom(classifications[index]))
+                return $"Voxel {index} is solid or void but has blocked faces.";
+        }
+
+        // Only the bit pattern of 1f compares equal to 1f, so a bitwise scan skips exactly the open voxels.
+        ReadOnlySpan<float> permeabilities = SpanOf(Permeability);
+        ReadOnlySpan<int> permeabilityBits = MemoryMarshal.Cast<float, int>(permeabilities);
+        int open = BitConverter.SingleToInt32Bits(VoxelPermeability.Open);
+        for (int index = NextExcept(permeabilityBits, open, 0); index >= 0;
+             index = NextExcept(permeabilityBits, open, index + 1))
+        {
+            if (!VoxelPermeability.IsValid(permeabilities[index]))
+                return $"The permeability of voxel {index} is not a normal float in (0, 1].";
+
+            if (!VoxelClassification.IsAirRoom(classifications[index]))
+                return $"Voxel {index} is solid or void but has a permeability below 1.";
+        }
+
+        return null;
+    }
+
+    private static int NextExcept<T>(ReadOnlySpan<T> values, T skipped, int start) where T : unmanaged, IEquatable<T>
+    {
+        int offset = values[start..].IndexOfAnyExcept(skipped);
+        return offset < 0 ? -1 : start + offset;
+    }
+
+    // Generated members hold a StateArray, so the copy is only for a list from elsewhere.
+    private static ReadOnlySpan<T> SpanOf<T>(IReadOnlyList<T> values)
+    {
+        return values is StateArray<T> owned ? owned.Span : values.ToArray();
     }
 
     /// <summary>
     ///     Checks a chunk just read from bytes, since the reader takes whatever the data says.
     /// </summary>
-    /// <exception cref="InvalidDataException">A length doesn't match the dimensions, or the dimensions are invalid.</exception>
+    /// <exception cref="InvalidDataException">
+    ///     A length doesn't match the dimensions, the dimensions are invalid, or the face data breaks the rule that only
+    ///     air voxels carry it.
+    /// </exception>
     partial void OnDecoded()
     {
         if (Dimensions.X <= 0 || Dimensions.Y <= 0 || Dimensions.Z <= 0)
@@ -231,6 +291,8 @@ public sealed partial class AtmosChunkCheckpoint
             throw new InvalidDataException("Chunk dimensions hold more voxels than a chunk can address.");
 
         CheckFlatArrayLengths(voxels);
+        if (FindFaceDataError() is { } error)
+            throw new InvalidDataException(error);
 
         // Only the active prefix is captured, so this member is bounded by the voxel count and not equal to it.
         if (ActiveAirIndices.Count > voxels)

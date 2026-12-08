@@ -317,8 +317,9 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the options of the active voxel tool after the tool buttons: the classification for Paint room, the
-    ///     gas, amount, and temperature for Paint gas, and the temperature and volume for Ignite. Each field shows its
-    ///     unit after it and its full name as a tooltip.
+    ///     gas, amount, and temperature for Paint gas, the mode and faces for Paint faces, the value for Paint
+    ///     permeability, and the temperature and volume for Ignite. Each field shows its unit after it and its full
+    ///     name as a tooltip.
     /// </summary>
     /// <remarks>
     ///     The fields get the buttons' height, so the row keeps one baseline. The Selected voxels section in
@@ -367,6 +368,14 @@ public partial class SimulationViewer
                     "temperature-k-label",
                     fieldWidth);
 
+                break;
+            case VoxelEditTool.PaintFaces:
+                changed |= DrawBlockedFacesModeCombo("##toolbar-faces-mode", fieldWidth * 1.4f);
+                ImGui.SameLine();
+                changed |= DrawBlockedFacesDraft("toolbar-faces", ref _voxelBlockedFacesDraft);
+                break;
+            case VoxelEditTool.PaintPermeability:
+                changed |= DrawPermeabilityDraft("toolbar-permeability", ref _voxelPermeabilityDraft, fieldWidth * 1.6f);
                 break;
             case VoxelEditTool.Ignite:
                 ToolbarFloatField("##ignite-temperature", ref _ignitionTemperature, "K", "temperature-k-label", fieldWidth);

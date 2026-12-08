@@ -1,4 +1,5 @@
 using Numos.API;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Solvers.Transport;
@@ -12,9 +13,10 @@ namespace Numos.Solvers;
 ///     <para>
 ///         The stage empties an air voxel whose pressure is positive and below
 ///         <see cref="GasTransportConfig.VacuumThreshold" /> when no neighboring air voxel reaches the threshold.
-///         A neighbor can be in an adjacent chunk of the same simulation. The stage classifies every covered voxel
-///         before it empties any, so every test reads the same pressure field, and the result does not depend on the
-///         chunk, tile, or worker order. It reads the pressure cache, which every commit keeps current.
+///         A neighbor can be in an adjacent chunk of the same simulation. A neighbor behind a blocked face does not
+///         count. The stage classifies every covered voxel before it empties any, so every test reads the same
+///         pressure field, and the result does not depend on the chunk, tile, or worker order. It reads the pressure
+///         cache, which every commit keeps current.
 ///     </para>
 ///     <para>
 ///         The stage covers every awake chunk and every sleeping chunk whose <see cref="AtmosSolverChunk.SleepStamp" />
@@ -209,16 +211,22 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
     /// <summary>
     ///     Returns whether an orthogonally adjacent air voxel keeps a voxel from being emptied.
     /// </summary>
+    /// <remarks>
+    ///     A neighbour behind a blocked face does not count, like a solid neighbour. A face with a permeability below 1
+    ///     counts.
+    /// </remarks>
     private static bool HasNeighborAtOrAboveThreshold(
         AtmosSolverChunks chunks, AtmosSolverChunk chunk, ReadOnlySpan<float> pressures, ReadOnlySpan<int> rooms,
         Int3 dimensions, ushort voxel, Pascal threshold)
     {
         int row = voxel / dimensions.X;
         var position = new Int3(voxel % dimensions.X, row % dimensions.Y, row / dimensions.Y);
+        bool restricted = chunk.HasRestrictedFaces;
+        ReadOnlySpan<VoxelFaces> blockedFaces = restricted ? chunk.BlockedFaces : default;
         ReadOnlySpan<Int3> directions = AtmosSolverChunk.NeighborDirections;
-        for (int index = 0; index < directions.Length; index++)
+        for (int slot = 0; slot < directions.Length; slot++)
         {
-            Int3 direction = directions[index];
+            Int3 direction = directions[slot];
             if (dimensions.Z == 1 && direction.Z != 0)
                 continue;
 
@@ -226,7 +234,9 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
             if (neighbor.IsWithin(dimensions))
             {
                 int neighborIndex = IndexOf(neighbor, dimensions);
-                if (TransportChunk.IsAirRoom(rooms[neighborIndex]) && pressures[neighborIndex] >= threshold)
+                if (TransportChunk.IsAirRoom(rooms[neighborIndex]) && pressures[neighborIndex] >= threshold &&
+                    (!restricted ||
+                     !VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxel], blockedFaces[neighborIndex], slot)))
                     return true;
 
                 continue;
@@ -237,7 +247,9 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
 
             Int3 otherDimensions = other.Dimensions;
             int otherIndex = IndexOf((neighbor + otherDimensions) % otherDimensions, otherDimensions);
-            if (TransportChunk.IsAirRoom(other.Classification[otherIndex]) && other.Pressure[otherIndex] >= threshold)
+            if (TransportChunk.IsAirRoom(other.Classification[otherIndex]) && other.Pressure[otherIndex] >= threshold &&
+                ((!restricted && !other.HasRestrictedFaces) ||
+                 !VoxelFaceDirections.IsFaceBlocked(chunk.BlockedFaces[voxel], other.BlockedFaces[otherIndex], slot)))
                 return true;
         }
 

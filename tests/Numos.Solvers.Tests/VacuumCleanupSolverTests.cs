@@ -1,5 +1,6 @@
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
 namespace Numos.Solvers.Tests;
@@ -82,6 +83,46 @@ public sealed class VacuumCleanupSolverTests
         world.Tick(48);
 
         Assert.That(simulation.GetChunkSnapshot(thin).TotalPressure[0], Is.GreaterThan(0f));
+    }
+
+    /// <summary>
+    ///     A full voxel behind a blocked face does not keep a thin voxel's gas, in the same chunk and across a chunk
+    ///     edge, whichever voxel stores the mask. A face at half permeability still keeps it.
+    /// </summary>
+    [TestCase(false, "thin")]
+    [TestCase(false, "full")]
+    [TestCase(false, "partial")]
+    [TestCase(true, "thin")]
+    [TestCase(true, "full")]
+    [TestCase(true, "partial")]
+    public void AFullNeighbourBehindABlockedFace_DoesNotKeepTheGas(bool acrossChunks, string face)
+    {
+        var config = new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+        using var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
+        DisableAllBut(world, NumosStages.VacuumCleanup);
+        AtmosSimulation simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
+        var thin = simulation.CreateAndRegisterChunk(default);
+        var full = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : thin;
+        ushort thinVoxel = 0;
+        ushort fullVoxel = acrossChunks ? (ushort)0 : (ushort)1;
+        simulation.SetVoxelTemperature(thin, thinVoxel, 300f);
+        simulation.AddGasToVoxel(thin, thinVoxel, "TestGas0", 0.01f, 300f);
+        simulation.SetVoxelTemperature(full, fullVoxel, 300f);
+        simulation.AddGasToVoxel(full, fullVoxel, "TestGas0", 40f, 300f);
+        if (face == "thin")
+            simulation.SetVoxelBlockedFaces(thin, thinVoxel, VoxelFaces.PosX);
+        else if (face == "full")
+            simulation.SetVoxelBlockedFaces(full, fullVoxel, VoxelFaces.NegX);
+        else
+            simulation.SetVoxelPermeability(full, fullVoxel, 0.5f);
+
+        world.Tick(48);
+
+        float thinPressure = simulation.GetChunkSnapshot(thin).TotalPressure[thinVoxel];
+        if (face == "partial")
+            Assert.That(thinPressure, Is.GreaterThan(0f));
+        else
+            Assert.That(thinPressure, Is.Zero);
     }
 
     [Test]

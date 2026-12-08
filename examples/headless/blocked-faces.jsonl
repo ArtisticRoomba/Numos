@@ -1,0 +1,12 @@
+{"protocolVersion":3,"id":"create","op":"createProject","name":"Blocked faces","layout":"euler","chunkDimensions":{"x":8,"y":3,"z":1},"config":{"VoxelVolume":1},"solverConfig":{"numos/gas-transport":{"DefaultDiffusionCoefficient":0,"VacuumThreshold":0,"SleepDelay":1e9,"SleepEpsilon":0}},"gases":[{"name":"Air","molarHeatCapacityAtConstantVolume":20.786,"molarMassKgPerMol":0.02897}]}
+{"protocolVersion":3,"id":"chunk","op":"addChunk","position":{"x":0,"y":0,"z":0},"classification":1}
+{"protocolVersion":3,"id":"separator","op":"editRegion","min":{"x":0,"y":1,"z":0},"max":{"x":7,"y":1,"z":0},"classification":-2}
+{"protocolVersion":3,"id":"high","op":"editRegion","min":{"x":0,"y":0,"z":0},"max":{"x":3,"y":2,"z":0},"temperatureK":300,"gas":[{"gasId":0,"partialPressurePa":202650}]}
+{"protocolVersion":3,"id":"low","op":"editRegion","min":{"x":4,"y":0,"z":0},"max":{"x":7,"y":2,"z":0},"temperatureK":300,"gas":[{"gasId":0,"partialPressurePa":101325}]}
+{"protocolVersion":3,"id":"wall","op":"setVoxelBlockedFaces","position":{"x":0,"y":0,"z":0},"voxel":{"x":3,"y":0,"z":0},"blockedFaces":["PosX"]}
+{"protocolVersion":3,"id":"porous","op":"editRegion","min":{"x":3,"y":1,"z":0},"max":{"x":4,"y":2,"z":0},"permeability":0.05}
+{"protocolVersion":3,"id":"wall-voxel","op":"observe","position":{"x":0,"y":0,"z":0},"voxel":{"x":3,"y":0,"z":0}}
+{"protocolVersion":3,"id":"before","op":"sampleVoxels","points":[{"x":0,"y":0,"z":0},{"x":3,"y":0,"z":0},{"x":7,"y":0,"z":0},{"x":0,"y":2,"z":0},{"x":3,"y":2,"z":0},{"x":7,"y":2,"z":0}],"fields":["pressure","blockedFaces","permeability"]}
+{"protocolVersion":3,"id":"run","op":"tick","seconds":0.5}
+{"protocolVersion":3,"id":"after","op":"sampleVoxels","points":[{"x":0,"y":0,"z":0},{"x":3,"y":0,"z":0},{"x":7,"y":0,"z":0},{"x":0,"y":2,"z":0},{"x":3,"y":2,"z":0},{"x":7,"y":2,"z":0}],"fields":["pressure","blockedFaces","permeability"]}
+{"protocolVersion":3,"id":"exit","op":"exit"}

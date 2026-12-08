@@ -1,4 +1,5 @@
 using System.Numerics;
+using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Solvers.Euler;
@@ -115,6 +116,57 @@ public sealed class HeatWakeFaceTests
     }
 
     /// <summary>
+    ///     The scan for chunks with restricted faces skips a face that either voxel's mask blocks, and still finds the
+    ///     same face when a mask blocks only some other side of the two voxels.
+    /// </summary>
+    [Test]
+    public void OpenFaceScan_SkipsABlockedFace([ValueSource(nameof(Dimensions))] Int3 dimensions)
+    {
+        var legacy = new AdvectionSolver.HeatWakeTest(3.5f);
+        var euler = new EulerHeatWakeTest(50f);
+        int count = dimensions.X * dimensions.Y * dimensions.Z;
+        int[] rooms = new int[count];
+        float[] pressures = new float[count];
+        var faces = new VoxelFaces[count];
+        int[] strides = [1, dimensions.X, dimensions.X * dimensions.Y];
+        int[] lengths = [dimensions.X, dimensions.Y, dimensions.Z];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            // On an axis one voxel long, the stride of the axis is the stride of a later axis, so a pair that far
+            // apart shares a face on that later axis instead.
+            if (lengths[axis] == 1)
+                continue;
+
+            int stride = strides[axis];
+            var positive = (VoxelFaces)(1 << (2 * axis + 1));
+            var negative = (VoxelFaces)(1 << (2 * axis));
+            for (int voxel = 0; voxel + stride < count; voxel++)
+            {
+                Array.Fill(rooms, Solid);
+                Array.Fill(pressures, 0f);
+                rooms[voxel] = 1;
+                rooms[voxel + stride] = 1;
+                pressures[voxel] = 101325f;
+                pressures[voxel + stride] = 50000f;
+                bool expected = ReferenceScan(rooms, pressures, dimensions, (r, p, o, q) => EulerReference(r, p, o, q, 50f));
+
+                foreach ((int masked, VoxelFaces mask, bool blocks) in new[]
+                         {
+                             (voxel, positive, true), (voxel + stride, negative, true),
+                             (voxel, negative, false), (voxel + stride, positive, false)
+                         })
+                {
+                    Array.Clear(faces);
+                    faces[masked] = mask;
+                    bool wakes = expected && !blocks;
+                    Assert.That(HeatWake.HasWakingOpenFace(rooms, pressures, faces, dimensions, legacy), Is.EqualTo(wakes));
+                    Assert.That(HeatWake.HasWakingOpenFace(rooms, pressures, faces, dimensions, euler), Is.EqualTo(wakes));
+                }
+            }
+        }
+    }
+
+    /// <summary>
     ///     The scan matches the reference loop on fields near the wake threshold: air at one pressure with small
     ///     noise, one raised voxel at each position in turn, and random void and solid voxels.
     /// </summary>
@@ -143,6 +195,81 @@ public sealed class HeatWakeFaceTests
                 AssertScanMatches(legacy, euler, rooms, pressures, dimensions);
             }
         }
+    }
+
+    /// <summary>
+    ///     Heat that warms the lower half of a sleeping chunk opens a pressure step at the plane between the halves.
+    ///     The transport stage wakes the chunk when that plane is open, and leaves it asleep when every face of the
+    ///     plane is blocked, whichever half stores the masks.
+    /// </summary>
+    [TestCase(AtmosTransportModel.Legacy, "none")]
+    [TestCase(AtmosTransportModel.Legacy, "heated")]
+    [TestCase(AtmosTransportModel.Legacy, "other")]
+    [TestCase(AtmosTransportModel.Euler, "none")]
+    [TestCase(AtmosTransportModel.Euler, "heated")]
+    [TestCase(AtmosTransportModel.Euler, "other")]
+    public void HeatBehindABlockedPlane_LeavesTheChunkAsleep(AtmosTransportModel model, string maskSide)
+    {
+        const int tickRate = 960;
+        const int width = 8;
+        const int height = 4;
+        const int depth = 2;
+        var world = new AtmosWorld(
+            new TestAtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 1e6f }), NumosLayouts.Get(model), tickRate);
+        using var _ = world;
+        string transport = model == AtmosTransportModel.Euler ? NumosStages.EulerFlow : NumosStages.Advection;
+        foreach (var step in world.Solvers.Steps)
+            world.Solvers.SetEnabled(step.Name, step.Name == transport);
+
+        AtmosSimulation simulation = world.CreateSimulation(width, height, depth);
+        AtmosChunkHandle chunk = simulation.CreateAndRegisterChunk(default);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(0));
+        float moles = 101325f / (world.Config.PressurePerMoleKelvin * 293f);
+        for (ushort voxel = 0; voxel < width * height * depth; voxel++)
+            simulation.AddGasToVoxel(chunk, voxel, 0, moles, 293f);
+
+        for (int z = 0; z < depth; z++)
+        for (int y = 0; y < height; y++)
+        {
+            if (maskSide == "heated")
+                simulation.SetVoxelBlockedFaces(chunk, width / 2 - 1, y, z, VoxelFaces.PosX);
+            else if (maskSide == "other")
+                simulation.SetVoxelBlockedFaces(chunk, width / 2, y, z, VoxelFaces.NegX);
+        }
+
+        simulation.SleepChunk(chunk);
+        int interval = world.Solvers.Steps.Single(step => step.Name == transport).Interval;
+        bool heated = false;
+        world.Solvers.Register(
+            "tests/heat-lower-half",
+            context =>
+            {
+                if (heated)
+                    return;
+
+                heated = true;
+                AtmosSolverChunk view = context.Chunks(simulation)[0];
+                ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
+                ReadOnlySpan<float> heatCapacities = view.HeatCapacity;
+                double[] heat = new double[activeAir.Length];
+                for (int position = 0; position < activeAir.Length; position++)
+                {
+                    // 50 K over the lower half is a pressure step of about 17%, far over both wake thresholds.
+                    if (view.GetVoxelPosition(activeAir[position]).X < width / 2)
+                        heat[position] = heatCapacities[activeAir[position]] * 50.0;
+                }
+
+                AtmosChunkWriter writer = view.BeginWrite([]);
+                writer.ApplyHeat(0, activeAir.Length, heat);
+                writer.Complete();
+            },
+            before: transport,
+            interval: interval);
+
+        world.Tick(3 * interval);
+
+        Assert.That(heated, Is.True);
+        Assert.That(simulation.GetChunkSnapshot(chunk).IsAwake, Is.EqualTo(maskSide == "none"));
     }
 
     /// <summary>
@@ -259,6 +386,13 @@ public sealed class HeatWakeFaceTests
         Assert.That(HeatWake.HasWakingFace(rooms, pressures, dimensions, euler),
             Is.EqualTo(ReferenceScan(rooms, pressures, dimensions, (r, p, o, q) => EulerReference(r, p, o, q, 50f))),
             "euler");
+
+        // With no mask set, the scan for chunks with restricted faces must agree with the vector scan.
+        var open = new VoxelFaces[rooms.Length];
+        Assert.That(HeatWake.HasWakingOpenFace(rooms, pressures, open, dimensions, legacy),
+            Is.EqualTo(HeatWake.HasWakingFace(rooms, pressures, dimensions, legacy)), "legacy, restricted scan");
+        Assert.That(HeatWake.HasWakingOpenFace(rooms, pressures, open, dimensions, euler),
+            Is.EqualTo(HeatWake.HasWakingFace(rooms, pressures, dimensions, euler)), "euler, restricted scan");
     }
 
     /// <summary>

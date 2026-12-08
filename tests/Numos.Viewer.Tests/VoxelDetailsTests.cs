@@ -75,6 +75,25 @@ public sealed class VoxelDetailsTests
         });
     }
 
+    [Test]
+    public void TryRead_ReadsTheFaceDataItRequires()
+    {
+        var snapshot = CreateSnapshot(VoxelDetails.RequiredFields) with
+        {
+            BlockedFaces = [VoxelFaces.None, VoxelFaces.NegX | VoxelFaces.PosZ],
+            Permeability = [1f, 0.1f]
+        };
+
+        Assert.That(VoxelDetails.TryRead(snapshot, 1, CapturedConfig, out var voxel, out _), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(VoxelDetails.RequiredFields & AtmosChunkSnapshotFields.BlockedFaces, Is.Not.Zero);
+            Assert.That(VoxelDetails.RequiredFields & AtmosChunkSnapshotFields.Permeability, Is.Not.Zero);
+            Assert.That(voxel.BlockedFaces, Is.EqualTo(VoxelFaces.NegX | VoxelFaces.PosZ));
+            Assert.That(voxel.Permeability, Is.EqualTo(0.1f));
+        });
+    }
+
     /// <summary>
     ///     The velocity depends on the molar masses of the configuration. A read of the same snapshot with a
     ///     different configuration must not return the velocity cached for the first one.

@@ -33,6 +33,7 @@ namespace Numos.Viewer.Rendering;
 /// <param name="LegendRangeRevision">Counts edits to the legend range settings.</param>
 /// <param name="AutomaticRangeOffset">The padding of the automatic range.</param>
 /// <param name="RangeOverride">The fixed range, or <see langword="null" /> for the automatic one.</param>
+/// <param name="AdditionalData">The overlay data from <see cref="RenderOverlayData.Get" />.</param>
 internal sealed record DrawBuildInputs(
     SimulationFrameBuilder Builder,
     ImmutableDictionary<Int3, AtmosChunkSnapshot> Snapshots,
@@ -45,7 +46,8 @@ internal sealed record DrawBuildInputs(
     int Resolution,
     ulong LegendRangeRevision,
     float AutomaticRangeOffset,
-    VisualizationRange? RangeOverride)
+    VisualizationRange? RangeOverride,
+    VisualizationDataRequirements AdditionalData = VisualizationDataRequirements.None)
 {
     /// <summary>
     ///     Returns whether a build from these inputs has to map every chunk again instead of reusing chunks whose

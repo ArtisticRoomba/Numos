@@ -48,8 +48,9 @@ public static class NumosStages
 
     /// <summary>
     ///     Empties air voxels whose pressure is below <c>GasTransportConfig.VacuumThreshold</c> when every
-    ///     neighboring air voxel is below it too. Present under both transport models, right after the intra-chunk
-    ///     flow stage. Without it, trace gas that transport leaves behind stays in the grid.
+    ///     neighboring air voxel is below it too. A neighbor behind a blocked face does not count. Present under both
+    ///     transport models, right after the intra-chunk flow stage. Without it, trace gas that transport leaves behind
+    ///     stays in the grid.
     /// </summary>
     public const string VacuumCleanup = "vacuum-cleanup";
 

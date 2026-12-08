@@ -446,6 +446,7 @@ public partial class SimulationViewer
             FillProjectChunk(chunk, _document.Chunk.ToolClassification);
 
         ImGui.EndDisabled();
+        RenderChunkFaceActions(chunk, inspecting);
     }
 
     /// <summary>

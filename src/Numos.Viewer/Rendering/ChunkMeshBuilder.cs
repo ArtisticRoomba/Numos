@@ -42,7 +42,7 @@ public static class ChunkMeshBuilder
     /// </summary>
     public const byte TransparentAlpha = 89;
 
-    private readonly static sbyte[][] FaceCorners =
+    internal readonly static sbyte[][] FaceCorners =
     [
         // -X, +X, -Y, +Y, -Z, +Z. Each face lists its corners counter-clockwise from outside.
         [0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0],
@@ -53,7 +53,7 @@ public static class ChunkMeshBuilder
         [0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]
     ];
 
-    private readonly static byte[] TriangleCorners = [0, 1, 2, 0, 2, 3];
+    internal readonly static byte[] TriangleCorners = [0, 1, 2, 0, 2, 3];
 
     /// <summary>
     ///     Counts the vertices of the exposed faces of <paramref name="chunk" />.
