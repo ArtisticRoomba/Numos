@@ -45,9 +45,9 @@ internal static class SimTestHelpers
 
     /// <summary>
     ///     A private-world simulation on the <see cref="AtmosTransportModel.Legacy" /> stages. Use it for tests that
-    ///     pin the pressure-relaxation law's per-tick numbers or its sleep timing, and for tests that zero
-    ///     <see cref="GasTransportConfig.BulkFlowCoefficient" /> to switch bulk flow off.
-    ///     The <c>euler-flow</c> stage ignores that setting.
+    ///     pin the per-tick numbers or the sleep timing of the pressure-relaxation law. Also use it for tests that set
+    ///     <see cref="GasTransportConfig.BulkFlowCoefficient" /> to zero to switch bulk flow off. The <c>euler-flow</c>
+    ///     stage ignores that setting.
     /// </summary>
     internal static AtmosSimulation CreateLegacySimulation(
         AtmosConfig config, int width, int height, int depth, int tickRate = PinnedTickRate)

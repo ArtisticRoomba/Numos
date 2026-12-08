@@ -13,8 +13,8 @@ namespace Numos.Headless.Protocol;
 internal static class StateValueJson
 {
     /// <summary>
-    ///     Writes a scalar as its JSON value and anything else as its summary text. A float that is not finite becomes
-    ///     a string, as everywhere else in the protocol.
+    ///     Writes a scalar as its JSON value and other values as their summary text. A float that is not finite becomes
+    ///     a string, as in all other parts of the protocol.
     /// </summary>
     internal static JsonElement From(WorkbenchStateMember member)
     {
@@ -81,11 +81,11 @@ internal static class StateValueJson
     }
 
     /// <summary>
-    ///     Turns a JSON value into the invariant text the session parses. A number keeps its exact digits, so a float
-    ///     parses to the same value it would from the JSON.
+    ///     Turns a JSON value into the invariant text that the session parses. A number keeps its exact digits, so a
+    ///     float parses to the same value as the number in the JSON.
     /// </summary>
     /// <param name="value">The JSON value.</param>
-    /// <param name="subject">The name the error message gives the value.</param>
+    /// <param name="subject">The name of the value in the error message.</param>
     /// <returns>The text, or <see langword="null" /> for a JSON null.</returns>
     /// <exception cref="HeadlessRequestException">The value is an object or an array.</exception>
     internal static string? ToText(JsonElement value, string subject)

@@ -16,7 +16,8 @@ internal readonly struct EquatableArray<T> : IEquatable<EquatableArray<T>>, IRea
     private readonly T[]? _items;
 
     /// <remarks>
-    ///     An empty array is stored as <see langword="null" />, like <see langword="default" />, so the two hash alike.
+    ///     The constructor stores an empty array as <see langword="null" />, like <see langword="default" />, so
+    ///     the two have the same hash.
     /// </remarks>
     public EquatableArray(T[] items)
     {
@@ -96,8 +97,8 @@ internal static class EquatableArray
     }
 
     /// <summary>
-    ///     Gets each distinct name once, in ordinal order, so the output does not depend on the order the driver
-    ///     produced the names.
+    ///     Gets each name one time, in ordinal order, so the order in which the driver gave the names does not change
+    ///     the output.
     /// </summary>
     public static EquatableArray<string> SortedDistinct(this IEnumerable<string> names)
     {

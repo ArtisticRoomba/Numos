@@ -95,10 +95,10 @@ public sealed class EulerHeatWakeTests
 
     /// <summary>
     ///     A run that moves into a new world through a checkpoint must match an unbroken run: same wake tick and the
-    ///     same state every 40 ticks. Two <c>euler-flow</c> runs check the heated chunk and leave it asleep before a third wakes it. The
-    ///     moves fall between a heat write and the next check (ticks 100 and 200) and after a check that left the
-    ///     chunk asleep (tick 150). A new world has never seen the heat, so only the checkpointed counts can tell
-    ///     the stage which chunk to check. A third chunk sleeps with a pressure difference above
+    ///     same state every 40 ticks. Two <c>euler-flow</c> runs check the heated chunk and leave it asleep before a
+    ///     third wakes it. The moves fall between a heat write and the next check (ticks 100 and 200) and after a check
+    ///     that left the chunk asleep (tick 150). A new world does not know of the heat, so only the checkpointed
+    ///     counts can tell the stage which chunk to check. A fourth chunk sleeps with a pressure difference above
     ///     <c>WakePressureDelta</c> inside it and gets no heat, so it must stay asleep in both runs.
     /// </summary>
     [Test]
@@ -160,8 +160,8 @@ public sealed class EulerHeatWakeTests
 
     /// <summary>
     ///     A write that reaches a chunk after it falls asleep and before the next <c>euler-flow</c> run still gets the
-    ///     heat check. The stage first sees the chunk with both events behind it, so a stage that only noted a new
-    ///     sleep stamp there would leave the 100 Pa step inside the chunk asleep for good.
+    ///     heat check. The stage first sees the chunk with both events behind it. A stage that only records a new sleep
+    ///     stamp there leaves the 100 Pa step inside the chunk asleep for good.
     /// </summary>
     [TestCase(true)]
     [TestCase(false)]
@@ -226,9 +226,9 @@ public sealed class EulerHeatWakeTests
     }
 
     /// <summary>
-    ///     Three 8×8×4 chunks at 1 atm in the full Euler layout: a hot source at the origin, and two cold chunks side by
-    ///     side at x = 3 and 4, both asleep. A thermal portal links a source cell with <see cref="HeatedCell" /> of the
-    ///     chunk at x = 3. Sleep is far away, so an awake chunk stays awake.
+    ///     Three 8×8×4 chunks at 1 atm in the full Euler layout: a hot source at the origin and two cold chunks at x =
+    ///     3 and 4. The two cold chunks touch and sleep. A thermal portal links a source cell with
+    ///     <see cref="HeatedCell" /> of the chunk at x = 3. The sleep delay is 1e6 s, so an awake chunk stays awake.
     /// </summary>
     private static AtmosWorld CreateWorld(
         float conductance, bool sourceAwake, out AtmosSimulation simulation, out AtmosChunkHandle heated)

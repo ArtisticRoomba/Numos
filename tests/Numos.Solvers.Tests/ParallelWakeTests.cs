@@ -12,9 +12,9 @@ public sealed class ParallelWakeTests
 
     /// <summary>
     ///     Writers that complete on workers queue the wakes of their sleeping chunks, and the phase runs them before it
-    ///     returns. The code after the phase must see every changed chunk awake. <c>gas-reactions</c> relies on this:
-    ///     its ignition transfer skips sleeping chunks, so a wake left for the end of the stage would make the transfer
-    ///     depend on the worker count.
+    ///     returns. The code after the phase must see every changed chunk awake. <c>gas-reactions</c> relies on this,
+    ///     because its ignition transfer skips sleeping chunks. If the wakes waited for the end of the stage, the
+    ///     transfer would depend on the worker count.
     /// </summary>
     [Test]
     public void AtmosParallelRun_WakesTheChunksThatWorkersChanged()
@@ -54,7 +54,7 @@ public sealed class ParallelWakeTests
     {
         public void Invoke(int index)
         {
-            // Long enough for the helpers to start and take items.
+            // This delay is long enough for the helpers to start and take items.
             Thread.Sleep(1);
             if (Environment.CurrentManagedThreadId != callbackThread)
                 onWorker();

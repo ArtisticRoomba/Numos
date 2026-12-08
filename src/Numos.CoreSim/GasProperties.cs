@@ -9,8 +9,8 @@ namespace Numos.CoreSim;
 /// </summary>
 /// <remarks>
 ///     Every field is state: it's compared, hashed, and saved with the configuration's gas registry. A field typed
-///     <see cref="GasProperties" /> on another serializable type is a reference and saves only the name. Per-gas data
-///     that only a stage reads, such as a diffusion coefficient, goes in a gas component instead (see
+///     <see cref="GasProperties" /> on a different serializable type is a reference and saves only the name. Per-gas
+///     data that only a stage reads, such as a diffusion coefficient, goes in a gas component, not in this type (see
 ///     <see cref="GasComponentAttribute" />).
 /// </remarks>
 public partial record struct GasProperties

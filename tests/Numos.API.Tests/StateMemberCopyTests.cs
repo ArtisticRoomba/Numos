@@ -128,30 +128,18 @@ public sealed class StateMemberCopyTests
 /// </summary>
 public sealed partial class AnnotatedSettings
 {
-    /// <summary>
-    ///     Gets the spread rate.
-    /// </summary>
     [NumosSerialize]
     [System.ComponentModel.Description("How fast it spreads.")]
     [System.ComponentModel.DataAnnotations.Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public float Rate { get; init; }
 
-    /// <summary>
-    ///     Gets the fraction.
-    /// </summary>
     [NumosSerialize]
     [System.ComponentModel.DataAnnotations.Range(0, 1)]
     public double Fraction { get; init; }
 
-    /// <summary>
-    ///     Gets the label.
-    /// </summary>
     [NumosSerialize]
     public string? Label { get; init; }
 
-    /// <summary>
-    ///     Gets the weights.
-    /// </summary>
     [NumosSerialize]
     public IReadOnlyList<int> Weights { get; init; } = [];
 }

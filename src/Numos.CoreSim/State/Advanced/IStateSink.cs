@@ -131,10 +131,10 @@ public interface IStateSink
     /// <param name="elements">The elements' bytes in native byte order.</param>
     /// <param name="elementSize">The size of one element in bytes. <paramref name="elements" /> is a whole number of them.</param>
     /// <remarks>
-    ///     The bulk path for primitive arrays such as per-voxel chunk data. It produces the same bytes as writing each
-    ///     element on its own, so it is only a speedup. Sinks swap the bytes of each element on a big-endian host. That
-    ///     is correct only for primitives and enums over them, and generated code passes nothing else here. Callers that
-    ///     write a collection still write its count first.
+    ///     This method is the bulk path for primitive arrays such as per-voxel chunk data. It gives the same bytes as a
+    ///     write of each element on its own, so it is only a speedup. Sinks swap the bytes of each element on a
+    ///     big-endian host. That is correct only for primitives and enums of primitives, and generated code gives no
+    ///     other types here. Callers that write a collection write its count first.
     /// </remarks>
     void WriteElements(ReadOnlySpan<byte> elements, int elementSize);
 }
@@ -145,14 +145,16 @@ public interface IStateSink
 /// <remarks>
 ///     <para>
 ///         The hash sees exactly the bytes <see cref="StateBinarySink" /> writes, minus the field and object lengths.
-///         That means the same field ids, counts, and presence flags. Primitives are little-endian at their own width,
-///         floats are their raw bits, and strings are UTF-8 with a byte length. The lengths follow from the content, so
-///         leaving them out loses nothing. It also means the sink never holds a field back to learn its length.
+///         Thus it sees the same field ids, counts, and presence flags. Primitives are little-endian at their own
+///         width, floats are their raw bits, and strings are UTF-8 with a byte length. The lengths come from the
+///         content, so the hash loses no information without them. Also, the sink does not keep a field to find its
+///         length.
 ///     </para>
 ///     <para>
-///         The sink holds a reference to its running hash, so a copy of the sink writes into the same hash. You cannot
-///         fork a hash by copying the sink. Create the sink with <c>new StateHashSink()</c>. A <see langword="default" />
-///         sink has no hash, so a write or a read of <see cref="Value" /> throws <see cref="NullReferenceException" />.
+///         The sink holds a reference to its current hash, so a copy of the sink writes into the same hash. A copy of
+///         the sink does not make a separate hash. Make the sink with <c>new StateHashSink()</c>. A
+///         <see langword="default" /> sink has no hash, so a write or a read of <see cref="Value" /> throws
+///         <see cref="NullReferenceException" />.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -171,7 +173,7 @@ public struct StateHashSink : IStateSink
     private AtmosStateHasher _hasher;
 
     /// <summary>
-    ///     Creates a sink with an empty hash.
+    ///     Makes a sink with an empty hash.
     /// </summary>
     public StateHashSink()
     {
@@ -184,10 +186,13 @@ public struct StateHashSink : IStateSink
     }
 
     /// <summary>
-    ///     Creates a sink with an empty hash that this thread reuses, for a hash taken on every tick. Call
-    ///     <see cref="Return" /> once <see cref="Value" /> has been read.
+    ///     Makes a sink with an empty hash that this thread uses again, for a hash on each tick. Call
+    ///     <see cref="Return" /> after you read <see cref="Value" />.
     /// </summary>
-    /// <remarks>A sink rented while another one is out gets a new hash, so the two stay independent.</remarks>
+    /// <remarks>
+    ///     If a different rented sink is not returned yet, a new rented sink gets a new hash, so the two stay
+    ///     independent.
+    /// </remarks>
     internal static StateHashSink Rent()
     {
         XxHash3? hash = t_spareHash;
@@ -200,8 +205,8 @@ public struct StateHashSink : IStateSink
     }
 
     /// <summary>
-    ///     Keeps the hash for the next <see cref="Rent" /> on this thread. The sink and its copies must not be used
-    ///     afterwards.
+    ///     Keeps the hash for the next <see cref="Rent" /> on this thread. After this call, do not use the sink or its
+    ///     copies.
     /// </summary>
     internal readonly void Return()
     {

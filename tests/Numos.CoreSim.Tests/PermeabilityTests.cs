@@ -8,9 +8,10 @@ using Numos.Maths;
 namespace Numos.CoreSim.Tests;
 
 /// <summary>
-///     The permeability field of a chunk: only air voxels carry a value below 1, the restricted-voxel count follows the
-///     mask and the permeability together, and a change wakes the chunk and the neighbours across its chunk edges. Each
-///     kernel test starts from a 4x4x4 chunk at the origin and its six face neighbours, all asleep.
+///     These tests cover the permeability field of a chunk. Only air voxels carry a value below 1, and the
+///     restricted-voxel count follows the mask and the permeability together. A change wakes the chunk and the
+///     neighbours across its chunk edges. Each kernel test starts from a 4x4x4 chunk at the origin and its six face
+///     neighbours, all asleep.
 /// </summary>
 [TestFixture]
 public sealed class PermeabilityTests
@@ -334,7 +335,7 @@ public sealed class PermeabilityTests
         var box = CreateSleepingKernel();
         var direct = CreateSleepingKernel();
 
-        // Voxels (0..1, 2, 2). Only (0, 2, 2) sits on a chunk edge, -X.
+        // The box holds the voxels (0..1, 2, 2). Only (0, 2, 2) sits on a chunk edge, -X.
         box.EditVoxelBox(Box(new Int3(0, 2, 2), new Int3(1, 2, 2), AtmosVoxelBoxParts.Permeability, permeability: 0.5f));
         direct.SetVoxelPermeability(Int3.Zero, 0, 2, 2, 0.5f);
         direct.SetVoxelPermeability(Int3.Zero, 1, 2, 2, 0.5f);
@@ -434,8 +435,8 @@ public sealed class PermeabilityTests
         });
     }
 
-    // A raw array write skips the setters, which is how a corrupt or hand-built checkpoint gets a permeability on a
-    // wall or an invalid value on an air voxel.
+    // A raw array write skips the setters. This is how a corrupt or hand-built checkpoint gets a permeability on a wall
+    // or an invalid value on an air voxel.
     [TestCase("solid", 0.5f)]
     [TestCase("air", 0f)]
     [TestCase("air", float.NaN)]

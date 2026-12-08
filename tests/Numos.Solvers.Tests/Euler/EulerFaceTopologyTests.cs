@@ -95,7 +95,8 @@ public class EulerFaceTopologyTests
         using var world = new EulerTestWorld(new AtmosConfig(), dimensions);
         world.AddChunk(default);
 
-        // +X neighbour: air at (0,0,0), solid at (0,1,0). -Y neighbour: void everywhere. No chunk on the other faces.
+        // The +X neighbour has air at (0,0,0) and solid at (0,1,0). The -Y neighbour is void everywhere. The other
+        // faces have no chunk.
         var east = world.AddChunk(new Int3(1, 0, 0));
         world.Simulation.SetVoxelClassification(east, Index(0, 1, 0, dimensions), VoxelClassification.RoomSolid);
         world.AddChunk(new Int3(0, -1, 0), VoxelClassification.RoomVoid);

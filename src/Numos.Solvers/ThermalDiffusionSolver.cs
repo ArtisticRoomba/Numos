@@ -9,7 +9,7 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Solves simultaneous, conservative thermal diffusion inside one chunk.
+///     Solves conservative thermal diffusion in one chunk, for all voxels at the same time.
 /// </summary>
 internal static class ThermalDiffusionSolver
 {
@@ -23,17 +23,18 @@ internal static class ThermalDiffusionSolver
     /// <summary>
     ///     Solves one chunk's thermal diffusion for this run.
     /// </summary>
-    /// <param name="chunk">The chunk to diffuse heat within.</param>
+    /// <param name="chunk">The chunk in which heat diffuses.</param>
     /// <param name="gases">The tables of the run's configuration.</param>
     /// <param name="boundaryEvents">
-    ///     Receives the index of each voxel on a chunk face that has a thermal state. It must hold every such voxel.
+    ///     Receives the index of each voxel on a chunk face that has a thermal state. It must hold all such voxels.
     /// </param>
     /// <param name="awakeChunkCount">
-    ///     How many awake chunks with gas <see cref="ThermodynamicsSolver" /> dispatches in this simulation. At or
-    ///     above the worker count, the per-chunk dispatch already fills the workers, so this runs the sequential
-    ///     scatter form.
-    ///     Below it (most often a single dense chunk), this runs a per-voxel gather form. The gather sums in the same
-    ///     floating-point order and writes no other voxel's slot, so both forms give the same bits.
+    ///     How many awake chunks with gas <see cref="ThermodynamicsSolver" /> dispatches in this simulation. If the
+    ///     count is equal to or more than the worker count, the per-chunk dispatch fills the workers, so this method
+    ///     runs the sequential scatter form.
+    ///     If the count is less than the worker count (frequently one dense chunk), this method runs a per-voxel
+    ///     gather form. The gather adds in the same floating-point order and writes no slot of a different voxel, so
+    ///     the two forms give the same bits.
     /// </param>
     /// <param name="stepScale">
     ///     The number of default thermal intervals in this run. The solver scales the configured conductance by this
@@ -51,8 +52,8 @@ internal static class ThermalDiffusionSolver
 
         var grid = new ThermalGrid(chunk, gases);
 
-        // Every edge transfer is scale * conductance * (T - T), which is zero for equal temperatures, so the
-        // conductance and delta passes would change nothing. The boundary events still go out.
+        // Each edge heat movement is scale * conductance * (T - T), which is zero for equal temperatures, so the
+        // conductance and delta passes change nothing. The method writes the boundary events in all conditions.
         if (IsThermallyUniform(in grid))
             return DetectBoundaries(in grid, boundaryEvents);
 
@@ -100,23 +101,25 @@ internal static class ThermalDiffusionSolver
     }
 
     /// <summary>
-    ///     Whether every thermally valid voxel has the same validated temperature, bit for bit.
+    ///     Returns <see langword="true" /> if all voxels with a thermal state have the same validated temperature,
+    ///     bit for bit.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Every edge partner is a non-solid, non-void voxel, so it is in the active-air index. An edge needs both
-    ///         ends to pass <see cref="ThermalGrid.TryGetThermalState" />, so equal temperatures over the valid voxels
-    ///         make every edge difference exactly <c>+0</c>.
+    ///         Each edge partner is a non-solid, non-void voxel, so it is in the active-air index. An edge is active
+    ///         only if <see cref="ThermalGrid.TryGetThermalState" /> gives <see langword="true" /> for
+    ///         its two ends, so equal temperatures in the voxels with a thermal state make each edge difference
+    ///         <c>+0</c>.
     ///     </para>
     ///     <para>
     ///         A zero difference gives a zero transfer, because the conductance and the scale are finite and not
     ///         negative. The configuration normalizes <see cref="ThermalConfig.ThermalConductance" /> to a finite value
-    ///         that is not negative, and zero turns conduction off. The heat capacities are finite and positive. A zero
-    ///         incident conductance gives a scale of 1, not NaN. A zero transfer adds nothing to the energy deltas. The
-    ///         solver therefore writes no field, and the conductance passes write none either.
+    ///         that is not negative, and zero disables conduction. The heat capacities are finite and positive. A zero
+    ///         incident conductance gives a scale of 1, not NaN. A zero transfer adds nothing to the energy deltas.
+    ///         Thus, the solver writes no field, and the conductance passes also write no field.
     ///     </para>
     ///     <para>
-    ///         When every voxel is air, the active list is the identity, so the scan reads the columns directly.
+    ///         When all voxels are air, the active list is the identity, so the scan reads the columns directly.
     ///     </para>
     /// </remarks>
     private static bool IsThermallyUniform(scoped in ThermalGrid grid)
@@ -172,7 +175,7 @@ internal static class ThermalDiffusionSolver
         return true;
     }
 
-    // ----- Sequential scatter form: used once enough chunks already fill the workers. -----
+    // ----- Sequential scatter form: for when sufficient chunks fill the workers. -----
 
     private static int AccumulateConductancesAndBoundaries(
         scoped in ThermalGrid grid, JoulePerKelvin thermalConductance,
@@ -290,15 +293,15 @@ internal static class ThermalDiffusionSolver
         energyDeltas[neighborIndex] += heatTransfer;
     }
 
-    // ----- Parallel gather form: used when too few awake chunks fill the workers. -----
+    // ----- Parallel gather form: for when the awake chunks do not fill the workers. -----
 
     /// <summary>
-    ///     Writes one event per active voxel on a chunk face that has a thermal state.
+    ///     Writes one event for each active voxel on a chunk face that has a thermal state.
     /// </summary>
     /// <remarks>
-    ///     The gather form runs this as its own sequential pass. It is a cheap position check with no thermal-state
-    ///     coupling between voxels. Splitting it out of the conductance gather avoids an atomic counter for the event
-    ///     buffer.
+    ///     The gather form runs this method as its own sequential pass. It is a small position check with no
+    ///     thermal-state coupling between voxels. Because it is not part of the conductance gather, the event buffer
+    ///     does not need an atomic counter.
     /// </remarks>
     private static int DetectBoundaries(scoped in ThermalGrid grid, Span<ushort> boundaryEvents)
     {
@@ -318,20 +321,21 @@ internal static class ThermalDiffusionSolver
     }
 
     /// <summary>
-    ///     Gathers the total incident conductance of each voxel by reading all six neighbors directly. The scatter form
-    ///     instead visits each edge once and writes both endpoints.
+    ///     Gathers the total incident conductance of each voxel from all six neighbors directly. The scatter form
+    ///     visits each edge one time and writes the two endpoints.
     /// </summary>
     /// <remarks>
-    ///     The scatter form visits voxels in ascending index. A voxel receives its -Z, -Y, -X neighbors' contributions
-    ///     when <em>they</em> are processed. It then adds its own +X, +Y, +Z contributions when it is processed. This
-    ///     action sums in the same NegZ, NegY, NegX, PosX, PosY, PosZ order, so floating-point rounding matches. Every
-    ///     voxel writes only its own slot. <see cref="TransportPhysics.LimitThermalConductance" /> is symmetric in its
-    ///     two heat capacities, so a conductance gathered from either endpoint has the same bits as the scatter form's
-    ///     single shared computation.
+    ///     The scatter form visits voxels in ascending index. A voxel gets the contributions of its -Z, -Y, -X
+    ///     neighbors when the scatter loop processes <i>those neighbors</i>. Then it adds its own +X, +Y, +Z
+    ///     contributions when the loop processes it. This action adds in the same NegZ, NegY, NegX, PosX, PosY,
+    ///     PosZ order, so the floating-point rounding is the same. Each voxel writes only its own slot.
+    ///     <see cref="TransportPhysics.LimitThermalConductance" /> is symmetric in its two heat capacities. Thus, a
+    ///     conductance gathered from one endpoint or the other has the same bits as the single shared
+    ///     calculation of the scatter form.
     /// </remarks>
     private readonly struct GatherIncidentConductanceAction : IParallelRangeAction
     {
-        // The action lives for one phase inside the stage's Solve call, so the view never outlives the tick.
+        // The action exists for one phase in the stage's Solve call, so the view does not stay after the tick.
         private readonly AtmosSolverChunk _chunk;
         private readonly TransportConfig _gases;
         private readonly JoulePerKelvin _thermalConductance;
@@ -392,15 +396,16 @@ internal static class ThermalDiffusionSolver
     }
 
     /// <summary>
-    ///     Gathers each voxel's net energy delta by reading all six neighbors directly. It reads the incident
-    ///     conductances that <see cref="GatherIncidentConductanceAction" /> finished in the phase before.
+    ///     Gathers the net energy delta of each voxel from all six neighbors directly. It reads the incident
+    ///     conductances that <see cref="GatherIncidentConductanceAction" /> completed in the previous phase.
     /// </summary>
     /// <remarks>
-    ///     The per-voxel accumulation order matches the conductance gather above. The transfer term is antisymmetric
-    ///     rather than symmetric. Subtracting the same current-to-neighbor transfer for every direction reproduces two
-    ///     scatter-form updates. One is the voxel's own <c>-= heatTransfer</c> for the forward (+X/+Y/+Z) edges. The
-    ///     other is its <c>+= heatTransfer</c> from a -X/-Y/-Z neighbor's forward edge. Both match because that
-    ///     neighbor's transfer toward this voxel is exactly the bit-negation of this voxel's transfer toward it.
+    ///     The order in which each voxel adds its terms is the same as in the conductance gather above. The transfer
+    ///     term is antisymmetric, not symmetric. When the action subtracts the same current-to-neighbor transfer for
+    ///     each direction, it gives the same result as two scatter-form updates. One is the voxel's own
+    ///     <c>-= heatTransfer</c> for the forward (+X/+Y/+Z) edges. The other is its <c>+= heatTransfer</c> from a
+    ///     -X/-Y/-Z neighbor's forward edge. The two updates agree because the transfer from that neighbor to this
+    ///     voxel is the bit-negation of the transfer from this voxel to that neighbor.
     /// </remarks>
     private readonly struct GatherEnergyDeltaAction : IParallelRangeAction
     {
@@ -529,7 +534,8 @@ internal static class ThermalDiffusionSolver
     }
 
     /// <summary>
-    ///     Holds the spans of one chunk that the diffusion loops read, taken once per run of voxels.
+    ///     Holds the spans of one chunk that the diffusion loops read. The loops get them one time for each run
+    ///     of voxels.
     /// </summary>
     private readonly ref struct ThermalGrid
     {
@@ -572,7 +578,7 @@ internal static class ThermalDiffusionSolver
         /// </summary>
         /// <returns>
         ///     <see langword="false" /> for a vacuum voxel and for a heat capacity that is not finite and positive.
-        ///     Both outputs are then zero.
+        ///     Then the two outputs are zero.
         /// </returns>
         internal bool TryGetThermalState(ushort voxelIndex, out Kelvin temperature, out JoulePerKelvin heatCapacity)
         {
@@ -589,17 +595,17 @@ internal static class ThermalDiffusionSolver
         }
 
         /// <summary>
-        ///     Finds the in-chunk voxel at <paramref name="position" /> when it is neither solid nor void and the face
-        ///     toward it is not blocked.
+        ///     Finds the in-chunk voxel at <paramref name="position" /> when it is not solid or void and the face
+        ///     to it is not blocked.
         /// </summary>
         /// <param name="position">The neighbour's position.</param>
-        /// <param name="voxelIndex">The voxel whose neighbour this is.</param>
+        /// <param name="voxelIndex">The voxel that has this neighbor.</param>
         /// <param name="slot">The direction slot from <paramref name="voxelIndex" /> to the neighbour.</param>
         /// <param name="index">The neighbour's flat index.</param>
         /// <remarks>
-        ///     A blocked face conducts no heat, like a face against a solid voxel. A face with a permeability below 1
-        ///     conducts the full amount. The face rule is symmetric, so the scatter and gather forms skip the same
-        ///     edges.
+        ///     A blocked face conducts no heat, as a face against a solid voxel does not. A face with a permeability
+        ///     less than 1 conducts the full quantity. The face rule is symmetric, so the scatter and gather forms
+        ///     ignore the same edges.
         /// </remarks>
         internal bool TryGetAirNeighbor(Int3 position, ushort voxelIndex, int slot, out ushort index)
         {

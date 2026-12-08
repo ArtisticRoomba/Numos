@@ -328,8 +328,8 @@ internal sealed partial class AtmosKernel
     }
 
     /// <remarks>
-    ///     The operation carries no chunk fields. A recorded voxel without gas resets its vacuum-cleared fields, as
-    ///     the mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
+    ///     The operation has no chunk fields. A recorded voxel without gas resets its vacuum-cleared fields, as the
+    ///     mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
     /// </remarks>
     internal void Apply(SetVoxelMixtureOperation op)
     {

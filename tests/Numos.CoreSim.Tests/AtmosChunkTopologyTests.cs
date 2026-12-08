@@ -111,8 +111,8 @@ public sealed class AtmosChunkTopologyTests
     }
 
     /// <summary>
-    ///     A fall makes the stamp even and a write while asleep makes it odd, and every event moves it, so a stage can
-    ///     tell from the parity alone whether a write reached the chunk since it fell asleep. The parity survives the
+    ///     A fall makes the stamp even, a write while asleep makes it odd, and every event moves it. Thus a stage can
+    ///     tell from the parity alone whether a write got to the chunk after it fell asleep. The parity survives the
     ///     wrap at <see cref="int.MaxValue" />.
     /// </summary>
     [TestCase(0)]

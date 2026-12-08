@@ -34,7 +34,7 @@ public sealed class VoxelPermeabilityTests
         });
     }
 
-    // A stage visits a face from either side, so a factor that depended on the argument order would break the
+    // A stage visits a face from either side. Thus a factor that depended on the argument order would break the
     // conservation of whatever crosses the face.
     [Test]
     public void FaceFactor_IsSymmetricBitForBit_AndStaysInsideTheUnitInterval()

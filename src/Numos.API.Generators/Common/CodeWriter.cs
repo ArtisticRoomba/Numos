@@ -21,7 +21,7 @@ internal sealed class CodeWriter
         "[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]";
 
     /// <summary>
-    ///     Hides a generated member from the debugger's variable views.
+    ///     Keeps a generated member out of the debugger's variable views.
     /// </summary>
     public const string DebuggerBrowsableNeverAttribute =
         "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]";
@@ -109,18 +109,22 @@ internal sealed class CodeWriter
     }
 
     /// <summary>
-    ///     Writes a module initializer that passes <paramref name="names" /> to <c>NumosState.RegisterFieldNames</c>.
-    ///     Goes after the type, at the top level of the file.
+    ///     Writes a module initializer that gives <paramref name="names" /> to <c>NumosState.RegisterFieldNames</c>.
+    ///     The caller writes it after the type, at the top level of the file.
     /// </summary>
     /// <remarks>
-    ///     The initializer lives in its own top-level class, because the type itself may be private, nested, or generic,
-    ///     and a module initializer may be none of those. A hash of the type name keeps the class name unique.
+    ///     The initializer is in its own top-level class, because the type can be private, nested, or generic.
+    ///     A module initializer cannot be private, nested, or generic.
+    ///     A hash of the type name makes sure that no other class has the same name.
     /// </remarks>
-    /// <param name="typeName">The type the names belong to, hashed into the class name.</param>
+    /// <param name="typeName">The type that has these names, hashed into the class name.</param>
     /// <param name="classPrefix">The class name before the hash.</param>
     /// <param name="methodName">The module initializer method to declare.</param>
-    /// <param name="justification">Why the module initializer is needed, for the CA2255 suppression.</param>
-    /// <param name="names">The wire names to register. Pass at least one, or else the call never closes.</param>
+    /// <param name="justification">Why the module initializer is necessary, for the CA2255 suppression.</param>
+    /// <param name="names">
+    ///     The wire names to register. You must give at least one name, or else the generated call has no closing
+    ///     parenthesis.
+    /// </param>
     public void EmitNameRegistration(
         string typeName, string classPrefix, string methodName, string justification, IReadOnlyList<string> names)
     {

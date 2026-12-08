@@ -56,7 +56,7 @@ namespace Numos.API;
 ///                 run. A component with only scratch fields gets a saved presence marker, with the key
 ///                 <c>{key}#present</c>, that is not in <c>Fields</c>. <c>chunk.GetFire()</c> makes the marker, so the
 ///                 chunk keeps the component through a restore. When <c>TryGetFire</c> finds the marker, it makes the
-///                 scratch storage that is missing, so it can allocate.
+///                 scratch storage that does not exist, so it can allocate.
 ///             </description>
 ///         </item>
 ///         <item>
@@ -118,13 +118,16 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
     public bool ClearOnSleep { get; set; }
 
     /// <summary>
-    ///     Gets or sets whether every field of the component resets to default values when the chunk wakes.
+    ///     Gets or sets <see langword="true" /> if each field of the component resets to default values when the chunk
+    ///     wakes.
     /// </summary>
     /// <remarks>
-    ///     A chunk wakes through <see cref="AtmosSimulation.WakeChunk" />, through any gas or temperature write of the
-    ///     host, through a stage's <see cref="AtmosSolverChunk.RequestWake" />, and when a writer or a transfer changes a
-    ///     sleeping chunk. A wake of an awake chunk resets the field as well, so a stage can keep a timer here that
-    ///     restarts on every host write.
+    ///     A chunk wakes through <see cref="AtmosSimulation.WakeChunk" />, through each gas or temperature write of
+    ///     the host, through a stage's <see cref="AtmosSolverChunk.RequestWake" />, and when a writer or a transfer
+    ///     changes a sleeping chunk. A host wake of an awake chunk (<see cref="AtmosSimulation.WakeChunk" /> or a host
+    ///     gas or temperature write) also resets the field, so a stage can keep a timer here that starts again at each
+    ///     host write. <see cref="AtmosSolverChunk.RequestWake" /> and stage writes do not reset the field of an awake
+    ///     chunk.
     /// </remarks>
     public bool ClearOnWake { get; set; }
 
@@ -156,8 +159,8 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         A <see cref="PerChunkAttribute" /> field keeps its values on these events. Vacuuming a whole chunk
-    ///         resets every field, including a per-chunk one.
+    ///         A <see cref="PerChunkAttribute" /> field keeps its values on these events. When a whole chunk
+    ///         becomes a vacuum, each field resets, and also a per-chunk field.
     ///     </para>
     /// </remarks>
     public bool ClearOnVacuum { get; set; }

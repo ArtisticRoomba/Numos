@@ -30,15 +30,15 @@ internal sealed class HeadlessRequest
 
     /// <summary>
     ///     Solver configuration member values for `createProject` and `updateConfig`. The outer key is the solver
-    ///     configuration key, the inner key the declared member name.
+    ///     configuration key, and the inner key is the declared member name.
     /// </summary>
     public Dictionary<string, Dictionary<string, JsonElement>?>? SolverConfig { get; init; }
 
     public GasDefinition[]? Gases { get; init; }
 
     /// <summary>
-    ///     The ordinal name of an <c>AtmosSolverLayoutCatalog</c> layout. `createProject`, `resetSolvers` and
-    ///     `applyTransportPreset` read it.
+    ///     The name of an <c>AtmosSolverLayoutCatalog</c> layout, compared ordinally. `createProject`, `resetSolvers`
+    ///     and `applyTransportPreset` read it.
     /// </summary>
     public string? Layout { get; init; }
 
@@ -53,19 +53,19 @@ internal sealed class HeadlessRequest
     public int? Classification { get; init; }
 
     /// <summary>
-    ///     A face mask for setVoxelBlockedFaces and editRegion: an integer from 0 to 63, or an array of face names
+    ///     A face mask for `setVoxelBlockedFaces` and `editRegion`: an integer from 0 to 63, or an array of face names
     ///     such as <c>["NegX", "PosY"]</c>.
     /// </summary>
     public JsonElement? BlockedFaces { get; init; }
 
     /// <summary>
-    ///     A permeability in (0, 1] for setVoxelPermeability and editRegion.
+    ///     A permeability in (0, 1] for `setVoxelPermeability` and `editRegion`.
     /// </summary>
     public float? Permeability { get; init; }
 
     /// <summary>
-    ///     What happens to the gas of air voxels that turn solid, for setVoxelClassification, fillChunk, sealChunk and
-    ///     editRegion: <c>"delete"</c> (the default) or <c>"displace"</c>.
+    ///     What occurs to the gas of air voxels that change to solid, for `setVoxelClassification`, `fillChunk`,
+    ///     `sealChunk` and `editRegion`: <c>"delete"</c> (the default) or <c>"displace"</c>.
     /// </summary>
     public string? Displacement { get; init; }
 
@@ -78,7 +78,8 @@ internal sealed class HeadlessRequest
     public int? GasId { get; init; }
 
     /// <summary>
-    ///     The gas components that `updateGas` sets, by component key. Each holds member values by declared member name.
+    ///     The gas components that `updateGas` sets, by component key. Each holds member values by declared member
+    ///     name.
     /// </summary>
     public Dictionary<string, Dictionary<string, JsonElement>?>? Components { get; init; }
 
@@ -155,11 +156,11 @@ internal sealed class HeadlessRequest
 
     /// <summary>
     ///     The value that `setSolverState` and `setSimulationComponentState` write: a number, a boolean, a string, or
-    ///     null. `setChunkField` takes one number or boolean, or an array of them.
+    ///     null. `setChunkField` accepts one number or boolean, or an array of them.
     /// </summary>
     /// <remarks>
-    ///     Not nullable, so an explicit JSON null arrives as a <see cref="JsonValueKind.Null" /> element and a missing
-    ///     property as <see cref="JsonValueKind.Undefined" />.
+    ///     This property is not nullable, so an explicit JSON null becomes a <see cref="JsonValueKind.Null" /> element
+    ///     and a missing property becomes <see cref="JsonValueKind.Undefined" />.
     /// </remarks>
     public JsonElement Value { get; init; }
 
@@ -329,7 +330,7 @@ internal sealed class GasDefinition
 
     /// <summary>
     ///     The gas components to attach, by component key. Each holds member values by declared member name. A member
-    ///     the object leaves out keeps the registered default of the component type.
+    ///     that the object does not include keeps the registered default of the component type.
     /// </summary>
     public Dictionary<string, Dictionary<string, JsonElement>?>? Components { get; init; }
 

@@ -4,27 +4,28 @@ using Numos.CoreSim.State;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     Holds the per-simulation counters that the <c>euler-flow</c> stage carries from one call to the next.
+///     Holds the counters of one simulation that the <c>euler-flow</c> stage keeps from one call to the next.
 /// </summary>
 /// <remarks>
-///     The stage creates the component on its first call. A simulation without it starts both counters at zero. Both
-///     are checkpointed, so a restored world keeps the settle schedule and the sweep order of the run it came from.
+///     The stage makes the component on its first call. A simulation without it starts the two counters at zero. A
+///     restored world keeps the settle schedule and the sweep order of the run that made the checkpoint.
 /// </remarks>
 [SimulationComponent("numos/euler-flow/counters")]
 internal sealed partial class EulerFlowCounters
 {
     /// <summary>
-    ///     Ticks the stage has covered since its last settle pass. Never negative.
+    ///     The number of ticks since the last settle pass of the stage. It is not negative.
     /// </summary>
     [NumosSerialize] public int SettleTicks;
 
     /// <summary>
-    ///     Position in the stage's six-order sweep cycle, in [0, 6). The stage advances it by one per substep.
+    ///     The position in the six-order sweep cycle of the stage, in [0, 6). The stage moves it forward by one for
+    ///     each substep.
     /// </summary>
     [NumosSerialize] public int SweepPhase;
 
     /// <summary>
-    ///     Throws when a counter is out of range, as a restore or a host edit can leave it.
+    ///     Throws when a counter is out of range, which a restore or a host edit can cause.
     /// </summary>
     /// <exception cref="InvalidOperationException">A counter is out of range.</exception>
     internal void Validate()

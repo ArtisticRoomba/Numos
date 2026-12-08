@@ -127,18 +127,20 @@ public interface IAtmosWorldSolver
     ///         describes.
     ///     </para>
     ///     <para>
-    ///         Numos also calls it on every catalog stage that a layout inserts, including a new one. That occurs in
+    ///         Numos also calls it on each catalog stage that a layout inserts, and also on a new one. That occurs in
     ///         <see cref="AtmosWorldSolverPipeline.Add{T}" />,
     ///         <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" />,
-    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />, and a replayed layout operation. The
+    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />,
+    ///         <see cref="AtmosWorldSolverPipeline.ResetToLayout" />,
+    ///         <see cref="AtmosWorldSolverPipeline.ResetToDefaults" />, and a replayed layout operation. The
     ///         <c>[NumosSerialize]</c> members then hold the state that the instance had immediately after its
     ///         constructor ran. A live run, a replay in the same world, and a replay in a new world thus make the same
     ///         calls for the stages that their layout operations insert.
     ///     </para>
     ///     <para>
     ///         The hook resets the solver's own transient state. It must not change world state. A call from the hook
-    ///         that changes the solver layout throws <see cref="InvalidOperationException" />, because replay could not
-    ///         repeat the change.
+    ///         that changes the solver layout throws <see cref="InvalidOperationException" />, because replay
+    ///         cannot do the change again.
     ///     </para>
     ///     <para>
     ///         When this method runs, the services and the other solvers stay registered. An exception goes to the
@@ -163,13 +165,13 @@ public interface IAtmosWorldSolver
 public delegate bool AtmosExplicitLinkSelector(AtmosExplicitLinkInfo link);
 
 /// <summary>
-///     Identifies how a world solver stage was created.
+///     Identifies the source of a world solver stage.
 /// </summary>
 public enum AtmosWorldSolverKind : byte
 {
     /// <summary>
-    ///     A stage that the world created from an <see cref="AtmosSolverDescriptor" /> in
-    ///     <see cref="AtmosSolverCatalog" />. The world owns the instance, and a restore or replay can create the stage
+    ///     A stage that the world made from an <see cref="AtmosSolverDescriptor" /> in
+    ///     <see cref="AtmosSolverCatalog" />. The world owns the instance, and a restore or replay can make the stage
     ///     again from its name.
     /// </summary>
     Catalog,
@@ -263,15 +265,15 @@ public sealed class AtmosWorldSolverContext
     ///     Points this context at the tick and topology of the next run of its stage.
     /// </summary>
     /// <remarks>
-    ///     Each stage keeps one context and binds it on the tick thread before each run. Every other member reads
-    ///     the scope when it is called, so no value from an earlier run stays. A kept context points at a closed
-    ///     scope until its stage runs again, so a use from host code between ticks still throws.
+    ///     Each stage keeps one context and binds it on the tick thread before each run. Each other member reads
+    ///     the scope when you call it, so no value from an earlier run stays. A kept context points at a closed
+    ///     scope until its stage runs again, so a use from host code between ticks throws.
     /// </remarks>
     internal void Bind(AtmosSolverTickScope solverScope, AtmosWorldNeighborTopology topology)
     {
         _solverScope = solverScope;
 
-        // The topology changes only with the links, so most runs skip the store and its write barrier.
+        // The topology changes only with the links, so most runs do not do the store and its write barrier.
         if (!ReferenceEquals(Topology, topology))
             Topology = topology;
     }
@@ -306,9 +308,9 @@ public sealed class AtmosWorldSolverContext
     ///     Gets the ticks since this stage last ran.
     /// </summary>
     /// <remarks>
-    ///     <see cref="DeltaTime" /> is the same gap in seconds. The count equals <see cref="Interval" /> while neither the
-    ///     interval nor the schedule changes. A stage that scales a rate by whole intervals reads this count, so its
-    ///     scale does not depend on how <see cref="DeltaTime" /> rounds.
+    ///     <see cref="DeltaTime" /> is the same time in seconds. The count is equal to <see cref="Interval" /> while
+    ///     the interval and the schedule do not change. A stage that scales a rate by whole intervals reads this
+    ///     count, so its scale does not depend on how <see cref="DeltaTime" /> rounds.
     /// </remarks>
     public long ElapsedTicks => _solverScope.ElapsedTicks;
 
@@ -326,17 +328,18 @@ public sealed class AtmosWorldSolverContext
     public IReadOnlyList<AtmosSimulation> Simulations => _solverScope.PublicSimulations;
 
     /// <summary>
-    ///     Gets a revision that advances when any chunk's <see cref="AtmosSolverChunk.SleepStamp" /> advances, when a
-    ///     chunk or simulation joins or leaves the world, and on every restore.
+    ///     Gets a revision that advances when the <see cref="AtmosSolverChunk.SleepStamp" /> of a chunk advances, when
+    ///     a chunk or simulation goes into or out of the world, and at each restore.
     /// </summary>
     /// <remarks>
     ///     <para>
     ///         A stage that scans the sleep stamps with <see cref="AtmosSolverChunks.FindSleepStampChanged" /> keeps
-    ///         the revision it last read in scratch state. While the revision holds, no stamp changed, so the stage can
-    ///         skip the scan. The read costs a few loads, where the scan walks every chunk.
+    ///         the revision it last read in scratch state. If the revision does not change, no stamp changed, so the
+    ///         stage does not have to do the scan. A read of the revision costs a few loads, but the scan reads each
+    ///         chunk.
     ///     </para>
     ///     <para>
-    ///         The revision only grows. A wake does not advance it.
+    ///         The revision only increases. A wake does not advance it.
     ///     </para>
     /// </remarks>
     public long SleepRevision => _solverScope.World.LifecycleClock.Revision;
@@ -345,8 +348,8 @@ public sealed class AtmosWorldSolverContext
     ///     Gets the number of awake chunks over every simulation.
     /// </summary>
     /// <remarks>
-    ///     The count reads each chunk once and builds no view. A stage with nothing to do for a chunk that stays
-    ///     asleep can skip its run when the count is zero and <see cref="SleepRevision" /> holds.
+    ///     The count reads each chunk one time and builds no view. A stage that has no work for a chunk that stays
+    ///     asleep does not have to run when the count is zero and <see cref="SleepRevision" /> does not change.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The tick has ended.</exception>
     public int AwakeChunkCount
@@ -605,18 +608,18 @@ public sealed class AtmosWorldSolverContext
     ///     Opens a batch of gas and heat transfers between cells.
     /// </summary>
     /// <param name="overdraw">
-    ///     What the batch does when the debits of a cell and gas add up to more than the cell holds. Both values scale
-    ///     the debits. <see cref="AtmosOverdraw.Fail" /> also throws in checked mode.
+    ///     What the batch does when the debits of a cell and gas add up to more than the cell holds. The two values
+    ///     scale the debits. <see cref="AtmosOverdraw.Fail" /> also throws in checked mode.
     /// </param>
     /// <returns>The batch. Call <see cref="AtmosTransferBatch.Apply" /> on it before the stage returns.</returns>
     /// <remarks>
-    ///     A stage has one open batch at a time, and a stage that returns with a batch open throws after it returns.
-    ///     A stage can apply a batch and then begin another. A batch allocates nothing once the world's buffers have
-    ///     grown to the stage's size.
+    ///     A stage has one open batch at a time. If a stage returns with an open batch, the pipeline throws after the
+    ///     stage returns. A stage can apply a batch and then begin another. A batch allocates nothing after the
+    ///     buffers of the world grow to the size of the stage.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="overdraw" /> is not a defined value.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     Called from a thread other than the callback thread, after the tick has ended, or while a batch is open.
+    ///     The call comes from a thread that is not the callback thread, the tick has ended, or a batch is open.
     /// </exception>
     /// <example>
     ///     <code>
@@ -643,15 +646,17 @@ public sealed class AtmosWorldSolverContext
     /// <summary>
     ///     Resolves a world cell to a transfer cell.
     /// </summary>
-    /// <param name="cell">A grid voxel of any simulation of this tick, or a standalone <see cref="GasMixture" />.</param>
-    /// <param name="result">The transfer cell when found; otherwise <see langword="default" />.</param>
+    /// <param name="cell">
+    ///     A grid voxel of any simulation of this tick, or a standalone <see cref="GasMixture" />.
+    /// </param>
+    /// <param name="result">The transfer cell, or <see langword="default" /> when the method does not find it.</param>
     /// <returns>
-    ///     <see langword="true" /> for an air voxel of an existing chunk, or a live mixture. A missing simulation,
-    ///     chunk, or page, a solid or void voxel, and a disposed mixture give <see langword="false" />.
+    ///     <see langword="true" /> for an air voxel of an existing chunk, or a live mixture. A simulation, chunk, or
+    ///     page that does not exist, a solid or void voxel, and a disposed mixture give <see langword="false" />.
     /// </returns>
     /// <remarks>
-    ///     The lookup finds the chunk or page each call, so resolve each cell once per run, outside a hot loop. Worker
-    ///     threads can call it.
+    ///     The lookup finds the chunk or page at each call, so resolve each cell one time in each run, before the hot
+    ///     loop. Worker threads can call it.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The tick has ended.</exception>
     public bool TryGetTransferCell(AtmosCellRef cell, out AtmosTransferCell result)
@@ -731,7 +736,7 @@ public sealed class AtmosWorldSolverContext
 ///     Detached metadata for one registered world solver.
 /// </summary>
 /// <param name="Name">The unique stage name.</param>
-/// <param name="Kind">Whether the stage came from the solver catalog or from a host registration.</param>
+/// <param name="Kind">The source of the stage: the solver catalog or a host registration.</param>
 /// <param name="IsEnabled">Whether the stage participates in subsequent ticks.</param>
 /// <param name="NeighborSelectionKey">The compiled-neighborhood policy key, or <see langword="null" />.</param>
 /// <param name="Interval">How many ticks pass between runs of the stage.</param>

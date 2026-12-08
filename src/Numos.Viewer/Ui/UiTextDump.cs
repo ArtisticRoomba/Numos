@@ -6,19 +6,20 @@ using ImGuiNET;
 namespace Numos.Viewer.Ui;
 
 /// <summary>
-///     Writes the text the viewer drew in the last ImGui frame to the file named by <see cref="EnvironmentVariable" />,
-///     so a test script can find labels and their positions without reading screenshots.
+///     Writes the text that the viewer drew in the last ImGui frame to the file in <see cref="EnvironmentVariable" />.
+///     A test script can then find labels and their positions without screenshots.
 /// </summary>
 /// <remarks>
 ///     Each line is <c>window x y w h owner-name</c> or <c>text x y w h string</c>, in window-client pixels from the
-///     top-left corner. The file is replaced through a <c>.tmp</c> file and a rename, and only when its content
-///     changes. Text comes from glyph quads in the font atlas texture, so a glyph that ImGui clipped by adjusting its
+///     top-left corner. The dump replaces the file through a <c>.tmp</c> file and a rename, and only when its content
+///     changes. The dump reads the text from glyph quads in the font atlas texture, so a glyph that ImGui clipped
+///     through a change to its
 ///     UVs is missing from the dump.
 /// </remarks>
 internal sealed unsafe class UiTextDump
 {
     /// <summary>
-    ///     Environment variable that holds the absolute path of the dump file.
+    ///     The environment variable that contains the absolute path of the dump file.
     /// </summary>
     public const string EnvironmentVariable = "NUMOS_VIEWER_UI_DUMP";
 
@@ -40,7 +41,7 @@ internal sealed unsafe class UiTextDump
 
     /// <summary>
     ///     Returns a dump for the path in <see cref="EnvironmentVariable" />, or <see langword="null" /> when the
-    ///     variable is unset or empty.
+    ///     variable is not set or is empty.
     /// </summary>
     public static UiTextDump? FromEnvironment()
     {
@@ -50,7 +51,8 @@ internal sealed unsafe class UiTextDump
 
     /// <summary>
     ///     Reads the draw data of the frame that ImGui rendered last and writes the dump if it changed. Call it after
-    ///     <c>rlImGui.End</c> and before the next <c>ImGui.NewFrame</c>, while the draw data is still valid.
+    ///     <c>rlImGui.End</c> and before the next <c>ImGui.NewFrame</c>. Only between these two calls is the draw data
+    ///     correct.
     /// </summary>
     public void Capture()
     {
@@ -121,8 +123,8 @@ internal sealed unsafe class UiTextDump
     }
 
     /// <summary>
-    ///     ImGui draws a glyph as vertices a..a+3 with the indices a, a+1, a+2, a, a+2, a+3. Its first vertex carries
-    ///     the glyph's (U0, V0) and its third the glyph's (U1, V1), so the pair names the glyph.
+    ///     ImGui draws a glyph as vertices a..a+3 with the indices a, a+1, a+2, a, a+2, a+3. Its first vertex has the
+    ///     glyph's (U0, V0) and its third vertex has the glyph's (U1, V1), so the pair identifies the glyph.
     /// </summary>
     private void AddGlyphQuads(ImDrawCmd* command, ImDrawVert* vertices, ushort* indices, Vector2 origin)
     {
@@ -196,7 +198,8 @@ internal sealed unsafe class UiTextDump
 
     /// <summary>
     ///     The native <c>ImFontGlyph</c>. ImGui.NET's <see cref="ImFontGlyph" /> gives each bit field of the first
-    ///     word its own <see langword="uint" />, so its size and offsets do not match the native array.
+    ///     word its own <see langword="uint" />, so its length in bytes and its offsets are different from the native
+    ///     array.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeGlyph
@@ -212,7 +215,7 @@ internal sealed unsafe class UiTextDump
         public float U1;
         public float V1;
 
-        // Bit fields Colored:1, Visible:1, Codepoint:30, allocated from the low bit.
+        // The bit fields are Colored:1, Visible:1 and Codepoint:30, from the low bit up.
         public bool Visible => (_bits & 2u) != 0;
 
         public int Codepoint => (int)(_bits >> 2);

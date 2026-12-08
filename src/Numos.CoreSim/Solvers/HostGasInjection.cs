@@ -12,12 +12,13 @@ namespace Numos.CoreSim.Solvers;
 internal static class HostGasInjection
 {
     /// <summary>
-    ///     Injects gas outside a tick (direct API mutations such as explosions or tools).
+    ///     Injects gas between ticks (direct API mutations such as explosions or tools).
     /// </summary>
     /// <remarks>
-    ///     The new temperature blends by the heat capacity of the voxel's composition before the injection. The
-    ///     pressure, heat capacity, and vacuum flag then come from <see cref="DerivedStateRefresh.RefreshVoxel" />, so
-    ///     they hold the bits that a refresh of the chunk gives.
+    ///     The new temperature is the mean of the voxel temperature and the gas temperature, weighted by the heat
+    ///     capacity of the voxel's composition before the injection. The pressure, heat capacity, and vacuum flag then
+    ///     come from <see cref="DerivedStateRefresh.RefreshVoxel" />, so they hold the bits that a refresh of the chunk
+    ///     gives.
     /// </remarks>
     internal static void Inject(
         AtmosChunk chunk, ushort localVoxelIndex, int gasId, Mole moles,

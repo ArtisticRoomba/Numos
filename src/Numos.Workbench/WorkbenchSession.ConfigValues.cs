@@ -12,8 +12,8 @@ public sealed partial class WorkbenchSession
     ///     Reads the <see cref="AtmosConfig" /> members of the project's configuration, in declaration order.
     /// </summary>
     /// <remarks>
-    ///     The gas registry is a collection member, so it is listed read-only with its gas count. Edit gases with
-    ///     <see cref="AddGas" />, <see cref="RemoveGas" />, and the gas component methods.
+    ///     The gas registry is a collection member, so the method lists it as read-only with its gas count. Edit gases
+    ///     with <see cref="AddGas" />, <see cref="RemoveGas" />, and the gas component methods.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open.</exception>
     public IReadOnlyList<WorkbenchStateMember> GetAtmosConfigMembers()
@@ -25,10 +25,12 @@ public sealed partial class WorkbenchSession
     ///     Parses a value and applies it to one <see cref="AtmosConfig" /> member as one recorded configuration change.
     /// </summary>
     /// <param name="member">The member name as declared.</param>
-    /// <param name="value">The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> describes it.</param>
+    /// <param name="value">
+    ///     The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> gives the format.
+    /// </param>
     /// <returns>The member after the change.</returns>
     /// <remarks>
-    ///     The change keeps the gas registry and every solver configuration.
+    ///     The change keeps the gas registry and all solver configurations.
     /// </remarks>
     /// <exception cref="KeyNotFoundException"><see cref="AtmosConfig" /> has no such member.</exception>
     /// <exception cref="ArgumentException">
@@ -53,11 +55,13 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Lists every registered solver configuration key and each key the configuration holds, in ordinal key order.
+    ///     Lists each registered solver configuration key and each key that the configuration holds, in ordinal key
+    ///     order.
     /// </summary>
     /// <remarks>
-    ///     A key the configuration does not hold shows the value its type's default builds. A configuration type
-    ///     registers when code in its assembly first runs, so a key from an assembly that has not run yet is missing.
+    ///     A key that the configuration does not hold shows the value that the default of its type builds. A
+    ///     configuration type registers when code in its assembly first runs, so the list has no key from an assembly
+    ///     that did not run.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open.</exception>
     public IReadOnlyList<WorkbenchSolverConfiguration> GetSolverConfigurations()
@@ -70,13 +74,17 @@ public sealed partial class WorkbenchSession
     /// </summary>
     /// <param name="key">The solver configuration key.</param>
     /// <param name="member">The member name as declared.</param>
-    /// <param name="value">The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> describes it.</param>
+    /// <param name="value">
+    ///     The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> gives the format.
+    /// </param>
     /// <returns>The member after the change.</returns>
     /// <remarks>
-    ///     When the configuration holds no entry under <paramref name="key" />, the change adds the registered default
+    ///     When the configuration holds no entry with <paramref name="key" />, the change adds the registered default
     ///     with the one member changed.
     /// </remarks>
-    /// <exception cref="KeyNotFoundException">No type is registered under <paramref name="key" />, or it has no such member.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     No type is registered under <paramref name="key" />, or it has no such member.
+    /// </exception>
     /// <exception cref="ArgumentException">
     ///     The text does not parse for the member's type, or the value is outside the member's <c>[Range]</c>.
     /// </exception>
@@ -104,17 +112,17 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Removes the solver configuration entry under a key as one recorded configuration change, so the stages that
+    ///     Removes the solver configuration entry with a key as one recorded configuration change, so the stages that
     ///     read it use their defaults.
     /// </summary>
     /// <param name="key">The solver configuration key.</param>
     /// <returns>
-    ///     <see langword="true" /> when the configuration held an entry. Without one the method changes and records
+    ///     <see langword="true" /> when the configuration held an entry. If it did not, the method changes and records
     ///     nothing.
     /// </returns>
     /// <remarks>
-    ///     Removal also drops members that tools cannot edit, such as a list of reactions. <see cref="ResetConfiguration" />
-    ///     keeps those.
+    ///     The removal also discards members that tools cannot edit, such as a list of reactions.
+    ///     <see cref="ResetConfiguration" /> keeps those.
     /// </remarks>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new configuration.</exception>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
@@ -137,11 +145,11 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Lists every registered gas component key, in ordinal order.
+    ///     Lists each registered gas component key, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     A component type registers when code in its assembly first runs, so a key from an assembly that has not run
-    ///     yet is missing.
+    ///     A component type registers when code in its assembly first runs, so the list has no key from an assembly
+    ///     that did not run.
     /// </remarks>
     public IReadOnlyList<string> GetGasComponentKeys()
     {
@@ -149,7 +157,7 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Reads the components a gas holds, in the registry's order.
+    ///     Reads the components that a gas holds, in the order of the registry.
     /// </summary>
     /// <param name="gasId">The registered gas id.</param>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
@@ -167,8 +175,10 @@ public sealed partial class WorkbenchSession
     /// <param name="key">The gas component key.</param>
     /// <returns>The new component.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
-    /// <exception cref="KeyNotFoundException">No component type is registered under <paramref name="key" />.</exception>
-    /// <exception cref="ArgumentException">The gas already holds a component under <paramref name="key" />.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     No component type is registered under <paramref name="key" />.
+    /// </exception>
+    /// <exception cref="ArgumentException">The gas holds a component with the key <paramref name="key" />.</exception>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new registry.</exception>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public WorkbenchComponentState AddGasComponent(int gasId, string key)
@@ -192,14 +202,18 @@ public sealed partial class WorkbenchSession
     /// <param name="gasId">The registered gas id.</param>
     /// <param name="key">The gas component key.</param>
     /// <param name="member">The member name as declared.</param>
-    /// <param name="value">The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> describes it.</param>
+    /// <param name="value">
+    ///     The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> gives the format.
+    /// </param>
     /// <returns>The member after the change.</returns>
     /// <remarks>
-    ///     The session checks the member's <c>[Range]</c>. Numos stores a component as given, so a component without a
-    ///     range takes any value that parses.
+    ///     The session makes sure that the value is in the <c>[Range]</c> of the member. Numos stores a component as
+    ///     given, so a component without a range accepts all values that parse.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
-    /// <exception cref="KeyNotFoundException">The gas holds no component under <paramref name="key" />, or it has no such member.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     The gas holds no component with the key <paramref name="key" />, or the component has no such member.
+    /// </exception>
     /// <exception cref="ArgumentException">
     ///     The text does not parse for the member's type, or the value is outside the member's <c>[Range]</c>.
     /// </exception>
@@ -232,7 +246,8 @@ public sealed partial class WorkbenchSession
     /// <param name="gasId">The registered gas id.</param>
     /// <param name="key">The gas component key.</param>
     /// <returns>
-    ///     <see langword="true" /> when the gas held the component. Without one the method changes and records nothing.
+    ///     <see langword="true" /> when the gas held the component. If it did not, the method changes and records
+    ///     nothing.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new registry.</exception>
@@ -260,7 +275,9 @@ public sealed partial class WorkbenchSession
     ///     Applies edits in order to the project's configuration as one recorded configuration change.
     /// </summary>
     /// <param name="edits">The edits. A later edit sees the result of the earlier ones.</param>
-    /// <returns><see langword="true" /> when the list held an edit. An empty list changes and records nothing.</returns>
+    /// <returns>
+    ///     <see langword="true" /> when the list held an edit. An empty list changes and records nothing.
+    /// </returns>
     /// <remarks>
     ///     The change is all or nothing. When an edit throws or the world rejects the result, the configuration keeps
     ///     its values from before the first edit, and the timeline records nothing.
@@ -288,7 +305,7 @@ public sealed partial class WorkbenchSession
             });
     }
 
-    // ApplyConfigChange logs a rejection itself, so only the other failures are logged here.
+    // ApplyConfigChange writes a rejection to the log, so this method writes only the other failures to the log.
     private T GuardConfig<T>(string action, Func<T> body)
     {
         try

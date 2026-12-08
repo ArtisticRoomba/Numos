@@ -10,39 +10,43 @@ using Numos.Maths;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Applies sparse cell-to-cell transport across explicit links from a snapshot taken at the start of the run, with
-///     shared per-cell limits.
+///     Applies sparse cell-to-cell transport across explicit links from a snapshot of the cells at the start of the
+///     run, with shared per-cell limits.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         The stage reads its links from the compiled topology, in canonical order. The world sorts that list, so the
-///         result does not depend on the order in which the host created the links. Numos calculates all requests
-///         before it changes any cell. All outgoing requests for one cell and species share the same availability
+///         result does not change with the order in which the host made the links. Numos calculates all requests
+///         before it changes a cell. All outgoing requests for one cell and species share the same availability
 ///         limiter.
 ///     </para>
 ///     <para>
-///         A link is a duct. It carries mass and the energy that mass holds, never momentum.
+///         A link is a duct. It moves mass and the energy in that mass, but not momentum.
 ///         Gas requests scale with the link's area fraction, so a half-open hatch moves half of what a full face
-///         moves under the same pressure difference.
+///         moves at the same pressure difference.
 ///         They also scale by <see cref="VoxelPermeability.FaceFactor" /> of the two endpoints' permeabilities.
 ///         A mixture cell counts as open, and the endpoints' blocked faces do not apply to a link.
-///         Conduction through <see cref="ExplicitLinkFlags.ThermalTransport" /> is not scaled.
+///     </para>
+///     <para>
+///         The stage does not scale conduction through <see cref="ExplicitLinkFlags.ThermalTransport" />.
 ///         The conductance law is a heat-capacity-bounded relaxation and not an area-based flux.
-///         Shrinking it with the opening is a separate modeling question.
+///         A decrease of the conductance with the opening is a different question of the model.
 ///     </para>
 ///     <para>
 ///         An endpoint can be a standalone mixture cell with its own volume.
-///         Each endpoint computes its pressure from its own <c>R / V</c>.
+///         Each endpoint calculates its pressure from its own <c>R / V</c>.
 ///         Bulk flow between unequal volumes moves <c>coeff · ΔP / (R · T) · V_h</c> moles, where
 ///         <c>V_h = 2 / (1 / V1 + 1 / V2)</c> is the harmonic mean of the two volumes.
-///         That count equalizes the pressures exactly when <c>coeff</c> is 0.5.
+///         That count makes the two pressures fully equal when <c>coeff</c> is 0.5.
 ///         A link between two grid voxels keeps the single-volume expression, because <c>2 / (2 / V)</c> does not
-///         round back to <c>V</c> in every case.
-///         Species diffusion keeps the configured voxel spacing.
-///         Its rate for a mixture cell scales by the ratio of the voxel volume to the cell volume, so unequal cells
-///         settle on equal concentration and not on equal moles.
-///         Both directions of such a link share one per-edge cap, so the cap cannot move that equilibrium.
-///         A link between two grid voxels keeps the separate cap per side.
+///         round to <c>V</c> in all conditions.
+///     </para>
+///     <para>
+///         Species diffusion uses the configured distance between voxels.
+///         For a mixture cell, its rate scales by the ratio of the voxel volume to the cell volume. Thus, cells of
+///         unequal volume become stable at equal concentration, not at equal moles.
+///         The two directions of such a link share one per-edge cap, so the cap cannot move that equilibrium.
+///         A link between two grid voxels keeps a different cap for each side.
 ///         Thermal conductance has no volume term.
 ///     </para>
 ///     <para>
@@ -54,8 +58,9 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 {
     private readonly Dictionary<AtmosCellRef, int> _cellIndices = [];
 
-    // Each grid chunk on a link, keyed by simulation index and chunk position. The two ends of a link alternate
-    // between two chunks, so the last two keys are kept apart from the map.
+    // This map holds the slot of each grid chunk on a link, with the simulation index and chunk position as its key.
+    // The two ends of a link usually are in two chunks, so the class keeps the last two keys in their own fields,
+    // not in the map.
     private readonly Dictionary<(int Simulation, Int3 Position), int> _chunkIndices = [];
     private (int Simulation, Int3 Position) _lastChunkKey;
     private (int Simulation, Int3 Position) _previousChunkKey;
@@ -64,25 +69,26 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 
     private TransportConfig? _config;
 
-    // Each run refills the leading entries from its own topology, so the stage keeps no topology between runs.
-    // The run clears the cells before it returns, so no tick view outlives the tick.
-    // The buffers only grow, so a run allocates only when its link count passes the largest count so far.
+    // Each run fills the first entries again from its own topology, so the stage keeps no topology between runs.
+    // The run clears the cells before it returns, so no tick view stays after the tick.
+    // The buffers only increase in size, so a run allocates memory only when its link count is more than the
+    // largest count until then.
     private ResolvedLink[] _links = [];
     private Endpoint[] _cells = [];
 
-    // The first cell of each grid chunk in the cell table.
+    // This array holds the first cell of each grid chunk in the cell table.
     private int[] _chunkCells = [];
 
-    // For each grid cell, the next cell of the same chunk in the cell table, or -1. Each chunk's list starts at its
-    // entry in _chunkCells and ends at its entry in _chunkTails.
+    // This array holds, for each grid cell, the next cell of the same chunk in the cell table, or -1. Each chunk's
+    // list starts at its entry in _chunkCells and stops at its entry in _chunkTails.
     private int[] _nextChunkCell = [];
     private int[] _chunkTails = [];
 
-    // The version of each grid chunk just before the batch applies, by chunk slot.
+    // This array holds the version of each grid chunk immediately before the batch applies, at the slot of the chunk.
     private AtmosChunkVersion[] _chunkVersions = [];
 
     /// <summary>
-    ///     Solves every link that carries the capability once, and commits each cell on those links once.
+    ///     Solves each link that has the capability one time, and commits each cell on those links one time.
     /// </summary>
     /// <param name="context">The context of the stage's run.</param>
     /// <remarks>
@@ -92,9 +98,9 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Solve(AtmosWorldSolverContext context)
     {
-        // A world without links still runs the stage on every tick. The empty case returns here, so it does not pay
-        // for the large stack frame of the resolve loop. The probe is dead after the test, so the frame here holds
-        // only the stage, the context, and the edges.
+        // A world without links runs the stage at each interval too. The empty case returns here, so it does not use
+        // the large stack frame of the resolve loop. The JIT does not keep the probe after the test, so the frame
+        // here holds only the stage, the context, and the edges.
         AtmosOwnedEdgeEnumerable edges = context.Topology.GetOwnedEdges();
         AtmosOwnedEdgeEnumerable.Enumerator probe = edges.GetEnumerator();
         if (probe.MoveNext())
@@ -122,7 +128,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         _previousChunk = -1;
         try
         {
-            // A world with no simulation still has links between standalone mixtures.
+            // A world with no simulation can have links between standalone mixtures.
             AtmosSolverGasMixtures mixtures = context.GasMixtures;
             foreach (AtmosNeighborEdge link in edges)
             {
@@ -152,8 +158,6 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             if (edgeCount == 0 || config.GasPropertyCount == 0)
                 return;
 
-            // A link with no area fraction of its own takes the configured default on each run, so a configuration
-            // change resizes every such link without a change to the topology.
             if (_chunkVersions.Length < chunkCount)
                 _chunkVersions = new AtmosChunkVersion[Math.Max(4, chunkCount * 2)];
 
@@ -166,6 +170,8 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                 _nextChunkCell,
                 _chunkVersions,
                 config,
+                // A link with no area fraction of its own uses the configured default on each run. Thus,
+                // a configuration change resizes each such link with no change to the topology.
                 config.DefaultLinkAreaFraction,
                 context.DeltaTime,
                 thermalStepScale,
@@ -307,7 +313,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Adds the chunk of a new grid cell to <see cref="_chunkCells" /> when no earlier cell is in it.
+    ///     Adds the chunk of a new grid cell to <see cref="_chunkCells" /> when no previous cell is in it.
     /// </summary>
     /// <returns>The chunk's slot in <see cref="_chunkCells" />.</returns>
     private int AddChunk(AtmosCellRef cell, int cellIndex, ref int chunkCount)
@@ -341,11 +347,11 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 
     /// <summary>
     ///     Copies the available moles, validated temperature, heat capacity, and air flag of each cell, so the link
-    ///     passes need no storage view.
+    ///     passes do not have to open a storage view.
     /// </summary>
     /// <remarks>
-    ///     Nothing writes a cell before <see cref="AtmosTransferBatch.Apply" />, and each cell appears once in the
-    ///     table, so the copies match the storage until the batch commits.
+    ///     No code writes a cell before <see cref="AtmosTransferBatch.Apply" />, and each cell is in the table one
+    ///     time, so the copies agree with the storage until the batch commits.
     /// </remarks>
     private static void CaptureCells(
         Endpoint[] cells,
@@ -358,7 +364,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     {
         Array.Clear(available, 0, checked(cellCount * gasCount));
 
-        // A grid chunk's cells read each column once, gas-major. Each cell still sums its heat capacity in column
+        // The cells of a grid chunk read each column one time, gas-major. Each cell adds its heat capacity in column
         // order.
         foreach (int first in chunkCells)
         {
@@ -533,7 +539,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                         secondMoles, secondPressure, secondTemperature, diffusivity, voxelEdge, config, deltaTime);
                 }
 
-                // Scale after the per-edge diffusion cap so a narrow link never asks for more than a full face would.
+                // Scale after the per-edge diffusion cap, so a narrow link does not request more than a full face can.
                 forward = MathF.Max(0f, forward) * areaFraction;
                 reverse = MathF.Max(0f, reverse) * areaFraction;
                 forwardRequests[edgeOffset + gasId] = forward;
@@ -558,18 +564,19 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             SpeciesDiffusionKernel.EnvironmentFactor(config, sourcePressure, sourceTemperature, voxelEdge);
 
         // DiffusedMoles applies the Cartesian solver's per-edge stability cap.
-        // A cell may have any number of explicit neighbors.
-        // The shared availability limiter scales their combined requests again when they exceed the source.
+        // A cell can have an unlimited number of explicit neighbors.
+        // The shared availability limiter scales the sum of their requests again when that sum is more than the source.
         return TransportPhysics.DiffusedMoles(referenceDiffusivity, environmentFactor, sourceMoles, deltaTime);
     }
 
     /// <summary>
-    ///     Returns the uncapped fraction of one gas that a link endpoint would send through the link in one stage run.
+    ///     Returns the fraction of one gas that a link endpoint sends through the link in one stage run,
+    ///     before the cap.
     /// </summary>
     /// <remarks>
     ///     The fraction is <see cref="TransportPhysics.DiffusedMoles" /> before its cap, divided by the source
     ///     moles.
-    ///     <paramref name="volumeScale" /> turns the voxel rate into the rate of a cell with its own volume.
+    ///     <paramref name="volumeScale" /> converts the voxel rate into the rate of a cell with its own volume.
     /// </remarks>
     private static Scalar CalculateDiffusionFraction(
         Mole sourceMoles,
@@ -592,13 +599,15 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Returns the factor that keeps both diffusion fractions of a link within the per-edge cap of one seventh.
+    ///     Returns the factor that keeps the two diffusion fractions of a link at or below the per-edge cap of
+    ///     one seventh.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Both directions get the same factor, so the cap keeps their ratio. The net flow is then zero exactly
-    ///         when the two cells have equal concentration. A separate cap per side would clip only the small cell's
-    ///         outflow. A canister much smaller than a voxel would then settle at a higher pressure than the voxel.
+    ///         The two directions use the same factor, so the cap keeps their ratio. Then the net flow is zero only
+    ///         when the two cells have equal concentration. With a different cap for each side, only the outflow of the
+    ///         small cell decreases. Then a canister much smaller than a voxel becomes stable at a higher pressure than
+    ///         the voxel.
     ///     </para>
     ///     <para>
     ///         With the factor applied, each fraction is at most one seventh. One run then closes at most two sevenths
@@ -654,10 +663,10 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     ///     Appends each link's moves and conducted heat to the batch, in edge order.
     /// </summary>
     /// <remarks>
-    ///     Each edge moves its forward requests of every gas from the first cell to the second, then its reverse
-    ///     requests back. The requests are what each cell asks to send. The batch scales all requests of one cell and
-    ///     gas by the same factor when they add up to more than the cell holds, so no edge is favored by its place in
-    ///     the order.
+    ///     Each edge moves its forward requests of each gas from the first cell to the second, then its reverse
+    ///     requests to the first cell. Each request is the quantity that a cell tries to send. When the requests of
+    ///     one cell and gas are more than the cell holds, the batch scales all of them by the same factor. Thus, the
+    ///     position of an edge in the order does not give it more gas.
     /// </remarks>
     private static void AppendTransfers(
         ReadOnlySpan<ResolvedLink> edges,
@@ -683,7 +692,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             if (!movesGas && conductance <= 0f)
                 continue;
 
-            // The cells live on the stack. A copy in the cell table would cost a GC write barrier per reference.
+            // The cells are on the stack. A copy in the cell table adds a GC write barrier for each reference.
             AtmosTransferCell firstCell = first.CreateTransferCell();
             AtmosTransferCell secondCell = second.CreateTransferCell();
             if (movesGas)
@@ -696,9 +705,10 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             if (conductance <= 0f)
                 continue;
 
-            // For each endpoint, C / sum(G) bounds its total scaled incident conductance by that cell's heat capacity.
-            // Applying the smaller endpoint scale keeps every edge equal and opposite.
-            // Edge order then does not matter.
+            // For each endpoint, C / sum(G) limits the total of its scaled incident conductances to the heat capacity
+            // of that cell.
+            // The smaller endpoint scale keeps each edge equal and opposite.
+            // Thus, the edge order has no effect on the result.
             Scalar64 scale = TransportPhysics.ConductionStepScale(
                 first.HeatCapacity,
                 incidentThermalConductance[edge.First],
@@ -712,14 +722,14 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Resets the sleep timer of each awake grid chunk that the batch wrote, which the batch shows by an advanced
-    ///     <see cref="AtmosSolverChunk.Version" />.
+    ///     Resets the sleep timer of each awake grid chunk that the batch wrote. A changed
+    ///     <see cref="AtmosSolverChunk.Version" /> shows such a chunk.
     /// </summary>
     /// <remarks>
     ///     The batch wakes a sleeping chunk only when a cell that moves gas changed a stored value, so a chunk that
-    ///     only conducts can stay asleep. An awake chunk only resets its timer, because a wake also rebuilds the
-    ///     active-air index and advances the air topology version. The euler-flow stage would then rebuild the face
-    ///     geometry of that chunk on its next run.
+    ///     only conducts can stay asleep. An awake chunk only resets its timer, because a wake also builds the
+    ///     active-air index again and increases the air topology version. Then the euler-flow stage builds the face
+    ///     geometry of that chunk again on its next run.
     /// </remarks>
     private static void ResetSleepTimers(
         Endpoint[] cells, ReadOnlySpan<int> chunkCells, AtmosChunkVersion[] versionsBefore)
@@ -735,13 +745,14 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Returns the factor that turns the voxel-based diffusion rate into the rate of a cell with another volume.
+    ///     Returns the factor that converts the voxel-based diffusion rate into the rate of a cell with a
+    ///     different volume.
     /// </summary>
     /// <remarks>
-    ///     The diffusion rate comes from Fick's law on a voxel, where the source concentration is its moles over the
+    ///     The diffusion rate is from Fick's law on a voxel, where the source concentration is its moles divided by the
     ///     voxel volume. A cell of volume <c>V</c> holds the same moles at <c>V_voxel / V</c> times the
-    ///     concentration, so its rate scales by that ratio. Without it, two cells of unequal volume would settle on
-    ///     equal moles and not on equal concentration. A grid voxel returns one.
+    ///     concentration, so its rate scales by that ratio. Without this factor, two cells of unequal volume become
+    ///     stable at equal moles, not at equal concentration. For a grid voxel, the method returns one.
     /// </remarks>
     private static Scalar DiffusionVolumeScale(TransportConfig config, in Endpoint endpoint)
     {
@@ -759,11 +770,12 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Returns the <c>R / V_h</c> that turns a pressure difference into a bulk mole count.
+    ///     Returns the <c>R / V_h</c> that converts a pressure difference into a bulk mole count.
     /// </summary>
     /// <remarks>
     ///     <c>V_h = 2 / (1 / V1 + 1 / V2)</c> is the harmonic mean of the volumes, so <c>R / V_h</c> is the mean of the
-    ///     two <c>R / V</c>. A link between grid voxels returns the configured coefficient untouched.
+    ///     two <c>R / V</c>. For a link between grid voxels, the method returns the configured coefficient with no
+    ///     change.
     /// </remarks>
     private static PascalPerMoleKelvin BulkPressureCoefficient(
         TransportConfig config,
@@ -786,7 +798,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     One link whose two endpoints resolved in this run, with the index of each endpoint in the cell table.
+    ///     One link with two endpoints that resolved in this run, with the index of each endpoint in the cell table.
     /// </summary>
     private readonly record struct ResolvedLink(int First, int Second, ExplicitLinkFlags Flags, float? AreaFraction);
 
@@ -795,12 +807,14 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     /// </summary>
     /// <remarks>
     ///     <see cref="CellVolume" /> is the mixture cell's own volume and zero for a grid voxel, which has the
-    ///     configured voxel volume. The physics keys on that volume, as the pool keeps a live cell's volume positive.
+    ///     configured voxel volume. The physics uses that volume to find the cell type, because the pool keeps the
+    ///     volume of an allocated cell positive.
     ///     <see cref="CaptureCells" /> fills the other fields at the start of the pass.
     /// </remarks>
     private struct Endpoint
     {
-        // An endpoint lives in a cell table that a run clears before it returns, so the views never outlive the tick.
+        // An endpoint is in a cell table that a run clears before it returns, so the views do not stay after
+        // the tick.
         private readonly AtmosSolverChunk _chunk;
         private readonly AtmosSolverGasMixturePage _page;
         private readonly bool _isGasMixture;
@@ -836,16 +850,16 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         internal Kelvin Temperature;
 
         /// <summary>
-        ///     The heat capacity, summed in channel order with
+        ///     The heat capacity, added in channel order with
         ///     <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />.
         /// </summary>
         /// <remarks>
-        ///     The pass computes it from the moles and does not read the heat-capacity cache.
+        ///     The pass calculates it from the moles and does not read the heat-capacity cache.
         /// </remarks>
         internal JoulePerKelvin HeatCapacity;
 
         /// <summary>
-        ///     Whether the cell is air, and not solid or void.
+        ///     <see langword="true" /> if the cell is air, and not solid or void.
         /// </summary>
         internal bool CanTransport;
 
@@ -860,7 +874,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             return _isGasMixture ? new AtmosTransferCell(_page, Voxel) : new AtmosTransferCell(_chunk, Voxel);
         }
 
-        // Each access opens a new view and checks the tick scope, so the link passes read the captured fields.
+        // Each access opens a new view and examines the tick scope, so the link passes read the captured fields.
         internal readonly CellStorage Storage =>
             _isGasMixture ? new CellStorage(_page) : new CellStorage(_chunk);
     }

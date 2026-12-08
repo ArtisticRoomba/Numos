@@ -153,7 +153,7 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     public MetrePerSecond VelocityFloor { get; init; } = 0.005f;
 
     /// <summary>
-    ///     The speed below which movement does not prevent sleep in a chunk, in metres per second (m/s).
+    ///     The lowest voxel speed that keeps a chunk awake, in metres per second (m/s).
     /// </summary>
     /// <remarks>
     ///     <para>

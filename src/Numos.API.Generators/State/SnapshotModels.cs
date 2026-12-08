@@ -86,8 +86,8 @@ internal enum RestoreMode
 /// <param name="Id">The wire id, hashed from <paramref name="Name" />.</param>
 /// <param name="Accessibility">The generated member's accessibility keyword.</param>
 /// <param name="IsAdapter">
-///     Whether the live member is a property with no backing field. Its value is taken as returned, and given back to
-///     its setter.
+///     <see langword="true" /> if the live member is a property with no backing field. The snapshot reads the value
+///     that the getter returns, and gives it back to the setter.
 /// </param>
 /// <param name="Assignable">Whether the snapshot can assign the live member.</param>
 /// <param name="Shape">The member type's shape, used when it's copied by value.</param>
@@ -173,7 +173,7 @@ internal sealed record SnapshotDeclaration(
 /// <param name="Id">The wire id, hashed from the unescaped snapshot member name.</param>
 /// <param name="Accessibility">The generated member's accessibility keyword.</param>
 /// <param name="Kind">How the member is captured.</param>
-/// <param name="IsAdapter">Whether the live member is a property with no backing field.</param>
+/// <param name="IsAdapter"><see langword="true" /> if the live member is a property with no backing field.</param>
 /// <param name="Shape">The snapshot member's shape, which also names its codec.</param>
 /// <param name="ElementType">The list element type for list members, or empty.</param>
 /// <param name="IsReference">Whether the snapshot member needs a non-null initializer.</param>

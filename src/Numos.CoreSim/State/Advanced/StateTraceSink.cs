@@ -219,7 +219,7 @@ internal struct StateTraceSink : IStateSink
 
     /// <summary>
     ///     Gets the element type for <typeparamref name="T" />, or <see cref="StateTraceElementType.Unknown" /> for one
-    ///     that isn't a primitive. An enum gets the type of its underlying value.
+    ///     that is not a primitive. An enum gets the type of its underlying value.
     /// </summary>
     public static StateTraceElementType ElementTypeOf<T>()
     {

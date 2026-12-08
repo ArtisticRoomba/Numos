@@ -443,8 +443,8 @@ public sealed class AtmosChunkWriterTests
     public void HeatIntoASleepingChunk_KeepsItAsleepWithCurrentCaches(bool onWorker, double joules)
     {
         // 100 J changes the temperature of the 2 mol voxel at 320 K, and 1e-9 J moves it by less than one float step.
-        // Neither wakes the chunk. A wake on heat would let two face-adjacent chunks with a temperature difference keep
-        // waking each other, so a 3×3×3 block after a blast never fell asleep.
+        // Neither wakes the chunk. A wake on heat let two face-adjacent chunks with a temperature difference keep
+        // waking each other. As a result, a 3×3×3 block after a blast never fell asleep.
         using var world = CreateWorld(out var simulation, out var handle);
         simulation.SleepChunk(handle);
         AtmosCommitDiagnostics done = default;
@@ -853,8 +853,8 @@ public sealed class AtmosChunkWriterTests
         }
     }
 
-    // The single-gas overload builds a column span with the delta in the gas's column and zero elsewhere, so a fire
-    // stage that uses it stores the bits a span commit stores.
+    // The single-gas overload builds a column span with the delta in the gas's column and zero in the other columns.
+    // Thus a fire stage that uses it stores the bits that a span commit stores.
     [TestCase(-2f, 0.0, false, TestName = "GasVoxelApply_MatchesSpanVoxelApply(drain to vacuum)")]
     [TestCase(-1f, 500.0, false, TestName = "GasVoxelApply_MatchesSpanVoxelApply(burn)")]
     [TestCase(0.5f, 1000.0, false, TestName = "GasVoxelApply_MatchesSpanVoxelApply(gas and heat)")]
@@ -919,8 +919,8 @@ public sealed class AtmosChunkWriterTests
 
     /// <summary>
     ///     Commits one delta per gas and an energy to <see cref="GasVoxel" /> through <c>Apply</c> or one of the
-    ///     <c>ApplyVoxel</c> overloads, unchecked, and returns the bits of every voxel's moles, temperature, heat capacity, pressure,
-    ///     and vacuum flag.
+    ///     <c>ApplyVoxel</c> overloads, unchecked. It returns the bits of the moles, temperature, heat capacity,
+    ///     pressure, and vacuum flag of every voxel.
     /// </summary>
     private static (uint[] Bits, AtmosCommitDiagnostics Done) CommitGasVoxel(
         CommitMode mode, float delta0, float delta1, double energy, bool negativeZero)

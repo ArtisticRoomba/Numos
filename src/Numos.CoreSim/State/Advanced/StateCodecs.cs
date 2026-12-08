@@ -401,7 +401,7 @@ public static class StateCodecs
     }
 
     /// <summary>
-    ///     Codec for a whole <see cref="Numos.CoreSim.GasRegistry" />, written as a count followed by each gas's
+    ///     Codec for a full <see cref="Numos.CoreSim.GasRegistry" />, written as a count followed by each gas's
     ///     <see cref="GasProperties" /> fields in gas-ID order, then each gas's components in gas-ID order.
     /// </summary>
     /// <remarks>
@@ -411,11 +411,11 @@ public static class StateCodecs
     ///         index of a gas is its ID.
     ///     </para>
     ///     <para>
-    ///         The components of a gas are a count, then for each component in ordinal key order its key, its schema
-    ///         fingerprint, and its state. They are keyed and not typed fields, because their types are known only at
-    ///         run time. The reader finds each key in <see cref="StateReader.GasComponents" />, or in the registrations
-    ///         of the generated module initializers when the reader has none. It rejects a fingerprint that is
-    ///         different from the fingerprint of the registered type.
+///         The components of a gas are a count, then for each component in ordinal key order its key, its schema
+///         fingerprint, and its state. The codec writes them with keys and not as typed fields, because Numos knows
+///         their types only at run time. The reader finds each key in <see cref="StateReader.GasComponents" />, or in
+///         the registrations of the generated module initializers when the reader has none. It rejects a fingerprint
+///         that is different from the fingerprint of the registered type.
     ///     </para>
     /// </remarks>
     public readonly struct GasRegistry : IStateCodec<Numos.CoreSim.GasRegistry>
@@ -459,8 +459,8 @@ public static class StateCodecs
 
         /// <inheritdoc />
         /// <exception cref="InvalidDataException">
-        ///     Two gases share a name, the component keys of a gas are out of order, or a component's schema fingerprint
-        ///     differs from its registered type's.
+        ///     Two gases share a name, the component keys of a gas are out of order, or the schema fingerprint of a
+        ///     component is different from the fingerprint of its registered type.
         /// </exception>
         /// <exception cref="NotSupportedException">A component key has no registered type.</exception>
         /// <exception cref="InvalidOperationException">
@@ -733,17 +733,20 @@ public static class StateCodecs
     }
 
     /// <summary>
-    ///     Codec for an ordered sequence of primitives (other than <see langword="bool" />) or enums over them, written
-    ///     like <see cref="List{TList, T, TCodec}" /> but as one block through <see cref="IStateSink.WriteElements" />.
+    ///     Codec for an ordered list of primitives (other than <see langword="bool" />) or enums of those primitives,
+    ///     written like <see cref="List{TList, T, TCodec}" /> but as one block through
+    ///     <see cref="IStateSink.WriteElements" />.
     /// </summary>
     /// <typeparam name="TList">The declared collection type.</typeparam>
     /// <typeparam name="T">The primitive or enum element type.</typeparam>
-    /// <typeparam name="TCodec">The element codec, which orders elements the same way it would in a plain list.</typeparam>
+    /// <typeparam name="TCodec">
+    ///     The element codec, which orders elements in the same way as in a plain list.
+    /// </typeparam>
     /// <remarks>
-    ///     The bytes and the hash are identical to <see cref="List{TList, T, TCodec}" />. An enum element writes its
-    ///     underlying value either way, and a read does not check it against the named members. The generator picks
-    ///     this codec for primitive and enum elements, because per-voxel chunk arrays go through it on every checkpoint
-    ///     hash. Booleans stay on the per-element path, so the stored byte is always 0 or 1.
+    ///     The bytes and the hash are the same as those of <see cref="List{TList, T, TCodec}" />. An enum element
+    ///     writes its underlying value in the two codecs, and a read does not examine it against the named members. The
+    ///     generator selects this codec for primitive and enum elements, because per-voxel chunk arrays go through it
+    ///     on each checkpoint hash. Booleans stay on the per-element path, so the stored byte is always 0 or 1.
     /// </remarks>
     public readonly struct UnmanagedList<TList, T, TCodec> : IStateCodec<TList>
         where TList : IReadOnlyList<T>

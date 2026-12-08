@@ -20,7 +20,9 @@ public readonly record struct VoxelGasSnapshot(
 /// <param name="ChunkPosition">Grid position of the source chunk.</param>
 /// <param name="LocalIndex">Local voxel index within the chunk.</param>
 /// <param name="RoomId">ID of the voxel's room.</param>
-/// <param name="BlockedFaces">The voxel's blocked faces. Always <see cref="VoxelFaces.None" /> for a solid or void voxel.</param>
+/// <param name="BlockedFaces">
+///     The voxel's blocked faces. Always <see cref="VoxelFaces.None" /> for a solid or void voxel.
+/// </param>
 /// <param name="Permeability">
 ///     The voxel's permeability, in (0, 1]. Always <see cref="VoxelPermeability.Open" /> for a solid or void voxel.
 /// </param>

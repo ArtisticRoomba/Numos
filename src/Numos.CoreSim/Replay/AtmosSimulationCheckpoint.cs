@@ -12,15 +12,15 @@ namespace Numos.CoreSim.Replay;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Time, configuration, and the solver pipeline belong to the world, so they live in the containing world
-///         checkpoint rather than here. Restore uses this data with an existing compatible simulation, so host
-///         integrations and custom solver implementations stay in place. The checkpoint excludes delegates,
-///         detached mixture identity, presentation state, and other host-owned state. It includes the simulation's
-///         <c>[SimulationComponent]</c> state in <see cref="SimulationComponents" />.
+///         Time, configuration, and the solver pipeline are part of the world, so they are in the world checkpoint that
+///         contains this one, not here. Restore uses this data with an existing compatible simulation, so host
+///         integrations and custom solver implementations stay where they are. The checkpoint does not include
+///         delegates, detached mixture identity, presentation state, and other host-owned state. It includes the
+///         simulation's <c>[SimulationComponent]</c> state in <see cref="SimulationComponents" />.
 ///     </para>
 ///     <para>
-///         Generated from the kernel's <see cref="NumosSerializeAttribute" /> members. The chunk list is capture-only:
-///         restoring replaces the kernel's chunks wholesale, which the kernel does itself.
+///         The generator makes this type from the kernel's <see cref="NumosSerializeAttribute" /> members. The chunk
+///         list is capture-only: a restore replaces all of the kernel's chunks, and the kernel does that work.
 ///     </para>
 /// </remarks>
 [NumosSnapshotOf(typeof(AtmosKernel))]
@@ -39,7 +39,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     Identifies the structural and deterministic-math contract required to restore this data.
     /// </summary>
     /// <remarks>
-    ///     The version history is in <c>docs/deterministic_replay.md</c>, next to the format history.
+    ///     The version history is in <c>docs/deterministic_replay.md</c>, adjacent to the format history.
     /// </remarks>
     public const int CurrentCompatibilityVersion = 7;
 
@@ -64,11 +64,12 @@ public sealed partial class AtmosSimulationCheckpoint
     public int CompatibilityVersion { get; private set; } = CurrentCompatibilityVersion;
 
     /// <summary>
-    ///     Gets the state of every simulation component the simulation held, in ordinal key order.
+    ///     Gets the state of each simulation component that the simulation had, in ordinal key order.
     /// </summary>
     /// <remarks>
-    ///     A restore writes each entry into the receiving simulation's component in place, creates a missing one from
-    ///     the component catalog, and drops a component the list lacks. Every key must be registered there.
+    ///     A restore writes each entry into the receiving simulation's component in place, makes a missing component
+    ///     from the component catalog, and removes a component that the list does not contain. The component catalog
+    ///     must contain each key.
     /// </remarks>
     [NumosSerialize]
     public IReadOnlyList<AtmosComponentCheckpoint> SimulationComponents
@@ -83,9 +84,11 @@ public sealed partial class AtmosSimulationCheckpoint
     public long PayloadBytes => Chunks.Sum(static chunk => chunk.PayloadBytes);
 
     /// <summary>
-    ///     Computes a digest of this grid state without accessing a live simulation.
+    ///     Computes a digest of this grid state without access to a live simulation.
     /// </summary>
-    /// <returns>A non-cryptographic XxHash3 64-bit digest, for divergence detection rather than authentication.</returns>
+    /// <returns>
+    ///     A non-cryptographic XxHash3 64-bit digest, for divergence detection and not for authentication.
+    /// </returns>
     /// <remarks>
     ///     The digest covers grid state only, and is the hash of exactly the bytes the checkpoint saves as. Use the
     ///     owning world's state hash when timeline position, configuration, solver enablement, or topology must match
@@ -110,7 +113,7 @@ public sealed partial class AtmosSimulationCheckpoint
         if (CompatibilityVersion != CurrentCompatibilityVersion)
             throw new InvalidDataException("The simulation checkpoint compatibility version is unsupported.");
 
-        // The key catalog lives in Numos.API, which checks each key when it decodes a world checkpoint and again on
+        // The key catalog is in Numos.API, which examines each key when it decodes a world checkpoint and again on
         // restore.
         string? previous = null;
         foreach (var component in SimulationComponents)
@@ -128,12 +131,12 @@ public sealed partial class AtmosSimulationCheckpoint
 }
 
 /// <summary>
-///     Holds the state of one simulation component as written by its generated state walker.
+///     Holds the state of one simulation component, as its generated state walker writes it.
 /// </summary>
 /// <param name="Key">The <c>[SimulationComponent]</c> key.</param>
 /// <param name="State">
-///     The component's state payload: its marked members as field-id records, the same encoding solver state uses.
-///     Opaque without the component class, so the state hash covers these bytes as they are.
+///     The component's state payload: its marked members as field-id records, the same encoding that solver state uses.
+///     Without the component class, the payload is opaque, so the state hash covers these bytes as they are.
 /// </param>
 public readonly partial record struct AtmosComponentCheckpoint(
     [property: NumosSerialize] string Key,
@@ -144,8 +147,9 @@ public readonly partial record struct AtmosComponentCheckpoint(
     ///     recorded.
     /// </summary>
     /// <remarks>
-    ///     A restore compares it with the fingerprint of the class registered for <see cref="Key" />. A difference
-    ///     does not stop the restore.
+    ///     A restore compares it with the fingerprint of the class registered for <see cref="Key" />. With
+    ///     <c>AtmosSchemaCheck.Tolerant</c> (the default), a difference does not stop the restore. With
+    ///     <c>AtmosSchemaCheck.Strict</c>, the restore throws <see cref="InvalidOperationException" />.
     /// </remarks>
     [NumosSerialize]
     public ulong SchemaFingerprint { get; init; }
@@ -177,7 +181,8 @@ public sealed partial class AtmosChunkCheckpoint
                                 Gases.Sum(static gas => 4L + gas.Moles.Count * 4L) +
                                 SolverArraysPayloadBytes();
 
-    // An indexed loop, since an enumerator over a nonempty list allocates and a save sums every chunk.
+    // This method uses an indexed loop, because an enumerator on a nonempty list allocates, and a save adds the payload
+    // sizes of all chunks.
     private long SolverArraysPayloadBytes()
     {
         IReadOnlyList<AtmosSolverArraySnapshot> arrays = SolverArrays;
@@ -209,9 +214,9 @@ public sealed partial class AtmosChunkCheckpoint
     }
 
     /// <exception cref="ArgumentException">
-    ///     A blocked-face mask sets a reserved bit, a permeability fails <see cref="VoxelPermeability.IsValid" />, or a
-    ///     solid or void voxel carries a mask or a permeability below 1. The restore then fails before the chunk reaches a
-    ///     grid.
+    ///     A blocked-face mask sets a reserved bit, a permeability does not pass
+    ///     <see cref="VoxelPermeability.IsValid" />, or a solid or void voxel has a mask or a permeability of less than
+    ///     1. The restore then fails before the chunk gets to a grid.
     /// </exception>
     partial void OnRestored(AtmosChunk live)
     {
@@ -228,9 +233,9 @@ public sealed partial class AtmosChunkCheckpoint
         live.MarkChanged();
     }
 
-    // Only air voxels carry face data, so every stage can skip the mask and permeability of a solid or void voxel.
-    // Most chunks carry no face data, so each scan jumps over runs of default values and checks only the voxels
-    // between them.
+    // Only air voxels have face data, so each stage can ignore the mask and permeability of a solid or void voxel. Most
+    // chunks have no face data, so each scan goes past runs of default values and examines only the voxels between
+    // them.
     private string? FindFaceDataError()
     {
         ReadOnlySpan<int> classifications = SpanOf(Classifications);
@@ -245,7 +250,7 @@ public sealed partial class AtmosChunkCheckpoint
                 return $"Voxel {index} is solid or void but has blocked faces.";
         }
 
-        // Only the bit pattern of 1f compares equal to 1f, so a bitwise scan skips exactly the open voxels.
+        // Only the bit pattern of 1f is equal to 1f, so a bitwise scan ignores all open voxels and no other voxel.
         ReadOnlySpan<float> permeabilities = SpanOf(Permeability);
         ReadOnlySpan<int> permeabilityBits = MemoryMarshal.Cast<float, int>(permeabilities);
         int open = BitConverter.SingleToInt32Bits(VoxelPermeability.Open);
@@ -268,18 +273,19 @@ public sealed partial class AtmosChunkCheckpoint
         return offset < 0 ? -1 : start + offset;
     }
 
-    // Generated members hold a StateArray, so the copy is only for a list from elsewhere.
+    // Generated members contain a StateArray, so the copy occurs only for a list from a different source.
     private static ReadOnlySpan<T> SpanOf<T>(IReadOnlyList<T> values)
     {
         return values is StateArray<T> owned ? owned.Span : values.ToArray();
     }
 
     /// <summary>
-    ///     Checks a chunk just read from bytes, since the reader takes whatever the data says.
+    ///     Examines a chunk that the reader decoded from bytes, because the reader accepts all data as it is.
     /// </summary>
     /// <exception cref="InvalidDataException">
-    ///     A length doesn't match the dimensions, the dimensions are invalid, or the face data breaks the rule that only
-    ///     air voxels carry it.
+    ///     A length does not agree with the dimensions, the dimensions are not valid, or the face data is not valid: a
+    ///     mask sets a reserved bit, a permeability fails <see cref="VoxelPermeability.IsValid" />, or a solid or void
+    ///     voxel has face data.
     /// </exception>
     partial void OnDecoded()
     {

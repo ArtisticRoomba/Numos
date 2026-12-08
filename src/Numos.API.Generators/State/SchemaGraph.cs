@@ -118,10 +118,12 @@ internal sealed class SchemaGraph
     ///     The fields with resolved shapes that the generator knows. Their order is not important.
     /// </param>
     /// <param name="root">
-    ///     The type that holds the fields, so that a field that goes back to it has a contribution of 0. This is null
-    ///     for a type that no state field can hold.
+    ///     The type that contains the fields, so that a field that contains this type again has a contribution of 0.
+    ///     This is null for a type that no state field can contain.
     /// </param>
-    /// <returns>Each field that holds a nested type, in ascending id order, with one term for each position.</returns>
+    /// <returns>
+    ///     Each field that contains a nested type, in ascending id order, with one term for each position.
+    /// </returns>
     public List<(int Id, List<SchemaTerm> Terms)> Terms(IEnumerable<(int Id, StateShape Shape)> fields, string? root)
     {
         var path = new HashSet<string>(StringComparer.Ordinal);

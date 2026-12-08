@@ -48,9 +48,9 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     <see cref="ushort.MaxValue" />, or <paramref name="tickRate" /> is not a multiple of 20 from 20 to 100000.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     <paramref name="layout" /> is <see langword="null" /> and no default layout is registered, because the
-    ///     generated <c>NumosModule.EnsureRegistered()</c> of the assembly that registers it has not run. Or a stage of
-    ///     the layout has no <see cref="AtmosSolverCatalog" /> entry.
+    ///     <paramref name="layout" /> is <see langword="null" /> and no assembly registered a default layout, because
+    ///     its generated <c>NumosModule.EnsureRegistered()</c> did not run. Or a stage of the layout has no <see
+    ///     cref="AtmosSolverCatalog" /> entry.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -88,9 +88,9 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     <see cref="ushort.MaxValue" />, or <paramref name="tickRate" /> is not a multiple of 20 from 20 to 100000.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     <paramref name="layout" /> is <see langword="null" /> and no default layout is registered, because the
-    ///     generated <c>NumosModule.EnsureRegistered()</c> of the assembly that registers it has not run. Or a stage of
-    ///     the layout has no <see cref="AtmosSolverCatalog" /> entry.
+    ///     <paramref name="layout" /> is <see langword="null" /> and no assembly registered a default layout, because
+    ///     its generated <c>NumosModule.EnsureRegistered()</c> did not run. Or a stage of the layout has no <see
+    ///     cref="AtmosSolverCatalog" /> entry.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -130,9 +130,10 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     set.
     /// </summary>
     /// <remarks>
-    ///     Without registration, <paramref name="requestedRegistration" /> must hold the identifier the world will
-    ///     give the simulation when it takes the slot itself. When <paramref name="ownsWorld" /> is set and the
-    ///     constructor throws, it disposes <paramref name="world" />, because the caller gets no simulation that could.
+    ///     Without registration, <paramref name="requestedRegistration" /> must hold the identifier the world will give
+    ///     the simulation when the world puts the simulation in the slot. When <paramref name="ownsWorld" /> is true
+    ///     and the constructor throws, the constructor disposes <paramref name="world" />, because the caller gets no
+    ///     simulation that can dispose it.
     /// </remarks>
     private AtmosSimulation(
         AtmosWorld world,
@@ -176,11 +177,12 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Validates the arguments, then creates the world that the simulation will own.
+    ///     Validates the arguments, then makes the world that the simulation will own.
     /// </summary>
     /// <remarks>
-    ///     The checks run before the world exists, so a bad argument creates no world and no stage instance. They
-    ///     also run before the default layout lookup, so a bad argument is reported first even when no default exists.
+    ///     The checks run before Numos makes the world, so a bad argument makes no world and no stage instance. They
+    ///     also run before the lookup of the default layout, so the method reports a bad argument first, also when
+    ///     there is no default layout.
     /// </remarks>
     private static AtmosWorld CreateOwnedWorld(
         AtmosConfig config,
@@ -677,12 +679,12 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Returns a detached snapshot when a chunk's version differs from a known one.
+    ///     Returns a detached snapshot when the version of a chunk is different from a known version.
     /// </summary>
     /// <remarks>
-    ///     The snapshot holds every field, the rollback <see cref="ChunkField{T}" /> storage included. A stage that
+    ///     The snapshot holds all fields, the rollback <see cref="ChunkField{T}" /> storage included. A stage that
     ///     writes a rollback field marks the chunk changed (<see cref="AtmosSolverChunk.MarkChanged" />), so an
-    ///     unchanged version means unchanged solver arrays too.
+    ///     unchanged version also shows unchanged solver arrays.
     /// </remarks>
     /// <param name="chunk">A handle identifying the chunk to inspect.</param>
     /// <param name="knownVersion">The version held by the caller, or <see langword="default" /> for no version.</param>
@@ -701,13 +703,13 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Returns selected detached fields when a chunk's version differs from a known one.
+    ///     Returns selected detached fields when the version of a chunk is different from a known version.
     /// </summary>
     /// <remarks>
     ///     Version comparison and field copies are serialized with simulation ticks and direct API mutations. A
-    ///     successful result is therefore a consistent snapshot for the returned version. Pass a default known
-    ///     version when expanding a cached snapshot with more fields. The version also covers the rollback
-    ///     <see cref="ChunkField{T}" /> storage that <see cref="AtmosChunkSnapshotFields.SolverArrays" /> copies.
+    ///     successful result is therefore a consistent snapshot for the returned version. Give a default known version
+    ///     when you add more fields to a cached snapshot. The version also includes the rollback <see
+    ///     cref="ChunkField{T}" /> storage that <see cref="AtmosChunkSnapshotFields.SolverArrays" /> copies.
     /// </remarks>
     /// <param name="chunk">A handle identifying the chunk to inspect.</param>
     /// <param name="knownVersion">The version held by the caller, or <see langword="default" /> for no version.</param>
@@ -756,9 +758,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
-    ///     An air voxel that turns solid or void loses its gas. A voxel that changes between air, solid and void
-    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. A move from
-    ///     one air room to another wakes nothing.
+    ///     Numos deletes the gas of an air voxel that becomes solid or void. A voxel that changes between air, solid
+    ///     and void wakes the chunk. It also wakes the sleeping neighbor chunk across each chunk face that the voxel is
+    ///     on. A change from one air room to a different air room wakes no chunk.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -770,26 +772,28 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Assigns one classification to every voxel in a chunk, and selects what happens to the gas of the air voxels
-    ///     that turn solid.
+    ///     Gives one classification to all voxels in a chunk, and selects what occurs to the gas of the air voxels that
+    ///     become solid.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <param name="displacement">
-    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     What occurs to the gas of an air voxel that becomes solid. <see cref="GasDisplacement.Delete" /> deletes it.
     ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
     /// </param>
     /// <remarks>
-    ///     A whole chunk that turns solid pushes its gas into the neighbour chunks, through the faces on the chunk
-    ///     edge. A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping
-    ///     neighbour chunk across each face that it sits on. Each chunk that receives gas wakes too.
+    ///     A full chunk that becomes solid pushes its gas into the neighbor chunks, through the faces on the chunk
+    ///     edge. A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbor
+    ///     chunk across each face that the voxel is on. Each chunk that receives gas also wakes.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="displacement" /> is not a <see cref="GasDisplacement" /> value.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
     /// </exception>
     [PublicAPI]
     public void SetChunkClassification(
@@ -806,9 +810,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
     ///     X and Y faces are always included. Z faces are included only when the chunk has more than one layer, so a
-    ///     two-dimensional chunk gets a perimeter and is not classified entirely. An air voxel that turns solid or
-    ///     void loses its gas. A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
-    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    ///     two-dimensional chunk gets a perimeter and is not classified entirely. Numos deletes the gas of an air voxel
+    ///     that becomes solid or void. A voxel that changes between air, solid and void wakes the chunk. It also wakes
+    ///     the sleeping neighbor chunk across each chunk face that the voxel is on. A change from one air room to a
+    ///     different air room wakes no chunk.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -822,28 +827,30 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Assigns one classification to the voxels on every simulated outer face of a chunk, and selects what happens
-    ///     to the gas of the air voxels that turn solid.
+    ///     Gives one classification to the voxels on each simulated outer face of a chunk, and selects what occurs to
+    ///     the gas of the air voxels that become solid.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <param name="displacement">
-    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     What occurs to the gas of an air voxel that becomes solid. <see cref="GasDisplacement.Delete" /> deletes it.
     ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
     /// </param>
     /// <remarks>
     ///     X and Y faces are always included. Z faces are included only when the chunk has more than one layer, so a
-    ///     two-dimensional chunk gets a perimeter and is not classified entirely. A solid shell pushes its gas both
-    ///     into the chunk interior and into the neighbour chunks. A voxel that changes between air, solid and void
-    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. Each chunk
-    ///     that receives gas wakes too.
+    ///     two-dimensional chunk gets a perimeter and is not classified entirely. A solid shell pushes its gas into the
+    ///     inner voxels of the chunk and into the neighbor chunks. A voxel that changes between air, solid and void
+    ///     wakes the chunk. It also wakes the sleeping neighbor chunk across each face that the voxel is on. Each chunk
+    ///     that receives gas also wakes.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="displacement" /> is not a <see cref="GasDisplacement" /> value.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
     /// </exception>
     [PublicAPI]
     public void SetChunkBoundaryClassification(
@@ -862,9 +869,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
-    ///     An air voxel that turns solid or void loses its gas. A voxel that changes between air, solid and void
-    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. A move from
-    ///     one air room to another wakes nothing.
+    ///     Numos deletes the gas of an air voxel that becomes solid or void. A voxel that changes between air, solid
+    ///     and void wakes the chunk. It also wakes the sleeping neighbor chunk across each chunk face that the voxel is
+    ///     on. A change from one air room to a different air room wakes no chunk.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -879,30 +886,30 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Assigns a classification to one voxel addressed by its flat local index, and selects what happens to its
-    ///     gas when it turns from air to solid.
+    ///     Gives a classification to one voxel at its flat local index, and selects what occurs to its gas when it
+    ///     changes from air to solid.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <param name="displacement">
-    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     What occurs to the gas of an air voxel that becomes solid. <see cref="GasDisplacement.Delete" /> deletes it.
     ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
     /// </param>
     /// <remarks>
     ///     Use <see cref="GasDisplacement.Displace" /> for a door, shutter or wall that closes during play, so the
     ///     room keeps its gas. A voxel that changes between air, solid and void wakes the chunk. It also wakes the
-    ///     sleeping neighbour chunk across each face that it sits on. Each chunk that receives gas wakes too.
+    ///     sleeping neighbor chunk across each face that the voxel is on. Each chunk that receives gas also wakes.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="displacement" /> is not a
-    ///     defined value.
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="displacement" /> is not a <see
+    ///     cref="GasDisplacement" /> value.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
     /// </exception>
     [PublicAPI]
     public void SetVoxelClassification(
@@ -923,9 +930,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
-    ///     An air voxel that turns solid or void loses its gas. A voxel that changes between air, solid and void
-    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. A move from
-    ///     one air room to another wakes nothing.
+    ///     Numos deletes the gas of an air voxel that becomes solid or void. A voxel that changes between air, solid
+    ///     and void wakes the chunk. It also wakes the sleeping neighbor chunk across each chunk face that the voxel is
+    ///     on. A change from one air room to a different air room wakes no chunk.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -940,8 +947,8 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Assigns a classification to one voxel addressed by local coordinates, and selects what happens to its gas
-    ///     when it turns from air to solid.
+    ///     Gives a classification to one voxel at local coordinates, and selects what occurs to its gas when it changes
+    ///     from air to solid.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="x">The zero-based local x-coordinate.</param>
@@ -949,22 +956,23 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <param name="displacement">
-    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     What occurs to the gas of an air voxel that becomes solid. <see cref="GasDisplacement.Delete" /> deletes it.
     ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
     /// </param>
     /// <remarks>
     ///     Use <see cref="GasDisplacement.Displace" /> for a door, shutter or wall that closes during play, so the
     ///     room keeps its gas. A voxel that changes between air, solid and void wakes the chunk. It also wakes the
-    ///     sleeping neighbour chunk across each face that it sits on. Each chunk that receives gas wakes too.
+    ///     sleeping neighbor chunk across each face that the voxel is on. Each chunk that receives gas also wakes.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is outside the chunk, or <paramref name="displacement" /> is not a defined value.
+    ///     A local coordinate is not in the chunk, or <paramref name="displacement" /> is not a <see
+    ///     cref="GasDisplacement" /> value.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
     /// </exception>
     [PublicAPI]
     public void SetVoxelClassification(
@@ -977,45 +985,48 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Assigns one classification to a set of voxels, in any chunks of this simulation, as one edit, and selects
-    ///     what happens to the gas of the air voxels that turn solid.
+    ///     Gives one classification to a set of voxels in the chunks of this simulation, as one edit, and selects what
+    ///     occurs to the gas of the air voxels that become solid.
     /// </summary>
     /// <param name="voxels">
-    ///     The voxels, in any order. Each one names this simulation (<see cref="Id" />). A voxel listed twice is
-    ///     classified once. An empty list changes nothing and records nothing.
+    ///     The voxels. Their order is not important. Each voxel must refer to this simulation (<see cref="Id" />). When
+    ///     a voxel is in the list two times, Numos changes it one time. An empty list changes nothing and records
+    ///     nothing.
     /// </param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <param name="displacement">
     ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
-    ///     <see cref="GasDisplacement.Displace" /> pushes it into the open voxels next to the set.
+    ///     <see cref="GasDisplacement.Displace" /> pushes it into the open voxels adjacent to the set.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         Use this overload when you close several voxels at once with <see cref="GasDisplacement.Displace" />,
-    ///         such as a door several voxels wide. Numos gathers the gas of the whole set before it changes any voxel,
-    ///         so no voxel of the set receives gas. Separate calls per voxel push the gas of one voxel into a
-    ///         neighbour that a later call closes, and a voxel whose only open neighbours were already closed loses
-    ///         its gas. For a box, the result equals <see cref="EditVoxelBox" /> with the same classification and
-    ///         displacement.
+        ///         Use this overload when you close more than one voxel at the same time with <see
+        ///         cref="GasDisplacement.Displace" />, such as a door that is more than one voxel wide. Numos collects
+        ///         the gas of all of the set before it changes a voxel, so no voxel of the set receives gas. If you
+        ///         make one call for each voxel, a call can push the gas of a voxel into a neighbor that a later call
+        ///         closes. And when the earlier calls closed all open neighbors of a voxel, Numos deletes the gas of
+        ///         that voxel. For a box, the result is the same as that of <see cref="EditVoxelBox" /> with the same
+        ///         classification and displacement.
     ///     </para>
     ///     <para>
-    ///         Numos validates every voxel before it changes any, and records one operation. A voxel that changes
-    ///         between air, solid and void wakes its chunk. It also wakes the sleeping neighbour chunk across each
-    ///         face that it sits on. Each chunk that receives gas wakes too.
+        ///         Numos validates each voxel before it changes one, and records one operation. A voxel that changes
+        ///         between air, solid and void wakes its chunk. It also wakes the sleeping neighbor chunk across each
+        ///         face that the voxel is on. Each chunk that receives gas also wakes.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="voxels" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
-    ///     A voxel names another simulation, or the voxels lie in more than 1,000,000 chunks.
+    ///     A voxel refers to a different simulation, or the voxels are in more than 1,000,000 chunks.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A voxel index is outside its chunk, or <paramref name="displacement" /> is not a defined value.
+    ///     A voxel index is not in its chunk, or <paramref name="displacement" /> is not a <see cref="GasDisplacement"
+    ///     /> value.
     /// </exception>
-    /// <exception cref="KeyNotFoundException">A voxel names a chunk that is not registered.</exception>
+    /// <exception cref="KeyNotFoundException">A voxel refers to a chunk that is not registered.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
     /// </exception>
     [PublicAPI]
     public void SetVoxelClassification(
@@ -1039,33 +1050,34 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Stores which faces of one air voxel block gas flow, for a voxel addressed by its flat local index.
+    ///     Stores the faces of one air voxel that stop gas flow, for a voxel at its flat local index.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="faces">
-    ///     The blocked faces. <see cref="VoxelFaces.None" /> opens every face, and <see cref="VoxelFaces.All" /> seals the
-    ///     voxel with its gas inside.
+    ///     The blocked faces. <see cref="VoxelFaces.None" /> opens each face, and <see cref="VoxelFaces.All" /> seals
+    ///     the voxel with its gas in it.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The face between two voxels is blocked when either voxel blocks its side of it
-    ///         (<see cref="VoxelFaceDirections.IsFaceBlocked" />). The mask never writes to the neighbour.
+        ///         The face between two voxels is blocked when the mask of one of the two voxels closes its side of
+        ///         that face (<see cref="VoxelFaceDirections.IsFaceBlocked" />). The mask does not write to the
+        ///         neighbor.
     ///     </para>
     ///     <para>
-    ///         Only air voxels carry a mask. Making a voxel solid or void resets its mask to
-    ///         <see cref="VoxelFaces.None" />, so send the mask again when the voxel turns back into air.
+        ///         Only air voxels have a mask. When a voxel becomes solid or void, Numos sets its mask to <see
+        ///         cref="VoxelFaces.None" />, so send the mask again when the voxel becomes air again.
     ///     </para>
     ///     <para>
-    ///         The call is recorded even when the mask does not change. A change wakes the chunk. It also wakes the
-    ///         sleeping neighbour chunk across each changed face that lies on the chunk edge.
+        ///         Numos records the call also when the mask does not change. A change wakes the chunk. It also wakes
+        ///         the sleeping neighbor chunk across each changed face that is on the chunk edge.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="faces" /> sets a bit outside
     ///     <see cref="VoxelFaces.All" />.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Numos records nothing.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1076,7 +1088,7 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Stores which faces of one air voxel block gas flow, for a voxel addressed by local coordinates.
+    ///     Stores the faces of one air voxel that stop gas flow, for a voxel at local coordinates.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="x">The zero-based local x-coordinate.</param>
@@ -1084,13 +1096,13 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="faces">The blocked faces.</param>
     /// <remarks>
-    ///     This overload behaves as <see cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" /> does.
+    ///     This overload does the same as <see cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is outside the chunk, or <paramref name="faces" /> sets a bit outside
-    ///     <see cref="VoxelFaces.All" />.
+    ///     A local coordinate is not in the chunk, or <paramref name="faces" /> sets a bit that is not in <see
+    ///     cref="VoxelFaces.All" />.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Numos records nothing.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1106,10 +1118,12 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunk">A handle identifying the chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <returns>
-    ///     The voxel's own mask, without the neighbours' masks. A solid or void voxel returns
+    ///     The own mask of the voxel, without the masks of the neighbors. For a solid or void voxel, the method returns
     ///     <see cref="VoxelFaces.None" />.
     /// </returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1120,34 +1134,35 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Stores how easily gas crosses one air voxel, for a voxel addressed by its flat local index.
+    ///     Stores how easily gas goes through one air voxel, for a voxel at its flat local index.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="permeability">
-    ///     The permeability relative to open air, a normal float greater than 0 and at most 1 (see
+    ///     The permeability relative to open air, a normal float that is more than 0 and not more than 1 (see
     ///     <see cref="VoxelPermeability.IsValid" />). <see cref="VoxelPermeability.Open" /> is open air.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The value affects all six faces of the voxel. Each face combines the two voxels' values with
-    ///         <see cref="VoxelPermeability.FaceFactor" />, and <see cref="GetFaceFactor" /> returns the result. To seal
-    ///         a voxel, block its faces with <see cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />.
+        ///         The value applies to all six faces of the voxel. For each face, <see
+        ///         cref="VoxelPermeability.FaceFactor" /> calculates one value from the values of the two voxels, and
+        ///         <see cref="GetFaceFactor" /> returns the result. To seal a voxel, set its blocked faces with <see
+        ///         cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />.
     ///     </para>
     ///     <para>
-    ///         Only air voxels carry a permeability. Making a voxel solid or void resets it to
-    ///         <see cref="VoxelPermeability.Open" />, so send the value again when the voxel turns back into air.
+        ///         Only air voxels have a permeability. When a voxel becomes solid or void, Numos sets its permeability
+        ///         to <see cref="VoxelPermeability.Open" />, so send the value again when the voxel becomes air again.
     ///     </para>
     ///     <para>
-    ///         The call is recorded even when the value does not change. A change wakes the chunk. It also wakes the
-    ///         sleeping neighbour chunk across each chunk edge that the voxel sits on.
+        ///         Numos records the call also when the value does not change. A change wakes the chunk. It also wakes
+        ///         the sleeping neighbor chunk across each chunk edge that the voxel is on.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="permeability" /> fails
-    ///     <see cref="VoxelPermeability.IsValid" />. Nothing is recorded.
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="permeability" /> does not pass
+    ///     <see cref="VoxelPermeability.IsValid" />. Numos records nothing.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Numos records nothing.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1158,7 +1173,7 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Stores how easily gas crosses one air voxel, for a voxel addressed by local coordinates.
+    ///     Stores how easily gas goes through one air voxel, for a voxel at local coordinates.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="x">The zero-based local x-coordinate.</param>
@@ -1166,13 +1181,13 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="permeability">The permeability relative to open air, in (0, 1].</param>
     /// <remarks>
-    ///     This overload behaves as <see cref="SetVoxelPermeability(AtmosChunkHandle, ushort, float)" /> does.
+    ///     This overload does the same as <see cref="SetVoxelPermeability(AtmosChunkHandle, ushort, float)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is outside the chunk, or <paramref name="permeability" /> fails
-    ///     <see cref="VoxelPermeability.IsValid" />. Nothing is recorded.
+    ///     A local coordinate is not in the chunk, or <paramref name="permeability" /> does not pass <see
+    ///     cref="VoxelPermeability.IsValid" />. Numos records nothing.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The voxel is solid or void. Nothing is recorded.</exception>
+    /// <exception cref="InvalidOperationException">The voxel is solid or void. Numos records nothing.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1188,10 +1203,12 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunk">A handle identifying the chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <returns>
-    ///     The voxel's own permeability, in (0, 1], without the neighbours' values. A solid or void voxel returns
-    ///     <see cref="VoxelPermeability.Open" />.
+    ///     The own permeability of the voxel, in (0, 1], without the values of the neighbors. For a solid or void
+    ///     voxel, the method returns <see cref="VoxelPermeability.Open" />.
     /// </returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1202,22 +1219,25 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Gets how much gas the face between one voxel and its neighbour lets through, relative to an open face.
+    ///     Gets how much gas the face between one voxel and its neighbor lets go through, relative to an open face.
     /// </summary>
     /// <param name="chunk">A handle identifying the chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
-    /// <param name="face">Exactly one face of the voxel. It selects the neighbour.</param>
+    /// <param name="face">Only one face of the voxel. It selects the neighbor.</param>
     /// <returns>
-    ///     A factor in [0, 1]. It is 0 when either voxel is solid, when both are void, when either voxel's mask blocks
-    ///     the face, or when the neighbour lies in a chunk that is not registered. Otherwise it is
-    ///     <see cref="VoxelPermeability.FaceFactor" /> of the two permeabilities.
+    ///     A factor in [0, 1]. It is 0 when one of the two voxels is solid, when the two voxels are void, or when the
+    ///     mask of one of the two voxels closes the face. It is also 0 when the neighbor is in a chunk that is not
+    ///     registered. In all other conditions, it is <see cref="VoxelPermeability.FaceFactor" /> of the two
+    ///     permeabilities.
     /// </returns>
     /// <remarks>
-    ///     The neighbour can lie in the next chunk of this simulation. Explicit links (portals and docks) are not faces,
-    ///     and this method ignores them. The result is the same from both sides of the face.
+    ///     The neighbor can be in the next chunk of this simulation. Explicit links (portals and docks) are not faces,
+    ///     and this method ignores them. The result is the same from the two sides of the face.
     /// </remarks>
-    /// <exception cref="ArgumentException"><paramref name="face" /> is not exactly one face.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentException"><paramref name="face" /> does not set one face only.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <example>
@@ -1240,13 +1260,15 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="temperature">The raw temperature value to store, in kelvins.</param>
     /// <remarks>
-    ///     Numos stores the value without validation or normalization. Snapshots expose that raw value until a later
-    ///     operation overwrites it. The pressure cache refreshes immediately.
-    ///     The call wakes a sleeping chunk, so the next tick sees the new temperature and pressure.
-    ///     Pressure and sensible-energy calculations use <see cref="AtmosConfig.DefaultTemperatureFallback" /> when a
-    ///     gas-bearing voxel's stored value is non-finite or nonpositive.
+    ///     Numos stores the value without validation or normalization. Snapshots show that raw value until a later
+    ///     operation overwrites it. Numos updates the pressure cache immediately. The call wakes a sleeping chunk, so
+    ///     the next tick uses the new temperature and pressure. When Numos calculates pressure and sensible energy for
+    ///     a voxel with gas, it uses <see cref="AtmosConfig.DefaultTemperatureFallback" /> if the stored value is not
+    ///     finite or not positive.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -1265,13 +1287,13 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="temperature">The raw temperature value to store, in kelvins.</param>
     /// <remarks>
-    ///     Numos stores the value without validation or normalization. Snapshots expose that raw value until a later
-    ///     operation overwrites it. The pressure cache refreshes immediately.
-    ///     The call wakes a sleeping chunk, so the next tick sees the new temperature and pressure.
-    ///     Pressure and sensible-energy calculations use <see cref="AtmosConfig.DefaultTemperatureFallback" /> when a
-    ///     gas-bearing voxel's stored value is non-finite or nonpositive.
+    ///     Numos stores the value without validation or normalization. Snapshots show that raw value until a later
+    ///     operation overwrites it. Numos updates the pressure cache immediately. The call wakes a sleeping chunk, so
+    ///     the next tick uses the new temperature and pressure. When Numos calculates pressure and sensible energy for
+    ///     a voxel with gas, it uses <see cref="AtmosConfig.DefaultTemperatureFallback" /> if the stored value is not
+    ///     finite or not positive.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A local coordinate is not in the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]

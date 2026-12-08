@@ -46,8 +46,9 @@ public sealed class SliceRenderer : IDisposable
     public const int MaxOutlinedCells = 40_000;
 
     /// <summary>
-    ///     Most cells in view that the blocked-face pass reads in one frame. It reads every cell, not only those with
-    ///     faces, so a zoomed-out plane of millions of cells skips the pass.
+    ///     The maximum number of cells in view that the blocked-face pass reads in one frame. The pass reads each cell,
+    ///     not only the cells with faces, so the viewer does not do the pass for a zoomed-out plane of millions of
+    ///     cells.
     /// </summary>
     public const int MaxBlockedFaceCells = 250_000;
 
@@ -322,8 +323,8 @@ public sealed class SliceRenderer : IDisposable
     }
 
     /// <summary>
-    ///     Strokes the blocked faces of every cell in view, filtered or not, so a wall shows beside hidden air. The
-    ///     edges stay at least 2 px thick when zoomed out, up to half a cell.
+    ///     Draws the blocked faces of each cell in view, filtered or not, so a wall shows adjacent to air that the
+    ///     filter does not show. When you zoom out, the edges stay at least 2 px thick, but not more than half a cell.
     /// </summary>
     private static void DrawBlockedFaces(
         SimulationSliceDrawData slice,
@@ -356,7 +357,7 @@ public sealed class SliceRenderer : IDisposable
         float lineThickness,
         Color color)
     {
-        // GetCellRectangle flips V, so the +V edge is the rectangle's top and the -V edge its bottom.
+        // GetCellRectangle reverses V, so the +V edge is the top of the rectangle and the -V edge is its bottom.
         if ((sides & SliceCellSides.NegativeU) != 0)
             Raylib.DrawRectangleRec(new Rectangle(cell.X, cell.Y, thickness, cell.Height), color);
 
@@ -369,8 +370,8 @@ public sealed class SliceRenderer : IDisposable
         if ((sides & SliceCellSides.NegativeV) != 0)
             Raylib.DrawRectangleRec(new Rectangle(cell.X, cell.Y + cell.Height - thickness, cell.Width, thickness), color);
 
-        // A face along the slice axis points at or away from the viewer, so it has no edge to stroke. The inset square
-        // says that one of the two is blocked, and the tooltip says which.
+        // A face on the slice axis points to or away from the viewer, so it has no edge to draw. The inset square shows
+        // that one of the two faces is blocked, and the tooltip shows which face.
         if ((sides & SliceCellSides.AlongAxis) != 0)
         {
             Raylib.DrawRectangleLinesEx(

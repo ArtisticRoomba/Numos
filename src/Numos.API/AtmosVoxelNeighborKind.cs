@@ -1,7 +1,7 @@
 namespace Numos.API;
 
 /// <summary>
-///     How a neighbor direction of a voxel takes part in gas transfer.
+///     How gas transfer occurs in one neighbor direction of a voxel.
 /// </summary>
 /// <remarks>
 ///     <see cref="AtmosSolverChunk.ResolveNeighbors" /> fills a span of these.
@@ -9,8 +9,8 @@ namespace Numos.API;
 public enum AtmosVoxelNeighborKind : byte
 {
     /// <summary>
-    ///     No transfer. The neighbor is solid, a mask blocks the face between the voxels, or the direction leaves the
-    ///     chunk.
+    ///     Gas does not move in this direction. The neighbor is solid, a mask closes the face between the voxels, or
+    ///     the direction goes out of the chunk.
     /// </summary>
     Blocked = 0,
 

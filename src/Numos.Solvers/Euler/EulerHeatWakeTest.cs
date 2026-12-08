@@ -6,13 +6,13 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     The face test <see cref="HeatWake" /> runs for <c>euler-flow</c>: two air voxels whose pressures differ by more
-///     than <see cref="EulerFlowConfig.WakePressureDelta" />.
+///     The face test that <see cref="HeatWake" /> runs for <c>euler-flow</c>. It is true for two air voxels with a
+///     pressure difference of more than <see cref="EulerFlowConfig.WakePressureDelta" />.
 /// </summary>
 /// <remarks>
-///     A sleeping chunk carries no momentum, so the speed half of <see cref="EulerSweep.WakesNeighbor" /> never fires.
-///     A chunk with one air voxel stays asleep. Heat that <c>thermal-boundary</c> sends in from an active neighbour
-///     still meets the face test of the sweep.
+///     A sleeping chunk has no momentum, so the speed test of <see cref="EulerSweep.WakesNeighbor" /> is always
+///     false. A chunk with one air voxel stays asleep. For heat that <c>thermal-boundary</c> moves in from an active
+///     neighbour, the face test of the sweep applies.
 /// </remarks>
 /// <param name="wakeDelta">The normalized <see cref="EulerFlowConfig.WakePressureDelta" />.</param>
 internal readonly struct EulerHeatWakeTest(Pascal wakeDelta) : IHeatWakeTest

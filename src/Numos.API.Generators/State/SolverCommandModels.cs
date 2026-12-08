@@ -33,8 +33,8 @@ internal sealed record SolverCommandModel(
 /// </param>
 /// <param name="Accessibility">The dispatch method's accessibility, as C# modifiers.</param>
 /// <param name="CallsBase">
-///     Whether an id the class does not know falls back to the base dispatch. <see langword="false" /> when the base
-///     dispatch is abstract.
+///     <see langword="true" /> if the class gives an id that it does not know to the base dispatch. The value is
+///     <see langword="false" /> when the base dispatch is abstract.
 /// </param>
 internal sealed record SolverCommandHookModel(bool IsOverride, string Accessibility, bool CallsBase);
 

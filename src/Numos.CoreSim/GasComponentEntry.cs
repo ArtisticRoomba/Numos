@@ -7,8 +7,8 @@ namespace Numos.CoreSim;
 ///     One gas component attached to a gas, without its static type, for tools and reports.
 /// </summary>
 /// <remarks>
-///     Numos does not change an entry, so registries and configuration snapshots share entries and do not copy them.
-///     Use <see cref="IGasRegistry.TryGetComponent{T}" /> to read a component with its type.
+///     Numos does not change an entry, so registries and configuration snapshots use the same entries and do not copy
+///     them. Use <see cref="IGasRegistry.TryGetComponent{T}" /> to read a component with its type.
 /// </remarks>
 public abstract class GasComponentEntry
 {
@@ -56,14 +56,14 @@ public abstract class GasComponentEntry
     public abstract IReadOnlyList<AtmosStateMember> Members { get; }
 
     /// <summary>
-    ///     Returns a new entry whose component has one member changed.
+    ///     Returns a new entry with one changed member in its component.
     /// </summary>
     /// <param name="member">A descriptor from <see cref="Members" />.</param>
     /// <param name="value">The new value, boxed as the member's <see cref="AtmosStateMember.ValueType" />.</param>
     /// <returns>The new entry. This entry does not change.</returns>
     /// <remarks>
-    ///     The copy is built as <see cref="AtmosStateMember.WithValue" /> builds it. Numos does not validate the
-    ///     value, as for <see cref="Create{T}" />.
+    ///     The method builds the copy as <see cref="AtmosStateMember.WithValue" /> builds it. Numos does not validate
+    ///     the value, as for <see cref="Create{T}" />.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="member" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
@@ -80,7 +80,8 @@ public abstract class GasComponentEntry
     internal abstract bool StateEquals(GasComponentEntry other);
 
     /// <summary>
-    ///     Orders two entries under one key: by component state when both have the same type, otherwise by type name.
+    ///     Compares two entries with the same key: by component state when the two have the same type, and by type name
+    ///     if not.
     /// </summary>
     internal abstract int CompareState(GasComponentEntry other);
 
@@ -88,7 +89,7 @@ public abstract class GasComponentEntry
     ///     Builds the boxed <see cref="GasComponentColumn{T}" /> for this entry's key from each gas that holds the
     ///     key.
     /// </summary>
-    /// <exception cref="ArgumentException">Two gases hold different component types under the key.</exception>
+    /// <exception cref="ArgumentException">Two gases hold different component types with the key.</exception>
     internal abstract object BuildColumn(int gasCount, List<(int GasId, GasComponentEntry Entry)> holders);
 }
 
@@ -200,7 +201,7 @@ public readonly struct GasComponentColumn<T> where T : struct, IGasComponent<T>
     /// <summary>
     ///     Gets <see langword="true" /> if the gas has the component.
     /// </summary>
-    /// <param name="gasId">The gas ID. An ID outside the registry has no component.</param>
+    /// <param name="gasId">The gas ID. An ID that is not in the registry has no component.</param>
     /// <returns><see langword="true" /> if the gas has the component.</returns>
     public bool Has(int gasId)
     {
@@ -210,7 +211,7 @@ public readonly struct GasComponentColumn<T> where T : struct, IGasComponent<T>
     /// <summary>
     ///     Gets the component of a gas.
     /// </summary>
-    /// <param name="gasId">The gas ID. An ID outside the registry has no component.</param>
+    /// <param name="gasId">The gas ID. An ID that is not in the registry has no component.</param>
     /// <param name="component">The component, or <see langword="default" /> when the gas has none.</param>
     /// <returns><see langword="true" /> if the gas has the component.</returns>
     public bool TryGet(int gasId, out T component)

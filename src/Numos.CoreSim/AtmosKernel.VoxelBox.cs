@@ -12,8 +12,8 @@ namespace Numos.CoreSim;
 /// <param name="VoxelsSkipped">Voxels of the box that lie outside every chunk.</param>
 /// <param name="ChunksTouched">Existing chunks that intersect the box.</param>
 /// <param name="SolidOrVoidVoxelsSkipped">
-///     Solid and void voxels that the blocked-faces and permeability parts skipped. A voxel counts once when both parts
-///     are selected. Zero when the edit has neither part.
+///     The solid and void voxels that the blocked-faces part and the permeability part did not change. A voxel counts
+///     one time when the edit selects the two parts. The value is zero when the edit selects none of these parts.
 /// </param>
 internal readonly record struct VoxelBoxEditCounts(
     long VoxelsEdited,
@@ -32,26 +32,27 @@ internal sealed partial class AtmosKernel
     ///     <para>
     ///         Each existing chunk gets the same sequence that the per-voxel calls would give. The sequence is
     ///         classification, blocked faces, permeability, gas removal, temperature, gas injection. The kernel wakes a
-    ///         chunk once, and only when a per-voxel call would have woken it.
+    ///         chunk one time, and only when a per-voxel call wakes it.
     ///     </para>
     ///     <para>
-    ///         Blocked faces, permeability, gas removal and gas injection skip solid and void voxels. The per-voxel
-    ///         blocked-faces, permeability and removal calls throw for them.
+    ///         Blocked faces, permeability, gas removal and gas injection do not change solid and void voxels. The
+    ///         per-voxel blocked-faces, permeability and removal calls throw an exception for them.
     ///     </para>
     ///     <para>
-    ///         A solid classification with <see cref="GasDisplacement.Displace" /> gathers the gas of the whole box
-    ///         before the first chunk changes, so no box voxel receives gas that a later chunk of the box then deletes.
-    ///         The deposit runs after every part of every chunk. The other parts write only box voxels, and the
-    ///         receivers lie outside the box, so the order changes only when a receiver chunk wakes and advances its
-    ///         revision.
+    ///         For a solid classification with <see cref="GasDisplacement.Displace" />, the kernel collects the gas of
+    ///         the full box before the first chunk changes. Thus no box voxel receives gas that a later chunk of the
+    ///         box then deletes. The deposit runs after all parts of all chunks. The other parts write only box voxels,
+    ///         and the receivers are not in the box. Thus the order has an effect only when a receiver chunk wakes and
+    ///         increases its revision.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The box, a gas, a temperature, the blocked-face mask, a selected permeability, or the displacement is invalid.
+    ///     The box, a part flag, a gas, a temperature, the blocked-face mask, a selected permeability, or the
+    ///     displacement is not correct.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid classification and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes, and the kernel records nothing.
     /// </exception>
     internal VoxelBoxEditCounts EditVoxelBox(EditVoxelBoxOperation op)
     {
@@ -198,8 +199,8 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Gathers the gas that a displacing solid classification pushes out of the box, or returns
-    ///     <see langword="null" /> when the edit deletes it.
+    ///     Collects the gas that a solid classification with <see cref="GasDisplacement.Displace" /> moves out of the
+    ///     box, or returns <see langword="null" /> when the edit deletes the gas.
     /// </summary>
     private ClassificationDisplacement? GatherBoxDisplacement(AtmosChunk[] chunks, EditVoxelBoxOperation op)
     {

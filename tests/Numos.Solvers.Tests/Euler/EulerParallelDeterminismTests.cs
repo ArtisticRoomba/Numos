@@ -13,9 +13,9 @@ namespace Numos.Solvers.Tests.Euler;
 ///     the same bits.
 /// </summary>
 /// <remarks>
-///     The <see cref="AtmosWorkerCountScope" /> limit picks the schedule: 1 makes every active set at least as
-///     large as the pool, so chunks go whole and every phase runs on the calling thread. A count far above the chunk
-///     count forces tiles. Without a limit the worker count is whatever <c>DOTNET_PROCESSOR_COUNT</c> says, so
+///     The <see cref="AtmosWorkerCountScope" /> limit picks the schedule. A limit of 1 makes every active set at least
+///     as large as the pool, so chunks go whole. Every phase then runs on the calling thread. A count far above the
+///     chunk count forces tiles. Without a limit the worker count is whatever <c>DOTNET_PROCESSOR_COUNT</c> says, so
 ///     running this fixture at 1 and at the default covers the threading side.
 /// </remarks>
 [TestFixture]

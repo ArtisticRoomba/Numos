@@ -27,30 +27,30 @@ public interface IAtmosSolverCommands
     /// </param>
     /// <returns><see langword="false" /> when the solver has no command with id <paramref name="command" />.</returns>
     /// <remarks>
-    ///     <paramref name="thrown" /> gets only an exception that <c>Apply{Name}</c> throws, because the replay of a
-    ///     recorded call that threw compares it with the recording. If the payload does not decode, this method throws
-    ///     before <c>Apply{Name}</c> runs.
+    ///     <paramref name="thrown" /> receives only an exception that <c>Apply{Name}</c> throws, because the replay of
+    ///     a recorded call that threw compares it with the recording. If the payload does not decode, this method
+    ///     throws before <c>Apply{Name}</c> runs.
     /// </remarks>
     /// <exception cref="InvalidDataException">The payload is malformed or names a gas <paramref name="gases" /> lacks.</exception>
     bool InvokeCommand(int command, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown);
 }
 
 /// <summary>
-///     Brackets one call of a generated solver command: it takes the world's gates, suppresses recording of the host
-///     calls inside, and records the command itself.
+///     Surrounds one call of a generated solver command: it holds the gates of the world, stops the recording of the
+///     host calls in the command, and records the command.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Generated code uses this type. Do not call it by hand. A generated command method calls
+///         Generated code uses this type. You must not call it in your code. A generated command method calls
 ///         <see cref="Enter" />, encodes its arguments when <see cref="Records" /> is <see langword="true" />,
 ///         and runs <c>Apply{Name}</c>. If <c>Apply{Name}</c> returns, the method calls <see cref="Complete" />.
-///         If <c>Apply{Name}</c> throws, the method passes the exception to <see cref="CompleteThrown" /> and
+///         If <c>Apply{Name}</c> throws, the method gives the exception to <see cref="CompleteThrown" /> and
 ///         throws it again. <see cref="Dispose" /> runs last.
 ///     </para>
 ///     <para>
 ///         If <see cref="Enter" /> or the encoding throws, Numos records nothing, because <c>Apply{Name}</c> did not
 ///         run. After <c>Apply{Name}</c> starts, its host calls change the world, so Numos records the call with its
-///         outcome, returned or thrown.
+///         result, returned or thrown.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -132,11 +132,11 @@ public readonly struct AtmosSolverCommandScope : IDisposable
     ///     <para>
     ///         The recorded operation holds the exception's type name and a hash of the world state after the throw.
     ///         Replay runs the command again, so the host calls before the throw occur again. If <c>Apply{Name}</c>
-    ///         returns on replay, or throws another type, or leaves another state, the replay throws
+    ///         returns on replay, throws another type, or gives a different world state, the replay throws
     ///         <see cref="AtmosReplayCommandDivergedException" />.
     ///     </para>
     ///     <para>
-    ///         If the hash, the recording, or the new baselines throw, the later steps still run. This method then
+    ///         If the hash, the recording, or the new baselines throw, the steps after them run. This method then
     ///         throws an <see cref="AggregateException" /> that holds <paramref name="exception" /> first, then each
     ///         failure in the order it occurred. When only the hash fails, the recording holds the command without a
     ///         hash.

@@ -69,8 +69,8 @@ internal sealed class EulerTestWorld : IDisposable
     }
 
     /// <summary>
-    ///     Creates empty channels for gases, in list order, through a writer in one tick. The gases need not be
-    ///     registered, as a restored checkpoint can carry such a channel.
+    ///     Creates empty channels for gases, in list order, through a writer in one tick. A gas can be missing from the
+    ///     registry, because a restored checkpoint can carry such a channel.
     /// </summary>
     internal void AddChannels(AtmosChunkHandle chunk, params int[] gasIds)
     {
@@ -86,8 +86,8 @@ internal sealed class EulerTestWorld : IDisposable
     }
 
     /// <summary>
-    ///     Ticks the world once and runs <paramref name="body" /> as its only stage, with the stage context bound to the
-    ///     simulation.
+    ///     Ticks the world once and runs <paramref name="body" /> as its only stage, with the stage context bound to
+    ///     the simulation.
     /// </summary>
     internal void Run(Action<EulerStageContext> body)
     {

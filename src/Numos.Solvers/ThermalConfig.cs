@@ -8,19 +8,20 @@ using Numos.Maths;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Settings of the thermal stages: <c>thermodynamics</c>, <c>thermal-boundary</c>, and
+///     Holds the configuration of the thermal stages: <c>thermodynamics</c>, <c>thermal-boundary</c>, and
 ///     <c>explicit-thermal-transport</c>.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. When no entry is registered the
-///         stages run with <see cref="Default" />. Every property is normalized when the configuration is captured,
-///         so the snapshot the stages read never holds an out-of-range value. The property documentation says what
-///         each one normalizes to.
+///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. When the host registers no entry,
+///         the stages run with <see cref="Default" />. Numos normalizes each property when it captures the
+///         configuration, so the snapshot that the stages read does not hold an out-of-range value. The property
+///         documentation gives the normalized value of each property.
 ///     </para>
 ///     <para>
-///         The <see cref="NumosSerializeAttribute" /> properties are the configuration's state. Numos generates its
-///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file carries it.
+///         The <see cref="NumosSerializeAttribute" /> properties are the configuration's state. Numos makes its
+///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file contains this
+///         configuration.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -32,19 +33,20 @@ namespace Numos.Solvers;
 public sealed partial class ThermalConfig : IAtmosSolverConfiguration
 {
     /// <summary>
-    ///     Identifies the configuration consumed by the thermal stages.
+    ///     Identifies the configuration that the thermal stages read.
     /// </summary>
     public const string ConfigurationKey = "numos/thermal";
 
     /// <summary>
-    ///     Creates a configuration with every setting at its default.
+    ///     Makes a configuration with each property at its default value.
     /// </summary>
     public ThermalConfig()
     {
     }
 
     /// <summary>
-    ///     Copies another configuration, so an object initializer can override a few settings of an applied one.
+    ///     Copies a different configuration, so an object initializer can change some properties of an applied
+    ///     configuration.
     /// </summary>
     /// <param name="source">The configuration to copy.</param>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
@@ -61,7 +63,7 @@ public sealed partial class ThermalConfig : IAtmosSolverConfiguration
     }
 
     /// <summary>
-    ///     Gets the configuration the stages run with when none is registered.
+    ///     Gets the configuration that the stages run with when the host registers no configuration.
     /// </summary>
     public static ThermalConfig Default { get; } = new();
 
@@ -95,8 +97,8 @@ public sealed partial class ThermalConfig : IAtmosSolverConfiguration
     /// <remarks>
     ///     A tenth of a second is the default interval of the <c>thermodynamics</c> stage. A run that includes
     ///     <c>s</c> default intervals condenses the fraction <c>1 - (1 - f)^s</c>, so the decay in each second is the
-    ///     same at all intervals. Values are clamped to [0, 1]. A non-finite value normalizes to 0, which disables
-    ///     condensation. The default is 0.5.
+    ///     same at all intervals. Numos limits the value to the range [0, 1]. A non-finite value normalizes to 0, which
+    ///     disables condensation. The default is 0.5.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]

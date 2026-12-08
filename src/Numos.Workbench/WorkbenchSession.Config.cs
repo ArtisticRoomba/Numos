@@ -118,19 +118,20 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Resets every <see cref="AtmosConfig" /> setting and every solver configuration to its default and applies the
+    ///     Resets each <see cref="AtmosConfig" /> setting and each solver configuration to its default and applies the
     ///     result as one operation.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The gas registry stays as it is. A solver configuration whose members tools can all edit is removed, so
-    ///         the stages that read it use their defaults. A solver configuration with a member tools cannot edit, such
-    ///         as a list of reactions, stays: its editable members take the value of the registered default, and the
-    ///         other members keep theirs. An entry with no registered type or no default value stays as it is.
+    ///         The gas registry stays as it is. The method removes a solver configuration if tools can edit all its
+    ///         members, so the stages that read it use their defaults. A solver configuration with a member that tools
+    ///         cannot edit, such as a list of reactions, stays. Its editable members change to the value of the
+    ///         registered default, and the other members keep their values. An entry with no registered type or no
+    ///         default value stays as it is.
     ///     </para>
     ///     <para>
-    ///         One operation means the timeline records one entry. <see cref="ResetSolverConfiguration" /> resets one
-    ///         configuration.
+    ///         As one operation, the reset makes one entry in the timeline. <see cref="ResetSolverConfiguration" />
+    ///         resets one configuration.
     ///     </para>
     /// </remarks>
     /// <exception cref="ConfigurationRejectedException">The world rejected the defaults.</exception>
@@ -150,7 +151,7 @@ public sealed partial class WorkbenchSession
     /// <summary>
     ///     Registers a gas with its components and applies the configuration as one change.
     /// </summary>
-    /// <param name="gas">The gas. Its name is trimmed.</param>
+    /// <param name="gas">The gas. The method trims its name.</param>
     /// <param name="components">
     ///     The gas components to attach, from <see cref="GasComponentEntry.Create{T}" />, or <see langword="null" />
     ///     for none. If two entries have the same type, the last entry replaces the first one. Two entries of different
@@ -158,13 +159,15 @@ public sealed partial class WorkbenchSession
     /// </param>
     /// <returns>The new gas id.</returns>
     /// <remarks>
-    ///     The method checks that the molar Cv is finite and at least 0, and checks each component member against its
+    ///     The method makes sure that the molar Cv is finite and at least 0, and that each component member is in its
     ///     <c>[Range]</c>. It attaches members without a range as given.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The gas or one of its components is invalid, or its name is taken.
+    ///     The gas or one of its components is invalid, or a different gas has its name.
     /// </exception>
-    /// <exception cref="InvalidOperationException">Two entries of different types have the same key.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Two entries of different types have the same key, no project is open, or the timeline inspects history.
+    /// </exception>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new registry.</exception>
     public int AddGas(GasProperties gas, IEnumerable<GasComponentEntry>? components = null)
     {

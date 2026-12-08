@@ -71,8 +71,8 @@ accepts only `alpha`, `beta`, and `rc` prereleases of the form `label` or `label
 
 ## Reviewing and tagging a release
 
-A version bump edits the family's `Version.props`. Review the result, build the packages, and commit before you create
-a tag. The tag must point at the commit that contains the version it names.
+A version bump edits the family's `Version.props`. Review the result. Build the packages. Commit before you create a
+tag. The tag must point at the commit that contains the version it names.
 
 ```shell
 python3 eng/version.py verify coresim
@@ -96,8 +96,9 @@ including any prerelease suffix.
 
 The CI package job builds the solution with warnings as errors and packs each published package. It validates NuGet
 metadata, dependencies, runtime assets, packed analyzers, symbols, and source provenance. Packages that depend on
-`Numos.API` must not exclude its analyzers, or the generator stops at them. The job also restores a clean consumer
-from the generated Numos packages only. Finally, it publishes the Viewer with NativeAOT for Linux.
+`Numos.API` must not exclude its analyzers. Else a project that uses such a package does not get the generator. The
+job also restores a clean consumer from the generated Numos packages only. Finally, it publishes the Viewer with
+NativeAOT for Linux.
 
 ## Publishing to NuGet
 
@@ -120,8 +121,8 @@ Before you push a public package, confirm four things:
 - The generated artifacts come from a clean checkout.
 - The annotated tag points to the reviewed commit.
 
-Once a stable baseline exists, add package and API compatibility validation against the previous release. It catches
-accidental breaking changes before publishing.
+Once a stable baseline exists, validate package and API compatibility against the previous release. That validation
+catches accidental breaking changes before publishing.
 
 ## Viewer application releases
 

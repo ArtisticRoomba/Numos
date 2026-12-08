@@ -3,7 +3,7 @@ using Magnitudo;
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Physical constants used by the Numos ideal-gas model.
+///     Physical constants that the Numos ideal-gas model uses.
 /// </summary>
 public static class AtmosPhysicalConstants
 {

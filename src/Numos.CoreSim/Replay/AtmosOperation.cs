@@ -15,8 +15,7 @@ public readonly partial record struct AtmosTimelinePosition(
 ///     Stable codes for replayable semantic simulation operations.
 /// </summary>
 /// <remarks>
-///     Values are wire-format opcodes. Opcodes 1, 11, 13, and 15 belonged to retired operations. Leave
-///     them unassigned.
+///     Values are wire-format opcodes. Opcodes 1, 11, 13, and 15 are retired. Do not assign them again.
 /// </remarks>
 public enum AtmosOperationCode : ushort
 {

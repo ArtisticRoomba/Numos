@@ -155,14 +155,16 @@ internal sealed class ChunkMeshCache : IDisposable
 
     /// <summary>
     ///     Draws the blocked-face slabs of <paramref name="frame" /> from cached meshes. Call it after
-    ///     <see cref="Draw" /> for the same frame, inside the same raylib 3D mode.
+    ///     <see cref="Draw" /> for the same frame, in the same raylib 3D mode.
     /// </summary>
-    /// <param name="frame">Frame to draw. Chunks that its visualization did not map are skipped.</param>
-    /// <param name="focusedChunk">When set, only this chunk's slabs are drawn.</param>
+    /// <param name="frame">
+    ///     Frame to draw. The method ignores the chunks that the visualization of the frame did not map.
+    /// </param>
+    /// <param name="focusedChunk">If this value is set, the method draws only the slabs of this chunk.</param>
     /// <remarks>
-    ///     A chunk's slab mesh is rebuilt only when its identity, <see cref="ChunkDrawData.FaceData" /> or
-    ///     <see cref="ChunkDrawData.FaceDataVersion" /> changes. Slabs are few next to the voxel faces, so they skip
-    ///     the vertex budget.
+    ///     The method builds the slab mesh of a chunk again only when its identity,
+    ///     <see cref="ChunkDrawData.FaceData" /> or <see cref="ChunkDrawData.FaceDataVersion" /> changes. There are a
+    ///     small number of slabs compared with the voxel faces, so the vertex budget does not include them.
     /// </remarks>
     public void DrawBlockedFaces(SimulationDrawData frame, ChunkIdentity? focusedChunk)
     {

@@ -12,8 +12,8 @@ namespace Numos.Solvers.Tests;
 ///         A configuration where only one gas has <see cref="GasPhaseChange.CondensationEnabled" /> runs only the
 ///         first-solve path of the solver. That path calculates the heat capacity of all other gases with no shared
 ///         sums. One run of such a configuration for each condensing gas, in ascending channel order, gives the
-///         reference amounts. Each oracle configuration has the same registry, heat capacities, and channel order as the
-///         full configuration. Only the condensation flags are different.
+///         reference amounts. Each oracle configuration has the same registry, heat capacities, and channel order as
+///         the full configuration. Only the condensation flags are different.
 ///     </para>
 ///     <para>
 ///         The full solver commits a voxel once, so all of its condensate leaves at the voxel's first temperature. The
@@ -342,14 +342,14 @@ public sealed class PhaseChangeSolverTests
     }
 
     /// <summary>
-    ///     Condenses the scenario one gas at a time, each with a configuration where only that gas condenses, then
+    ///     Condenses the scenario one gas at a time, each with a configuration where only that gas condenses. It then
     ///     puts the latent heat of every gas on the first temperature of the voxel.
     /// </summary>
     /// <param name="condensedCounts">The number of gases in each voxel that have less moles after the solve.</param>
     /// <remarks>
-    ///     A voxel where not more than one gas condenses keeps the oracle's own state, which the solver must match bit
-    ///     for bit. The latent heat of a gas is <c>n_c · ΔU_vap</c>, with <c>n_c</c> the moles it lost. A rounding of
-    ///     <c>n_c</c> is inside the tolerance of a voxel with two or more condensing gases.
+    ///     A voxel where not more than one gas condenses keeps the oracle's own state. The latent heat of a gas is
+    ///     <c>n_c · ΔU_vap</c>, with <c>n_c</c> the moles it lost. A rounding of <c>n_c</c> is inside the tolerance of
+    ///     a voxel with two or more condensing gases.
     /// </remarks>
     private static ChunkState SolveOneGasAtATime(
         Scenario scenario, AtmosConfig fullConfig, out int[] condensedCounts)

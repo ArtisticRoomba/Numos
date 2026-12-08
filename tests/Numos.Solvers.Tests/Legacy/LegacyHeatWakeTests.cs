@@ -40,9 +40,9 @@ public sealed class LegacyHeatWakeTests
     private static readonly AtmosChunkHandle Heated = new(new Int3(3, 0, 0));
 
     /// <summary>
-    ///     A hot awake chunk sits beside a cold sleeping one at the same pressure, and
-    ///     <c>thermal-boundary</c> heats the face layer of the sleeping chunk at 100 times the default conductance.
-    ///     Without the heat check the chunk never woke, and a 12.7 kPa step built up inside it over 10 s.
+    ///     A hot awake chunk sits beside a cold sleeping one at the same pressure. <c>thermal-boundary</c> heats the
+    ///     face layer of the sleeping chunk at 100 times the default conductance. Without the heat check the chunk
+    ///     never woke, and a 12.7 kPa step built up inside it over 10 s.
     /// </summary>
     /// <remarks>
     ///     The face layer passes the 3.5% sleep threshold against the next layer at tick 1968, 1872 ticks after the
@@ -104,10 +104,10 @@ public sealed class LegacyHeatWakeTests
     }
 
     /// <summary>
-    ///     A thermal portal heats one cell of a sleeping chunk whose only face neighbour sleeps too, so no awake chunk
-    ///     compares pressures with it, and <c>boundary-flow</c> cannot see it. The portal's other end sleeps in one
-    ///     case, so no chunk of the world is awake. The heat check must still wake the chunk once the cell passes the
-    ///     sleep threshold against the cells next to it, near 304 K against 293 K.
+    ///     A thermal portal heats one cell of a sleeping chunk whose only face neighbour sleeps too. Thus no awake
+    ///     chunk compares pressures with it, and <c>boundary-flow</c> cannot see it. The portal's other end sleeps in
+    ///     one case, so no chunk of the world is awake. The heat check must still wake the chunk once the cell passes
+    ///     the sleep threshold against the cells next to it, near 304 K against 293 K.
     /// </summary>
     [TestCase(true)]
     [TestCase(false)]
@@ -177,10 +177,10 @@ public sealed class LegacyHeatWakeTests
     /// <summary>
     ///     A reaction in a sleeping chunk commits through <see cref="AtmosChunkWriter.React" />. This guards against
     ///     reactions that changed the temperatures of a sleeping chunk and left it asleep. A linear reaction with no
-    ///     speed factors still runs in a spent mixture, but its speeds scale to zero, so the writer skips every voxel
+    ///     speed factors still runs in a spent mixture, but its speeds scale to zero. Thus the writer skips every voxel
     ///     and the chunk keeps every bit. A reaction that releases heat changes the temperature bits, so its commit
     ///     wakes the chunk. The test ticks one interval, and <c>advection</c> runs before <c>gas-reactions</c> in that
-    ///     tick, so the wake comes from the writer and not from the heat check.
+    ///     tick. Thus the wake comes from the writer and not from the heat check.
     /// </summary>
     [TestCase(false)]
     [TestCase(true)]
@@ -306,8 +306,9 @@ public sealed class LegacyHeatWakeTests
     }
 
     /// <summary>
-    ///     Two 8×8×4 chunks side by side on x at 1 atm in the full legacy layout, a hot awake one at 400 K and a cold
-    ///     sleeping one at 293 K. The one gas does not diffuse, and sleep is far away, so the hot chunk stays awake.
+    ///     Two 8×8×4 chunks side by side on x at 1 atm in the full legacy layout. The hot awake one is at 400 K and the
+    ///     cold sleeping one is at 293 K. The one gas does not diffuse, and the sleep delay is 1e6 s, so the hot chunk
+    ///     stays awake.
     /// </summary>
     private static AtmosWorld CreateFaceWorld(float conductance, out AtmosSimulation simulation)
     {
@@ -331,9 +332,9 @@ public sealed class LegacyHeatWakeTests
     }
 
     /// <summary>
-    ///     Three 8×8×4 chunks at 1 atm in the full legacy layout: a hot source at the origin, and two cold chunks side
-    ///     by side at x = 3 and 4, both asleep. A thermal portal links a source cell with <see cref="HeatedCell" />, at
-    ///     100 times the default conductance.
+    ///     Three 8×8×4 chunks at 1 atm in the full legacy layout: a hot source at the origin and two cold chunks at x =
+    ///     3 and 4. The two cold chunks touch and sleep. A thermal portal links a source cell with
+    ///     <see cref="HeatedCell" />, at 100 times the default conductance.
     /// </summary>
     private static AtmosWorld CreatePortalWorld(bool sourceAwake, out AtmosSimulation simulation)
     {

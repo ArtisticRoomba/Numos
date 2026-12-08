@@ -90,8 +90,8 @@ internal static class StateEmitter
     /// <param name="stateInterface">The interface to implement, with its type argument.</param>
     /// <param name="emitReadState">Writes <c>ReadState</c>, which a snapshot builds differently.</param>
     /// <param name="describe">
-    ///     Whether <c>StateMembers</c> lists the fields. A snapshot passes false and gets an empty list, because no tool
-    ///     edits a checkpoint.
+    ///     <see langword="true" /> if <c>StateMembers</c> lists the fields. A snapshot gives <see langword="false" />
+    ///     and gets an empty list, because no tool changes a checkpoint.
     /// </param>
     internal static void EmitWalker(
         CodeWriter writer, StateTypeModel model, string stateInterface, Action<CodeWriter> emitReadState, bool describe)
@@ -848,12 +848,13 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Writes the property <paramref name="property" /> (its declaration up to the arrow) over one
-    ///     <c>AtmosStateMember</c> per field in declaration order, built on first use and shared by every instance.
+    ///     Writes the property <paramref name="property" /> (its declaration before the arrow). The property gives one
+    ///     <c>AtmosStateMember</c> for each field in declaration order. The generated code builds the list the first
+    ///     time that code reads it, and all instances share it.
     /// </summary>
     /// <remarks>
-    ///     Two threads that ask first can each build the list. Both lists are equal and one of them stays, so the race
-    ///     costs one allocation.
+    ///     Two threads that read the property first can each build the list. The two lists are equal and one of them
+    ///     stays, so the race causes only one more allocation.
     /// </remarks>
     private static void EmitMemberList(CodeWriter writer, StateTypeModel model, string property, bool copies)
     {
@@ -872,16 +873,17 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Whether a field of a type built from data gets a copy function: a scalar a tool can parse.
+    ///     Returns <see langword="true" /> if a field of a type built from data gets a copy function: a host-editable
+    ///     scalar that a tool can parse.
     /// </summary>
     private static bool Copies(StateFieldModel field) => field.Shape.IsToolScalar && field.HostEditable;
 
     /// <summary>
     ///     Writes the method behind each <c>WithValue</c>. It fills the <c>field{id}</c> locals from the instance,
-    ///     replaces the one with the given id, and builds the result the way <c>ReadState</c> does.
+    ///     replaces the one with the given id, and builds the result as <c>ReadState</c> does.
     /// </summary>
     /// <remarks>
-    ///     Every <c>has{id}</c> is true, so the result gets each state member of the instance and not a default.
+    ///     Each <c>has{id}</c> is true, so the result gets each state member of the instance and not a default.
     /// </remarks>
     private static void EmitWithMember(CodeWriter writer, StateTypeModel model)
     {
@@ -891,7 +893,8 @@ internal static class StateEmitter
         writer.Line("var current = (" + model.TypeName + ")target;");
         foreach (StateFieldModel field in model.Fields)
         {
-            // The forgiveness covers a custom codec shape, whose type expression drops a nullable annotation.
+            // The null-forgiving operator is necessary for a custom codec shape, because its type expression does not
+            // include the nullable annotation.
             writer.Line(field.Shape.TypeExpression + " field" + field.Id + " = current." + field.MemberName + "!;");
             writer.Line("bool has" + field.Id + " = true;");
         }
@@ -928,18 +931,18 @@ internal static class StateEmitter
 
     /// <summary>
     ///     Writes the <c>AtmosStateMember</c> construction for one field, with each line indented by
-    ///     <paramref name="indent" /> and the expression followed by <paramref name="suffix" />. An optional argument is
-    ///     written, by name, only when it has a value.
+    ///     <paramref name="indent" />, and <paramref name="suffix" /> after the expression. The method writes an
+    ///     optional argument, by name, only when it has a value.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         When <paramref name="copies" /> is true, the type is built from data, so a member a tool can change gets a
-    ///         copy function instead of a writer.
+    ///         When <paramref name="copies" /> is true, the type is built from data. Thus a member that a tool can
+    ///         change gets a copy function and not a writer.
     ///     </para>
     ///     <para>
     ///         A field gets a writer only when it is a scalar a tool can parse, the generated reader can assign it, and
-    ///         it is host-editable. The recording boundary does not hash a field that is not host-editable, so a tool
-    ///         write to it would never be recorded.
+    ///         it is host-editable. The recording boundary does not hash a field that is not host-editable, so the
+    ///         recording cannot record a tool write to it.
     ///     </para>
     /// </remarks>
     private static void EmitDescriptor(
@@ -987,7 +990,7 @@ internal static class StateEmitter
     }
 
     /// <summary>
-    ///     Gets a C# literal that reads back as exactly <paramref name="value" />.
+    ///     Gets a C# literal that the compiler parses to the same <c>double</c> as <paramref name="value" />.
     /// </summary>
     private static string DoubleLiteral(double value)
     {
@@ -1279,7 +1282,7 @@ internal static class StateEmitter
     /// </summary>
     private static string ReadExpression(StateFieldModel field)
     {
-        // A custom codec may be declared over the nullable form of the member's type.
+        // The declaration of a custom codec can use the nullable type of the member.
         string forgive = field.Shape.Kind == StateShapeKind.Custom ? "!" : "";
         return field.Shape.CodecExpression + ".Read(ref reader, gases)" + forgive;
     }
@@ -1486,7 +1489,7 @@ internal static class StateEmitter
     ///     Writes the assembly's module initializer that registers each gas component struct with
     ///     <c>GasComponentTypes</c>, so a world archive with one can load without a host registration.
     /// </summary>
-    /// <param name="types">The fully qualified gas component structs, in a stable order.</param>
+    /// <param name="types">The gas component structs, fully qualified, in a stable order.</param>
     public static string EmitGasComponentModuleInitializer(EquatableArray<string> types)
     {
         var writer = new CodeWriter();

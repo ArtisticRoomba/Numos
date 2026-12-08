@@ -32,7 +32,7 @@ internal sealed class SolverArrayStorage<T>(ChunkFieldDescriptor<T> field, T[] v
 
     internal override Array CopyValues()
     {
-        // Captured elements contain no references, so an array copy detaches their entire state.
+        // Captured elements contain no references, so an array copy makes a full detached copy of their state.
         return Values.AsSpan().ToArray();
     }
 

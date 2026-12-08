@@ -7,24 +7,24 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Runs the <c>thermodynamics</c> stage: thermal diffusion and phase change inside each awake chunk, then phase
-///     change in every standalone gas mixture.
+///     Runs the <c>thermodynamics</c> stage: thermal diffusion and phase change in each awake chunk, then phase
+///     change in each standalone gas mixture.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         The stage writes the chunk-face voxels that it finds into <see cref="ChunkBoundaryEvents" />, and
-///         <c>thermal-boundary</c> reads them in the same tick. The two stages therefore share their rate. Mixture
-///         cells have no neighbors, so they get phase change only. A host that replaces this stage handles the
-///         standalone mixtures itself.
+///         <c>thermal-boundary</c> reads them in the same tick. Thus, the two stages share their rate. Mixture
+///         cells have no neighbors, so they get phase change only. A host that replaces this stage must do the phase
+///         change of the standalone mixtures in its own stage.
 ///     </para>
 ///     <para>
-///         The configured conductance and condensation rate factor hold for one run at the default thermal rate. A run
-///         after a longer or shorter gap scales them by the number of default intervals in the gap.
+///         The configured conductance and condensation rate factor apply to one run at the default thermal rate. A run
+///         that comes after more or less time scales them by the number of default intervals in that time.
 ///     </para>
 ///     <para>
-///         Each simulation runs one parallel phase over its chunks, in the order of
-///         <see cref="AtmosWorldSolverContext.Simulations" />. One more phase covers the mixture pages. A chunk adds
-///         per-voxel parallelism only when its phase has fewer awake chunks than workers.
+///         Each simulation runs one parallel phase on its chunks, in the order of
+///         <see cref="AtmosWorldSolverContext.Simulations" />. One more phase includes the mixture pages. A chunk adds
+///         per-voxel parallelism only when its phase has less awake chunks than workers.
 ///     </para>
 /// </remarks>
 [AtmosSolver(
@@ -56,15 +56,15 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
         int chunkCount = chunks.Count;
         int maximumBoundaryEvents = GetBoundaryVoxelCount(simulation.ChunkDimensions);
 
-        // Batches are reserved here, on the tick thread, before any worker starts. Each worker writes only its own
-        // chunk's batch, so boundary voxels never contend on a shared queue.
+        // This loop reserves the batches here, on the tick thread, before a worker starts. Each worker writes only its
+        // own chunk's batch, so no two workers write boundary voxels to the same queue.
         ChunkBoundaryEvents.Batch?[] batches =
             ArrayPool<ChunkBoundaryEvents.Batch?>.Shared.Rent(Math.Max(1, chunkCount));
 
         try
         {
-            // Tells the per-chunk passes whether this dispatch already fills the workers. If it does, they skip their
-            // own per-voxel parallelism.
+            // This count tells the per-chunk passes if this dispatch fills the workers. If it does, they do not use
+            // their own per-voxel parallelism.
             int awakeChunkCount = 0;
             int index = 0;
             ChunkBoundaryEvents? events = null;
@@ -75,8 +75,8 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
                 {
                     if (chunk.ColumnCount > 0)
                     {
-                        // thermal-boundary consumes only events stamped with its own tick, and a restore drops the
-                        // storage. A tick with no batch can leave the storage alone and skip the lookup.
+                        // thermal-boundary reads only events with the number of its own tick, and a restore discards
+                        // the storage. A tick with no batch can keep the storage unchanged and not do the lookup.
                         if (events is null)
                         {
                             events = simulation.GetSolverData(ChunkBoundaryEvents.ThermalKey);
@@ -91,7 +91,7 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
                 batches[index++] = batch;
             }
 
-            // A chunk without a batch has no work, so a simulation with none skips the dispatch.
+            // A chunk without a batch has no work, so a simulation with no batch does not do the dispatch.
             if (awakeChunkCount > 0)
                 AtmosParallel.Run(chunkCount, new SolveChunkAction(chunks, gases, batches, awakeChunkCount, stepScale));
         }
@@ -102,7 +102,8 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Returns the number of voxels on the faces of a chunk, the most that can have a neighbor in another chunk.
+    ///     Returns the number of voxels on the faces of a chunk, the maximum number that can have a neighbor in a
+    ///     different chunk.
     /// </summary>
     internal static int GetBoundaryVoxelCount(Int3 dimensions)
     {
@@ -116,7 +117,7 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
 
     private readonly struct SolveChunkAction : IAtmosParallelAction
     {
-        // The action lives for one phase inside Solve, so the views never outlive the tick.
+        // The action exists for one phase in Solve, so the views do not stay after the tick.
         private readonly AtmosSolverChunks _chunks;
         private readonly TransportConfig _gases;
         private readonly ChunkBoundaryEvents.Batch?[] _batches;
@@ -136,7 +137,7 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
 
         public void Invoke(int index)
         {
-            // A chunk gets a batch exactly when it is awake and holds a gas channel.
+            // A chunk gets a batch only when it is awake and holds a gas channel.
             ChunkBoundaryEvents.Batch? batch = _batches[index];
             if (batch is null)
                 return;

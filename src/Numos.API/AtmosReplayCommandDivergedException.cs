@@ -4,8 +4,8 @@ namespace Numos.API;
 
 /// <summary>
 ///     The exception that replay throws when a replayed solver command has a different result from the recorded call.
-///     The replayed call returns where the recorded call threw, or throws where the recorded call returned. Or both
-///     calls threw, but with another exception type or another world state after the throw.
+///     The replayed call returns where the recorded call threw, or throws where the recorded call returned. Or the two
+///     calls threw, but with a different exception type or a different world state after they threw.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -17,8 +17,9 @@ namespace Numos.API;
 ///     <para>
 ///         <see cref="Exception.InnerException" /> contains the exception that the replayed <c>Apply{Name}</c> threw.
 ///         It is <see langword="null" /> when the replayed call returned. When <see cref="RecordedExceptionType" /> and
-///         <see cref="ReplayedExceptionType" /> are equal, the two throws left different world states. A state hash
-///         from the trail that does not agree throws <see cref="AtmosReplayDivergedException" />, not this exception.
+///         <see cref="ReplayedExceptionType" /> are equal, the two calls threw and the world states after them are
+///         different. When a state hash from the trail does not agree, replay throws <see
+///         cref="AtmosReplayDivergedException" />, not this exception.
 ///     </para>
 /// </remarks>
 public sealed class AtmosReplayCommandDivergedException : InvalidOperationException

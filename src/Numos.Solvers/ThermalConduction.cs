@@ -4,16 +4,16 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers;
 
 /// <summary>
-///     The thermal rate and its step scale, which the thermal stages share.
+///     Calculates the step scale that the thermal stages share, and scales their conductance by it.
 /// </summary>
 internal static class ThermalConduction
 {
     /// <summary>
-    ///     Gets the number of default thermal intervals in a gap of <paramref name="elapsedTicks" />.
+    ///     Gets the number of default thermal intervals in <paramref name="elapsedTicks" /> ticks.
     /// </summary>
     /// <returns>
-    ///     Exactly 1 for a gap of one default interval, so a run at the default rate uses the configured values bit for
-    ///     bit. A gap of 0 ticks also gives 1. Any other gap gives <c>elapsedTicks / defaultInterval</c>.
+    ///     1 for a time of one default interval, so a run at the default rate uses the configured values bit for
+    ///     bit. A time of 0 ticks also gives 1. Other times give <c>elapsedTicks / defaultInterval</c>.
     /// </returns>
     internal static Scalar GetStepScale(long elapsedTicks, int tickRate)
     {

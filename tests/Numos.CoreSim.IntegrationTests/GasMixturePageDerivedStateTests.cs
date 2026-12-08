@@ -5,11 +5,11 @@ namespace Numos.CoreSim.IntegrationTests;
 
 /// <summary>
 ///     A configuration change leaves the pressure, heat capacity, and vacuum caches of every pooled mixture cell
-///     bit-equal to a fresh sum from its moles, temperature, and cell volume.
+///     bit-equal to a fresh sum. The sum comes from the moles, temperature, and volume of the cell.
 /// </summary>
 /// <remarks>
-///     No stage refreshes a page. The heat-only rows of a transfer commit read the cached heat capacity, so a stale
-///     cache after a change to a gas's heat capacity breaks the energy balance of a thermal link.
+///     No stage refreshes a page. The heat-only rows of a transfer commit read the cached heat capacity. Thus a stale
+///     cache after a change to the heat capacity of a gas breaks the energy balance of a thermal link.
 /// </remarks>
 [TestFixture]
 public sealed class GasMixturePageDerivedStateTests
@@ -113,7 +113,7 @@ public sealed class GasMixturePageDerivedStateTests
     /// <summary>
     ///     Three tanks whose channel order differs from the gas ID order. The third sits at 0 K, so its pressure uses
     ///     the temperature fallback. The second tank receives gas through a transfer and a gas link tick before the
-    ///     test starts, so the caches come from more than one write path.
+    ///     test starts. Thus the caches come from more than one write path.
     /// </summary>
     private static AtmosWorld CreateWorld(out GasMixture[] tanks)
     {

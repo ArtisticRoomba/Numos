@@ -5,26 +5,26 @@ using JetBrains.Annotations;
 namespace Numos.API;
 
 /// <summary>
-///     Holds every <see cref="AtmosSolverLayout" /> known to the process, by name, and the default layout that a new
+///     Keeps each <see cref="AtmosSolverLayout" /> of the process, by name, and the default layout that a new
 ///     world starts with.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The catalog is process-wide. Every world and assembly in the process shares it. A solver package registers
-///         its layouts from its module initializer, which runs the first time code in the assembly runs. Numos itself
-///         registers none, so <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" /> throws until a package has
-///         registered a default. The generated <c>NumosModule.EnsureRegistered()</c> of a package's assembly runs that
-///         initializer, so the package's layouts are registered after the call. A package that registers a default
-///         does so only when the catalog has none.
+///         The catalog is process-wide. All worlds and assemblies in the process share it. A solver package
+///         registers its layouts from its module initializer, which runs the first time code in the assembly runs.
+///         Numos registers no layout, so <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" /> throws until a
+///         package registers a default. The generated <c>NumosModule.EnsureRegistered()</c> of the assembly of a
+///         package runs that initializer, so the call registers the layouts of the package. A package that registers
+///         a default does so only when the catalog has none.
 ///     </para>
 ///     <para>
-///         A host that wants its own default calls <see cref="SetDefault" /> after the packages register their layouts.
-///         A default registered before a package loads also stays the default.
+///         A host that must have its own default calls <see cref="SetDefault" /> after the packages register their
+///         layouts. A default registered before a package loads also stays the default.
 ///     </para>
 ///     <para>
 ///         Registration does not check the stage names against <see cref="AtmosSolverCatalog" />, because the two
-///         catalogs fill in whatever order the module initializers run. A world checks the names when it installs the
-///         layout. Every member is thread-safe. Entries are never removed.
+///         catalogs fill in the order that the module initializers run. A world examines the names when it installs
+///         the layout. All members are thread-safe. The catalog does not remove entries.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -32,20 +32,21 @@ public static class AtmosSolverLayoutCatalog
 {
     private static readonly Lock Gate = new();
 
-    // Replaced, never mutated, so a lookup reads them without the gate. Register copies them under the gate.
+    // Register replaces these collections and does not change them, so a lookup reads them without the gate.
+    // Register writes the copies under the gate.
     private static Dictionary<string, AtmosSolverLayout> _byName = new(StringComparer.Ordinal);
     private static ReadOnlyCollection<string> _names = ReadOnlyCollection<string>.Empty;
     private static AtmosSolverLayout? _default;
 
     /// <summary>
-    ///     Gets a snapshot of every registered layout name, in ordinal order.
+    ///     Gets a snapshot of the names of all registered layouts, in ordinal order.
     /// </summary>
     public static IReadOnlyList<string> Names => Volatile.Read(ref _names);
 
     /// <summary>
     ///     Gets the layout that <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" /> and
     ///     <see cref="AtmosWorldSolverPipeline.ResetToDefaults" /> install, or <see langword="null" /> when no package
-    ///     has registered one.
+    ///     registered one.
     /// </summary>
     public static AtmosSolverLayout? Default => Volatile.Read(ref _default);
 
@@ -53,14 +54,16 @@ public static class AtmosSolverLayoutCatalog
     ///     Adds a layout under its <see cref="AtmosSolverLayout.Name" />.
     /// </summary>
     /// <param name="layout">The layout to add.</param>
-    /// <param name="isDefault">Whether new worlds start with this layout. A process has one default.</param>
+    /// <param name="isDefault">
+    ///     <see langword="true" /> to make new worlds start with this layout. A process has one default.
+    /// </param>
     /// <remarks>
-    ///     Registering a layout again with the same name and stages does nothing, so two module initializers can both
-    ///     register it. A rejected call changes nothing.
+    ///     If you register a layout again with the same name and stages, the call does nothing, so two module
+    ///     initializers can register it. A call that the catalog rejects changes nothing.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="layout" /> is <see langword="null" />.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The name is already registered with different stages, or <paramref name="isDefault" /> is
+    ///     A layout with the same name and different stages is registered, or <paramref name="isDefault" /> is
     ///     <see langword="true" /> and a different layout is the default. The message gives the names of the two
     ///     layouts. To replace the default, register the layout without <paramref name="isDefault" />. Then call
     ///     <see cref="SetDefault" />.
@@ -165,10 +168,12 @@ public static class AtmosSolverLayoutCatalog
     /// <summary>
     ///     Gets where a stage goes in a stage list when the caller gives no placement.
     /// </summary>
-    /// <param name="stages">The current stage names in execution order. The list does not hold <paramref name="name" />.</param>
+    /// <param name="stages">
+    ///     The current stage names in execution order. The list does not hold <paramref name="name" />.
+    /// </param>
     /// <param name="name">The ordinal name of the stage to insert.</param>
     /// <param name="preferredLayout">
-    ///     The layout to try first, such as the layout a world was created with, or <see langword="null" /> to start
+    ///     The layout to try first, such as the layout that a world started with, or <see langword="null" /> to start
     ///     with <see cref="Default" />.
     /// </param>
     /// <returns>The index to insert the stage at, from 0 to the count of <paramref name="stages" />.</returns>
@@ -177,7 +182,8 @@ public static class AtmosSolverLayoutCatalog
     ///         The first layout that lists <paramref name="name" /> decides. The method tries
     ///         <paramref name="preferredLayout" />, then <see cref="Default" />, then every other registered layout in
     ///         the order of <see cref="Names" />. The stage goes directly after the nearest stage before it in that
-    ///         layout that <paramref name="stages" /> holds, or else directly before the nearest one after it.
+    ///         layout that <paramref name="stages" /> holds. If there is no such stage, it goes directly before the
+    ///         nearest one after it.
     ///     </para>
     ///     <para>
     ///         The stage goes last when no layout lists it, or when <paramref name="stages" /> holds none of the
@@ -214,7 +220,9 @@ public static class AtmosSolverLayoutCatalog
         return stages.Count;
     }
 
-    /// <returns><see langword="false" /> when <paramref name="layout" /> does not list <paramref name="name" />.</returns>
+    /// <returns>
+    ///     <see langword="false" /> when <paramref name="layout" /> does not contain <paramref name="name" />.
+    /// </returns>
     private static bool TryPlace(AtmosSolverLayout? layout, IReadOnlyList<string> stages, string name, out int index)
     {
         index = stages.Count;
@@ -258,7 +266,7 @@ public static class AtmosSolverLayoutCatalog
     }
 
     /// <summary>
-    ///     Gets <see cref="Default" />, or throws when no package has registered one.
+    ///     Gets <see cref="Default" />, or throws when no package registered one.
     /// </summary>
     /// <exception cref="InvalidOperationException">No default layout is registered.</exception>
     internal static AtmosSolverLayout RequireDefault()

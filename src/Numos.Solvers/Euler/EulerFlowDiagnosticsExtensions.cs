@@ -10,30 +10,31 @@ public static class EulerFlowDiagnosticsExtensions
     internal static readonly SolverDataKey<Holder> Key = new("numos/euler-flow/diagnostics", static _ => new Holder());
 
     /// <summary>
-    ///     Gets what the <c>euler-flow</c> stage did to this simulation during its latest run.
+    ///     Gets what the <c>euler-flow</c> stage did to this simulation during its last run.
     /// </summary>
     /// <param name="simulation">The simulation.</param>
     /// <returns>
-    ///     The diagnostics of the latest run, or all zeros before the first run, after a run with no active chunk, and
-    ///     after a configuration change or a checkpoint restore.
+    ///     The diagnostics of the last run. The value is all zeros before the first run, after a run with no active
+    ///     chunk, and after a configuration change or a checkpoint restore.
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         A measurement for profiling and tuning, not simulation state, so checkpoints and replay ignore it. It
-    ///         stays all zeros while the pipeline runs the legacy transport model or the stage is disabled. The
-    ///         substep count is the number to watch: it scales with the fastest signal in the simulation, and
-    ///         <see cref="AtmosFlowDiagnostics.SubstepCapEngaged" /> says when
-    ///         <see cref="EulerFlowConfig.MaxSubstepsPerSecond" /> cut a run short. The stage runs every 16 ticks at
-    ///         960 Hz by default, and the value stays the same on the ticks between runs.
+    ///         The value is a measurement for profiling and tuning, not simulation state, so checkpoints and replay
+    ///         ignore it. It is all zeros when the stage did not run since the last configuration change or restore. If
+    ///         a host disables the stage after a run, the value of that run stays. The substep count is the most
+    ///         important value. It increases with the fastest signal in the simulation, and
+    ///         <see cref="AtmosFlowDiagnostics.SubstepCapEngaged" /> shows when
+    ///         <see cref="EulerFlowConfig.MaxSubstepsPerSecond" /> stopped a run before its end. By default, the stage
+    ///         runs one time in 16 ticks at 960 Hz, and the value stays the same on the ticks between runs.
     ///     </para>
     ///     <para>
-    ///         The threading rules of <see cref="AtmosSimulation.GetSolverData{T}" /> apply: call it between ticks, or
-    ///         from the tick's own thread.
+    ///         The threading rules of <see cref="AtmosSimulation.GetSolverData{T}" /> apply: you must call it between
+    ///         ticks or from the tick's own thread.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
-    /// <exception cref="InvalidOperationException">A tick is running on another thread.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">A tick runs on a different thread.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation is disposed.</exception>
     /// <example>
     ///     <code>
     ///     world.Tick();
@@ -49,7 +50,7 @@ public static class EulerFlowDiagnosticsExtensions
     }
 
     /// <summary>
-    ///     Holds the diagnostics of the latest run for one simulation.
+    ///     Holds the diagnostics of the last run for one simulation.
     /// </summary>
     internal sealed class Holder
     {

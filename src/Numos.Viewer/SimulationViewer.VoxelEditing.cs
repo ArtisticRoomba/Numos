@@ -21,12 +21,13 @@ public partial class SimulationViewer
     private float _voxelPermeabilityDraft = VoxelPermeability.Open;
 
     /// <summary>
-    ///     The voxel, simulation and chunk version of the last face state the host returned, and the state itself.
-    ///     Properties shows the face factors from it, so a request runs only when the key changes.
+    ///     The voxel, simulation and chunk version of the last face state that the host returned, and that state.
+    ///     Properties shows the face factors from it, so the viewer gets a new state from the host only when the key
+    ///     changes.
     /// </summary>
     /// <remarks>
-    ///     The key follows the voxel's own chunk. An edit in a neighbouring chunk can change a factor on the chunk
-    ///     boundary and leave the readout stale until this chunk changes too.
+    ///     The key uses only the chunk of the voxel. An edit in a neighbor chunk can change a factor on the chunk
+    ///     boundary, and the readout then shows the previous value until this chunk also changes.
     /// </remarks>
     private (VoxelAddress Address, AtmosSimulationId Simulation, AtmosChunkVersion Version)? _faceStateKey;
     private VoxelFaceState? _faceState;
@@ -460,8 +461,8 @@ public partial class SimulationViewer
 
         _voxelClassificationDraft = details.RoomId;
 
-        // Block and Unblock treat the draft as the faces to change, not a mask to copy, so picking a voxel must not
-        // overwrite it with the voxel's own faces.
+        // Block and Unblock use the draft as the faces to change, not as a mask to copy. Thus, this method does not
+        // replace the draft with the faces of the selected voxel.
         if (_blockedFacesEditMode == BlockedFacesEditMode.Set)
             _voxelBlockedFacesDraft = details.BlockedFaces;
 
@@ -470,11 +471,11 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Returns the host's face state of <paramref name="address" />, and asks the host for a newer one when the
-    ///     voxel or its chunk changed.
+    ///     Returns the face state of <paramref name="address" /> from the host. When the voxel or its chunk changed, it
+    ///     also gets a newer state from the host.
     /// </summary>
     /// <returns>
-    ///     The latest state the host returned for this voxel, which can be one chunk revision old, or
+    ///     The last state that the host returned for this voxel, which can be for the previous chunk revision, or
     ///     <see langword="null" /> before the first reply.
     /// </returns>
     private VoxelFaceState? GetVoxelFaceState(VoxelAddress address)
@@ -497,7 +498,8 @@ public partial class SimulationViewer
                 {
                     _faceStateInFlight = false;
 
-                    // A failed read keeps its key too, so a missing chunk does not send a request every frame.
+                    // A read with an error also keeps its key, so the viewer does not send a new read for a missing
+                    // chunk in each frame.
                     _faceStateKey = key;
                     _faceState = result.Value;
                 });
@@ -547,7 +549,7 @@ public partial class SimulationViewer
             return;
         }
 
-        // The cells of one frame go out as one edit, so a displacing stroke gathers their gas together.
+        // The cells of one frame go to the host as one edit, so a displacing stroke collects their gas together.
         var stroke = new List<VoxelAddress>();
 
         var from = chunk.GetCoordinates(_lastPaintedCell.Value.LocalIndex);
@@ -817,10 +819,10 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Sends a face edit for the active simulation and shows its outcome. A failure shows the session's message,
-    ///     and an edit that met only solid or void voxels shows an error.
+    ///     Sends a face edit for the active simulation and shows its result. If the session throws an exception, the
+    ///     method shows the session's message. If the edit touched only solid or void voxels, it shows an error.
     /// </summary>
-    /// <param name="addresses">The voxels. The cells are copied before the command is queued.</param>
+    /// <param name="addresses">The voxels. The method copies the cells before it puts the command in the queue.</param>
     /// <param name="action">The localized action for the feedback line.</param>
     /// <param name="mutation">
     ///     Runs on the host thread with the cells, the chunk dimensions and the simulation id. It must capture only

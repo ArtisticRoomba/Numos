@@ -24,8 +24,8 @@ public sealed class ThermalDiffusionSolverTests
         // and summation order stops mattering.
         var config = new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 1e9f });
 
-        // Generated once and replayed into both chunks. Calling BuildChunk twice against a shared Random would give
-        // each chunk different starting conditions.
+        // The loop below makes the values once, and BuildChunk replays them into both chunks. Calling BuildChunk twice
+        // against a shared Random would give each chunk different starting conditions.
         var random = new Random(20260920);
         var initialTemperatures = new float[64];
         var initialMoles = new float[64];
@@ -67,8 +67,8 @@ public sealed class ThermalDiffusionSolverTests
         int parallelBoundaryCount = 0;
         for (int tick = 0; tick < 20; tick++)
         {
-            // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 always takes the
-            // parallel branch, because a real chunk count is never below 1. Neither depends on the machine's core count.
+            // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 takes the parallel
+            // branch only when there are two or more workers. With one worker, the two runs take the same branch.
             sequential.Run((context, chunk) => sequentialBoundaryCount = ThermalDiffusionSolver.Solve(
                 chunk,
                 Tables(context),
@@ -88,8 +88,8 @@ public sealed class ThermalDiffusionSolverTests
         var parallelState = parallel.Capture();
         ushort corner = GetIndex(0, 0, 0);
 
-        // Guards against a vacuous pass. The scenario must produce boundary events and move heat, or the bit-exact
-        // comparisons below would match on unchanged state.
+        // These assertions guard against a vacuous pass. The scenario must produce boundary events and move heat, or
+        // the bit-exact comparisons below would match on unchanged state.
         Assert.That(sequentialBoundaryCount, Is.GreaterThan(0));
         Assert.That(sequentialState.Temperature[corner], Is.Not.EqualTo(initial.Temperature[corner]));
         Assert.That(parallelBoundaryCount, Is.EqualTo(sequentialBoundaryCount));
@@ -105,8 +105,9 @@ public sealed class ThermalDiffusionSolverTests
     }
 
     /// <summary>
-    ///     A chunk whose valid voxels share one temperature must come out unchanged and must still report every boundary
-    ///     voxel. The solid case has a stored temperature that differs, and it leaves the other voxels as they were.
+    ///     A chunk whose valid voxels share one temperature must come out unchanged and must still report every
+    ///     boundary voxel. The solid case has a stored temperature that differs, and it leaves the other voxels as they
+    ///     were.
     /// </summary>
     [TestCase(true, 1)]
     [TestCase(false, 1)]

@@ -444,7 +444,7 @@ public sealed class StateOrderAnalyzerTests
     }
 
     // Sorts and Min/Max whose comparer can rank two distinct elements equal. A stable sort keeps tied elements in the
-    // order that the set enumerates them, and Min/Max keep the first of them, so a restore can change the result.
+    // order that the set enumerates them. Min/Max keep the first of them, so a restore can change the result.
 
     [TestCase("_ = Gases.Min();")]
     [TestCase("_ = Gases.Order().First();")]

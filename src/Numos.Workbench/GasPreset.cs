@@ -3,10 +3,12 @@ using Numos.CoreSim;
 namespace Numos.Workbench;
 
 /// <summary>
-///     One preset gas with the gas components it ships with.
+///     One preset gas and its gas components.
 /// </summary>
 /// <param name="Gas">The gas definition.</param>
-/// <param name="Components">The components that <see cref="AddTo" /> attaches to the gas, at most one per key.</param>
+/// <param name="Components">
+///     The components that <see cref="AddTo" /> attaches to the gas, not more than one for each key.
+/// </param>
 public readonly record struct GasPreset(GasProperties Gas, IReadOnlyList<GasComponentEntry> Components)
 {
     /// <summary>

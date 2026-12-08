@@ -43,9 +43,9 @@ public sealed class BuiltInStageRegistrationTests
     }
 
     /// <summary>
-    ///     <c>NumosModule.EnsureRegistered()</c> runs every module initializer of <c>Numos.Solvers</c>: the generated
-    ///     one that fills the solver catalog and the hand-written one in <see cref="NumosLayouts" /> that registers the
-    ///     default layout. A fresh load context shows that the call alone is enough to create a world.
+    ///     <c>NumosModule.EnsureRegistered()</c> runs every module initializer of <c>Numos.Solvers</c>. The generated
+    ///     one fills the solver catalog, and the hand-written one in <see cref="NumosLayouts" /> registers the default
+    ///     layout. A fresh load context shows that the call alone is enough to create a world.
     /// </summary>
     [Test]
     public void EnsureRegistered_RegistersTheDefaultLayoutAndItsStages()
@@ -143,8 +143,8 @@ public sealed class BuiltInStageRegistrationTests
     }
 
     /// <summary>
-    ///     Loads each Numos assembly again from the test output, so its static state, such as the solver catalog, starts
-    ///     empty. Other assemblies come from the default context.
+    ///     Loads each Numos assembly again from the test output, so its static state, such as the solver catalog,
+    ///     starts empty. Other assemblies come from the default context.
     /// </summary>
     private sealed class IsolatedNumosContext(string directory) : AssemblyLoadContext(isCollectible: true)
     {

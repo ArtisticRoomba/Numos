@@ -44,7 +44,7 @@ public class EulerSweepTests
             EulerFaceTopology.Build(bound, workspace.NeighborChunks, workspace.OpenMask, workspace.VoidMask);
             EulerFaceTopology.BuildAirMap(bound, workspace.AirMap, workspace.AirRunLength);
             workspace.Gather(tickConfig);
-            // The gather already derived the cell from a finite row, so the NaN enters through the species update alone.
+            // The gather already derived the cell from a finite row, so the NaN enters only through the species update.
             workspace.Read.Species[0]![1] = float.NaN;
 
             EulerSweep.RunPencils(workspace, 0, 0, 1, 1e-3f, 1f, tickConfig);

@@ -610,8 +610,8 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             states.Add((declaration, state, captureOnlyReason, plan.Members));
         }
 
-        // A snapshot can hold a different snapshot or a serializable type of this project. So the generator folds the
-        // fingerprints of those types into each fingerprint when it knows all of them.
+        // A snapshot can contain a different snapshot or a serializable type of this project. So the generator folds
+        // the fingerprints of those types into each fingerprint when it knows all of them.
         var graph = new SchemaGraph();
         foreach (var entry in states)
             graph.Add(entry.State.TypeName, entry.State.Fields.Select(static field => (field.Id, field.WireName, field.Shape)));

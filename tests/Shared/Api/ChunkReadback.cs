@@ -10,9 +10,9 @@ namespace Numos.Tests;
 ///     A detached copy of one chunk's gas, temperature, caches, and classification, for test assertions.
 /// </summary>
 /// <remarks>
-///     <see cref="Capture" /> copies inside a stage, where every member is readable. <see cref="Read" /> copies from host
-///     code through a snapshot, which has no vacuum flags and no air topology version, so <see cref="IsVacuum" /> and
-///     <see cref="AirTopologyVersion" /> throw on such a copy.
+///     <see cref="Capture" /> copies inside a stage, where every member is readable. <see cref="Read" /> copies from
+///     host code through a snapshot, which has no vacuum flags and no air topology version. On such a copy,
+///     <see cref="IsVacuum" /> and <see cref="AirTopologyVersion" /> throw.
 /// </remarks>
 internal sealed class ChunkReadback
 {

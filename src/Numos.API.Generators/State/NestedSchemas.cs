@@ -12,7 +12,7 @@ namespace Numos.API.Generators.State;
 internal sealed record NestedSchemaField(int Id, string WireName, StateShape Shape);
 
 /// <summary>
-///     A state type that a different state type holds, in the compilation that the generator runs on. The fields
+///     A state type that a different state type contains, in the compilation that the generator runs on. The fields
 ///     are the ones that its own generated code writes.
 /// </summary>
 /// <param name="TypeName">The fully qualified type, in the same format as <see cref="StateShape.Name" />.</param>
@@ -24,10 +24,10 @@ internal sealed record NestedSchema(string TypeName, EquatableArray<NestedSchema
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A generator reads only the source compilation, which does not contain generated code, so a parent type
-///         cannot read the generated fingerprint of a nested type. This class reads the nested type's fields from its
-///         symbols, with the member rules of <see cref="StateGenerator" /> for a type built from data. Such a type
-///         cannot derive from a different class, so its own members are all of its state.
+///         A generator reads only the source compilation, which does not contain generated code. Thus the generator of
+///         a parent type cannot read the generated fingerprint of a nested type. This class reads the nested type's
+///         fields from its symbols, with the member rules of <see cref="StateGenerator" /> for a type built from data.
+///         Such a type cannot derive from a different class, so its own members are all of its state.
 ///     </para>
 ///     <para>
 ///         This class reads only a type that is in the same compilation, has <c>[NumosSerialize]</c> members, and is
@@ -124,7 +124,7 @@ internal static class NestedSchemas
 
     /// <summary>
     ///     Reads the fields of one nested type, then examines the types of those fields. The method reads each type
-    ///     one time. A type that it reads higher in the recursion counts as found, so a cycle of types stops the
+    ///     one time. It does not read again a type that is higher in the recursion, so a cycle of types stops the
     ///     recursion.
     /// </summary>
     private static void Add(

@@ -9,8 +9,9 @@ using Numos.Tests;
 namespace Numos.Solvers.Tests.Displacement;
 
 /// <summary>
-///     The transport stages after classification edits that displace gas: totals over many door cycles, the void
-///     share, a large region pushed into a thin rim, and determinism with displacement in the recording.
+///     Covers the transport stages after classification edits that displace gas. The tests check the totals over many
+///     door cycles, the void share, and a large region pushed into a thin rim. They also check determinism with
+///     displacement in the recording, and the static-chunk skip.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -50,7 +51,7 @@ public sealed class GasDisplacementStageTests
     ///     <para>
     ///         Each stored value is a float, so every write of a voxel can round it by half an ulp, a relative
     ///         <c>2^-24</c>. A sum over voxels drifts by at most that much per pass that rewrites every voxel. The run
-    ///         has at most one such pass per tick for each stage in the layout, plus one per edit, so the bound is
+    ///         has at most one such pass per tick for each stage in the layout, plus one per edit. The bound is thus
     ///         <c>(stages · ticks + edits) · 2^-24</c> relative. The rounding of independent voxels mostly cancels, so
     ///         the measured drift stays far below it.
     ///     </para>
@@ -92,7 +93,7 @@ public sealed class GasDisplacementStageTests
 
     /// <summary>
     ///     A closing voxel with one void neighbour and three air neighbours vents a quarter of its gas and of its
-    ///     internal energy, and the rest stays in the chunk.
+    ///     internal energy. The rest stays in the chunk.
     /// </summary>
     [Test]
     public void ClosingNextToVoid_VentsTheVoidShare()
@@ -130,9 +131,9 @@ public sealed class GasDisplacementStageTests
     }
 
     /// <summary>
-    ///     A box edit fills 140 voxels of a 14x14 room at once and pushes their gas into the 14 voxels of the
-    ///     column beside it, an 11-fold pressure step. The stages spread it over the 56 voxels left without a repair
-    ///     and without losing gas.
+    ///     A box edit fills 140 voxels of a 14x14 room at once. It pushes their gas into the 14 voxels of the column
+    ///     beside it, an 11-fold pressure step. The stages spread it over the 56 voxels left without a repair and
+    ///     without losing gas.
     /// </summary>
     /// <remarks>
     ///     Euler evens the pressure out within a fraction of a second. Legacy bulk flow moves a fixed fraction of each
@@ -196,8 +197,9 @@ public sealed class GasDisplacementStageTests
     }
 
     /// <summary>
-    ///     A recording with displacing voxel and box edits replays to the same bits, through the save and load and
-    ///     the checkpoints <see cref="AtmosReplayCheck" /> runs, and with one worker and with tiles forced.
+    ///     A recording with displacing voxel and box edits replays to the same bits through the save and load and the
+    ///     checkpoints that <see cref="AtmosReplayCheck" /> runs. It also replays to the same bits with one worker and
+    ///     with tiles forced.
     /// </summary>
     [TestCaseSource(nameof(Layouts))]
     public void DisplacingEdits_ReplayBitExact(AtmosSolverLayout layout)
@@ -380,8 +382,8 @@ public sealed class GasDisplacementStageTests
         }
     }
 
-    // Six flat 8x8 chunks in a line at ambient pressure. Chunk 5 has a +50% block in its middle. The substep cap
-    // keeps the reach of each call to one chunk, so the skip passes over the chunks around the door on the edge of
+    // Six flat 8x8 chunks in a line at ambient pressure. Chunk 5 has a +50% block in its middle. The substep cap keeps
+    // the reach of each call to one chunk. As a result, the skip passes over the chunks around the door on the edge of
     // chunks 0 and 1.
     private static AtmosSimulation CreateLine()
     {

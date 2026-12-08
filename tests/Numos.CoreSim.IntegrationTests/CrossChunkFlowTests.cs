@@ -929,9 +929,9 @@ public sealed class CrossChunkFlowTests
     /// <summary>
     ///     The corner voxel of a full 4³ chunk has three outward faces into empty air chunks. At a bulk-flow
     ///     coefficient of 0.5, each face asks for about 0.64 of the corner's gas. The faces must not each debit their
-    ///     share from the same snapshot, or else the corner goes negative and the vacuum path creates gas when it
-    ///     empties the voxel (bug B2). The second case diffuses only gas A, so a corner with negative A and
-    ///     positive B would lose B when it is emptied (bug B3).
+    ///     share from the same snapshot. Or else the corner goes negative, and the vacuum path creates gas when it
+    ///     empties the voxel (bug B2). The second case diffuses only gas A, so a corner with negative A and positive B
+    ///     would lose B when it is emptied (bug B3).
     /// </summary>
     [TestCase(0.02f, 0.02f, 0.5f)]
     [TestCase(50f, 0f, 0.98f)]
@@ -954,7 +954,7 @@ public sealed class CrossChunkFlowTests
             SimSetup.CreateOpenChunk(simulation, Int3.PosZ)
         ];
 
-        // One atmosphere at 293 K in each 1 m³ voxel.
+        // Each 1 m³ voxel holds one atmosphere at 293 K.
         const float voxelMoles = 41.59f;
         for (ushort voxel = 0; voxel < 64; voxel++)
         {
@@ -978,7 +978,7 @@ public sealed class CrossChunkFlowTests
         double[] after = SumPerGas(simulation, chunks);
         Assert.Multiple(() =>
         {
-            // Float rounding over the run stays near 1e-4 mol of the 1331 mol of each gas. The overdraw created
+            // Float rounding over the run stays near 1e-4 mol of the 2662 mol in the source chunk. The overdraw created
             // about 10 mol.
             Assert.That(after[0], Is.EqualTo(before[0]).Within(1e-2));
             Assert.That(after[1], Is.EqualTo(before[1]).Within(1e-2));
@@ -1015,8 +1015,8 @@ public sealed class CrossChunkFlowTests
             simulation.AddGasToVoxel(source, voxel, 1, 0.5f * voxelMoles, 293f);
         }
 
-        // Every voxel is at 293 K and nothing hotter or colder arrives, so every transfer has a zero temperature
-        // difference and each gas-bearing voxel must stay at exactly 293 K.
+        // Every voxel is at 293 K and nothing hotter or colder arrives. Thus every transfer has a zero temperature
+        // difference, and each gas-bearing voxel must stay at exactly 293 K.
         const int corner = 3 + 4 * 3 + 16 * 3;
         float lowestGasBearingCornerMoles = float.MaxValue;
         for (int tick = 0; tick < 4; tick++)

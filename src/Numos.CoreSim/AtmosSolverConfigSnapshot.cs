@@ -3,7 +3,7 @@ using Numos.CoreSim.Solvers.Pipeline;
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Ties a simulation's solver data to the applied configuration it was built from.
+///     Connects the solver data of a simulation to the applied configuration that the solver data comes from.
 /// </summary>
 internal sealed class AtmosSolverConfigSnapshot
 {
@@ -21,8 +21,8 @@ internal sealed class AtmosSolverConfigSnapshot
     internal SolverDataStorage SolverData { get; } = new();
 
     /// <summary>
-    ///     Records <paramref name="config" /> as the source of <see cref="SolverData" />, and clears the data when it
-    ///     is a different object from the last capture.
+    ///     Records <paramref name="config" /> as the source of <see cref="SolverData" />. When
+    ///     <paramref name="config" /> is a different object from the last capture, the method also clears the data.
     /// </summary>
     /// <param name="config">The applied configuration.</param>
     internal void Capture(AtmosConfigSnapshot config)

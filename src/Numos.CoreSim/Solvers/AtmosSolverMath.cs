@@ -17,8 +17,8 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Same as <see cref="CalculatePressure(AtmosConfigSnapshot, Mole, Kelvin)" />, with the cell's own
-    ///     <c>R / V</c> in place of the configured voxel volume.
+    ///     Calculates the same value as <see cref="CalculatePressure(AtmosConfigSnapshot, Mole, Kelvin)" />, with the
+    ///     cell's own <c>R / V</c> in place of the configured voxel volume.
     /// </summary>
     internal static Pascal CalculatePressure(
         AtmosConfigSnapshot config, Mole moles, Kelvin temperature, PascalPerMoleKelvin pressurePerMoleKelvin)
@@ -42,13 +42,13 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Same as <see cref="CalculatePressureAtVoxel(AtmosConfigSnapshot, AtmosChunk, ushort)" />, with the cell's
-    ///     own <c>R / V</c> in place of the configured voxel volume.
+    ///     Calculates the same value as
+    ///     <see cref="CalculatePressureAtVoxel(AtmosConfigSnapshot, AtmosChunk, ushort)" />, with the cell's own <c>R /
+    ///     V</c> in place of the configured voxel volume.
     /// </summary>
     /// <remarks>
-    ///     The coefficient comes before the chunk because <see cref="Mole" /> and
-    ///     <see cref="PascalPerMoleKelvin" /> are both floats. A trailing coefficient would collide with the
-    ///     total-moles overload.
+    ///     The coefficient is before the chunk because <see cref="Mole" /> and <see cref="PascalPerMoleKelvin" /> are
+    ///     both floats. With the coefficient last, this overload has the same signature as the total-moles overload.
     /// </remarks>
     internal static Pascal CalculatePressureAtVoxel(
         AtmosConfigSnapshot config, PascalPerMoleKelvin pressurePerMoleKelvin,
@@ -66,8 +66,9 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Same as <see cref="CalculatePressureAtVoxel(AtmosConfigSnapshot, AtmosChunk, ushort)" />, with the voxel's
-    ///     total moles already summed by the caller.
+    ///     Calculates the same value as
+    ///     <see cref="CalculatePressureAtVoxel(AtmosConfigSnapshot, AtmosChunk, ushort)" />, with the voxel's total
+    ///     moles that the caller added.
     /// </summary>
     internal static Pascal CalculatePressureAtVoxel(
         AtmosConfigSnapshot config, AtmosChunk chunk,
@@ -84,8 +85,9 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Sums a voxel's heat capacity in channel order with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />.
-    ///     Does not read or write <see cref="AtmosChunk.TotalHeatCapacity" />.
+    ///     Sums a voxel's heat capacity in channel order with
+    ///     <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />. The method does not read or write
+    ///     <see cref="AtmosChunk.TotalHeatCapacity" />.
     /// </summary>
     internal static JoulePerKelvin CalculateHeatCapacityAtVoxel(
         AtmosConfigSnapshot config, AtmosChunk chunk,

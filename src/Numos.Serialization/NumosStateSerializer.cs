@@ -63,17 +63,19 @@ public static class NumosStateSerializer
     }
 
     /// <summary>
-    ///     Reads one value written by <see cref="Write{T}" />, leaving the source positioned just after it.
+    ///     Reads one value that <see cref="Write{T}" /> wrote. The position of the source is then immediately after the
+    ///     value.
     /// </summary>
-    /// <param name="source">Readable source.</param>
+    /// <param name="source">The readable source.</param>
     /// <param name="gases">
-    ///     Resolves <see cref="GasProperties" /> references by name. Needed only when the value references gases.
+    ///     The registry that finds <see cref="GasProperties" /> references by name. It is necessary only when the value
+    ///     refers to gases.
     /// </param>
     /// <param name="options">
     ///     Optional limits for untrusted input. <see cref="NumosReplayReadOptions.MaxPayloadBytes" /> and
     ///     <see cref="NumosReplayReadOptions.MaxStringBytes" /> apply, and so do
     ///     <see cref="NumosReplayReadOptions.SolverConfigurations" /> and
-    ///     <see cref="NumosReplayReadOptions.GasComponents" />. The rest are for world replays.
+    ///     <see cref="NumosReplayReadOptions.GasComponents" />. The other options are for world replays.
     /// </param>
     /// <typeparam name="T">A serializable type with a constant <c>Key</c>, such as a solver configuration.</typeparam>
     /// <returns>The value.</returns>
@@ -87,7 +89,8 @@ public static class NumosStateSerializer
     ///     <see langword="null" />.
     /// </exception>
     /// <exception cref="InvalidDataException">
-    ///     The data is malformed, holds a different type's key, or references a gas <paramref name="gases" /> lacks.
+    ///     The data is malformed, holds the key of a different type, or refers to a gas that <paramref name="gases" />
+    ///     does not contain.
     /// </exception>
     public static T Read<T>(Stream source, IGasRegistry? gases = null, NumosReplayReadOptions? options = null)
         where T : INumosState<T>

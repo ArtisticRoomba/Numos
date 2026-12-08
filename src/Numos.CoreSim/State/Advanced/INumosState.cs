@@ -86,7 +86,7 @@ public interface INumosState<TSelf> : INumosState where TSelf : INumosState<TSel
     /// </summary>
     /// <remarks>
     ///     A member a tool can edit has a <see cref="AtmosStateMember.WithValue" /> and no
-    ///     <see cref="AtmosStateMember.SetValue" />, because Numos copies these values instead of changing them in
+    ///     <see cref="AtmosStateMember.SetValue" />, because Numos copies these values and does not change them in
     ///     place. A generated checkpoint snapshot type returns an empty list.
     /// </remarks>
     static abstract IReadOnlyList<AtmosStateMember> StateMembers { get; }
@@ -228,14 +228,14 @@ public static class NumosState
     }
 
     /// <summary>
-    ///     Hashes a value's state fields with a fresh <see cref="StateHashSink" />.
+    ///     Hashes a value's state fields with a new <see cref="StateHashSink" />.
     /// </summary>
     /// <param name="value">The value to hash.</param>
     /// <typeparam name="T">A type with <see cref="NumosSerializeAttribute" /> members.</typeparam>
     /// <returns>The value's 64-bit XxHash3 state hash, with seed 0.</returns>
     /// <remarks>
     ///     A solver configuration's generated <see cref="IAtmosSolverConfiguration.ComputeStateHash" /> also hashes its
-    ///     key first, so the two results differ.
+    ///     key first, so the two results are different.
     /// </remarks>
     public static ulong ComputeHash<T>(T value) where T : INumosState<T>
     {
@@ -305,9 +305,11 @@ public static class NumosState
 /// <remarks>
 ///     <para>
 ///         A world checkpoint stores the fingerprint of each class solver and each simulation component with its
-///         payload. A restore compares that fingerprint with the fingerprint of the type that gets the data, and gives
-///         the names that are different. Data from a different version of a type loads, because the reader ignores
-///         unknown fields and does not change missing fields (see <see cref="INumosStateTarget.ReadStateInto" />).
+///         payload. A restore compares that fingerprint with the fingerprint of the type that gets the data. With
+///         <c>AtmosSchemaCheck.Tolerant</c>, the restore returns the names that are different, and data from a
+///         different version of a type loads, because the reader ignores unknown fields and does not change missing
+///         fields (see <see cref="INumosStateTarget.ReadStateInto" />). With <c>AtmosSchemaCheck.Strict</c>, the
+///         restore throws.
 ///     </para>
 ///     <para>
 ///         The fingerprint starts as FNV-1a (64-bit) on the fields, in ascending id order. Each field adds its wire
@@ -445,10 +447,10 @@ public interface INumosBulkStateTarget
 public interface INumosScratchTarget
 {
     /// <summary>
-    ///     Resets every <see cref="NumosScratchAttribute" /> member.
+    ///     Resets each <see cref="NumosScratchAttribute" /> member.
     /// </summary>
     /// <remarks>
-    ///     A <see langword="readonly" /> or get-only member is cleared, and any other member gets
+    ///     The method clears a <see langword="readonly" /> or get-only member and sets each other member to
     ///     <see langword="default" />.
     /// </remarks>
     void ResetScratch();

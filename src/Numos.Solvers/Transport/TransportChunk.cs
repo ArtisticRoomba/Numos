@@ -10,19 +10,19 @@ namespace Numos.Solvers.Transport;
 
 /// <summary>
 ///     One registered chunk as the transport stages see it: the chunk's fixed shape and identity, and its
-///     solver view for the running call.
+///     solver view for the current call.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <see cref="EulerStageContext" /> keeps one instance per chunk incarnation, so two references are equal
-///         exactly when they name the same chunk. A chunk that is unregistered and registered again gets a new
-///         instance. After a restore, <see cref="EulerStageContext" /> moves each instance to the next incarnation
-///         of the same chunk (see <see cref="Rebind" />). <see cref="Legacy.LegacyChunks" /> does that for every new
-///         incarnation.
+///         <see cref="EulerStageContext" /> keeps one instance for each chunk incarnation, so two references are
+///         equal only when they refer to the same chunk. A chunk that the host unregisters and registers again
+///         receives a new instance. After a restore, <see cref="EulerStageContext" /> moves each instance to the
+///         next incarnation of the same chunk (see <see cref="Rebind" />). <see cref="Legacy.LegacyChunks" /> does
+///         that for each new incarnation at the same dense id, position, and dimensions.
 ///     </para>
 ///     <para>
-///         <see cref="Solver" /> is valid only during the call that bound it. Each read through it checks the tick,
-///         so take spans once per chunk or tile, not once per voxel.
+///         <see cref="Solver" /> is applicable only during the call that bound it. Each read through it does a
+///         check of the tick, so get the spans one time for each chunk or tile, not for each voxel.
 ///     </para>
 /// </remarks>
 internal sealed class TransportChunk
@@ -40,7 +40,7 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     The chunk's dense id, unique among the chunks registered in its simulation.
+    ///     The dense id of the chunk. No other chunk in its simulation has the same dense id.
     /// </summary>
     internal int DenseId { get; }
 
@@ -50,12 +50,12 @@ internal sealed class TransportChunk
     internal long Generation { get; private set; }
 
     /// <summary>
-    ///     Moves the instance to another incarnation of the chunk at the same dense id, position, and dimensions.
+    ///     Moves the instance to a different incarnation of the chunk at the same dense id, position, and dimensions.
     /// </summary>
     /// <remarks>
-    ///     A caller that caches work by instance across calls must drop those caches first, or else a cache outlives
-    ///     the incarnation it was built for. <c>euler-flow</c> keeps such caches, so it rebinds only after a restore
-    ///     has cleared them.
+    ///     A caller that keeps a cache for each instance across calls must first discard those caches, or else a
+    ///     cache stays after the end of the incarnation that the caller built it for. <c>euler-flow</c> keeps such
+    ///     caches, so it rebinds only after a restore clears them.
     /// </remarks>
     internal void Rebind(long generation)
     {
@@ -63,12 +63,13 @@ internal sealed class TransportChunk
         _sleepTimer = default;
     }
 
-    // The timer storage of this incarnation once a call found it. Storage lives as long as the incarnation, so only
-    // Rebind drops it. A view lookup per chunk and run cost the station benchmark about 0.3%.
+    // The timer storage of this incarnation, after a call finds it. The storage stays as long as the incarnation,
+    // so only Rebind clears it. A view lookup for each chunk and run cost the station benchmark approximately
+    // 0.3%.
     private FlatArray<int> _sleepTimer;
 
     /// <summary>
-    ///     Gets the chunk's <see cref="TransportSleep.Timer" />, and creates the storage when the chunk has none.
+    ///     Gets the chunk's <see cref="TransportSleep.Timer" />, and makes the storage when the chunk has none.
     /// </summary>
     internal ref int GetSleepTimer()
     {
@@ -80,7 +81,7 @@ internal sealed class TransportChunk
 
     /// <summary>
     ///     Sets the chunk's <see cref="TransportSleep.Timer" /> to zero, and marks the chunk changed when the timer was
-    ///     not zero. A chunk without the storage already reads zero and gets none.
+    ///     not zero. A chunk without the storage reads zero, and the method does not make the storage.
     /// </summary>
     internal void ResetSleepTimer()
     {
@@ -105,9 +106,10 @@ internal sealed class TransportChunk
     internal int VoxelCount { get; }
 
     /// <summary>
-    ///     The chunk's solver view for the running call.
+    ///     The chunk's solver view for the current call.
     /// </summary>
-    // The view is rebound on every call, before any work reads it, so it never outlives its tick.
+    // TransportChunkCache binds the view again on each call, before work reads it, so the view does not stay
+    // after its tick.
 #pragma warning disable NUMOSSOLVER004
     internal AtmosSolverChunk Solver;
 #pragma warning restore NUMOSSOLVER004
@@ -131,8 +133,8 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     Whether a room id belongs to a voxel that can hold gas: neither solid nor void, the same test the chunk's
-    ///     active-air list uses.
+    ///     Returns <see langword="true" /> if a room id is for a voxel that can hold gas, that is, a voxel that is not
+    ///     solid and not void. The active-air list of the chunk uses the same test.
     /// </summary>
     internal static bool IsAirRoom(int room)
     {
@@ -152,7 +154,7 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     Converts local coordinates inside the chunk to a flat voxel index, x fastest.
+    ///     Converts local coordinates in the chunk to a flat voxel index, x fastest.
     /// </summary>
     internal int GetIndexUnsafe(Int3 position)
     {
@@ -160,8 +162,9 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     Gets the momentum storage, or <see langword="false" /> for each axis whose storage is absent. An absent
-    ///     axis holds zero momentum everywhere. Never creates storage.
+    ///     Gets the momentum storage of each axis. An absent axis gets an empty array and holds zero momentum
+    ///     everywhere. The method returns <see langword="false" /> only when all three axes are absent, and it does
+    ///     not make storage.
     /// </summary>
     internal bool TryGetMomentum(
         out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
@@ -174,7 +177,8 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     Gets the momentum storage of all three axes, and creates each one the chunk lacks.
+    ///     Gets the momentum storage of all three axes, and makes the storage of each axis that the chunk does not
+    ///     have.
     /// </summary>
     internal void GetMomentum(
         out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
@@ -186,7 +190,8 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     Whether any axis of a voxel's stored momentum is nonzero. An absent axis is zero, and <c>-0</c> is rest.
+    ///     Returns <see langword="true" /> if an axis of the stored momentum of a voxel is not zero. A missing axis
+    ///     is zero, and <c>-0</c> is rest.
     /// </summary>
     internal static bool HasMomentum(
         in FlatArray<KilogramMetrePerSecond> momentumX, in FlatArray<KilogramMetrePerSecond> momentumY,
@@ -198,7 +203,7 @@ internal sealed class TransportChunk
     }
 
     /// <summary>
-    ///     Gets the acoustic scaling factor that the chunk's momentum was last written with. See
+    ///     Gets the acoustic scaling factor that the last write of the chunk's momentum used. See
     ///     <see cref="EulerAcoustic.GetScale" />.
     /// </summary>
     internal float MomentumScale => EulerAcoustic.GetScale(Solver);

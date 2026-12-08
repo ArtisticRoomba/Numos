@@ -7,8 +7,8 @@ namespace Numos.Workbench;
 ///     <see cref="WorkbenchSession.ApplyConfigEdits" />.
 /// </summary>
 /// <remarks>
-///     A factory checks only that its names are not blank. The key, the member, and the value are checked when the
-///     edit runs, with the rules of the <see cref="AtmosConfigEditor" /> method of the same name.
+///     A factory makes sure only that its names are not blank. When the edit runs, it examines the key, the member, and
+///     the value with the rules of the <see cref="AtmosConfigEditor" /> method of the same name.
 /// </remarks>
 public sealed class WorkbenchConfigEdit
 {
@@ -26,7 +26,7 @@ public sealed class WorkbenchConfigEdit
     public string Description { get; }
 
     /// <summary>
-    ///     Creates an edit that runs <see cref="AtmosConfigEditor.SetAtmosConfigMember" />.
+    ///     Makes an edit that runs <see cref="AtmosConfigEditor.SetAtmosConfigMember" />.
     /// </summary>
     /// <param name="member">The <see cref="AtmosConfig" /> member name as declared.</param>
     /// <param name="value">The value as invariant text.</param>
@@ -39,7 +39,7 @@ public sealed class WorkbenchConfigEdit
     }
 
     /// <summary>
-    ///     Creates an edit that runs <see cref="AtmosConfigEditor.SetSolverConfigurationMember" />.
+    ///     Makes an edit that runs <see cref="AtmosConfigEditor.SetSolverConfigurationMember" />.
     /// </summary>
     /// <param name="key">The solver configuration key.</param>
     /// <param name="member">The member name as declared.</param>
@@ -54,7 +54,7 @@ public sealed class WorkbenchConfigEdit
     }
 
     /// <summary>
-    ///     Creates an edit that runs <see cref="AtmosConfigEditor.AddGasComponent" />.
+    ///     Makes an edit that runs <see cref="AtmosConfigEditor.AddGasComponent" />.
     /// </summary>
     /// <param name="gasId">The registered gas id.</param>
     /// <param name="key">The gas component key.</param>
@@ -67,7 +67,7 @@ public sealed class WorkbenchConfigEdit
     }
 
     /// <summary>
-    ///     Creates an edit that runs <see cref="AtmosConfigEditor.SetGasComponentMember" />.
+    ///     Makes an edit that runs <see cref="AtmosConfigEditor.SetGasComponentMember" />.
     /// </summary>
     /// <param name="gasId">The registered gas id.</param>
     /// <param name="key">The gas component key.</param>
@@ -83,7 +83,7 @@ public sealed class WorkbenchConfigEdit
     }
 
     /// <summary>
-    ///     Creates an edit that runs <see cref="AtmosConfigEditor.RemoveGasComponent" />.
+    ///     Makes an edit that runs <see cref="AtmosConfigEditor.RemoveGasComponent" />.
     /// </summary>
     /// <param name="gasId">The registered gas id.</param>
     /// <param name="key">The gas component key.</param>

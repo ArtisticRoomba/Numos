@@ -28,12 +28,13 @@ public sealed record RemoveChunkOperation(Int3 Position) : AtmosOperation
 }
 
 /// <summary>
-///     Classifies every voxel and refreshes awake topology. A voxel that turns void loses its gas, and one that turns
-///     solid loses it or pushes it into the voxels around the edit, as the displacement selects.
+///     Classifies each voxel and refreshes awake topology. The kernel deletes the gas of a voxel that changes to void.
+///     For a voxel that changes to solid, it deletes the gas or pushes it into the voxels around the edit, as the
+///     displacement selects.
 /// </summary>
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="Classification">Air classification value or reserved voxel classification.</param>
-/// <param name="Displacement">What happens to the gas of an air voxel that turns solid.</param>
+/// <param name="Displacement">What occurs to the gas of an air voxel that changes to solid.</param>
 public sealed record SetChunkClassificationOperation(
     Int3 Position,
     VoxelClassification Classification,
@@ -50,7 +51,7 @@ public sealed record SetChunkClassificationOperation(
 /// </summary>
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="Classification">Air classification value or reserved voxel classification.</param>
-/// <param name="Displacement">What happens to the gas of an air voxel that turns solid.</param>
+/// <param name="Displacement">What occurs to the gas of an air voxel that changes to solid.</param>
 public sealed record SetChunkBoundaryClassificationOperation(
     Int3 Position,
     VoxelClassification Classification,
@@ -68,7 +69,7 @@ public sealed record SetChunkBoundaryClassificationOperation(
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
 /// <param name="Classification">Air classification value or reserved voxel classification.</param>
-/// <param name="Displacement">What happens to the gas of the voxel when it turns from air to solid.</param>
+/// <param name="Displacement">What occurs to the gas of the voxel when it changes from air to solid.</param>
 public sealed record SetVoxelClassificationOperation(
     Int3 Position,
     ushort LocalVoxelIndex,
@@ -82,31 +83,31 @@ public sealed record SetVoxelClassificationOperation(
 }
 
 /// <summary>
-///     Classifies a set of voxels, in any chunks of one simulation, as one edit.
+///     Classifies a set of voxels, in one or more chunks of one simulation, as one edit.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <see cref="Voxels" /> is in canonical order: ascending by <see cref="AtmosVoxelAddress.CompareTo" />, with no
-///         duplicates. The kernel records it in that order, and the codec rejects a list that is not. Replay throws
+///         <see cref="Voxels" /> is in canonical order: ascending by <see cref="AtmosVoxelAddress.CompareTo" />, with
+///         no duplicates. The kernel records it in that order, and the codec rejects a list that is not. Replay throws
 ///         <see cref="KeyNotFoundException" /> when a chunk is not registered, before it changes any voxel.
 ///     </para>
 ///     <para>
-///         With <see cref="GasDisplacement.Displace" /> and a solid classification, the kernel gathers the gas of every
-///         air voxel in the set before it changes any voxel, and deposits it into the open voxels next to the set. No
-///         voxel of the set receives gas, so one call per voxel gives a different result.
+///         With <see cref="GasDisplacement.Displace" /> and a solid classification, the kernel collects the gas of each
+///         air voxel in the set before it changes a voxel. It then puts that gas into the open voxels adjacent to the
+///         set. No voxel of the set receives gas, so one call for each voxel gives a different result.
 ///     </para>
 /// </remarks>
 /// <param name="Voxels">The voxels to classify, in canonical order.</param>
 /// <param name="Classification">Air classification value or reserved voxel classification.</param>
-/// <param name="Displacement">What happens to the gas of an air voxel that turns solid.</param>
+/// <param name="Displacement">What occurs to the gas of an air voxel that changes to solid.</param>
 public sealed record SetVoxelSetClassificationOperation(
     IReadOnlyList<AtmosVoxelAddress> Voxels,
     VoxelClassification Classification,
     GasDisplacement Displacement = GasDisplacement.Delete) : AtmosOperation
 {
     /// <summary>
-    ///     The most chunks one voxel set can span. The kernel rejects a larger set, the codec refuses to write one, and
-    ///     the reader treats a larger count as corrupt.
+    ///     The maximum number of chunks in one voxel set. The kernel rejects a larger set, the codec does not write
+    ///     one, and the reader rejects a larger count as corrupt data.
     /// </summary>
     internal const int MaxChunkCount = 1_000_000;
 
@@ -154,9 +155,9 @@ public sealed record SetVoxelBlockedFacesOperation(Int3 Position, ushort LocalVo
 ///     Stores the permeability of one air voxel.
 /// </summary>
 /// <remarks>
-///     A change wakes the chunk and each sleeping neighbour chunk across a chunk edge that the voxel sits on. Replay
+///     A change wakes the chunk and each sleeping neighbour chunk across a chunk edge that the voxel is on. Replay
 ///     throws <see cref="InvalidOperationException" /> when the voxel is solid or void, and
-///     <see cref="ArgumentOutOfRangeException" /> when <paramref name="Permeability" /> fails
+///     <see cref="ArgumentOutOfRangeException" /> when <paramref name="Permeability" /> does not pass
 ///     <see cref="VoxelPermeability.IsValid" />.
 /// </remarks>
 /// <param name="Position">Target chunk-grid address.</param>
@@ -220,7 +221,7 @@ public sealed record VentGasToVoxelOperation(Int3 Position, ushort LocalVoxelInd
 }
 
 /// <summary>
-///     Wakes a chunk and resets its clear-on-wake fields, which restarts the sleep delay of the transport stages.
+///     Wakes a chunk and resets its clear-on-wake fields, such as the sleep counter of a stage.
 /// </summary>
 /// <param name="Position">Target chunk-grid address.</param>
 public sealed record WakeChunkOperation(Int3 Position) : AtmosOperation
@@ -275,12 +276,12 @@ public enum AtmosVoxelBoxParts : byte
     Temperature = 4,
 
     /// <summary>
-    ///     Store the blocked faces in every air voxel. Solid and void voxels are skipped.
+    ///     Store the blocked faces in each air voxel. The kernel ignores solid and void voxels.
     /// </summary>
     BlockedFaces = 16,
 
     /// <summary>
-    ///     Store the permeability in every air voxel. Solid and void voxels are skipped.
+    ///     Store the permeability in each air voxel. The kernel ignores solid and void voxels.
     /// </summary>
     Permeability = 32
 }
@@ -290,15 +291,15 @@ public enum AtmosVoxelBoxParts : byte
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Voxels in chunks that do not exist are skipped. The kernel visits the existing chunks in z, y, x order of
-///         their grid positions. Inside a chunk it applies the parts in the order of <see cref="AtmosVoxelBoxParts" />.
-///         With <see cref="GasDisplacement.Delete" />, the result equals the same edit made with one per-voxel call for
-///         each part and voxel.
+///         The kernel ignores the voxels in chunks that do not exist. It goes to the existing chunks in z, y, x order
+///         of their grid positions. Inside a chunk it applies the parts in this order: classification, blocked faces,
+///         permeability, gas removal, temperature, and gas injection. With <see cref="GasDisplacement.Delete" />, the
+///         result is the same as the same edit made with one voxel call for each part and voxel.
 ///     </para>
 ///     <para>
-///         With <see cref="GasDisplacement.Displace" /> and a solid classification, the kernel gathers the gas of every
-///         air voxel in the box before it changes any chunk. It deposits that gas into the voxels around the box after
-///         every part has run. No voxel of the box receives gas, so the per-voxel calls give a different result.
+///         With <see cref="GasDisplacement.Displace" /> and a solid classification, the kernel collects the gas of each
+///         air voxel in the box before it changes a chunk. It puts that gas into the voxels around the box after all
+///         parts run. No voxel of the box receives gas, so the voxel calls give a different result.
 ///     </para>
 ///     <para>
 ///         A field is read only when its part is selected. The other fields hold zero.
@@ -308,16 +309,18 @@ public enum AtmosVoxelBoxParts : byte
 /// <param name="Max">Inclusive maximum corner, in global voxel coordinates.</param>
 /// <param name="Parts">The selected parts.</param>
 /// <param name="Classification">The classification to assign when <see cref="AtmosVoxelBoxParts.Classification" /> is set.</param>
-/// <param name="BlockedFaces">The mask to store in every air voxel when <see cref="AtmosVoxelBoxParts.BlockedFaces" /> is set.</param>
+/// <param name="BlockedFaces">
+///     The mask to store in each air voxel when <see cref="AtmosVoxelBoxParts.BlockedFaces" /> is set.
+/// </param>
 /// <param name="Permeability">
-///     The permeability to store in every air voxel when <see cref="AtmosVoxelBoxParts.Permeability" /> is set. It must
-///     then pass <see cref="VoxelPermeability.IsValid" />.
+///     The permeability to store in each air voxel when <see cref="AtmosVoxelBoxParts.Permeability" /> is set. In that
+///     condition, <see cref="VoxelPermeability.IsValid" /> must return true for it.
 /// </param>
 /// <param name="VoxelTemperature">The stored temperature, in kelvins, when <see cref="AtmosVoxelBoxParts.Temperature" /> is set.</param>
 /// <param name="GasTemperature">The temperature of the injected gas, in kelvins. It matters when <paramref name="Gases" /> is not empty.</param>
 /// <param name="Gases">The gases to add to every air voxel, in injection order. Each amount is positive and finite.</param>
 /// <param name="Displacement">
-///     What happens to the gas of the air voxels that a solid <paramref name="Classification" /> covers. It must be
+///     What occurs to the gas of the air voxels that a solid <paramref name="Classification" /> covers. It must be
 ///     <see cref="GasDisplacement.Delete" /> when <see cref="AtmosVoxelBoxParts.Classification" /> is not set, because
 ///     the wire format stores it only with that part.
 /// </param>
@@ -334,7 +337,7 @@ public sealed record EditVoxelBoxOperation(
     GasDisplacement Displacement = GasDisplacement.Delete) : AtmosOperation
 {
     /// <summary>
-    ///     Every defined part. A kernel or codec that meets another bit rejects the operation.
+    ///     All defined parts. A kernel or codec that finds a different bit rejects the operation.
     /// </summary>
     internal const AtmosVoxelBoxParts KnownParts = AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.ClearGas |
                                                    AtmosVoxelBoxParts.Temperature | AtmosVoxelBoxParts.BlockedFaces |
@@ -405,8 +408,8 @@ public sealed record FillChunkFieldBoxOperation(
 }
 
 /// <summary>
-///     Sets a voxel's resolved gas and thermal state, including caches and channel order, independent of detached
-///     mixture identity.
+///     Sets a voxel's resolved gas and thermal state, with caches and channel order. The operation does not depend on
+///     detached mixture identity.
 /// </summary>
 public sealed record SetVoxelMixtureOperation : AtmosOperation
 {

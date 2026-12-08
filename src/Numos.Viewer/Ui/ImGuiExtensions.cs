@@ -97,7 +97,7 @@ internal static class ImGuiExtensions
     }
 
     /// <summary>
-    ///     Draws text in the disabled style without treating it as a printf format.
+    ///     Draws text in the disabled style, and does not use it as a printf format.
     /// </summary>
     /// <param name="text">The text to draw.</param>
     public static void TextDisabledUnformatted(string text)
@@ -108,7 +108,7 @@ internal static class ImGuiExtensions
     }
 
     /// <summary>
-    ///     Draws colored text without treating it as a printf format.
+    ///     Draws text in a color, and does not use it as a printf format.
     /// </summary>
     /// <param name="color">The text color.</param>
     /// <param name="text">The text to draw.</param>
@@ -120,7 +120,7 @@ internal static class ImGuiExtensions
     }
 
     /// <summary>
-    ///     Draws text that wraps at the window edge without treating it as a printf format.
+    ///     Draws text that wraps at the window edge, and does not use it as a printf format.
     /// </summary>
     /// <param name="text">The text to draw.</param>
     public static void TextWrappedUnformatted(string text)
@@ -131,7 +131,7 @@ internal static class ImGuiExtensions
     }
 
     /// <summary>
-    ///     Shows a tooltip without treating the text as a printf format. A later call in the same frame replaces
+    ///     Shows a tooltip, and does not use the text as a printf format. A later call in the same frame replaces
     ///     the tooltip.
     /// </summary>
     /// <param name="text">The tooltip text.</param>

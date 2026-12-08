@@ -111,7 +111,7 @@ public readonly partial record struct StandardGasReaction
     private KeyValuePair<GasProperties, float>[] SpeedFactorsByName { get; }
 
     /// <summary>
-    ///     Whether the reaction should use the ignition system.
+    ///     <see langword="true" /> if the reaction uses the ignition system.
     /// </summary>
     [NumosSerialize]
     internal bool RequiresIgnition { get; }

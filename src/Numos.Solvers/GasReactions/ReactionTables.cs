@@ -10,8 +10,8 @@ namespace Numos.Solvers.GasReactions;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Nothing here is written after <see cref="Create" /> returns.
-///         Every worker shares one instance, and ticks reuse it until the configuration changes.
+///         No code writes these tables after <see cref="Create" /> returns.
+///         All workers share one instance, and the ticks use it again until the configuration changes.
 ///     </para>
 ///     <para>
 ///         The voxel loop reads the thermal conductivities cached here, from each gas's
@@ -38,7 +38,7 @@ internal sealed class ReactionTables
         GasComponentColumn<GasTransportProperties> transport = config.GetGasComponents<GasTransportProperties>();
         for (int gasId = 0; gasId < GasCount; gasId++)
         {
-            // A gas without the component reads as 0, so it gets the default too.
+            // A gas without the component reads as 0, so it also gets the default.
             transport.TryGet(gasId, out GasTransportProperties gas);
             _thermalConductivities[gasId] = FloatMath.IsFinitePositive(gas.ThermalConductivity)
                 ? gas.ThermalConductivity
@@ -53,7 +53,7 @@ internal sealed class ReactionTables
     }
 
     /// <summary>
-    ///     Gets the configuration that the tables were built from.
+    ///     Gets the configuration that <see cref="Create" /> built the tables from.
     /// </summary>
     internal AtmosConfigSnapshot Config { get; }
 
@@ -65,7 +65,7 @@ internal sealed class ReactionTables
     internal GasReactionData[] GasData { get; }
 
     /// <summary>
-    ///     <see cref="GasData" /> sorted by ordinal gas name, so rate factors apply in the same order regardless of
+    ///     <see cref="GasData" /> sorted by ordinal gas name, so the rate factors apply in the same order for all
     ///     registry indices.
     /// </summary>
     internal GasReactionData[] RateOrder { get; }
@@ -90,14 +90,11 @@ internal sealed class ReactionTables
 
     internal bool IgnitionTransferEnabled { get; }
 
-    /// <summary>
-    ///     Gets whether the configuration has nothing to react: no reactions, or no registered gases.
-    /// </summary>
     internal bool IsEmpty => Reactions.Count == 0 || GasCount == 0;
 
     /// <summary>
     ///     Returns the tables for <paramref name="config" />, and builds new ones when <paramref name="cache" /> holds
-    ///     another configuration's.
+    ///     the tables of a different configuration.
     /// </summary>
     internal static ReactionTables Get(ref ReactionTables? cache, AtmosConfigSnapshot config)
     {
@@ -122,8 +119,8 @@ internal sealed class ReactionTables
     }
 
     /// <summary>
-    ///     Gets <see cref="AtmosConfigSnapshot.MolarHeatCapacitiesAtConstantVolume" />, which is <see cref="GasCount" />
-    ///     long.
+    ///     Gets <see cref="AtmosConfigSnapshot.MolarHeatCapacitiesAtConstantVolume" />,
+    ///     which is <see cref="GasCount" /> long.
     /// </summary>
     internal ReadOnlySpan<JoulePerMoleKelvin> HeatCapacities => Config.MolarHeatCapacitiesAtConstantVolume;
 

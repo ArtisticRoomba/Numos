@@ -26,7 +26,7 @@ internal sealed record AtmosSolverNeighborsModel(string Key, bool IncludeCartesi
 /// <param name="Neighbors">The neighbor selection, or null for an empty view.</param>
 /// <param name="HidesInherited">Whether a base class has a visible <c>Descriptor</c> that the generated one hides.</param>
 /// <param name="Description">The stage description, or null.</param>
-/// <param name="SharesIntervalWith">The stage that hands data to this one within a tick, or null.</param>
+/// <param name="SharesIntervalWith">The stage that gives data to this one in a tick, or null.</param>
 /// <param name="Configurations">The keys of the solver configurations the stage reads, in declared order.</param>
 internal sealed record AtmosSolverModel(
     PartialTypeModel Type,

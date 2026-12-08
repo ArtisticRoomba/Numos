@@ -262,8 +262,8 @@ public sealed class NumosIgnoreAttribute : Attribute;
 /// <remarks>
 ///     <para>
 ///         The source generator writes <see cref="INumosScratchTarget.ResetScratch" /> for the class. The class must be
-///         <see langword="partial" />. The member is not saved, hashed, or recorded. A solver with scratch members and
-///         no <see cref="NumosSerializeAttribute" /> member still has no checkpoint entry.
+///         <see langword="partial" />. Numos does not save, hash, or record the member. A solver with scratch members
+///         and no <see cref="NumosSerializeAttribute" /> member has no checkpoint entry.
 ///     </para>
 ///     <para>
 ///         The reset follows the member's declaration:
@@ -273,26 +273,27 @@ public sealed class NumosIgnoreAttribute : Attribute;
 ///             <description>
 ///                 An assignable member gets <see langword="default" />. An assignable member is a field that is not
 ///                 <see langword="readonly" />, or a property with a <see langword="set" /> accessor. An initializer on
-///                 one is a build error, because the reset would not repeat it.
+///                 one is a build error, because the reset does not set that value again.
 ///             </description>
 ///         </item>
 ///         <item>
 ///             <description>
 ///                 A <see langword="readonly" /> field or get-only property whose type is a class or interface with a
-///                 parameterless <c>Clear()</c> gets that call, so a <c>List&lt;T&gt;</c> keeps its instance and loses
-///                 its items.
+///                 parameterless <c>Clear()</c> gets that call, so a <c>List&lt;T&gt;</c> keeps its instance and
+///                 removes its items.
 ///             </description>
 ///         </item>
 ///     </list>
 ///     <para>
-///         Any other member is a build error. Reset such a member in <c>OnRestored</c> and mark it
-///         <see cref="NumosIgnoreAttribute" />. The attribute cannot combine with <see cref="NumosSerializeAttribute" />
-///         or <see cref="NumosIgnoreAttribute" />. It only applies to class solvers and <c>[SimulationComponent]</c>
-///         classes. Numos resets a component's scratch members after a world checkpoint restore.
+///         All other members are build errors. Reset such a member in <c>OnRestored</c>. Mark it
+///         <see cref="NumosIgnoreAttribute" />. You cannot use the attribute with
+///         <see cref="NumosSerializeAttribute" /> or <see cref="NumosIgnoreAttribute" />. It only applies to class
+///         solvers and <c>[SimulationComponent]</c> classes. Numos resets a component's scratch members after a world
+///         checkpoint restore.
 ///     </para>
 ///     <para>
-///         A field of a <c>[ChunkComponent]</c> struct is the one exception. There the attribute makes a transient chunk
-///         field, which a restore clears, and the reset rules above do not apply.
+///         A field of a <c>[ChunkComponent]</c> struct is different. There the attribute makes a transient chunk field,
+///         which a restore clears, and the reset rules above do not apply.
 ///     </para>
 /// </remarks>
 /// <example>

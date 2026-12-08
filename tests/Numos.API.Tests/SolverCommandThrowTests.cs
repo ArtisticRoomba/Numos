@@ -54,8 +54,8 @@ public sealed partial class SolverCommandTests
         var recording = world.StopRecording();
         var before = world.ComputeStateHash();
 
-        // The replayed body throws the same type after one inject instead of two, so only the state hash after the
-        // throw tells the two calls apart.
+        // The replayed body throws the same type after one gas injection, not two. Only the state hash after the throw
+        // tells the two calls apart.
         injector.Failure = InjectorFailure.SameTypeAfterFirst;
         var diverged = Record.Exception(() => world.ReplayTo(start, recording));
 

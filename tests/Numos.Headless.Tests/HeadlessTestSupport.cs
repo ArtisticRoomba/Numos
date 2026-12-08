@@ -57,7 +57,7 @@ internal static class HeadlessTestSupport
 
     /// <summary>
     ///     The deterministic gas transport and thermal settings of <see cref="CreateProject" />, as the members of a
-    ///     `solverConfig` object.
+    ///     <c>solverConfig</c> object.
     /// </summary>
     internal const string SolverConfig =
         "\"numos/gas-transport\":{" +

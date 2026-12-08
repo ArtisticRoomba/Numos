@@ -11,65 +11,69 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     The <c>euler-flow</c> stage: compressible Euler gas transport across every active chunk, dimensionally split
-///     into first-order Godunov sweeps with <see cref="HllcFlux" /> at every face and CFL substeps inside the tick.
+///     The <c>euler-flow</c> stage: Euler transport of compressible gas in all active chunks, with dimensional
+///     splitting into first-order Godunov sweeps. Each face uses <see cref="HllcFlux" />, and the stage runs CFL
+///     substeps in the tick.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         On every call the stage gathers each active chunk (awake, with at least one gas channel, not skipped as static, plus
-///         whatever activation adds) into pooled conserved buffers, runs CFL substeps until the call's time step is used up
-///         or the substep cap engages, and writes the buffers back. Trace cells are zeroed and momentum damping is
-///         applied before the write-back, so the kinetic energy they remove becomes heat.
+///         On each call, the stage collects each active chunk (an awake chunk with one or more gas channels that is
+///         not static, or a chunk that activation adds) into pooled conserved buffers. Then it runs CFL substeps until
+///         it uses all of the time step of the call or the substep cap stops it. Then it writes the buffers to the
+///         chunks. Before the write-back, the stage sets the momentum of trace cells to zero and applies damping, so
+///         the removed kinetic energy becomes heat.
 ///     </para>
 ///     <para>
-///         A settle pass runs once every <see cref="EulerFlowConfig.SettlePeriod" />, counted in ticks by
-///         <see cref="EulerStageContext.EulerSettleTicks" />. The pass runs after the write-back, in this
-///         order: the velocity floor (inside the write-back), <see cref="EulerSpeciesDiffusion" /> over the whole
-///         period, <see cref="SettleMomentum" />, and last the sleep metric and <see cref="SleepPolicy" />,
-///         which score the pressures diffusion left behind. These steps wait for a settle pass because their effect
-///         is per period, not per tick: at a 1 ms call the floor would zero a gradient's momentum before it built
-///         up. At 20 Hz every call settles. Explicit links and vacuum cleanup are handled by their own stages, not
-///         this one. Sleep scoring therefore sees the pressures from before <c>vacuum-cleanup</c> runs.
+///         A settle pass runs one time in each <see cref="EulerFlowConfig.SettlePeriod" />.
+///         <see cref="EulerStageContext.EulerSettleTicks" /> counts the ticks. The pass has these steps in this order:
+///         the velocity floor (in the write-back), then <see cref="EulerSpeciesDiffusion" /> for all of the period,
+///         <see cref="SettleMomentum" />, and last the sleep metric and <see cref="SleepPolicy" />. The sleep metric
+///         and the policy use the pressures after diffusion. These steps wait for a settle pass because their effect
+///         is for each period, not for each tick. With a 1 ms call, the floor sets the momentum of a gradient to zero
+///         before the momentum can increase. At 20 Hz, each call has a settle pass. Different stages do the explicit
+///         links and the vacuum cleanup. Thus, sleep scoring uses the pressures from before <c>vacuum-cleanup</c>
+///         runs.
 ///     </para>
 ///     <para>
-///         Faces between chunks are ordinary faces. Both chunks solve a shared face from the same two read-buffer
-///         cells with the lower coordinate on the left (see <see cref="EulerSweep" />), so there is no
-///         reserve-and-merge pass: the two evaluations produce the same bits and each chunk applies its own side
-///         of the difference. This relies on one global <c>Δt</c> per substep, sized from the fastest signal in
-///         any active chunk.
+///         A face between chunks is the same as a face in a chunk. The two chunks calculate the flux of a shared face
+///         from the same two read-buffer cells, with the lower coordinate on the left (see
+///         <see cref="EulerSweep" />). The two calculations give the same bits, and each chunk applies its own side of
+///         the difference. Thus, no reserve-and-merge pass is necessary. For this, all chunks use one global
+///         <c>Δt</c> in each substep, from the fastest signal in all active chunks.
 ///     </para>
 ///     <para>
-///         Each substep sweeps the axes in one of the six orders of <see cref="SweepOrders" />. The list is walked
-///         so every order is followed by its reverse and no axis is always in the middle. The position is
-///         <see cref="EulerStageContext.EulerSweepPhase" />, a counter in [0, 6) that advances by one per
-///         substep across ticks, so a run of one-substep ticks still walks all six orders. The kernel checkpoints
-///         it, so a restored world continues the cycle.
+///         Each substep does the sweeps of the axes in one of the six orders of <see cref="SweepOrders" />. In the
+///         list, each order comes before its opposite order, and no axis is always in the middle.
+///         <see cref="EulerStageContext.EulerSweepPhase" /> gives the position. It is a counter in [0, 6) that
+///         increases by one for each substep, also across ticks. Thus, a series of ticks with one substep each uses
+///         all six orders. The checkpoint includes it, so a restored world continues the cycle.
 ///     </para>
 ///     <para>
-///         The active set grows during the tick. An open face into a chunk with no workspace is a wall for the
-///         sweep that meets it, and that sweep requests the chunk's activation when the two sides differ in
-///         pressure by more than <see cref="EulerFlowConfig.WakePressureDelta" /> or the active side moves normal
-///         to the face faster than <see cref="EulerFlowConfig.WakeSpeed" />. Requests are applied on the tick
-///         thread after the barrier that ends the sweep: the chunk is woken if asleep, gathered from its live
-///         fields (exact, nothing has written them this tick), and inserted into the active list in canonical
-///         chunk order. A pre-pass right after the initial gather runs
-///         the same test over every boundary face from the live pressures until no new chunk joins, so only a
-///         front that arrives mid-tick pays the one-sweep wall latency. Activation is derived state and is never
-///         recorded.
+///         The active set can become larger during the tick. An open face into a chunk with no workspace is a wall for
+///         the sweep that finds it. The sweep sets a wake flag for that chunk when the pressure difference across the
+///         face is more than <see cref="EulerFlowConfig.WakePressureDelta" />. It also sets the flag when the gas on
+///         the active side moves normal to the face faster than <see cref="EulerFlowConfig.WakeSpeed" />. The tick
+///         thread applies the flags after the barrier at the end of the sweep. It wakes each such chunk if the chunk
+///         is asleep and collects it from its fields. Then it puts the chunk into the active list in canonical chunk
+///         order. These fields are accurate, because no step wrote them in this tick. Immediately after the initial
+///         gather, a pre-pass does the same test on each boundary face with the chunk pressures. It does the test
+///         again until no new chunk becomes active. Thus, only a front that gets to a chunk during the tick has the
+///         latency of the one-sweep wall. Activation is derived state, and the recording does not include it.
 ///     </para>
 ///     <para>
-///         An awake chunk can also go without a workspace when a sweep could not change it. See
-///         <see cref="EulerStaticChunk" /> for the test and <see cref="ActivateWithinReach" /> for the distance
-///         rule. Such a chunk stays awake, so its sleep timer still advances at the end of a settle pass.
-///         Its signal speed still counts toward the shared time step, so the substeps match an all-swept tick.
-///         The skip changes no bit of any chunk, and a tick in which nothing is swept leaves
-///         <see cref="LastDiagnostics" /> at its default.
+///         An awake chunk can also stay without a workspace when a sweep cannot change it.
+///         <see cref="EulerStaticChunk" /> has the test, and <see cref="ActivateWithinReach" /> has the distance rule.
+///         Such a chunk stays awake, so its sleep timer moves forward at the end of a settle pass. Its signal speed is
+///         also part of the shared time step, so the substeps are the same as when each chunk gets a sweep. This
+///         procedure changes no bit of a chunk. If no chunk gets a sweep in a tick, <see cref="LastDiagnostics" />
+///         keeps its default value.
 ///     </para>
 ///     <para>
-///         The stage keeps nothing between ticks beyond the chunk's own momentum arrays. The stage rebuilds the buffers
-///         from the chunk fields every tick. The static-test passes it keeps are a cache keyed on the chunk
-///         version, so they change no result. See docs/atmospherics_technical_documentation.md section 5 for the
-///         derivation.
+///         Between ticks, the stage keeps only its chunk components (<see cref="EulerMomentum" />,
+///         <see cref="EulerAcoustic" />), the sleep timers, and <see cref="EulerFlowCounters" />. The stage builds the
+///         buffers again from the chunk fields on each tick. The static-test passes that it keeps are a cache with the
+///         chunk version as key, so they change no result. Section 5 of docs/atmospherics_technical_documentation.md
+///         has the derivation.
 ///     </para>
 /// </remarks>
 internal sealed class EulerFlowSolver
@@ -180,8 +184,8 @@ internal sealed class EulerFlowSolver
     private AtmosChunkVersion[] _interiorPassedAt = [];
 
     /// <summary>
-    ///     Whether each chunk had momentum storage when its interior last passed, by dense id, beside
-    ///     <see cref="_interiorPassedAt" />.
+    ///     For each dense id, <see langword="true" /> if the chunk had momentum storage at the last pass of its
+    ///     interior test. It uses the same slots as <see cref="_interiorPassedAt" />.
     /// </summary>
     private bool[] _interiorHadMomentum = [];
     private EulerChunkWorkspace?[] _workspaceByDenseId = [];
@@ -206,20 +210,22 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     What the most recent <see cref="Solve(AtmosWorldSolverContext, AtmosSimulation, TransportConfig, EulerFlowCounters)" />
-    ///     did. All zeros before the first call, after a call with no active chunk, and after
+    ///     The result of the last
+    ///     <see cref="Solve(AtmosWorldSolverContext, AtmosSimulation, TransportConfig, EulerFlowCounters)" />.
+    ///     It is all zeros before the first call, after a call with no active chunk, and after
     ///     <see cref="ClearTransientState" />.
     /// </summary>
     internal AtmosFlowDiagnostics LastDiagnostics { get; private set; }
 
     /// <summary>
-    ///     Whether the most recent call had an active chunk, so <see cref="LastDiagnostics" /> came from a run.
+    ///     <see langword="true" /> if the last call had an active chunk, so that
+    ///     <see cref="LastDiagnostics" /> is the result of a run.
     /// </summary>
     private bool _lastCallRan;
 
     /// <summary>
-    ///     Whether the simulation's diagnostics slot can hold the value of a run. It starts true, because an earlier
-    ///     solver for the same simulation can have written the slot.
+    ///     <see langword="true" /> if the diagnostics slot of the simulation can hold the value of a run. It starts
+    ///     true, because a solver that ran before this one for the same simulation possibly wrote to the slot.
     /// </summary>
     private bool _slotMayHoldRun = true;
 
@@ -227,9 +233,14 @@ internal sealed class EulerFlowSolver
     ///     Runs one call of the stage on one simulation.
     /// </summary>
     /// <param name="worldContext">The stage's world context.</param>
-    /// <param name="simulation">The simulation to advance. Its chunks have the dimensions this solver was made for.</param>
+    /// <param name="simulation">
+    ///     The simulation of this call. Its chunks have the dimensions that <see cref="EulerFlowStage" /> gave this
+    ///     solver.
+    /// </param>
     /// <param name="config">The configuration table of the call.</param>
-    /// <param name="counters">The simulation's checkpointed counters, which the call advances.</param>
+    /// <param name="counters">
+    ///     The counters of the simulation, which the checkpoint includes and which the call increases.
+    /// </param>
     internal void Solve(
         AtmosWorldSolverContext worldContext, AtmosSimulation simulation, TransportConfig config,
         EulerFlowCounters counters)
@@ -243,9 +254,9 @@ internal sealed class EulerFlowSolver
     ///     Writes <see cref="LastDiagnostics" /> to the simulation's diagnostics slot.
     /// </summary>
     /// <remarks>
-    ///     A new slot holds all zeros, and Numos makes a new slot after a restore or a configuration change. A call
-    ///     with no active chunk after another such call therefore leaves the slot alone, because the slot lookup
-    ///     takes the simulation's state lock.
+    ///     A new slot holds all zeros, and Numos makes a new slot after a restore or a configuration change. Thus,
+    ///     when a call with no active chunk comes after a different call with no active chunk, the method does not
+    ///     write the slot. This prevents a slot lookup, which gets the state lock of the simulation.
     /// </remarks>
     internal void PublishDiagnostics(AtmosSimulation simulation)
     {
@@ -271,7 +282,8 @@ internal sealed class EulerFlowSolver
             LastSkippedCount = 0;
             if (context.AwakeCount == 0)
             {
-                // Only awake chunks activate, skip, or run down their sleep timer, so the call has nothing to do.
+                // Only awake chunks become active, stay static, or move their sleep timer forward, so the call has no
+                // work to do.
                 LastDiagnostics = default;
                 context.EulerSettleTicks = settle ? 0 : elapsedTicks;
                 return;
@@ -328,11 +340,11 @@ internal sealed class EulerFlowSolver
             _lastCallRan = _activeCount != 0;
             LastDiagnostics = _lastCallRan ? Advance(context, settings, substepCap, pass) : default;
 
-            // An awake chunk that never got a workspace has nothing to move, but its sleep timer still has to
-            // advance. Chunks with a workspace advanced theirs in the pass. Like every sleep decision, the update
-            // waits for a settle pass and covers the whole period. A timer that changes advances the revision, and so
-            // does the first write, which creates the timer storage. The static test does not read the timer, so a
-            // pass stored at the version just before moves to the new version.
+            // An awake chunk without a workspace has no gas to move, but its sleep timer must move forward.
+            // Chunks with a workspace moved their timers forward in the pass. As with each sleep decision, the update
+            // waits for a settle pass and includes all of the period. A change of the timer increases the revision. The
+            // first write, which makes the timer storage, also increases it. The static test does not read the timer,
+            // so a pass with the version from immediately before the update gets the new version.
             if (settle)
             {
                 for (int chunkIndex = 0; chunkIndex < context.Chunks.Length; chunkIndex++)
@@ -373,11 +385,12 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Forgets the chunk-to-workspace lookups, every workspace's geometry key, and the last diagnostics. Lets the
-    ///     stage context move its chunk instances to the new chunks. Called when a checkpoint replaces the
-    ///     simulation's chunks.
-    ///     The pool stays: chunk dimensions are fixed per solver and <see cref="EulerChunkWorkspace.Bind" /> resets
-    ///     every workspace, so pooled instances hold no simulation state.
+    ///     Forgets the chunk-to-workspace lookups, the stored static-test passes, the geometry key of each workspace,
+    ///     and the last diagnostics. It also lets the stage context move its chunk instances to the new chunks.
+    ///     <see cref="EulerFlowStage" /> calls it when a checkpoint replaces the chunks of the simulation.
+    ///     The pool stays, because the chunk dimensions of a solver do not change and
+    ///     <see cref="EulerChunkWorkspace.Bind" /> resets each workspace. Thus, pooled instances hold no simulation
+    ///     state.
     /// </summary>
     internal void ClearTransientState()
     {
@@ -729,17 +742,17 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     The activation pre-pass: scans every boundary face of every active chunk against its inactive
-    ///     neighbours, activates what the sweep test would activate, and repeats for the newcomers until the set
-    ///     is closed. Bounded by the chunk count.
+    ///     Runs the activation pre-pass. It examines each boundary face of each active chunk against the neighbours
+    ///     without a workspace. Each chunk that the sweep test makes active becomes active. It does this again for the
+    ///     new chunks until no chunk becomes active. The chunk count is the largest number of rounds.
     /// </summary>
     /// <remarks>
-    ///     Both sides are compared through their live <see cref="AtmosSolverChunk.Pressure" /> here, not through
-    ///     the gathered cell pressure, so two chunks filled identically compare exactly equal even with a zero
-    ///     wake delta. The gathered pressure round-trips through the energy and can differ in the last bit.
-    ///     The scans run in parallel. A scan sets wake flags only on its own workspace, and no activation runs
-    ///     until the scans finish. <see cref="ApplyWakeRequests" /> then reads the flags in canonical order, so the
-    ///     activation order does not depend on the worker count.
+    ///     Here the scan compares the two sides with the chunk <see cref="AtmosSolverChunk.Pressure" />, not with the
+    ///     cell pressure from the gather. Thus, two chunks with the same contents are equal, also with a wake delta of
+    ///     zero. The gather calculates its pressure from the energy, so its last bit can be different. The scans run
+    ///     in parallel. A scan sets wake flags only on its own workspace, and no activation runs until all scans are
+    ///     completed. <see cref="ApplyWakeRequests" /> then reads the flags in canonical order, so the activation order
+    ///     is the same for each worker count.
     /// </remarks>
     private void ActivateNeighboursAtRest(EulerStageContext context)
     {
@@ -964,11 +977,11 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Whether a registered chunk is in the current visited set.
+    ///     <see langword="true" /> if a registered chunk is in the visited set of this traversal.
     /// </summary>
     /// <remarks>
-    ///     Marks are keyed on <see cref="TransportChunk.DenseId" />, which is unique among registered chunks.
-    ///     A recycled id can only carry a mark from an older set, so it reads as unvisited.
+    ///     The marks use <see cref="TransportChunk.DenseId" /> as key, and no two registered chunks have the same dense
+    ///     id. A recycled id can only have a mark from a set before this one, so the test gives false for it.
     /// </remarks>
     private bool IsVisited(TransportChunk chunk)
     {
@@ -1099,9 +1112,10 @@ internal sealed class EulerFlowSolver
 
             AtmosParallel.Run(_activeCount, new SettleMomentumAction(_active, config, settings.VelocityFloor));
 
-            // Sleep decisions read neighbours' final pressures, so they wait for everything above. Scoring only reads
-            // fields, so it runs in parallel. The requested sleeps take effect after the stage returns.
-            // The score and the non-finite pressure count are stale between passes, so only a pass reads them.
+            // Sleep decisions read the last pressures of the neighbours, so they wait for all of the steps above.
+            // Scoring only reads fields, so it runs in parallel. The sleep changes that the policy sets start after the
+            // stage returns.
+            // The score and the non-finite pressure count are not correct between passes, so only a pass reads them.
             AtmosParallel.Run(_activeCount, new ScoreSleepAction(_active, config, settings));
             for (int index = 0; index < _activeCount; index++)
             {
@@ -1487,17 +1501,18 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Runs <see cref="FloorMomentumAndWriteBack" /> over every active chunk on the worker pool, in the tiles of
-    ///     <see cref="BuildVoxelTiles" />. Tick thread only.
+    ///     Runs <see cref="FloorMomentumAndWriteBack" /> on each active chunk on the worker pool, in the tiles of
+    ///     <see cref="BuildVoxelTiles" />. Only the tick thread calls it.
     /// </summary>
     /// <remarks>
-    ///     <see cref="EulerChunkWorkspace.BeginWriteBack" /> opens each chunk's writer and creates channels from the
-    ///     whole chunk, so it runs once per chunk before any tile of that chunk writes a voxel. With at least as many
-    ///     chunks as workers, one item per chunk does both. Otherwise one phase begins every chunk and a second runs
-    ///     the tiles. Each tile writes only its own voxels. The tick thread then completes every writer, which
-    ///     advances each chunk's revision, and stores the writer's <see cref="AtmosCommitRepairs.EnergyClamped" /> in
-    ///     <see cref="EulerChunkWorkspace.NegativeInternalEnergyWritten" />. The chunks are awake, so no writer wakes
-    ///     one.
+    ///     <see cref="EulerChunkWorkspace.BeginWriteBack" /> opens the writer of each chunk and makes channels from all
+    ///     of the chunk. Thus, it runs one time for each chunk, before a tile of that chunk writes a voxel. If the
+    ///     chunk count is equal to or more than the worker count, one work item for each chunk does the two steps. If
+    ///     the chunk count is less than the worker count, one phase starts the write-back of each chunk, and a second
+    ///     phase runs the tiles. Each tile writes only its own voxels. Then the tick thread completes each writer,
+    ///     which increases the revision of each chunk. It stores <see cref="AtmosCommitRepairs.EnergyClamped" /> of the
+    ///     writer in <see cref="EulerChunkWorkspace.NegativeInternalEnergyWritten" />. The chunks are awake, so no
+    ///     writer wakes one.
     /// </remarks>
     private void WriteBackActive(EulerFlowConfig settings, Second deltaTime, bool applyFloor)
     {
@@ -1517,17 +1532,18 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Tick-end work for one tile of a chunk's buffer: trace-cell zeroing, the momentum floor on a settle pass,
-    ///     damping, then the write-back of the voxels at list positions <c>[firstActive, endActive)</c>.
+    ///     Tick-end work for one tile of a chunk's buffer: the momentum reset of trace cells, the momentum floor on a
+    ///     settle pass, damping, then the write-back of the voxels at list positions <c>[firstActive, endActive)</c>.
     /// </summary>
     /// <remarks>
-    ///     Every call zeroes the momentum of every trace cell. A settle pass (<c>applyFloor</c>) also zeroes every
-    ///     cell slower than <see cref="EulerFlowConfig.VelocityFloor" /> divided by the chunk's
-    ///     <see cref="EulerAcoustic" /> factor. Damping then scales what is left by
-    ///     <c>max(0, 1 − α·Δt_call)</c> on every call. With a floor of zero, <see cref="EulerMixture.ShouldStop" />
-    ///     applies only the trace test. All of this runs before the write-back computes temperatures, so the kinetic
-    ///     energy that these steps remove becomes heat. The method touches only the tile's voxels, so tiles and chunks
-    ///     run in parallel after <see cref="EulerChunkWorkspace.BeginWriteBack" /> runs for the chunk.
+    ///     Each call sets the momentum of each trace cell to zero. A settle pass (<c>applyFloor</c>) also sets the
+    ///     momentum to zero for each cell that is slower than <see cref="EulerFlowConfig.VelocityFloor" /> divided by
+    ///     the chunk's <see cref="EulerAcoustic" /> factor. Then, on each call, damping multiplies the remaining
+    ///     momentum by <c>max(0, 1 − d·Δt_call)</c>, where <c>d</c> is <see cref="EulerFlowConfig.MomentumDamping" />.
+    ///     With a floor of zero, <see cref="EulerMixture.ShouldStop" /> applies only the trace test. All of this runs
+    ///     before the write-back calculates temperatures, so the kinetic energy that these steps remove becomes heat.
+    ///     The method changes only the voxels of the tile, so tiles and chunks run in parallel after
+    ///     <see cref="EulerChunkWorkspace.BeginWriteBack" /> runs for the chunk.
     /// </remarks>
     private static void FloorMomentumAndWriteBack(
         EulerChunkWorkspace workspace, EulerFlowConfig settings, Second deltaTime, bool applyFloor, int firstActive,
@@ -1574,42 +1590,43 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Re-establishes the momentum invariants on the live fields after diffusion: a vacuum or trace voxel carries
-    ///     none, and a voxel slower than <paramref name="floor" /> is brought to rest with its kinetic energy turned
-    ///     into heat, as the pre-write-back floor does.
+    ///     Makes the momentum invariants true again on the chunk fields after diffusion. A vacuum or trace voxel has no
+    ///     momentum. A voxel slower than <paramref name="floor" /> stops, and its kinetic energy changes into heat, as
+    ///     with the floor before the write-back.
     /// </summary>
     /// <param name="workspace">The chunk to settle.</param>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <param name="floor">
-    ///     The speed below which a voxel stops. A settle pass passes <see cref="EulerFlowConfig.VelocityFloor" />.
-    ///     A chunk that falls asleep passes infinity, which stops every voxel with a finite speed.
+    ///     The speed less than which a voxel stops. A settle pass gives <see cref="EulerFlowConfig.VelocityFloor" />.
+    ///     For a chunk that goes to sleep, the caller gives infinity, which stops each voxel with a finite speed.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The largest speed among the voxels left moving lands in <see cref="EulerChunkWorkspace.MaxSpeed" />
-    ///         for the sleep scoring, because the mass it needs is summed here anyway.
+    ///         For the sleep scoring, the method writes the largest speed of the voxels that do not stop to
+    ///         <see cref="EulerChunkWorkspace.MaxSpeed" />. It calculates the necessary mass here.
     ///     </para>
     ///     <para>
     ///         A stopped voxel's moles do not change, so its kinetic energy <c>K</c> goes to
     ///         <see cref="AtmosChunkWriter.ApplyHeat" /> as heat at the cached heat capacity, <c>T = T + K / C</c>.
-    ///         One commit after the loop covers the active-air positions from the first stopped voxel to the last.
-    ///         The writer opens only when a voxel stops with gas, so a chunk at rest commits nothing.
+    ///         One commit after the loop includes the active-air positions from the first heated voxel to the last
+    ///         heated voxel. The writer opens only when a voxel with mass, heat capacity, and kinetic energy stops, so
+    ///         a chunk with no momentum has no commit.
     ///     </para>
     ///     <para>
-    ///         Diffusion changes a voxel's mass, so the floor test is repeated on the fields the sleep pass and the
-    ///         next tick's gather read. On a voxel diffusion did not touch it changes nothing: the mass is summed over
-    ///         the workspace's gas list in the same ascending order as the buffer's, so the comparison repeats bit for
-    ///         bit. The exception is a channel diffusion created for a gas outside
-    ///         the list, which is summed after it. The pressure a stopped voxel is left with comes from the
-    ///         channel-order sum the write-back and every other refresh use, not from the list-order sum, so the
-    ///         cache still matches a later refresh bit for bit.
+    ///         Diffusion changes the mass of a voxel, so the method does the floor test again. The sleep pass and the
+    ///         gather of the next tick read these fields. On a voxel that diffusion did not change, the test changes
+    ///         nothing. The method adds the mass in the gas id order of the buffer, so the comparison gives the same
+    ///         bits. But if diffusion made a channel for a gas that is not in the list, the method adds that gas after
+    ///         the list. The pressure of a stopped voxel comes from the sum in channel order, which the write-back and
+    ///         all other refreshes use. It does not come from the sum in list order. Thus, the cache agrees bit for bit
+    ///         with a later refresh.
     ///     </para>
     /// </remarks>
     private static void SettleMomentum(
         EulerChunkWorkspace workspace, TransportConfig config, MetrePerSecond floor)
     {
         MetrePerSecond maxSpeed = 0f;
-        // A chunk without momentum storage has nothing to settle.
+        // A chunk without momentum storage has no momentum to stop.
         if (!workspace.Chunk.TryGetMomentum(
                 out FlatArray<KilogramMetrePerSecond> storedX, out FlatArray<KilogramMetrePerSecond> storedY,
                 out FlatArray<KilogramMetrePerSecond> storedZ))
@@ -1639,7 +1656,8 @@ internal sealed class EulerFlowSolver
         Span<KilogramMetrePerSecond> spanZ = storedZ.AsSpan();
         bool allAxes = !spanX.IsEmpty && !spanY.IsEmpty && !spanZ.IsEmpty;
 
-        // The common chunk holds one gas, so its channel is read through one span and not looked up per voxel.
+        // The usual chunk holds one gas, so the loop reads its channel through one span and does not find it again for
+        // each voxel.
         bool singleGas = workspace.GasCount == 1 && listedChannels[0] >= 0 && unlistedCount == 0;
         ReadOnlySpan<Mole> singleMoles = singleGas ? chunk.ColumnMoles(listedChannels[0]) : default;
         KilogramPerMole singleMolarMass = singleGas ? workspace.MolarMass[0] : 0f;
@@ -1662,7 +1680,7 @@ internal sealed class EulerFlowSolver
                 momentumZ = spanZ.IsEmpty ? 0f : spanZ[voxelIndex];
             }
 
-            // Float comparison, so -0f is at rest, as in TransportChunk.HasMomentum.
+            // The test uses a float comparison, so -0f is no momentum, as in TransportChunk.HasMomentum.
             if (momentumX == 0f && momentumY == 0f && momentumZ == 0f)
                 continue;
 
@@ -1706,7 +1724,7 @@ internal sealed class EulerFlowSolver
                 continue;
             }
 
-            // A voxel without mass or heat capacity has no heat to take, and the writer would count it as dropped.
+            // A voxel without mass or heat capacity cannot receive heat, and the writer counts that heat as discarded.
             if (mass > 0f && FloatMath.IsFinitePositive(heatCapacities[voxelIndex]))
             {
                 Joule64 kineticEnergy = EulerMixture.KineticEnergy(mass, momentumX, momentumY, momentumZ);
@@ -1734,7 +1752,7 @@ internal sealed class EulerFlowSolver
 
         workspace.MaxSpeed = maxSpeed;
 
-        // A voxel that stops without heat to give changes only the momentum, which no writer below covers.
+        // A voxel that stops without heat to give changes only the momentum, which no writer below includes.
         if (stopped)
             chunk.MarkChanged();
 
@@ -1745,7 +1763,8 @@ internal sealed class EulerFlowSolver
         writer.ApplyHeat(firstHeated, lastHeated + 1, heat);
         writer.Complete();
 
-        // Active-air indices ascend, so the heated voxels lie between the first and the last one's voxel index.
+        // The active-air indices increase, so the heated voxels are between the voxel indices of the first and the last
+        // heated voxel.
         int firstVoxel = activeAir[firstHeated];
         Array.Clear(heat, firstVoxel, activeAir[lastHeated] - firstVoxel + 1);
     }
@@ -1755,20 +1774,31 @@ internal sealed class EulerFlowSolver
     ///     The sleep score of one written-back chunk: the metric the policy compares with the sleep threshold.
     /// </summary>
     /// <remarks>
-    ///     The metric is the largest pressure difference across an open face as a percentage of the higher
-    ///     pressure, with a gas-to-void face counting as 100%. Faces into other chunks count against the
-    ///     neighbour's written-back pressure, or its live pressure if it never activated. They count because the
-    ///     intra-chunk scan cannot see a gradient that sits on a chunk face. The metric is forced to at least
-    ///     <see cref="TransportConfig.SleepEpsilon" /> while any cell carries momentum and
-    ///     <see cref="EulerChunkWorkspace.MaxSpeed" /> is not below <see cref="EulerFlowConfig.SleepSpeed" />. A
-    ///     NaN speed counts as fast. Slower motion leaves the pressure differences to decide, and the stage stops
-    ///     that motion when the chunk falls asleep, so a sleeping chunk has zero momentum everywhere. With a
-    ///     <see cref="EulerFlowConfig.SleepSpeed" /> of 0 any momentum holds the chunk awake. A non-finite pressure
-    ///     on either side of a face scores as a gas-to-void face. A NaN would otherwise ride through every
-    ///     <see cref="MathF.Max" /> and make the decision depend on where in the chunk it sits. The result lands in
-    ///     <see cref="EulerChunkWorkspace.SleepScore" />, <see cref="EulerChunkWorkspace.HasMotion" />, and
-    ///     <see cref="EulerChunkWorkspace.NonFinitePressures" /> (the count of air voxels with a non-finite pressure).
-    ///     The method reads chunk fields and writes only the workspace, so chunks can be scored in parallel.
+    ///     <para>
+    ///         The metric is the largest pressure difference across an open face as a percentage of the higher
+    ///         pressure, and a gas-to-void face counts as 100%. A face into a different chunk uses the stored pressure
+    ///         of the neighbour, after its write-back if the neighbour was active. They are necessary because the scan
+    ///         in the chunk cannot find a gradient on a chunk face.
+    ///     </para>
+    ///     <para>
+    ///         When a cell has momentum and <see cref="EulerChunkWorkspace.MaxSpeed" /> is not less than
+    ///         <see cref="EulerFlowConfig.SleepSpeed" />, the metric is not less than
+    ///         <see cref="TransportConfig.SleepEpsilon" />. A NaN speed counts as fast. For slower movement, the
+    ///         pressure differences control the decision. The stage stops that movement when the chunk goes to sleep,
+    ///         so a sleeping chunk has zero momentum in all voxels. With a
+    ///         <see cref="EulerFlowConfig.SleepSpeed" /> of 0, all momentum keeps the chunk awake.
+    ///     </para>
+    ///     <para>
+    ///         A non-finite pressure on one of the two sides of a face counts as a gas-to-void face. Without this rule,
+    ///         a NaN goes through each <see cref="MathF.Max" />, and the position of the NaN in the chunk then controls
+    ///         the decision.
+    ///     </para>
+    ///     <para>
+    ///         The result goes into <see cref="EulerChunkWorkspace.SleepScore" />,
+    ///         <see cref="EulerChunkWorkspace.HasMotion" />, and <see cref="EulerChunkWorkspace.NonFinitePressures" />
+    ///         (the count of air voxels with a non-finite pressure). The method reads chunk fields and writes only the
+    ///         workspace, so the stage can score chunks in parallel.
+    ///     </para>
     /// </remarks>
     private static void ScoreSleepState(
         EulerChunkWorkspace workspace, TransportConfig config, EulerFlowConfig settings)
@@ -1789,7 +1819,7 @@ internal sealed class EulerFlowSolver
         for (int activeIndex = 0; activeIndex < activeAir.Length; activeIndex++)
         {
             ushort voxelIndex = activeAir[activeIndex];
-            // One moving voxel decides it, so the test stops once it finds one.
+            // One voxel with momentum is sufficient, so the test stops after it finds one.
             if (moving && !hasMotion)
                 hasMotion = TransportChunk.HasMomentum(in momentumX, in momentumY, in momentumZ, voxelIndex);
 

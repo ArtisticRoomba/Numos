@@ -8,12 +8,13 @@ namespace Numos.Viewer.Ui;
 /// </summary>
 /// <param name="Label">Row label.</param>
 /// <param name="Value">Formatted value.</param>
-/// <param name="IsWarning">Whether the value deserves the caution colour.</param>
+/// <param name="IsWarning"><see langword="true" /> if the value must show in the caution color.</param>
 internal readonly record struct StageDiagnosticsReadoutRow(string Label, string Value, bool IsWarning);
 
 /// <summary>
-///     Turns <see cref="WorkbenchSimulationFrame.StageDiagnostics" /> into labelled rows for the Simulation properties.
-///     It stays out of the ImGui code so the formatting can be tested.
+///     Makes rows with labels for the Simulation properties from
+///     <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. This code is not in the ImGui code, so a test can
+///     examine the formatting.
 /// </summary>
 internal static class StageDiagnosticsReadout
 {
@@ -27,7 +28,8 @@ internal static class StageDiagnosticsReadout
     }
 
     /// <summary>
-    ///     Whether every value is zero or <see langword="false" />, as before the first run of a stage.
+    ///     Returns <see langword="true" /> if all values are zero or <see langword="false" />, as before the first run
+    ///     of a stage.
     /// </summary>
     public static bool IsEmpty(IReadOnlyList<WorkbenchStageDiagnostic> diagnostics)
     {
@@ -42,8 +44,9 @@ internal static class StageDiagnosticsReadout
     }
 
     /// <summary>
-    ///     Describes the diagnostics in their order. The label comes from the locale, then from
-    ///     <see cref="WorkbenchStageDiagnostic.Label" />. A float shows three decimals and the unit symbol.
+    ///     Gives one row for each diagnostic, in their order. The label is the locale message, or
+    ///     <see cref="WorkbenchStageDiagnostic.Label" /> when the locale has no message. A float shows three decimals
+    ///     and the unit symbol.
     /// </summary>
     public static IReadOnlyList<StageDiagnosticsReadoutRow> Describe(IReadOnlyList<WorkbenchStageDiagnostic> diagnostics)
     {

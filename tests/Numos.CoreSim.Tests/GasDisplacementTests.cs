@@ -50,7 +50,7 @@ public sealed class GasDisplacementTests
 
     private static ushort Index(int x, int y, int z) => (ushort)(x + Size * (y + Size * z));
 
-    // Every voxel of every chunk gets a different amount of both gases at a different temperature, so a share that
+    // Every voxel of every chunk gets a different amount of the two gases at a different temperature. Thus a share that
     // lands in the wrong voxel or at the wrong temperature changes the totals.
     private static void FillEverything(AtmosKernel kernel)
     {
@@ -556,7 +556,7 @@ public sealed class GasDisplacementTests
         Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
     }
 
-    // The state gate is a reentrant monitor, so without the guard a solver callback on the tick thread could deposit
+    // The state gate is a reentrant monitor. Without the guard, a solver callback on the tick thread can deposit
     // displaced gas into chunks that a stage holds open.
     [Test]
     public void DisplacingEditsToSolid_ThrowDuringATick_BeforeAnyChange()
@@ -598,8 +598,8 @@ public sealed class GasDisplacementTests
         Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(idle.CaptureCheckpoint().ComputeStateHash()));
     }
 
-    // A stage may classify voxels with Delete, or with Displace to an air or void classification, because none of
-    // these deposits gas into a chunk outside the edit.
+    // A stage can classify voxels with Delete, or with Displace to an air or void classification. None of these edits
+    // deposits gas into a chunk outside the edit.
     [Test]
     public void NonDisplacingEdits_RunDuringATick()
     {
@@ -719,9 +719,10 @@ public sealed class GasDisplacementTests
         Assert.That(set.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(box.CaptureCheckpoint().ComputeStateHash()));
     }
 
-    // A per-chunk field that clears on vacuum, as a mod's [ChunkComponent(ClearOnVacuum = true)] fixed-length member
-    // registers it. A box over a whole chunk resets it through AtmosChunk.SetChunkToVacuum. The per-voxel clear skips
-    // fixed-length fields, so a voxel set over the same chunk kept it until the set took the whole-chunk path.
+    // This per-chunk field clears on vacuum, like the field that a fixed-length member of a mod's
+    // [ChunkComponent(ClearOnVacuum = true)] registers. A box over a whole chunk resets it through
+    // AtmosChunk.SetChunkToVacuum. The per-voxel clear skips fixed-length fields, so a voxel set over the same chunk
+    // kept it until the set took the whole-chunk path.
     private static readonly ChunkFieldDescriptor<int> ChunkWideVacuumField = ChunkFieldRegistry.Register<int>(
         $"{typeof(GasDisplacementTests).FullName}/chunk-wide-vacuum", captureForRollback: true, length: 2,
         clearOnVacuum: true);
@@ -757,8 +758,8 @@ public sealed class GasDisplacementTests
         });
     }
 
-    // The codec reader treats more than MaxChunkCount chunks as corrupt, so the kernel and the writer refuse such a
-    // set before it changes state or reaches a recording.
+    // The codec reader treats more than MaxChunkCount chunks as corrupt. Thus the kernel and the writer refuse such a
+    // set before it changes state or gets into a recording.
     [Test]
     public void VoxelSet_OverTheChunkLimit_IsRejectedByTheKernelAndTheWriter()
     {
@@ -879,8 +880,8 @@ public sealed class GasDisplacementTests
         Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
     }
 
-    // A registry that shrank leaves channels whose gas has no pool slot. Pooling one indexed past the end of the pool,
-    // or into the slot of another region.
+    // A registry that shrank leaves channels whose gas has no pool slot. The pooling of such a channel used an index
+    // past the end of the pool, or the slot of another region.
     [Test]
     public void StaleGasChannel_IsDeleted_AndTheRegisteredGasStillMoves()
     {

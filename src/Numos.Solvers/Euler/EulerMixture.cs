@@ -11,8 +11,8 @@ namespace Numos.Solvers.Euler;
 /// </summary>
 /// <remarks>
 ///     Velocities are along the grid axes. <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />
-///     selects the normal and the tangential components for one face. In a vacuum cell, all fields are zero, also
-///     <see cref="InverseMass" />, so a caller must not divide by <see cref="Density" />.
+///     selects the normal and the tangential components for one face. In a vacuum cell, all fields are zero. This
+///     includes <see cref="InverseMass" />, so a caller must not divide by <see cref="Density" />.
 /// </remarks>
 internal struct EulerCellState
 {
@@ -93,17 +93,18 @@ internal static class EulerMixture
     /// <summary>
     ///     Derives the primitive state of a voxel from its conserved variables.
     /// </summary>
-    /// <param name="mass">Total gas mass in the voxel.</param>
-    /// <param name="moles">Total moles in the voxel.</param>
-    /// <param name="heatCapacity">Total heat capacity at constant volume, <c>Σ n_k·Cv_k</c>.</param>
+    /// <param name="mass">The total gas mass in the voxel.</param>
+    /// <param name="moles">The total moles in the voxel.</param>
+    /// <param name="heatCapacity">The total heat capacity at constant volume, <c>Σ n_k·Cv_k</c>.</param>
     /// <param name="momentumX">Momentum along X.</param>
     /// <param name="momentumY">Momentum along Y.</param>
     /// <param name="momentumZ">Momentum along Z.</param>
-    /// <param name="totalEnergy">Internal plus kinetic energy.</param>
-    /// <param name="volume">Voxel volume.</param>
+    /// <param name="totalEnergy">The internal energy plus the kinetic energy.</param>
+    /// <param name="volume">The voxel volume.</param>
     /// <param name="pressurePerMoleKelvin">
     ///     <c>R / V</c>, so the pressure is the same expression as
-    ///     <see cref="VoxelPressure.Calculate(TransportConfig, Mole, Kelvin)" /> and agrees bitwise with every pressure refresh.
+    ///     <see cref="VoxelPressure.Calculate(TransportConfig, Mole, Kelvin)" /> and agrees bitwise with each pressure
+    ///     refresh.
     /// </param>
     /// <param name="state">
     ///     The primitive state, or all zeros unless the result is <see cref="EulerCellKind.Gas" />.
@@ -111,13 +112,13 @@ internal static class EulerMixture
     /// <returns>
     ///     <see cref="EulerCellKind.Empty" /> when the voxel holds no gas (<paramref name="mass" />,
     ///     <paramref name="moles" />, or <paramref name="heatCapacity" /> is not positive),
-    ///     <see cref="EulerCellKind.NonFinite" /> when it does but its primitive state does not fit in float. The
-    ///     caller is expected to zero the voxel's momentum in either case. Nothing here does it.
+    ///     <see cref="EulerCellKind.NonFinite" /> when it holds gas but its primitive state is out of the float range.
+    ///     The caller must set the momentum of the voxel to zero in the two cases. This method does not do it.
     /// </returns>
     /// <remarks>
-    ///     Internal energy is clamped at zero before dividing by the heat capacity, so a voxel whose kinetic energy
-    ///     exceeds its total energy through rounding comes out at 0 K and zero pressure instead of a negative
-    ///     temperature.
+    ///     Before the method divides by the heat capacity, it sets a negative internal energy to zero. Thus, if a
+    ///     rounding error makes the kinetic energy of a voxel more than its total energy, the voxel gets 0 K and zero
+    ///     pressure, not a negative temperature.
     /// </remarks>
     internal static EulerCellKind ToPrimitive(
         Kilogram mass, Mole moles, JoulePerKelvin64 heatCapacity,

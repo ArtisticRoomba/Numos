@@ -11,16 +11,16 @@ namespace Numos.Solvers.Legacy;
 /// <remarks>
 ///     <para>
 ///         <c>advection</c> and <c>boundary-flow</c> each keep one instance per simulation across calls and restores.
-///         A slot is a dense id with a position and dimensions. A new incarnation of the same slot reuses its
-///         <see cref="TransportChunk" /> through <see cref="TransportChunk.Rebind" />, because the legacy stages keep
-///         no work per incarnation between calls. A restore gives every chunk a new incarnation, so the reuse saves one
-///         allocation per chunk on the next call. Within one call, two references are equal exactly when they name the
-///         same chunk, which the stages use as chunk identity.
+///         A slot is a dense id with a position and dimensions. A new incarnation of the same slot uses its
+///         <see cref="TransportChunk" /> again through <see cref="TransportChunk.Rebind" />, because the legacy stages
+///         keep no work for each incarnation between calls. A restore gives each chunk a new incarnation, so the reuse
+///         prevents one allocation for each chunk on the next call. In one call, two references are equal only when
+///         they refer to the same chunk, which the stages use as chunk identity.
 ///     </para>
 ///     <para>
-///         Every member runs on the tick thread, except <see cref="Chunks" /> and <see cref="TryGetChunk" />, which
-///         workers of the call only read. <see cref="Get" /> binds one chunk, and <see cref="Bind" /> binds them all
-///         and builds the position lookup.
+///         Every member runs on the tick thread. A worker of the call can read <see cref="Chunks" /> and
+///         <see cref="TryGetChunk" />, but must not call another member. <see cref="Get" /> binds one chunk, and
+///         <see cref="Bind" /> binds them all and builds the position lookup.
 ///     </para>
 /// </remarks>
 internal sealed class LegacyChunks
@@ -42,7 +42,7 @@ internal sealed class LegacyChunks
     }
 
     /// <summary>
-    ///     Binds every chunk of the simulation to this call, and rebuilds the position lookup when the chunk set
+    ///     Binds each chunk of the simulation to this call, and rebuilds the position lookup when the chunk set
     ///     changed.
     /// </summary>
     internal void Bind(AtmosSolverChunks chunks)
@@ -59,10 +59,10 @@ internal sealed class LegacyChunks
     }
 
     /// <summary>
-    ///     Drops the solver view of every instance and keeps the instances.
+    ///     Discards the solver view of each instance and keeps the instances.
     /// </summary>
     /// <remarks>
-    ///     Call it when the world restores a checkpoint. See <see cref="TransportChunkCache.Forget" />.
+    ///     When the world restores a checkpoint, call this method. See <see cref="TransportChunkCache.Forget" />.
     /// </remarks>
     internal void Forget()
     {
@@ -70,7 +70,7 @@ internal sealed class LegacyChunks
     }
 
     /// <summary>
-    ///     Returns a stage's instance for one simulation, and creates it on the first call.
+    ///     Returns the instance of a stage for one simulation, and makes it on the first call.
     /// </summary>
     internal static LegacyChunks For(Dictionary<AtmosSimulation, LegacyChunks> stageChunks, AtmosSimulation simulation)
     {
@@ -105,9 +105,6 @@ internal sealed class LegacyChunks
         }
     }
 
-    /// <summary>
-    ///     Calls <see cref="Forget" /> on every instance of a stage.
-    /// </summary>
     internal static void ForgetAll(Dictionary<AtmosSimulation, LegacyChunks> stageChunks)
     {
         foreach (LegacyChunks chunks in stageChunks.Values)

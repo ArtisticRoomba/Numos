@@ -20,19 +20,20 @@ public static class SimulationStateAnalyzer
     private static readonly SolverConfigurationTypes ConfigurationTypes = new();
 
     /// <summary>
-    ///     Snapshots every selected chunk and builds a report with chunks ordered by X, then Y, then Z.
+    ///     Makes a snapshot of each selected chunk and builds a report. The report sorts the chunks by X, then Y, then
+    ///     Z.
     /// </summary>
     /// <param name="simulation">
-    ///     The simulation to observe. The analyzer reads detached snapshots from it, and the molar masses for the
+    ///     The simulation to read. The analyzer reads detached snapshots from it, and the molar masses for the
     ///     velocity from its <see cref="AtmosSimulation.Config" />.
     /// </param>
     /// <param name="config">The live configuration, used for gas names, heat capacities, and the config section.</param>
-    /// <param name="options">Scope and detail controls; <see langword="null" /> uses the defaults.</param>
-    /// <returns>A detached report that doesn't reference live simulation storage.</returns>
+    /// <param name="options">The options for scope and detail, or <see langword="null" /> for the defaults.</param>
+    /// <returns>A detached report that does not refer to live simulation storage.</returns>
     /// <exception cref="ArgumentNullException">
     ///     <paramref name="simulation" /> or <paramref name="config" /> is <see langword="null" />.
     /// </exception>
-    /// <exception cref="KeyNotFoundException">A requested chunk or voxel-selection chunk isn't registered.</exception>
+    /// <exception cref="KeyNotFoundException">A requested chunk or voxel-selection chunk is not registered.</exception>
     /// <exception cref="ArgumentException">A voxel selection falls outside the requested chunk scope.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A voxel selection is outside its chunk's dimensions.</exception>
     public static SimulationStateReport Analyze(
@@ -299,7 +300,7 @@ public static class SimulationStateAnalyzer
     }
 
     /// <summary>
-    ///     The velocity of every voxel of one chunk, in metres per second, from
+    ///     The velocity of each voxel of one chunk, in metres per second, from
     ///     <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfigSnapshot, Span{float},
     ///     Span{float}, Span{float})" />.
     /// </summary>

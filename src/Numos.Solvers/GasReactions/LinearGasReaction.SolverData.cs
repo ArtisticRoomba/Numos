@@ -14,7 +14,7 @@ public readonly partial record struct LinearGasReaction
     internal void AppendGasData(GasReactionData data, int reactionId)
     {
         data.SetChanges(reactionId, InputByName, OutputByName);
-        // Gas-name order is handled by the solver; multiple factors for this gas retain their canonical order.
+        // The solver puts the gases in name order. The factors of this gas keep their canonical order.
         data.LinearFactors[reactionId] = OrderedSpeedFactors.Where(factor => factor.Gas.Name == data.GasName).ToArray();
     }
 }

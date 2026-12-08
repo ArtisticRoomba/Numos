@@ -267,7 +267,7 @@ public static class SolverBenchmarks
     /// </summary>
     /// <remarks>
     ///     The thermal stages run in the solver catalog, so each case makes one thermal run of a world
-    ///     (<see cref="WorldThermalWorkload" />) with the same chunks and gas as the other solver groups.
+    ///     (<see cref="WorldThermalWorkload" />). The world has the same chunks and gas as the other solver groups.
     /// </remarks>
     [BenchmarkCategory("Regular", "Solvers", "Thermodynamics")]
     public class ThermodynamicsBenchmarks : SolverBenchmarkBase
@@ -428,8 +428,8 @@ public static class SolverBenchmarks
         });
 
         /// <summary>
-        ///     Gets the world fixture that runs <c>advection</c>, with the chunks and gas of the thermal fixtures, built
-        ///     on first use.
+        ///     Gets the world fixture that runs <c>advection</c>, with the chunks and gas of the thermal fixtures,
+        ///     built on first use.
         /// </summary>
         internal WorldLegacyWorkload LegacyFlow =>
             _legacyFlow ??= new WorldLegacyWorkload(ThermalOptions, WorldLegacyWorkload.FlowStages);

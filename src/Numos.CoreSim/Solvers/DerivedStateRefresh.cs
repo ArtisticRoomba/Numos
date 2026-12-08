@@ -10,9 +10,9 @@ namespace Numos.CoreSim.Solvers;
 ///     <see cref="AtmosChunk.IsVacuum" /> from the gas moles and temperatures, for host writes.
 /// </summary>
 /// <remarks>
-///     A voxel whose moles sum to zero or less is emptied through <see cref="AtmosChunk.SetVoxelToVacuum" />. Every
-///     other active-air voxel has its vacuum flag cleared. Each chunk writer, transfer batch, and host write sets the
-///     caches to the bits that this class calculates, so no stage calculates them again.
+///     The refresh empties a voxel with a mole sum of zero or less through <see cref="AtmosChunk.SetVoxelToVacuum" />.
+///     It clears the vacuum flag of each other active-air voxel. Each chunk writer, transfer batch, and host write sets
+///     the caches to the bits that this class calculates, so no stage calculates them again.
 /// </remarks>
 internal static class DerivedStateRefresh
 {
@@ -52,7 +52,8 @@ internal static class DerivedStateRefresh
     /// <param name="config">The configuration that supplies gas properties and the pressure law.</param>
     /// <param name="voxelIndex">The voxel. It must be active air.</param>
     /// <remarks>
-    ///     A voxel whose moles sum to zero or less is emptied through <see cref="AtmosChunk.SetVoxelToVacuum" />.
+    ///     The method empties the voxel through <see cref="AtmosChunk.SetVoxelToVacuum" /> if its mole sum is zero or
+    ///     less.
     ///     The chunk revision does not change.
     /// </remarks>
     internal static void RefreshVoxel(AtmosChunk chunk, AtmosConfigSnapshot config, ushort voxelIndex)
@@ -99,7 +100,7 @@ internal static class DerivedStateRefresh
     }
 
     /// <summary>
-    ///     Recomputes pressure and heat capacity over a range of active-air voxels.
+    ///     Recomputes pressure and heat capacity for a range of active-air voxels.
     /// </summary>
     /// <param name="chunk">The chunk that owns the voxels.</param>
     /// <param name="config">The configuration snapshot that supplies gas properties and the pressure law.</param>
@@ -112,17 +113,18 @@ internal static class DerivedStateRefresh
     /// <param name="scratch">Scratch storage at least as long as the longest contiguous voxel run.</param>
     /// <remarks>
     ///     <para>
-    ///         The heat capacity cache must be zero over the range on entry, because the gas loop accumulates into
-    ///         it. <see cref="RefreshChunk" /> clears it first.
+    ///         The heat capacity cache must be zero for the range on entry, because the gas loop adds into it.
+    ///         <see cref="RefreshChunk" /> clears it first.
     ///     </para>
     ///     <para>
-    ///         Both sums run over gas channels in channel order, and each voxel adds its channels in that order.
-    ///         A horizontal reduction or a different channel order changes the rounding and therefore replay state.
-    ///         The heat capacity follows the rule of <see cref="GasPhysics.AddHeatCapacity(ReadOnlySpan{float}, float, Span{float}, Span{float})" />.
+    ///         The two sums go through the gas channels in channel order, and each voxel adds its channels in that
+    ///         order. A horizontal reduction or a different channel order changes the rounding, and thus the replay
+    ///         state. The heat capacity obeys the rule of
+    ///         <see cref="GasPhysics.AddHeatCapacity(ReadOnlySpan{float}, float, Span{float}, Span{float})" />.
     ///     </para>
     ///     <para>
-    ///         Pressure comes before heat capacity for each run. An emptied voxel then contributes no heat capacity,
-    ///         because <see cref="AtmosChunk.SetVoxelToVacuum" /> has already zeroed its moles.
+    ///         Each run calculates pressure before heat capacity. An emptied voxel then adds no heat capacity, because
+    ///         <see cref="AtmosChunk.SetVoxelToVacuum" /> set its moles to zero first.
     ///     </para>
     /// </remarks>
     internal static void RefreshActiveRange(

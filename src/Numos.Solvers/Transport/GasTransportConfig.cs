@@ -13,14 +13,14 @@ namespace Numos.Solvers.Transport;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. When no entry is registered the
-///         stages run with <see cref="Default" />. Every property is normalized when the configuration is captured,
-///         so the snapshot the stages read never holds an out-of-range value. The property documentation says what
-///         each one normalizes to.
+///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. When you register no entry, the
+///         stages run with <see cref="Default" />. <see cref="CreateSnapshot" /> normalizes each property, so the
+///         snapshot that the stages read does not hold an out-of-range value. The documentation of each property
+///         gives the value that it normalizes to.
 ///     </para>
 ///     <para>
 ///         The <see cref="NumosSerializeAttribute" /> properties are the configuration's state. Numos generates its
-///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file carries it.
+///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file contains this state.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -32,19 +32,20 @@ namespace Numos.Solvers.Transport;
 public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
 {
     /// <summary>
-    ///     Identifies the configuration consumed by the gas transport stages.
+    ///     Identifies the configuration that the gas transport stages read.
     /// </summary>
     public const string ConfigurationKey = "numos/gas-transport";
 
     /// <summary>
-    ///     Creates a configuration with every setting at its default.
+    ///     Makes a configuration with each setting at its default value.
     /// </summary>
     public GasTransportConfig()
     {
     }
 
     /// <summary>
-    ///     Copies another configuration, so an object initializer can override a few settings of an applied one.
+    ///     Copies a different configuration, so an object initializer can replace some settings of an applied
+    ///     configuration.
     /// </summary>
     /// <param name="source">The configuration to copy.</param>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
@@ -65,7 +66,7 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     }
 
     /// <summary>
-    ///     Gets the configuration the stages run with when none is registered.
+    ///     Gets the configuration that the stages use when the host registers no configuration.
     /// </summary>
     public static GasTransportConfig Default { get; } = new();
 
@@ -74,8 +75,8 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </summary>
     /// <remarks>
     ///     The stages convert this to ticks with the world's tick rate when each run starts, so the delay in
-    ///     simulated time does not change with the rate. Positive infinity means chunks never sleep. NaN and negative
-    ///     values normalize to 0. The default is 5 s.
+    ///     simulated time does not change with the rate. With positive infinity, chunks do not go to sleep. NaN and
+    ///     negative values normalize to 0. The default is 5 s.
     /// </remarks>
     [NumosSerialize]
     [Quantity("seconds")]
@@ -88,8 +89,8 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     ///     pressure.
     /// </summary>
     /// <remarks>
-    ///     For example, <c>3.5</c>, the default, allows a neighboring pressure difference below 3.5%. Non-finite and
-    ///     negative values normalize to 0.
+    ///     For example, the default value <c>3.5</c> lets a neighboring pressure difference below 3.5% count as
+    ///     "at rest". Non-finite and negative values normalize to 0.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
@@ -98,12 +99,12 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     public Scalar SleepEpsilon { get; init; } = 3.5f;
 
     /// <summary>
-    ///     Dimensionless fraction of a pressure difference that the legacy and explicit-link stages request as bulk
-    ///     flow in each run.
+    ///     Dimensionless fraction of a pressure difference that the legacy stages and <c>explicit-gas-transport</c> ask
+    ///     for as bulk flow in each run.
     /// </summary>
     /// <remarks>
-    ///     Values are clamped to [0, 1]. Non-finite values normalize to 0, which disables bulk flow. The stages cap
-    ///     the effective coefficient at 0.5. The default is 0.125.
+    ///     <see cref="CreateSnapshot" /> clamps values to [0, 1]. Non-finite values normalize to 0, which disables bulk
+    ///     flow. The stages limit the coefficient that they use to 0.5. The default is 0.125.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
@@ -127,20 +128,20 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     public SquareMetrePerSecond DefaultDiffusionCoefficient { get; init; } = 0.02f;
 
     /// <summary>
-    ///     Pressure below which <c>vacuum-cleanup</c> may empty a voxel, in pascals (Pa).
+    ///     Pressure below which <c>vacuum-cleanup</c> can remove the gas of a voxel, in pascals (Pa).
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The stage removes the voxel's gas only when every orthogonally adjacent air voxel is also below this
-    ///         threshold. A neighbor behind a blocked face does not count, and a partly open face counts like an open
-    ///         one. Non-finite and negative values normalize to 0, which disables the cleanup. The default is
-    ///         1 Pa.
+    ///         The stage removes the gas of the voxel only when each adjacent air voxel across one of its six faces is
+    ///         also below this threshold. A neighbor behind a blocked face does not count, and a face that is not fully
+    ///         open counts as an open face. Non-finite and negative values normalize to 0, which disables the cleanup.
+    ///         The default is 1 Pa.
     ///     </para>
     ///     <para>
-    ///         The stage does not look at a sleeping chunk it already covered again until the chunk wakes or its
-    ///         sleep stamp advances. A new threshold, a grid restore that brings back older stamps, and the removal
-    ///         of a neighbour chunk therefore do not reach such a chunk. Awake chunks use the new threshold on the
-    ///         next run, and so does every chunk the stage has not yet covered.
+    ///         The stage does not look again at a sleeping chunk that it covered until the chunk wakes or its sleep
+    ///         stamp increases. As a result, a new threshold, a grid restore that puts back earlier stamps, and the
+    ///         removal of a neighbour chunk have no effect on such a chunk. Awake chunks use the new threshold on the
+    ///         next run, and so does each chunk that the stage did not cover before.
     ///     </para>
     /// </remarks>
     [NumosSerialize]
@@ -153,8 +154,9 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     ///     Fraction of a full voxel face assumed open for a portal or dock link that declares no area.
     /// </summary>
     /// <remarks>
-    ///     The <c>explicit-gas-transport</c> stage applies it to every such link. Values are clamped to [0, 1].
-    ///     Non-finite values normalize to 0, which closes such links to gas transport. The default is 1.
+    ///     The <c>explicit-gas-transport</c> stage applies it to each such link. <see cref="CreateSnapshot" /> clamps
+    ///     values to [0, 1]. Non-finite values normalize to 0, which closes such links to gas transport.
+    ///     The default is 1.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
@@ -172,7 +174,8 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
         ArgumentNullException.ThrowIfNull(gasRegistry);
         var normalized = new GasTransportConfig
         {
-            // Positive infinity stays: it saturates to "never sleep" when converted to ticks.
+            // Positive infinity stays. When the stages convert it to ticks, it saturates at int.MaxValue, so the
+            // chunk does not go to sleep.
             SleepDelay = SleepDelay >= 0f ? SleepDelay : 0f,
             SleepEpsilon = FloatMath.GetNonnegativeFinite(SleepEpsilon),
             BulkFlowCoefficient = FloatMath.ClampUnitInterval(BulkFlowCoefficient),

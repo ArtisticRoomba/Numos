@@ -3,17 +3,17 @@ using JetBrains.Annotations;
 namespace Numos.API;
 
 /// <summary>
-///     Names an ordered list of stages that a world can start with or reset to.
+///     Gives a name to an ordered list of stages that a world can start with or reset to.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A layout holds names only. The world creates each stage from its <see cref="AtmosSolverCatalog" /> entry
-///         when it installs the layout, so every name must have a catalog entry by then. Every stage starts enabled at
-///         its default interval.
+///         A layout holds names only. When the world installs the layout, it makes each stage from its
+///         <see cref="AtmosSolverCatalog" /> entry, so each name must have a catalog entry at that time. Each stage
+///         starts enabled at its default interval.
 ///     </para>
 ///     <para>
-///         A solver package registers its layouts in <see cref="AtmosSolverLayoutCatalog" />. The layout is not
-///         stored in checkpoints or recordings. The world records the stage list that the layout produced.
+///         A solver package registers its layouts in <see cref="AtmosSolverLayoutCatalog" />. Checkpoints and
+///         recordings do not store the layout. The world records the stage list that the layout made.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -28,16 +28,16 @@ namespace Numos.API;
 public sealed class AtmosSolverLayout
 {
     /// <summary>
-    ///     Creates a layout.
+    ///     Makes a layout.
     /// </summary>
     /// <param name="name">
-    ///     The layout name, the key in <see cref="AtmosSolverLayoutCatalog" />. Namespace it (for example
-    ///     <c>my-mod/thermal-only</c>).
+    ///     The layout name, the key in <see cref="AtmosSolverLayoutCatalog" />. Put a namespace prefix on it
+    ///     (for example <c>my-mod/thermal-only</c>).
     /// </param>
     /// <param name="stages">The stage names in execution order. The layout keeps a copy.</param>
     /// <exception cref="ArgumentException">
     ///     <paramref name="name" /> or a stage name is null, empty, or whitespace. Or <paramref name="stages" /> is
-    ///     empty or names a stage twice.
+    ///     empty or contains a stage name two times.
     /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="stages" /> is <see langword="null" />.</exception>
     public AtmosSolverLayout(string name, IEnumerable<string> stages)
@@ -82,7 +82,8 @@ public sealed class AtmosSolverLayout
     }
 
     /// <summary>
-    ///     Gets whether <paramref name="other" /> has the same name and the same stages in the same order.
+    ///     Gets <see langword="true" /> if <paramref name="other" /> has the same name and the same stages in the
+    ///     same order.
     /// </summary>
     internal bool SameAs(AtmosSolverLayout other)
     {

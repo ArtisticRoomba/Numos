@@ -18,9 +18,9 @@ internal enum NeighborKind : byte
 /// </summary>
 /// <remarks>
 ///     The tables are plain arrays so the hot loops that index them stay cheap.
-///     Nothing may write to them.
-///     Every per-direction sum relies on the order below.
-///     A different order changes floating-point rounding and therefore recorded replays.
+///     Code must not write to them.
+///     Each per-direction sum uses the order below.
+///     A different order changes floating-point rounding, and thus recorded replays.
 /// </remarks>
 internal static class NeighborResolution
 {
@@ -28,8 +28,8 @@ internal static class NeighborResolution
     ///     Neighbor offsets indexed by direction slot.
     /// </summary>
     /// <remarks>
-    ///     Every per-direction accumulation depends on this exact order.
-    ///     The solvers keep their own copy instead of sharing <see cref="Int3.CardinalOffsets" />.
+    ///     Each per-direction sum uses this order.
+    ///     The solvers keep their own copy and do not use <see cref="Int3.CardinalOffsets" />.
     ///     That span uses a different order.
     /// </remarks>
     internal readonly static Int3[] NeighborDirections =
@@ -50,18 +50,18 @@ internal static class NeighborResolution
     /// <summary>
     ///     Resolves the non-solid neighbors described by the solver's direction table.
     /// </summary>
-    /// <param name="chunk">The chunk containing the voxel.</param>
+    /// <param name="chunk">The chunk that contains the voxel.</param>
     /// <param name="position">The voxel's local position.</param>
     /// <param name="neighborIndices">The destination buffer indexed by active voxel and direction.</param>
-    /// <param name="neighborKinds">The destination buffer classifying air, void, and blocked directions.</param>
+    /// <param name="neighborKinds">The destination buffer that classifies air, void, and blocked directions.</param>
     /// <param name="slotBase">The first direction slot owned by the active voxel.</param>
-    /// <returns>The number of non-solid neighbors, including void neighbors.</returns>
+    /// <returns>The number of non-solid neighbors. This number includes void neighbors.</returns>
     /// <remarks>
-    ///     The method takes spans so that a caller with a small stack buffer can use it. Pass
-    ///     <paramref name="slotBase" /> zero for a buffer of one voxel. A direction that is solid, outside the chunk, or
-    ///     across a face that either voxel's mask blocks leaves its index entry untouched and gets
-    ///     <see cref="NeighborKind.Blocked" />. Only a chunk with <see cref="AtmosChunk.HasRestrictedFaces" /> reads the
-    ///     masks.
+    ///     The method takes spans so that a caller with a small stack buffer can use it. Give
+    ///     <paramref name="slotBase" /> the value zero for a buffer of one voxel. The method does not change the index
+    ///     entry of a direction that is solid, out of the chunk, or across a face that one of the two masks has
+    ///     blocked. That direction gets <see cref="NeighborKind.Blocked" />. Only a chunk with
+    ///     <see cref="AtmosChunk.HasRestrictedFaces" /> reads the masks.
     /// </remarks>
     internal static int ResolveNeighbors(
         AtmosChunk chunk,
@@ -143,7 +143,7 @@ internal static class NeighborResolution
         count++;
     }
 
-    // Permeability never reaches zero, so a mask is the only way an air or void neighbour's face can close.
+    // Permeability is always more than zero, so only a mask can close the face of an air or void neighbour.
     private static bool IsMaskBlocked(AtmosChunk chunk, VoxelFaces faces, Int3 neighborPosition, int direction)
     {
         var neighborFaces = chunk.BlockedFaces[chunk.GetIndexUnsafe(neighborPosition)];

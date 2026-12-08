@@ -4,13 +4,13 @@ using Numos.CoreSim.Datatypes.Primitives;
 namespace Numos.Workbench;
 
 /// <summary>
-///     Short labels for voxel faces, in the <c>-X</c>/<c>+X</c> notation. The labels are axis names, so no culture
-///     translates them.
+///     Short labels for voxel faces, in the <c>-X</c>/<c>+X</c> notation. The labels are axis names, so they are the
+///     same in all cultures.
 /// </summary>
 public static class VoxelFaceLabels
 {
     /// <summary>
-    ///     The six faces in slot order, paired with their labels.
+    ///     The six faces in slot order, each with its label.
     /// </summary>
     public static IReadOnlyList<(VoxelFaces Face, string Label)> Faces { get; } =
     [
@@ -25,8 +25,8 @@ public static class VoxelFaceLabels
     /// <summary>
     ///     Formats a face mask for readouts and feedback.
     /// </summary>
-    /// <param name="faces">The mask. Bits outside <see cref="VoxelFaces.All" /> are ignored.</param>
-    /// <param name="none">The text for an empty mask. A localized caller passes its own word.</param>
+    /// <param name="faces">The mask. The method ignores bits outside <see cref="VoxelFaces.All" />.</param>
+    /// <param name="none">The text for an empty mask. A localized caller gives its own word.</param>
     /// <returns>The set faces in slot order separated by commas, such as <c>-X, +Z</c>.</returns>
     public static string Format(VoxelFaces faces, string none = "none")
     {
@@ -47,7 +47,7 @@ public static class VoxelFaceLabels
     /// <summary>
     ///     Formats the six face factors of <see cref="VoxelFaceState.FaceFactors" />.
     /// </summary>
-    /// <param name="factors">The factors in slot order. Entries past the sixth are ignored.</param>
+    /// <param name="factors">The factors in slot order. The method ignores entries after the sixth.</param>
     /// <returns>Each face label with its factor to two decimals, such as <c>-X 1.00, +X 0.18</c>.</returns>
     public static string FormatFactors(IReadOnlyList<float> factors)
     {
@@ -60,7 +60,7 @@ public static class VoxelFaceLabels
     }
 
     /// <summary>
-    ///     Formats a permeability to three decimals with the invariant culture, the precision of the cracked-window preset.
+    ///     Formats a permeability with at most three decimals, in the invariant culture.
     /// </summary>
     public static string FormatPermeability(float permeability)
     {

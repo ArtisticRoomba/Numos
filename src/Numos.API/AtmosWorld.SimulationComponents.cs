@@ -8,7 +8,7 @@ namespace Numos.API;
 public sealed partial class AtmosWorld
 {
     /// <summary>
-    ///     Checks the component entries of every grid in the checkpoint before the restore changes anything.
+    ///     Examines the component entries of each grid in the checkpoint before the restore changes anything.
     /// </summary>
     private static void ValidateSimulationComponents(AtmosWorldCheckpoint checkpoint)
     {
@@ -17,16 +17,16 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Checks that each key is registered and each payload is a well-formed record.
+    ///     Makes sure that each key is registered and each payload is a well-formed record.
     /// </summary>
     /// <param name="entries">The component entries of one grid checkpoint.</param>
-    /// <param name="checkpointKind">The checkpoint as the messages name it.</param>
-    /// <param name="parameterName">The parameter the exception names.</param>
+    /// <param name="checkpointKind">The name of the checkpoint in the messages.</param>
+    /// <param name="parameterName">The parameter name for the exception.</param>
     /// <remarks>
-    ///     The grid checkpoint rejects a blank, duplicate, or out-of-order key when it is decoded, and capture never
-    ///     writes one.
+    ///     The grid checkpoint rejects a blank, duplicate, or out-of-order key when Numos decodes it, and a capture
+    ///     does not write one.
     /// </remarks>
-    /// <exception cref="ArgumentException">An entry fails a check.</exception>
+    /// <exception cref="ArgumentException">An entry does not pass a check.</exception>
     private static void ValidateComponentEntries(
         IReadOnlyList<AtmosComponentCheckpoint> entries, string checkpointKind, string parameterName)
     {
@@ -54,11 +54,11 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Builds the component set of every prepared grid from its checkpoint's entries. This is part of the restore
-    ///     phase that can fail.
+    ///     Builds the component set of each prepared grid from the entries of its checkpoint. This is part of the
+    ///     restore phase that can fail.
     /// </summary>
     /// <param name="grids">The grids of the restore, each with its prepared checkpoint.</param>
-    /// <param name="gases">The gas registry of the configuration the world has once the restore finishes.</param>
+    /// <param name="gases">The gas registry of the configuration that the world has when the restore finishes.</param>
     /// <param name="schemas">The schema report of the restore.</param>
     /// <remarks>
     ///     <para>

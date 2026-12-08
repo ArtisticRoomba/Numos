@@ -6,17 +6,17 @@ using Numos.Workbench;
 namespace Numos.Viewer.Ui;
 
 /// <summary>
-///     The kind of keyed section a locale key belongs to. Each kind has its own key prefix.
+///     The type of section that a locale key is for. Each type has its own key prefix.
 /// </summary>
 internal enum ConfigLabelKind
 {
     /// <summary>
-    ///     The <see cref="AtmosConfig" /> members and the solver configurations, under `config-`.
+    ///     The <see cref="AtmosConfig" /> members and the solver configurations, with the prefix `config-`.
     /// </summary>
     Config,
 
     /// <summary>
-    ///     A gas component, under `gas-component-`.
+    ///     A gas component, with the prefix `gas-component-`.
     /// </summary>
     GasComponent,
 }
@@ -27,12 +27,12 @@ internal enum ConfigLabelKind
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <see cref="GetMemberKey" /> holds the key rule. The <see cref="AtmosConfig" /> members use the
+///         <see cref="GetMemberKey" /> contains the key rule. The <see cref="AtmosConfig" /> members use the
 ///         configuration key <see cref="AtmosKey" />. A section title uses the key without the member part, and a
 ///         member tooltip is the `tooltip` attribute of the member key.
 ///     </para>
 ///     <para>
-///         A label is the locale message, then the member name split into words. A tooltip is the locale attribute,
+///         A label is the locale message, then the member name divided into words. A tooltip is the locale attribute,
 ///         then the member's <see cref="WorkbenchStateMember.Description" />.
 ///     </para>
 /// </remarks>
@@ -50,10 +50,11 @@ internal static class ConfigLabels
     }
 
     /// <summary>
-    ///     Builds the locale key of a member: the kind's prefix, the section key with each `/` turned to `_` and each
-    ///     other character outside `[A-Za-z0-9_-]` turned to `-`, then `-` and the member name in kebab case. For
-    ///     example, the solver configuration `numos/gas-transport` gives `config-numos_gas-transport-sleep-delay`, and the gas
-    ///     component `numos/gas/transport` gives `gas-component-numos_gas_transport-diffusion-coefficient`.
+    ///     Builds the locale key of a member: the prefix of the type, the section key, then `-` and the member name in
+    ///     kebab case. In the section key, each `/` changes to `_`, and each other character that is not in
+    ///     `[A-Za-z0-9_-]` changes to `-`. For example, the solver configuration `numos/gas-transport` gives
+    ///     `config-numos_gas-transport-sleep-delay`, and the gas component `numos/gas/transport` gives
+    ///     `gas-component-numos_gas_transport-diffusion-coefficient`.
     /// </summary>
     public static string GetMemberKey(ConfigLabelKind kind, string key, string member)
     {
@@ -65,13 +66,13 @@ internal static class ConfigLabels
         return "layout-" + ToFluentId(layout);
     }
 
-    /// <returns>The locale message, or <paramref name="configKey" /> itself.</returns>
+    /// <returns>The locale message, or <paramref name="configKey" /> when the locale has no message for it.</returns>
     public static string GetSectionTitle(ConfigLabelKind kind, string configKey)
     {
         return Locale.TryGetString(GetSectionKey(kind, configKey), out string? title) ? title! : configKey;
     }
 
-    /// <returns>The locale message, or <paramref name="layout" /> itself.</returns>
+    /// <returns>The locale message, or <paramref name="layout" /> when the locale has no message for it.</returns>
     public static string GetLayoutLabel(string layout)
     {
         return Locale.TryGetString(GetLayoutKey(layout), out string? label) ? label! : layout;
@@ -91,7 +92,10 @@ internal static class ConfigLabels
         return GetUnit(member) is { } unit ? $"{label} ({unit})" : label;
     }
 
-    /// <returns>The tooltip and the member's range on separate lines, or <see langword="null" /> when it has neither.</returns>
+    /// <returns>
+    ///     The tooltip and the range of the member on different lines, or <see langword="null" /> when the member has
+    ///     no tooltip and no range.
+    /// </returns>
     public static string? GetTooltip(ConfigLabelKind kind, string configKey, WorkbenchStateMember member)
     {
         string? text = Locale.TryGetString(GetMemberKey(kind, configKey, member.Name) + ".tooltip", out string? tooltip)
@@ -115,8 +119,8 @@ internal static class ConfigLabels
     }
 
     /// <returns>
-    ///     The unit symbol of the quantity alias the member is declared with, or the alias itself when the locale has
-    ///     no symbol for it. <see langword="null" /> for a member without an alias or a dimensionless `Scalar`.
+    ///     The unit symbol of the quantity alias of the member, or the alias when the locale has no symbol for it. The
+    ///     value is <see langword="null" /> for a member without an alias or with the dimensionless `Scalar`.
     /// </returns>
     public static string? GetUnit(WorkbenchStateMember member)
     {
@@ -127,9 +131,9 @@ internal static class ConfigLabels
     }
 
     /// <returns>
-    ///     The member's range in words with the unit symbol after each bound, such as `above 0 m³` or `at least 0 and at most 1`, or
-    ///     <see langword="null" /> without one. A bound at <see cref="double.MinValue" /> or
-    ///     <see cref="double.MaxValue" /> is open.
+    ///     The range of the member in words, with the unit symbol after each limit, such as `above 0 m³` or `at least 0
+    ///     and at most 1`. The value is <see langword="null" /> when the member has no range. A limit at
+    ///     <see cref="double.MinValue" /> or <see cref="double.MaxValue" /> is open.
     /// </returns>
     public static string? DescribeRange(WorkbenchStateMember member)
     {
@@ -159,16 +163,17 @@ internal static class ConfigLabels
     }
 
     /// <summary>
-    ///     Checks the text of a number member against its type and range. The message uses the member's label and unit
-    ///     symbol.
+    ///     Validates the text of a number member against its type and range. The message uses the label and unit symbol
+    ///     of the member.
     /// </summary>
-    /// <param name="kind">The kind of section that holds the member.</param>
+    /// <param name="kind">The type of the section that has the member.</param>
     /// <param name="configKey">The section key.</param>
     /// <param name="member">The member as last read.</param>
-    /// <param name="text">The value text the editor would receive.</param>
+    /// <param name="text">The value text that the editor will receive.</param>
     /// <returns>
-    ///     The parse or range message, or <see langword="null" /> when the text is a number in range, or the member
-    ///     holds no number. NaN is out of every range, and a bound at <see cref="double.MaxValue" /> rejects infinity.
+    ///     The parse message or the range message, or <see langword="null" /> when the text is a number in range or the
+    ///     member has no number value. NaN is out of all ranges, and a limit at <see cref="double.MaxValue" /> rejects
+    ///     infinity.
     /// </returns>
     public static string? Validate(ConfigLabelKind kind, string configKey, WorkbenchStateMember member, string? text)
     {
@@ -202,8 +207,8 @@ internal static class ConfigLabels
     }
 
     /// <summary>
-    ///     Splits a member name into words and capitalizes the first one, so `MaxSubstepsPerSecond` reads
-    ///     `Max substeps per second`. An all-capital word such as `CFL` keeps its case.
+    ///     Divides a member name into words and makes the first letter uppercase, so `MaxSubstepsPerSecond` becomes
+    ///     `Max substeps per second`. A word in all capitals, such as `CFL`, keeps its letter case.
     /// </summary>
     public static string Humanize(string name)
     {
@@ -221,8 +226,9 @@ internal static class ConfigLabels
         return string.Join(' ', words);
     }
 
-    // Splits at a lowercase-or-digit to uppercase step, before the last capital of a run that a lowercase letter
-    // follows (`CFLNumber` gives `CFL`, `Number`), and at each character that is not a letter or digit.
+    // SplitWords starts a new word at each change from a lowercase letter or digit to an uppercase letter. It also
+    // starts one before the last capital of an uppercase run when a lowercase letter comes after it (`CFLNumber` gives
+    // `CFL`, `Number`). It divides the name at each character that is not a letter or digit.
     private static List<string> SplitWords(string name)
     {
         var words = new List<string>();

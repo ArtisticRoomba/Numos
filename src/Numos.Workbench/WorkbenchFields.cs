@@ -218,8 +218,8 @@ public sealed class WorkbenchField
 ///     <para>
 ///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`,
 ///         `blockedFaces` (the face mask as a number), `permeability`, and a parametric `moles:&lt;gasId&gt;` (mol) for
-///         each gas. Solid voxels and missing chunks read as NaN, except for
-///         `classification`, which has no value only for a missing chunk.
+///         each gas. All fields other than `classification` read as NaN in solid voxels and missing chunks.
+///         `classification` has no value only for a missing chunk.
 ///     </para>
 ///     <para>
 ///         <see cref="RegisterFlowFields" /> adds `density` (kg/m³), `densityGradient` (kg/m⁴), `schlieren`
@@ -319,25 +319,25 @@ public sealed class WorkbenchFieldRegistry
     ///     Adds the density, density gradient, schlieren, and velocity fields.
     /// </summary>
     /// <param name="configProvider">
-    ///     Returns the configuration to read when a field is computed. The density follows later configuration
-    ///     changes, because the field asks for the configuration on every read.
+    ///     Returns the configuration that a field reads when it calculates a value. The density uses later
+    ///     configuration changes, because the field gets the configuration again on each read.
     /// </param>
     /// <remarks>
     ///     <para>
     ///         `density` is <c>sum(n_k M_k) / V</c> in kg/m³ and is NaN in solid and void voxels. `densityGradient` is
-    ///         the magnitude of its gradient in kg/m⁴, computed by <see cref="FlowFieldMath" />. `schlieren` is
+    ///         the magnitude of its gradient in kg/m⁴, which <see cref="FlowFieldMath" /> calculates. `schlieren` is
     ///         <c>exp(-k |grad rho| / g_ref)</c> with <c>k = 15</c>, and `schlieren:&lt;k&gt;` sets <c>k</c>.
     ///     </para>
     ///     <para>
     ///         The reference <c>g_ref</c> is <see cref="WorkbenchFieldOptions.SchlierenReference" />, or the largest
-    ///         gradient inside the region that is read.
+    ///         gradient in the region that the field reads.
     ///     </para>
     ///     <para>
     ///         The velocity comes from
     ///         <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" />.
-    ///         A voxel without gas reads as zero. The fields need the gas channels and the solver arrays of the snapshot.
-    ///         The first read of a snapshot computes the velocity of the whole chunk, and later reads of the same
-    ///         snapshot reuse it.
+    ///         A voxel without gas reads as zero. The fields must have the gas channels and the solver arrays of the
+    ///         snapshot. The first read of a snapshot calculates the velocity of the full chunk, and later reads of the
+    ///         same snapshot use it again.
     ///     </para>
     /// </remarks>
     public void RegisterFlowFields(Func<AtmosConfig> configProvider)
@@ -546,12 +546,13 @@ public sealed class WorkbenchFieldRegistry
 }
 
 /// <summary>
-///     Computes the velocity of each snapshot once, the first time a field reads it.
+///     Calculates the velocity of each snapshot one time, at the first read of a field.
 /// </summary>
 /// <remarks>
-///     A snapshot is a value, so the cache keys on its solver array list, which every copy of the snapshot shares. An
-///     entry lives as long as that list does. Snapshots with no solver arrays can share one empty list, so their
-///     velocity is cached by voxel count instead. A snapshot without the required fields gets NaN velocity.
+///     A snapshot is a value, so the cache uses its solver array list as the key. All copies of the snapshot use that
+///     list. An entry stays in the cache as long as that list stays in memory. Snapshots with no solver arrays can use
+///     the same empty list, so the cache keeps their velocity by voxel count. A snapshot without the necessary fields
+///     has a NaN velocity.
 /// </remarks>
 internal sealed class SnapshotVelocities(Func<AtmosConfig> configProvider)
 {
@@ -582,7 +583,7 @@ internal sealed class SnapshotVelocities(Func<AtmosConfig> configProvider)
         return field;
     }
 
-    // No momentum is stored, so the velocity is zero, or NaN when the snapshot lacks the fields.
+    // The snapshot has no momentum, so the velocity is zero, or NaN when the snapshot does not have the fields.
     private Field GetWithoutArrays(in AtmosChunkSnapshot snapshot, int voxelCount)
     {
         bool hasFields = snapshot.SolverArrays != null && snapshot.HasFields(RequiredFields);

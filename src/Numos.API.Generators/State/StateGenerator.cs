@@ -33,7 +33,7 @@ namespace Numos.API.Generators.State;
 ///         every component class to <c>SimulationComponentCatalog</c>.
 ///     </para>
 ///     <para>
-///         A <c>[GasComponent]</c> record struct also takes part without marked members, so the generator can report
+///         The generator also reads a <c>[GasComponent]</c> record struct without marked members, so it can report
 ///         that it has none. It gets <c>IGasComponent&lt;T&gt;</c>, with the attribute's key as its state key. A third
 ///         module initializer registers each gas component with <c>GasComponentTypes</c>.
 ///     </para>
@@ -230,7 +230,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
     /// <summary>
     ///     The syntactic filter for the main pipeline: a declaration that marks a member, or one that carries
-    ///     <c>[SimulationComponent]</c> or <c>[GasComponent]</c>, which take part with no marked member at all.
+    ///     <c>[SimulationComponent]</c> or <c>[GasComponent]</c>, which the pipeline reads also with no marked member.
     /// </summary>
     private static bool Participates(TypeDeclarationSyntax declaration)
     {
@@ -370,7 +370,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
         StateChainDeclaration? chainDeclaration = chain?.ToDeclaration();
 
-        // A solver that marks nothing itself gets code because of a base class's marks, so the message names that class.
+        // When a solver has no marked members, it gets code because of the marks of a base class, so the message names
+        // that class.
         string markedBy = ownState || hasScratch || isComponent ? typeDisplayName : chain?.ContentLevel ?? typeDisplayName;
         if (!CheckContainingTypes(type, syntax, typeDisplayName, markedBy, typeLocation, diagnostics, out bool stop))
         {
@@ -439,7 +440,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         if (!ReportHandWritten(type, owned, typeDisplayName, typeLocation, diagnostics))
             canGenerate = false;
 
-        // A gas component's key comes from its attribute, and ReadAttributeKey reports a blank key.
+        // The key of a gas component is from its attribute, and ReadAttributeKey reports a blank key.
         string? stateKey = gasKey;
         if (!isGasComponent)
         {
@@ -514,8 +515,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 PartialTypeModel.From(type), scan.Resets.ToEquatableArray(), scratchHook, implementsScratch)
             : null;
 
-        // A type restored in place is never built through a constructor, and leaving its constructors out keeps a
-        // constructor edit from invalidating the cached declaration.
+        // A restore in place does not use a constructor to build the type. The declaration does not include the
+        // constructors, so a change to a constructor does not invalidate the cached declaration.
         return new StateTypeDeclaration(
             prototype,
             typeDisplayName,
@@ -579,12 +580,12 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     /// <param name="typeDisplayName">The type for diagnostics.</param>
     /// <param name="typeLocation">Where a diagnostic about a member without a location points.</param>
     /// <param name="inPlace">
-    ///     Whether the type is restored in place: <c>[NumosScratch]</c> is allowed, unmarked readonly collections draw
-    ///     <c>NUMOSSTATE016</c>, and every field must be assignable or refillable.
+    ///     <see langword="true" /> if the type is restored in place. Then <c>[NumosScratch]</c> is permitted, an
+    ///     unmarked readonly collection causes <c>NUMOSSTATE016</c>, and each field must be assignable or refillable.
     /// </param>
     /// <param name="restoresInPlace">Whether mutable collections are allowed, because a restore refills them.</param>
     /// <param name="semanticModel">A model of any tree in the compilation.</param>
-    /// <param name="ids">The wire ids claimed so far. Each field adds its own.</param>
+    /// <param name="ids">The wire ids that earlier fields use. Each field adds its own id.</param>
     /// <param name="diagnostics">Receives the member diagnostics.</param>
     /// <param name="cancellationToken">The token to observe.</param>
     private static MemberScan ScanMembers(
@@ -674,8 +675,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Whether a member of this shape is a number, a quantity alias, or a nullable one of those, so a <c>[Range]</c>
-    ///     applies to it. The shape may still hold an unresolved alias here.
+    ///     Returns <see langword="true" /> if a member of this shape is a number, a quantity alias, or a nullable one
+    ///     of those, so a <c>[Range]</c> applies to it. Here, the shape can contain an unresolved alias.
     /// </summary>
     private static bool IsNumber(StateShape shape)
     {
@@ -684,9 +685,9 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Reports <c>NUMOSSTATE016</c> for each unmarked mutable member of a class solver that marks nothing, with
-    ///     neither <c>[NumosSerialize]</c> nor <c>[NumosScratch]</c>, and derives from object. A
-    ///     <c>[SimulationComponent]</c> is left out, because the main pipeline takes it in and reports its members.
+    ///     Reports <c>NUMOSSTATE016</c> for each unmarked mutable member of a class solver that derives from object
+    ///     and has no member with <c>[NumosSerialize]</c> or <c>[NumosScratch]</c>. This method ignores a
+    ///     <c>[SimulationComponent]</c>, because the main pipeline examines it and reports its members.
     /// </summary>
     /// <remarks>
     ///     <para>
@@ -871,9 +872,10 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Whether the generated module initializer can write <c>new T()</c> for <paramref name="type" />: it is not
-    ///     abstract, it has one constructor the initializer can reach and call with no arguments (a parameterless one,
-    ///     or else one whose parameters are all optional), and that constructor sets every required member.
+    ///     Returns <see langword="true" /> if the generated module initializer can write <c>new T()</c> for
+    ///     <paramref name="type" />. The type must not be abstract, and it must have one constructor that the
+    ///     initializer can get access to and call with no arguments (a parameterless one, or else one with only
+    ///     optional parameters). That constructor must set each required member.
     /// </summary>
     private static bool CanCreateFromAssembly(INamedTypeSymbol type)
     {
@@ -890,7 +892,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 .Where(static candidate => candidate.Parameters.All(static parameter => parameter.IsOptional))
                 .ToArray();
 
-        // Two constructors that both take no arguments make new T() ambiguous.
+        // When two constructors accept a call with no arguments, new T() is ambiguous.
         if (candidates.Length != 1)
             return false;
 
@@ -975,13 +977,14 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Reports the partial, generic, and file-local rules for <paramref name="type" /> and the types that contain it,
-    ///     innermost first. <c>NUMOSSTATE001</c> names <paramref name="markedBy" />, the class whose marks make the type
-    ///     need code.
+    ///     Examines the partial, generic, and file-local rules for <paramref name="type" /> and the types that contain
+    ///     it, innermost first. <c>NUMOSSTATE001</c> names <paramref name="markedBy" />, the class with the marks that
+    ///     make code necessary for the type.
     /// </summary>
     /// <returns>
-    ///     <see langword="true" /> if no rule failed. <paramref name="stop" /> is set when a file-local or generic type
-    ///     ended the check: nothing can be generated, and the member rules would only add noise.
+    ///     <see langword="true" /> if the type obeys all the rules. The method sets <paramref name="stop" /> when a
+    ///     file-local or generic type stops the check. Then the generator cannot write code, and the member rules only
+    ///     add diagnostics that are not useful.
     /// </returns>
     private static bool CheckContainingTypes(
         INamedTypeSymbol type, TypeDeclarationSyntax syntax, string typeDisplayName, string markedBy, LocationInfo? location,
@@ -995,7 +998,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             (INamedTypeSymbol current, bool isPartial) = containing[i];
             if (current.IsFileLocal)
             {
-                // The hint name would carry the mangled metadata name, and a generated partial can't reopen the type anyway.
+                // A hint name for this type contains the mangled metadata name, and a generated partial declaration
+                // cannot reopen the type.
                 diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.FileLocal, location, typeDisplayName));
                 stop = true;
                 return false;
@@ -1011,7 +1015,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
             if (current.TypeParameters.Length > 0)
             {
-                // Field types would mention type parameters no codec covers, so stop before reporting them too.
+                // The field types can contain type parameters that no codec accepts, so the check stops before it
+                // reports diagnostics for them.
                 diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.Generic, location, typeDisplayName));
                 stop = true;
                 return false;
@@ -1022,7 +1027,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Reports <c>NUMOSSTATE008</c> for each member in <paramref name="generated" /> that the type already declares.
+    ///     Reports <c>NUMOSSTATE008</c> for each member in <paramref name="generated" /> that the type declares.
     /// </summary>
     /// <returns><see langword="true" /> if the type declares none of them.</returns>
     private static bool ReportHandWritten(
@@ -1049,11 +1054,13 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Picks how a class takes part in one group of hooks.
+    ///     Selects how a class is part of one group of hooks.
     /// </summary>
-    /// <param name="above">Whether a base class has the hooks.</param>
-    /// <param name="own">Whether the class has members of its own for them.</param>
-    /// <param name="introduce">Whether the class declares the hooks when no base class has them.</param>
+    /// <param name="above"><see langword="true" /> if a base class has the hooks.</param>
+    /// <param name="own"><see langword="true" /> if the class has members of its own for them.</param>
+    /// <param name="introduce">
+    ///     <see langword="true" /> if the class declares the hooks when no base class has them.
+    /// </param>
     private static StateHookKind HookKind(bool above, bool own, bool introduce)
     {
         if (above)
@@ -1080,7 +1087,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Reads the key a <c>[SimulationComponent]</c> or <c>[GasComponent]</c> attribute passes, and reports a
+    ///     Reads the key that a <c>[SimulationComponent]</c> or <c>[GasComponent]</c> attribute gives, and reports a
     ///     blank one with <paramref name="blankKey" />.
     /// </summary>
     /// <returns>The key, or null when it is blank or the argument is already a compiler error.</returns>
@@ -1100,9 +1107,9 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Checks the rules for a gas component that <c>NUMOSSTATE001</c>, <c>002</c>, and the attribute target do not
-    ///     include. The registry stores the component by value, so it must be a record struct. A module initializer
-    ///     registers it.
+    ///     Examines the rules for a gas component that <c>NUMOSSTATE001</c>, <c>002</c>, and the attribute target do
+    ///     not include. The registry stores the component by value, so it must be a record struct. A module
+    ///     initializer registers it.
     /// </summary>
     /// <returns><see langword="true" /> if the shape is correct.</returns>
     private static bool CheckGasComponentShape(
@@ -1113,7 +1120,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         void Report(string reason) =>
             diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.GasComponentShape, typeLocation, typeDisplayName, reason));
 
-        // C# has no ref record struct, so this also rules out a ref struct, which a registry cannot store.
+        // C# has no ref record struct, so this check also rejects a ref struct, which a registry cannot store.
         if (type.TypeKind != TypeKind.Struct || !type.IsRecord)
             Report("must be a record struct");
 
@@ -1127,8 +1134,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Gets <see langword="true" /> if a gas component member can hold <paramref name="shape" />: a value with no
-    ///     mutable parts and no gas reference, which each copy of a configuration can share.
+    ///     Gets <see langword="true" /> if a gas component member can contain <paramref name="shape" />: a value with
+    ///     no mutable parts and no gas reference, which each copy of a configuration can share.
     /// </summary>
     private static bool IsGasComponentMember(StateShape shape)
     {
@@ -1290,7 +1297,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         }
         else
         {
-            // A type built from data can hold a value of its own type, through a list or a nullable member.
+            // A type built from data can contain a value of its own type, through a list or a nullable member.
             model = model with
             {
                 Schema = graph.Model(

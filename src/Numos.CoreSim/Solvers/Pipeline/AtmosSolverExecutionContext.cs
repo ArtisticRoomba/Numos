@@ -3,7 +3,7 @@ using Numos.Maths;
 namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
-///     Tick-scoped inputs shared by every solver stage.
+///     Tick-scoped inputs that all solver stages share.
 /// </summary>
 internal sealed class AtmosSolverExecutionContext
 {
@@ -29,12 +29,12 @@ internal sealed class AtmosSolverExecutionContext
     internal long TickCount { get; }
 
     /// <summary>
-    ///     The gas time the running stage advances, in seconds.
+    ///     The gas time that the current stage advances, in seconds.
     /// </summary>
     internal Second DeltaTime { get; private set; }
 
     /// <summary>
-    ///     The ticks since the running stage last ran. <see cref="DeltaTime" /> is the same time in seconds. 0 until
+    ///     The ticks since the current stage last ran. <see cref="DeltaTime" /> is the same time in seconds. 0 until
     ///     <see cref="BeginStage" /> runs.
     /// </summary>
     internal long ElapsedTicks { get; private set; }
@@ -57,9 +57,9 @@ internal sealed class AtmosSolverExecutionContext
     ///     Looks up a chunk by its grid position.
     /// </summary>
     /// <remarks>
-    ///     This is the only kernel operation cross-chunk solvers need.
-    ///     It is narrow on purpose: parallel solver stages must not touch the other members of
-    ///     <see cref="AtmosKernel" />, so the context does not expose the kernel itself.
+    ///     This is the only kernel operation that cross-chunk solvers use. It is narrow on purpose: parallel solver
+    ///     stages must not touch the other members of <see cref="AtmosKernel" />, so the context does not give access
+    ///     to the kernel.
     /// </remarks>
     internal bool TryGetChunk(Int3 position, out AtmosChunk chunk)
     {

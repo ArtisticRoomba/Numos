@@ -126,17 +126,17 @@ public enum VoxelFaceMask : byte
 /// <param name="RoomId">ID of the voxel's room.</param>
 /// <param name="Color">Mapped display color.</param>
 /// <param name="BlockedFaces">
-///     Faces the voxel blocks by its own mask, or <see cref="VoxelFaces.None" /> when the frame did not require
-///     <see cref="VisualizationDataRequirements.BlockedFaces" />. A face that the neighbour blocks from its side is on
-///     the neighbour's cell.
+///     The blocked faces in the voxel's own mask, or <see cref="VoxelFaces.None" /> when the frame does not include
+///     <see cref="VisualizationDataRequirements.BlockedFaces" />. If the mask of the neighbor has the shared face, only
+///     the cell of the neighbor shows it.
 /// </param>
 /// <param name="Permeability">
-///     The voxel's permeability, in (0, 1], or NaN when the frame did not require
+///     The voxel's permeability, in (0, 1], or NaN when the frame does not include
 ///     <see cref="VisualizationDataRequirements.Permeability" />.
 /// </param>
 /// <remarks>
-///     The face data is filled in for every cell of a chunk, visible or not, so an overlay does not depend on the
-///     visualization's color mapping.
+///     The builder writes the face data for each cell of a chunk, shown or not, so an overlay does not change with the
+///     color mapping of the visualization.
 /// </remarks>
 public readonly record struct VoxelDrawData(
     bool IsVisible,
@@ -154,12 +154,13 @@ public readonly record struct VoxelDrawData(
     float Permeability = float.NaN);
 
 /// <summary>
-///     Sides of a slice cell, used to place a voxel's faces in a two-dimensional slice.
+///     Sides of a slice cell. <see cref="SimulationFrameBuilder.ProjectFacesOntoSlice" /> puts the faces of a voxel on
+///     these sides in a two-dimensional slice.
 /// </summary>
 /// <remarks>
-///     U and V are the slice's horizontal and vertical coordinates, with V growing upward. Four of a voxel's six faces
-///     are edges of its slice cell. The other two face along the slice axis, toward and away from the viewer, and both
-///     map to <see cref="AlongAxis" />.
+///     U and V are the horizontal and vertical coordinates of the slice, and V increases from bottom to top. Four of
+///     the six faces of a voxel are edges of its slice cell. The other two are on the slice axis, one in the direction
+///     of the viewer and one in the opposite direction. The two faces give <see cref="AlongAxis" />.
 /// </remarks>
 [Flags]
 public enum SliceCellSides : byte
@@ -169,23 +170,23 @@ public enum SliceCellSides : byte
     /// </summary>
     None = 0,
     /// <summary>
-    ///     The edge toward lower U.
+    ///     The edge on the lower-U side.
     /// </summary>
     NegativeU = 1 << 0,
     /// <summary>
-    ///     The edge toward higher U.
+    ///     The edge on the higher-U side.
     /// </summary>
     PositiveU = 1 << 1,
     /// <summary>
-    ///     The edge toward lower V.
+    ///     The edge on the lower-V side.
     /// </summary>
     NegativeV = 1 << 2,
     /// <summary>
-    ///     The edge toward higher V.
+    ///     The edge on the higher-V side.
     /// </summary>
     PositiveV = 1 << 3,
     /// <summary>
-    ///     Either face along the slice axis, which the slice shows face-on instead of as an edge.
+    ///     One of the two faces on the slice axis. The slice shows it as a full face, not as an edge.
     /// </summary>
     AlongAxis = 1 << 4
 }
@@ -358,16 +359,15 @@ public sealed class ChunkDrawData
 
     /// <summary>
     ///     Gets the face data the cells carry: <see cref="VisualizationDataRequirements.BlockedFaces" />,
-    ///     <see cref="VisualizationDataRequirements.Permeability" />, both, or
-    ///     <see cref="VisualizationDataRequirements.None" />. A frame that asks for different face data does not reuse
-    ///     the chunk.
+    ///     <see cref="VisualizationDataRequirements.Permeability" />, the two, or
+    ///     <see cref="VisualizationDataRequirements.None" />. A frame with different face data does not use the chunk
+    ///     again.
     /// </summary>
     public VisualizationDataRequirements FaceData { get; }
 
     /// <summary>
-    ///     Gets a hash of every cell's <see cref="VoxelDrawData.BlockedFaces" /> and
-    ///     <see cref="VoxelDrawData.Permeability" />. It changes when the face data changes, and is 0 when the chunk
-    ///     carries none.
+    ///     Gets a hash of the <see cref="VoxelDrawData.BlockedFaces" /> and <see cref="VoxelDrawData.Permeability" />
+    ///     of all cells. It changes when the face data changes, and is 0 when the chunk has no face data.
     /// </summary>
     public ulong FaceDataVersion { get; }
 

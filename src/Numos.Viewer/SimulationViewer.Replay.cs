@@ -607,7 +607,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws one setting, value, and unit row per member, labelled with the section title and the member label.
+    ///     Draws one row for each member in the Setting, Value, and Unit columns. The Setting text is the section title
+    ///     and the member label.
     /// </summary>
     private static void DrawRecordedMembers(string key, IReadOnlyList<WorkbenchStateMember> members)
     {
@@ -651,7 +652,7 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws one row per member of each component of each gas.
+    ///     Draws one row for each member of each component of each gas.
     /// </summary>
     private static void DrawRecordedGasComponents(AtmosConfig config)
     {
@@ -694,7 +695,7 @@ public partial class SimulationViewer
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("replay-no-gas-components"));
     }
 
-    // Member text is invariant and round-trips a float, so rounding cannot hide a mismatch.
+    // The member text is invariant and round-trips a float, so the text shows each mismatch.
     private static string FormatRecordedMember(WorkbenchStateMember member)
     {
         return member.ItemCount is { } count ? Locale.GetString("config-item-count", ("count", count)) : member.Text;

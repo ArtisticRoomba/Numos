@@ -5,15 +5,16 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     Runs the <c>euler-flow</c> stage on every simulation of the world, in the order of
+///     Runs the <c>euler-flow</c> stage on each simulation of the world, in the order of
 ///     <see cref="AtmosWorldSolverContext.Simulations" />.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each simulation gets its own <see cref="EulerFlowSolver" />, which keeps its workspace pool and caches
-///         across calls and restores. The checkpointed counters live in the simulation's
-///         <see cref="EulerFlowCounters" /> component. The diagnostics of the latest call land in the simulation's
-///         solver data, where <see cref="EulerFlowDiagnosticsExtensions.GetLastFlowDiagnostics" /> reads them.
+///         Each simulation gets its own <see cref="EulerFlowSolver" />, which keeps its workspace pool across calls
+///         and restores. A restore clears the caches of the solver. The counters that the checkpoint includes are in
+///         the <see cref="EulerFlowCounters" /> component of the simulation. The diagnostics of the last call go
+///         into the solver data of the simulation, where
+///         <see cref="EulerFlowDiagnosticsExtensions.GetLastFlowDiagnostics" /> reads them.
 ///     </para>
 /// </remarks>
 [AtmosSolver(
@@ -23,15 +24,17 @@ namespace Numos.Solvers.Euler;
     Description = "Compressible Euler gas transport inside and between chunks, with CFL substeps.")]
 internal sealed partial class EulerFlowStage : IAtmosWorldSolver
 {
-    // Kept across restores and configuration changes, which reset the caches inside each solver but keep its pools.
+    // The dictionary stays across restores and configuration changes. A restore clears the caches of each solver and a
+    // configuration change clears its static passes, but the pools stay.
     [NumosIgnore] private readonly Dictionary<AtmosSimulation, EulerFlowSolver> _solvers = new();
 
-    // The solver at each position of the last run's simulation list, so a run over the same list skips the dictionary.
+    // The solver at each position of the last run's simulation list. A run with the same list does not use the
+    // dictionary.
     [NumosIgnore] private (AtmosSimulation? Simulation, EulerFlowSolver? Solver)[] _byPosition = [];
     [NumosIgnore] private TransportConfig? _config;
 
-    // The sleep revision when the stage last checked the sleeping chunks for heat. A restore advances the revision, so
-    // the stage checks again after one.
+    // The sleep revision when the stage last examined the sleeping chunks for heat. A restore increases the revision,
+    // so the stage examines them again after a restore.
     [NumosIgnore] private long _sleepRevisionChecked;
     [NumosIgnore] private int[] _heatedIndices = [];
 
@@ -42,8 +45,8 @@ internal sealed partial class EulerFlowStage : IAtmosWorldSolver
         IReadOnlyList<AtmosSimulation> simulations = context.Simulations;
         if (!ReferenceEquals(previous, config))
         {
-            // The static passes read no configuration. Dropping them costs one rescan, and no cache then outlives a
-            // configuration change.
+            // The static passes read no configuration. If the stage discards them, the cost is one more scan, and no
+            // static pass then stays after a configuration change.
             foreach (EulerFlowSolver solver in _solvers.Values)
                 solver.ForgetStaticPasses();
         }
@@ -80,8 +83,8 @@ internal sealed partial class EulerFlowStage : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Runs <see cref="HeatWake.WakeHeatedChunks{TTest}" /> on every simulation, before any of them binds its
-    ///     chunks.
+    ///     Runs <see cref="HeatWake.WakeHeatedChunks{TTest}" /> on each simulation, before the first simulation binds
+    ///     its chunks.
     /// </summary>
     private void WakeHeatedChunks(
         AtmosWorldSolverContext context, IReadOnlyList<AtmosSimulation> simulations, Pascal wakeDelta)

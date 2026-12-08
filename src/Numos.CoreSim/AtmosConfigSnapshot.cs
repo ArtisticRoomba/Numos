@@ -102,8 +102,8 @@ public sealed class AtmosConfigSnapshot
 
     /// <summary>
     ///     Gets the registered gases, with invalid heat capacities replaced by
-    ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" /> and invalid molar masses normalized to zero. The
-    ///     snapshot keeps gas components as given.
+    ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" /> and invalid molar masses set to zero. The snapshot
+    ///     keeps the gas components as the host gave them.
     /// </summary>
     public GasRegistrySnapshot GasRegistry { get; }
 
@@ -148,14 +148,14 @@ public sealed class AtmosConfigSnapshot
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The span holds the values that <see cref="GetMolarHeatCapacityAtConstantVolume" /> returns, so a sum
-    ///         over it rounds the same way as a sum over that method. The snapshot builds the array once, so a read
-    ///         costs no registry lookup.
+    ///         The span holds the values that <see cref="GetMolarHeatCapacityAtConstantVolume" /> returns, so a sum of
+    ///         the span rounds the same as a sum of the method results. The snapshot builds the array one time, so a
+    ///         read does no registry lookup.
     ///     </para>
     ///     <para>
-    ///         Its length is <see cref="GasPropertyCount" />. An index at or past the end is out of range. Use
-    ///         <see cref="GetMolarHeatCapacityAtConstantVolume" /> for a gas ID that can be outside the registry,
-    ///         because that method falls back to <see cref="DefaultMolarHeatCapacityAtConstantVolume" />.
+    ///         Its length is <see cref="GasPropertyCount" />. An index at the end or after it is out of range. For a
+    ///         gas ID that can be out of the registry range, use <see cref="GetMolarHeatCapacityAtConstantVolume" />,
+    ///         because that method then returns <see cref="DefaultMolarHeatCapacityAtConstantVolume" />.
     ///     </para>
     /// </remarks>
     [ElementQuantity("molarHeatCapacity")]
@@ -171,7 +171,7 @@ public sealed class AtmosConfigSnapshot
     /// </param>
     /// <returns>The pressure, in pascals (Pa).</returns>
     /// <remarks>
-    ///     Numos computes every voxel pressure with this product, in the order <c>moles · T · R/V</c>. A custom stage
+    ///     Numos calculates each voxel pressure with this product, in the order <c>moles · T · R/V</c>. A custom stage
     ///     that writes a pressure cache through this method thus agrees bit for bit with the Numos pressure cache.
     /// </remarks>
     [return: Quantity("pressure")]
@@ -193,8 +193,8 @@ public sealed class AtmosConfigSnapshot
     /// </param>
     /// <returns>The pressure, in pascals (Pa).</returns>
     /// <remarks>
-    ///     A mixture cell has its own volume, so its <c>R/V</c> differs from <see cref="PressurePerMoleKelvin" />. The
-    ///     product order is the same as in <see cref="CalculatePressure(Mole, Kelvin)" />.
+    ///     A mixture cell has its own volume, so its <c>R/V</c> is different from <see cref="PressurePerMoleKelvin" />.
+    ///     The product order is the same as in <see cref="CalculatePressure(Mole, Kelvin)" />.
     /// </remarks>
     [return: Quantity("pressure")]
     public Pascal CalculatePressure(
@@ -212,9 +212,9 @@ public sealed class AtmosConfigSnapshot
     }
 
     /// <summary>
-    ///     Returns <paramref name="storedTemperature" /> when it is finite and positive, otherwise
-    ///     <paramref name="fallback" />. <see cref="GetValidatedTemp" /> and
-    ///     <see cref="AtmosConfig.GetValidatedTemp" /> both use this rule.
+    ///     Returns <paramref name="storedTemperature" /> when it is finite and positive. If it is not, the method
+    ///     returns <paramref name="fallback" />. <see cref="GetValidatedTemp" /> and
+    ///     <see cref="AtmosConfig.GetValidatedTemp" /> use this rule.
     /// </summary>
     internal static Kelvin ValidateTemperature(Kelvin storedTemperature, Kelvin fallback)
     {
@@ -281,7 +281,7 @@ public sealed class AtmosConfigSnapshot
     ///     validate their values.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The gases hold a different type under the key of <typeparamref name="T" />.
+    ///     The gases hold a different type with the key of <typeparamref name="T" />.
     /// </exception>
     /// <example>
     ///     <code>
@@ -300,7 +300,7 @@ public sealed class AtmosConfigSnapshot
                throw new InvalidOperationException($"The gases hold a different type than {typeof(T)} under key '{key}'.");
     }
 
-    /// <exception cref="ArgumentException">Two gases hold different component types under one key.</exception>
+    /// <exception cref="ArgumentException">Two gases hold different component types with one key.</exception>
     private static Dictionary<string, object> BuildGasComponentColumns(GasRegistrySnapshot gases)
     {
         var holders = new SortedDictionary<string, List<(int GasId, GasComponentEntry Entry)>>(StringComparer.Ordinal);
@@ -380,13 +380,13 @@ public sealed class AtmosConfigSnapshot
     }
 
     /// <summary>
-    ///     Tells whether this configuration and <paramref name="other" /> give a voxel the same pressure and heat
-    ///     capacity bits from the same moles and temperature.
+    ///     Returns <see langword="true" /> if this configuration and <paramref name="other" /> give a voxel the same
+    ///     bits of pressure and heat capacity from the same moles and temperature.
     /// </summary>
     /// <remarks>
-    ///     The two must agree bitwise on <see cref="PressurePerMoleKelvin" />,
-    ///     <see cref="DefaultTemperatureFallback" />, and the molar heat capacity of every gas ID that either registry
-    ///     holds.
+    ///     The two must have the same bits for <see cref="PressurePerMoleKelvin" />,
+    ///     <see cref="DefaultTemperatureFallback" />, and the molar heat capacity of each gas ID that one of the two
+    ///     registries holds.
     /// </remarks>
     internal bool HasSameDerivedStateRule(AtmosConfigSnapshot other)
     {

@@ -80,17 +80,17 @@ internal readonly struct EulerCellRun
     public readonly EulerChunkState Cells;
 
     /// <summary>
-    ///     The normal momentum rate of each face as its lower cell takes it.
+    ///     The normal momentum rate of each face, as the lower cell of the face gets it.
     /// </summary>
     public readonly Newton[] FaceNormal;
 
     /// <summary>
-    ///     The normal momentum rate of each face as its upper cell takes it.
+    ///     The normal momentum rate of each face, as the upper cell of the face gets it.
     /// </summary>
     /// <remarks>
     ///     It is the same array as <see cref="FaceNormal" /> unless the chunk has
-    ///     <see cref="EulerChunkWorkspace.RestrictedFaces" />. There a partly open face gives each side its own wall
-    ///     pressure, so the two sides of one face take different rates.
+    ///     <see cref="EulerChunkWorkspace.RestrictedFaces" />. In that chunk, a face that is not fully open gives each
+    ///     side its own wall pressure, so the two sides of one face get different rates.
     /// </remarks>
     public readonly Newton[] FaceNormalUpper;
 
@@ -417,25 +417,26 @@ internal static class EulerCellKernel
     /// </summary>
     /// <param name="run">The bundle's arrays and constants.</param>
     /// <param name="voxelIndex">The air cell.</param>
-    /// <param name="cell">Scratch index of the cell, where the species pass left its new mixture sums.</param>
+    /// <param name="cell">The scratch index of the cell, where the species pass put its new mixture sums.</param>
     /// <param name="behind">The scratch index of the face on the cell's lower side.</param>
     /// <param name="ahead">The scratch index of the face on the cell's upper side.</param>
     /// <param name="counters">The pencil's repair counts.</param>
     /// <returns>The cell's new signal speed, or zero for a trace cell.</returns>
     /// <remarks>
     ///     <para>
-    ///         The sweep calls this for air spans shorter than one vector. It also calls this for every cell when
-    ///         <see cref="Enabled" /> is false. Every field of the write buffer is written for every air cell, so no
-    ///         stale value from an earlier sweep survives in it.
+    ///         The sweep calls this method for air spans shorter than one vector. It also calls this method for each
+    ///         air cell when <see cref="Enabled" /> is false. The method writes each field of the write buffer for each
+    ///         air cell, so no stale value from a previous sweep stays in it.
     ///     </para>
     ///     <para>
-    ///         The species pass has already written the species rows. Momentum is updated in float. The energy
-    ///         difference is formed in double so the subtraction from the large thermal part does not lose it.
-    ///         The speed is clamped to <see cref="EulerFlowConfig.MaxVelocity" /> before the primitive
-    ///         state is rebuilt, and the clamp is counted. A cell whose primitive state does not fit in float
-    ///         keeps its conserved variables but is written as a vacuum with no momentum, and is counted too. A
-    ///         species update that is not finite is written as zero and counts the cell as non-finite too, so a
-    ///         NaN never reaches a gas channel, where every later comparison would let it through.
+    ///         The species pass writes the species rows before this method. The method updates the momentum in float.
+    ///         The method calculates the energy difference in double, so the difference stays accurate when the method
+    ///         subtracts it from the large thermal part. Before the method calculates the primitive state again, it
+    ///         limits the speed to <see cref="EulerFlowConfig.MaxVelocity" /> and counts the limited cell. If the
+    ///         primitive state of a cell is out of the float range, the cell keeps its conserved variables. The method
+    ///         writes it as a vacuum with no momentum and counts it. The method writes a species update that is not
+    ///         finite as zero and also counts the cell as non-finite. Thus, a NaN does not get into a gas channel,
+    ///         where each later comparison with it is false, so no check stops it.
     ///     </para>
     /// </remarks>
     internal static MetrePerSecond UpdateCell(

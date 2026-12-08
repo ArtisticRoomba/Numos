@@ -30,8 +30,8 @@ internal readonly record struct GasMixtureCellContent(
 ///         A mixture is one voxel of a page. Each cell has its own volume, so the ideal-gas coefficient
 ///         <c>R / V</c> comes from the cell and not from the configured voxel volume. Cells never interact. A page
 ///         is an <see cref="AtmosChunk" /> of <see cref="PageSize" /> by 1 by 1 voxels, so the per-voxel code of a
-///         stage can run on it without changes. A stage that moves gas between grid neighbors never sees a page,
-///         because no grid owns it. An explicit link can still connect a cell.
+///         stage can run on it without changes. A stage that moves gas between grid neighbors does not see a page,
+///         because no grid owns it. An explicit link can connect a cell.
 ///     </para>
 ///     <para>
 ///         A page position is only a page index. No code may treat it as a spatial position.
@@ -40,8 +40,8 @@ internal readonly record struct GasMixtureCellContent(
 ///         A pool cell is not a grid chunk voxel, for four reasons. A cleanup stage can remove all the gas from an
 ///         isolated cell at low pressure, and each cell is isolated. The stages that move gas between grid neighbors
 ///         control when a chunk sleeps, and a sleep can clear a component field. A stage that moves state between
-///         face neighbors can connect unrelated cells. Chunks in one kernel must share dimensions, so a page cannot
-///         join a grid.
+///         face neighbors can connect unrelated cells. Chunks in one kernel must have the same dimensions, so a page
+///         cannot join a grid.
 ///     </para>
 ///     <para>
 ///         Pages are awake for the life of the pool. They never sleep and never shrink. A slot is allocated at the
@@ -123,13 +123,13 @@ internal sealed class AtmosGasMixturePool : IDisposable
     }
 
     /// <summary>
-    ///     Recomputes the pressure, heat capacity, and vacuum flag of every allocated cell from the applied
-    ///     configuration and the cell's own volume, and marks each page that holds one changed.
+    ///     Calculates the pressure, heat capacity, and vacuum flag of each allocated cell again, from the applied
+    ///     configuration and the volume of the cell. It marks each page that holds an allocated cell changed.
     /// </summary>
     /// <remarks>
     ///     No stage refreshes a page, and the heat-only rows of a transfer commit divide by the cached heat capacity.
     ///     The world calls this after each configuration change that refreshes its grids, or else a thermal link to
-    ///     the mixture would create or destroy energy. A cell whose moles sum to zero or less becomes vacuum, as in
+    ///     the mixture adds or removes energy. A cell with a sum of moles of zero or less becomes vacuum, as in
     ///     <see cref="DerivedStateRefresh.RefreshVoxel" />.
     /// </remarks>
     internal void RefreshDerivedState()
@@ -416,8 +416,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///     Sets the temperature of a cell without validating it, like the voxel mixture operation.
     /// </summary>
     /// <remarks>
-    ///     Unlike a voxel, a cell gets no transport pass that would refresh its pressure later, so this does it
-    ///     now.
+    ///     As the voxel mixture operation does, this method also calculates the pressure and the heat capacity of the
+    ///     cell again.
     /// </remarks>
     internal void SetTemperature(int slot, uint generation, Kelvin temperature)
     {
@@ -547,8 +547,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///         cannot create a channel for an unknown gas.
     ///     </para>
     ///     <para>
-    ///         The record carries no chunk fields. A recorded cell without gas resets its vacuum-cleared fields, as
-    ///         the mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
+    ///         The record has no chunk fields. A recorded cell without gas resets its vacuum-cleared fields, as the
+    ///         mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">

@@ -133,8 +133,8 @@ public sealed class ClassificationWakeTests
         Assert.That(AwakeChunks(kernel), Is.EqualTo(new[] { Int3.Zero }));
     }
 
-    // The box is a wall two voxels thick across the face the origin shares with +X, so it changes voxels on both
-    // sides of that face and wakes both chunks plus the ones across the y and z faces it reaches.
+    // The box is a wall two voxels thick across the face that the origin shares with +X. It changes voxels on the two
+    // sides of that face, so it wakes the two chunks and the chunks across the y faces that it reaches.
     [Test]
     public void BoxEditAndReplayedOperations_GiveTheWakesAndStateOfTheDirectCalls()
     {

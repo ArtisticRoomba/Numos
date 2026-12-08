@@ -41,9 +41,9 @@ public sealed partial class AtmosSimulation
     [NumosIgnore]
     private readonly SortedList<string, SimulationComponentSlot> _components = new(StringComparer.Ordinal);
 
-    // A copy of the slots that the lookups search without the lock. Every change to _components publishes a new copy
-    // while it holds the lock, so a reader sees the slots of one moment. A stage reads components on every run, and
-    // the locked sorted-list search costs about 400 instructions.
+    // A copy of the slots that the lookups examine without the lock. Each change to _components publishes a new copy
+    // while it holds the lock, so a reader sees the slots of one moment. A stage reads components on each run, and the
+    // locked sorted-list search costs approximately 400 instructions.
     [NumosIgnore]
     private SimulationComponentSlot[] _publishedComponents = [];
 
@@ -234,7 +234,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Captures every component's state in ordinal key order, for this simulation's grid checkpoint.
+    ///     Captures the state of each component in ordinal key order, for the grid checkpoint of this simulation.
     /// </summary>
     internal AtmosComponentCheckpoint[] CaptureComponentCheckpoints()
     {

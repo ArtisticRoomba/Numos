@@ -10,7 +10,7 @@ namespace Numos.API;
 ///     <para>
 ///         Instances are created through <see cref="AtmosWorld.CreateGasMixture" /> or by the <c>Remove</c> and
 ///         <c>Clone</c> members of <see cref="IGasMixture" />. A <see cref="GasMixture" /> is a handle to a pool slot.
-///         The slot changes only when a stage or a host call writes it. The world records each host mutation and
+///         The slot changes only when a stage or a host call writes it. The world records each host change and
 ///         includes the slot in checkpoints and state hashes.
 ///     </para>
 ///     <para>

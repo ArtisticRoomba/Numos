@@ -65,13 +65,13 @@ internal sealed class ProjectDocument : IDisposable
     public readonly ConfigDraft ConfigDraft = new();
 
     /// <summary>
-    ///     Text typed into an Atmos configuration field and not committed yet, keyed by `key/member`, where the key is
-    ///     the solver configuration key or <see cref="ConfigLabels.AtmosKey" />.
+    ///     The text that the user typed in an Atmos configuration field and did not commit, with `key/member` as the
+    ///     dictionary key. The key part is the solver configuration key or <see cref="ConfigLabels.AtmosKey" />.
     /// </summary>
     public readonly Dictionary<string, string> ConfigTextDrafts = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     The error each Atmos configuration field shows, keyed like <see cref="ConfigTextDrafts" />.
+    ///     The error that each Atmos configuration field shows, with the same keys as <see cref="ConfigTextDrafts" />.
     /// </summary>
     public readonly Dictionary<string, string> ConfigFieldErrors = [];
 
@@ -85,15 +85,15 @@ internal sealed class ProjectDocument : IDisposable
     public readonly ChunkDraft Chunk = new();
 
     /// <summary>
-    ///     The "Push gas out" checkbox. It applies to every classification edit: the Paint room tool, Set
-    ///     classification on the voxel selection, and the chunk fill and seal actions.
+    ///     The "Push gas out" checkbox. It applies to all classification edits: the Paint room tool, Set classification
+    ///     on the voxel selection, and the Fill and Seal actions of a chunk.
     /// </summary>
     public bool PushGasOut;
 
     public readonly GasDraft Gas = new();
 
     /// <summary>
-    ///     Gets what the classification edits do with the gas of air voxels that turn solid, from
+    ///     Gets what the classification edits do with the gas of air voxels that become solid, from
     ///     <see cref="PushGasOut" />.
     /// </summary>
     public GasDisplacement Displacement => PushGasOut ? GasDisplacement.Displace : GasDisplacement.Delete;
@@ -221,7 +221,7 @@ internal sealed class TopologyDraft
 
 /// <summary>
 ///     The chunk forms of Properties: the new chunk, the fill classification, faces and permeability, and the
-///     inject-by-coordinates voxel. The chunk they act on is the selected chunk node.
+///     inject-by-coordinates voxel. All the forms edit the selected chunk node.
 /// </summary>
 internal sealed class ChunkDraft
 {
@@ -241,14 +241,14 @@ internal sealed class ChunkDraft
 ///     The add-gas form of the Gases properties and the component editors of the gas nodes.
 /// </summary>
 /// <remarks>
-///     The new gas's components sit on a placeholder gas, id 0, of <see cref="NewComponents" />, so
-///     <see cref="AtmosConfigEditor" /> parses and range-checks each member edit before the gas exists.
+///     The components of the new gas are on a placeholder gas, id 0, of <see cref="NewComponents" />, so
+///     <see cref="AtmosConfigEditor" /> parses each member edit and validates its range before the gas exists.
 /// </remarks>
 internal sealed class GasDraft
 {
     public string Name = Locale.GetString("simulation-new-gas-name");
     /// <summary>
-    ///     The molar Cv as typed, in J/(mol·K).
+    ///     The molar Cv as the user typed it, in J/(mol·K).
     /// </summary>
     public string MolarCvText =
         AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume.ToString("R", CultureInfo.InvariantCulture);
@@ -258,24 +258,25 @@ internal sealed class GasDraft
     public readonly AtmosConfig NewComponents = CreateNewComponents();
 
     /// <summary>
-    ///     The component key picked in an add-component combo, keyed by the combo's draft id.
+    ///     The component key that the user selected in an add-component combo. The dictionary key is the gas id, as
+    ///     invariant text.
     /// </summary>
     public readonly Dictionary<string, string> ComponentPicks = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     Text typed into a component member field and not committed yet, keyed by
-    ///     <see cref="GetMemberDraftId" />.
+    ///     The text that the user typed in a component member field and did not commit, with
+    ///     <see cref="GetMemberDraftId" /> as the key.
     /// </summary>
     public readonly Dictionary<string, string> TextDrafts = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     The error each component member field shows, keyed like <see cref="TextDrafts" />.
+    ///     The error that each component member field shows, with the same keys as <see cref="TextDrafts" />.
     /// </summary>
     public readonly Dictionary<string, string> FieldErrors = new(StringComparer.Ordinal);
 
     /// <summary>
-    ///     Builds the key of a component member field: the gas id, the component key, and the member name, joined
-    ///     by `/`. The gas id is -1 for the new gas.
+    ///     Builds the key of a component member field: the gas id, the component key, and the member name, with `/`
+    ///     between them. The gas id is -1 for the new gas.
     /// </summary>
     public static string GetMemberDraftId(int gasId, string key, string member)
     {
@@ -285,7 +286,10 @@ internal sealed class GasDraft
     /// <summary>
     ///     Parses <see cref="MolarCvText" /> as an invariant number.
     /// </summary>
-    /// <returns>Whether the text is a finite number of at least 0, the values <see cref="WorkbenchSession.AddGas" /> takes.</returns>
+    /// <returns>
+    ///     <see langword="true" /> if the text is a finite number of at least 0. <see cref="WorkbenchSession.AddGas" />
+    ///     accepts these values.
+    /// </returns>
     public bool TryGetMolarCv(out float molarCv)
     {
         return float.TryParse(MolarCvText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out molarCv) &&

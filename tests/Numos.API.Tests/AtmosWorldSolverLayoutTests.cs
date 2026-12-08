@@ -262,7 +262,8 @@ public sealed class AtmosWorldSolverLayoutTests
 
     /// <summary>
     ///     A catalog entry names its solver type. A checkpoint whose entry names another type must fail before the
-    ///     restore changes anything, or else the layout would run the catalog's class on state saved by another one.
+    ///     restore changes anything. Or else the layout would run the catalog's class on state that another class
+    ///     saved.
     /// </summary>
     [TestCase(true)]
     [TestCase(false)]
@@ -292,7 +293,7 @@ public sealed class AtmosWorldSolverLayoutTests
     }
 
     /// <summary>
-    ///     A host stage under a Numos stage name must not satisfy the catalog entry of that name, or else the layout
+    ///     A host stage under a Numos stage name must not satisfy the catalog entry of that name. Or else the layout
     ///     would keep the host stage and run it in place of the Numos solver.
     /// </summary>
     [Test]
@@ -340,8 +341,8 @@ public sealed class AtmosWorldSolverLayoutTests
         var recorded = world.StopRecording().Operations.Single();
         var before = world.ComputeStateHash();
 
-        // Same position as the real layout change, with the removed stage in front, as a recording from a build that
-        // had the stage would hold it.
+        // The forged change has the same position as the real layout change, with the removed stage in front. A
+        // recording from a build that had the stage would hold it like this.
         var forged = recorded with
         {
             Operation = new SetAtmosWorldSolverLayoutOperation(

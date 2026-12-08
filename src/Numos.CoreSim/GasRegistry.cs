@@ -50,7 +50,7 @@ public interface IGasRegistry : IEnumerable<GasProperties>
     ///     Gets the component of type <typeparamref name="T" /> attached to a gas.
     /// </summary>
     /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
-    /// <param name="gasId">The gas ID. An ID outside the registry has no components.</param>
+    /// <param name="gasId">The gas ID. An ID that is not in the registry has no components.</param>
     /// <param name="component">The component, or <see langword="default" /> when the gas has none.</param>
     /// <returns><see langword="true" /> if the gas has a <typeparamref name="T" />.</returns>
     /// <remarks>
@@ -58,7 +58,7 @@ public interface IGasRegistry : IEnumerable<GasProperties>
     ///     <see cref="AtmosConfigSnapshot.GetGasComponents{T}" />, because a column read is an array lookup.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The gas holds a different type under the key of <typeparamref name="T" />.
+    ///     The gas holds a different type with the key of <typeparamref name="T" />.
     /// </exception>
     bool TryGetComponent<T>(int gasId, out T component) where T : struct, IGasComponent<T>;
 
@@ -67,7 +67,7 @@ public interface IGasRegistry : IEnumerable<GasProperties>
     /// </summary>
     /// <param name="gasId">The gas ID.</param>
     /// <returns>The components. The list does not change when the registry changes.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is outside the registry.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is not in the registry.</exception>
     IReadOnlyList<GasComponentEntry> GetComponents(int gasId);
 }
 
@@ -76,7 +76,7 @@ public interface IGasRegistry : IEnumerable<GasProperties>
 ///     name-to-index lookups via <see cref="GasIdToIndex" />.
 /// </summary>
 /// <remarks>
-///     Each gas can also hold gas components, at most one per key (see <see cref="GasComponentAttribute" />).
+///     Each gas can also hold gas components, a maximum of one for each key (see <see cref="GasComponentAttribute" />).
 /// </remarks>
 public sealed class GasRegistry : IGasRegistry
 {
@@ -84,7 +84,7 @@ public sealed class GasRegistry : IGasRegistry
     private readonly Dictionary<string, int> _idMap = [];
 
     // The index is the gas ID, as in _gases. A null entry shows that the gas has no components. This class does not
-    // change an array after it stores it, so other registries can share the array.
+    // change an array after it stores it, so other registries can use the same array.
     private readonly List<GasComponentEntry[]?> _components = [];
 
     /// <summary>
@@ -103,7 +103,9 @@ public sealed class GasRegistry : IGasRegistry
     ///     <paramref name="source" /> does not copy the components.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
-    /// <exception cref="InvalidOperationException">Two gases in <paramref name="source" /> share a name.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Two gases in <paramref name="source" /> have the same name.
+    /// </exception>
     public GasRegistry(IGasRegistry source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -176,9 +178,9 @@ public sealed class GasRegistry : IGasRegistry
     /// <remarks>
     ///     The component has an effect after the host applies the configuration, as other registry edits do.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is outside the registry.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is not in the registry.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The gas holds a different type under the key of <typeparamref name="T" />.
+    ///     The gas holds a different type with the key of <typeparamref name="T" />.
     /// </exception>
     public void SetComponent<T>(int gasId, T component) where T : struct, IGasComponent<T>
     {
@@ -193,16 +195,16 @@ public sealed class GasRegistry : IGasRegistry
     /// <param name="gasId">The gas ID.</param>
     /// <param name="entry">
     ///     The entry, from <see cref="GasComponentEntry.Create{T}" /> or from <see cref="IGasRegistry.GetComponents" />
-    ///     of any registry. Entries are immutable, so registries can share one.
+    ///     of a registry. Entries are immutable, so registries can use the same entry.
     /// </param>
     /// <remarks>
     ///     Use this overload when you do not know the component type at compile time. An example is a tool that builds
     ///     a list of components for a new gas. It does the same as <see cref="SetComponent{T}(int, T)" />.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="entry" /> is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is outside the registry.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is not in the registry.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The gas holds a different type under the key of <paramref name="entry" />.
+    ///     The gas holds a different type with the key of <paramref name="entry" />.
     /// </exception>
     public void SetComponent(int gasId, GasComponentEntry entry)
     {
@@ -218,9 +220,9 @@ public sealed class GasRegistry : IGasRegistry
     /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
     /// <param name="gasId">The gas ID.</param>
     /// <returns><see langword="true" /> if the gas held a <typeparamref name="T" />.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is outside the registry.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is not in the registry.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The gas holds a different type under the key of <typeparamref name="T" />.
+    ///     The gas holds a different type with the key of <typeparamref name="T" />.
     /// </exception>
     public bool RemoveComponent<T>(int gasId) where T : struct, IGasComponent<T>
     {
@@ -240,11 +242,11 @@ public sealed class GasRegistry : IGasRegistry
     /// <param name="key">The component key, compared ordinally.</param>
     /// <returns><see langword="true" /> if the gas held a component with <paramref name="key" />.</returns>
     /// <remarks>
-    ///     Use this overload when you do not know the component type at compile time, as a tool that lists components
+    ///     Use this overload when you do not know the component type at compile time, as a tool that shows components
     ///     by key does. It does the same as <see cref="RemoveComponent{T}(int)" />.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is outside the registry.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is not in the registry.</exception>
     public bool RemoveComponent(int gasId, string key)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -259,7 +261,7 @@ public sealed class GasRegistry : IGasRegistry
     }
 
     /// <summary>
-    ///     Appends a component that a reader decoded. The reader checks the key order.
+    ///     Appends a component that a reader decoded. The reader makes sure that the key order is correct.
     /// </summary>
     internal void AppendLoadedComponent(int gasId, GasComponentEntry entry)
     {
@@ -305,7 +307,8 @@ public sealed class GasRegistry : IGasRegistry
     /// </summary>
     /// <param name="index">The gas ID to remove.</param>
     /// <remarks>
-    ///     Each later gas shifts down one ID with its components, so IDs captured before the removal are stale.
+    ///     The ID of each later gas, with its components, decreases by one, so IDs from before the removal are not
+    ///     correct.
     /// </remarks>
     public void RemoveAt(int index)
     {
@@ -448,8 +451,8 @@ public sealed class GasRegistrySnapshot : IGasRegistry
     }
 }
 /// <summary>
-///     Searches and edits the per-gas component arrays. This class keeps each array in ordinal key order and does not
-///     change an array in place.
+///     Finds and changes the per-gas component arrays. This class keeps each array in ordinal key order and makes a new
+///     array for each change.
 /// </summary>
 internal static class GasComponentEntries
 {
@@ -465,7 +468,7 @@ internal static class GasComponentEntries
         return source.Count == 0 ? null : [.. source];
     }
 
-    /// <exception cref="InvalidOperationException">The array holds a different type under the key.</exception>
+    /// <exception cref="InvalidOperationException">The array holds a different type with the key.</exception>
     public static bool TryGet<T>(GasComponentEntry[]? entries, out T component) where T : struct, IGasComponent<T>
     {
         int index = IndexOf(entries, GasComponentEntry<T>.KeyOf());
@@ -482,7 +485,7 @@ internal static class GasComponentEntries
         return true;
     }
 
-    /// <exception cref="InvalidOperationException">The array holds a different type under the key.</exception>
+    /// <exception cref="InvalidOperationException">The array holds a different type with the key.</exception>
     public static GasComponentEntry[] With(GasComponentEntry[]? entries, GasComponentEntry entry)
     {
         int index = IndexOf(entries, entry.Key);

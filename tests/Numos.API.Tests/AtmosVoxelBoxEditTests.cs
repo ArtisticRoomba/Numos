@@ -432,9 +432,9 @@ public sealed class AtmosVoxelBoxEditTests
         return simulation.GetVoxelGasMixture(new AtmosChunkHandle(chunk), (ushort)(x + dimensions.X * y)).GetMoles(0);
     }
 
-    // A box edit that ran chunk by chunk would push the gas of its first chunk into box voxels of the second chunk,
-    // and the second chunk would then delete it. Pooled, the gas of all four box voxels reaches the eight voxels
-    // around the box, on both sides of the chunk edge.
+    // A box edit that ran chunk by chunk would push the gas of its first chunk into box voxels of the second chunk.
+    // Then the second chunk would delete it. Pooled, the gas of all four box voxels reaches the eight voxels around the
+    // box, on both sides of the chunk edge.
     [Test]
     public void Displace_AcrossAChunkEdge_PoolsTheWholeBoxAndConserves()
     {
@@ -497,7 +497,7 @@ public sealed class AtmosVoxelBoxEditTests
         AssertConserved(before, simulation);
     }
 
-    // The box runs into the chunks at y = 1, which do not exist. Faces into them have no receiver, so the gas of the
+    // The box runs into the chunks at y = 1, which do not exist. Faces into them have no receiver. Thus the gas of the
     // four box voxels that exist goes to the six voxels around them in the existing chunks.
     [Test]
     public void Displace_BoxIntoMissingChunks_SharesOnlyAmongExistingVoxels()

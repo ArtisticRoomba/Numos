@@ -55,8 +55,8 @@ public sealed partial class AtmosWorld
     /// <param name="temperature">Initial temperature in kelvins (K).</param>
     /// <returns>A new empty <see cref="GasMixture" />. The caller disposes it.</returns>
     /// <remarks>
-    ///     The mixture is outside all chunk grids. It changes only when a stage or a host call writes it.
-    ///     Numos records the creation, checkpoints the mixture, and includes it in state hashes. A mixture
+    ///     The mixture is not in a chunk grid. It changes only when a stage or a host call writes it. Numos records the
+    ///     creation, puts the mixture in checkpoints, and includes it in state hashes. A mixture
     ///     that is never disposed stays allocated until the world is disposed or a restore drops it.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -835,7 +835,8 @@ public sealed partial class AtmosWorld
         GasMoleList sourceMoles = source.Moles;
         int index = 0;
 
-        // A removal shifts the next entry into this index, so the loop advances only past a kept entry.
+        // A removal moves the next entry into this index, so the loop increments the index only after an entry that it
+        // keeps.
         while (index < sourceMoles.Count)
         {
             (int gasId, float moles) = sourceMoles.EntryAt(index);

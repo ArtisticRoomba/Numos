@@ -3,11 +3,11 @@
 `FireMod` is a custom solver written the way a mod outside Numos writes one. It uses only `Numos.API` and the
 generator that ships in that package. It never touches `Numos.API.Dangerous` or internal members.
 
-A voxel that stays above an ignition temperature for half a second burns. A burn consumes some oxygen and heats the gas
-that remains, up to a flame temperature. One chunk writer call commits the burn. The oxygen leaves at the voxel's
-temperature, the heat of combustion stays, and the writer sets the new temperature and pressure. The solver also
-counts the burn per chunk, adds the cell to a per-simulation log, and tells the host with an event. Each burn can
-spread to a random neighbor, and the host can light any cell with the `Ignite` command.
+A voxel that stays above an ignition temperature for half a second burns. A burn consumes some of the oxidizer and
+heats the gas that remains, up to a flame temperature. One chunk writer call commits the burn. The oxidizer leaves at
+the voxel's temperature, the heat of combustion stays, and the writer sets the new temperature and pressure. The
+solver also counts the burn per chunk, adds the voxel to a per-simulation log, and tells the host with an event. Each
+burn can spread to a random neighbor, and the host can light any voxel with the `Ignite` command.
 
 | File | What it shows |
 |---|---|

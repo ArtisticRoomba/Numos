@@ -6,7 +6,7 @@ namespace Numos.API.Generators.State;
 
 public sealed partial class StateGenerator
 {
-    // The hooks a chain of classes restored in place shares. StateEmitter.EmitHooked describes what each one does.
+    // A chain of classes restored in place shares these hooks. StateEmitter.EmitHooked describes what each one does.
     internal const string WriteHookName = "WriteNumosState";
     internal const string ReadHookName = "ReadNumosStateField";
     internal const string ApplyHookName = "ApplyNumosState";
@@ -39,7 +39,7 @@ public sealed partial class StateGenerator
     ///     Walks the base classes of a class restored in place, outermost first, and works out what each one adds.
     /// </summary>
     /// <param name="type">The class. Its base type is not object.</param>
-    /// <param name="semanticModel">A model of any tree in the compilation.</param>
+    /// <param name="semanticModel">The semantic model of one of the trees in the compilation.</param>
     /// <param name="ids">
     ///     Receives the wire id of every field of every base class, so the class's own fields can't reuse one.
     /// </param>
@@ -312,8 +312,9 @@ public sealed partial class StateGenerator
         public bool ScratchHooks { get; set; }
 
         /// <summary>
-        ///     Gets or sets whether a base class implements <c>INumosStateTarget</c>. That base class also has the
-        ///     <see cref="SchemaFieldsName" /> constant, which a class below it hides.
+        ///     Gets or sets <see langword="true" /> if a base class implements <c>INumosStateTarget</c>.
+        ///     That base class also has the <see cref="SchemaFieldsName" /> constant, so a class below it declares
+        ///     that constant again with <c>new</c>.
         /// </summary>
         public bool Target { get; set; }
 

@@ -81,9 +81,9 @@ internal static class ScratchMember
     /// <param name="cancellationToken">The token to observe.</param>
     /// <returns>The reset, or null after a diagnostic.</returns>
     /// <remarks>
-    ///     The rules: an assignable member gets <c>default</c>, and an initializer on it is an error, because the reset
-    ///     would not repeat it. A member that can't be assigned is cleared, when its type is a class with a
-    ///     parameterless <c>Clear()</c>.
+    ///     An assignable member gets <c>default</c>. An initializer on it is an error, because the reset does not run
+    ///     the initializer again. The reset clears a member that it cannot assign, when the type of that member is a
+    ///     class with a parameterless <c>Clear()</c>.
     /// </remarks>
     public static ScratchResetModel? TryParse(
         INamedTypeSymbol owner, ISymbol member, bool classSolver, LocationInfo? location, Compilation compilation,

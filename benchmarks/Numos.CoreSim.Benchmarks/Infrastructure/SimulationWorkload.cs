@@ -12,7 +12,7 @@ namespace Numos.CoreSim.Benchmarks.Infrastructure;
 internal sealed class SimulationWorkload : IDisposable
 {
     /// <summary>
-    ///     The tick <see cref="Initial" /> is restored at.
+    ///     The tick that a restore of <see cref="Initial" /> puts the workload back to.
     /// </summary>
     internal const int InitialTickCount = 1;
 

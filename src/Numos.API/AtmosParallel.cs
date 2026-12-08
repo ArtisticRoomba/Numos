@@ -23,13 +23,13 @@ public interface IAtmosParallelAction
 }
 
 /// <summary>
-///     Runs the work items of a stage on the parallel scheduler that Numos shares across stages.
+///     Runs the work items of a stage on the parallel scheduler that all Numos stages use.
 /// </summary>
 /// <remarks>
 ///     Use this in a custom stage instead of <see cref="Parallel.For(int, int, Action{int})" />. The scheduler pools its
 ///     state per action type, so a steady-state phase allocates nothing. The worker limit also follows the limit
 ///     that a test sets with <c>AtmosWorkerCountScope</c> from <c>Numos.Testing</c>. A phase that runs in a replayed
-///     callback must give the same result for any worker count and any item order.
+///     callback must give the same result for each worker count and each item order.
 /// </remarks>
 public static class AtmosParallel
 {
@@ -38,13 +38,13 @@ public static class AtmosParallel
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The value is <see cref="Environment.ProcessorCount" /> unless a test limits it with
-    ///         <c>AtmosWorkerCountScope</c> from <c>Numos.Testing</c>. The limit is process-wide, so it applies to every
-    ///         world in the process.
+    ///         The value is <see cref="Environment.ProcessorCount" /> unless a test sets a limit with
+    ///         <c>AtmosWorkerCountScope</c> from <c>Numos.Testing</c>. The limit is process-wide, so it applies to all
+    ///         worlds in the process.
     ///     </para>
     ///     <para>
-    ///         Calculate the tile schedule of a stage from this value, so a test that limits the workers also limits
-    ///         that schedule.
+    ///         Calculate the tile schedule of a stage from this value. Then a limit that a test sets on the workers
+    ///         also applies to that schedule.
     ///     </para>
     /// </remarks>
     public static int WorkerCount => ParallelPhase.WorkerCount;
@@ -66,10 +66,11 @@ public static class AtmosParallel
     ///         simulation state that an item of the same phase also writes.
     ///     </para>
     ///     <para>
-    ///         Called from a stage's callback thread, the outermost phase runs the wakes that workers queued with
-    ///         <see cref="AtmosChunkWriter.Complete" /> or <see cref="AtmosSolverChunk.RequestWake" /> before it
-    ///         returns. The wakes run in chunk grid order, so the code after the phase sees the same awake chunks for
-    ///         any worker count. A phase nested in another phase's item leaves them to the outer one.
+    ///         When a callback thread of a stage calls this method, the outermost phase runs the wakes that workers put
+    ///         in the queue with <see cref="AtmosChunkWriter.Complete" /> or
+    ///         <see cref="AtmosSolverChunk.RequestWake" /> before it returns. The wakes run in chunk grid order, so the
+    ///         code after the phase gets the same awake chunks for each worker count. A phase in an item of a different
+    ///         phase lets the outer phase run them.
     ///     </para>
     /// </remarks>
     /// <example>

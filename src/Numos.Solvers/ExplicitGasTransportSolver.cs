@@ -4,12 +4,12 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Runs the <c>explicit-gas-transport</c> stage: bulk flow and species diffusion across every active link flagged
-///     <see cref="ExplicitLinkFlags.GasTransport" />, with the heat that the moved gas carries.
+///     Runs the <c>explicit-gas-transport</c> stage: bulk flow and species diffusion across each active link that has
+///     <see cref="ExplicitLinkFlags.GasTransport" />, with the heat in the moved gas.
 /// </summary>
 /// <remarks>
-///     The stage runs once for the whole world, after every simulation finishes the stage before it. Registration order
-///     thus cannot decide whether an endpoint sees the state before or after a transfer.
+///     The stage runs one time for all of the world, after each simulation completes the stage before it. Thus, the
+///     registration order cannot change if an endpoint sees the state before or after a movement of gas.
 /// </remarks>
 [AtmosSolver(
     NumosStages.ExplicitGasTransport,

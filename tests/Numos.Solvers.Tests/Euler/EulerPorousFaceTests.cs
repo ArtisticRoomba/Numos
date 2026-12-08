@@ -8,8 +8,8 @@ using Numos.Solvers.Euler;
 namespace Numos.Solvers.Tests.Euler;
 
 /// <summary>
-///     The <c>euler-flow</c> stage across blocked and partly open faces: a blocked face is a wall on each side, and a
-///     face with factor <c>k</c> is split by area into an open part and a wall part.
+///     Covers the <c>euler-flow</c> stage across blocked and partly open faces. A blocked face is a wall on each side.
+///     The stage splits a face with factor <c>k</c> by area into an open part and a wall part.
 /// </summary>
 [TestFixture]
 public sealed class EulerPorousFaceTests
@@ -18,10 +18,10 @@ public sealed class EulerPorousFaceTests
     private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
 
     /// <summary>
-    ///     A mask on either side of the face stops the flux, inside a chunk and across a chunk face. The cross
-    ///     section is eight voxels wide, so a Y or Z chunk face would take the vector edge row if the sweep ignored
-    ///     the mask. One extra lump of gas on each side keeps both chunks moving, or else a chunk at rest would not
-    ///     run the sweep at all.
+    ///     A mask on either side of the face stops the flux, inside a chunk and across a chunk face. The cross section
+    ///     is eight voxels wide. If the sweep ignored the mask, a Y or Z chunk face would take the vector edge row. One
+    ///     extra lump of gas on each side keeps both chunks moving, or else a chunk at rest would not run the sweep at
+    ///     all.
     /// </summary>
     [Test]
     public void BlockedFace_HoldsAPressureDifference(
@@ -48,8 +48,8 @@ public sealed class EulerPorousFaceTests
     }
 
     /// <summary>
-    ///     A blocked face toward a void cell keeps the gas in, whether the void is a voxel of the chunk or a void
-    ///     chunk across the chunk face. The control run without the mask drains.
+    ///     A blocked face toward a void cell keeps the gas in. The void can be a voxel of the chunk or a void chunk
+    ///     across the chunk face. The control run without the mask drains.
     /// </summary>
     [Test]
     public void BlockedFaceTowardVoid_HoldsGas([Values] bool acrossChunks)
@@ -65,9 +65,9 @@ public sealed class EulerPorousFaceTests
     }
 
     /// <summary>
-    ///     A partly open face conserves every gas and the total energy, because only the open part of the face
-    ///     carries mass and energy. Within the first tick no wave has come back from the tube ends, so the moles
-    ///     that crossed grow with <c>k</c>.
+    ///     A partly open face conserves every gas and the total energy, because only the open part of the face carries
+    ///     mass and energy. Within the first tick no wave comes back from the tube ends, so the moles that crossed grow
+    ///     with <c>k</c>.
     /// </summary>
     [Test]
     public void PorousFace_ConservesAndSlowsEqualization([Values(0, 1, 2)] int axis, [Values] bool acrossChunks)
@@ -110,8 +110,8 @@ public sealed class EulerPorousFaceTests
 
     /// <summary>
     ///     A chunk is restricted by one mask bit toward a solid voxel, which leaves every open face at <c>k = 1</c>.
-    ///     It must give the bits of the same scene without the mask, although every face of it and of its
-    ///     neighbours goes through the scalar face path. The chunks are 16 wide, so the open run takes the vector
+    ///     Every face of the chunk and of its neighbours goes through the scalar face path. The chunk must still give
+    ///     the bits of the same scene without the mask. The chunks are 16 wide, so the open run takes the vector
     ///     interior faces and the vector edge rows.
     /// </summary>
     [Test]
@@ -174,8 +174,8 @@ public sealed class EulerPorousFaceTests
     }
 
     /// <summary>
-    ///     The bulk flux through a partly open face uses the mixture factor <c>k</c> for every gas, so a pressure
-    ///     driven flow carries the mixture across without separating it.
+    ///     The bulk flux through a partly open face uses the mixture factor <c>k</c> for every gas. Thus a
+    ///     pressure-driven flow carries the mixture across and does not separate it.
     /// </summary>
     [Test]
     public void PorousFace_BulkFlowCarriesTheMixtureTogether([Values] bool acrossChunks)
@@ -245,8 +245,9 @@ public sealed class EulerPorousFaceTests
     }
 
     /// <summary>
-    ///     Gas at rest has the same open and wall flux <c>p</c>, so each side of a partly open face must get the bits
+    ///     Gas at rest has the same open and wall flux <c>p</c>. Thus each side of a partly open face must get the bits
     ///     of <c>p·A</c>, the rate of an open face. Otherwise the cell between it and an open face gets momentum from
+    ///     nothing.
     ///     nothing. The sweep covers the face factors of the permeabilities below, face areas from voxel volumes,
     ///     and pressures from 1 Pa to 10 MPa. The sum <c>p·(k·A) + p·((1 − k)·A)</c> misses <c>p·A</c> in many of
     ///     these cases, for example by 0.03125 N at 50000.5 Pa on a 6.25 m² face with <c>k = 0.7875</c>.

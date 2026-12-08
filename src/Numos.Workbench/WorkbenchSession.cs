@@ -15,9 +15,10 @@ namespace Numos.Workbench;
 /// <param name="IncludeDefaultGases">Whether the gas registry starts with <see cref="DefaultGases" />.</param>
 /// <param name="Layout">
 ///     The name of the <see cref="AtmosSolverLayoutCatalog" /> layout that fills the initial stage list, or
-///     <see langword="null" /> for <see cref="AtmosSolverLayoutCatalog.Default" />. The session keeps the name as
-///     <see cref="WorkbenchSession.LayoutName" />. <see cref="NumosToolDefaults.TryApplyTransportPreset" /> and
-///     <see cref="WorkbenchSession.SetSolverLayout" /> change the stages later, and the timeline records each change.
+///     <see langword="null" /> for <see cref="AtmosSolverLayoutCatalog.Default" />. The session keeps the name of the
+///     layout that it uses as <see cref="WorkbenchSession.LayoutName" />.
+///     <see cref="NumosToolDefaults.TryApplyTransportPreset" /> and <see cref="WorkbenchSession.SetSolverLayout" />
+///     change the stages later, and the timeline records each change.
 /// </param>
 /// <param name="TickRate">
 ///     Ticks per second of atmospheric time. It must be a multiple of 20 from 20 to 100000, and it is fixed for the
@@ -157,7 +158,7 @@ public sealed partial class WorkbenchSession : IDisposable
 
     /// <summary>
     ///     The name of the <see cref="AtmosSolverLayoutCatalog" /> layout that <see cref="CreateProject" /> started the
-    ///     world with, or <see langword="null" /> when no project is open or the project came from a replay.
+    ///     world with, or <see langword="null" /> when no project is open or the project is from a replay.
     /// </summary>
     /// <remarks>
     ///     <see cref="ResetSolvers" /> without a layout name installs this layout. Stage edits do not change it.
@@ -238,7 +239,8 @@ public sealed partial class WorkbenchSession : IDisposable
     ///     <see cref="WorkbenchProjectOptions.Layout" />.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     <see cref="WorkbenchProjectOptions.Layout" /> is <see langword="null" /> and no default layout is registered.
+    ///     <see cref="WorkbenchProjectOptions.Layout" /> is <see langword="null" /> and no default layout is
+    ///     registered.
     /// </exception>
     public void CreateProject(WorkbenchProjectOptions options, Action<AtmosConfig>? prepare = null)
     {
@@ -308,7 +310,9 @@ public sealed partial class WorkbenchSession : IDisposable
     /// <summary>
     ///     Finds a catalog layout by name.
     /// </summary>
-    /// <returns>The layout, or <see langword="null" /> when <paramref name="name" /> is <see langword="null" />.</returns>
+    /// <returns>
+    ///     The layout, or <see langword="null" /> when <paramref name="name" /> is <see langword="null" />.
+    /// </returns>
     /// <exception cref="ArgumentException">The catalog has no layout named <paramref name="name" />.</exception>
     private static AtmosSolverLayout? ResolveLayout(string? name)
     {

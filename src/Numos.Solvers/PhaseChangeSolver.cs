@@ -15,8 +15,8 @@ internal interface IPhaseChangeCells
     ///     Opens the live view of the chunk or page.
     /// </summary>
     /// <param name="cellVolumes">
-    ///     The volume of every cell, indexed by voxel, for a mixture page. Empty for a grid chunk, whose voxels have the
-    ///     configured voxel volume.
+    ///     The volume of each cell, at its voxel index, for a mixture page. For a grid chunk the span is empty, because
+    ///     its voxels have the configured voxel volume.
     /// </param>
     CellStorage Open(out ReadOnlySpan<float> cellVolumes);
 
@@ -26,8 +26,8 @@ internal interface IPhaseChangeCells
     AtmosChunkWriter BeginWrite();
 
     /// <summary>
-    ///     Gets whether <see cref="Open" /> returns a volume for every cell. Each implementation returns a constant, so
-    ///     the JIT drops the branches of the other storage kind.
+    ///     Gets <see langword="true" /> if <see cref="Open" /> returns a volume for each cell. Each implementation
+    ///     returns a constant, so the JIT removes the branches of the other storage type.
     /// </summary>
     bool HasCellVolumes { get; }
 }
@@ -37,7 +37,7 @@ internal interface IPhaseChangeCells
 /// </summary>
 internal readonly struct GridPhaseChangeCells : IPhaseChangeCells
 {
-    // A value lives for one call of the stage's Solve, so the view never outlives the tick.
+    // A value exists for one call of the stage's Solve, so the view does not stay after the tick.
     private readonly AtmosSolverChunk _chunk;
 
     internal GridPhaseChangeCells(AtmosSolverChunk chunk)
@@ -86,7 +86,7 @@ internal readonly struct PagePhaseChangeCells : IPhaseChangeCells
 }
 
 /// <summary>
-///     Applies configured gas condensation and its constant-volume internal-energy change.
+///     Applies the configured gas condensation and its constant-volume internal-energy change.
 /// </summary>
 internal static class PhaseChangeSolver
 {
@@ -96,59 +96,59 @@ internal static class PhaseChangeSolver
     private const Scalar64 RelativeMoleTolerance = 1d / (1 << 23);
 
     /// <summary>
-    ///     The vapor amount at or below which a gas does not condense, in moles.
+    ///     The vapor quantity at or below which a gas does not condense, in moles.
     /// </summary>
     internal const Mole MinimumMolesForCondensation = 0.01f;
 
     /// <summary>
-    ///     The equilibrium condensation left over after a rate-limited step, in moles, at or below which the pass
-    ///     condenses the whole equilibrium amount in one run.
+    ///     The remaining equilibrium condensation after a rate-limited step, in moles, at or below which the pass
+    ///     condenses the full equilibrium quantity in one run.
     /// </summary>
     private const Mole64 CondensationFactorCutoff = 0.1d;
 
-    // This per-thread buffer holds the suffix sums for the second and later gases that get to the equilibrium solve.
+    // This per-thread buffer holds the suffix sums for the second and later gases in the equilibrium solve.
     // A voxel uses the buffer only while its own walk runs on this thread, so no other voxel can use it.
     // It becomes as large as the largest number of condensing gases so far, with a minimum of 16 entries.
-    // It uses more time to get a buffer from the pool for each voxel than to calculate the sums that the buffer holds.
+    // A buffer from the pool for each voxel uses more time than the calculation of the sums in the buffer.
     [ThreadStatic]
     private static JoulePerKelvin64[]? _suffixHeatCapacityScratch;
 
     /// <summary>
-    ///     Condenses supersaturated vapor in every active voxel of one chunk or page.
+    ///     Condenses supersaturated vapor in each active voxel of one chunk or page.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Each voxel is independent, because condensation reads and writes only its own columns, so voxels run in
-    ///         parallel. In one voxel, the walk takes the gases in ascending channel order. It keeps its own running
-    ///         temperature and moles, so the condensation of gas <c>g</c> warms the gas that gas <c>g+1</c> sees.
-    ///         Nothing is stored until the walk ends.
+    ///         Condensation reads and writes only the columns of its own voxel, so the voxels can run in parallel.
+    ///         In one voxel, the walk examines the gases in ascending channel order. It keeps its own temperature
+    ///         and moles during the walk, so the condensation of gas <c>g</c> increases the temperature that gas
+    ///         <c>g+1</c> sees. The walk does not store a value until it stops.
     ///     </para>
     ///     <para>
-    ///         The voxel then gets one commit: each gas loses its condensed moles <c>n_c</c>, and the voxel gains
-    ///         <c>ΔE′ = Σ n_c · ΔU_vap</c>, summed in double in walk order. The condensate leaves at the voxel's old
-    ///         temperature and takes its own sensible heat, and only the latent heat stays, so
-    ///         <c>T = T_old + ΔE′ / C_new</c>. The running temperatures of the walk only pick each <c>n_c</c>.
-    ///         The condensate leaves the simulation, because Numos has no liquid state yet.
+    ///         Then the voxel gets one commit: the moles of each gas decrease by its condensed moles <c>n_c</c>, and
+    ///         the energy of the voxel increases by <c>ΔE′ = Σ n_c · ΔU_vap</c>, added in double in walk order. The
+    ///         condensate goes out at the initial temperature of the voxel with its own sensible heat. Only the latent
+    ///         heat stays, so <c>T = T_old + ΔE′ / C_new</c>. The temperatures during the walk only select each
+    ///         <c>n_c</c>. The condensate goes out of the simulation, because at this time Numos has no liquid state.
     ///     </para>
     ///     <para>
-    ///         The second and later gases that get to the equilibrium solve take the heat capacity of the other gases
-    ///         from two sums. A running prefix includes the gases below them, after their condensation. A suffix
-    ///         includes the gases above them, which have not changed yet. The cost for each voxel is then linear in the
-    ///         gas count.
+    ///         The second and later gases in the equilibrium solve get the heat capacity of the other gases
+    ///         from two sums. A prefix sum during the walk includes the gases below them, after their condensation.
+    ///         A suffix sum includes the gases above them, which the walk did not change at that time. The cost for
+    ///         each voxel is then linear in the gas count.
     ///     </para>
     ///     <para>
-    ///         After the first solved gas, the running temperature divides by a float heat capacity sum over every
-    ///         channel. After a later gas, it divides by a double sum from the prefix and the suffix. The condensed
-    ///         amount of a later gas can therefore differ from a pass that condenses one gas at a time, by up to the
-    ///         stopping tolerance of the solve.
+    ///         After the first solved gas, the walk divides the temperature by a float sum of the heat capacities of
+    ///         all channels. After a later gas, it divides by a double sum from the prefix and the suffix. Thus, the
+    ///         condensed quantity of a later gas can be different from the quantity in a pass that condenses one gas at
+    ///         a time. The difference is not more than the stopping tolerance of the solve.
     ///     </para>
     /// </remarks>
-    /// <param name="cells">The chunk or page whose voxels should be checked for condensation.</param>
+    /// <param name="cells">The chunk or page with the voxels to examine for condensation.</param>
     /// <param name="gases">The tables of the run's configuration.</param>
     /// <param name="awakeChunkCount">
-    ///     How many chunks or pages the caller dispatches in parallel. Below the worker count, per-voxel parallelism
-    ///     here fills idle workers. At or above it, the outer dispatch already fills the workers, so this runs
-    ///     sequentially.
+    ///     How many chunks or pages the caller dispatches in parallel. If the count is less than the worker count,
+    ///     per-voxel parallelism here fills idle workers. If the count is equal to or more than the worker count, the
+    ///     outer dispatch fills the workers, so this method runs the voxels in sequence.
     /// </param>
     /// <param name="stepScale">
     ///     The number of default thermal intervals in this run. The rate factor <c>f</c> becomes
@@ -184,19 +184,20 @@ internal static class PhaseChangeSolver
             if (condensingCount == 0)
                 return;
 
-            // Condensing (expensive) voxels cluster spatially, for example in a foggy room or a steam vent.
-            // They cluster in the active-air index too, so a run of expensive items would land in a few adjacent
-            // grains. A coprime-stride permutation of the work-item index spreads any contiguous run across the whole
-            // range before the scheduler hands the items out. It is a bijection over [0, activeAirCount), so every
-            // voxel is still visited exactly once.
+            // Voxels that condense are expensive, and they are usually adjacent, for example in a foggy room or a steam
+            // vent. They are also adjacent in the active-air index, so a run of expensive items goes into a small
+            // number of adjacent grains. A coprime-stride permutation of the work-item index moves each run of adjacent
+            // items across the full range before the scheduler gives the items to the workers. It is a bijection on
+            // [0, activeAirCount), so the pass visits each voxel one time only.
             int stride = ChooseStride(activeAirCount);
             Scalar64 logReferencePressure = Math.Log(gases.SaturationReferencePressure);
             Scalar64 gridLogReferenceMoleKelvins = logReferencePressure - Math.Log(gases.PressurePerMoleKelvin);
 
-            // The walk stages each voxel's deltas in the writer's interleaved layout, at its active-air position, and
-            // flags the voxels that condensed. The commit applies only the runs of flagged positions. Apply reads every
-            // column of a voxel before it skips it, and one Apply over the whole chunk cost the thermal boundary
-            // benchmark (8 gases, a quarter of the voxels condensing) 0.8% more instructions.
+            // The walk writes the deltas of each voxel to the staging buffers in the interleaved layout of the writer,
+            // at its active-air position, and sets the flag of each voxel that condensed. The commit applies only the
+            // runs of flagged positions. Apply reads all columns of a voxel before it ignores the voxel. In the thermal
+            // boundary benchmark (8 gases, condensation in a quarter of the voxels), one Apply on the full chunk used
+            // 0.8% more instructions.
             var staging = new CondensationStaging(activeAirCount, gasCount);
             try
             {
@@ -210,8 +211,8 @@ internal static class PhaseChangeSolver
 
                 AtmosChunkWriter writer = cells.BeginWrite();
 
-                // See the awakeChunkCount doc above. The stride scatters a run's voxels over the whole active-air
-                // list, so the parallel branch commits in a second phase, over contiguous ranges.
+                // See the awakeChunkCount doc above. The stride puts the voxels of a run across the full active-air
+                // list, so the parallel branch commits in a second phase, on adjacent ranges.
                 if (awakeChunkCount < AtmosParallel.WorkerCount)
                 {
                     ParallelRanges.Run(activeAirCount, gather);
@@ -258,13 +259,13 @@ internal static class PhaseChangeSolver
 
     /// <summary>
     ///     Condenses the gas at <paramref name="position" /> in <paramref name="condensingGases" /> in one voxel, in
-    ///     the direction of saturation. The caller has found the gas above its saturation amount.
+    ///     the direction of saturation. The caller found that the gas is more than its saturation quantity.
     /// </summary>
     /// <remarks>
     ///     <paramref name="condensingGases" /> holds the chunk's condensing gases in ascending channel order.
-    ///     The gases of the voxel share <paramref name="walk" />, which tells this gas to use the first-solve path or
-    ///     not. The condensed moles go to <paramref name="deltaRow" /> as a negative delta, and the latent heat goes to
-    ///     the walk.
+    ///     The gases of the voxel share <paramref name="walk" />, which shows if this gas uses the first-solve path.
+    ///     The condensed moles go to <paramref name="deltaRow" /> as a negative delta, and the latent heat goes to the
+    ///     walk.
     /// </remarks>
     private static void CondenseGas(
         ReadOnlySpan<Mole> voxelMoles, ReadOnlySpan<int> gasIds, TransportConfig gases, Scalar64 rateFactor,
@@ -275,7 +276,7 @@ internal static class PhaseChangeSolver
         ref readonly CondensingGas gas = ref condensingGases[position];
         int gasIndex = gas.GasIndex;
 
-        // The count increases also when this gas condenses nothing. A sequence of such gases thus uses the shared
+        // The count increases also when this gas condenses nothing. Thus, a series of such gases uses the shared
         // sums below, not a full sweep for each gas.
         bool firstSolve = walk.SolvedCount == 0;
         walk.SolvedCount++;
@@ -289,16 +290,16 @@ internal static class PhaseChangeSolver
             : SumOtherHeatCapacity(
                 voxelMoles, gasIds, gases, condensingGases, condensingCount, position, deltaRow, ref walk);
 
-        // ΔU_vap = ΔH_vap - RT, since the condensed liquid has effectively no volume.
+        // ΔU_vap = ΔH_vap - RT, because the condensed liquid has effectively no volume.
         JoulePerMole molarInternalEnergyOfVaporization = MathF.Max(
             0f,
             gas.MolarEnthalpyOfVaporization -
             AtmosPhysicalConstants.MolarGasConstant * temperature);
 
-        // The moles to condense to reach equilibrium at saturation have no analytical solution.
-        // An underestimate is fine, because the rest condenses next run.
-        // An overestimate can release enough energy to heat the gas well above the boiling point.
-        // That is not physical and must be avoided.
+        // The quantity of moles that brings the gas to equilibrium at saturation has no analytical solution.
+        // An underestimate is permitted, because the remaining vapor condenses in the next run.
+        // An overestimate can release sufficient energy to make the gas much hotter than the boiling point.
+        // That result is not correct physics, so the solve must prevent it.
         Mole64 equilibriumRemainingMoles = CalculateEquilibriumRemainingMoles(
             gasMoles,
             temperature,
@@ -313,7 +314,7 @@ internal static class PhaseChangeSolver
         Mole64 equilibriumCondensedMoles = gasMoles - equilibriumRemainingMoles;
         // The condensation factor gives an exponential decay of equilibriumCondensedMoles.
         Mole64 initialMolesToCondense = equilibriumCondensedMoles * rateFactor;
-        // Once the leftover is small, condense all of it now instead of decaying toward it over many runs.
+        // When the remaining quantity is small, condense all of it in this run, not in a decay across many runs.
         if (equilibriumCondensedMoles - initialMolesToCondense <= CondensationFactorCutoff)
             initialMolesToCondense = equilibriumCondensedMoles;
 
@@ -329,14 +330,14 @@ internal static class PhaseChangeSolver
         if (molesToCondense <= 0f)
             return;
 
-        // The commit adds this delta in float, so the gas keeps exactly gasMoles - molesToCondense.
+        // The commit adds this delta in float, so the gas keeps gasMoles - molesToCondense with no rounding error.
         deltaRow[gasIndex] = -molesToCondense;
         Mole newMoles = gasMoles - molesToCondense;
         walk.Condensed = true;
         walk.ExcessEnergy += (Mole64)molesToCondense * molarInternalEnergyOfVaporization;
 
-        // The running temperature is (T * C_after + n_condensed * U_vap) / C_after. Dividing before multiplying
-        // avoids both C*T overflow and the cancellation of two large energies.
+        // The temperature during the walk is (T * C_after + n_condensed * U_vap) / C_after. A division before the
+        // multiplication prevents C*T overflow and the cancellation of two large energies.
         if (firstSolve)
         {
             JoulePerKelvin newHeatCapacity = SumHeatCapacity(voxelMoles, gasIds, gases, deltaRow);
@@ -358,16 +359,18 @@ internal static class PhaseChangeSolver
             }
         }
 
-        // TODO: this temperature is wrong. The liquid should be at the equivalent condensation point.
-        // Finding that point needs the Lambert W function to invert the saturation pressure equation.
-        // The energy the liquid keeps must also come out of the molar internal energy of vaporization.
-        // The error is probably small. It may matter once the liquid simulation starts.
+        // TODO: this temperature is incorrect. The liquid must be at the equivalent condensation point.
+        // To find that point, the code must use the Lambert W function to invert the saturation pressure equation.
+        // The calculation must also subtract the energy that the liquid keeps from the molar internal energy of
+        // vaporization.
+        // The error is possibly small. It can be important when the liquid simulation starts.
         AddPrecipitationEvent(voxelIndex, gasIndex, molesToCondense, temperature);
     }
 
     /// <summary>
-    ///     Sums the voxel's heat capacity in channel order with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />,
-    ///     with the walk's deltas added to the stored moles.
+    ///     Adds the heat capacities of the voxel in channel order with
+    ///     <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />, with the walk's deltas added to the stored
+    ///     moles.
     /// </summary>
     private static JoulePerKelvin SumHeatCapacity(
         ReadOnlySpan<Mole> voxelMoles, ReadOnlySpan<int> gasIds, TransportConfig gases, ReadOnlySpan<Mole> deltaRow)
@@ -386,19 +389,20 @@ internal static class PhaseChangeSolver
 
     /// <summary>
     ///     Calculates the sum of <c>moles × Cv</c> for all gases of the voxel other than the gas at
-    ///     <paramref name="position" />. The second and later gases that get to the equilibrium solve use this sum.
+    ///     <paramref name="position" />. The second and later gases in the equilibrium solve use this sum.
     /// </summary>
     /// <remarks>
     ///     <para>
     ///         In this voxel, only the gases below this gas can be different at this time, because the walk is in
     ///         ascending channel order. A suffix is the sum for the gases above one condensing gas.
     ///         The first call fills the suffix of this gas and of each later condensing gas in one backward pass.
-    ///         Those sums stay correct for the remaining part of the walk. The prefix for the gases below this gas
-    ///         adds the walk's deltas to the stored moles, so it includes what lower gases left after they condensed.
+    ///         Those sums stay correct for the remaining part of the walk. The prefix for the gases below this gas adds
+    ///         the walk's deltas to the stored moles. Thus, it includes the moles that the lower gases kept after their
+    ///         condensation.
     ///     </para>
     ///     <para>
     ///         Do not subtract this gas from a voxel total to get this sum. With one dominant vapor, that total is
-    ///         so large that the difference loses the heat capacity of a trace gas.
+    ///         so large that the subtraction removes the heat capacity of a trace gas in the rounding.
     ///     </para>
     /// </remarks>
     private static JoulePerKelvin64 SumOtherHeatCapacity(
@@ -411,7 +415,7 @@ internal static class PhaseChangeSolver
         if (suffix == null)
         {
             suffix = RentSuffixScratch(condensingCount);
-            // Each condensing gas after this one has a higher channel index, so the backward pass gets to each of
+            // Each condensing gas after this one has a higher channel index, so the backward pass finds each of
             // them. The pass writes the suffix of each gas before it adds the term of that gas.
             JoulePerKelvin64 above = 0d;
             int next = condensingCount - 1;
@@ -462,9 +466,10 @@ internal static class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Finds the remaining vapor amount whose warmed partial pressure equals its saturation pressure.
+    ///     Finds the remaining vapor quantity at which the partial pressure, with the latent heat added, is equal to
+    ///     the saturation pressure.
     ///     A safeguarded Newton solve works in log-mole space.
-    ///     Large inventories and saturation pressures then avoid an overflow-prone pressure round trip.
+    ///     Thus, large inventories and saturation pressures do not go through a pressure round trip that can overflow.
     /// </summary>
     /// <remarks>
     ///     <paramref name="molarHeatCapacity" /> is the molar <c>Cv</c> of the condensing gas.
@@ -479,8 +484,8 @@ internal static class PhaseChangeSolver
     {
         JoulePerKelvin64 initialTotalHeatCapacity = otherHeatCapacity + gasMoles * molarHeatCapacity;
 
-        // If condensing takes no energy, all of the excess condenses.
-        // This happens only with a very low MolarEnthalpyOfVaporization.
+        // If condensation uses no energy, all of the vapor more than the saturation quantity condenses.
+        // This occurs only with a very low MolarEnthalpyOfVaporization.
         if (molarInternalEnergyOfVaporization == 0d)
             return Math.Clamp(initialSaturationMoles, 0d, gasMoles);
 
@@ -515,9 +520,10 @@ internal static class PhaseChangeSolver
             else
                 lowerBound = candidate;
 
-            // A valid Newton step normally contracts the bracket faster than bisection.
-            // If it hugs one endpoint, also evaluate the retained interval's midpoint.
-            // Every iteration then still halves the previous width in the worst case.
+            // A correct Newton step usually makes the bracket smaller more quickly than bisection does.
+            // If the step stays near one endpoint, the solve also calculates the value at the midpoint of the
+            // kept interval.
+            // Thus, each iteration makes the previous width half or less, also in the worst condition.
             if (upperBound - lowerBound > previousWidth * 0.5d)
             {
                 candidate = (lowerBound + upperBound) * 0.5d;
@@ -556,7 +562,7 @@ internal static class PhaseChangeSolver
         }
 
         // upperBound is the supersaturated side of the bracket. CondenseGas also rounds the target in the
-        // direction of more remaining vapor when it converts the target back to the float-backed simulation state.
+        // direction of more remaining vapor when it converts the target to the float-backed simulation state.
         return upperBound;
     }
 
@@ -633,11 +639,11 @@ internal static class PhaseChangeSolver
         // Clausius-Clapeyron equation for saturation vapor pressure:
         // P_2 = P_1 \exp{\frac{\Delta H_{vap}}{R}\left( \frac{1}{T_1} - \frac{1}{T_2} \right)}
         // P_1 is SaturationReferencePressure and T_1 is the gas's BoilingPoint at that pressure
-        // H is the Molar Enthalpy Of Vaporization
-        // R is Molar Gas Constant
-        // T_2 is current temperature
-        // P_2 is the pressure at the current temperature which being above would lead to condensation
-        // The code converts this equation to use moles instead of pressure.
+        // ΔH_vap is the molar enthalpy of vaporization.
+        // R is the molar gas constant.
+        // T_2 is the current temperature.
+        // P_2 is the saturation pressure at T_2. A partial pressure more than P_2 causes condensation.
+        // The code converts this equation to use moles, not pressure.
         // logReferenceMoleKelvins is log(P_1) - log(R / V), so it holds the first two terms of the log.
         // TODO PERF
         Scalar64 logSaturationMoles = logReferenceMoleKelvins -
@@ -655,11 +661,11 @@ internal static class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Picks a stride coprime with <paramref name="n" /> so that <c>(i * stride) % n</c> is a bijection
-    ///     over <c>[0, n)</c>. A contiguous run of <c>i</c> then lands roughly evenly across the whole range.
-    ///     The golden-ratio-derived starting point is a standard Fibonacci-hashing choice for even spread.
-    ///     The search adds 2 (staying odd) until the stride is coprime with <paramref name="n" />.
-    ///     For the chunk sizes this solver sees, that takes at most a handful of steps.
+    ///     Selects a stride coprime with <paramref name="n" /> so that <c>(i * stride) % n</c> is a bijection
+    ///     on <c>[0, n)</c>. Then a run of adjacent <c>i</c> values goes approximately equally across the full range.
+    ///     The start value from the golden ratio is the usual Fibonacci-hashing selection for an equal distribution.
+    ///     The search adds 2 (so the stride stays odd) until the stride is coprime with <paramref name="n" />.
+    ///     For the chunk dimensions of this solver, the search stops after a small number of steps.
     /// </summary>
     private static int ChooseStride(int n)
     {
@@ -696,7 +702,8 @@ internal static class PhaseChangeSolver
     private struct VoxelWalk
     {
         /// <summary>
-        ///     The number of gases that got to the equilibrium solve, also the gases that condensed nothing.
+        ///     The number of gases that the equilibrium solve examined. This number also counts the gases that
+        ///     condensed nothing.
         /// </summary>
         public int SolvedCount;
 
@@ -718,7 +725,7 @@ internal static class PhaseChangeSolver
 
         /// <summary>
         ///     The voxel's temperature after the condensation so far, as the walk's gases see it. It starts at the
-        ///     stored temperature and is validated on each read.
+        ///     stored temperature, and the walk validates it at each read.
         /// </summary>
         public Kelvin Temperature;
 
@@ -728,18 +735,18 @@ internal static class PhaseChangeSolver
         public Joule64 ExcessEnergy;
 
         /// <summary>
-        ///     <see langword="true" /> once a gas of the voxel condensed.
+        ///     <see langword="true" /> if a gas of the voxel condensed.
         /// </summary>
         public bool Condensed;
     }
 
     /// <summary>
     ///     Condenses a run of active-air voxels into the staging rows. Each voxel owns its own row and energy entry, so
-    ///     runs need no synchronization.
+    ///     runs have no synchronization.
     /// </summary>
     /// <remarks>
-    ///     The stride permutes which voxel an index maps to (see <see cref="ChooseStride" />). This only balances load.
-    ///     Every voxel is still visited exactly once, so results are unaffected.
+    ///     The stride permutes which voxel an index maps to (see <see cref="ChooseStride" />). This permutation
+    ///     only balances the work load. The action visits each voxel one time only, so the results do not change.
     /// </remarks>
     private readonly struct ProcessVoxelAction<TCells>(
         TCells cells,
@@ -769,8 +776,9 @@ internal static class PhaseChangeSolver
                 int permutedIndex = (int)((long)activeIndex * stride % activeAirCount);
                 ushort voxelIndex = activeAir[permutedIndex];
 
-                // A page cell takes the log of its own R / V at its first gas past the minimum-moles test, so a cell
-                // that no gas gets past pays no log. NaN marks the log as not taken yet.
+                // A page cell calculates the log of its own R / V at its first gas that is more than the minimum
+                // moles. Thus, a cell with no such gas does not calculate the log. NaN shows that the cell did
+                // not calculate the log at this time.
                 Scalar64 logReferenceMoleKelvins = ownVolumes ? double.NaN : gridLogReferenceMoleKelvins;
 
                 Span<Mole> deltaRow = staging.Deltas.AsSpan(permutedIndex * gasCount, gasCount);
@@ -792,10 +800,12 @@ internal static class PhaseChangeSolver
                     }
 
                     Kelvin temperature = gases.GetValidatedTemp(walk.Temperature);
-                    // Saturation amount from the Clausius-Clapeyron equation. Any vapor above it can condense.
+                    // The Clausius-Clapeyron equation gives the saturation quantity. Vapor that is more than
+                    // this quantity can condense.
                     Mole64 saturationMoles = CalculateSaturationMoles(
                         gas.MolarEnthalpyOfVaporization, temperature, gas.InverseBoilingPoint, logReferenceMoleKelvins);
-                    // At or below saturationMoles condensation is not possible. Special cases are ignored.
+                    // If gasMoles is equal to or less than saturationMoles, condensation is not possible.
+                    // This code does not examine special conditions.
                     if (gasMoles <= saturationMoles)
                         continue;
 
@@ -818,14 +828,14 @@ internal static class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     The pooled buffers one pass stages its condensation in, indexed by active-air position.
+    ///     The pooled buffers that hold the staged condensation of one pass, at the active-air position.
     /// </summary>
     private readonly struct CondensationStaging
     {
         /// <summary>
-        ///     A gap of fewer flagged-off positions than this joins two runs into one
-        ///     <see cref="AtmosChunkWriter.Apply" /> call. Apply skips the voxels in
-        ///     the gap, which costs less than another call for a short gap.
+        ///     If the space between two runs has less than this number of positions with no flag, the two runs go into
+        ///     one <see cref="AtmosChunkWriter.Apply" /> call. Apply ignores the voxels in that space, and for a short
+        ///     space this uses less time than a second call.
         /// </summary>
         private const int MergeGap = 4;
 
@@ -855,11 +865,12 @@ internal static class PhaseChangeSolver
         internal Mole[] Deltas { get; }
 
         /// <summary>
-        ///     The stored moles of each column before the pass, laid out as <see cref="Deltas" />.
+        ///     The stored moles of each column before the pass, in the same layout as <see cref="Deltas" />.
         /// </summary>
         /// <remarks>
         ///     <see cref="GatherMolesAction{TCells}" /> fills it before the walks, so the walks read each column through
-        ///     the chunk view once per range and not once per voxel and gas. Nothing writes the chunk until the commit.
+        ///     the chunk view one time for each range and not one time for each voxel and gas. No code writes the chunk
+        ///     until the commit.
         /// </remarks>
         internal Mole[] Moles { get; }
 
@@ -869,13 +880,13 @@ internal static class PhaseChangeSolver
         internal int[] GasIds { get; }
 
         /// <summary>
-        ///     The latent heat of each position. Only flagged positions hold a value, and the rest is left from earlier
-        ///     use of the pooled array.
+        ///     The latent heat of each position. Only flagged positions hold a value. The other positions keep values
+        ///     from a previous use of the pooled array.
         /// </summary>
         internal Joule64[] Energy { get; }
 
         /// <summary>
-        ///     Whether the voxel at each position condensed.
+        ///     For each position, <see langword="true" /> if the voxel condensed.
         /// </summary>
         internal bool[] Condensed { get; }
 
@@ -888,8 +899,9 @@ internal static class PhaseChangeSolver
         ///     Applies the runs of flagged positions in [<paramref name="start" />, <paramref name="end" />).
         /// </summary>
         /// <remarks>
-        ///     Apply skips a voxel only when its deltas and its energy are all zero. A gap inside a merged run has zero
-        ///     deltas, but only flagged positions hold an energy, so the method writes the energy of a gap as zero first.
+        ///     Apply ignores a voxel only when its deltas and its energy are all zero. In a merged run, the space
+        ///     between two flagged runs has zero deltas. But only flagged positions hold an energy, so the method first
+        ///     writes zero to the energy of that space.
         /// </remarks>
         internal void Commit(AtmosChunkWriter writer, int start, int end)
         {
@@ -931,7 +943,7 @@ internal static class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Copies the stored moles of a contiguous range of active-air positions into
+    ///     Copies the stored moles of a range of adjacent active-air positions into
     ///     <see cref="CondensationStaging.Moles" />, one column at a time.
     /// </summary>
     private readonly struct GatherMolesAction<TCells>(TCells cells, CondensationStaging staging) : IParallelRangeAction
@@ -953,7 +965,7 @@ internal static class PhaseChangeSolver
     }
 
     /// <summary>
-    ///     Commits the staged condensation of a contiguous range of active-air positions.
+    ///     Commits the staged condensation of a range of adjacent active-air positions.
     /// </summary>
     private readonly struct CommitAction(AtmosChunkWriter writer, CondensationStaging staging) : IParallelRangeAction
     {

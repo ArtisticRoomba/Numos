@@ -4,20 +4,19 @@ using Numos.CoreSim.State.Advanced;
 namespace Numos.CoreSim.State;
 
 /// <summary>
-///     Maps solver configuration keys to the types that read them, so loading a world archive can turn each saved
-///     configuration back into an object.
+///     Maps solver configuration keys to the types that read them, so a world archive load can turn each saved
+///     configuration into an object again.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Usually nothing needs registering. A module initializer that the generator adds to the assembly registers
-///         every solver configuration with <see cref="NumosSerializeAttribute" /> members. The configuration is
-///         therefore known as soon as that assembly is in use. <see cref="Register{T}" /> is for types whose
-///         assembly may not have run yet when a file loads, or that the generator could not name (private nested
-///         types).
+///         Usually, it is not necessary to register a type. A module initializer that the generator adds to the
+///         assembly registers each solver configuration with <see cref="NumosSerializeAttribute" /> members. Thus Numos
+///         knows the configuration when that assembly is in use. <see cref="Register{T}" /> is for a type whose
+///         assembly did not run before a file loads, or that the generator cannot name (private nested types).
 ///     </para>
 ///     <para>
-///         A key with no registered type fails the load rather than being skipped. Dropping a configuration would
-///         change what the solvers do, and replay would quietly diverge from the recording.
+///         A key with no registered type stops the load. If the load ignores a configuration, the solvers do different
+///         work, and the replay does not agree with the recording.
 ///     </para>
 /// </remarks>
 public sealed class SolverConfigurationTypes
@@ -61,19 +60,22 @@ public sealed class SolverConfigurationTypes
     }
 
     /// <summary>
-    ///     Registers <typeparamref name="T" /> with every registry, under its key, with the factory that
+    ///     Registers <typeparamref name="T" /> with all registries, with its key, and with the factory that
     ///     <see cref="TryCreateDefault" /> calls.
     /// </summary>
     /// <typeparam name="T">A solver configuration with <see cref="NumosSerializeAttribute" /> members.</typeparam>
     /// <param name="createDefault">
-    ///     Creates the configuration's default value. Generated code passes <c>static () =&gt; new T()</c>.
+    ///     Makes the configuration's default value. Generated code gives <c>static () =&gt; new T()</c>.
     /// </param>
     /// <remarks>
-    ///     A generated module initializer calls this overload when it can write <c>new T()</c>: the type has one
-    ///     reachable constructor that takes no arguments, a parameterless one or one with only optional parameters.
-    ///     For any other type it calls <see cref="RegisterDefault{T}()" />. The key rules are the same.
+    ///     A generated module initializer calls this overload when it can write <c>new T()</c>. The type is not
+    ///     abstract, it has one reachable constructor with no arguments or with only optional parameters, and that
+    ///     constructor sets each required member. For all other types, it calls <see cref="RegisterDefault{T}()" />.
+    ///     The key rules are the same.
     /// </remarks>
-    /// <exception cref="ArgumentNullException"><paramref name="createDefault" /> is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentNullException">
+    ///     <paramref name="createDefault" /> is <see langword="null" />.
+    /// </exception>
     public static void RegisterDefault<T>(Func<T> createDefault) where T : IAtmosSolverConfiguration, INumosState<T>
     {
         ArgumentNullException.ThrowIfNull(createDefault);
@@ -140,7 +142,7 @@ public sealed class SolverConfigurationTypes
     }
 
     /// <summary>
-    ///     Gets the member descriptors of the type registered under <paramref name="key" />.
+    ///     Gets the member descriptors of the type registered with <paramref name="key" />.
     /// </summary>
     /// <param name="key">The configuration key.</param>
     /// <param name="members">
@@ -157,15 +159,15 @@ public sealed class SolverConfigurationTypes
     }
 
     /// <summary>
-    ///     Creates the default value of the configuration registered under <paramref name="key" />: the value that
-    ///     <c>new T()</c> builds.
+    ///     Makes the default value of the configuration registered with <paramref name="key" />: the value that <c>new
+    ///     T()</c> builds.
     /// </summary>
     /// <param name="key">The configuration key.</param>
     /// <param name="configuration">A new instance on each call, or <see langword="null" />.</param>
     /// <returns>
     ///     <see langword="true" /> when <paramref name="key" /> is registered and its type has a factory from
-    ///     <see cref="RegisterDefault{T}(Func{T})" />. A type that the generated module initializer cannot write
-    ///     <c>new T()</c> for has none, and neither has a type that only <see cref="Register{T}" /> registered.
+    ///     <see cref="RegisterDefault{T}(Func{T})" />. A type has no factory if the generated module initializer cannot
+    ///     write <c>new T()</c> for it, or if only <see cref="Register{T}" /> registered it.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     public bool TryCreateDefault(string key, [NotNullWhen(true)] out IAtmosSolverConfiguration? configuration)
@@ -227,7 +229,7 @@ public sealed class SolverConfigurationTypes
     }
 
     /// <summary>
-    ///     Gets the entry that a load would use for <paramref name="key" />, or <see langword="null" /> when none is
+    ///     Gets the entry that a load uses for <paramref name="key" />, or <see langword="null" /> when no type is
     ///     registered or two types claim the key.
     /// </summary>
     private Entry? Find(string key)

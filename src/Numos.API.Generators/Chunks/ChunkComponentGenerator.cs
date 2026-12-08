@@ -7,8 +7,8 @@ using Numos.API.Generators.Common;
 namespace Numos.API.Generators.Chunks;
 
 /// <summary>
-///     Changes each <c>[ChunkComponent]</c> struct into one chunk field for each struct field, and adds a view type and
-///     extension members to the struct.
+///     Changes each <c>[ChunkComponent]</c> struct into one chunk field for each struct field. It also adds a view
+///     type to the struct, and writes extension members for that view in a separate accessor class.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -16,11 +16,11 @@ namespace Numos.API.Generators.Chunks;
 ///         registers all fields when the assembly loads.
 ///     </para>
 ///     <para>
-///         The checks of each struct run in the attribute transform. The key and accessor name checks must compare
-///         all components in the compilation, so they run after <c>Collect</c>. That step runs again when one of its
-///         inputs changes, for example a <c>[ChunkComponent]</c> struct. It does not run again after other edits. It
-///         gives one model with no locations for each component, so the generator writes a file again only when the
-///         output of that component changes.
+///         The checks of each struct run in the attribute transform. The checks of the keys and the accessor names
+///         must compare all components in the compilation, so they run after <c>Collect</c>. That step runs again when
+///         one of its inputs changes, for example a <c>[ChunkComponent]</c> struct. It does not run again after other
+///         changes. It gives one model with no locations for each component, so the generator writes a file again
+///         only when the output of that component changes.
 ///     </para>
 ///     <para>
 ///         Quantity aliases are error types in a project that owns a units catalog (see
@@ -41,9 +41,10 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
     private const string SolverGasMixturePageMetadataName = "Numos.API.AtmosSolverGasMixturePage";
     private const string SolverChunksMetadataName = "Numos.API.AtmosSolverChunks";
 
-    // Members a generated accessor would be hidden behind or ambiguous with. Instance members always win over
-    // extension members, so an accessor with one of these names compiles but can never be called. The view type's
-    // own public members are added from the compilation; these cover the object members it inherits.
+    // A generated accessor cannot use one of these member names. An instance member always has priority over an
+    // extension member, so an accessor with one of these names compiles, but code cannot call it. GetReservedNames
+    // adds the public members of each view type from the compilation. This list adds the object members that
+    // each view type inherits.
     private static readonly string[] ObjectMemberNames = ["ToString", "Equals", "GetHashCode", "GetType"];
 
     /// <inheritdoc />
@@ -66,8 +67,8 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
             .Select(static (options, _) => ((CSharpParseOptions)options).LanguageVersion)
             .WithTrackingName(LanguageVersionStepName);
 
-        // Runs on every compilation change, but only the small equatable result flows on, so nothing downstream
-        // reruns unless a view type actually gains or loses a member.
+        // This step runs on each compilation change. Only the small equatable result goes to the next steps, so they
+        // run again only when the members of a view type change.
         IncrementalValueProvider<ReservedNames> viewInfo = context.CompilationProvider
             .Select(static (compilation, _) => GetReservedNames(compilation))
             .WithTrackingName(ViewInfoStepName);
@@ -85,7 +86,7 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
             static component =>
                 (component.Type.HintName + ".ChunkComponent.g.cs", ChunkComponentEmitter.Emit(component)));
 
-        // Each entry is a holder class whose static initializer registers the fields.
+        // Each entry is a holder class. The static initializer of that class registers the fields.
         IncrementalValueProvider<EquatableArray<string>> holders = analysis
             .Select(static (result, _) => result.Types
                 .Select(static component => component.TypeDisplay + "." + ChunkComponentEmitter.HolderName)
@@ -124,7 +125,8 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
         return names.ToEquatableArray();
     }
 
-    // Mirrors ChunkFieldDescriptor.IsPortableElementType in Numos.CoreSim, which decides what a .numos file can hold.
+    // This method does the same check as ChunkFieldDescriptor.IsPortableElementType in Numos.CoreSim. That method
+    // sets which element types a .numos file can contain.
     private static bool IsPortableElementType(ITypeSymbol type)
     {
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType: { } underlying })
@@ -194,7 +196,7 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
         HashSet<ChunkComponentDeclaration> invalid, ReservedNames reservedNames,
         HashSet<ChunkComponentDeclaration> accessors)
     {
-        // Extension members on one receiver type in one namespace are ambiguous when their names match.
+        // Extension members on one receiver type in one namespace are ambiguous when their names are the same.
         var ownerByName = new Dictionary<(string Namespace, string Receiver, string Member), string>();
 
         var receivers = new (string MetadataName, HashSet<string> Reserved)[]
@@ -280,10 +282,11 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Lists every key a component registers, in source order, for <see cref="CheckKeys" />.
+    ///     Gets each key that a component registers, in source order, for <see cref="CheckKeys" />.
     /// </summary>
     /// <remarks>
-    ///     A component takes part only when it passed its own checks, because its keys depend on them.
+    ///     This method uses a component only when its own checks found no errors, because its keys are correct only
+    ///     after those checks.
     /// </remarks>
     private static IEnumerable<KeyEntry> KeyEntries(
         ChunkComponentDeclaration[] components, HashSet<ChunkComponentDeclaration> invalid)
@@ -331,9 +334,9 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
             if (declarations.Length < 2)
                 continue;
 
-            // When another declaration uses the key of a presence marker, the marker is an error. This is also correct
-            // when the other declaration has the same storage as the marker. With the same storage, each chunk where
-            // the other declaration has storage also has the component.
+            // When a different declaration uses the key of a presence marker, the marker is an error. This is also
+            // correct when the other declaration has the same storage as the marker. With the same storage, each chunk
+            // where the other declaration has storage also has the component.
             if (declarations.Any(static declaration => declaration.Presence))
             {
                 foreach (KeyEntry marker in declarations.Where(static declaration => declaration.Presence))
@@ -404,7 +407,7 @@ public sealed partial class ChunkComponentGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     The public member names of the three view types that generated extension members must not reuse.
+    ///     The public member names of the three view types that generated extension members must not use.
     /// </summary>
     private sealed record ReservedNames(
         EquatableArray<string> Chunk,

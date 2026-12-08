@@ -475,8 +475,8 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         StateShapeKind.Enum => Codecs + "Enum<" + Name + ", " + Arguments[0].TypeExpression + ", " +
                                Arguments[0].CodecExpression + ">",
         StateShapeKind.State => Codecs + "State<" + Name + ">",
-        // Primitive and enum elements take the block path. It writes the same bytes as the per-element one, because an
-        // enum writes its underlying value.
+        // Primitive elements other than bool, and enum elements, use the block path. It writes the same bytes as the
+        // per-element one, because an enum writes its underlying value.
         StateShapeKind.List or StateShapeKind.Array when Arguments[0].IsBlockElement => Generic("UnmanagedList", Arguments[0]),
         StateShapeKind.List or StateShapeKind.Array => Generic("List", Arguments[0]),
         StateShapeKind.Set => Generic("Set", Arguments[0]),

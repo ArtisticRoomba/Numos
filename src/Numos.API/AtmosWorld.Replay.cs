@@ -32,8 +32,8 @@ public sealed partial class AtmosWorld
     private AtmosTimelinePosition _worldRecordingStart;
 
     /// <summary>
-    ///     Gets or sets whether the pipeline is calling <see cref="IAtmosWorldSolver.OnRestored" /> hooks. The caller
-    ///     holds <see cref="Gate" />.
+    ///     Gets or sets <see langword="true" /> while the pipeline calls the <see cref="IAtmosWorldSolver.OnRestored"
+    ///     /> hooks. The caller holds <see cref="Gate" />.
     /// </summary>
     [NumosIgnore]
     internal bool IsRunningRestoreHooks { get; set; }
@@ -93,12 +93,14 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Gets how many Dangerous field arrays were handed to host code since the current recording interval started.
+    ///     Gets the number of Dangerous field arrays that Numos gave to host code after the current recording interval
+    ///     started.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The count covers <c>Dangerous().GetChunkField</c> calls made while the world records, outside a tick,
-    ///         and outside replay. It counts arrays handed out, not writes, so a read-only use also counts. Access from a solver callback is solver work and does not count.
+    ///         The count includes the <c>Dangerous().GetChunkField</c> calls that occur while the world records, but
+    ///         not in a tick, in replay, or in a solver command. It counts the arrays that Numos gives, not the writes,
+    ///         so a read-only operation also counts. Access from a solver callback is solver work and does not count.
     ///     </para>
     ///     <para>
     ///         A nonzero value means replay of this recording may not match the original run, because Numos does
@@ -120,7 +122,8 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Counts one Dangerous field array handed to host code, when a live recording could miss writes through it.
+    ///     Counts one Dangerous field array that Numos gives to host code, when the current recording does not get the
+    ///     writes through it.
     /// </summary>
     internal void NoteDangerousAccess()
     {
@@ -196,7 +199,7 @@ public sealed partial class AtmosWorld
     ///     Starts a fresh interval of globally ordered world operation recording.
     /// </summary>
     /// <remarks>
-    ///     Recording covers simulation creation and destruction, shared configuration, the solver layout,
+    ///     Recording includes simulation creation and destruction, shared configuration, the solver layout,
     ///     topology, and supported grid mutations on every registered simulation. Stages registered with
     ///     <c>Register</c> cannot change until recording stops. This overload records no state hashes.
     /// </remarks>

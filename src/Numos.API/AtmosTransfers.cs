@@ -7,24 +7,25 @@ using Numos.CoreSim;
 namespace Numos.API;
 
 /// <summary>
-///     Says what a transfer batch does when the debits of one cell and gas add up to more than the cell holds.
+///     Tells what a transfer batch does when the sum of the debits of one cell and gas is more than the cell holds.
 /// </summary>
 /// <remarks>
-///     Both values scale every debit of that cell and gas by <c>held / requested</c>, so the cell never gives more than
-///     it holds and mass stays conserved. <see cref="AtmosCommitDiagnostics.DebitsScaled" /> counts the scaled debits.
-///     The two values differ only in what checked mode (<see cref="AtmosWorldSolverPipeline.CheckedCommits" />) does.
+///     The two values scale each debit of that cell and gas by <c>held / requested</c>, so the cell does not give more
+///     than it holds and the mass stays the same. <see cref="AtmosCommitDiagnostics.DebitsScaled" /> counts the scaled
+///     debits. The two values are different only in what checked mode
+///     (<see cref="AtmosWorldSolverPipeline.CheckedCommits" />) does.
 /// </remarks>
 public enum AtmosOverdraw
 {
     /// <summary>
-    ///     The debits are amounts the solver computed from what the cell holds, so an overdraw is a bug. Checked mode
-    ///     throws when the scale is below <c>1 − 2⁻¹⁹</c>, which is more than float rounding explains.
+    ///     The debits are amounts that the solver calculated from what the cell holds, so an overdraw is a bug. Checked
+    ///     mode throws when the scale is less than <c>1 − 2⁻¹⁹</c>, which is more than float rounding can cause.
     /// </summary>
     Fail,
 
     /// <summary>
-    ///     The debits are requests that share what the cell holds, such as several faces that each ask for the same
-    ///     gas. Checked mode never throws for an overdraw.
+    ///     The debits divide what the cell holds, for example the debits of some faces that each remove the same gas.
+    ///     Checked mode does not throw for an overdraw.
     /// </summary>
     Share,
 }
@@ -34,11 +35,12 @@ public enum AtmosOverdraw
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A cell is valid for the tick that made it. A transfer batch throws <see cref="ArgumentException" /> for a
-///         cell from another tick or world, and for <see langword="default" />(<see cref="AtmosTransferCell" />).
+    ///         A cell is applicable only to the tick that made it. A transfer batch throws
+    ///         <see cref="ArgumentException" /> for a cell from a different tick or world, and for
+    ///         <see langword="default" />(<see cref="AtmosTransferCell" />).
 ///     </para>
 ///     <para>
-///         Two cells are equal when they name the same voxel of the same chunk or page.
+    ///         Two cells are equal when they identify the same voxel of the same chunk or page.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -51,13 +53,13 @@ public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
     private readonly ushort _index;
 
     /// <summary>
-    ///     Creates the cell of one air voxel of a grid chunk.
+    ///     Makes the cell of one air voxel of a grid chunk.
     /// </summary>
     /// <param name="chunk">The chunk.</param>
     /// <param name="voxel">The voxel index, in [0, <see cref="AtmosSolverChunk.VoxelCount" />).</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="voxel" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="voxel" /> is not in the chunk.</exception>
     /// <exception cref="ArgumentException"><paramref name="voxel" /> is solid or void.</exception>
-    /// <exception cref="InvalidOperationException">The chunk view is default or its tick has ended.</exception>
+    /// <exception cref="InvalidOperationException">The chunk view is default, or its tick is closed.</exception>
     public AtmosTransferCell(AtmosSolverChunk chunk, ushort voxel)
     {
         AtmosChunk storage = chunk.GetChunk(out AtmosSolverTickScope scope, out int simulationIndex);
@@ -74,16 +76,16 @@ public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
     }
 
     /// <summary>
-    ///     Creates the cell of one allocated cell of a mixture page.
+    ///     Makes the cell of one allocated cell of a mixture page.
     /// </summary>
     /// <param name="page">The page.</param>
     /// <param name="cell">The cell index, in [0, <see cref="AtmosSolverGasMixturePage.CellCount" />).</param>
     /// <remarks>
     ///     The pressure a transfer stores for the cell uses the cell's own volume.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell" /> is outside the page.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell" /> is not in the page.</exception>
     /// <exception cref="ArgumentException"><paramref name="cell" /> holds no mixture.</exception>
-    /// <exception cref="InvalidOperationException">The page view is default or its tick has ended.</exception>
+    /// <exception cref="InvalidOperationException">The page view is default, or its tick is closed.</exception>
     public AtmosTransferCell(AtmosSolverGasMixturePage page, ushort cell)
     {
         if (!page.IsAllocated(cell))
@@ -154,22 +156,24 @@ public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
     }
 
     /// <summary>
-    ///     Tells whether two cells name the same voxel.
+    ///     Tells if two cells identify the same voxel.
     /// </summary>
     /// <param name="left">The first cell.</param>
     /// <param name="right">The second cell.</param>
-    /// <returns><see langword="true" /> when both name the same voxel of the same chunk or page.</returns>
+    /// <returns>
+    ///     <see langword="true" /> if the two cells identify the same voxel of the same chunk or page.
+    /// </returns>
     public static bool operator ==(AtmosTransferCell left, AtmosTransferCell right)
     {
         return left.Equals(right);
     }
 
     /// <summary>
-    ///     Tells whether two cells name different voxels.
+    ///     Tells if two cells identify different voxels.
     /// </summary>
     /// <param name="left">The first cell.</param>
     /// <param name="right">The second cell.</param>
-    /// <returns><see langword="true" /> when the cells name different voxels.</returns>
+    /// <returns><see langword="true" /> if the cells identify different voxels.</returns>
     public static bool operator !=(AtmosTransferCell left, AtmosTransferCell right)
     {
         return !left.Equals(right);
@@ -177,39 +181,42 @@ public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
 }
 
 /// <summary>
-///     A set of gas and heat transfers between cells, which Numos orders, nets per cell, and commits in one step.
+///     A set of gas and heat transfers between cells, which Numos puts in order, adds together for each cell, and
+///     commits in one step.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Open a batch with <see cref="AtmosWorldSolverContext.BeginTransfers" />, append records, then call
-///         <see cref="Apply" /> once. A record names both ends, so the gas a cell gives is the gas another cell gets,
-///         and mass is conserved by construction. Numos adds the heat that moving gas carries,
-///         <c>n · Cv · (T_from − T_to)</c>, with <c>T_from</c> the source cell's validated temperature. The batch
-///         reads it when a record takes from the cell. No commit may change a debited cell before
-///         <see cref="Apply" />, so every record of the cell reads the same value.
+    ///         Open a batch with <see cref="AtmosWorldSolverContext.BeginTransfers" />. Append the records. Then call
+    ///         <see cref="Apply" /> one time. A move record identifies the two cells, so the gas that one cell gives is
+    ///         the gas that a different cell gets. As a result, a move keeps the total mass. Numos adds the heat of the
+    ///         gas that moves, <c>n · Cv · (T_from − T_to)</c>, with <c>T_from</c> the validated temperature of the
+    ///         source cell. The batch reads it when a record removes gas from the cell. A commit must not change a cell
+    ///         with a debit before <see cref="Apply" />, so all records of the cell read the same value.
 ///     </para>
 ///     <para>
-///         The result does not depend on the order in which workers ran. <see cref="Apply" /> takes the direct
-///         records first, in append order, then each lane in storage order: grid chunks by simulation and then by
-///         chunk position (X, then Y, then Z), then mixture pages by index. Inside a lane the order is append order.
+    ///         The result is the same for each order in which workers ran. <see cref="Apply" /> uses the direct records
+    ///         first, in append order. Then it uses each lane in storage order: grid chunks by simulation and then by
+    ///         chunk position (X, then Y, then Z), then mixture pages by index. In a lane, the order is append order.
 ///     </para>
 ///     <para>
-///         Append direct records with <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />,
-///         <see cref="Vent" />, and <see cref="Conduct" /> on the callback thread. For parallel work, open one
-///         <see cref="Lane(AtmosSolverChunk)" /> per source chunk on the callback thread, then let workers append to
-///         the lanes. A batch with a lane takes no direct move or <see cref="Vent" />, so every debit of a cell is in
-///         one lane.
+    ///         Append direct records with <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />,
+    ///         <see cref="Vent" />, and <see cref="Conduct" /> on the callback thread. For parallel work, open one
+    ///         <see cref="Lane(AtmosSolverChunk)" /> for each source chunk on the callback thread. Then let workers
+    ///         append to the lanes. A batch with a lane accepts no direct Move or <see cref="Vent" /> call, so all
+    ///         debits of a cell are in one lane.
 ///     </para>
 ///     <para>
-///         The batch reads each cell's moles when <see cref="Apply" /> starts. Do not commit to a cell that a record
-///         debits between <see cref="AtmosWorldSolverContext.BeginTransfers" /> and <see cref="Apply" />, or else the
-///         overdraw test sees amounts the records were not computed from.
+    ///         The batch reads the moles of each cell when <see cref="Apply" /> starts. Between
+    ///         <see cref="AtmosWorldSolverContext.BeginTransfers" /> and <see cref="Apply" />, do not commit to a cell
+    ///         with a debit in a record. If you do, the overdraw test reads amounts that are different from the amounts
+    ///         that the solver used to calculate the records.
 ///     </para>
 ///     <para>
-///         The batch is a handle. Every member, also on a copy, throws <see cref="InvalidOperationException" /> after
-///         <see cref="Apply" />, after the tick ends, and on <see langword="default" />(<see cref="AtmosTransferBatch" />).
-///         A stage that returns with a batch not applied throws after it returns. Transfers are not recorded. Replay
-///         runs the stage again, so they must be deterministic.
+    ///         The batch is a handle. Each member, also on a copy, throws <see cref="InvalidOperationException" />
+    ///         after <see cref="Apply" />, after the end of the tick, and on
+    ///         <see langword="default" />(<see cref="AtmosTransferBatch" />). If a stage returns with a batch that it
+    ///         did not apply, the pipeline throws after the stage returns. Numos does not record the transfers. Replay
+    ///         runs the stage again, so the transfers must be deterministic.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -237,24 +244,27 @@ public readonly struct AtmosTransferBatch
     }
 
     /// <summary>
-    ///     Moves gas from one cell to another.
+    ///     Moves gas from one cell to a different cell.
     /// </summary>
     /// <param name="from">The cell that gives the gas.</param>
-    /// <param name="to">The cell that gets the gas. It can be in another chunk, simulation, or mixture page.</param>
+    /// <param name="to">
+    ///     The cell that gets the gas. It can be in a different chunk, simulation, or mixture page.
+    /// </param>
     /// <param name="gasId">The registered gas ID.</param>
     /// <param name="moles">
-    ///     The amount, in moles (mol). Zero appends nothing. A negative or non-finite amount throws in checked mode and
-    ///     appends nothing otherwise.
+    ///     The amount, in moles (mol). An amount of zero appends no record. For a negative or non-finite amount, the
+    ///     batch throws in checked mode. When checked mode is off, the batch appends no record.
     /// </param>
     /// <remarks>
-    ///     The gas arrives at the temperature <paramref name="from" /> has now. A gas <paramref name="to" /> has no
-    ///     channel for gets one when <see cref="Apply" /> runs.
+    ///     The gas goes into <paramref name="to" /> at the temperature that <paramref name="from" /> has at this time.
+    ///     If <paramref name="to" /> has no channel for the gas, <paramref name="to" /> gets a channel when
+    ///     <see cref="Apply" /> runs.
     /// </remarks>
-    /// <exception cref="ArgumentException">A cell is default or from another tick or world.</exception>
+    /// <exception cref="ArgumentException">A cell is default or from a different tick or world.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is negative.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied, default, or its tick has ended, the call is not on the callback thread, or the batch
-    ///     has a lane. In checked mode, also a negative or non-finite amount.
+    ///     The batch is applied or default, its tick is closed, the call is not on the callback thread, or the batch
+    ///     has a lane. In checked mode, a negative or non-finite amount also causes this exception.
     /// </exception>
     public void Move(AtmosTransferCell from, AtmosTransferCell to, int gasId, [Quantity("amount")] float moles)
     {
@@ -262,23 +272,25 @@ public readonly struct AtmosTransferBatch
     }
 
     /// <summary>
-    ///     Moves an amount of each gas from one cell to another.
+    ///     Moves an amount of each gas from one cell to a different cell.
     /// </summary>
     /// <param name="from">The cell that gives the gas.</param>
-    /// <param name="to">The cell that gets the gas. It can be in another chunk, simulation, or mixture page.</param>
+    /// <param name="to">
+    ///     The cell that gets the gas. It can be in a different chunk, simulation, or mixture page.
+    /// </param>
     /// <param name="moles">
-    ///     The amount of each gas, in moles (mol), indexed by gas ID. Each amount follows the rules of
+    ///     The amount of each gas, in moles (mol), indexed by gas ID. Each amount obeys the rules of
     ///     <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />.
     /// </param>
     /// <remarks>
-    ///     The call appends what one <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" /> per gas
-    ///     appends, in gas ID order, but checks the batch and the cells once. Use it in a hot loop that moves many
-    ///     gases between the same two cells.
+    ///     The call appends what one <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" /> for each gas
+    ///     appends, in gas ID order, but examines the batch and the cells one time. Use it in a hot loop that moves
+    ///     many gases between the same two cells.
     /// </remarks>
-    /// <exception cref="ArgumentException">A cell is default or from another tick or world.</exception>
+    /// <exception cref="ArgumentException">A cell is default or from a different tick or world.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The conditions of <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />. In checked mode,
-    ///     the gases before the bad amount are appended.
+    ///     The same conditions as <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />. In checked
+    ///     mode, the call appends the gases before the bad amount.
     /// </exception>
     public void Move(
         AtmosTransferCell from, AtmosTransferCell to, [ElementQuantity("amount")] ReadOnlySpan<float> moles)
@@ -287,18 +299,21 @@ public readonly struct AtmosTransferBatch
     }
 
     /// <summary>
-    ///     Removes gas from a cell into a sink outside the world, such as space.
+    ///     Removes gas from a cell into a sink that is not in the world, for example space.
     /// </summary>
-    /// <param name="from">The cell that loses the gas.</param>
+    /// <param name="from">The cell that gives the gas.</param>
     /// <param name="gasId">The registered gas ID.</param>
     /// <param name="moles">
     ///     The amount, in moles (mol), with the rules of
     ///     <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />.
     /// </param>
     /// <remarks>
-    ///     The gas leaves at the cell's temperature, so the temperature stays. The mass leaves the world.
+    ///     The gas goes out at the temperature of the cell, so the temperature does not change. The mass goes out of
+    ///     the world.
     /// </remarks>
-    /// <exception cref="ArgumentException"><paramref name="from" /> is default or from another tick or world.</exception>
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="from" /> is default or from a different tick or world.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is negative.</exception>
     /// <exception cref="InvalidOperationException">
     ///     The same conditions as <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />.
@@ -311,22 +326,22 @@ public readonly struct AtmosTransferBatch
     /// <summary>
     ///     Moves heat from one cell to another.
     /// </summary>
-    /// <param name="from">The cell that loses <paramref name="heat" />.</param>
-    /// <param name="to">The cell that gains it.</param>
+    /// <param name="from">The cell that gives <paramref name="heat" />.</param>
+    /// <param name="to">The cell that gets the heat.</param>
     /// <param name="heat">
     ///     The heat, in joules (J). A negative value moves heat from <paramref name="to" /> to
-    ///     <paramref name="from" />. Zero appends nothing. A non-finite value throws in checked mode and appends nothing
-    ///     otherwise.
+    ///     <paramref name="from" />. An amount of zero appends no record. For a non-finite value, the batch throws in
+    ///     checked mode. When checked mode is off, the batch appends no record.
     /// </param>
     /// <remarks>
     ///     A cell that only conducts in the batch keeps its moles, and its new temperature uses its cached heat
-    ///     capacity. A cell with no heat capacity drops the heat, which counts as
+    ///     capacity. A cell with no heat capacity discards the heat, which counts as
     ///     <see cref="AtmosCommitRepairs.HeatDropped" />.
     /// </remarks>
-    /// <exception cref="ArgumentException">A cell is default or from another tick or world.</exception>
+    /// <exception cref="ArgumentException">A cell is default or from a different tick or world.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied, default, or its tick has ended, or the call is not on the callback thread. In checked
-    ///     mode, also a non-finite heat.
+    ///     The batch is applied or default, its tick is closed, or the call is not on the callback thread. In checked
+    ///     mode, a non-finite heat also causes this exception.
     /// </exception>
     public void Conduct(AtmosTransferCell from, AtmosTransferCell to, [Quantity("energy64")] double heat)
     {
@@ -336,15 +351,15 @@ public readonly struct AtmosTransferBatch
     /// <summary>
     ///     Opens the lane of a source chunk, which a worker thread can append to.
     /// </summary>
-    /// <param name="source">The chunk every record of the lane takes from.</param>
+    /// <param name="source">The chunk that is the source of all records of the lane.</param>
     /// <returns>The lane.</returns>
     /// <remarks>
-    ///     Open every lane on the callback thread before the parallel work starts. One thread at a time may append to
-    ///     a lane, and different lanes can take appends at the same time.
+    ///     Open all lanes on the callback thread before the parallel work starts. One thread at a time can append to a
+    ///     lane, and threads can append to different lanes at the same time.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied, default, or its tick has ended, the call is not on the callback thread, the chunk
-    ///     already has a lane, or the batch has a direct move or <see cref="Vent" />.
+    ///     The batch is applied or default, or its tick is closed. The call is not on the callback thread, the chunk
+    ///     has a lane, or the batch has a direct Move or <see cref="Vent" />.
     /// </exception>
     public AtmosTransferLane Lane(AtmosSolverChunk source)
     {
@@ -355,7 +370,7 @@ public readonly struct AtmosTransferBatch
     /// <summary>
     ///     Opens the lane of a source mixture page, which a worker thread can append to.
     /// </summary>
-    /// <param name="source">The page every record of the lane takes from.</param>
+    /// <param name="source">The page that is the source of all records of the lane.</param>
     /// <returns>The lane.</returns>
     /// <remarks>
     ///     The rules of <see cref="Lane(AtmosSolverChunk)" /> apply.
@@ -370,13 +385,14 @@ public readonly struct AtmosTransferBatch
     }
 
     /// <summary>
-    ///     Orders, scales, nets, and commits every record of the batch, then closes it.
+    ///     Puts all records of the batch in order, scales them, adds them together for each cell, commits them, and
+    ///     then closes the batch.
     /// </summary>
     /// <returns>
-    ///     The totals of the batch's commits over every chunk and page it changed, with
-    ///     <see cref="AtmosCommitDiagnostics.DebitsScaled" /> and <see cref="AtmosCommitDiagnostics.SmallestScale" /> of
-    ///     the overdraw policy. To learn whether the batch wrote a chunk, compare its
-    ///     <see cref="AtmosSolverChunk.Version" /> before and after this call.
+    ///     The totals of the commits of the batch for all chunks and pages that it changed, with
+    ///     <see cref="AtmosCommitDiagnostics.DebitsScaled" /> and <see cref="AtmosCommitDiagnostics.SmallestScale" />
+    ///     of the overdraw policy. To find if the batch wrote a chunk, compare the
+    ///     <see cref="AtmosSolverChunk.Version" /> of the chunk before and after this call.
     /// </returns>
     /// <remarks>
     ///     <para>
@@ -384,39 +400,40 @@ public readonly struct AtmosTransferBatch
     ///     </para>
     ///     <list type="number">
     ///         <item>
-    ///             For each cell and gas, the debits are summed in double, in batch order. When the sum is more than
-    ///             the cell holds, each debit <c>n</c> becomes <c>(float)(n · held / requested)</c>, one float step
-    ///             lower when that rounded up. The debits then never add up to more than the cell holds.
+    ///             For each cell and gas, the batch calculates the sum of the debits in double, in batch order. When
+    ///             the sum is more than the cell holds, each debit <c>n</c> becomes
+    ///             <c>(float)(n · held / requested)</c>, one float step lower when that rounded up. Then the sum of the
+    ///             debits is not more than the cell holds.
     ///         </item>
     ///         <item>
-    ///             Each cell sums its mole changes per gas in double, in batch order. A credit also adds
-    ///             <c>n · Cv · (T_from − T_to)</c>, and a <see cref="Conduct" /> adds its heat. A credit creates a
-    ///             missing channel, in batch order.
+    ///             Each cell calculates the sum of its mole changes for each gas in double, in batch order. A credit
+    ///             also adds <c>n · Cv · (T_from − T_to)</c>, and a <see cref="Conduct" /> adds its heat. A credit
+    ///             makes a missing channel, in batch order.
     ///         </item>
     ///         <item>
     ///             Each chunk or page commits its cells on its own worker. A cell that moves gas stores
-    ///             <c>(float)(n + Δn)</c> on each gas whose net is not zero, and gets its heat capacity, temperature,
-    ///             pressure, and vacuum flag rebuilt as
-    ///             <see cref="AtmosChunkWriter.Apply" /> rebuilds them. A cell
-    ///             that only conducts gets the arithmetic of <see cref="AtmosChunkWriter.ApplyHeat" />.
+    ///             <c>(float)(n + Δn)</c> for each gas with a net that is not zero. Then the commit calculates its heat
+    ///             capacity, temperature, pressure, and vacuum flag again, as <see cref="AtmosChunkWriter.Apply" />
+    ///             does. A cell that only conducts gets the arithmetic of <see cref="AtmosChunkWriter.ApplyHeat" />.
     ///         </item>
     ///         <item>
-    ///             Each changed chunk or page advances its revision once. A sleeping chunk wakes when a cell that
-    ///             moves gas changed a stored amount or temperature, in chunk grid order, before the call returns. A
-    ///             cell that only conducts never wakes its chunk. A changed chunk that stays asleep advances
-    ///             <see cref="AtmosSolverChunk.SleepStamp" /> once. An awake chunk keeps its clear-on-wake
-    ///             fields. The same test cancels a sleep request of the running stage on the chunk.
+    ///             The revision of each changed chunk or page increases one time. A sleeping chunk wakes when a cell
+    ///             that moves gas changed a stored amount or temperature, in chunk grid order, before the call returns.
+    ///             A cell that only conducts does not wake its chunk. If a changed chunk stays asleep, it increases
+    ///             <see cref="AtmosSolverChunk.SleepStamp" /> one time. An awake chunk keeps its clear-on-wake fields.
+    ///             The same test cancels a sleep request of the running stage on the chunk.
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         A checked-mode throw during the commit closes the batch and its writers. A chunk or page that committed
-    ///         before the throw keeps its changes, without a revision advance or a wake.
+    ///         If checked mode throws during the commit, the batch and its writers close. A chunk or page that
+    ///         committed before the exception keeps its changes, without an increase of its revision or a wake.
     ///     </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied, default, or its tick has ended, the call is not on the callback thread, or a chunk
-    ///     writer is open on a chunk or page the batch changes. In checked mode, also a repair beyond rounding, or an
-    ///     overdraw beyond rounding in an <see cref="AtmosOverdraw.Fail" /> batch.
+    ///     The batch is applied or default, its tick is closed, the call is not on the callback thread, or a chunk
+    ///     writer is open on a chunk or page that the batch changes. In checked mode, a repair that is more than
+    ///     rounding also causes this exception, and so does an overdraw that is more than rounding in an
+    ///     <see cref="AtmosOverdraw.Fail" /> batch.
     /// </exception>
     public AtmosCommitDiagnostics Apply()
     {
@@ -442,9 +459,9 @@ public readonly struct AtmosTransferBatch
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Every record of a lane takes from the lane's source, so a lane names its source voxel by index. Appends
-///         check the cells and the amount, but not the tick, so a hot loop stays cheap. The lane throws
-///         <see cref="InvalidOperationException" /> after its batch is applied.
+    ///         All records of a lane start at the source of the lane, so a lane identifies its source voxel by index.
+    ///         The append methods examine the cells and the amount, but not the tick, so a hot loop uses little time.
+    ///         The lane throws <see cref="InvalidOperationException" /> after its batch is applied.
 ///     </para>
 ///     <para>
 ///         The amount rules are those of
@@ -467,21 +484,22 @@ public readonly struct AtmosTransferLane
     }
 
     /// <summary>
-    ///     Moves gas from a voxel of the lane's source to another cell.
+    ///     Moves gas from a voxel of the source of the lane to a different cell.
     /// </summary>
     /// <param name="fromVoxel">The source voxel or page cell. It must be air, or an allocated cell.</param>
     /// <param name="to">The cell that gets the gas.</param>
     /// <param name="gasId">The registered gas ID.</param>
     /// <param name="moles">The amount, in moles (mol).</param>
     /// <exception cref="ArgumentException">
-    ///     <paramref name="fromVoxel" /> is solid, void, or a free cell, or <paramref name="to" /> is default or from
-    ///     another tick or world.
+    ///     <paramref name="fromVoxel" /> is solid, void, or a free cell, or <paramref name="to" /> is default or from a
+    ///     different tick or world.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="fromVoxel" /> is outside the source, or <paramref name="gasId" /> is negative.
+    ///     <paramref name="fromVoxel" /> is not in the source, or <paramref name="gasId" /> is negative.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The lane's batch is applied or the lane is default. In checked mode, also a negative or non-finite amount.
+    ///     The batch of the lane is applied, or the lane is default. In checked mode, a negative or non-finite amount
+    ///     also causes this exception.
     /// </exception>
     public void Move(ushort fromVoxel, AtmosTransferCell to, int gasId, [Quantity("amount")] float moles)
     {
@@ -489,14 +507,14 @@ public readonly struct AtmosTransferLane
     }
 
     /// <summary>
-    ///     Removes gas from a voxel of the lane's source into a sink outside the world.
+    ///     Removes gas from a voxel of the source of the lane into a sink that is not in the world.
     /// </summary>
     /// <param name="fromVoxel">The source voxel or page cell.</param>
     /// <param name="gasId">The registered gas ID.</param>
     /// <param name="moles">The amount, in moles (mol).</param>
     /// <exception cref="ArgumentException"><paramref name="fromVoxel" /> is solid, void, or a free cell.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="fromVoxel" /> is outside the source, or <paramref name="gasId" /> is negative.
+    ///     <paramref name="fromVoxel" /> is not in the source, or <paramref name="gasId" /> is negative.
     /// </exception>
     /// <exception cref="InvalidOperationException">The same conditions as <see cref="Move" />.</exception>
     public void Vent(ushort fromVoxel, int gasId, [Quantity("amount")] float moles)
@@ -505,18 +523,19 @@ public readonly struct AtmosTransferLane
     }
 
     /// <summary>
-    ///     Moves heat from a voxel of the lane's source to another cell.
+    ///     Moves heat from a voxel of the source of the lane to a different cell.
     /// </summary>
     /// <param name="fromVoxel">The source voxel or page cell.</param>
-    /// <param name="to">The cell that gains the heat.</param>
-    /// <param name="heat">The heat, in joules (J). A negative value moves heat toward the source.</param>
+    /// <param name="to">The cell that gets the heat.</param>
+    /// <param name="heat">The heat, in joules (J). A negative value moves heat to the source.</param>
     /// <exception cref="ArgumentException">
-    ///     <paramref name="fromVoxel" /> is solid, void, or a free cell, or <paramref name="to" /> is default or from
-    ///     another tick or world.
+    ///     <paramref name="fromVoxel" /> is solid, void, or a free cell, or <paramref name="to" /> is default or from a
+    ///     different tick or world.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fromVoxel" /> is outside the source.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fromVoxel" /> is not in the source.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The lane's batch is applied or the lane is default. In checked mode, also a non-finite heat.
+    ///     The batch of the lane is applied, or the lane is default. In checked mode, a non-finite heat also causes
+    ///     this exception.
     /// </exception>
     public void Conduct(ushort fromVoxel, AtmosTransferCell to, [Quantity("energy64")] double heat)
     {

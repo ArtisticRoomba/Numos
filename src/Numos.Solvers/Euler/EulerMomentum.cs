@@ -9,24 +9,25 @@ using Numos.Maths;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     Holds the per-voxel momentum of the gas, which the <c>euler-flow</c> stage transports.
+///     Holds the per-voxel momentum of the gas, which the <c>euler-flow</c> stage moves.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each field is the momentum of the voxel's whole gas content, in kilogram metres per second, not a velocity.
-///         Adding gas at rest lowers the implied velocity without changing the stored value. Use
+///         Each field is the momentum of all the gas in the voxel, in kilogram metres per second, not a velocity. When
+///         gas at rest goes into the voxel, the implied velocity decreases, but the stored value does not change.
 ///         <see cref="GetVelocity(KilogramMetrePerSecond, KilogramMetrePerSecond, KilogramMetrePerSecond, Kilogram)" />
-///         or one of its overloads for the velocity.
+///         and its overloads give the velocity.
 ///     </para>
 ///     <para>
-///         A chunk without storage for a field has zero momentum along that axis. The stage creates the storage in a
-///         chunk when it first writes nonzero momentum there. A voxel that turns to vacuum loses its momentum. The
-///         stage treats momentum in a voxel without gas, or with a component that is not finite, as zero, and writes
-///         zero back.
+///         A chunk without storage for a field has zero momentum along that axis. The stage makes the storage in a
+///         chunk when it first writes nonzero momentum there. When a voxel becomes a vacuum, its momentum becomes zero.
+///         If a voxel has no gas, or has a momentum component that is not finite, the stage uses zero for its momentum
+///         and writes zero back.
 ///     </para>
 ///     <para>
 ///         Host code writes momentum with the recorded chunk data calls, such as
-///         <see cref="AtmosSimulation.SetChunkData{T}" /> on <see cref="Fields.X" />, so replay reproduces it.
+///         <see cref="AtmosSimulation.SetChunkData{T}" /> on <see cref="Fields.X" />, so a replay does the same writes
+///         again.
 ///     </para>
 /// </remarks>
 [ChunkComponent("numos/euler-flow/momentum", ClearOnVacuum = true)]
@@ -77,18 +78,20 @@ public partial struct EulerMomentum
     /// <param name="chunk">The chunk.</param>
     /// <param name="localVoxelIndex">The voxel's flat local index.</param>
     /// <returns>
-    ///     The velocity in metres per second. The mass is the sum of moles times molar mass over the voxel's finite,
-    ///     positive gas amounts, in channel order, with the molar masses of <see cref="AtmosSimulation.Config" />. A
-    ///     voxel without gas reads as zero.
+    ///     The velocity in metres per second. The method calculates the mass as the sum of moles times molar mass for
+    ///     each finite, positive gas quantity of the voxel, in channel order. It uses the molar masses of
+    ///     <see cref="AtmosSimulation.Config" />. A voxel without gas gives zero.
     /// </returns>
     /// <remarks>
     ///     The call reads a voxel snapshot and the three momentum fields one after another, each under the
-    ///     simulation's lock, so call it between ticks.
+    ///     simulation's lock, so you must call it between ticks.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
-    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">The simulation has no chunk at the position of the handle.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation is disposed.</exception>
     public static Vector3 GetVelocity(AtmosSimulation simulation, AtmosChunkHandle chunk, ushort localVoxelIndex)
     {
         ArgumentNullException.ThrowIfNull(simulation);
@@ -111,27 +114,27 @@ public partial struct EulerMomentum
     }
 
     /// <summary>
-    ///     Computes the bulk velocity of every voxel of a chunk snapshot.
+    ///     Calculates the bulk velocity of each voxel of a chunk snapshot.
     /// </summary>
     /// <param name="snapshot">
-    ///     A snapshot taken with <see cref="AtmosChunkSnapshotFields.Gases" /> and
+    ///     A snapshot that has the <see cref="AtmosChunkSnapshotFields.Gases" /> and
     ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" />.
     /// </param>
     /// <param name="config">
-    ///     The configuration that supplies the molar masses. Pass the editable <see cref="AtmosConfig" /> when the
-    ///     velocity should follow edits to it.
+    ///     The configuration that supplies the molar masses. With the editable <see cref="AtmosConfig" />, the velocity
+    ///     changes when you edit that configuration.
     /// </param>
     /// <param name="velocityX">Receives the x-velocity of each voxel, in metres per second.</param>
     /// <param name="velocityY">Receives the y-velocity of each voxel, in metres per second.</param>
     /// <param name="velocityZ">Receives the z-velocity of each voxel, in metres per second.</param>
     /// <returns>
-    ///     <see langword="false" /> when the snapshot holds no gas channels or no solver arrays. The spans are not
-    ///     written then.
+    ///     <see langword="false" /> when the snapshot was taken without the gas or solver-array fields. The method does
+    ///     not write the spans then.
     /// </returns>
     /// <remarks>
-    ///     A momentum field the chunk has no storage for counts as zero. The mass of each voxel is summed as in
-    ///     <see cref="GetVelocity(AtmosSimulation, AtmosChunkHandle, ushort)" />. The call copies each momentum array
-    ///     once.
+    ///     A momentum field the chunk has no storage for counts as zero. The method calculates the mass of each voxel
+    ///     as <see cref="GetVelocity(AtmosSimulation, AtmosChunkHandle, ushort)" /> does. The call copies each momentum
+    ///     array one time.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">A span is shorter than the snapshot's voxel count.</exception>
@@ -146,8 +149,8 @@ public partial struct EulerMomentum
     }
 
     /// <summary>
-    ///     Computes the bulk velocity of every voxel of a chunk snapshot, with the molar masses of a captured
-    ///     configuration. Use it for the configuration of a simulation or world, such as
+    ///     Calculates the bulk velocity of each voxel of a chunk snapshot, with the molar masses of a captured
+    ///     configuration. This overload is for the configuration of a simulation or world, such as
     ///     <see cref="AtmosSimulation.Config" />, which no later edit changes.
     /// </summary>
     /// <inheritdoc cref="TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" />

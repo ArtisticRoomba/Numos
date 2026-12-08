@@ -58,10 +58,11 @@ internal static class StateSymbols
     public static AttributeData? FindRange(ISymbol symbol) => symbol.FindAttribute(RangeMetadataName);
 
     /// <summary>
-    ///     Reads the bounds of a <c>[Range]</c>, or null when they are not numbers.
+    ///     Reads the limits of a <c>[Range]</c>. The result is null when the limits are not numbers.
     /// </summary>
     /// <remarks>
-    ///     The <c>Range(Type, string, string)</c> form parses its strings with the invariant culture.
+    ///     This method parses the strings of the <c>Range(Type, string, string)</c> constructor with the
+    ///     invariant culture.
     /// </remarks>
     public static StateRangeModel? ReadRange(AttributeData range)
     {

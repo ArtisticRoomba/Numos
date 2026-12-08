@@ -7,7 +7,7 @@ internal static partial class Locale
     /// </summary>
     /// <param name="key">The key of the string to get.</param>
     /// <returns>Localized fluent string.</returns>
-    /// <exception cref="ArgumentException">Neither the current culture nor <c>en</c> has the key.</exception>
+    /// <exception cref="ArgumentException">The current culture and <c>en</c> do not have the key.</exception>
     public static string GetString(string key)
     {
         return Format(key, EmptyCache);

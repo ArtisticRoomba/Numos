@@ -13,7 +13,7 @@ namespace Numos.Workbench;
 /// <param name="TypeName">The member type in C# spelling, such as `float` or `List&lt;int&gt;`.</param>
 /// <param name="Unit">The quantity alias the member is declared with, such as `Kelvin`, or <see langword="null" />.</param>
 /// <param name="CanWrite">
-///     Whether the session's setter for the owner accepts the member, such as
+///     <see langword="true" /> if the setter of the session for the owner accepts the member, such as
 ///     <see cref="WorkbenchSession.SetSolverState" /> or <see cref="WorkbenchSession.SetSolverConfigurationMember" />.
 /// </param>
 /// <param name="IsScalar">
@@ -32,8 +32,12 @@ namespace Numos.Workbench;
 /// <param name="Maximum">
 ///     The upper bound of the member's <c>[Range]</c> in the member's own unit, or <see langword="null" />.
 /// </param>
-/// <param name="MinimumIsExclusive">Whether <paramref name="Minimum" /> itself is out of range.</param>
-/// <param name="MaximumIsExclusive">Whether <paramref name="Maximum" /> itself is out of range.</param>
+/// <param name="MinimumIsExclusive">
+///     <see langword="true" /> if the value of <paramref name="Minimum" /> is out of range.
+/// </param>
+/// <param name="MaximumIsExclusive">
+///     <see langword="true" /> if the value of <paramref name="Maximum" /> is out of range.
+/// </param>
 /// <param name="ItemCount">
 ///     The element count of a collection member, or <see langword="null" /> for any other member. Tools show a
 ///     collection read-only.
@@ -71,7 +75,8 @@ public sealed record WorkbenchComponentState(string Key, IReadOnlyList<Workbench
 /// <param name="Interval">The declared interval in ticks, or zero.</param>
 /// <param name="IsAdded">Whether the project's pipeline holds the stage.</param>
 /// <param name="Configurations">
-///     The solver configuration keys the stage reads, from <see cref="Numos.API.AtmosSolverDescriptor.Configurations" />.
+///     The solver configuration keys the stage reads, from
+///     <see cref="Numos.API.AtmosSolverDescriptor.Configurations" />.
 /// </param>
 /// <param name="Description">The declared description, or <see langword="null" />.</param>
 public sealed record WorkbenchCatalogSolver(
@@ -89,8 +94,8 @@ public sealed record WorkbenchCatalogSolver(
 /// </summary>
 /// <param name="Key">The configuration key.</param>
 /// <param name="IsPresent">
-///     Whether the configuration holds an entry under <paramref name="Key" />. Without one, the stages that read the key
-///     use their defaults, and <paramref name="Members" /> shows the registered default value.
+///     <see langword="true" /> if the configuration holds an entry with <paramref name="Key" />. If it does not, the
+///     stages that read the key use their defaults, and <paramref name="Members" /> shows the registered default value.
 /// </param>
 /// <param name="Members">
 ///     The members in declaration order. The list is empty when no type is registered for the key, or when the entry
@@ -141,7 +146,7 @@ public static class WorkbenchStateValues
     }
 
     /// <summary>
-    ///     Checks a parsed value against the member's <c>[Range]</c>.
+    ///     Examines a parsed value against the <c>[Range]</c> of the member.
     /// </summary>
     /// <param name="member">The descriptor.</param>
     /// <param name="value">The value, as <see cref="TryParse" /> returns it.</param>
@@ -150,9 +155,9 @@ public static class WorkbenchStateValues
     ///     <see langword="null" />, is not a number, or the member has no range.
     /// </returns>
     /// <remarks>
-    ///     NaN is out of every range. A bound at <see cref="double.MaxValue" /> or <see cref="double.MinValue" />
-    ///     still rejects infinity. Numos does not enforce a <c>[Range]</c> itself, so the session runs this check before
-    ///     it writes or records an edit.
+    ///     NaN is out of all ranges. A bound at <see cref="double.MaxValue" /> or <see cref="double.MinValue" />
+    ///     rejects infinity. Numos does not apply a <c>[Range]</c>, so the session runs this check before it writes or
+    ///     records an edit.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="member" /> is <see langword="null" />.</exception>
     public static string? ValidateRange(AtmosStateMember member, object? value)

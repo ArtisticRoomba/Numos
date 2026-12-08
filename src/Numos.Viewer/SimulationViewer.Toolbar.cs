@@ -316,10 +316,10 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the options of the active voxel tool after the tool buttons: the classification and "Push gas out" for
-    ///     Paint room, the gas, amount, and temperature for Paint gas, the mode and faces for Paint faces, the value for Paint
-    ///     permeability, and the temperature and volume for Ignite. Each field shows its unit after it and its full
-    ///     name as a tooltip.
+    ///     Draws the fields of the active voxel tool after the tool buttons. Paint room has the classification and
+    ///     "Push gas out". Paint gas has the gas, the quantity, and the temperature. Paint faces has the mode and the
+    ///     faces. Paint permeability has the value. Ignite has the temperature and the volume. Each field shows its
+    ///     unit after it and its full name in a tooltip.
     /// </summary>
     /// <remarks>
     ///     The fields get the buttons' height, so the row keeps one baseline. The Selected voxels section in

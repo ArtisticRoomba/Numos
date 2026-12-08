@@ -26,8 +26,8 @@ internal sealed partial class AtmosKernel : IDisposable
     private long _chunkCollectionRevision;
 
     /// <summary>
-    ///     Gets the revision that advances when a chunk is registered or unregistered, and on every restore. Read it on
-    ///     the tick thread or under <see cref="StateGate" />.
+    ///     Gets the revision that increases when the kernel registers or unregisters a chunk, and at each restore. Read
+    ///     it on the tick thread or while you hold <see cref="StateGate" />.
     /// </summary>
     internal long ChunkCollectionRevision => _chunkCollectionRevision;
     [NumosIgnore]
@@ -38,8 +38,8 @@ internal sealed partial class AtmosKernel : IDisposable
     private AtmosConfigSnapshot _config = new AtmosConfig().CreateSnapshot();
     [NumosIgnore]
     private bool _isTickExecuting;
-    // The managed thread running a world tick, or 0 outside one. Only that thread holds StateGate while it is set,
-    // and no thread has id 0, so a thread that reads its own id here is the tick thread.
+    // The managed thread that runs a world tick, or 0 when no tick runs. While this field is not 0, only that thread
+    // holds StateGate. No thread has id 0, so a thread that reads its own id here is the tick thread.
     [NumosIgnore]
     private int _worldTickThreadId;
     [NumosIgnore]
@@ -59,8 +59,8 @@ internal sealed partial class AtmosKernel : IDisposable
     }
 
     /// <summary>
-    ///     Gets the clock that this kernel's chunks advance. The world passes its own, so every simulation of a world
-    ///     shares one.
+    ///     Gets the clock that the chunks of this kernel increase. The world gives its own clock, so all simulations of
+    ///     a world use the same clock.
     /// </summary>
     internal ChunkLifecycleClock LifecycleClock { get; }
 
@@ -70,7 +70,7 @@ internal sealed partial class AtmosKernel : IDisposable
     internal object StateGate { get; } = new();
 
     /// <summary>
-    ///     Gets the solver data and the applied configuration that it was built from.
+    ///     Gets the solver data and the applied configuration that the solver data comes from.
     /// </summary>
     internal AtmosSolverConfigSnapshot CurrentTickConfig { get; } = new();
 

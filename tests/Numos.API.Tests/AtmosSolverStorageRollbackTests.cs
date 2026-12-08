@@ -215,9 +215,9 @@ public sealed class AtmosSolverStorageRollbackTests
     }
 
     /// <summary>
-    ///     A <c>GetChunkField</c> call for a rollback field advances the revision, so a conditional snapshot at the
-    ///     old version sees the write made through the array it returned. An array kept past a snapshot does not
-    ///     advance it again, which is why the docs tell the host to call again for each batch of writes.
+    ///     A <c>GetChunkField</c> call for a rollback field advances the revision. Thus a conditional snapshot at the
+    ///     old version sees the write through the returned array. An array kept past a snapshot does not advance it
+    ///     again. For this reason, the docs tell the host to call again for each batch of writes.
     /// </summary>
     [Test]
     public void ConditionalSnapshots_SeeWritesThroughEachDangerousCall()

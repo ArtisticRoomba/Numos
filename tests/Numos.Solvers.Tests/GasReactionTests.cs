@@ -54,7 +54,8 @@ public class GasReactionTests
     }
 
     /// <summary>
-    ///     Adds gas at a temperature to every listed voxel through one writer, as gas that arrives from outside.
+    ///     Adds gas at a temperature to voxels 0 to <paramref name="voxelCount" /> - 1 through one writer, as gas that
+    ///     arrives from outside.
     /// </summary>
     private static void InjectInStage(
         AtmosWorldSolverContext context, AtmosSolverChunk chunk, int voxelCount, int gasId, float moles,
@@ -377,12 +378,11 @@ public class GasReactionTests
         injections.Seed(harness);
         harness.Run((context, solverChunk) =>
         {
-            //run reactions. wheeeeee
             var tables = ReactionTables.Create(context.Config);
             for (float i = 0; i < 10; i += 0.125f)
                 solver.ProcessChunk(solverChunk, tables, 0.125f, totalReactions);
 
-            //sum reaction amounts
+            // The loop sums the moles of each gas and makes sure that no voxel holds NaN.
             for (int channel = 0; channel < solverChunk.ColumnCount; channel++)
             {
                 float[] moles = solverChunk.ColumnMoles(channel).ToArray();
@@ -454,7 +454,7 @@ public class GasReactionTests
         using var harness = new SingleChunkHarness(config);
         float[] feedback = [0];
         // Seed an ignition-temperature spark. The reaction has a real activation energy (146.4 kJ/mol), so at room
-        // temperature it won't proceed at any meaningful rate.
+        // temperature it does not proceed at any meaningful rate.
         var injections = new UnitInjections(64, 2);
         for (ushort i = 0; i < 64; i++)
         {
@@ -475,8 +475,9 @@ public class GasReactionTests
             }
 
             Assert.That(solverChunk.ColumnCount, Is.EqualTo(3));
-            // Regression guard. A broken energy-temperature round trip once sent this to ~7.9e23 K, then to NaN the
-            // moment the reaction fired, instead of settling on a plausible flame temperature.
+            // This assertion is a regression guard. A broken energy-temperature round trip once sent this temperature
+            // to ~7.9e23 K, then to NaN when the reaction fired. The temperature did not settle on a plausible flame
+            // temperature.
             Assert.That(solverChunk.Temperature[0], Is.InRange(1f, 5000f));
         });
 
@@ -484,11 +485,11 @@ public class GasReactionTests
     }
 
     /// <summary>
-    ///     <see cref="ReactionSolver.ProcessChunk{TCells}" /> picks between a parallel and a fully sequential write-back based on
-    ///     <c>awakeChunkCount</c>. This test reruns the <see cref="MixingWater" /> scenario once on each branch. Water
-    ///     synthesis creates a gas channel the chunk didn't start with. The two chunks must end bit-identical. The parallel
-    ///     branch's channel pre-create pass keeps the channel-append order the same as the sequential branch. That order sets
-    ///     the floating-point summation order of every later commit.
+    ///     <see cref="ReactionSolver.ProcessChunk{TCells}" /> picks between a parallel and a fully sequential
+    ///     write-back based on <c>awakeChunkCount</c>. This test reruns the <see cref="MixingWater" /> scenario once on
+    ///     each branch. Water synthesis creates a gas channel that the chunk did not start with. The two chunks must
+    ///     end bit-identical. The parallel branch's channel pre-create pass keeps the channel-append order the same as
+    ///     the sequential branch. That order sets the floating-point summation order of every later commit.
     /// </summary>
     [Test]
     public void ProcessChunk_ParallelWriteBackMatchesSequential_WhenReactionCreatesANewChannel()
@@ -534,8 +535,8 @@ public class GasReactionTests
             SolverConfigurations = [new GasReactionConfig(standardReactions: [waterSynthesis])]
         };
 
-        // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 always takes the parallel
-        // branch, because a real chunk count is never below 1. Neither depends on the machine's core count.
+        // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 takes the parallel branch
+        // only when there are two or more workers. With one worker, the two runs take the same branch.
         ChunkState RunIgnitedChunk(int awakeChunkCount, float[] feedback)
         {
             var solver = new ReactionSolver();
@@ -886,8 +887,8 @@ public class GasReactionTests
     /// <summary>
     ///     With no Fuel, the limiter scales the reaction to zero, so the moles do not change and no heat is released.
     ///     The sleeping chunk must keep its temperature, pressure, and revision. This guards against the write-back
-    ///     that recomputed every reacted voxel's temperature as <c>E / C</c>, which drifted the temperature of a
-    ///     sleeping chunk by rounding on every run and left its pressure stale.
+    ///     that recomputed every reacted voxel's temperature as <c>E / C</c>. That write-back drifted the temperature
+    ///     of a sleeping chunk by rounding on every run and left its pressure stale.
     /// </summary>
     [Test]
     public void SpentMixtureInSleepingChunk_IsNotRewritten()

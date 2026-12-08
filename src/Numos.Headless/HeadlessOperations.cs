@@ -81,8 +81,8 @@ internal sealed partial class HeadlessOperations
     /// <remarks>
     ///     <see cref="HeadlessRequest" /> is one flat type, so the serializer cannot know which properties are for
     ///     which operation. The command table has a list of them for each operation. A property that is not in the list
-    ///     causes an error, also when its value is <c>null</c>. That check runs before the project check, so for a
-    ///     request with a property that the operation does not read, the first error is the schema problem.
+    ///     causes an error, also when its value is <c>null</c>. That check runs before the project check. As a result,
+    ///     for a request with a property that the operation does not read, the first error is the schema problem.
     /// </remarks>
     internal CommandExecution Execute(HeadlessRequest request, JsonElement root)
     {
@@ -130,7 +130,8 @@ internal sealed partial class HeadlessOperations
     ///     A row contains the properties that its handler reads, and also the properties that helper methods read from
     ///     the request. A property that is missing from a row causes an error in correct scripts. When a row has a
     ///     property that the handler does not read, the operation accepts that property in a request and ignores it.
-    ///     When the table loads, the <see cref="Dictionary{TKey,TValue}" /> rejects a name that occurs two times.
+    ///     When this method builds the table, the <see cref="Dictionary{TKey,TValue}" /> rejects a name that occurs two
+    ///     times.
     /// </remarks>
     private static Dictionary<string, Command> CreateCommands()
     {
@@ -391,7 +392,7 @@ internal sealed partial class HeadlessOperations
             gases.Add((properties, ReadGasComponents(gas, properties.Name)));
         }
 
-        // The edits change the configuration before the world first applies it, so the timeline records no change.
+        // The edits change the configuration before the session starts the timeline, so the timeline records no change.
         _session.CreateProject(
             options,
             config =>
@@ -420,7 +421,7 @@ internal sealed partial class HeadlessOperations
         return rate;
     }
 
-    /// <returns>A registered layout name, or <see langword="null" /> when the request names none.</returns>
+    /// <returns>A registered layout name, or <see langword="null" /> when the request has no layout name.</returns>
     /// <exception cref="HeadlessRequestException">No layout has the name.</exception>
     private static string? ParseLayout(HeadlessRequest request)
     {

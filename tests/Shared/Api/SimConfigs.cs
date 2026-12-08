@@ -21,7 +21,7 @@ internal static class SimConfigs
         {
             DefaultTemperatureFallback = DefaultTemperature,
             DefaultMolarHeatCapacityAtConstantVolume = 1f,
-            // Preserve the historical reduced-pressure scale in solver tests while production defaults use SI.
+            // A voxel volume of R gives the reduced-pressure scale P = n·T in solver tests. Production defaults use SI.
             VoxelVolume = AtmosPhysicalConstants.MolarGasConstant,
             SaturationReferencePressure = 1000f,
             GasRegistry =
@@ -41,8 +41,8 @@ internal static class SimConfigs
     }
 
     /// <summary>
-    ///     One gas named <c>TestGas</c> with Cv = 20 and bulk flow, diffusion, and conduction all off, for tests that
-    ///     care about pipeline and replay plumbing rather than transport.
+    ///     One gas named <c>TestGas</c> with Cv = 20, and bulk flow, diffusion, and conduction off. Tests use it when
+    ///     they examine the pipeline and replay, not transport.
     /// </summary>
     internal static AtmosConfig CreateNoTransportConfig()
     {

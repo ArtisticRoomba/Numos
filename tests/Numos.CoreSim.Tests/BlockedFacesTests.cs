@@ -8,9 +8,9 @@ using Numos.Maths;
 namespace Numos.CoreSim.Tests;
 
 /// <summary>
-///     The blocked-face field of a chunk: only air voxels carry a mask, the restricted-voxel count follows every write,
-///     and a change wakes the chunks whose shared faces it changed. Each kernel test starts from a 4x4x4 chunk at the
-///     origin and its six face neighbours, all asleep.
+///     These tests cover the blocked-face field of a chunk. Only air voxels carry a mask, and the restricted-voxel
+///     count follows every write. A change wakes the chunks whose shared faces it changed. Each kernel test starts from
+///     a 4x4x4 chunk at the origin and its six face neighbours, all asleep.
 /// </summary>
 [TestFixture]
 public sealed class BlockedFacesTests
@@ -164,8 +164,8 @@ public sealed class BlockedFacesTests
         Assert.That(kernel.GetBlockedFaces(Int3.Zero, chunk.GetIndex(1, 1, 1)), Is.EqualTo(VoxelFaces.None));
     }
 
-    // Each path that turns air voxels solid or void must reset their masks, or a stage would read a stale mask on a
-    // wall and the restore check would reject the next checkpoint.
+    // Each path that turns air voxels solid or void must reset their masks. Or else a stage would read a stale mask on
+    // a wall, and the restore check would reject the next checkpoint.
     [TestCase("chunk")]
     [TestCase("boundary")]
     [TestCase("box")]
@@ -281,7 +281,7 @@ public sealed class BlockedFacesTests
         var box = CreateSleepingKernel();
         var direct = CreateSleepingKernel();
 
-        // Voxels (0..1, 2, 2). Only (0, 2, 2) sits on a chunk face, -X, and its -X bit changes.
+        // The box holds the voxels (0..1, 2, 2). Only (0, 2, 2) sits on a chunk face, -X, and its -X bit changes.
         box.EditVoxelBox(FacesBox(new Int3(0, 2, 2), new Int3(1, 2, 2), VoxelFaces.NegX | VoxelFaces.PosY));
         direct.SetVoxelBlockedFaces(Int3.Zero, 0, 2, 2, VoxelFaces.NegX | VoxelFaces.PosY);
         direct.SetVoxelBlockedFaces(Int3.Zero, 1, 2, 2, VoxelFaces.NegX | VoxelFaces.PosY);

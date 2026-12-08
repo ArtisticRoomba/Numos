@@ -5,38 +5,41 @@ using Numos.Maths;
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Moves the gas of the air voxels that a classification edit turns solid into the first ring of voxels around
-///     them, for <see cref="GasDisplacement.Displace" />. The kernel owns one instance and reuses its buffers.
+///     Moves the gas of the air voxels that a classification edit changes to solid into the first ring of voxels around
+///     them, for <see cref="GasDisplacement.Displace" />. The kernel owns one instance and uses its buffers again for
+///     each edit.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         One edit runs <see cref="Begin" />, then <see cref="AddEditedVoxel" /> for every voxel the edit covers, then
-///         <see cref="Gather" />, all before any voxel changes. The kernel then stores the classification, which
-///         deletes the sources' gas, and calls <see cref="Deposit" />. An edit can cover several chunks, so the voxels
-///         of one chunk never receive gas from a region that a later chunk of the same edit fills.
+///         One edit runs <see cref="Begin" />, then <see cref="AddEditedVoxel" /> for each voxel that the edit
+///         includes, then <see cref="Gather" />, before a voxel changes. The kernel then stores the classification,
+///         which deletes the gas of the sources, and calls <see cref="Deposit" />. An edit can include more than one
+///         chunk. Because Gather runs first, the voxels of one chunk do not receive gas from a region that a later
+///         chunk of the same edit fills.
 ///     </para>
 ///     <para>
-///         Gather reads only the state before the edit, so replay reruns the edit from the recorded mode. Sources,
+///         Gather reads only the state before the edit, so replay runs the edit again from the recorded mode. Sources,
 ///         regions, receivers and the deposit order are canonical: chunk position by <see cref="Int3.CompareXYZ" />,
-///         then voxel index. No sum depends on the order of a dictionary or of the calls to
-///         <see cref="AddEditedVoxel" />.
+///         then voxel index. The order of a dictionary or of the calls to <see cref="AddEditedVoxel" /> has no effect
+///         on a sum.
 ///     </para>
 /// </remarks>
 internal sealed class ClassificationDisplacement
 {
     private const string StageName = "classification";
 
-    // One edit over a huge region grows the scratch to its size. Release drops a buffer longer than MaxRetainedEntries.
-    // Once more than MaxRetainedMarks chunks hold voxel marks, it drops the marks of every chunk that the last edit did
-    // not touch, and all marks when that edit touched more. A large edit therefore does not pin its memory for the
-    // kernel's lifetime, and repeated small edits in the same chunks allocate nothing.
+    // One edit of a large region makes the scratch as large as that region. Release discards a buffer longer than
+    // MaxRetainedEntries. When more than MaxRetainedMarks chunks hold voxel marks, Release discards the marks of each
+    // chunk that the last edit did not touch. If that edit touched more chunks, Release discards all marks. Thus a
+    // large edit does not keep its memory for the life of the kernel, and a sequence of small edits in the same chunks
+    // allocates nothing.
     private const int MaxRetainedEntries = 4096;
     private const int MaxRetainedMarks = 64;
 
     private readonly ChunkCommit _commit = new();
 
-    // Indexed by AtmosChunk.DenseId. A voxel is in the current edit when its stamp equals _generation. Its slot is then
-    // its position in _sources, or -1 when it is in the edit but is not air.
+    // The index is AtmosChunk.DenseId. A voxel is in the current edit when its stamp is the same as _generation. Its
+    // slot is then its position in _sources, or -1 when it is in the edit but is not air.
     private int[]?[] _stamps = [];
     private int[]?[] _slots = [];
     private int[] _markGenerations = [];
@@ -62,13 +65,13 @@ internal sealed class ClassificationDisplacement
     private Mole[] _deltas = [];
 
     /// <summary>
-    ///     The number of chunks that hold voxel marks, and the length of the source buffer. Tests read it to check the
-    ///     retention limits.
+    ///     The number of chunks that hold voxel marks, and the length of the source buffer. Tests read it to examine
+    ///     the retention limits.
     /// </summary>
     internal (int MarkedChunks, int SourceCapacity) RetainedScratch => (_retainedMarks, _sources.Length);
 
     /// <summary>
-    ///     Starts a new edit and forgets the previous one.
+    ///     Starts a new edit and discards the data of the last edit.
     /// </summary>
     internal void Begin()
     {
@@ -88,8 +91,8 @@ internal sealed class ClassificationDisplacement
     }
 
     /// <summary>
-    ///     Adds one voxel that the edit covers. An air voxel becomes a source. A voxel of any classification is
-    ///     excluded from the receivers.
+    ///     Adds one voxel that the edit includes. An air voxel becomes a source. No voxel of the edit can become a
+    ///     receiver, for all classifications.
     /// </summary>
     /// <param name="chunk">A registered chunk.</param>
     /// <param name="index">The voxel's flat index. A second call for the same voxel does nothing.</param>
@@ -113,9 +116,12 @@ internal sealed class ClassificationDisplacement
     }
 
     /// <summary>
-    ///     Pools the sources' gas by region and finds each region's receivers, from the state before the edit.
+    ///     Collects the gas of the sources into one pool for each region and finds the receivers of each region, from
+    ///     the state before the edit.
     /// </summary>
-    /// <param name="chunks">The registered chunks of the simulation. A face into a missing chunk has no receiver.</param>
+    /// <param name="chunks">
+    ///     The registered chunks of the simulation. A face into a missing chunk has no receiver.
+    /// </param>
     /// <param name="config">The applied configuration.</param>
     internal void Gather(IReadOnlyDictionary<Int3, AtmosChunk> chunks, AtmosConfigSnapshot config)
     {
@@ -135,8 +141,9 @@ internal sealed class ClassificationDisplacement
             _parent[source] = source;
         }
 
-        // Two sources join when the face between them is open. A face to a voxel outside the edit makes that voxel a
-        // receiver of the source's region. Voxels in the edit that are not air join nothing and receive nothing.
+        // Two sources are in the same region when the face between them is open. A face to a voxel outside the edit
+        // makes that voxel a receiver of the region of the source. Voxels in the edit that are not air connect to no
+        // source and receive no gas.
         for (int source = 0; source < sourceCount; source++)
         {
             Source entry = sources[source];
@@ -169,8 +176,8 @@ internal sealed class ClassificationDisplacement
             }
         }
 
-        // Each region takes the number of its first source in canonical order, because the root of a union is always
-        // the smaller source.
+        // Each region gets the number of its first source in canonical order, because the root of a union is always the
+        // smaller source.
         _regionCount = 0;
         for (int source = 0; source < sourceCount; source++)
         {
@@ -186,14 +193,14 @@ internal sealed class ClassificationDisplacement
     }
 
     /// <summary>
-    ///     Shares each region's pooled gas among its air receivers, after the kernel has stored the classification.
+    ///     Divides the pooled gas of each region between its air receivers, after the kernel stores the classification.
     /// </summary>
     /// <param name="config">The applied configuration.</param>
     /// <remarks>
     ///     Each receiver chunk gets one commit, in canonical chunk order, with the arithmetic of
     ///     <see cref="ChunkCommit.ApplyVoxel" />. A chunk that receives gas wakes, or resets its clear-on-wake fields
-    ///     when it is awake, and advances its revision. A void receiver's share is dropped, and a region without
-    ///     receivers keeps nothing.
+    ///     when it is awake, and increases its revision. The deposit discards the share of a void receiver, and a
+    ///     region without receivers keeps no gas.
     /// </remarks>
     internal void Deposit(AtmosConfigSnapshot config)
     {
@@ -236,8 +243,8 @@ internal sealed class ClassificationDisplacement
             {
                 GasChannel gas = chunk.ActiveGases[channel];
                 Mole moles = gas.Moles[entry.Index];
-                // A channel of a gas that the registry no longer holds has no pool slot, so its gas is deleted, as
-                // DepositToChunk gives such a channel nothing.
+                // A channel of a gas that the registry does not hold has no pool slot, so this loop deletes its gas.
+                // DepositToChunk also gives such a channel no gas.
                 if (!(moles > 0f) || gas.GasId >= gasCount)
                     continue;
 
@@ -250,7 +257,8 @@ internal sealed class ClassificationDisplacement
     }
 
     /// <summary>
-    ///     Sorts the contacts by receiver and region, and sums the face factors of each receiver of each region.
+    ///     Sorts the contacts by receiver and region, and calculates the sum of the face factors for each receiver of
+    ///     each region.
     /// </summary>
     private void MergeContacts()
     {
@@ -259,7 +267,7 @@ internal sealed class ClassificationDisplacement
         for (int contact = 0; contact < contacts.Length; contact++)
             contacts[contact].Region = region[contacts[contact].SourceSlot];
 
-        // The key is unique, because a receiver meets one source through each of its faces.
+        // The key is unique, because a receiver touches one source through each of its faces.
         contacts.Sort(static (left, right) =>
         {
             int comparison = CompareVoxels(left.Chunk, left.Index, right.Chunk, right.Index);
@@ -337,10 +345,10 @@ internal sealed class ClassificationDisplacement
                 if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[entry.Index]) || !(poolHeatCapacity > 0d))
                     continue;
 
-                // The gas arrives at the pool's mean temperature. Relative to the receiver's old temperature it
-                // carries ΔE = Σ Δn · Cv · (T_in − T_old), so the commit stores T = T_old + ΔE / C, the mix at constant
-                // volume. T_old is the temperature the commit validates, so the energy is exact also for a vacuum
-                // receiver with a stale temperature.
+                // The gas gets to the receiver at the mean temperature of the pool. Relative to the previous
+                // temperature of the receiver, it adds ΔE = Σ Δn · Cv · (T_in − T_old), so the commit stores T = T_old
+                // + ΔE / C, the mixture at constant volume. T_old is the temperature that the commit validates, so the
+                // energy is correct also for a vacuum receiver with a temperature that is not current.
                 Kelvin64 inflowTemperature = _poolEnergy[region] / poolHeatCapacity;
                 Kelvin storedTemperature = chunk.Temperature[entry.Index];
                 Kelvin oldTemperature = FloatMath.IsFinitePositive(storedTemperature)
@@ -438,8 +446,8 @@ internal sealed class ClassificationDisplacement
         return stamps;
     }
 
-    // Drops the chunk references, so a chunk that is unregistered later is not kept alive, and trims the scratch to the
-    // retention limits.
+    // Removes the chunk references, so the scratch does not keep a chunk that the kernel unregisters later. Also cuts
+    // the scratch to the retention limits.
     private void Release()
     {
         Array.Clear(_sources, 0, _sourceCount);

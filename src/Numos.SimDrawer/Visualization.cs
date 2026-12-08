@@ -215,7 +215,7 @@ public readonly struct VoxelGasData
         if (_channels == null || (uint)channel >= (uint)_channels.Length)
             throw new ArgumentOutOfRangeException(nameof(channel));
 
-        // Frame data is unannotated float, so the quantity check ends at the snapshot read.
+        // The frame data is float with no quantity annotation, so the quantity check stops at the snapshot read.
 #pragma warning disable QNT004
         return _channels[channel].Moles[_localIndex];
 #pragma warning restore QNT004
@@ -272,13 +272,13 @@ public readonly record struct VoxelSample(
     public float DensityGradient { get; init; } = float.NaN;
 
     /// <summary>
-    ///     Gets the faces the voxel blocks by its own mask. <see cref="VoxelFaces.None" /> unless the frame requires
-    ///     <see cref="VisualizationDataRequirements.BlockedFaces" />.
+    ///     Gets the blocked faces in the voxel's own mask. The value is <see cref="VoxelFaces.None" /> if the frame
+    ///     does not include <see cref="VisualizationDataRequirements.BlockedFaces" />.
     /// </summary>
     public VoxelFaces BlockedFaces { get; init; }
 
     /// <summary>
-    ///     Gets the voxel's permeability, in (0, 1]. NaN unless the frame requires
+    ///     Gets the voxel's permeability, in (0, 1]. The value is NaN if the frame does not include
     ///     <see cref="VisualizationDataRequirements.Permeability" />.
     /// </summary>
     public float Permeability { get; init; } = float.NaN;
@@ -328,8 +328,8 @@ public enum VisualizationDataRequirements
     /// </summary>
     Permeability = 1 << 7,
     /// <summary>
-    ///     Requires every gas-state field. It leaves out <see cref="BlockedFaces" /> and <see cref="Permeability" />,
-    ///     which a visualization or an overlay asks for by name.
+    ///     Requires all gas-state fields. It does not include <see cref="BlockedFaces" /> and
+    ///     <see cref="Permeability" />, which a visualization or an overlay must add by name.
     /// </summary>
     All = Temperature | Pressure | Gases | Velocity | Density | DensityGradient
 }
@@ -360,7 +360,7 @@ public enum VisualizationRangeSource
     /// </summary>
     DensityGradientFromZero,
     /// <summary>
-    ///     Spans 0 to 1, for a fraction such as the permeability.
+    ///     Uses the range 0 to 1, for a fraction such as the permeability.
     /// </summary>
     UnitInterval
 }

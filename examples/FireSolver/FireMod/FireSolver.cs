@@ -212,7 +212,7 @@ public sealed partial class FireSolver : IAtmosWorldSolver
             return;
 
         // The oxidizer leaves at the voxel's temperature and the heat of combustion stays, so the commit computes the
-        // new heat capacity and temperature, and keeps the pressure current.
+        // new heat capacity and temperature. The commit also keeps the pressure current.
         AtmosChunkWriter writer = chunk.BeginWrite([]);
         writer.ApplyVoxel(voxel, oxidizerId, -consumed, consumed * (double)heatPerMole);
         writer.Complete();

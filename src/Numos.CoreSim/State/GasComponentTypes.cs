@@ -100,7 +100,8 @@ public sealed class GasComponentTypes
     }
 
     /// <summary>
-    ///     Gets <see langword="true" /> if a type is registered with <paramref name="key" />.
+    ///     Gets <see langword="true" /> if a load can read <paramref name="key" />: one type is registered with it, and
+    ///     no second type claims it.
     /// </summary>
     /// <param name="key">The component key.</param>
     /// <returns><see langword="true" /> if a load can read components saved with <paramref name="key" />.</returns>
@@ -110,7 +111,7 @@ public sealed class GasComponentTypes
     }
 
     /// <summary>
-    ///     Gets the member descriptors of the type registered under <paramref name="key" />.
+    ///     Gets the member descriptors of the type registered with <paramref name="key" />.
     /// </summary>
     /// <param name="key">The component key.</param>
     /// <param name="members">
@@ -127,7 +128,7 @@ public sealed class GasComponentTypes
     }
 
     /// <summary>
-    ///     Creates an entry that holds the default value of the component registered under <paramref name="key" />:
+    ///     Makes an entry that holds the default value of the component registered with <paramref name="key" />:
     ///     <c>new T()</c> of its struct.
     /// </summary>
     /// <param name="key">The component key.</param>
@@ -149,7 +150,7 @@ public sealed class GasComponentTypes
     /// <summary>
     ///     Reads the component saved with <paramref name="key" /> after it examines the schema fingerprint.
     /// </summary>
-    /// <param name="key">The key the data was saved under.</param>
+    /// <param name="key">The key of the saved data.</param>
     /// <param name="fingerprint">The schema fingerprint saved with the data.</param>
     /// <param name="reader">The reader, positioned at the component's state.</param>
     /// <returns>The component entry.</returns>
@@ -157,7 +158,9 @@ public sealed class GasComponentTypes
     /// <exception cref="InvalidDataException">
     ///     The data is malformed, or the registered type has a different schema fingerprint.
     /// </exception>
-    /// <exception cref="InvalidOperationException">Two types claim <paramref name="key" /> and none is chosen.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Two types claim <paramref name="key" />, and no registry selects one.
+    /// </exception>
     internal GasComponentEntry Read(string key, ulong fingerprint, ref StateReader reader)
     {
         if (!_entries.TryGetValue(key, out Entry? entry))
@@ -193,7 +196,7 @@ public sealed class GasComponentTypes
     }
 
     /// <summary>
-    ///     Gets the entry that a load would use for <paramref name="key" />, or <see langword="null" /> when none is
+    ///     Gets the entry that a load uses for <paramref name="key" />, or <see langword="null" /> when no type is
     ///     registered or two types claim the key.
     /// </summary>
     private Entry? Find(string key)

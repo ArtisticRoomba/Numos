@@ -6,33 +6,34 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     The species diffusion pass of the <c>euler-flow</c> stage: the legacy intra-chunk kernel over every active
-///     chunk's written-back fields, then the same exchange across the faces between active chunks.
+///     The species diffusion pass of the <c>euler-flow</c> stage: the legacy intra-chunk kernel on the written-back
+///     fields of each active chunk, then the same exchange across the faces between active chunks.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The sweeps move species only with the bulk flow, so two gases at equal pressure on either side of a
-///         doorway would never mix without this pass. Inside a chunk it is <see cref="SpeciesDiffusionKernel" />
-///         run on the chunk fields after the write-back, so a chunk at rest diffuses bit for bit what the
-///         <c>advection</c> stage would. Diffusion swaps species at equal pressure and carries no bulk momentum, so
-///         the momentum arrays are left alone. <see cref="SpeciesDiffusionKernel.ApplyDeltas" /> rebuilds
-///         temperature, heat capacity, and pressure.
+///         The sweeps move species only with the bulk flow. Without this pass, two gases at equal pressure on the two
+///         sides of a doorway do not mix. In a chunk, the pass runs <see cref="SpeciesDiffusionKernel" /> on the chunk
+///         fields after the write-back. Thus, a chunk at rest diffuses the same bits as the <c>advection</c> stage.
+///         Diffusion interchanges species at equal pressure and moves no bulk momentum, so the pass does not change the
+///         momentum arrays. <see cref="SpeciesDiffusionKernel.ApplyDeltas" /> calculates the temperature, heat
+///         capacity, and pressure again.
 ///     </para>
 ///     <para>
-///         Faces between chunks are handled the way the sweeps handle them: for every open face between two
-///         active chunks, both sides evaluate the per-source amount of both cells from the same live fields, and
-///         each applies the net to its own cell. The two evaluations are the same bits and
-///         <c>fl(x − y) = −fl(y − x)</c>, so the mole exchange is exactly antisymmetric without a reserve-and-merge
-///         pass. The energy is not one shared face term. Cell A adds <c>q_B · Cv · (T_B − T_A)</c> and cell B adds
-///         <c>q_A · Cv · (T_A − T_B)</c>, so the energy balance holds through each cell's new heat capacity, up to
-///         the float rounding of its new temperature. A face into a chunk that is not active exchanges nothing and
-///         does not wake it. A void voxel across a chunk face is a sink, as it is inside a chunk.
+///         The pass uses the procedure of the sweeps for faces between chunks. For each open face between two active
+///         chunks, the two sides calculate the per-source quantity of the two cells from the same live fields. Each
+///         side applies the net to its own cell. The two calculations give the same bits, and <c>fl(x − y) = −fl(y −
+///         x)</c>, so the mole exchange is fully antisymmetric without a reserve-and-merge pass. The energy is not one
+///         shared face term. Cell A adds <c>q_B · Cv · (T_B − T_A)</c>, and cell B adds <c>q_A · Cv · (T_A − T_B)</c>.
+///         The energy balance stays correct through the new heat capacity of each cell, with a maximum error of the
+///         float rounding of its new temperature. The pass does no exchange across a face into a chunk that is not
+///         active, and does not wake that chunk. A void voxel across a chunk face is a sink, as it is in a chunk.
 ///     </para>
 ///     <para>
-///         The face amounts are computed for every chunk before any chunk applies them, because the cells a chunk
-///         writes are the cells its neighbour reads. Each phase runs in parallel over the active chunks: compute
-///         writes only its own chunk's record buffer and apply only its own chunk's cells, so neither depends on
-///         which worker runs what. Boundary work is a surface, so it is not tiled below one item per chunk.
+///         The pass calculates the face quantities for all chunks before a chunk applies them, because the cells that a
+///         chunk writes are the cells that its neighbour reads. Each phase runs in parallel on the active chunks. The
+///         compute phase writes only the record buffer of its own chunk, and the apply phase writes only the cells of
+///         its own chunk. Thus, the result does not change with the worker that runs each item. The boundary work is on
+///         a surface, so the pass does not divide it into tiles smaller than one item for each chunk.
 ///     </para>
 /// </remarks>
 internal static class EulerSpeciesDiffusion
@@ -95,8 +96,8 @@ internal static class EulerSpeciesDiffusion
     }
 
     /// <summary>
-    ///     Prepares the kernel's retained scratch for one chunk, sized for the channel count after the write-back,
-    ///     and opens the chunk's writer.
+    ///     Prepares the kept scratch data of the kernel for one chunk, with the size for the channel count after the
+    ///     write-back, and opens the writer of the chunk.
     /// </summary>
     private static void Initialize(EulerChunkWorkspace workspace)
     {
@@ -119,27 +120,27 @@ internal static class EulerSpeciesDiffusion
     }
 
     /// <summary>
-    ///     Fills the neighbour kinds, indices, and counts of one tile of voxels from the face masks.
+    ///     Fills the neighbour types, indices, and counts of one tile of voxels from the face masks.
     /// </summary>
     /// <param name="chunk">The chunk that owns the tile.</param>
     /// <param name="openMask">The open-face bits that <see cref="EulerFaceTopology.Build" /> filled for the tick.</param>
     /// <param name="voidMask">The void-face bits that <see cref="EulerFaceTopology.Build" /> filled for the tick.</param>
-    /// <param name="diffusion">The workspace that receives the kinds, indices, and counts.</param>
+    /// <param name="diffusion">The workspace that receives the types, indices, and counts.</param>
     /// <param name="start">The first active-air index of the tile.</param>
     /// <param name="length">The number of active-air indices in the tile.</param>
     /// <remarks>
     ///     <para>
-    ///         An open bit is an air neighbour and a void bit is a void neighbour. Any other face is blocked. This
-    ///         gives the kinds that <see cref="AtmosSolverChunk.ResolveNeighbors" /> gives from the room map,
-    ///         except that a face <see cref="EulerFaceTopology.IsFaceOpen" /> declined is blocked. Diffusion then
-    ///         follows the same topology as the flow.
+    ///         An open bit is an air neighbour and a void bit is a void neighbour. All other faces are blocked. This
+    ///         gives the types that <see cref="AtmosSolverChunk.ResolveNeighbors" /> gives from the room map. The only
+    ///         difference is that a face is blocked if <see cref="EulerFaceTopology.IsFaceOpen" /> is false for it.
+    ///         Thus, diffusion uses the same topology as the flow.
     ///     </para>
     ///     <para>
-    ///         Faces that leave the chunk are blocked here, and the boundary exchange handles them.
-    ///         The masks also hold bits for those faces, so the chunk edge decides.
+    ///         This method blocks the faces that go out of the chunk, and the boundary exchange does the work for them.
+    ///         The masks also hold bits for those faces, so the chunk edge, not the mask, sets the type.
     ///     </para>
     ///     <para>
-    ///         A blocked slot keeps its old index, because nothing reads the index of a blocked slot.
+    ///         This method does not write the index of a blocked slot, because no code reads it.
     ///     </para>
     /// </remarks>
     internal static void ClassifyNeighbors(
@@ -189,9 +190,9 @@ internal static class EulerSpeciesDiffusion
     ///     per-active-index layout.
     /// </summary>
     /// <remarks>
-    ///     All six slots are copied. The kernel reads only the air and void slots, and
-    ///     <see cref="EulerChunkWorkspace.FaceFactors" /> holds their factors whatever <see cref="ClassifyNeighbors" />
-    ///     made of a chunk-edge face.
+    ///     The method copies all six slots. The kernel reads only the air and void slots, and
+    ///     <see cref="EulerChunkWorkspace.FaceFactors" /> holds the factors of those slots, also for a chunk-edge face
+    ///     that <see cref="ClassifyNeighbors" /> blocks.
     /// </remarks>
     private static void CopyFaceFactors(
         Scalar[] faceFactors, ref DiffusionWorkspace diffusion, int start, int length)
@@ -359,49 +360,58 @@ internal static class EulerSpeciesDiffusion
     ///     Records one face of one cell: a deposit of each of the neighbour's gases and a debit of each of the
     ///     cell's own. The energy is each deposit's <c>n · Cv · (T_neighbour − T_cell)</c>.
     /// </summary>
-    /// <param name="chunk">The chunk owning the cell.</param>
+    /// <param name="chunk">The chunk that owns the cell.</param>
     /// <param name="voxelIndex">The cell.</param>
-    /// <param name="toNeighbor">Whether the face meets an active chunk. Otherwise it is a void face.</param>
-    /// <param name="neighborChunk">The active chunk across the face. Not read for a void face.</param>
+    /// <param name="toNeighbor">
+    ///     <see langword="true" /> if the face touches an active chunk, or <see langword="false" /> for a void face.
+    /// </param>
+    /// <param name="neighborChunk">
+    ///     The active chunk across the face. The method does not read it for a void face.
+    /// </param>
     /// <param name="neighborIndex">The cell across the face, in <paramref name="neighborChunk" />.</param>
     /// <param name="ownToNeighbor">
     ///     The channel of <paramref name="neighborChunk" /> for each channel of <paramref name="chunk" />, or -1.
-    ///     Empty for a void face.
+    ///     It is empty for a void face.
     /// </param>
     /// <param name="neighborToOwn">
     ///     The channel of <paramref name="chunk" /> for each channel of <paramref name="neighborChunk" />, or -1.
-    ///     Empty for a void face.
+    ///     It is empty for a void face.
     /// </param>
     /// <param name="restricted">
-    ///     Whether to scale each gas's amounts by <see cref="TransportPhysics.EffectiveFaceFactor" />.
+    ///     <see langword="true" /> to scale the quantity of each gas by
+    ///     <see cref="TransportPhysics.EffectiveFaceFactor" />.
     /// </param>
-    /// <param name="faceFactor">The face factor <c>k</c>. Read only when <paramref name="restricted" /> is set.</param>
+    /// <param name="faceFactor">
+    ///     The face factor <c>k</c>. The method reads it only when <paramref name="restricted" /> is true.
+    /// </param>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <param name="voxelEdge">The voxel edge from <see cref="SpeciesDiffusionKernel.GetVoxelEdge" />.</param>
-    /// <param name="deltaTime">The gas time the amounts cover.</param>
+    /// <param name="deltaTime">The gas time the quantities cover.</param>
     /// <param name="exchange">The record buffer of <paramref name="chunk" />.</param>
-    /// <param name="energyDelta">The cell's running energy delta.</param>
+    /// <param name="energyDelta">The sum of the energy deltas of the cell.</param>
     /// <remarks>
     ///     <para>
-    ///         Each amount is <see cref="TransportPhysics.DiffusedMoles" /> of one cell alone. Suppression
-    ///         follows the gather: a deposit below <see cref="TransportSchedule.MinimumTrackedMoles" /> into a
-    ///         cell that would stay below it is dropped and the payer keeps it. Both sides test the same two cells,
-    ///         so the neighbour drops exactly the deposits this cell refunds, and the net for a gas is
-    ///         <c>q_neighbour − q_own</c> here and <c>q_own − q_neighbour</c> there, exact negatives.
+    ///         Each quantity is <see cref="TransportPhysics.DiffusedMoles" /> of one cell only. The suppression rule is
+    ///         the same as in the gather. If a deposit is less than
+    ///         <see cref="TransportSchedule.MinimumTrackedMoles" /> and the destination cell stays less than it, the
+    ///         method discards the deposit and the payer keeps it. The two sides do the test on the same two cells.
+    ///         Thus, the neighbour discards the same deposits that this cell gives back, and the net for a gas is
+    ///         <c>q_neighbour − q_own</c> here and <c>q_own − q_neighbour</c> there. The two nets are negatives of each
+    ///         other, bit for bit.
     ///     </para>
     ///     <para>
-    ///         The cell's own channels come first, in channel order, then the neighbour's gases this chunk has no
-    ///         channel for. The neighbour walks its channels in a different order, which changes nothing because
-    ///         each gas's amount depends on one cell only.
+    ///         The method records the channels of the cell first, in channel order, then the gases of the neighbour
+    ///         that this chunk has no channel for. The neighbour reads its channels in a different order. This does not
+    ///         change the result, because the quantity of each gas is a function of one cell only.
     ///     </para>
     ///     <para>
-    ///         A void face pays the cell's amount of every gas into the sink without the suppression test, since
-    ///         nothing receives it.
+    ///         A void face sends the quantity of each gas of the cell into the sink without the suppression test,
+    ///         because nothing receives it.
     ///     </para>
     ///     <para>
-    ///         A restricted face scales each amount by the gas's effective factor before the suppression test, as the
-    ///         in-chunk gather does. Both sides read the same <c>k</c> and the same gas factor, so the net stays an
-    ///         exact negative of the neighbour's.
+    ///         A restricted face scales each quantity by the effective factor of the gas before the suppression test,
+    ///         as the in-chunk gather does. The two sides read the same <c>k</c> and the same gas factor, so the net
+    ///         stays the negative of the net of the neighbour, bit for bit.
     ///     </para>
     /// </remarks>
     private static void ExchangeFace(
@@ -478,12 +488,12 @@ internal static class EulerSpeciesDiffusion
     }
 
     /// <summary>
-    ///     The amount a source cell sends across one face, zero when the source has none of the gas or the
-    ///     suppression rule drops the deposit.
+    ///     Gets the quantity that a source cell sends across one face. It is zero when the source has none of the gas
+    ///     or the suppression rule discards the deposit.
     /// </summary>
     /// <remarks>
-    ///     An open face passes <paramref name="gasFaceFactor" /> as exactly 1, and the product keeps the bits of the
-    ///     unscaled amount.
+    ///     For an open face, the caller gives <paramref name="gasFaceFactor" /> as 1, so the product keeps the bits of
+    ///     the unscaled quantity.
     /// </remarks>
     private static Mole Amount(
         SquareMetrePerSecond diffusivity, PerSquareMetre sourceFactor, Mole sourceMoles, Mole destinationMoles,
@@ -508,10 +518,11 @@ internal static class EulerSpeciesDiffusion
 
     /// <summary>
     ///     Appends the net of one gas on one face, and adds the energy of the deposit relative to the cell's own
-    ///     temperature. An exactly zero net is skipped, and the neighbour skips it by the same test.
+    ///     temperature. The method does not record a zero net, and the neighbour also does not record it, because it
+    ///     does the same test.
     /// </summary>
     /// <remarks>
-    ///     The debit leaves at the cell's own temperature, so it adds no energy.
+    ///     The debit goes out at the temperature of the cell, so it adds no energy.
     /// </remarks>
     private static void Record(
         int gasId, Mole deposit, Mole debit, Kelvin64 temperatureDifference,
@@ -527,17 +538,19 @@ internal static class EulerSpeciesDiffusion
     }
 
     /// <summary>
-    ///     Commits one chunk's recorded exchange to its own cells through a writer, which rebuilds their temperature,
-    ///     heat capacity, and pressure the way <see cref="SpeciesDiffusionKernel.ApplyDeltas" /> does.
+    ///     Commits the recorded exchange of one chunk to its own cells through a writer, which calculates their
+    ///     temperature, heat capacity, and pressure again, as <see cref="SpeciesDiffusionKernel.ApplyDeltas" /> does.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A deposit of a gas the chunk has no channel for creates one, in record order. Suppression guarantees
-    ///         such a deposit is a tracked amount, so diffusion never grows a channel for a trace.
+    ///         A deposit of a gas that the chunk has no channel for makes a channel, in record order. The suppression
+    ///         rule makes sure that such a deposit is a tracked quantity, so diffusion does not make a channel for a
+    ///         trace quantity.
     ///     </para>
     ///     <para>
-    ///         Each voxel's records are summed per gas in float, in record order, and the voxel is then committed
-    ///         once, so a voxel on an edge or a corner rounds its faces' nets together before they reach its moles.
+    ///         The method adds the records of each voxel for each gas in float, in record order. Then it commits the
+    ///         voxel one time, so a voxel on an edge or a corner rounds the nets of its faces together before they get
+    ///         to its moles.
     ///     </para>
     /// </remarks>
     private static void ApplyBoundary(EulerChunkWorkspace workspace)
@@ -716,8 +729,8 @@ internal sealed class EulerBoundaryExchange
     ///     Returns a table from gas ID to channel of <paramref name="chunk" />, indexed by gas ID.
     /// </summary>
     /// <remarks>
-    ///     Only the IDs of the chunk's channels hold their channel. Every other entry is left from an earlier chunk,
-    ///     so call this after every recorded gas has a channel.
+    ///     Only the entries for the gas IDs of the chunk's channels hold their channel. All other entries keep values
+    ///     from a previous chunk, so you must call this method after each recorded gas has a channel.
     /// </remarks>
     public ReadOnlySpan<int> MapColumns(scoped in AtmosSolverChunk chunk)
     {
@@ -736,7 +749,7 @@ internal sealed class EulerBoundaryExchange
     }
 
     /// <summary>
-    ///     Returns scratch for one voxel's mole deltas, one per channel.
+    ///     Returns scratch for the mole deltas of one voxel, one for each channel.
     /// </summary>
     public Span<Mole> VoxelDeltas(int columnCount)
     {
@@ -749,7 +762,7 @@ internal sealed class EulerBoundaryExchange
 
 /// <summary>
 ///     The live views of the active neighbours of one workspace, indexed by direction slot. A slot without an active
-///     neighbour holds a default view, which must not be read.
+///     neighbour holds a default view. You must not read it.
 /// </summary>
 internal readonly ref struct NeighborViews
 {

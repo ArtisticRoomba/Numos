@@ -15,18 +15,20 @@ namespace Numos.Solvers.Legacy;
 ///     <para>
 ///         The stage reads the chunk-face voxels that <c>advection</c> wrote into <see cref="ChunkBoundaryEvents" />
 ///         in the same tick, and does nothing in a tick without them. Each face voxel sends bulk flow and diffusion to
-///         its neighbor in the adjacent chunk. Only outflows are computed, so each directed transfer counts once.
+///         its neighbor in the adjacent chunk. The stage computes only outflows, so each directed transfer counts one
+///         time.
 ///     </para>
 ///     <para>
 ///         Each simulation's transfers go through one <see cref="AtmosTransferBatch" /> with
 ///         <see cref="AtmosOverdraw.Share" />:
 ///     </para>
 ///     <list type="number">
-///         <item>Each source chunk computes its outgoing transfers in parallel and appends them to its own lane. The
-///         pass only reads chunk state, so it is safe for any chunk-grid topology.</item>
+///         <item>Each source chunk computes its outgoing transfers and appends them to its own lane. With more than one
+///         batch and at least as many batches as workers, the chunks compute in parallel. The pass only reads chunk
+///         state, so it operates correctly for all chunk-grid topologies.</item>
 ///         <item><see cref="AtmosTransferBatch.Apply" /> orders the lanes by chunk position and nets each voxel's
-///         transfers in that order, so the result does not depend on the worker count.</item>
-///         <item>The stage resets the sleep timer of every chunk that a transfer touched.</item>
+///         transfers in that order, so the worker count does not change the result.</item>
+///         <item>The stage resets the sleep timer of each chunk that a transfer touched.</item>
 ///     </list>
 ///     <para>
 ///         Each face of a voxel computes its request from the same moles, so a voxel with two or three outward faces
@@ -51,10 +53,11 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
     [NumosIgnore] private TransportConfig? _config;
 
-    // Kept across restores, which drop only the chunk views (see OnRestored).
+    // This dictionary stays across restores, which discard only the chunk views (see OnRestored).
     [NumosIgnore] private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
 
-    // Hold chunk references from the latest run only. OnRestored drops them, because a restore replaces every chunk.
+    // These lists hold chunk references from the latest run only. OnRestored clears them, because a restore replaces
+    // all chunks.
     [NumosIgnore] private readonly List<ChunkBoundaryEvents.Batch> _orderedBatches = [];
     [NumosIgnore] private readonly List<PendingTransferBuffer> _pendingBuffers = [];
 
@@ -93,8 +96,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         if (batchCount == 0)
             return;
 
-        // Workers keep active-air order inside each batch, so sorting only the batch headers gives the same
-        // chunk-position and voxel-index order without copying and sorting every event.
+        // Workers keep the active-air order in each batch. Thus, a sort of only the batch headers gives the same
+        // chunk-position and voxel-index order, and the stage does not copy and sort all events.
         _orderedBatches.Sort(CompareBatches);
 
         LegacyChunks chunks = LegacyChunks.For(_chunks, simulation);
@@ -118,8 +121,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
         transfers.Apply();
 
-        // Intra-chunk sleep detection cannot see cross-chunk gradients, so every chunk that gave or got gas stays
-        // eligible for the next tick. Apply has already woken each sleeping chunk whose stored values changed.
+        // Intra-chunk sleep detection cannot see cross-chunk gradients, so each chunk that gave or received gas stays
+        // eligible for the next tick. Apply wakes each sleeping chunk whose stored values changed.
         for (int index = 0; index < batchCount; index++)
         {
             PendingTransferBuffer pending = _pendingBuffers[index];
@@ -137,8 +140,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Gives each of this tick's source batches a worker-exclusive buffer, resolves its source chunk and the six
-    ///     face neighbors of the source, and opens the source's lane.
+    ///     Gives each source batch of this tick a worker-exclusive buffer and opens the lane of the source. It also
+    ///     resolves the source chunk and its six face neighbors.
     /// </summary>
     private void PreparePendingBuffers(LegacyChunks chunks, int batchCount, AtmosTransferBatch transfers)
     {
@@ -163,17 +166,18 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Computes every boundary-flow transfer of one source chunk's batch and appends it to the source's lane.
+    ///     Computes each boundary-flow transfer of the batch of one source chunk and appends it to the lane of the
+    ///     source.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The pass only reads chunk state. Writing it here would race, because a chunk can be the neighbor of more
-    ///         than one source at once, for example of two chunks on its opposite faces.
+    ///         The pass only reads chunk state. A write here causes a race, because a chunk can be the neighbor of two
+    ///         or more sources at the same time. An example is a chunk between two sources on its opposite faces.
     ///     </para>
     ///     <para>
-    ///         A source voxel's moles, temperature, and environment factor do not depend on the direction, so the pass
-    ///         reads them once per voxel, and the gas ids and diffusivities once per batch. Every transfer still uses
-    ///         the same inputs in the same order as one computed edge by edge.
+    ///         A source voxel's moles, temperature, and environment factor are the same for all directions, so the pass
+    ///         reads them one time for each voxel. It reads the gas IDs, diffusivities, and Graham factors one time for
+    ///         each batch. Each transfer uses the same inputs in the same order as a transfer computed edge by edge.
     ///     </para>
     /// </remarks>
     private static void ProcessBoundaryChunk(
@@ -192,8 +196,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         Int3 dimensions = source.Dimensions;
         int gasCount = sourceView.ColumnCount;
 
-        // Per-channel tables: gas ids, diffusivities, Graham factors, the current voxel's moles, and the moles one
-        // face asks for.
+        // The per-channel tables hold the gas IDs, diffusivities, Graham factors, the moles of the current voxel, and
+        // the moles that one face requests.
         const int valuesPerGas = 4;
         int[]? rentedIds = null;
         float[]? rentedValues = null;
@@ -270,7 +274,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                         }
                     }
 
-                    // Written as the negation of the test below, so a NaN total gets real inputs and flows.
+                    // The code writes this test as the negation of the test below, so a NaN total receives inputs and
+                    // flows.
                     if (!(totalMoles <= 0f))
                     {
                         sourceTemperature = config.GetValidatedTemp(sourceTemperatures[sourceIndex]);
@@ -280,7 +285,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                     }
                 }
 
-                // Only outflows matter. Skip this voxel if it cannot have any.
+                // Only outflows are important, so the loop stops for a voxel that cannot have one.
                 if (totalMoles <= 0f)
                     break;
 
@@ -302,7 +307,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
             }
         }
 
-        // A rented table goes back only on the normal path. One lost to an exception is just collected.
+        // A rented table goes back to the pool only on the usual path. The garbage collector collects a table that an
+        // exception discards.
         if (rentedIds != null)
             ArrayPool<int>.Shared.Return(rentedIds);
 
@@ -311,12 +317,13 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Computes the moles of every gas that bulk flow and diffusion ask to move across one boundary edge.
+    ///     Computes the moles of each gas that bulk flow and diffusion request to move across one boundary edge.
     /// </summary>
     /// <remarks>
-    ///     The math is the one <c>advection</c> applies inside a chunk, for one edge. The neighbor is only read here.
+    ///     The math is the math that <c>advection</c> applies in a chunk, for one edge. This method only reads the
+    ///     neighbor.
     ///     Its writes wait for <see cref="AtmosTransferBatch.Apply" />. A partly open face scales both amounts before
-    ///     the suppression test, so the test judges what crosses the face.
+    ///     the suppression test, so the test examines the quantity that goes across the face.
     /// </remarks>
     private static void RequestSpecies(
         scoped in BoundaryEdge edge, ReadOnlySpan<Mole> sourceMoles, ReadOnlySpan<int> gasIds,
@@ -337,7 +344,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                 molesDiffused *= gasFactor;
             }
 
-            // The channel search on the neighbor only runs for a deposit that could be dropped.
+            // The channel search on the neighbor runs only for a deposit that the suppression test can discard.
             if (molesDiffused < TransportSchedule.MinimumTrackedMoles &&
                 SpeciesDiffusionKernel.IsSuppressed(
                     molesDiffused, GetGasMoles(edge.Neighbor.Solver, edge.NeighborIndex, gasIds[gas])))
@@ -348,10 +355,11 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Appends one edge's requests to the source's lane: a move into the neighbor voxel, or a vent into void.
+    ///     Appends the requests of one edge to the lane of the source: a <c>Move</c> record into the neighbor voxel, or
+    ///     a <c>Vent</c> record into void.
     /// </summary>
     /// <remarks>
-    ///     The records keep the order of direction, then channel, because that order fixes how the batch sums them.
+    ///     The records keep the order of direction, then channel, because that order sets how the batch adds them.
     /// </remarks>
     private static void QueueTransfers(
         scoped in BoundaryEdge edge, ReadOnlySpan<int> gasIds, ReadOnlySpan<Mole> requests,
@@ -393,11 +401,12 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Reads one gas at a voxel by id, treating a missing channel as zero moles.
+    ///     Reads one gas at a voxel by gas ID. A missing channel gives zero moles.
     /// </summary>
     /// <remarks>
-    ///     Used on the neighbor chunk, whose channel order need not match the source's. It runs during the parallel
-    ///     compute pass, which is safe only because nothing creates channels until the batch is applied.
+    ///     The compute pass uses this method on the neighbor chunk, whose channel order can be different from the order
+    ///     of the source. It runs during the parallel compute pass. This is correct only because no code makes channels
+    ///     before <see cref="AtmosTransferBatch.Apply" /> runs.
     /// </remarks>
     private static Mole GetGasMoles(AtmosSolverChunk view, ushort voxelIndex, int gasId)
     {
@@ -411,7 +420,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     One source voxel and the neighbor voxel it flows into, with the inputs every gas of the edge shares.
+    ///     One source voxel and the neighbor voxel it flows into, with the inputs that each gas of the edge shares.
     /// </summary>
     /// <remarks>
     ///     <c>FaceFactor</c> is the factor from
@@ -442,8 +451,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     ///     touched.
     /// </summary>
     /// <remarks>
-    ///     Only the worker that computes the source writes the buffer during the compute pass, so it needs no
-    ///     synchronization.
+    ///     Only the worker that computes the source writes the buffer during the compute pass, so synchronization is
+    ///     not necessary.
     /// </remarks>
     private sealed class PendingTransferBuffer
     {
@@ -465,7 +474,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         internal AtmosTransferLane Lane;
 
         /// <summary>
-        ///     Whether the run appended any transfer from the source.
+        ///     <see langword="true" /> if the run appended a transfer from the source.
         /// </summary>
         internal bool MovedGas;
 
@@ -482,7 +491,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         }
 
         /// <summary>
-        ///     Clears the buffer and drops every chunk reference.
+        ///     Clears the buffer and removes all chunk references.
         /// </summary>
         internal void Reset()
         {

@@ -55,8 +55,8 @@ public sealed class AtmosConfigTests
     }
 
     /// <summary>
-    ///     The span holds what the per-gas method returns, including the default for an invalid Cv, and the method
-    ///     still falls back for an ID past the end.
+    ///     The span holds what the per-gas method returns, with the default for an invalid Cv. The method still falls
+    ///     back for an ID past the end.
     /// </summary>
     [TestCase(0f)]
     [TestCase(-3f)]

@@ -11,69 +11,77 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     Finds awake chunks whose gas is perfectly uniform and at rest, so the <c>euler-flow</c> stage can leave them
-///     without a workspace when nothing near them can change them this tick.
+///     Finds awake chunks in which the gas has the same bits in each voxel and no momentum. The <c>euler-flow</c> stage
+///     can then keep such a chunk without a workspace when nothing near it can change it in this tick.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A chunk is static when every air voxel has zero momentum and bit-identical pressure, temperature, and
-///         moles of every gas. It must hold no trace cells and have no unblocked face into void. Each open face into a
-///         registered neighbour chunk, asleep or awake, must meet a cell with the same bits.
-///         No pressure threshold takes part. A sweep over such a chunk gives every face the flux of a resting gas,
-///         so the chunk keeps its bits.
+///         A chunk is static when each air voxel has zero momentum and bit-identical pressure, temperature, and moles
+///         of each gas. It must hold no trace cells and have no open face into void. Across each open face into a
+///         registered neighbour chunk, asleep or awake, the cell must have the same bits. The test uses no pressure
+///         threshold. A sweep of such a chunk gives each face the flux of a gas with no movement, so the chunk keeps
+///         its bits.
 ///     </para>
 ///     <para>
-///         Static alone does not allow a skip. A split first-order sweep moves information one cell per axis sweep,
-///         so a source can reach a chunk only if it lies within the substep count of cells along a path of open
-///         faces. The stage checks that after the pre-pass (see <see cref="EulerFlowSolver" />).
+///         A static chunk can need a sweep. A first-order sweep with dimensional splitting moves information one cell
+///         in each axis sweep. A source can change a chunk only if the path of open faces between them is not longer
+///         than the substep count, in cells. The stage does this check after the pre-pass (see
+///         <see cref="EulerFlowSolver" />).
 ///     </para>
 ///     <para>
-///         The test reads live chunk fields only and writes nothing to the chunk, so chunks run in parallel and
-///         the result does not depend on the worker count.
+///         The test reads only the chunk fields and writes nothing to the chunk. Thus, the test can run on chunks in
+///         parallel, and the result is the same for each worker count.
 ///     </para>
 ///     <para>
 ///         The interior and void passes read only the chunk's gas, temperature, pressure, room map, and blocked
-///         faces. While the chunk's <see cref="TransportChunk.Version" /> holds, those hold too, so the caller keeps
-///         the version at which both passed and the test skips them. Momentum is a public chunk field, and a custom
-///         stage can write it in place without <see cref="AtmosSolverChunk.MarkChanged" />, so the momentum pass runs
-///         on every call for a chunk that has momentum storage. Creating that storage advances the version, so a
-///         chunk without it at the stored version still has none. The signal speed and the face passes also run every
-///         call, because they read the config and the neighbours, which change on their own.
+///         faces. If the <see cref="TransportChunk.Version" /> of the chunk does not change, these fields do not
+///         change. Thus, the caller keeps the version at which the two passes gave true, and the test does not do them
+///         again. Momentum is a public chunk field, and a custom stage can write it in place without
+///         <see cref="AtmosSolverChunk.MarkChanged" />. Thus, the momentum pass runs on each call for a chunk that has
+///         momentum storage. When a stage makes that storage, the version increases, so a chunk without it at the
+///         stored version has no storage at this time. The signal speed and face passes also run on each call. They
+///         read the config and the neighbours, which can change when the chunk does not.
 ///     </para>
 /// </remarks>
 internal static class EulerStaticChunk
 {
     /// <summary>
     ///     The largest channel map, in ints, that <see cref="IsStatic" /> keeps on the stack.
-    ///     A chunk with more than 84 gas channels takes an array instead.
+    ///     If the chunk or a neighbour has more than 84 gas channels, <see cref="IsStatic" /> uses an array.
     /// </summary>
     private const int MaximumStackChannelMapLength = 1024;
 
     /// <summary>
-    ///     The number of cells across a face that <see cref="FaceMatchesNeighbor" /> checks together. A 16 by 16 face
-    ///     is one batch.
+    ///     The number of cells across a face that <see cref="FaceMatchesNeighbor" /> examines together. A face of 16 by
+    ///     16 cells is one batch.
     /// </summary>
     private const int FaceBatchLength = 256;
 
     /// <summary>
-    ///     Whether the chunk is uniform, at rest, and bit-identical across every open chunk face.
+    ///     <see langword="true" /> if all air voxels have no momentum and the same bits, and each cell across an open
+    ///     chunk face has these bits.
     /// </summary>
     /// <param name="chunk">An awake chunk with at least one gas channel.</param>
     /// <param name="context">The tick context, used to find neighbour chunks.</param>
     /// <param name="interiorPassedAt">
-    ///     The chunk version at which the interior and void passes last passed, or <see langword="default" />. The
-    ///     test skips both passes when it equals the current version, and stores the current version when both pass.
+    ///     The chunk version at which the interior and void passes last gave true, or <see langword="default" />. When
+    ///     it is equal to the chunk version, the test does not do the two passes. When the momentum, interior, and void
+    ///     passes all give true, the test stores the chunk version.
     /// </param>
     /// <param name="interiorHadMomentum">
-    ///     Whether the chunk had momentum storage at <paramref name="interiorPassedAt" />. The test sets it when it
-    ///     stores the version.
+    ///     <see langword="true" /> if the chunk had momentum storage at <paramref name="interiorPassedAt" />. The test
+    ///     sets it when it stores the version.
     /// </param>
-    /// <param name="signalSpeed">The signal speed a gather would give every cell, valid when the result is true.</param>
-    /// <returns><see langword="true" /> when a sweep over the chunk would change no bit of it.</returns>
+    /// <param name="signalSpeed">
+    ///     The signal speed that a gather gives each cell. It is correct only when the result is true.
+    /// </param>
+    /// <returns><see langword="true" /> when a sweep of the chunk changes no bit of it.</returns>
     /// <remarks>
-    ///     No allocation. The first air voxel is the reference, and every other cell is compared with it bit for
-    ///     bit. The momentum, the interior, the void test, and each registered face are separate passes with early
-    ///     exits. A failed pass leaves <paramref name="interiorPassedAt" /> unchanged.
+    ///     The method allocates only when a channel map is too long for the stack (see
+    ///     <see cref="MaximumStackChannelMapLength" />). The first air voxel is the reference, and the method compares
+    ///     each other cell with it bit for bit. The momentum, the interior, the void test, and each registered face are
+    ///     different passes, and each pass stops at its first failure. If a pass fails,
+    ///     <paramref name="interiorPassedAt" /> does not change.
     /// </remarks>
     internal static bool IsStatic(
         TransportChunk chunk, EulerStageContext context, ref AtmosChunkVersion interiorPassedAt,
@@ -131,7 +139,8 @@ internal static class EulerStaticChunk
             return false;
         }
 
-        // The faces compare each neighbour cell with the reference voxel's moles, read once here.
+        // The face passes compare each neighbour cell with the moles of the reference voxel. The loop below reads them
+        // one time.
         int columnCount = view.ColumnCount;
         Span<int> referenceBits = columnCount <= MaximumStackChannelMapLength
             ? stackalloc int[columnCount]
@@ -157,12 +166,12 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether every air voxel has no momentum.
+    ///     <see langword="true" /> if no air voxel has momentum.
     /// </summary>
     /// <remarks>
-    ///     Momentum uses float equality like <see cref="TransportChunk.HasMomentum" />, where <c>-0f</c> is rest and NaN
-    ///     is not. An axis without storage is at rest, so a chunk that never moved costs one lookup per axis. When every
-    ///     voxel is air the arrays are contiguous, so they are compared as spans.
+    ///     The test uses float equality, as <see cref="TransportChunk.HasMomentum" /> does: <c>-0f</c> is no momentum
+    ///     and NaN is momentum. An axis without storage has no momentum, so for a chunk that did not move, the test
+    ///     does one lookup for each axis. When all voxels are air, the test compares the full arrays as spans.
     /// </remarks>
     private static bool IsAtRest(TransportChunk chunk, scoped in AtmosSolverChunk view, out bool hasMomentum)
     {
@@ -187,10 +196,10 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether every air voxel has the reference pressure, temperature, and moles.
+    ///     <see langword="true" /> if each air voxel has the reference pressure, temperature, and moles.
     /// </summary>
     /// <remarks>
-    ///     When every voxel is air the arrays are contiguous, so the bits are compared as spans.
+    ///     When all voxels are air, the method compares the bits of the full arrays as spans.
     /// </remarks>
     private static bool InteriorIsUniform(
         TransportChunk chunk, scoped in AtmosSolverChunk view, ushort reference, int pressureBits,
@@ -235,7 +244,8 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether every value equals zero by float comparison. A NaN is not zero. An empty span is all zero.
+    ///     <see langword="true" /> if each value is zero in a float comparison. A NaN is not zero. For an empty
+    ///     span, the result is true.
     /// </summary>
     private static bool IsAllZero(ReadOnlySpan<float> values)
     {
@@ -260,8 +270,8 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether no air voxel has a void neighbour inside the chunk behind a face that neither mask blocks. Faces
-    ///     that leave the chunk are tested by <see cref="FaceMatchesNeighbor" />.
+    ///     <see langword="true" /> if no air voxel has a void neighbour in the chunk across an open face.
+    ///     <see cref="FaceMatchesNeighbor" /> does the test for faces on the chunk boundary.
     /// </summary>
     private static bool HasNoVoidNeighbor(TransportChunk chunk, scoped in AtmosSolverChunk view)
     {
@@ -306,13 +316,15 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether every air voxel on one chunk face meets a non-void cell or a blocked face, and an air cell across an
-    ///     open face has the reference state and no extra gas.
+    ///     <see langword="true" /> if no air voxel on one chunk face has a void cell across an open face. Also, each
+    ///     air cell across an open face must have the reference state and no gas that the reference chunk has no
+    ///     channel for.
     /// </summary>
     /// <remarks>
-    ///     The walk collects the open cells across the face in batches of <see cref="FaceBatchLength" />, and
-    ///     <see cref="CellsMatch" /> checks each batch one field at a time. A gas channel span is then taken once per
-    ///     batch and not once per cell. Every check must pass, so the order of the checks does not change the result.
+    ///     The loop collects the open cells across the face in batches of <see cref="FaceBatchLength" />, and
+    ///     <see cref="CellsMatch" /> examines each batch one field at a time. Thus, the method gets a gas channel span
+    ///     one time for each batch, not one time for each cell. All checks must give true, so the order of the checks
+    ///     does not change the result.
     /// </remarks>
     private static bool FaceMatchesNeighbor(
         TransportChunk chunk, scoped in AtmosSolverChunk view, int direction, scoped in AtmosSolverChunk neighborView,
@@ -367,14 +379,16 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     Whether every cell has the reference pressure and temperature bits, the reference moles of every gas the
-    ///     reference chunk lists, and no gas the reference chunk lacks a channel for.
+    ///     <see langword="true" /> if each cell has the reference pressure and temperature bits and the reference
+    ///     moles of each gas in the reference chunk. Also, no cell can have a gas for which the reference chunk has no
+    ///     channel.
     /// </summary>
     /// <remarks>
     ///     <paramref name="referenceBits" /> holds the bits of the reference voxel's moles in each channel of the
     ///     reference chunk. <paramref name="ownToNeighbor" /> holds the channel of <paramref name="chunk" /> for each
     ///     channel of the reference chunk, or -1. A gas without a channel counts as <c>+0f</c>.
-    ///     <paramref name="neighborToOwn" /> is the reverse map, one entry per channel of <paramref name="chunk" />.
+    ///     <paramref name="neighborToOwn" /> is the map in the opposite direction, with one entry for each channel of
+    ///     <paramref name="chunk" />.
     /// </remarks>
     private static bool CellsMatch(
         scoped in AtmosSolverChunk chunk, scoped in CellStateBits state, ReadOnlySpan<ushort> cells, int pressureBits,
@@ -403,9 +417,9 @@ internal static class EulerStaticChunk
                 continue;
             }
 
-            // Read the expected bits after the column. The inlined view check can call out of line, and the JIT keeps
-            // a value that lives across that call on the stack. The cell loop then loads it again for every cell,
-            // which costs the station benchmark about 1% of its instructions.
+            // Read the expected bits after the column. The inlined view check can call a method that is not inlined.
+            // The JIT keeps a value that the loop uses after that call on the stack. Then the cell loop loads it again
+            // for each cell. In the station benchmark, this adds approximately 1% to the instructions.
             ReadOnlySpan<int> moles = MemoryMarshal.Cast<Mole, int>(chunk.ColumnMoles(channel));
             if (!AllEqual(moles, cells, referenceBits[gas]))
                 return false;
@@ -422,7 +436,8 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
-    ///     The pressure and temperature bits of a chunk, read once for the batches of one face.
+    ///     The pressure and temperature bits of a chunk, which the face pass reads one time for all batches of one
+    ///     face.
     /// </summary>
     private readonly ref struct CellStateBits(AtmosSolverChunk chunk)
     {

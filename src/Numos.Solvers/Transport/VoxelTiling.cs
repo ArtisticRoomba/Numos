@@ -23,7 +23,7 @@ internal interface IActiveAirCounts
 }
 
 /// <summary>
-///     Splits the active-air lists of several chunks into voxel tiles for <see cref="Numos.API.AtmosParallel" />.
+///     Splits the active-air lists of a number of chunks into voxel tiles for <see cref="Numos.API.AtmosParallel" />.
 /// </summary>
 /// <remarks>
 ///     Tiles never cross a chunk. They come in list order and in ascending start order.

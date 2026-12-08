@@ -14,14 +14,14 @@ internal static class PartialSyntax
             SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
     /// <summary>
-    ///     Gets <paramref name="type" /> and every type enclosing it, outermost first, with whether each declaration
-    ///     around <paramref name="node" /> is marked partial.
+    ///     Gets <paramref name="type" /> and each type that contains it, outermost first. Each item is
+    ///     <see langword="true" /> if the declaration around <paramref name="node" /> has the <c>partial</c> modifier.
     /// </summary>
-    /// <param name="type">The type that <paramref name="node" /> declares or sits in.</param>
+    /// <param name="type">The type that <paramref name="node" /> declares or is in.</param>
     /// <param name="node">The declaration of <paramref name="type" />, or of a method or property in it.</param>
     /// <remarks>
-    ///     Only the declarations around <paramref name="node" /> are read. Mixing partial and non-partial
-    ///     declarations of one type is already CS0260, so the type's other declarations can't disagree.
+    ///     This method reads only the declarations around <paramref name="node" />. Partial and non-partial
+    ///     declarations of one type cause CS0260, so the other declarations of the type cannot be different.
     /// </remarks>
     public static List<(INamedTypeSymbol Type, bool IsPartial)> GetContainingChain(
         INamedTypeSymbol type,

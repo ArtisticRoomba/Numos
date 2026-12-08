@@ -27,7 +27,7 @@ namespace Numos.API.Generators.State;
 ///         The analyzer examines each reference on its own. It does not examine where the value of a reference goes
 ///         in other code. A sort by the element, or by the key of a dictionary, stops the check when its comparer
 ///         cannot rank two different elements equal. LINQ sorts are stable, but such a sort has no ties, so the
-///         restored order cannot change its result. <c>Min</c> and <c>Max</c> follow the same rule, because a tie
+///         restored order cannot change its result. <c>Min</c> and <c>Max</c> obey the same rule, because a tie
 ///         makes them return the first of the tied values.
 ///     </para>
 ///     <para>
@@ -84,7 +84,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
     };
 
     /// <summary>
-    ///     Names the Numos value types whose <c>CompareTo</c> returns zero exactly when <c>Equals</c> is true.
+    ///     Names the Numos value types in which <c>CompareTo</c> returns zero when <c>Equals</c> is true,
+    ///     and only then.
     /// </summary>
     private static readonly string[] TieFreeMetadataNames =
     [
@@ -143,12 +144,13 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         None,
 
         /// <summary>
-        ///     The use is an order-free sort of strings with the default comparer, which follows the current culture.
+        ///     The operation is an order-free sort of strings with the default comparer, which uses the current
+        ///     culture.
         /// </summary>
         CultureSort,
 
         /// <summary>
-        ///     The use is a sort, <c>Min</c>, or <c>Max</c> that can see the order only because two elements can
+        ///     The operation is a sort, <c>Min</c>, or <c>Max</c> that can see the order only because two elements can
         ///     compare equal.
         /// </summary>
         Ties,
@@ -407,7 +409,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         /// <summary>
         ///     Returns <see langword="true" /> if this operation on a reference cannot read the order of the
-        ///     collection. <paramref name="reference" /> can also be a conditional access placeholder for the reference.
+        ///     collection. <paramref name="reference" /> can also be a conditional access placeholder
+        ///     for the reference.
         /// </summary>
         private bool IsOrderFree(IOperation reference, bool dictionary, ref Caveat caveat)
         {
@@ -495,17 +498,19 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         ///     accepts or of <see cref="string" />.
         /// </summary>
         /// <param name="invocation">The sort, with the collection as its first argument.</param>
-        /// <param name="dictionary">Whether the collection is a dictionary rather than a set.</param>
+        /// <param name="dictionary">
+        ///     <see langword="true" /> if the collection is a dictionary, and <see langword="false" /> if it is a set.
+        /// </param>
         /// <param name="caveat">
         ///     Receives <see cref="Caveat.CultureSort" /> for strings with the default comparer, or
         ///     <see cref="Caveat.Ties" /> when only the compared type stops the sort.
         /// </param>
         /// <remarks>
-        ///     A set holds no two elements, and a dictionary no two keys, that are equal under default equality. A
-        ///     comparer that returns zero only for equal values therefore never ties here. Other comparers can rank
-        ///     two different entries equal. A stable sort then keeps them in the order that the collection enumerates
-        ///     them, and a restore changes that order. The default string comparer can tie different strings too, but
-        ///     <see cref="StateDiagnostics.CultureStringOrder" /> already tells the author to pass
+        ///     A set cannot contain two elements that are equal by default equality, and a dictionary cannot contain
+        ///     two such keys. A comparer that returns zero only for equal values thus does not tie here. Other
+        ///     comparers can rank two different entries equal. A stable sort then keeps them in the order that the
+        ///     collection enumerates them, and a restore changes that order. The default string comparer can also tie
+        ///     different strings, but <see cref="StateDiagnostics.CultureStringOrder" /> tells the author to use
         ///     <c>StringComparer.Ordinal</c>.
         /// </remarks>
         private bool IsTieFreeSort(IInvocationOperation invocation, bool dictionary, ref Caveat caveat)
@@ -583,8 +588,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         /// <summary>
         ///     Returns <see langword="true" /> if <paramref name="invocation" /> is a LINQ <c>Min</c> or <c>Max</c>
-        ///     that cannot see the order. With no selector, the comparison must pass
-        ///     <see cref="IsTieFreeComparison" />. With a selector, the selector must return a type that
+        ///     that cannot see the order. With no selector, <see cref="IsTieFreeComparison" /> must accept the
+        ///     comparison. With a selector, the selector must return a type that
         ///     <see cref="IsTieFreeKey" /> accepts.
         /// </summary>
         /// <remarks>
@@ -619,8 +624,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Returns <see langword="true" /> if a comparison of <paramref name="compared" /> values never ties on
-        ///     distinct elements of a set or keys of a dictionary.
+        ///     Returns <see langword="true" /> if a comparison of <paramref name="compared" /> values does not tie on
+        ///     different elements of a set or different keys of a dictionary.
         /// </summary>
         /// <param name="compared">The type that the comparer compares.</param>
         /// <param name="defaultComparer">
@@ -651,12 +656,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         /// <summary>
         ///     Returns <see langword="true" /> if two values of <paramref name="type" /> that the default comparer
-        ///     ranks equal are also equal under default equality. A set cannot hold two such values.
+        ///     ranks equal are also equal by default equality. A set cannot contain two such values.
         /// </summary>
         /// <remarks>
-        ///     The comparer of a <c>ValueTuple</c> ties only when each element ties, so a tuple of such types also
-        ///     qualifies. <c>float</c> and <c>double</c> qualify because default equality treats <c>-0.0</c> and
-        ///     <c>0.0</c> as equal, and every NaN as equal.
+        ///     The comparer of a <c>ValueTuple</c> ties only when each element ties, so this method also accepts a
+        ///     tuple of such types. It accepts <c>float</c> and <c>double</c> because default equality makes
+        ///     <c>-0.0</c> and <c>0.0</c> equal, and all NaN values equal.
         /// </remarks>
         private bool IsTieFreeType(ITypeSymbol type)
         {
@@ -734,7 +739,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
         ///     Finds the placeholder for the value of <c>access.Operation</c> in <c>access.WhenNotNull</c>.
         /// </summary>
         /// <remarks>
-        ///     A placeholder is part of the nearest conditional access that holds it in its <c>WhenNotNull</c>. A
+        ///     A placeholder is part of the nearest conditional access that contains it in its <c>WhenNotNull</c>. A
         ///     placeholder in the <c>Operation</c> of a nested access, as in <c>a?.b?.c</c>, is part of the outer
         ///     access.
         /// </remarks>

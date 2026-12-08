@@ -4,23 +4,23 @@ using Numos.CoreSim.Solvers.Pipeline;
 namespace Numos.Testing;
 
 /// <summary>
-///     Limits the threads of every parallel phase in the process until you dispose the scope.
+///     Limits the threads of each parallel phase in the process until you dispose the scope.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         The limit replaces <see cref="Environment.ProcessorCount" /> as <see cref="AtmosParallel.WorkerCount" />.
-///         Stages that tile their work calculate the tile schedule from that value, so a limit of 1 runs
-///         every phase on the tick thread and also changes the schedule. Use it to check that a stage gives the same
-///         state for any worker count.
+///         Stages that divide their work into tiles calculate the tile schedule from that value. Thus, a limit of 1
+///         runs each phase on the tick thread and also changes the schedule. Use it to make sure that a stage gives the
+///         same state for all worker counts.
 ///     </para>
 ///     <para>
-///         The limit is process-wide. Every world in the process uses it, on every thread. A test that creates a scope
-///         must not run at the same time as another test that ticks a world, or else the other test runs with the
-///         wrong limit. With NUnit, mark the fixture <c>[NonParallelizable]</c>.
+///         The limit is process-wide. Each world in the process uses it, on all threads. A test that makes a scope must
+///         not run at the same time as a different test that runs the ticks of a world. If it does, the other test runs
+///         with an incorrect limit. With NUnit, mark the fixture <c>[NonParallelizable]</c>.
 ///     </para>
 ///     <para>
-///         <see cref="Dispose" /> sets back the limit that was in effect when the scope was created. Dispose nested
-///         scopes in the reverse order of creation.
+///         <see cref="Dispose" /> sets the limit to the value that was in effect when the constructor ran. Dispose
+///         nested scopes in the opposite order to the order in which you made them.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -38,8 +38,8 @@ public sealed class AtmosWorkerCountScope : IDisposable
     ///     Sets the worker limit of the process to <paramref name="workerCount" />.
     /// </summary>
     /// <param name="workerCount">
-    ///     The most threads, the caller included, that a phase uses. At least 1. <see langword="null" /> removes the
-    ///     limit for the life of the scope, so phases use <see cref="Environment.ProcessorCount" />.
+    ///     The most threads, the caller included, that a phase uses. It must be at least 1. <see langword="null" />
+    ///     removes the limit for the life of the scope, so phases use <see cref="Environment.ProcessorCount" />.
     /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="workerCount" /> is less than 1.</exception>
     public AtmosWorkerCountScope(int? workerCount)
@@ -52,7 +52,7 @@ public sealed class AtmosWorkerCountScope : IDisposable
     }
 
     /// <summary>
-    ///     Sets back the worker limit that was in effect when the scope was created. A second call does nothing.
+    ///     Sets the worker limit to the value that was in effect when the constructor ran. A second call does nothing.
     /// </summary>
     public void Dispose()
     {

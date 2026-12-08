@@ -5,18 +5,18 @@ namespace Numos.Solvers.Transport;
 
 /// <summary>
 ///     The <see cref="TransportChunk" /> instances of one simulation for one transport stage,
-///     bound to the running call.
+///     bound to the current call.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         An instance stands for one dense id. A chunk with a new generation at the same dense id reuses the instance
-///         through <see cref="TransportChunk.Rebind" /> when the reuse policy allows it and the position and dimensions
-///         still match. Otherwise it gets a new instance. Within one call, two references are equal exactly when they
-///         name the same chunk.
+///         An instance is for one dense id. A chunk with a new generation can use the instance again through
+///         <see cref="TransportChunk.Rebind" />. This occurs when the reuse policy permits it and the position and
+///         dimensions are the same. If not, the chunk receives a new instance. In one call, two references are equal
+///         only when they refer to the same chunk.
 ///     </para>
 ///     <para>
-///         Every member runs on the tick thread, except <see cref="Chunks" /> and <see cref="TryGetChunk" />, which
-///         workers of the call only read.
+///         Each member runs on the tick thread, but the workers of the call can read <see cref="Chunks" /> and
+///         <see cref="TryGetChunk" />.
 ///     </para>
 /// </remarks>
 internal sealed class TransportChunkCache
@@ -27,9 +27,10 @@ internal sealed class TransportChunkCache
     private bool _rebindNextBind;
 
     /// <param name="reuseOnMatch">
-    ///     When true, a new generation reuses the instance whenever the position and dimensions match. When false, it
-    ///     does so only in the first <see cref="Bind" /> after <see cref="Forget" />, so a stage that keys caches by
-    ///     instance can drop them first.
+    ///     If the value is <see langword="true" />, a new generation uses the instance again each time the position
+    ///     and dimensions agree.
+    ///     If the value is <see langword="false" />, it does this only in the first <see cref="Bind" /> after
+    ///     <see cref="Forget" />, so a stage that keeps caches for each instance can discard them first.
     /// </param>
     internal TransportChunkCache(bool reuseOnMatch)
     {
@@ -75,16 +76,17 @@ internal sealed class TransportChunkCache
     }
 
     /// <summary>
-    ///     Binds every chunk of the simulation to this call, and rebuilds the position lookup when the chunk set
+    ///     Binds each chunk of the simulation to this call, and rebuilds the position lookup when the chunk set
     ///     changed.
     /// </summary>
     /// <param name="chunks">The simulation's chunks for this call.</param>
-    /// <param name="awakeCount">How many of the chunks were awake. It is 0 when the bind was skipped.</param>
+    /// <param name="awakeCount">The number of awake chunks. It is 0 when the method skips the bind.</param>
     /// <param name="skipWhenAsleep">
-    ///     When true and no chunk is awake, the call binds nothing and keeps <see cref="Chunks" /> and
-    ///     <see cref="TryGetChunk" /> as the last bind left them, so the caller must not read them.
+    ///     If the value is <see langword="true" /> and no chunk is awake, the call does not bind a chunk, and
+    ///     <see cref="Chunks" /> and <see cref="TryGetChunk" /> stay as the last bind left them. Thus, the caller
+    ///     must not read them.
     /// </param>
-    /// <returns>Whether the set of chunk instances changed.</returns>
+    /// <returns><see langword="true" /> if the set of chunk instances changed.</returns>
     internal bool Bind(AtmosSolverChunks chunks, out int awakeCount, bool skipWhenAsleep)
     {
         awakeCount = 0;
@@ -99,7 +101,7 @@ internal sealed class TransportChunkCache
         TransportChunk[] bound = Chunks;
         int index = -1;
         int awake = 0;
-        // The enumerator checks the tick once for the loop, where the indexer checks it on every access.
+        // The enumerator does a check of the tick one time for the loop, but the indexer does a check at each access.
         foreach (AtmosSolverChunk solver in chunks)
         {
             index++;
@@ -125,7 +127,7 @@ internal sealed class TransportChunkCache
         return true;
     }
 
-    // A world of sleeping chunks pays this scan instead of the bind, about 10 instructions per chunk.
+    // In a world of sleeping chunks, this scan replaces the bind and uses approximately 10 instructions for each chunk.
     private static bool AnyAwake(AtmosSolverChunks chunks)
     {
         foreach (AtmosSolverChunk chunk in chunks)
@@ -146,14 +148,14 @@ internal sealed class TransportChunkCache
     }
 
     /// <summary>
-    ///     Drops the solver view of every instance, keeps the instances, and lets the next <see cref="Bind" /> that
+    ///     Clears the solver view of each instance, keeps the instances, and lets the next <see cref="Bind" /> that
     ///     binds move them to new incarnations.
     /// </summary>
     /// <remarks>
-    ///     Call it when the world restores a checkpoint. The restore replaces every chunk, and a kept view would keep
-    ///     the replaced chunk's storage alive until the next bind. A stage that caches work by
-    ///     <see cref="TransportChunk" /> instance must drop those caches before that bind, or else a moved instance
-    ///     carries a cache of the replaced chunk.
+    ///     Call it when the world restores a checkpoint. The restore replaces each chunk, and a kept view can keep
+    ///     the storage of the replaced chunk in memory until the next bind. A stage that keeps caches for each
+    ///     <see cref="TransportChunk" /> instance must discard those caches before that bind, or else a moved
+    ///     instance keeps a cache of the replaced chunk.
     /// </remarks>
     internal void Forget()
     {

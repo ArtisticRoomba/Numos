@@ -27,10 +27,10 @@ public static class ReactionIgnitionExtensions
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A coordinate is outside the chunk, or the temperature or volume is invalid.
+    ///     A coordinate is out of the chunk, or the temperature or volume is not in its permitted range.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation is disposed.</exception>
     [PublicAPI]
     public static void IgniteVoxel(
         this AtmosSimulation simulation, AtmosChunkHandle chunk, int x, int y, int z, float temperature, float volume)
@@ -46,13 +46,13 @@ public static class ReactionIgnitionExtensions
         if (z < 0 || z >= dimensions.Z)
             throw new ArgumentOutOfRangeException(nameof(z));
 
-        // The flat voxel order of every chunk field: x fastest, then y, then z.
+        // Each chunk field uses this flat voxel order: x changes fastest, then y, then z.
         ushort localVoxelIndex = (ushort)(x + y * dimensions.X + z * dimensions.X * dimensions.Y);
         simulation.IgniteVoxel(chunk, localVoxelIndex, temperature, volume);
     }
 
     /// <summary>
-    ///     Adds an ignition source to a voxel and wakes its chunk. The source lasts until the next
+    ///     Adds an ignition source to a voxel and wakes its chunk. The source stays until the next
     ///     <c>gas-reactions</c> pass.
     /// </summary>
     /// <param name="simulation">The simulation that owns the chunk.</param>
@@ -64,26 +64,27 @@ public static class ReactionIgnitionExtensions
     ///     <para>
     ///         You can think of a source as a spark: a very small volume at a high temperature. It starts a flame even
     ///         when the gas around it is far below its ignition temperature, if the mixture can burn at the source
-    ///         temperature. A source lasts one pass, so a torch or a welder calls this before every pass.
+    ///         temperature. A source stays for one pass, so a torch or a welder calls this method before each pass.
     ///     </para>
     ///     <para>
-    ///         Several sources in one voxel before a pass merge to the hottest temperature and the largest volume. A
-    ///         solid or void voxel ignores the call and records nothing.
+    ///         When a voxel gets two or more sources before a pass, it keeps the highest temperature and the largest
+    ///         volume. A solid or void voxel ignores the call and records nothing.
     ///     </para>
     ///     <para>
     ///         The call records a <see cref="AtmosSimulation.WakeChunk" /> and one
-    ///         <see cref="AtmosSimulation.SetChunkData{T}" /> for each of <see cref="ReactionIgnition.SourceTemperature" />
-    ///         and <see cref="ReactionIgnition.SourceVolume" />, so replay reproduces it. The threading rules of those
-    ///         members apply. The three steps do not run under one lock, so do not change the chunk from another thread
-    ///         while the call runs.
+    ///         <see cref="AtmosSimulation.SetChunkData{T}" /> for each of
+    ///         <see cref="ReactionIgnition.SourceTemperature" /> and <see cref="ReactionIgnition.SourceVolume" />, so
+    ///         replay reproduces it. The threading rules of those members apply. The three steps do not use one lock,
+    ///         so you must not change the chunk from a different thread while the call runs.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or the temperature or volume is invalid.
+    ///     <paramref name="localVoxelIndex" /> is out of the chunk, or the temperature or volume is not in its
+    ///     permitted range.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation is disposed.</exception>
     /// <example>
     ///     <code>
     ///     simulation.IgniteVoxel(chunk, voxel, temperature: 1500f, volume: 0.01f);

@@ -23,8 +23,8 @@ public sealed class ChunkCommitSetStateVectorTests
     private static readonly AtmosChunkHandle VectorChunk = new(new Int3(2, 0, 0));
 
     /// <summary>
-    ///     A wall in every row and some void voxels split the active-air list into runs of many lengths, so the vector
-    ///     loop meets short runs and run tails too.
+    ///     A wall in every row and some void voxels split the active-air list into runs of many lengths. Thus the
+    ///     vector loop also meets short runs and run tails.
     /// </summary>
     [TestCase(20, 9, 61)]
     [TestCase(17, 4, 62)]
@@ -103,8 +103,8 @@ public sealed class ChunkCommitSetStateVectorTests
 
     /// <summary>
     ///     Writes the same rows and energies to <paramref name="chunk" /> for each value of
-    ///     <paramref name="useVectors" />. Some voxels get no gas, a negative amount, or an energy that is negative, zero,
-    ///     NaN or infinite, so every repair path runs.
+    ///     <paramref name="useVectors" />. Some voxels get no gas, a negative amount, or an energy that is negative,
+    ///     zero, NaN or infinite, so every repair path runs.
     /// </summary>
     private static AtmosCommitDiagnostics Commit(AtmosSolverChunk chunk, int seed, bool useVectors)
     {

@@ -63,7 +63,7 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     Permeability 1 written on every voxel stores the default, so the chunk is not restricted and the state hash
+    ///     Permeability 1 written on every voxel stores the default, so the chunk is not restricted. The state hash
     ///     matches a world that never wrote it.
     /// </summary>
     [Test]
@@ -118,7 +118,7 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     A voxel at permeability 0.5 slows the flow from a full voxel into it, in one chunk through
+    ///     A voxel at permeability 0.5 slows the flow from a full voxel into it. This occurs in one chunk through
     ///     <c>advection</c> and across a chunk edge through <c>boundary-flow</c>.
     /// </summary>
     [TestCase(false)]
@@ -135,7 +135,7 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     The face factor is the harmonic mean of both sides, so the same permeability on the full voxel or on the
+    ///     The face factor is the harmonic mean of both sides. Thus the same permeability on the full voxel or on the
     ///     empty one moves the same moles, bit for bit.
     /// </summary>
     [TestCase(false)]
@@ -230,8 +230,8 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     Builds a legacy world where only <c>advection</c> and <c>boundary-flow</c> run, with a helium-like and a
-    ///     carbon-dioxide-like gas of equal diffusivity and heat capacity. Sleep is far away.
+    ///     Builds a legacy world where only <c>advection</c> and <c>boundary-flow</c> run, with a light and a heavy gas
+    ///     of the given molar masses. The two gases have equal diffusivity and heat capacity. The sleep delay is 1e6 s.
     /// </summary>
     private static AtmosWorld CreateLegacyWorld(float lightMolarMass, float heavyMolarMass)
     {
@@ -256,7 +256,8 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     Builds one 4³ air chunk with both gases in a gradient along every axis.
+    ///     Builds one 4³ air chunk with Light in a gradient along x and y, Heavy in a gradient along y and z, and a
+    ///     temperature gradient along x and z.
     /// </summary>
     private static AtmosWorld CreateGradientWorld(out AtmosSimulation simulation, out AtmosChunkHandle chunk)
     {
@@ -307,8 +308,8 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     Runs once on a voxel with 20 mol of each gas next to one with 1 mol of each, with the given permeability on
-    ///     the second, and returns what each gas moved into it.
+    ///     Runs once on a voxel with 20 mol of each gas next to one with 1 mol of each. The second voxel gets the given
+    ///     permeability, and the method returns what each gas moved into it.
     /// </summary>
     private static (float Light, float Heavy) MovedPerGas(bool acrossChunks, float permeability)
     {
@@ -335,8 +336,8 @@ public sealed class LegacyFaceFactorTests
     }
 
     /// <summary>
-    ///     Builds two 4³ air chunks that share no face and a portal between their first voxels, runs only
-    ///     <c>explicit-gas-transport</c> once, and returns the moles the target gains.
+    ///     Builds two 4³ air chunks that share no face and a portal between their first voxels. It runs only
+    ///     <c>explicit-gas-transport</c> once and returns the moles the target gains.
     /// </summary>
     private static float MovedThroughLink(Action<(AtmosSimulation Simulation, AtmosChunkHandle Chunk)> editSource)
     {

@@ -16,36 +16,43 @@ namespace Numos.API;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A world keeps one engine for its lifetime, so a steady stream of batches reuses every buffer. One batch is
-///         open at a time. The generation advances when a batch begins, when it is applied, and when its stage ends,
-///         so a handle from an earlier batch fails <see cref="ThrowIfStale" />.
+///         A world keeps one engine for its lifetime, so all batches use the same buffers again. One batch is open at a
+///         time. The generation increases when a batch starts, when the stage applies it, and at the end of its stage.
+///         As a result, <see cref="ThrowIfStale" /> throws for a handle from a previous batch.
 ///     </para>
 ///     <para>
 ///         <see cref="Apply" /> runs these passes for a batch with a lane record:
 ///     </para>
 ///     <list type="number">
 ///         <item>
-///             On the tick thread: order the lanes, then reserve each lane's range in the bucket of every storage it
-///             touches, in lane order. The reserved position fixes where an entry sits in its bucket.
-///         </item>
-///         <item>On the tick thread: open one internal writer per bucket, so an open writer throws before any write.</item>
-///         <item>
-///             In parallel per lane: scale the overdrawn debits, then scatter the records into the reserved ranges.
-///             The pass reads moles and writes nothing in a chunk, so a lane can read any storage.
+///             On the tick thread, the engine puts the lanes in order. Then it reserves the range of each lane in the
+///             bucket of each storage that the lane touches, in lane order. The reserved position sets the position of
+///             an entry in its bucket.
 ///         </item>
 ///         <item>
-///             In parallel per bucket: create channels, net the entries in bucket order, and commit. Each item reads
-///             and writes only its own storage.
+///             On the tick thread, the engine opens one internal writer for each bucket, so a different open writer
+///             causes an exception before the engine writes.
 ///         </item>
-///         <item>On the tick thread: close the writers in storage order, which marks, wakes, and sums the counts.</item>
+///         <item>
+///             In parallel for each lane, the engine scales the overdrawn debits and then writes the records into the
+///             reserved ranges. This pass reads moles and does not write to a chunk, so a lane can read all storages.
+///         </item>
+///         <item>
+///             In parallel for each bucket, the engine makes channels, adds the entries together in bucket order, and
+///             commits them. Each item reads and writes only its own storage.
+///         </item>
+///         <item>
+///             On the tick thread, the engine closes the writers in storage order. This calls MarkChanged on each
+///             changed storage, wakes chunks, and adds the counts.
+///         </item>
 ///     </list>
 ///     <para>
-///         A batch of direct records only skips the entries. <see cref="DirectTransfers" /> scales and nets the
-///         records on the tick thread, and the commits run in parallel per storage. It gives the bits of the passes
-///         above.
+///         A batch of direct records only does not use entries. <see cref="DirectTransfers" /> scales the records and
+///         adds them together on the tick thread, and the commits run in parallel for each storage. The result has the
+///         same bits as the passes above.
 ///     </para>
 ///     <para>
-///         No pass depends on which worker runs which item, so the bits do not depend on the worker count.
+///         Which worker runs which item has no effect on a pass, so the worker count has no effect on the bits.
 ///     </para>
 /// </remarks>
 internal sealed class TransferEngine
@@ -56,7 +63,8 @@ internal sealed class TransferEngine
     internal const int HeatGas = -1;
 
     /// <summary>
-    ///     The scale below which an overdraw of a <see cref="AtmosOverdraw.Fail" /> batch throws in checked mode.
+    ///     The scale limit for an overdraw of an <see cref="AtmosOverdraw.Fail" /> batch. In checked mode, a smaller
+    ///     scale causes an exception.
     /// </summary>
     private const double FailScale = 1.0 - ChunkCommit.RelativeTolerance;
 
@@ -79,7 +87,7 @@ internal sealed class TransferEngine
 
     internal TransferEngine()
     {
-        // A span sort with an IComparer makes a delegate on every call, so the engine keeps one.
+        // A span sort with an IComparer makes a delegate on each call, so the engine keeps one.
         _bucketOrder = CompareBuckets;
     }
 
@@ -121,12 +129,12 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Closes an open batch at the end of its stage and drops every chunk reference.
+    ///     Closes an open batch at the end of its stage and releases all chunk references.
     /// </summary>
-    /// <returns>Whether the stage left a batch open.</returns>
+    /// <returns><see langword="true" /> if the stage did not apply its open batch.</returns>
     /// <remarks>
-    ///     The pipeline calls this on the tick thread after every stage, also when the stage throws, so it never
-    ///     throws itself.
+    ///     The pipeline calls this on the tick thread after each stage, also when the stage throws, so this method does
+    ///     not throw.
     /// </remarks>
     internal bool EndStage()
     {
@@ -254,7 +262,7 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Throws when a cell is default or from another tick or world.
+    ///     Throws when a cell is default or from a different tick or world.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CheckCell(in AtmosTransferCell cell)
@@ -264,8 +272,8 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Returns whether a mole amount goes into the batch: a positive, finite amount does. Zero is dropped, and so
-    ///     is any other amount outside checked mode, where it throws.
+    ///     Returns true if a mole amount goes into the batch: a positive, finite amount does. The batch discards zero.
+    ///     It also discards all other amounts when checked mode is off, and throws for them when checked mode is on.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool KeepAmount(float moles)
@@ -280,8 +288,8 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Returns whether a heat goes into the batch: a finite heat other than zero does. A non-finite heat throws in
-    ///     checked mode and is dropped otherwise.
+    ///     Returns true if a heat goes into the batch: a finite heat other than zero does. In checked mode, the batch
+    ///     throws for a non-finite heat. When checked mode is off, the batch discards it.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool KeepHeat(double heat)
@@ -313,7 +321,7 @@ internal sealed class TransferEngine
         {
             if (LanesHaveRecords())
             {
-                // The lane passes take the direct records first, as the batch order requires.
+                // The lane passes use the direct records first, because the batch order makes this necessary.
                 _directs.CopyTo(_direct);
                 ApplyLanes(scope, ref totals, ref debitsScaled, ref smallestScale);
             }
@@ -347,7 +355,7 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Applies a batch with at least one lane record through the lane passes in the remarks of the class.
+    ///     Applies a batch with one or more lane records through the lane passes in the remarks of the class.
     /// </summary>
     private void ApplyLanes(
         AtmosSolverTickScope scope, ref CommitCounts totals, ref int debitsScaled, ref double smallestScale)
@@ -356,7 +364,8 @@ internal sealed class TransferEngine
         for (int index = 0; index < _orderedCount; index++)
             Reserve(_ordered[index]);
 
-        // A later reservation can grow a bucket's array, so the lanes take the arrays after the last one.
+        // A later reservation can make the array of a bucket larger, so the lanes get the arrays after the last
+        // reservation.
         for (int index = 0; index < _orderedCount; index++)
         {
             TransferLane lane = _ordered[index];
@@ -375,8 +384,8 @@ internal sealed class TransferEngine
         }
         catch
         {
-            // A checked-mode throw leaves the writers open. Closing them lets the stage open a writer or begin a
-            // batch on the same chunks after it catches the exception.
+            // If checked mode throws, the writers stay open. This code closes them, so the stage can open a writer or
+            // start a batch on the same chunks after the stage gets the exception.
             for (int index = 0; index < _bucketCount; index++)
                 CloseUnwritten(scope, _buckets[index]);
 
@@ -396,8 +405,9 @@ internal sealed class TransferEngine
     ///     Applies a batch of direct records only, with the arithmetic of the lane passes but without entries.
     /// </summary>
     /// <remarks>
-    ///     On the tick thread, the pass opens one writer per storage, then scales and nets the records in append
-    ///     order into rows of <see cref="DirectTransfers" />. The commits then run in parallel per storage.
+    ///     On the tick thread, the pass opens one writer for each storage. Then it scales the records and adds them
+    ///     together in append order into rows of <see cref="DirectTransfers" />. The commits then run in parallel for
+    ///     each storage.
     /// </remarks>
     private void ApplyDirect(AtmosSolverTickScope scope, ref CommitCounts totals)
     {
@@ -448,7 +458,7 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Puts the direct records first, then the lanes in storage order. Lanes without records drop out.
+    ///     Puts the direct records first, then the lanes in storage order. The method removes lanes without records.
     /// </summary>
     private void OrderLanes()
     {
@@ -471,8 +481,9 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Reserves a lane's range in the bucket of every storage the lane touches. Runs on the tick thread, lane by
-    ///     lane in batch order, so each range sits where a sequential append would put it.
+    ///     Reserves the range of a lane in the bucket of each storage that the lane touches. This method runs on the
+    ///     tick thread, lane by lane in batch order, so each range is at the position that a sequential append gives
+    ///     it.
     /// </summary>
     private void Reserve(TransferLane lane)
     {
@@ -504,8 +515,8 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Opens the internal writer of every bucket. When one storage already has a writer, closes the ones opened so
-    ///     far and throws, before anything is written.
+    ///     Opens the internal writer of each bucket. When one storage has a writer, this method closes the writers that
+    ///     it opened and throws, before it writes.
     /// </summary>
     private void OpenWriters(AtmosSolverTickScope scope)
     {
@@ -545,11 +556,11 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Closes every bucket's writer in storage order: marks each changed storage once, wakes a sleeping chunk
-    ///     whose gas cells changed a stored value, and adds the counts.
+    ///     Closes the writer of each bucket in storage order. For each changed storage, it calls MarkChanged one time
+    ///     and adds the counts. It also wakes a sleeping chunk if the gas cells of the chunk changed a stored value.
     /// </summary>
     /// <remarks>
-    ///     The writers close on the tick thread, so each wake runs at once, in grid order.
+    ///     The writers close on the tick thread, so each wake runs immediately, in grid order.
     /// </remarks>
     private void CloseWriters(AtmosSolverTickScope scope, ref CommitCounts totals)
     {
@@ -592,8 +603,8 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Orders storages as the batch does: grid chunks by simulation, then by position (X, then Y, then Z), then
-    ///     mixture pages by index.
+    ///     Puts storages in the order of the batch: grid chunks by simulation, then by position (X, then Y, then Z),
+    ///     then mixture pages by index.
     /// </summary>
     private static int CompareStorages(
         bool leftIsPage, int leftOwner, Int3 leftPosition, bool rightIsPage, int rightOwner, Int3 rightPosition)
@@ -609,7 +620,7 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Returns the lanes to the free list and drops every chunk reference of the last batch.
+    ///     Returns the lanes to the free list and releases all chunk references of the last batch.
     /// </summary>
     private void ClearBatch()
     {
@@ -677,7 +688,8 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Throws in checked mode for an overdraw of a <see cref="AtmosOverdraw.Fail" /> batch beyond rounding.
+    ///     Throws in checked mode for an overdraw of an <see cref="AtmosOverdraw.Fail" /> batch that is more than
+    ///     rounding.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void ReportOverdraw(AtmosChunk storage, ushort voxel, int gasId, float held, double requested)
@@ -734,8 +746,10 @@ internal sealed class TransferEngine
 /// <param name="From">The source voxel.</param>
 /// <param name="To">The target voxel.</param>
 /// <param name="GasId">The gas, or <see cref="TransferEngine.HeatGas" /> for heat.</param>
-/// <param name="Amount">The moles, which an overdraw scales in place, or the heat in joules.</param>
-/// <param name="FromTemperature">The validated temperature of the source voxel, which the lane read at the append.</param>
+/// <param name="Amount">The moles, which an overdraw scales in the record, or the heat in joules.</param>
+/// <param name="FromTemperature">
+///     The validated temperature of the source voxel, which the lane read when it appended the record.
+/// </param>
 internal record struct TransferRecord(
     int SourceSlot, int TargetSlot, ushort From, ushort To, int GasId, double Amount, float FromTemperature);
 
@@ -746,7 +760,7 @@ internal record struct TransferRecord(
 /// <param name="Kind">What the entry does.</param>
 /// <param name="GasId">The gas, or <see cref="TransferEngine.HeatGas" /> for heat.</param>
 /// <param name="Amount">The moles of a debit or a credit, or the heat in joules.</param>
-/// <param name="FromTemperature">The temperature a credit arrives at.</param>
+/// <param name="FromTemperature">The temperature at which the gas of a credit goes into the voxel.</param>
 internal readonly record struct TransferEntry(
     ushort Voxel, TransferEntryKind Kind, int GasId, double Amount, float FromTemperature);
 
@@ -758,17 +772,18 @@ internal enum TransferEntryKind : byte
 }
 
 /// <summary>
-///     The records that one source storage, or the direct appends, give a batch, and the storages they touch.
+///     The records that one source storage, or the direct append calls, give a batch, and the storages that they touch.
 /// </summary>
 /// <remarks>
-///     A lane keeps a slot per storage it touches, so a record holds two small slot numbers and not two references.
+///     A lane keeps a slot for each storage that it touches, so a record holds two small slot numbers and not two
+///     references.
 ///     Each slot counts the entries the lane gives its storage. The reservation gives each slot a write cursor in the
 ///     storage's bucket. One thread at a time appends, and the scatter pass of the same lane is the only reader.
 /// </remarks>
 internal sealed class TransferLane
 {
     /// <summary>
-    ///     The storage count above which <see cref="SlotOf" /> looks slots up in a dictionary.
+    ///     When the storage count is more than this limit, <see cref="SlotOf" /> finds slots in a dictionary.
     /// </summary>
     private const int LinearSlotLimit = 8;
 
@@ -778,13 +793,14 @@ internal sealed class TransferLane
     private int _previousSlot;
     private Dictionary<AtmosChunk, int>? _slotByStorage;
 
-    // The last source voxel that passed CheckSourceVoxel, and its validated temperature. Records tend to repeat a
-    // voxel for every gas and face, so this skips the check and the read for most appends.
+    // These fields keep the last source voxel that CheckSourceVoxel accepted, and its validated temperature. Records
+    // usually repeat a voxel for each gas and face, so most append calls do not do the check and the read again.
     private int _checkedVoxel;
     private float _checkedTemperature;
 
-    // Overdraw scratch. _sums is indexed by gas ID and is zero between runs. _seen holds the epoch of the lane that
-    // last started a run at each source voxel, and _voxelsComeBack is set when a voxel starts a second run.
+    // These fields are overdraw scratch data. The index of _sums is the gas ID, and _sums is zero between runs. _seen
+    // holds the epoch of the lane that last started a run at each source voxel. NoteRun sets _voxelsComeBack when a
+    // voxel starts a second run.
     private double[] _sums = [];
     private int[] _seen = [];
     private int _seenEpoch;
@@ -792,8 +808,9 @@ internal sealed class TransferLane
     private bool _voxelsComeBack;
     private int[] _sourceColumns = [];
 
-    // Overdraw scratch of ScaleByTable. Each (slot, source voxel) pair that a record debits gets a cell. _cellSums
-    // holds the sum of each cell and gas at cell · (MaxGasId + 1) + gas, and _recordCells the cell of each record.
+    // These fields are the overdraw scratch data of ScaleByTable. Each (slot, source voxel) pair with a debit in a
+    // record gets a cell. _cellSums holds the sum of each cell and gas at cell · (MaxGasId + 1) + gas, and _recordCells
+    // holds the cell of each record.
     private Dictionary<long, int>? _cellByKey;
     private int[] _recordCells = [];
     private double[] _cellSums = [];
@@ -804,7 +821,7 @@ internal sealed class TransferLane
     internal int MaxGasId = -1;
 
     /// <summary>
-    ///     The batch generation the lane belongs to, or -1 after its batch is applied.
+    ///     The generation of the batch of the lane, or -1 after the stage applied its batch.
     /// </summary>
     internal int Generation = -1;
 
@@ -856,7 +873,7 @@ internal sealed class TransferLane
             _seenEpoch = 0;
         }
 
-        // A wrapped epoch could match an old stamp, so the table starts over.
+        // A wrapped epoch can be equal to a previous stamp, so the table starts again.
         if (++_seenEpoch == int.MaxValue)
         {
             Array.Clear(_seen);
@@ -884,12 +901,12 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Returns the slot of a storage, and adds the slot on first use.
+    ///     Returns the slot of a storage, and adds a slot for a storage that has no slot.
     /// </summary>
     /// <remarks>
-    ///     Records tend to repeat a target for every gas, and a direct record looks up its source and its target in
-    ///     turn. A two-entry cache of the last two storages answers most calls with a reference compare. Past
-    ///     <see cref="LinearSlotLimit" /> storages a miss costs a dictionary lookup.
+    ///     Records usually repeat a target for each gas, and a direct record finds its source and then its target. A
+    ///     two-entry cache of the last two storages gives the result for most calls with a reference compare. With more
+    ///     than <see cref="LinearSlotLimit" /> storages, a miss causes a dictionary lookup.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int SlotOf(AtmosChunk storage, float[]? volumes, int owner)
@@ -974,8 +991,8 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Appends a record and counts its entries against its slots: a debit or a heat loss at the source, and a
-    ///     credit or a heat gain at the target.
+    ///     Appends a record and counts its entries for its slots. The source gets a debit or a heat loss, and the
+    ///     target gets a credit or a heat increase.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Add(
@@ -1040,7 +1057,7 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Marks the start of a run when a kept record's source voxel differs from the last one.
+    ///     Identifies the start of a run when the source voxel of a kept record is different from the last one.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void NoteRun(ushort voxel)
@@ -1073,20 +1090,20 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Scales every debit of a cell and gas whose debits add up to more than the cell holds.
+    ///     Scales each debit of a cell and gas when the sum of the debits is more than the cell holds.
     /// </summary>
     /// <remarks>
     ///     <para>
     ///         <c>requested</c> is the double sum of the cell's debits of the gas in lane order, and <c>held</c> is
     ///         the stored amount. When <c>requested &gt; held</c>, each debit <c>n</c> becomes
     ///         <c>(float)(n · held / requested)</c>, one float step lower when that rounded up. Each scaled debit is
-    ///         then at most its exact share, so the debits never add up to more than <c>held</c>.
+    ///         then not more than its accurate share, so the sum of the debits is not more than <c>held</c>.
     ///     </para>
     ///     <para>
-    ///         A source lane usually appends all records of a voxel together. The pass then sums each run of records
-    ///         with the same source voxel in a table indexed by gas ID and scales the run at once. A lane in which a
-    ///         voxel comes back after another voxel, and the direct records, which have many sources, sum per cell
-    ///         over the whole lane instead.
+    ///         A source lane usually appends all records of a voxel together. The pass then calculates the sum of each
+    ///         run of records with the same source voxel in a table with the gas ID as index. It scales the run in one
+    ///         step. In a lane where a voxel occurs again after a different voxel, and in the direct records, which
+    ///         have many sources, the pass calculates the sums for each cell for the full lane.
     ///     </para>
     /// </remarks>
     internal void ScaleDebits(TransferEngine engine)
@@ -1104,7 +1121,8 @@ internal sealed class TransferLane
 
     private void ScaleRuns(TransferEngine engine)
     {
-        // Cleared on entry, because a throw in an earlier batch can leave a run's sums behind.
+        // This code sets the sums to zero on entry, because an exception in a previous batch can let the sums of a run
+        // stay.
         if (_sums.Length <= MaxGasId)
             _sums = new double[MaxGasId + 1];
         else
@@ -1150,12 +1168,12 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Sums the debits of each source cell and gas over the whole lane, then scales every debit of an overdrawn
-    ///     cell and gas.
+    ///     Calculates the sum of the debits of each source cell and gas for the full lane, then scales each debit of an
+    ///     overdrawn cell and gas.
     /// </summary>
     /// <remarks>
-    ///     Records tend to alternate between a few cells, so a two-entry cache answers most cell lookups before the
-    ///     map.
+    ///     Records usually change between a small number of cells, so a two-entry cache gives the result of most cell
+    ///     lookups before the method uses the map.
     /// </remarks>
     private void ScaleByTable(TransferEngine engine)
     {
@@ -1225,7 +1243,7 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Clears the sums of a new cell of <see cref="ScaleByTable" /> and returns the cell.
+    ///     Sets the sums of a new cell of <see cref="ScaleByTable" /> to zero and returns the cell.
     /// </summary>
     private int AddCell(int cell, int stride)
     {
@@ -1238,9 +1256,9 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Fills <see cref="_slotColumns" /> with the first channel of each gas, up to <see cref="MaxGasId" />, in the
-    ///     storage of each of the first <paramref name="slots" /> slots, or -1, as
-    ///     <see cref="AtmosChunk.FindGasChannel" /> finds it.
+    ///     Fills <see cref="_slotColumns" /> with the first channel of each gas to <see cref="MaxGasId" />, as
+    ///     <see cref="AtmosChunk.FindGasChannel" /> finds it, or -1. It does this for the storage of each of the first
+    ///     <paramref name="slots" /> slots.
     /// </summary>
     private void MapSlotColumns(int slots, int stride)
     {
@@ -1264,8 +1282,8 @@ internal sealed class TransferLane
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Scale(TransferEngine engine, ref TransferRecord record, AtmosChunk storage, float held, double requested)
     {
-        // A negative stored amount holds nothing to give. As a negative held amount, the share would turn the debit
-        // into a credit.
+        // A negative stored amount holds nothing to give. If held is negative, the share changes the debit into a
+        // credit.
         if (held < 0f)
             held = 0f;
 
@@ -1281,8 +1299,8 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Fills <see cref="_sourceColumns" />, indexed up to <see cref="MaxGasId" />, with the source's channel of
-    ///     each gas, or -1.
+    ///     Fills <see cref="_sourceColumns" />, with an index from 0 to <see cref="MaxGasId" />, with the channel of
+    ///     each gas in the source, or -1.
     /// </summary>
     private void MapSourceColumns()
     {
@@ -1301,7 +1319,7 @@ internal sealed class TransferLane
 
     /// <summary>
     ///     Writes each record's entries at the cursors of their slots, in record order: the debit or heat loss, then
-    ///     the credit or heat gain.
+    ///     the credit or heat increase.
     /// </summary>
     internal void Scatter()
     {
@@ -1335,7 +1353,8 @@ internal sealed class TransferLane
 }
 
 /// <summary>
-///     The entries of one target storage in batch order, and the scratch its commit nets them in.
+///     The entries of one storage that the batch changes, in batch order, and the scratch data that its commit uses to
+///     calculate their nets.
 /// </summary>
 internal sealed class TransferBucket
 {
@@ -1347,7 +1366,7 @@ internal sealed class TransferBucket
     private bool[] _movesGas = [];
 
     /// <summary>
-    ///     The slot of each voxel of the storage, or -1. Every entry is -1 outside <see cref="Commit" />.
+    ///     The slot of each voxel of the storage, or -1. Each entry is -1 when <see cref="Commit" /> does not run.
     /// </summary>
     private int[] _slotByVoxel = [];
 
@@ -1355,7 +1374,7 @@ internal sealed class TransferBucket
     private ushort[] _voxels = [];
 
     /// <summary>
-    ///     The slots in use, so a commit that throws can still reset <see cref="_slotByVoxel" />.
+    ///     The number of slots that the commit uses, so a commit that throws can reset <see cref="_slotByVoxel" />.
     /// </summary>
     private int _slotCount;
 
@@ -1368,8 +1387,8 @@ internal sealed class TransferBucket
     internal int VoxelsWritten;
 
     /// <summary>
-    ///     Whether a lane with a gas record reserved entries here. A bucket without one holds only heat entries, so
-    ///     its commit skips the channel and mole-net setup.
+    ///     <see langword="true" /> if a lane with a gas record reserved entries here. A bucket without such a lane
+    ///     holds only heat entries, so its commit does not prepare channels and mole nets.
     /// </summary>
     internal bool HasGas;
 
@@ -1405,18 +1424,19 @@ internal sealed class TransferBucket
     }
 
     /// <summary>
-    ///     Creates the channels that credits need, nets the entries per voxel, and commits them through the bucket's
-    ///     writer.
+    ///     Makes the channels that are necessary for the credits, adds the entries together for each voxel, and commits
+    ///     them through the writer of the bucket.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The first pass creates a channel for each gas that a credit above zero brings and the storage lacks,
-    ///         in entry order. That order fixes the storage's channel order.
+    ///         In entry order, the first pass makes a channel for each gas that a credit of more than zero moves into
+    ///         the storage, if the storage has no channel for it. That order sets the channel order of the storage.
     ///     </para>
     ///     <para>
-    ///         The second pass gives each touched voxel a slot and sums its entries in entry order, in double. A
-    ///         credit also adds <c>n · Cv · (T_from − T_to)</c>, with <c>T_to</c> the voxel's validated temperature
-    ///         before the commit. An entry of zero, such as a debit an overdraw scaled to zero, is skipped.
+    ///         The second pass gives each voxel that has entries a slot and calculates the sum of its entries in entry
+    ///         order, in double. A credit also adds <c>n · Cv · (T_from − T_to)</c>, with <c>T_to</c> the validated
+    ///         temperature of the voxel before the commit. The pass ignores an entry of zero, for example a debit that
+    ///         an overdraw scaled to zero.
     ///     </para>
     /// </remarks>
     internal void Commit(AtmosConfigSnapshot config)
@@ -1450,7 +1470,7 @@ internal sealed class TransferBucket
         }
         finally
         {
-            // A checked-mode throw in the commit must not leave slots that the next batch on this bucket would reuse.
+            // If checked mode throws in the commit, no slot that the next batch on this bucket uses again can stay set.
             for (int slot = 0; slot < _slotCount; slot++)
                 _slotByVoxel[_voxels[slot]] = -1;
 
@@ -1459,8 +1479,8 @@ internal sealed class TransferBucket
     }
 
     /// <summary>
-    ///     Copies the nets of the direct rows of this storage into the storage's channel order and commits them through
-    ///     the open writer, whose columns the caller has captured.
+    ///     Copies the nets of the direct rows of this storage into the channel order of the storage. Then it commits
+    ///     them through the open writer, after the caller called CaptureColumns.
     /// </summary>
     /// <param name="rows">The rows of this storage, in first-append order.</param>
     /// <param name="rowVoxels">The voxel of each row of the batch.</param>
@@ -1469,7 +1489,7 @@ internal sealed class TransferBucket
     /// <param name="rowDeltas">The mole net of each row and gas of the batch, at <c>row · stride + gas</c>.</param>
     /// <param name="stride">The number of gases in a row of <paramref name="rowDeltas" />.</param>
     /// <remarks>
-    ///     A gas with more than one channel nets into its last channel, as <see cref="NetAndCommit" /> does.
+    ///     The net of a gas with more than one channel goes into its last channel, as <see cref="NetAndCommit" /> does.
     /// </remarks>
     internal void CommitRows(
         ReadOnlySpan<int> rows, ushort[] rowVoxels, bool[] rowMovesGas, double[] rowEnergy, double[] rowDeltas,
@@ -1538,7 +1558,7 @@ internal sealed class TransferBucket
     }
 
     /// <summary>
-    ///     Gives each touched voxel a slot, sums the entries into the slots, and commits them.
+    ///     Gives each voxel that has entries a slot, adds the entries into the slots, and commits them.
     /// </summary>
     private void NetAndCommit(
         AtmosChunk storage, ChunkCommit writer, ReadOnlySpan<TransferEntry> entries, int columns,
@@ -1614,8 +1634,8 @@ internal sealed class TransferBucket
     }
 
     /// <summary>
-    ///     Grows the slot tables together. <see cref="AddSlot" /> tests only the length of <see cref="_voxels" />, so
-    ///     a table that grew alone would leave the others short.
+    ///     Makes the slot tables larger together. <see cref="AddSlot" /> examines only the length of
+    ///     <see cref="_voxels" />, so if one table became larger alone, the other tables can be too short.
     /// </summary>
     private void GrowSlots(int length)
     {
@@ -1626,8 +1646,8 @@ internal sealed class TransferBucket
     }
 
     /// <summary>
-    ///     Clears a slot's mole nets and reads the voxel's validated temperature, which the carried heat of a credit
-    ///     needs.
+    ///     Sets the mole nets of a slot to zero and reads the validated temperature of the voxel, which is necessary
+    ///     for the heat that the gas of a credit moves.
     /// </summary>
     private void StartGas(int slot, ushort voxel, int columns, AtmosChunk storage, AtmosConfigSnapshot config)
     {
@@ -1636,7 +1656,8 @@ internal sealed class TransferBucket
     }
 
     /// <summary>
-    ///     Sets <see cref="_columnByGasId" /> to the storage's channel of each gas ID it has, and -1 elsewhere.
+    ///     Sets <see cref="_columnByGasId" /> to the channel of the storage for each gas ID that it has, and -1 for all
+    ///     other gas IDs.
     /// </summary>
     private void MapColumns(AtmosChunk storage)
     {
@@ -1662,16 +1683,16 @@ internal sealed class TransferBucket
 
 
 /// <summary>
-///     One direct record of a transfer batch: a run of moves between two cells, one per gas, or a heat.
+///     One direct record of a transfer batch: a run of movements between two cells, one for each gas, or a heat record.
 /// </summary>
 /// <param name="From">The row of the cell that gives the gas or the heat.</param>
 /// <param name="To">The row of the cell that gets it, or -1 for a vent.</param>
 /// <param name="GasId">The first gas of the run, or <see cref="TransferEngine.HeatGas" /> for heat.</param>
-/// <param name="Length">The number of gases in the run, from <paramref name="GasId" /> up.</param>
+/// <param name="Length">The number of gases in the run, starting at <paramref name="GasId" />.</param>
 /// <param name="Offset">Where the run's amounts start in the amount table of <see cref="DirectTransfers" />.</param>
 /// <param name="Heat">The heat, in joules.</param>
 /// <remarks>
-///     A run stands for one move per gas in gas order. An amount of zero in a run appends nothing.
+///     A run is equal to one movement for each gas, in gas order. An amount of zero in a run appends no record.
 /// </remarks>
 internal readonly record struct DirectRecord(int From, int To, int GasId, int Length, int Offset, double Heat);
 
@@ -1681,7 +1702,7 @@ internal readonly record struct DirectRecord(int From, int To, int GasId, int Le
 internal struct DirectRowTemperatures
 {
     /// <summary>
-    ///     The validated temperature when a gas record first took from the row, or NaN.
+    ///     The validated temperature when a gas record first removed gas from the row, or NaN.
     /// </summary>
     internal float Source;
 
@@ -1705,13 +1726,14 @@ internal struct DirectDebits
 }
 
 /// <summary>
-///     The direct records of a transfer batch, and a table that gives each distinct cell they touch one row.
+///     The direct records of a transfer batch, and a table that gives one row to each different cell that the records
+///     use.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A record names its cells by row, and the sums of <see cref="Net" /> sit at
-///         <c>row · (MaxGasId + 1) + gas</c>, so the passes over the records look nothing up. A link appends a run of
-///         every gas in each direction, so one record stands for many moves of one cell pair.
+///         A record identifies its cells by row, and the sums of <see cref="Net" /> are at
+///         <c>row · (MaxGasId + 1) + gas</c>, so the passes on the records do no lookups. A link appends a run of each
+///         gas in each direction, so one record is equal to many movements of one cell pair.
 ///     </para>
 ///     <para>
 ///         Each storage then commits its rows in first-append order through <see cref="Commit" />.
@@ -1720,12 +1742,13 @@ internal struct DirectDebits
 internal sealed class DirectTransfers
 {
     /// <summary>
-    ///     The storage count above which a storage that misses both cached storages is looked up in a dictionary.
+    ///     When the storage count is more than this limit, <c>CellOf</c> finds a storage that is not one of the two
+    ///     cached storages in a dictionary.
     /// </summary>
     private const int LinearStorageLimit = 8;
 
-    // The last two storages that CellOf resolved. A link appends its two cells in turn, so both stay cached. A miss
-    // replaces the entries in turn.
+    // These fields keep the last two storages that CellOf found. A link appends its two cells in turn, so the two stay
+    // in the cache. A miss replaces the entries in turn.
     private AtmosChunk? _cachedStorage0;
     private AtmosChunk? _cachedStorage1;
     private int[] _cachedRows0 = [];
@@ -1736,7 +1759,7 @@ internal sealed class DirectTransfers
     private Dictionary<AtmosChunk, int>? _indexByStorage;
 
     /// <summary>
-    ///     The row of each voxel of each storage, or -1. Every entry is -1 outside a batch.
+    ///     The row of each voxel of each storage, or -1. Each entry is -1 when no batch is open.
     /// </summary>
     private int[][] _rowByVoxel = new int[4][];
 
@@ -1747,8 +1770,8 @@ internal sealed class DirectTransfers
     private ushort[] _rowVoxel = new ushort[16];
 
     /// <summary>
-    ///     The validated temperature of each row when a gas record first took from it, or NaN for a row that gives no
-    ///     gas.
+    ///     The validated temperature of each row when a gas record first removed gas from it, or NaN for a row that
+    ///     gives no gas.
     /// </summary>
     private float[] _sourceTemperatures = new float[16];
     private int _rowCount;
@@ -1756,23 +1779,26 @@ internal sealed class DirectTransfers
     private DirectRecord[] _records = new DirectRecord[16];
 
     /// <summary>
-    ///     The moles of each gas run, which an overdraw scales in place.
+    ///     The moles of each gas run, which an overdraw scales where they are.
     /// </summary>
     private float[] _amounts = new float[64];
     private int _amountCount;
 
-    // Scratch of Net, by row: the energy, whether the row moves gas, and the temperatures. For a row that moves gas,
-    // the energy is relative to its old temperature. For one that only conducts, it is the heat.
+    // These fields are the scratch data of Net, by row: the energy, if the row moves gas, and the temperatures. For a
+    // row that moves gas, the energy is relative to its previous temperature. For one that only conducts, it is the
+    // heat.
     private double[] _energy = [];
     private bool[] _movesGas = [];
     private DirectRowTemperatures[] _temperatures = [];
     private int[] _sourceRows = [];
 
-    // Scratch of Net, by row and gas at row · (MaxGasId + 1) + gas: the mole nets and the debits.
+    // These fields are the scratch data of Net, by row and gas at row · (MaxGasId + 1) + gas: the mole nets and the
+    // debits.
     private double[] _deltas = [];
     private DirectDebits[] _debits = [];
 
-    // Scratch of Net: whether each storage has a channel of each gas, and the heat capacity of each gas.
+    // These fields are the scratch data of Net: if each storage has a channel of each gas, and the heat capacity of
+    // each gas.
     private bool[] _hasChannel = [];
     private float[] _heatCapacities = [];
 
@@ -1786,7 +1812,7 @@ internal sealed class DirectTransfers
     internal double SmallestScale = 1d;
 
     /// <summary>
-    ///     Returns the row of a cell, and adds the row on first use.
+    ///     Returns the row of a cell, and adds a row for a cell that has no row.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int CellOf(in AtmosTransferCell cell)
@@ -1921,11 +1947,11 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Reads the validated temperature of a row the first time a gas record takes from it.
+    ///     Reads the validated temperature of a row the first time that a gas record removes gas from it.
     /// </summary>
     /// <remarks>
-    ///     A stage must not commit to a cell that a record debits before <see cref="AtmosTransferBatch.Apply" />, so
-    ///     the first read holds for every later record of the row.
+    ///     Before <see cref="AtmosTransferBatch.Apply" />, a stage must not commit to a cell with a debit in a record.
+    ///     Thus, the first read is correct for all later records of the row.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CaptureSourceTemperature(int row, in AtmosTransferCell cell, AtmosConfigSnapshot config)
@@ -1949,13 +1975,13 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Appends a run of moves from <paramref name="firstGasId" /> to the last gas whose amount the batch keeps,
-    ///     with the amount rules of <see cref="TransferEngine.KeepAmount" />. A dropped amount inside the run is
-    ///     stored as zero.
+    ///     Appends a run of movements from <paramref name="firstGasId" /> to the last gas with an amount that the batch
+    ///     keeps, with the amount rules of <see cref="TransferEngine.KeepAmount" />. The method stores a discarded
+    ///     amount in the run as zero.
     /// </summary>
     /// <remarks>
-    ///     The caller has kept the amount at <paramref name="firstGasId" />. A checked-mode throw keeps the moves
-    ///     before the bad amount.
+    ///     The caller kept the amount at <paramref name="firstGasId" />. If checked mode throws, the run keeps the
+    ///     movements before the bad amount.
     /// </remarks>
     internal void AddMoves(TransferEngine engine, int from, int to, int firstGasId, ReadOnlySpan<float> moles)
     {
@@ -2011,7 +2037,7 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Appends every record to a lane, in append order, one per gas of a run.
+    ///     Appends each record to a lane, in append order, one for each gas of a run.
     /// </summary>
     internal void CopyTo(TransferLane lane)
     {
@@ -2071,19 +2097,20 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Scales the overdrawn debits, creates the channels that credits need, and nets the records into the rows.
+    ///     Scales the overdrawn debits, makes the channels that are necessary for the credits, and adds the records
+    ///     together into the rows.
     /// </summary>
     /// <remarks>
     ///     <para>
     ///         The arithmetic is that of <see cref="TransferLane.ScaleDebits" /> and
-    ///         <see cref="TransferBucket.Commit" /> over the records in append order. The debits of a row and gas
-    ///         sum in double, and an overdraw scales each of them. A row then nets its debits, credits, and heat in
-    ///         append order. A credit above zero creates a missing channel in append order.
+    ///         <see cref="TransferBucket.Commit" /> on the records in append order. The debits of a row and gas go into
+    ///         one sum in double, and an overdraw scales each of them. Then a row adds its debits, credits, and heat
+    ///         together in append order. A credit of more than zero makes a missing channel in append order.
     ///     </para>
     ///     <para>
-    ///         <see cref="ReadRows" /> tells whether any row and gas is overdrawn, so a batch without an overdraw skips
-    ///         the scale pass. The scale pass runs before the net pass creates a channel, so a checked-mode overdraw
-    ///         of an <see cref="AtmosOverdraw.Fail" /> batch throws before the batch changes a storage.
+    ///         <see cref="ReadRows" /> tells if a row and gas has an overdraw, so a batch without an overdraw does not
+    ///         do the scale pass. The scale pass runs before the net pass makes a channel. Thus, in checked mode, an
+    ///         overdraw of an <see cref="AtmosOverdraw.Fail" /> batch throws before the batch changes a storage.
     ///     </para>
     /// </remarks>
     internal void Net(TransferEngine engine)
@@ -2136,7 +2163,7 @@ internal sealed class DirectTransfers
             if (record.GasId < 0)
                 continue;
 
-            // A dropped amount adds zero, which leaves the sum as it is.
+            // A discarded amount adds zero, which does not change the sum.
             Span<DirectDebits> sources = debits.Slice(record.From * stride + record.GasId, record.Length);
             ReadOnlySpan<float> run = amounts.AsSpan(record.Offset, record.Length);
             for (int index = 0; index < sources.Length; index++)
@@ -2155,9 +2182,11 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Fills <see cref="_hasChannel" /> and the heat capacity of every gas up to <see cref="MaxGasId" />.
+    ///     Fills <see cref="_hasChannel" /> and the heat capacity of each gas from 0 to <see cref="MaxGasId" />.
     /// </summary>
-    /// <returns>Whether a storage lacks a channel of a gas up to <see cref="MaxGasId" />.</returns>
+    /// <returns>
+    ///     <see langword="true" /> if a storage has no channel for a gas from 0 to <see cref="MaxGasId" />.
+    /// </returns>
     private bool MapChannels(int stride, AtmosConfigSnapshot config)
     {
         int length = StorageCount * stride;
@@ -2191,13 +2220,15 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Reads the validated temperature of every row, and what each row that gives gas holds of each gas in the
-    ///     first channel of the gas.
+    ///     Reads the validated temperature of each row. It also reads the quantity of each gas, in the first channel of
+    ///     the gas, for each row that gives gas.
     /// </summary>
-    /// <returns>Whether the debits of a row and gas can add up to more than the row holds.</returns>
+    /// <returns>
+    ///     <see langword="true" /> if the sum of the debits of a row and gas can be more than the row holds.
+    /// </returns>
     /// <remarks>
-    ///     A negative stored amount holds nothing to give, so it reads as 0. As a negative held amount, the share
-    ///     would turn the debit into a credit. A gas the storage lacks has no channel, so it holds 0.
+    ///     A negative stored amount holds nothing to give, so the method reads it as 0. If held is negative, the share
+    ///     changes the debit into a credit. A gas that the storage does not have has no channel, so it holds 0.
     /// </remarks>
     private bool ReadRows(Span<DirectDebits> debits, int stride, AtmosConfigSnapshot config)
     {
@@ -2219,9 +2250,9 @@ internal sealed class DirectTransfers
                     _sourceRows[sourceCount++] = row;
             }
 
-            // The columns run backward, so the first channel of a gas writes last. A later channel of the same gas
-            // can flag an overdraw that the first does not, which only costs a pass of ScaleRecords that scales
-            // nothing.
+            // The loop goes through the columns from last to first, so the first channel of a gas writes last. A later
+            // channel of the same gas can find an overdraw that the first channel does not find. This causes only one
+            // ScaleRecords pass that scales nothing.
             ReadOnlySpan<int> sourceRows = _sourceRows.AsSpan(0, sourceCount);
             for (int column = chunk.ActiveGasCount - 1; column >= 0; column--)
             {
@@ -2255,7 +2286,7 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Scales the debits of every row and gas whose debits add up to more than the row holds.
+    ///     Scales the debits of each row and gas when the sum of its debits is more than the row holds.
     /// </summary>
     private void ScaleRecords(
         TransferEngine engine, Span<DirectRecord> records, Span<DirectDebits> debits, int stride)
@@ -2302,7 +2333,7 @@ internal sealed class DirectTransfers
             ref bool sourceMovesGas = ref movesGas[from];
             if (to < 0)
             {
-                // A debit above zero implies that the source holds the gas, so it has the channel.
+                // A debit of more than zero shows that the source holds the gas, so it has the channel.
                 for (int index = 0; index < run.Length; index++)
                 {
                     double amount = run[index];
@@ -2368,9 +2399,9 @@ internal sealed class DirectTransfers
     ///     Commits the rows of one storage through its bucket's writer.
     /// </summary>
     /// <remarks>
-    ///     When channel <c>c</c> of the storage holds gas <c>c</c> for every channel, a row's nets are already in
-    ///     channel order, so the writer reads the tables in place. A batch of heat only reads no nets. Otherwise
-    ///     <see cref="TransferBucket.CommitRows" /> copies the nets into channel order first.
+    ///     When each channel <c>c</c> of the storage holds gas <c>c</c>, the nets of a row are in channel order. Then
+    ///     the writer reads the tables where they are. For a batch with only heat records, the writer reads no nets. In
+    ///     all other cases, <see cref="TransferBucket.CommitRows" /> copies the nets into channel order first.
     /// </remarks>
     internal void Commit(int storage, TransferBucket bucket)
     {
@@ -2404,8 +2435,8 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Says whether <see cref="NetRecords{TChannels}" /> can create channels, so the batch where every storage has
-    ///     every gas skips the test.
+    ///     Tells if <see cref="NetRecords{TChannels}" /> can make channels, so a batch in which each storage has each
+    ///     gas does not do the test.
     /// </summary>
     private interface IChannelPolicy
     {

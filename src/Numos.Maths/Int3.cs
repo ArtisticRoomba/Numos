@@ -29,13 +29,13 @@ public struct Int3(int x, int y, int z) : IEquatable<Int3>
     ];
 
     /// <summary>
-    ///     Orders two vectors by X, then Y, then Z.
+    ///     Compares two vectors by X, then Y, then Z.
     /// </summary>
     /// <param name="left">The first vector.</param>
     /// <param name="right">The second vector.</param>
     /// <returns>
-    ///     A negative value when <paramref name="left" /> sorts first, zero when the vectors are equal, or a positive
-    ///     value when <paramref name="right" /> sorts first.
+    ///     A negative value when <paramref name="left" /> is before <paramref name="right" />, zero when the vectors
+    ///     are equal, or a positive value when <paramref name="right" /> is before <paramref name="left" />.
     /// </returns>
     public static int CompareXYZ(Int3 left, Int3 right)
     {

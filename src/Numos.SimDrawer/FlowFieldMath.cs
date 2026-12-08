@@ -29,7 +29,7 @@ public static class FlowFieldMath
     /// </summary>
     public const float DefaultSchlierenSteepness = 15f;
 
-    // Gas count up to which the molar-mass table of ComputeDensity lives on the stack.
+    // ComputeDensity keeps its molar-mass table on the stack when the gas count is not more than this value.
     private const int MolarMassStackLimit = 64;
 
     /// <summary>

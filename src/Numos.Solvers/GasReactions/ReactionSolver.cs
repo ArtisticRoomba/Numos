@@ -20,18 +20,18 @@ internal interface IReactionCells
     ///     Opens the live view of the chunk or page.
     /// </summary>
     /// <param name="cellVolumes">
-    ///     The volume of every cell, indexed by voxel, for a mixture page. Empty for a grid chunk, whose voxels have the
+    ///     The volume of each cell, indexed by voxel, for a mixture page. Empty for a grid chunk, whose voxels have the
     ///     configured voxel volume.
     /// </param>
     CellStorage Open(out ReadOnlySpan<float> cellVolumes);
 
     /// <summary>
-    ///     Opens the writer that commits the pass, and creates the listed gases' channels in list order.
+    ///     Opens the writer that commits the pass, and makes the channels of the listed gases in list order.
     /// </summary>
     AtmosChunkWriter BeginWrite(ReadOnlySpan<int> gasIdsNeedingChannels);
 
     /// <summary>
-    ///     Gets the storage of a field, and creates it on first use.
+    ///     Gets the storage of a field, and makes it at the first call.
     /// </summary>
     FlatArray<T> Get<T>(ChunkField<T> field);
 
@@ -41,7 +41,7 @@ internal interface IReactionCells
     void ResetSleepTimer();
 
     /// <summary>
-    ///     Marks a grid chunk changed after a write to its ignition fields. Safe from parallel workers.
+    ///     Marks a grid chunk changed after a write to its ignition fields. Parallel workers can call this method.
     /// </summary>
     /// <remarks>
     ///     A mixture page does nothing, because no snapshot or cache reads a page's revision.
@@ -54,7 +54,7 @@ internal interface IReactionCells
 /// </summary>
 internal readonly struct GridReactionCells : IReactionCells
 {
-    // A value lives for one call of the stage's Solve, so the view never outlives the tick.
+    // A value exists for one call of the stage's Solve, so the view does not stay after the tick.
     private readonly AtmosSolverChunk _chunk;
 
     internal GridReactionCells(AtmosSolverChunk chunk)
@@ -127,21 +127,21 @@ internal readonly struct PageReactionCells : IReactionCells
 }
 
 /// <summary>
-///     Runs the <c>gas-reactions</c> stage: the configured <see cref="GasReactionConfig" /> reactions in every
-///     active-air voxel, flame growth, and the spread of ignition to face neighbors. Then it reacts every standalone
-///     gas mixture.
+///     Runs the <c>gas-reactions</c> stage: the configured <see cref="GasReactionConfig" /> reactions in each
+///     active-air voxel, flame growth, and the spread of ignition to face neighbors. Then it reacts each standalone gas
+///     mixture.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         Each simulation runs one parallel phase over its chunks, in the order of
 ///         <see cref="AtmosWorldSolverContext.Simulations" />, and then its ignition transfer. The mixture pages come
-///         last. Mixture cells have no neighbors, so ignition never spreads between them. A host that replaces this
-///         stage handles the standalone mixtures itself.
+///         last. Mixture cells have no neighbors, so ignition does not spread between them. A host that replaces this
+///         stage must react the standalone mixtures.
 ///     </para>
 ///     <para>
-///         A chunk reacts whenever it has active-air voxels, asleep or not. Each chunk and page commits through one
+///         A chunk reacts when it has active-air voxels, asleep or not. Each chunk and page commits through one
 ///         <see cref="AtmosChunkWriter.React" /> writer, so a voxel that the reactions do not change keeps its state
-///         bit for bit. A sleeping chunk whose gas changes wakes before the ignition transfer, which skips sleeping
+///         bit for bit. A sleeping chunk whose gas changes wakes before the ignition transfer, which ignores sleeping
 ///         chunks.
 ///     </para>
 /// </remarks>
@@ -184,13 +184,13 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     [ThreadStatic]
     private static ConcentrationPerSecond64[]? _intrinsicRatesScratch;
 
-    // ReactionTables.Get rebuilds the tables when the configuration snapshot changes. A restore that keeps the snapshot
-    // keeps them, so a host that rewinds every tick does not rebuild them every tick.
+    // ReactionTables.Get makes new tables when the configuration snapshot changes. A restore that keeps the snapshot
+    // also keeps the tables, so a host that restores a checkpoint each tick does not make new tables each tick.
     [NumosIgnore]
     private ReactionTables? _tables;
 
-    // Set by the voxel pass of one simulation if any voxel is completely ignited, so the transfer pass costs nothing
-    // otherwise.
+    // The voxel pass of one simulation sets this flag if a voxel is fully ignited. If no voxel is, the transfer pass
+    // does not run.
     [NumosIgnore]
     private volatile bool _anyFullyIgnited;
 
@@ -214,7 +214,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         int awakePageCount = 0;
         for (int index = 0; index < pageCount; index++)
         {
-            // A page never sleeps.
+            // A page does not sleep.
             if (mixtures.GetPage(index).ActiveAirIndices.Length > 0)
                 awakePageCount++;
         }
@@ -225,9 +225,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     private void SolveSimulation(
         AtmosWorldSolverContext context, AtmosSolverChunks chunks, ReactionTables tables, Second deltaTime)
     {
-        // Tells ProcessChunk whether this per-chunk dispatch already saturates the worker pool.
-        // A single dense chunk only has per-voxel work to offer, so its write-back pass needs its own parallelism.
-        // Once enough awake chunks occupy every worker, a second layer of parallelism inside each chunk is overhead.
+        // This count tells ProcessChunk if the dispatch for each chunk uses all workers in the pool.
+        // A single dense chunk has only work for each voxel, so its write-back pass must also be parallel.
+        // When sufficient awake chunks use all workers, a second level of parallel work in each chunk only adds cost.
         int chunkCount = chunks.Count;
         int awakeChunkCount = 0;
         for (int index = 0; index < chunkCount; index++)
@@ -240,7 +240,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         _anyFullyIgnited = false;
         AtmosParallel.Run(chunkCount, new ProcessChunkAction(this, chunks, tables, awakeChunkCount, deltaTime));
 
-        // The transfer skips sleeping chunks. The run above has woken the chunks that the reactions changed.
+        // The transfer ignores sleeping chunks. The run above wakes the chunks that the reactions changed.
         if (tables.IgnitionTransferEnabled && _anyFullyIgnited)
             AtmosParallel.Run(chunkCount, new TransferIgnitionAction(chunks, tables));
     }
@@ -324,12 +324,17 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Estimates the flame speed from the thermal flame theory <c>speed = scale * sqrt(diffusivity * rate)</c>,
-    ///     where the rate is how fast the limiting reactant is being used up.
+    ///     Calculates an estimate of the flame speed from the thermal flame theory
+    ///     <c>speed = scale * sqrt(diffusivity * rate)</c>, where the rate is the speed at which the ignition reactions
+    ///     consume the limiting reactant.
     /// </summary>
     /// <param name="tables">Supplies the flame speed scale.</param>
-    /// <param name="depletionRate">Fractional depletion rate of the limiting reactant, see <see cref="ComputeDepletionRate" />.</param>
-    /// <param name="thermalDiffusivity">Thermal diffusivity of the gas, see <see cref="ComputeThermalDiffusivity" />.</param>
+    /// <param name="depletionRate">
+    ///     The fractional depletion rate of the limiting reactant (see <see cref="ComputeDepletionRate" />).
+    /// </param>
+    /// <param name="thermalDiffusivity">
+    ///     The thermal diffusivity of the gas (see <see cref="ComputeThermalDiffusivity" />).
+    /// </param>
     internal static MetrePerSecond ComputeFlameSpeed(
         ReactionTables tables, PerSecond depletionRate, SquareMetrePerSecond thermalDiffusivity)
     {
@@ -407,14 +412,14 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Runs the reaction solver over every active-air voxel of one grid chunk and writes the results back.
+    ///     Runs the reaction solver over each active-air voxel of one grid chunk and writes the results back.
     /// </summary>
-    /// <param name="chunk">The chunk whose voxels should react.</param>
+    /// <param name="chunk">The chunk whose voxels react.</param>
     /// <param name="tables">The reaction tables of the run's configuration.</param>
-    /// <param name="deltaTime">Over which timespan reactions should occur.</param>
+    /// <param name="deltaTime">The time span of the reactions.</param>
     /// <param name="reactionCount">
-    ///     Optional accumulator, index = reaction ID, incremented by how many times each reaction fired
-    ///     across the whole chunk. Pass null to skip collecting this.
+    ///     Optional accumulator, indexed by reaction ID, that the method increases by the number of times that each
+    ///     reaction fired across the whole chunk. Give null to collect no counts.
     /// </param>
     /// <param name="awakeChunkCount">See <see cref="ProcessChunk{TCells}" />.</param>
     internal void ProcessChunk(
@@ -425,29 +430,29 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Runs the reaction solver over every active-air voxel in one chunk or page and writes the results back.
+    ///     Runs the reaction solver over each active-air voxel in one chunk or page and writes the results back.
     /// </summary>
-    /// <param name="cells">The chunk or page whose voxels should react.</param>
+    /// <param name="cells">The chunk or page whose voxels react.</param>
     /// <param name="tables">The reaction tables of the run's configuration.</param>
-    /// <param name="deltaTime">Over which timespan reactions should occur.</param>
+    /// <param name="deltaTime">The time span of the reactions.</param>
     /// <param name="reactionCount">
-    ///     Optional accumulator, index = reaction ID, incremented by how many times each reaction fired
-    ///     across the whole chunk. Pass null to skip collecting this.
+    ///     Optional accumulator, indexed by reaction ID, that the method increases by the number of times that each
+    ///     reaction fired across the whole chunk. Give null to collect no counts.
     /// </param>
     /// <param name="awakeChunkCount">
-    ///     How many awake, gas-bearing chunks <see cref="Solve" /> is dispatching in this phase.
-    ///     Below worker count, this chunk's write-back pass parallelizes across voxels to help fill idle workers.
-    ///     At or above it, the outer per-chunk dispatch already saturates the pool, so the pass runs sequentially.
-    ///     Defaults to 1 (parallelize) for callers processing a single chunk directly.
+    ///     The number of awake chunks with active-air voxels that <see cref="Solve" /> dispatches in this phase. Below
+    ///     the worker count, the write-back pass of this chunk runs in parallel across voxels, so it uses idle workers.
+    ///     At or above the worker count, the outer dispatch for each chunk uses all workers, so the pass runs serially.
+    ///     The default is 1 (parallel), for callers that process a single chunk directly.
     /// </param>
     /// <remarks>
     ///     <para>
     ///         The voxel pass stores each voxel's mole change <c>Δn = mix − n</c> and its reaction heat. One
     ///         <see cref="AtmosChunkWriter.React" /> writer then commits them, and its
-    ///         <see cref="AtmosChunkWriter.Complete" /> advances the revision of a chunk that changed. A sleeping chunk
-    ///         that changed wakes at once on the tick thread, or else when the outermost
-    ///         <see cref="AtmosParallel.Run{TAction}" /> returns. An awake chunk that changed gets its sleep timer
-    ///         reset here.
+    ///         <see cref="AtmosChunkWriter.Complete" /> increases the revision of a chunk that changed. A sleeping
+    ///         chunk that changed wakes at once on the tick thread, or else when the outermost
+    ///         <see cref="AtmosParallel.Run{TAction}" /> returns. The method resets the sleep timer of an awake chunk
+    ///         that changed.
     ///     </para>
     /// </remarks>
     internal void ProcessChunk<TCells>(
@@ -463,7 +468,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
         int mixtureLength = tables.GasCount;
 
-        // Registry compatibility is uniform across the chunk. Reject before any worker writes flame state.
+        // The registry compatibility is the same for all of the chunk, so the method returns before a worker writes
+        // flame state.
         int gasCount = chunk.ColumnCount;
         for (int gas = 0; gas < gasCount; gas++)
         {
@@ -505,11 +511,11 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         AtmosChunkWriter writer = cells.BeginWrite(newGases.AsSpan(0, newGasCount));
         ArrayPool<int>.Shared.Return(newGases);
 
-        // The commit is O(activeAirCount * channels) and does not shrink with worker count. Run serially, it caps
-        // scaling for a dense chunk that is the only source of parallel work
-        // (see DenseChunkReactionParallelScalingBenchmarks). Each voxel touches only its own slots, so the commit
-        // splits across workers when the per-chunk dispatch leaves some of them idle. awakeChunkCount does not count sleeping
-        // chunks, so it cannot tell whether workers are idle when this chunk is asleep, and the commit runs serially.
+        // The commit is O(activeAirCount * channels) and does not decrease with the worker count. If it runs serially,
+        // it limits the scaling for a dense chunk that is the only source of parallel work (see
+        // DenseChunkReactionParallelScalingBenchmarks). Each voxel touches only its own slots, so the commit splits
+        // across workers when the per-chunk dispatch leaves some of them idle. awakeChunkCount does not count sleeping
+        // chunks, so it cannot show if workers are idle when this chunk sleeps, and the commit runs serially.
         var react = new ReactRangeAction(writer, deltas, heats, mixtureLength);
         if (awakeChunkCount < AtmosParallel.WorkerCount && awake)
             ParallelRanges.Run(activeAirCount, react);
@@ -542,7 +548,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
     /// <summary>
     ///     Lists the gases with a positive delta that the chunk has no channel for, voxel-major and then by ascending
-    ///     gas ID. The list fixes the order of the new channels, which is replay state.
+    ///     gas ID. The list sets the order of the new channels, which is replay state.
     /// </summary>
     /// <returns>The number of gases written to <paramref name="newGases" />.</returns>
     private static int FindNewGases(
@@ -577,12 +583,11 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Lets a completely ignited voxel start a flame kernel in its face neighbors. Only voxels that are ignited across their
-    ///     whole volume (which implies a sustained flame) donate, and a receiver only gets a small kernel
-    ///     that then grows, recedes or dies by its own gas's flame speed.
-    ///     This is a single pass with no double buffering. Donors are never written here, and a receiver
-    ///     is only ever written with a kernel below 1, so no voxel can change from receiver to donor
-    ///     while the pass runs.
+    ///     Lets a fully ignited voxel start a flame kernel in its face neighbors. Only voxels that burn in their full
+    ///     volume donate. This shows a sustained flame. Each receiver starts with only a small kernel, which then
+    ///     increases, recedes, or stops by the flame speed of its own gas. This is a single pass with no double
+    ///     buffering. The pass does not write donors, and it writes a receiver only with a kernel below 1. Thus, no
+    ///     voxel can change from receiver to donor while the pass runs.
     /// </summary>
     /// <param name="chunks">The chunks of the simulation, for the neighbor lookup.</param>
     /// <param name="index">The chunk whose voxels receive ignition from their neighbors.</param>
@@ -626,12 +631,12 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 // TODO: This is a bad way to do this, it should do something similar to advection
                 Int3 direction = Int3.CardinalOffsets[face];
 
-                // CardinalOffsets lists +X, -X, +Y, -Y, +Z, -Z, so flipping the low bit gives the direction slot.
+                // CardinalOffsets lists +X, -X, +Y, -Y, +Z, -Z, so a change of the low bit gives the direction slot.
                 int slot = face ^ 1;
                 Int3 neighborPosition = position + direction;
                 if (neighborPosition.IsWithin(dimensions))
                 {
-                    // Interior faces skip the per-chunk array lookups.
+                    // For interior faces, the loop does not do the array lookups of each chunk.
                     int neighborIndex = ignitionPercents.GetIndexUnsafe(neighborPosition);
                     if (!(ignitionPercents[neighborIndex] >= 1f))
                         continue;
@@ -645,14 +650,13 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     continue;
                 }
 
-                // This is kinda bad
-                // Finds the chunk each time
-                // Should use something similar to advection solver
+                // TODO: This loop finds the neighbor chunk again for each face. Use a lookup similar to the advection
+                // solver.
                 if (!chunks.TryGet(new AtmosChunkHandle(chunk.Position + direction), out AtmosSolverChunk neighbor))
                     continue;
 
-                // Solve created the ignition arrays of every chunk that it reacted. A chunk that it skipped gets its
-                // percent array here.
+                // Solve made the ignition arrays of each chunk that it reacted. For a chunk that Solve did not react,
+                // this call makes the percent array.
                 FlatArray<Scalar> neighborPercents = neighbor.Get(ReactionIgnition.Fields.Percent);
                 Int3 neighborDimensions = neighborPercents.Dimensions;
                 int wrappedIndex = neighborPercents.GetIndexUnsafe((neighborPosition + neighborDimensions) % neighborDimensions);
@@ -685,7 +689,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             seeded = true;
         }
 
-        // The chunk's writer closed before this pass and may have written no voxel, so the pass marks the chunk.
+        // The writer of the chunk closed before this pass and did not always write a voxel, so this pass marks the
+        // chunk.
         if (seeded)
             chunk.MarkChanged();
     }
@@ -755,36 +760,44 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     private static WattsPerMeterKelvin GetThermalConductivity(WattsPerMeterKelvin referenceThermalConductivity, Kelvin temperature)
     {
         // TODO: Magic numbers
-        // These are the reference temp of thermal conductivity. Most online values will be listed at this temp
-        // The exponent is the relationship with temp, it is 0.5 for mono atomic gasses but higher up to 1 for more complex gasses.
-        // 0.7 used as a middle ground, this should probably have a better reason for 0.7.
+        // These values are the reference temperature of the thermal conductivity. Most published values use this
+        // temperature.
+        // The exponent relates the conductivity to the temperature. It is 0.5 for monatomic gases and up to 1 for more
+        // complex gases.
+        // The code uses 0.7 as a middle value. A better reason for 0.7 is necessary.
         float ReferenceConductivityTemperature = 300f;
         float ThermalConductivityExponent = 0.7f;
-        // Conductivity rises roughly as a power of temperature. The stored value is the one at the reference temperature.
+        // Conductivity increases approximately as a power of temperature. The stored value is the value at the
+        // reference temperature.
         Scalar temperatureRatio = temperature / ReferenceConductivityTemperature;
         return referenceThermalConductivity * MathF.Pow(temperatureRatio, ThermalConductivityExponent);
     }
 
     /// <summary>
-    ///     Reacts one voxel's gas mixture over <paramref name="deltaTime" />, in place, at the configured voxel volume.
+    ///     Reacts the gas mixture of one voxel for <paramref name="deltaTime" />, in place, at the configured voxel
+    ///     volume.
     /// </summary>
-    /// <param name="deltaTime">Over which timespan reactions should occur.</param>
+    /// <param name="deltaTime">The time span of the reactions.</param>
     /// <param name="mixtureVector">
-    ///     The voxel's mole amount for every registered gas, indexed by gas ID.
-    ///     The method updates it in place to reflect the reactions that occurred.
+    ///     The mole quantity of the voxel for each registered gas, indexed by gas ID. The method updates it in place
+    ///     with the result of the reactions.
     /// </param>
-    /// <param name="currentTemperature">Temperature, updated in place to reflect the post-reaction mixture.</param>
+    /// <param name="currentTemperature">The temperature, updated in place for the mixture after the reactions.</param>
     /// <param name="ignitionPercent">
-    ///     Fraction of the voxel that is burning (0..1), updated in place. While it is above 0, all
-    ///     reactions take place inside that sub-volume at <paramref name="ignitedVolumeTemp" />.
-    ///     Use <see cref="ApplyIgnitionSource" /> beforehand to add an ignition source.
+    ///     Fraction of the voxel that burns (0..1), updated in place. While it is above 0, each ignition reaction runs
+    ///     in that sub-volume at <paramref name="ignitedVolumeTemp" /> when that rate is faster than the rate across
+    ///     the voxel. <see cref="ApplyIgnitionSource" /> adds an ignition source before this call.
     /// </param>
     /// <param name="ignitedVolumeTemp">Temperature of the burning fraction, updated in place.</param>
     /// <param name="reactionFeedback">
-    ///     Optional accumulator, indexed by reaction ID, incremented by how many times each reaction fired.
+    ///     Optional accumulator, indexed by reaction ID, that the method increases by the number of times that each
+    ///     reaction fired.
     /// </param>
     /// <param name="tables">The reaction tables of the configuration to react against.</param>
-    /// <param name="mixtureLength">The number of registered gases, i.e. the valid length of <paramref name="mixtureVector" />.</param>
+    /// <param name="mixtureLength">
+    ///     The number of registered gases, that is, the length of <paramref name="mixtureVector" /> that the method
+    ///     uses.
+    /// </param>
     internal static void ProcessVoxel(
         Second deltaTime, Span<Mole> mixtureVector, ref Kelvin currentTemperature, ref Scalar ignitionPercent,
         ref Kelvin ignitedVolumeTemp,
@@ -809,7 +822,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     /// <remarks>
     ///     <paramref name="heat" /> receives the heat that the reactions release, <c>Σ EnergyBalance · speed</c>, in
     ///     joules, or zero when nothing reacts. <paramref name="currentTemperature" /> is the temperature that the
-    ///     flame state uses. The write-back computes the stored temperature from the heat instead.
+    ///     flame state uses. The write-back calculates the stored temperature from the heat.
     /// </remarks>
     private static void ProcessMixtureCore(
         Second deltaTime, Span<Mole> mixtureVector, ref Kelvin currentTemperature, ref Scalar ignitionPercent,
@@ -836,17 +849,17 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         Array.Clear(reactionSpeeds, 0, reactionCount);
         Array.Clear(intrinsicRates, 0, reactionCount);
         // The code below calculates the reaction speeds in sequence.
-        // reactionCount is typically a handful of items, too few to justify a parallel dispatch.
-        // That holds especially for one issued once per voxel from inside an already-parallel voxel worker.
+        // reactionCount is usually a small number, too small for a parallel dispatch.
+        // This is more important for a dispatch one time for each voxel, from a voxel worker that runs in parallel.
         Kelvin temperature = currentTemperature; //to stop warning about the later change of currentTemperature.
         bool flameActive = ignitionPercent > 0f;
-        // Stays true unless an ignition reaction burns faster inside the flame than across the whole voxel.
+        // This flag stays true unless an ignition reaction burns faster in the flame than across the full voxel.
         bool bulkDominates = flameActive;
 
-        // How fast a flame can move through this gas, from the intrinsic rate at which its limiting
-        // reactant is used up at the flame temperature. Needs the mixture from before the reactions are
-        // applied. A voxel with a flame calculates it here. A voxel without a flame calculates it lower in this
-        // method, and only when its ignition reactions release energy.
+        // The flame speed is how fast a flame can move through this gas. It comes from the intrinsic rate at which the
+        // ignition reactions consume the limiting reactant at the flame temperature. The calculation uses the mixture
+        // from before the reactions. A voxel with a flame calculates it here. A voxel without a flame calculates it
+        // lower in this method, and only when its ignition reactions release energy.
         MetrePerSecond flameSpeed = 0f;
         bool sustained = false;
         // The flame moves while the reactions run, so they take place across the average of the burning
@@ -1156,7 +1169,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     private readonly struct ProcessChunkAction : IAtmosParallelAction
     {
         private readonly ReactionSolver _solver;
-        // The action lives for one phase inside Solve, so the views never outlive the tick.
+        // The action exists for one phase in Solve, so the views do not stay after the tick.
         private readonly AtmosSolverChunks _chunks;
         private readonly ReactionTables _tables;
         private readonly int _awakeChunkCount;
@@ -1242,9 +1255,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///     Reacts a run of voxels into the chunk-wide delta matrix and heat row, and writes their flame state.
     /// </summary>
     /// <remarks>
-    ///     It writes no gas state, so every voxel's moles and temperature stay as they were until
-    ///     <see cref="ReactRangeAction" />. Each voxel's row of the matrix ends as <c>mix − n</c> per gas ID, the float
-    ///     difference between the reacted and the stored amount. A gas without a channel keeps its reacted amount.
+    ///     It writes no gas state, so the moles and temperature of each voxel stay as they were until
+    ///     <see cref="ReactRangeAction" />. The row of each voxel in the matrix is <c>mix − n</c> for each gas ID, the
+    ///     float difference between the reacted and the stored quantity. A gas without a channel keeps its reacted
+    ///     quantity.
     /// </remarks>
     private readonly struct ProcessVoxelAction<TCells>(
         ReactionSolver solver,
@@ -1275,8 +1289,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             for (int i = 0; i < gasCount; i++)
                 channelGasIds[i] = chunk.GetColumnGasId(i);
 
-            // Each voxel's mixture vector gets its stored moles column by column, so each column is read through the
-            // view once per range.
+            // The loop writes the stored moles of each voxel into its mixture vector column by column, so it reads each
+            // column through the view one time for each range.
             deltas.AsSpan(start * mixtureLength, (end - start) * mixtureLength).Clear();
             for (int i = 0; i < gasCount; i++)
             {
@@ -1301,7 +1315,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 int storedPercentBits = BitConverter.SingleToInt32Bits(ignitionPercent);
                 int storedTemperatureBits = BitConverter.SingleToInt32Bits(ignitedVolumeTemp);
 
-                // A source request lasts one tick: take it and clear the slot.
+                // A source request stays for one pass: the loop reads it and clears the slot.
                 CubicMetre sourceVolume = sourceVolumes[voxelIndex];
                 Kelvin sourceTemp = sourceTemps[voxelIndex];
                 if (sourceVolume > 0f || sourceTemp > 0f)
@@ -1329,7 +1343,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 heats[activeIndex] = 0d;
                 if (content <= 0.0001)
                 {
-                    // No gas left to burn, so nothing can stay ignited here.
+                    // There is no gas to burn, so no part of this voxel stays ignited.
                     ignitionPercents[voxelIndex] = 0f;
                     ignitedVolumeTemps[voxelIndex] = 0f;
                     ignitionChanged |= (storedPercentBits | storedTemperatureBits) != 0;
@@ -1337,8 +1351,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     continue;
                 }
 
-                // Applied before reacting, so the source's own tiny, very hot volume is what the reaction
-                // rate sees this tick, even if the gas around it is far below its usual ignition temperature.
+                // The loop applies the source before the reactions, so the reaction rate sees the small, very hot
+                // volume of the source in this pass. This occurs also when the gas around it is much colder than its
+                // usual ignition temperature.
                 if (sourceVolume > 0f)
                 {
                     ApplyIgnitionSource(

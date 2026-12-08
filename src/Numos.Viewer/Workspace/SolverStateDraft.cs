@@ -103,7 +103,7 @@ internal sealed class SolverStateDraft
     public bool IsLoaded { get; private set; }
 
     /// <summary>
-    ///     <see langword="true" /> if the stage holds a class solver. A delegate stage has no state.
+    ///     Gets <see langword="true" /> if the stage has a class solver. A delegate stage has no state.
     /// </summary>
     public bool HasState { get; private set; }
 

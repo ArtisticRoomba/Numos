@@ -31,7 +31,7 @@ public enum AtmosReplayCheckKind
     SecondWorld,
 
     /// <summary>
-    ///     Drives a new world like the recorded run at each count of <see cref="AtmosReplayCheckOptions.WorkerCounts" />.
+    ///     Runs a new world like the recorded run at each count of <see cref="AtmosReplayCheckOptions.WorkerCounts" />.
     /// </summary>
     WorkerCount
 }

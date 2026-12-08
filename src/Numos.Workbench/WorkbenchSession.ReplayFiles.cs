@@ -31,7 +31,8 @@ public sealed record LoadedReplay(
 }
 
 /// <summary>
-///     Thrown when a replay file needs host stages, or catalog solvers that <see cref="AtmosSolverCatalog" /> lacks.
+///     The exception that <see cref="WorkbenchSession.LoadReplay" /> throws when a replay file has host stages, or
+///     catalog solvers that <see cref="AtmosSolverCatalog" /> does not contain.
 /// </summary>
 /// <remarks>
 ///     The session checks <see cref="AtmosWorldReplayArchive.RequiredSolvers" /> before it rebuilds the world, so the
@@ -60,7 +61,8 @@ public sealed class MissingSolversException : InvalidOperationException
     public string Path { get; }
 
     /// <summary>
-    ///     Gets the required solver names that <see cref="AtmosSolverCatalog" /> lacks, and the names of the host
+    ///     Gets the required solver names that <see cref="AtmosSolverCatalog" /> does not contain, and the names of the
+    ///     host
     ///     stages in the replay's initial checkpoint, in ordinal order.
     /// </summary>
     public IReadOnlyList<string> MissingSolvers { get; }
@@ -103,14 +105,14 @@ public sealed partial class WorkbenchSession
     ///     Reads a replay file and rebuilds its world and timeline.
     /// </summary>
     /// <param name="path">The `.numos` file.</param>
-    /// <param name="progress">Receives indexing progress. It can be called from any thread.</param>
+    /// <param name="progress">Receives indexing progress. The import can call it from any thread.</param>
     /// <param name="cancellation">Cancels indexing.</param>
     /// <returns>A replay to pass to <see cref="InstallReplay" />. The caller disposes it if it is never installed.</returns>
     /// <remarks>
     ///     This method reads no session state, so it can run on a worker thread while the session ticks.
     /// </remarks>
     /// <exception cref="MissingSolversException">
-    ///     The replay needs host stages, or catalog solvers that <see cref="AtmosSolverCatalog" /> lacks.
+    ///     The replay has host stages, or catalog solvers that <see cref="AtmosSolverCatalog" /> does not contain.
     /// </exception>
     public LoadedReplay LoadReplay(
         string path,

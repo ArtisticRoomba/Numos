@@ -14,8 +14,8 @@ namespace Numos.Viewer.Rendering;
 ///     <see cref="VelocityArrows" /> for the clamps applied to it.
 /// </param>
 /// <param name="ShowBlockedFaces">
-///     Draw a thin pane on each blocked face. The frame must carry
-///     <see cref="VisualizationDataRequirements.BlockedFaces" />, or no pane is drawn.
+///     If true, the view draws a thin slab on each blocked face. The frame must contain
+///     <see cref="VisualizationDataRequirements.BlockedFaces" />, or the view draws no slabs.
 /// </param>
 public readonly record struct Render3DStyleOptions(
     bool ShowChunkOutlines = false,
@@ -36,8 +36,9 @@ public readonly record struct Render3DStyleOptions(
 ///     Seconds of travel one arrow represents, so an arrow's length in cells is in-plane speed times this value.
 /// </param>
 /// <param name="ShowBlockedFaces">
-///     Draw each blocked in-plane face as a thick cell edge, and mark a blocked face along the slice axis with an inset
-///     square. The frame must carry <see cref="VisualizationDataRequirements.BlockedFaces" />, or nothing is drawn.
+///     If true, the view draws each blocked in-plane face as a thick cell edge, and an inset square for a blocked face
+///     on the slice axis. The frame must contain <see cref="VisualizationDataRequirements.BlockedFaces" />, or the view
+///     draws nothing.
 /// </param>
 public readonly record struct Render2DStyleOptions(
     bool ShowChunkOutlines = false,
@@ -48,16 +49,18 @@ public readonly record struct Render2DStyleOptions(
     bool ShowBlockedFaces = false);
 
 /// <summary>
-///     The frame data the viewport overlays read on top of the visualization.
+///     The frame data that the viewport overlays read in addition to the visualization data.
 /// </summary>
 internal static class RenderOverlayData
 {
     /// <summary>
-    ///     Returns the extra data to pass as <c>additionalData</c> to the frame builder for the two viewports' styles.
+    ///     Returns the additional data to give as <c>additionalData</c> to the frame builder for the styles of the two
+    ///     viewports.
     /// </summary>
     /// <remarks>
-    ///     The builder copies face masks only on request, so a face overlay that is off costs nothing. Turning one on
-    ///     widens the snapshot fields, and the frames after the host captures them carry the masks.
+    ///     The builder copies face masks only if <c>additionalData</c> includes them, so a face overlay that is off has
+    ///     no cost. When an overlay is on, the snapshot fields include the masks, and the frames after the next host
+    ///     capture contain them.
     /// </remarks>
     public static VisualizationDataRequirements Get(Render3DStyleOptions view3D, Render2DStyleOptions view2D)
     {

@@ -53,13 +53,13 @@ public struct AtmosChunkSnapshot
     /// </summary>
     public int[] VoxelRoomMap;
     /// <summary>
-    ///     Gets the blocked faces of each voxel, or an empty array when <see cref="AtmosChunkSnapshotFields.BlockedFaces" />
-    ///     was not requested.
+    ///     Gets the blocked faces of each voxel, or an empty array when the caller did not select
+    ///     <see cref="AtmosChunkSnapshotFields.BlockedFaces" />.
     /// </summary>
     public VoxelFaces[] BlockedFaces;
     /// <summary>
-    ///     Gets the permeability of each voxel, or an empty array when
-    ///     <see cref="AtmosChunkSnapshotFields.Permeability" /> was not requested.
+    ///     Gets the permeability of each voxel, or an empty array when the caller did not select
+    ///     <see cref="AtmosChunkSnapshotFields.Permeability" />.
     /// </summary>
     public float[] Permeability;
     /// <summary>

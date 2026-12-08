@@ -21,7 +21,7 @@ namespace Numos.API;
 public sealed class AtmosSolverDescriptor
 {
     /// <summary>
-    ///     Creates a descriptor.
+    ///     Makes a descriptor.
     /// </summary>
     /// <param name="name">The stage name.</param>
     /// <param name="solverType">
@@ -43,8 +43,8 @@ public sealed class AtmosSolverDescriptor
     ///     <paramref name="name" />.
     /// </param>
     /// <param name="configurations">
-    ///     The keys of the solver configurations the stage reads, or <see langword="null" /> for none. No key may be
-    ///     null, blank, or listed twice.
+    ///     The keys of the solver configurations the stage reads, or <see langword="null" /> for none. A key must not
+    ///     be null or blank, and the list must not contain a key two times.
     /// </param>
     /// <exception cref="ArgumentException">
     ///     <paramref name="name" /> is null, empty, or whitespace. Or <paramref name="solverType" /> does not implement
@@ -80,8 +80,8 @@ public sealed class AtmosSolverDescriptor
         }
 
         // The FullName of a generic type contains the assembly-qualified names of its type arguments, with their
-        // versions. A checkpoint that stores this name thus does not agree with the type after a dependency gets a new
-        // version.
+        // versions. Thus, a checkpoint that stores this name does not agree with the type when the version of a
+        // dependency changes.
         if (solverType.IsGenericType)
         {
             throw new ArgumentException(
@@ -186,18 +186,19 @@ public sealed class AtmosSolverDescriptor
     public AtmosNeighborSelection? Neighbors { get; }
 
     /// <summary>
-    ///     Gets a one-line description of what the stage does, or <see langword="null" />. Tools show it next to the
+    ///     Gets a one-line description of what the stage does, or <see langword="null" />. Tools show it with the
     ///     stage name.
     /// </summary>
     public string? Description { get; }
 
     /// <summary>
-    ///     Gets the stage that hands data to this one within a tick, or <see langword="null" />.
+    ///     Gets the stage that gives data to this one in a tick, or <see langword="null" />.
     /// </summary>
     /// <remarks>
-    ///     The named stage produces data that this stage reads on the same tick, so both must run at one interval.
-    ///     Numos does not enforce it. A layout that gives the two stages different intervals loses the data on the
-    ///     ticks where only one of them runs, and tools such as the workbench warn about it.
+    ///     The named stage makes data that this stage reads on the same tick, so the two stages must run at the same
+    ///     interval. Numos does not make sure of this. If a layout gives the two stages different intervals, this
+    ///     stage does not get the data on the ticks where only one of them runs. Tools such as the workbench show a
+    ///     warning.
     /// </remarks>
     public string? SharesIntervalWith { get; }
 
@@ -206,9 +207,9 @@ public sealed class AtmosSolverDescriptor
     ///     empty when the stage reads none.
     /// </summary>
     /// <remarks>
-    ///     Tools such as the workbench use it to show the configurations in
-    ///     <c>AtmosConfig.SolverConfigurations</c> under these keys with the stage. Several stages can name one key.
-    ///     Numos does not check that a type is registered for a key, and the keys are not part of a checkpoint.
+    ///     Tools such as the workbench use it to show, with the stage, the configurations that
+    ///     <c>AtmosConfig.SolverConfigurations</c> holds for these keys. Several stages can use one key.
+    ///     Numos does not make sure that a type is registered for a key, and the keys are not part of a checkpoint.
     /// </remarks>
     public IReadOnlyList<string> Configurations { get; }
 

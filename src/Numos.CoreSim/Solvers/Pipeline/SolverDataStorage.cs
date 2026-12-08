@@ -6,9 +6,9 @@ namespace Numos.CoreSim.Solvers.Pipeline;
 ///     Transient solver data for one simulation, indexed by <see cref="SolverDataDescriptor.Id" />.
 /// </summary>
 /// <remarks>
-///     Callers serialize access. Host requests go through the kernel state gate, and stages use the tick
-///     thread. Slot ids follow static-initialization order, so never iterate this storage in slot order for anything
-///     that affects results. Code only looks up and clears slots.
+///     Callers serialize access. Host requests go through the kernel state gate, and stages use the tick thread. Slot
+///     ids are in static-initialization order, so do not iterate this storage in slot order for a result. Code only
+///     finds and clears slots.
 /// </remarks>
 internal sealed class SolverDataStorage
 {
@@ -69,11 +69,11 @@ internal sealed class SolverDataStorage
     }
 
     /// <summary>
-    ///     Gets the value in a slot without running a factory.
+    ///     Gets the value in a slot. The method does not run a factory.
     /// </summary>
     /// <param name="slotId">The slot's <see cref="SolverDataDescriptor.Id" />.</param>
     /// <returns>
-    ///     The cached value, or <see langword="null" /> when the slot is empty or its factory is still running.
+    ///     The cached value, or <see langword="null" /> when the slot is empty or its factory is in progress.
     /// </returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal object? TryGet(int slotId)
@@ -87,7 +87,7 @@ internal sealed class SolverDataStorage
     }
 
     /// <summary>
-    ///     Drops every value without disposing it.
+    ///     Discards all values and does not dispose them.
     /// </summary>
     internal void Clear()
     {

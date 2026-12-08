@@ -27,10 +27,10 @@ namespace Numos.API;
 ///     </para>
 ///     <para>
 ///         A call between ticks runs <c>Apply{Name}</c> and records it as one
-///         <see cref="InvokeAtmosSolverCommandOperation" />. The host calls inside <c>Apply{Name}</c> apply without
-///         being recorded themselves, because replay runs the command again. A call from a solver during a tick, during
-///         a replay, or with no recording live applies and records nothing. While a tick runs, any other thread
-///         that calls a command gets an <see cref="InvalidOperationException" /> rather than blocking.
+///         <see cref="InvokeAtmosSolverCommandOperation" />. Numos does not record the host calls inside
+///         <c>Apply{Name}</c> on their own, because replay runs the command again. A call from a solver during a tick,
+///         during a replay, or with no recording live applies and records nothing. While a tick runs, another thread
+///         that calls a command gets an <see cref="InvalidOperationException" /> and does not wait.
 ///     </para>
 ///     <para>
 ///         When <c>Apply{Name}</c> throws, the host calls that it made before the throw keep their effect. Numos
@@ -39,10 +39,10 @@ namespace Numos.API;
 ///         those host calls occur again, and replay must get the same throw at the same point. A replayed command that
 ///         returns where the recorded call threw, or throws where it returned, fails the replay with
 ///         <see cref="AtmosReplayCommandDivergedException" />. So does a throw of another type, or a throw that leaves
-///         another world state. The recorded state and the arguments must be the only inputs to the outcome. If a
+///         another world state. The recorded state and the arguments must be the only inputs to the result. If a
 ///         step before <c>Apply{Name}</c> throws, for example a call on an unregistered solver, Numos records nothing.
-///         If Numos cannot hash the world state, it records the call without a hash, and replay then checks only the
-///         throw and its type. If a step after <c>Apply{Name}</c> fails, the host gets an
+///         If Numos cannot hash the world state, it records the call without a hash, and replay then examines only
+///         the throw and its type. If a step after <c>Apply{Name}</c> fails, the host gets an
 ///         <see cref="AggregateException" />. It holds the exception from <c>Apply{Name}</c> first, then each failure.
 ///     </para>
 ///     <para>
@@ -51,10 +51,10 @@ namespace Numos.API;
 ///     </para>
 ///     <para>
 ///         The recording stores the stage name, the command id, and the arguments. The id hashes the wire name, which
-///         is the method name unless the attribute passes one. Keep the old name in the attribute when you rename the
-///         method, so old recordings still replay. Each argument is stored under the id of its parameter name. Replay
-///         passes <see langword="default" /> for a parameter that the recording lacks, and skips a stored argument that
-///         no parameter names.
+///         is the method name unless the attribute passes one. Keep the previous name in the attribute when you rename
+///         the method, so earlier recordings replay. Each argument is stored under the id of its parameter name.
+///         Replay passes <see langword="default" /> for a parameter that the recording lacks, and ignores a stored
+///         argument that no parameter names.
 ///     </para>
 /// </remarks>
 /// <example>

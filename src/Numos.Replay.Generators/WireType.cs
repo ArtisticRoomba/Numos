@@ -19,7 +19,7 @@ internal enum WireTypeKind
 }
 
 /// <summary>
-///     A field type reduced to what the replay generator needs to pick its encoding.
+///     The data about a field type that the replay generator uses to select its encoding.
 /// </summary>
 internal sealed record WireType(WireTypeKind Kind, string Name)
 {

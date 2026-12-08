@@ -602,7 +602,8 @@ public sealed class ReplayWireFormatGoldenTests
             new Int3(2, 6, 0),
             new Int3(2, 8, 0),
             new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.PosX | VoxelFaces.NegZ });
-        // Opcode 20 and the box's permeability part come after the face edits, so the older operations keep their bytes.
+        // Opcode 20 and the box's permeability part come after the face edits, so the earlier operations keep their
+        // bytes.
         first.SetVoxelPermeability(firstChunk, 4, 0.25f);
         first.EditVoxelBox(
             new Int3(2, 6, 0),

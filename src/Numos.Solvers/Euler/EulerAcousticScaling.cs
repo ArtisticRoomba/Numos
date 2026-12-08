@@ -6,27 +6,28 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     Pressure-gradient scaling for the <c>euler-flow</c> stage: runs the unchanged sweep on a gas state whose
-///     velocity is multiplied by a factor α, for <c>Δt / α</c> of time.
+///     Pressure-gradient scaling for the <c>euler-flow</c> stage: runs the unchanged sweep on a gas state with its
+///     velocity multiplied by a factor α, for <c>Δt / α</c> of time.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         For a uniform α ≥ 1 the Euler equations in the variables <c>ũ = α·u</c>, <c>Ẽ = ρe + ½ρ|ũ|²</c>, and
-///         <c>t̃ = t / α</c> are the same equations with the same pressure, density, and temperature. The sweep
-///         therefore needs no change. It sees a valid gas state and takes about α times fewer substeps. Mass and every
-///         species stay exact, because <c>F̃ · Δt/α = F · Δt</c>.
+///         For a constant α ≥ 1, the Euler equations in the variables <c>ũ = α·u</c>, <c>Ẽ = ρe + ½ρ|ũ|²</c>, and
+///         <c>t̃ = t / α</c> are the same equations with the same pressure, density, and temperature.
+///         Thus, no change to the sweep is necessary. It gets a correct gas state and does approximately 1/α of the
+///         substeps. The mass and species fluxes over the step do not change, because <c>F̃ · Δt/α = F · Δt</c>.
 ///     </para>
 ///     <para>
-///         A chunk stores real momentum together with the factor it was last written with
-///         (<see cref="EulerAcoustic" />). <see cref="ScaleUp" /> turns stored momentum into scaled
-///         momentum before the gather, and <see cref="ScaleDown" /> turns the buffer's scaled momentum and energy back
-///         into real ones before the write-back. When α rises the scaled velocity is carried over. When it falls the
-///         real velocity is kept. Either choice only removes kinetic energy, so no sequence of changes can add any.
+///         A chunk stores real momentum together with the factor that the stage last wrote it with
+///         (<see cref="EulerAcoustic" />). <see cref="ScaleUp" /> changes stored momentum to scaled momentum before the
+///         gather. <see cref="ScaleDown" /> changes the scaled momentum and energy of the buffer back to real values
+///         before the write-back. When α increases, the stage keeps the scaled velocity. When α decreases, the stage
+///         keeps the real velocity. The two rules only remove kinetic energy, so no sequence of changes can add kinetic
+///         energy.
 ///     </para>
 ///     <para>
-///         The factor comes from <see cref="ChooseScale" />, which measures the gathered real state. Each flow group
-///         (see <see cref="EulerFlowGroups" />) picks its own. See the Euler section of
-///         <c>docs/atmospherics_technical_documentation.md</c> for the rule and its limits.
+///         <see cref="ChooseScale" /> gives the factor from a measurement of the gathered real state. Each flow group
+///         (see <see cref="EulerFlowGroups" />) selects its own factor. The Euler section of
+///         <c>docs/atmospherics_technical_documentation.md</c> gives the rule and its limits.
 ///     </para>
 /// </remarks>
 internal static class EulerAcousticScaling
@@ -190,7 +191,7 @@ internal static class EulerAcousticScaling
         if (factor == 1f)
             return false;
 
-        // An absent axis holds zero momentum, which scales to zero.
+        // An axis without storage has zero momentum, so Scale skips it.
         chunk.TryGetMomentum(
             out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
             out FlatArray<KilogramMetrePerSecond> momentumZ);

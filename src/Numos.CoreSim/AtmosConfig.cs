@@ -61,8 +61,9 @@ public partial class AtmosConfig
     ///     Gets or sets solver-owned settings, captured through each implementation's immutable snapshot contract.
     /// </summary>
     /// <remarks>
-    ///     Keys must be unique and nonempty. Add an <see cref="IAtmosSolverConfiguration" /> here for each solver that
-    ///     reads settings from the config. A stage reads its entry by key from the config snapshot.
+    ///     Each key must be unique and must contain a character that is not white space. Add an
+    ///     <see cref="IAtmosSolverConfiguration" /> here for each solver that reads settings from the config. A stage
+    ///     reads its entry by key from the config snapshot.
     /// </remarks>
     // Saved and hashed after the schema fields, as keyed sections: entries are polymorphic, so the codec needs the key
     // to find each one's type (see AtmosConfigSnapshotCodec).
@@ -125,11 +126,12 @@ public partial class AtmosConfig
     public CubicMetre VoxelVolume { get; set; } = AtmosConfigDefaults.VoxelVolume;
 
     /// <summary>
-    ///     Reference pressure of per-gas data, in pascals (Pa).
+    ///     The reference pressure of per-gas data, in pascals (Pa).
     /// </summary>
     /// <remarks>
-    ///     A gas component states its pressure-dependent values, such as a boiling point, at this pressure. The default is one standard atmosphere.
-    ///     <see cref="CreateSnapshot" /> replaces a non-finite or nonpositive value with that default.
+    ///     A gas component gives its pressure-dependent values, such as a boiling point, at this pressure. The default
+    ///     is one standard atmosphere. <see cref="CreateSnapshot" /> replaces a non-finite or nonpositive value with
+    ///     that default.
     /// </remarks>
     [Quantity("pressure")]
     [NumosSerialize]
@@ -143,8 +145,8 @@ public partial class AtmosConfig
     ///     (kg/mol).
     /// </summary>
     /// <remarks>
-    ///     <see cref="GetMolarMass" /> returns this value for a gas without a valid
-    ///     <see cref="GasProperties.MolarMass" />. A non-finite or nonpositive value gives
+    ///     <see cref="GetMolarMass" /> returns this value for a gas with a <see cref="GasProperties.MolarMass" /> that
+    ///     is not finite and positive. A non-finite or nonpositive value gives
     ///     <see cref="AtmosConfigDefaults.ReferenceMolarMass" />, dry air.
     /// </remarks>
     [Quantity("molarMass")]
@@ -270,8 +272,8 @@ public partial class AtmosConfig
     ///     <see cref="GasRegistry" /> contains duplicate names, or a solver configuration snapshot changed its key.
     /// </exception>
     /// <exception cref="ArgumentException">
-    ///     Solver configuration keys are empty or not unique, or two gases hold different component types under one
-    ///     key.
+    ///     Solver configuration keys are empty, only white space, or not unique, or two gases hold different component
+    ///     types with one key.
     /// </exception>
     public AtmosConfigSnapshot CreateSnapshot()
     {

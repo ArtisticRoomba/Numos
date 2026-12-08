@@ -630,8 +630,8 @@ public class EulerSweepVectorTests
     }
 
     /// <summary>
-    ///     A chunk for the gather and write-back tests: a solid column at <paramref name="wallX" /> in every row, a
-    ///     few scattered solid and void voxels, and odd voxels on top of the trace and overheated ones
+    ///     A chunk for the gather and write-back tests: a solid column at <paramref name="wallX" /> in every row and a
+    ///     few scattered void voxels. It also gets odd voxels on top of the trace and overheated ones that
     ///     <see cref="CreateChunk" /> makes. Some voxels get momentum of <c>-0</c> here, and
     ///     <see cref="StoreOddValues" /> gives others no gas, a negative amount, or a NaN or negative temperature.
     /// </summary>

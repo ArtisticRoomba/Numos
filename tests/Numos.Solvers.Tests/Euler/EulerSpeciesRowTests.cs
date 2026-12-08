@@ -112,8 +112,8 @@ public sealed class EulerSpeciesRowTests
     }
 
     /// <summary>
-    ///     Gives every air voxel of one chunk <paramref name="moles" /> of <paramref name="gasId" />, whether the registry
-    ///     knows the id or not, through a writer in a stage that runs on one tick.
+    ///     Gives every air voxel of one chunk <paramref name="moles" /> of <paramref name="gasId" /> through a writer
+    ///     in a stage that runs on one tick. The registry can know the id or not.
     /// </summary>
     private static void AddExtraChannel(AtmosSimulation simulation, AtmosChunkHandle target, int gasId, float moles)
     {

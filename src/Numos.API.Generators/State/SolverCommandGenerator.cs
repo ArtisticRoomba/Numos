@@ -11,12 +11,12 @@ namespace Numos.API.Generators.State;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Output is one file per class. Each command method encodes its arguments with the state codecs and runs the
-///         author's <c>Apply{Name}</c> in an <c>AtmosSolverCommandScope</c>. Then it gives the payload and the result
-///         to the scope. <c>InvokeCommand</c> uses a switch on the command id, decodes the payload with the same
-///         codecs, and calls <c>Apply{Name}</c>. It returns the exception that <c>Apply{Name}</c> threw, so replay can
-///         compare the result with the recorded result. A module initializer registers the wire names, so a replay
-///         error can show them.
+///         The output is one file for each class. Each command method encodes its arguments with the state codecs and
+///         runs the author's <c>Apply{Name}</c> in an <c>AtmosSolverCommandScope</c>. Then it gives the payload and
+///         the result to the scope. <c>InvokeCommand</c> uses a switch on the command id, decodes the payload with the
+///         same codecs, and calls <c>Apply{Name}</c>. It returns the exception that <c>Apply{Name}</c> threw, so
+///         replay can compare the result with the recorded result. A module initializer registers the wire names, so a
+///         replay error can show them.
 ///     </para>
 ///     <para>
 ///         <c>Apply{Name}</c> may take a leading <c>AtmosWorld</c>. Both calls then pass the world from the scope, so a
@@ -70,7 +70,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Gets the name of the command that <paramref name="apply" /> would hold the logic of, from its
+    ///     Gets the name of the command that <paramref name="apply" /> contains the logic of, from its
     ///     <c>Apply{Name}</c> method name.
     /// </summary>
     internal static bool TryGetCommandName(IMethodSymbol apply, out string command)

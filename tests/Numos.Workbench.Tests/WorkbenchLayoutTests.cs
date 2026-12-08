@@ -37,8 +37,8 @@ public sealed class WorkbenchLayoutTests
     }
 
     /// <summary>
-    ///     The project options and the reset took a Numos transport model, so a project could not start with or
-    ///     reset to a mod layout, and the editor warned that no stage moved gas.
+    ///     The project options and the reset took a Numos transport model. Thus a project could not start with or reset
+    ///     to a mod layout, and the editor warned that no stage moved gas.
     /// </summary>
     [Test]
     public void AModLayout_StartsTheProject_ResetsToItself_AndGetsNoTransportWarning()

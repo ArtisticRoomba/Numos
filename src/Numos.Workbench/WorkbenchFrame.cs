@@ -254,10 +254,11 @@ public sealed record WorkbenchSimulationFrame
     public required long SnapshotTickCount { get; init; }
 
     /// <summary>
-    ///     What the stages reported about their most recent runs, from <see cref="NumosToolDefaults.GetStageDiagnostics" />.
+    ///     What the stages reported about their most recent runs, from
+    ///     <see cref="NumosToolDefaults.GetStageDiagnostics" />.
     /// </summary>
     /// <remarks>
-    ///     The list is reused by reference while its values stay the same.
+    ///     The host keeps the same list instance while its values stay the same.
     /// </remarks>
     public required IReadOnlyList<WorkbenchStageDiagnostic> StageDiagnostics { get; init; }
 }

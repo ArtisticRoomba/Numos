@@ -19,8 +19,9 @@ namespace Numos.API.Generators.Authoring;
 ///         of a type that implements <c>IAtmosWorldSolver</c>. The checks do not follow calls into other types.
 ///     </para>
 ///     <para>
-///         A Dangerous chunk field read from host code is reported too. An <c>Apply{Name}</c> method of a
-///         <c>[SolverCommand]</c> in the same class counts as solver code for that check, because replay re-runs it.
+///         The analyzer also reports a call to <c>AtmosDangerousApi.GetChunkField</c> from host code. An
+///         <c>Apply{Name}</c> method of a <c>[SolverCommand]</c> in the same class is solver code for that check,
+///         because replay runs it again.
 ///     </para>
 ///     <para>
 ///         The analyzer registers nothing in a compilation that cannot see <c>Numos.API.AtmosWorldSolverPipeline</c>,
@@ -270,9 +271,9 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             if (!_views.Contains(type, SymbolEqualityComparer.Default) || context.Symbol.Locations.IsDefaultOrEmpty)
                 return;
 
-            // A ref struct can't outlive the callback that created it, and a struct instance field lives only as
-            // long as its owner, which is how a per-call action holds a view. A class field or a static field
-            // can outlive the tick.
+            // A ref struct cannot stay after the callback that made it is completed. A struct instance field stays
+            // only while its owner stays, and a per-call action keeps a view that way.
+            // A class field or a static field can stay after the tick.
             if (context.Symbol.ContainingType is { IsRefLikeType: true } ||
                 context.Symbol is { IsStatic: false, ContainingType.TypeKind: TypeKind.Struct })
                 return;
@@ -288,7 +289,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
         }
 
         /// <summary>
-        ///     Reports a call to <c>AtmosDangerousApi.GetChunkField</c> outside solver code.
+        ///     Reports a call to <c>AtmosDangerousApi.GetChunkField</c> from code that is not solver code.
         /// </summary>
         /// <remarks>
         ///     Replay re-runs solver code, so a deterministic write there lands again. A host write does not.

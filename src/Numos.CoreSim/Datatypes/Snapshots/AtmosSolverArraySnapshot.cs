@@ -16,7 +16,7 @@ public sealed class AtmosSolverArraySnapshot
 {
     private readonly ChunkFieldDescriptor _field;
 
-    // Always a T[] of the field's element type, owned by this snapshot.
+    // The value is always a T[] of the field's element type, and this snapshot owns it.
     private readonly Array _values;
 
     private AtmosSolverArraySnapshot(ChunkFieldDescriptor field, Array values)
@@ -73,11 +73,13 @@ public sealed class AtmosSolverArraySnapshot
 
     internal ChunkFieldDescriptor Field => _field;
 
-    // The values' bytes in native layout. Rollback elements hold no managed references, so they are plain bytes.
+    // This property gives the bytes of the values in native layout. Rollback elements hold no managed references, so
+    // they are plain bytes.
     private ReadOnlySpan<byte> Bytes => MemoryMarshal.CreateReadOnlySpan(
         ref MemoryMarshal.GetArrayDataReference(_values), checked(_values.Length * _field.ElementSize));
 
-    // Takes ownership of values nobody else references, such as an array just decoded from a file.
+    // This method keeps the values array and makes no copy. Use it only for an array that no other code refers to, such
+    // as an array that the reader decoded from a file.
     internal static AtmosSolverArraySnapshot Adopt(ChunkFieldDescriptor field, Array values)
     {
         return new AtmosSolverArraySnapshot(field, values);
@@ -89,8 +91,9 @@ public sealed class AtmosSolverArraySnapshot
         return new AtmosSolverArraySnapshot(storage.Field, storage.CopyValues());
     }
 
-    // A sink swaps each element on a big-endian host, which is only right for portable element types. Struct elements
-    // still hash this way, in their native layout, but can't be saved.
+    // A sink reverses the byte order of each element on a big-endian host, which is correct only for portable element
+    // types. Struct elements also go to the hash in this way, in their native layout, but a checkpoint cannot save
+    // them.
     internal void WriteValues<TSink>(ref TSink sink) where TSink : struct, IStateSink
     {
         sink.WriteElements(Bytes, _field.ElementSize);
@@ -101,7 +104,7 @@ public sealed class AtmosSolverArraySnapshot
         return Bytes.SequenceCompareTo(other.Bytes);
     }
 
-    // Copies the values into new live storage, so the snapshot stays unchanged.
+    // This method copies the values into new live storage, so the snapshot does not change.
     internal SolverArrayStorage Materialize()
     {
         return _field.CreateStorage(_values);

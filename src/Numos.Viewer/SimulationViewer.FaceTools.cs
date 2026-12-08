@@ -10,13 +10,13 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     /// <summary>
-    ///     Draws one checkbox per face in slot order, then All and None buttons.
+    ///     Draws one checkbox for each face in slot order, then the All and None buttons.
     /// </summary>
     /// <param name="id">The ImGui id prefix.</param>
     /// <param name="faces">The draft to edit.</param>
     /// <param name="wrap">
-    ///     Puts the checkboxes in two rows of three, and the buttons on the next line when they do not fit, for a
-    ///     narrow pane.
+    ///     Puts the checkboxes in two rows of three, and puts the buttons on the next line when there is no space for
+    ///     them, for a narrow pane.
     /// </param>
     /// <returns><see langword="true" /> when the draft changed.</returns>
     private static bool DrawBlockedFacesDraft(string id, ref VoxelFaces faces, bool wrap = false)
@@ -56,10 +56,11 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws a button after the last item when it fits on that line, or on the next line when it does not.
+    ///     Draws a button after the last item when there is space for it on that line, or on the next line when there
+    ///     is no space.
     /// </summary>
     /// <param name="label">The button label.</param>
-    /// <param name="trailingWidth">Width of the items that follow the button on its line, such as a help marker.</param>
+    /// <param name="trailingWidth">The width of the items after the button on its line, such as a (?) marker.</param>
     /// <returns><see langword="true" /> when the button was clicked.</returns>
     private static bool WrappingButton(string label, float trailingWidth = 0f)
     {
@@ -74,8 +75,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Returns whether an item <paramref name="width" /> wide fits after the last item on its line. Call it before
-    ///     <see cref="ImGui.SameLine()" />, while the cursor still sits at the start of the next line.
+    ///     Returns <see langword="true" /> if an item <paramref name="width" /> wide has space after the last item on
+    ///     its line. Call it before <see cref="ImGui.SameLine()" />, when the cursor is at the start of the next line.
     /// </summary>
     private static bool FitsOnLine(float width)
     {
@@ -92,7 +93,7 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the Set/Block/Unblock choice of the face tools.
+    ///     Draws the Set/Block/Unblock combo of the face tools.
     /// </summary>
     /// <returns><see langword="true" /> when the mode changed.</returns>
     private bool DrawBlockedFacesModeCombo(string id, float width)
@@ -132,13 +133,13 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws a logarithmic permeability slider and a preset list. The slider clamps typed values, so the draft
-    ///     always passes <see cref="VoxelPermeability.IsValid" />.
+    ///     Draws a logarithmic permeability slider and a preset list. The slider clamps the values that you type, so
+    ///     <see cref="VoxelPermeability.IsValid" /> always returns true for the draft.
     /// </summary>
     /// <param name="id">The ImGui id prefix.</param>
     /// <param name="permeability">The draft to edit.</param>
     /// <param name="width">The width of the slider and of the preset list.</param>
-    /// <param name="wrap">Puts the preset list on the next line when it does not fit after the slider.</param>
+    /// <param name="wrap">Puts the preset list on the next line when there is no space for it after the slider.</param>
     /// <returns><see langword="true" /> when the draft changed.</returns>
     private static bool DrawPermeabilityDraft(string id, ref float permeability, float width, bool wrap = false)
     {
@@ -176,7 +177,7 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the face and permeability fills of the selected chunk.
+    ///     Draws the controls that fill the faces and the permeability of the selected chunk.
     /// </summary>
     private void RenderChunkFaceActions(AtmosChunkHandle chunk, bool inspecting)
     {
@@ -189,7 +190,8 @@ public partial class SimulationViewer
         if (ImGui.Button(Locale.GetString("fill-chunk-faces")))
             FillProjectChunkFaces(chunk, draft.ToolBlockedFaces);
 
-        // The (?) marker follows the button on its line, with its own spacing and 4 px of padding on each side.
+        // The (?) marker comes after the button on its line, with ItemSpacing before it and 4 px of padding on each
+        // side.
         float helpWidth = ImGui.GetStyle().ItemSpacing.X + ImGui.CalcTextSize("(?)").X + 8f;
         if (WrappingButton(Locale.GetString("clear-chunk-faces"), helpWidth))
             FillProjectChunkFaces(chunk, VoxelFaces.None);
@@ -211,8 +213,9 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the face and permeability edits of the Selected voxels section. They use the toolbar's face tool
-    ///     values, which the line beside each button repeats.
+    ///     Draws the face and permeability edits of the Selected voxels section. They use the face tool values of the
+    ///     toolbar. The faces button shows the faces in its label, and the text adjacent to the permeability button
+    ///     shows the value.
     /// </summary>
     private void RenderSelectedVoxelFaceActions()
     {
@@ -255,12 +258,12 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Applies <paramref name="edit" /> to every voxel of <paramref name="chunk" /> through
-    ///     <see cref="WorkbenchSession.EditRegion" /> and shows the outcome beside the chunk controls, with the solid and
-    ///     void voxels it skipped.
+    ///     Applies <paramref name="edit" /> to all voxels of <paramref name="chunk" /> through
+    ///     <see cref="WorkbenchSession.EditRegion" />. It shows the result adjacent to the chunk controls, with the
+    ///     number of solid and void voxels that it did not edit.
     /// </summary>
     /// <param name="chunk">The chunk.</param>
-    /// <param name="edit">The edit. It must hold only values, because it runs on the host thread.</param>
+    /// <param name="edit">The edit. It must contain only values, because it runs on the host thread.</param>
     /// <param name="success">Builds the success line from the number of edited voxels.</param>
     private void SendChunkRegionEdit(AtmosChunkHandle chunk, RegionEdit edit, Func<long, string> success)
     {

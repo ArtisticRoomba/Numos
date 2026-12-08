@@ -16,8 +16,8 @@ that the answer moved. When one of these fails, someone has to decide whether th
 
 Use a contract whenever you can say what the answer should be. Reach for a baseline when the scenario is too tangled to
 predict by hand, or when bit-exact determinism is the thing under test. A baseline test should still run its own cheap
-sanity checks first (no NaNs, every parallel run agrees with the others), because a local run on an architecture with
-no baseline has nothing else to fail on.
+sanity checks first (no NaNs, every parallel run agrees with the others). A local run on an architecture with no
+baseline has nothing else to fail on.
 
 A test that only needs replay determinism does not need a baseline. `AtmosReplayCheck.Run` in `Numos.Testing` records
 a scripted run and compares it with a replay, a restored rerun, a saved and reloaded file, and a second world. It fails
@@ -32,13 +32,13 @@ the chunk writer, live in `Numos.CoreSim.Tests` and `Numos.CoreSim.IntegrationTe
 
 `Numos.Solvers` keeps copies of a few small engine helpers (`GapTime`, `DivideRoundUp`, the grains per worker, and the
 thermal interval). `tests/Shared/HelperCopyTables.cs` holds their expected results. The engine copy is checked against
-it in `Numos.CoreSim.Tests` and the Numos copy in `Numos.Solvers.Tests`. Change a table entry only together with both
-copies.
+it in `Numos.CoreSim.Tests`, and the `Numos.Solvers` copy in `Numos.Solvers.Tests`. Change a table entry only together
+with both copies.
 
 ## Writing a baseline test
 
-Baselines live next to the test project in `Baselines/<Fixture>/<Test>.json`. Opt the project in with
-`<NumosBaselineSupport>true</NumosBaselineSupport>` in its csproj, then hand the values to `Baseline.Verify`:
+Baselines live in the test project, at `Baselines/<Fixture>/<Test>.json`. Opt the project in with
+`<NumosBaselineSupport>true</NumosBaselineSupport>` in its csproj. Then hand the values to `Baseline.Verify`:
 
 ```csharp
 Baseline.Verify(new BaselineValues()
@@ -60,8 +60,8 @@ A missing file, entry, or architecture value warns when you run locally, and NUn
 commit it.
 
 Each baseline-enabled project also runs `BaselineInventoryTests`. It fails when a file under `Baselines/` belongs to no
-test. A baseline is found by fixture and test name, so renaming a test or fixture means moving its baseline in the same
-change.
+test. The inventory finds a baseline by fixture and test name, so when you rename a test or fixture, move its baseline
+in the same change.
 
 ## Regenerating baselines
 
@@ -72,10 +72,12 @@ NUMOS_UPDATE_BASELINES=1 dotnet test tests/Numos.Solvers.Tests/Numos.Solvers.Tes
   --filter "FullyQualifiedName~GasReactionTests.RandomReactionMatrix"
 ```
 
-`NUMOS_UPDATE_BASELINES=1` rewrites every baseline the run touches. Any other value is a comma list matched against
-the test's full name, so `NUMOS_UPDATE_BASELINES=GasReactionTests` only rewrites that fixture's files. A test that
-rewrites its baseline warns instead of passing. Setting the variable with `CI=true` fails every baseline test: CI only
-compares.
+`NUMOS_UPDATE_BASELINES=1` rewrites every baseline the run touches. The value is a comma list. `1`, `true`, or `all`
+selects every unguarded baseline, and any other item selects the tests whose full name contains it. `0` or `false`
+turns updates off. `NUMOS_UPDATE_BASELINES=GasReactionTests` therefore only rewrites that fixture's files.
+
+A test that rewrites its baseline warns instead of passing. Setting the variable with `CI=true` fails every baseline
+test: CI only compares.
 
 A test can guard its baseline with `Baseline.Verify(values, guard: "wire-format")`. A guarded baseline only
 regenerates when the variable names the guard (`NUMOS_UPDATE_BASELINES=wire-format`). A blanket `=1` leaves it alone.
@@ -112,7 +114,7 @@ The Linux and Windows CI legs both use the `x64` slot. The only arm64 machine av
 fails on a missing arm64 digest. Adding a digest test is therefore a two-step change:
 
 1. Generate the x64 baseline locally and commit it.
-2. Let CI fail on macOS. Download the `received-baselines-macos-latest` artifact, then copy each `.received.json` over
-   the matching baseline.
+2. Let CI fail on macOS. Download the `received-baselines-macos-latest` artifact. Copy each `.received.json` over the
+   matching baseline.
 
 The received file keeps the existing x64 values alongside the new arm64 ones.

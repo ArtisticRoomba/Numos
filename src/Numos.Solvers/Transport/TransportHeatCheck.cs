@@ -9,14 +9,14 @@ namespace Numos.Solvers.Transport;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <c>euler-flow</c> and <c>advection</c> look at a sleeping chunk whose stamp differs from
-///         <see cref="SleepStamp" />, and test it only when the stamp is odd. Each tests the chunk with its own face
-///         rule. Both stages share the component, so a chunk checked under one layout is not checked again after a
-///         switch to the other until more heat arrives.
+///         <c>euler-flow</c> and <c>advection</c> look at a sleeping chunk with a stamp that is different from
+///         <see cref="SleepStamp" />, and do a test of it only when the stamp is odd. Each stage does the test with
+///         its own face rule. The two stages use the same component. After a switch to the other layout, the new
+///         stage does not test a chunk that the first stage tested until more heat arrives.
 ///     </para>
 ///     <para>
-///         A chunk without the storage reads zero. The stages create the storage the first time they look at the
-///         chunk, so every chunk that fell asleep while a transport stage was in the layout has it.
+///         A chunk without the storage reads zero. The stages make the storage the first time that they look at
+///         the chunk. Thus, each chunk that fell asleep while a transport stage was in the layout has it.
 ///     </para>
 /// </remarks>
 [ChunkComponent("numos/transport/heat-check")]

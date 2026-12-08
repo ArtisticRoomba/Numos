@@ -81,12 +81,15 @@ public static class DefaultGases
         [Hydrogen, Oxygen, Nitrogen, CarbonDioxide, NitrousOxide, Water];
 
     /// <summary>
-    ///     Appends the six <see cref="Presets" /> and the hydrogen combustion reaction to <paramref name="config" />.
+    ///     Appends the six <see cref="Presets" /> to the gas registry of <paramref name="config" />, and replaces its
+    ///     solver configurations with one <c>GasReactionConfig</c> that holds the hydrogen combustion reaction.
     /// </summary>
-    /// <param name="config">The configuration to extend. Its gas registry should be empty so gas IDs start at 0.</param>
+    /// <param name="config">
+    ///     The configuration to extend. Its gas registry must be empty, so that gas IDs start at 0.
+    /// </param>
     /// <remarks>
-    ///     Each project that uses the presets shares their <see cref="GasPreset.Gas" /> instances. Each gas also
-    ///     gets a <see cref="GasTransportProperties" /> and a <see cref="GasPhaseChange" /> with condensation enabled.
+    ///     All projects that use the presets use the same <see cref="GasPreset.Gas" /> instances. Each gas also gets a
+    ///     <see cref="GasTransportProperties" /> and a <see cref="GasPhaseChange" /> with condensation enabled.
     /// </remarks>
     public static void Apply(AtmosConfig config)
     {

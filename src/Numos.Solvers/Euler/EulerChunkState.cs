@@ -159,31 +159,33 @@ internal sealed class EulerChunkState
 }
 
 /// <summary>
-///     Pooled per-tick scratch for one active chunk of the Euler stage: face masks, neighbour slots, activation
-///     requests, per-pencil reduction slots, and the two conserved buffers the sweeps ping-pong between.
+///     The pooled scratch data of one active chunk of the Euler stage for one tick. It holds the face masks, the
+///     neighbour slots, the wake flags, the reduction slots of each pencil, and the two conserved buffers. Each sweep
+///     reads one buffer and writes the other.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Instances live in a pool on <see cref="EulerFlowSolver" /> and are rebuilt from the chunk's fields when
-///         the chunk joins the tick's active set. Nothing here is checkpointed. Every chunk of a kernel has the
-///         same dimensions, so a pooled instance fits any of them.
+///         Instances stay in a pool on <see cref="EulerFlowSolver" />. The solver builds an instance again from the
+///         chunk's fields when the chunk goes into the active set of the tick. No checkpoint includes this data. All
+///         chunks of a simulation have the same dimensions, so a pooled instance is correct for each of them.
 ///     </para>
 ///     <para>
-///         The workspace lists the gases it carries rows for, in ascending gas id: the chunk's own channels at
-///         binding, plus whatever an active neighbour across a face of the sweep axis carries, added on the tick
-///         thread before that sweep (see <see cref="EulerFlowSolver" />). Species that cross a face therefore
-///         always have a row waiting on the receiving side, and no worker ever creates a row. Every mixture sum
-///         runs over this list in ascending order. Lists differ between chunks, but a zero row adds nothing to a
-///         sum (<c>x + 0·M</c> is <c>x</c> bitwise), so a cell's totals are the same bits whatever absent gases
-///         its chunk lists. That is what makes a tube split across two chunks equal to the tube in one.
+///         The workspace has a list of the gases that it has rows for, in gas id order. The list starts with the
+///         chunk's own channels at the bind. Before each sweep, the tick thread adds the gases of each active
+///         neighbour across a face of the sweep axis (see <see cref="EulerFlowSolver" />). Thus, a gas that goes
+///         across a face always has a row on the receiving side, and no worker makes a row. Each mixture sum adds the
+///         rows of this list in gas id order. The lists of two chunks can be different. But a zero row adds nothing to
+///         a sum (<c>x + 0·M</c> is <c>x</c> bitwise). Thus, the totals of a cell have the same bits, also when the
+///         list of its chunk has gases that the cell does not hold. That is why a tube in two chunks gives the same
+///         result as the tube in one chunk.
 ///     </para>
 ///     <para>
-///         The neighbour slots follow <see cref="FaceDirections" />.
-///         <see cref="NeighborChunks" /> is fixed for the tick. <see cref="NeighborWorkspaces" /> is refreshed on the
-///         tick thread whenever a neighbour is activated, and workers only read it. A sweep that finds an open
-///         face into a chunk with no workspace sets that direction's <see cref="WakeRequests" /> flag. Several
-///         workers may set the same flag, but each only stores <see langword="true" /> into its own slot, so no
-///         update is lost. That is why this is a flag per direction and not a shared mask.
+///         The neighbour slots use the order of <see cref="FaceDirections" />. <see cref="NeighborChunks" /> does not
+///         change during the tick. The tick thread refreshes <see cref="NeighborWorkspaces" /> each time a neighbour
+///         gets a workspace, and workers only read it. A sweep that finds an open face into a chunk with no workspace
+///         sets the <see cref="WakeRequests" /> flag of that direction. Some workers can set the same flag. Each
+///         worker writes only <see langword="true" />, so no write removes the write of a different worker. That is
+///         why each direction has its own flag and the workspace has no shared mask.
 ///     </para>
 /// </remarks>
 internal sealed class EulerChunkWorkspace
@@ -221,23 +223,24 @@ internal sealed class EulerChunkWorkspace
     private Mole[][] _gatherRows = [];
 
     /// <summary>
-    ///     The gases <see cref="BeginWriteBack" /> asks the writer to create channels for.
+    ///     The gases that get a new channel from the writer in <see cref="BeginWriteBack" />.
     /// </summary>
     private int[] _newChannelGases = [];
 
     /// <summary>
-    ///     <c>U = E − K</c> of each voxel, which the write-back hands to the writer.
+    ///     <c>U = E − K</c> of each voxel, which the write-back gives to the writer.
     /// </summary>
     private Joule64[] _internalEnergy = [];
 
     /// <summary>
-    ///     Zero momentum for each voxel, which the gather reads along an axis that has no storage. Never written.
+    ///     Zero momentum for each voxel, which the gather reads along an axis that has no storage. No code writes to
+    ///     it.
     /// </summary>
     private KilogramMetrePerSecond[] _zeroMomentum = [];
 
     /// <summary>
-    ///     Receives the momentum of an axis that has no storage and gets only zeros, so the write-back creates no
-    ///     storage for it. Never read.
+    ///     Receives the momentum of an axis that has no storage and only zeros, so the write-back makes no storage for
+    ///     it. No code reads it.
     /// </summary>
     private KilogramMetrePerSecond[] _discardMomentum = [];
 
@@ -277,8 +280,9 @@ internal sealed class EulerChunkWorkspace
     public readonly int[] MergedNeighborVersion = new int[FaceDirections.Count];
 
     /// <summary>
-    ///     Voxels the last write-back wrote at the fallback temperature because their internal energy was negative.
-    ///     The tick thread stores the count of the chunk's writer in it and then sums the chunks' counters.
+    ///     The number of voxels that the last write-back wrote at the fallback temperature because their internal
+    ///     energy was negative. The tick thread stores the count of the chunk's writer in it and then adds the counters
+    ///     of the chunks.
     /// </summary>
     public int NegativeInternalEnergyWritten;
 
@@ -403,13 +407,14 @@ internal sealed class EulerChunkWorkspace
     public KilogramPerMole[] SettleUnlistedMolarMass = [];
 
     /// <summary>
-    ///     The kinetic energy, per voxel, that momentum settling turns into heat. Every entry is zero between
-    ///     settle calls, so the heat commit skips every voxel that did not stop.
+    ///     The kinetic energy of each voxel that momentum settling changes into heat. All entries are zero between
+    ///     settle passes, so the heat commit ignores each voxel that did not stop.
     /// </summary>
     public Joule64[] SettleHeat = [];
 
     /// <summary>
-    ///     Repair counts of each pencil of the most recent sweep, folded into <see cref="SweepCounters" /> after the sweep.
+    ///     The repair counts of each pencil of the last sweep. They go into <see cref="SweepCounters" /> after the
+    ///     sweep.
     /// </summary>
     public EulerSweepCounters[] PencilCounters = [];
 
@@ -432,29 +437,30 @@ internal sealed class EulerChunkWorkspace
     public byte[] VoidMask = [];
 
     /// <summary>
-    ///     Whether some face of the chunk can be blocked or partly open, because the chunk or a registered neighbour
-    ///     has <see cref="AtmosSolverChunk.HasRestrictedFaces" />. Filled with <see cref="OpenMask" />.
+    ///     <see langword="true" /> if the chunk or a registered neighbour has
+    ///     <see cref="AtmosSolverChunk.HasRestrictedFaces" />. Then a face of the chunk can have a factor less than 1.
+    ///     <see cref="BuildGeometry" /> sets it together with <see cref="OpenMask" />.
     /// </summary>
     /// <remarks>
-    ///     While it is <see langword="false" />, every face that <see cref="OpenMask" /> or <see cref="VoidMask" />
-    ///     marks has the factor 1, and <see cref="FaceFactors" /> holds nothing for the chunk.
+    ///     When it is <see langword="false" />, each face that has a bit in <see cref="OpenMask" /> or
+    ///     <see cref="VoidMask" /> has the factor 1, and <see cref="FaceFactors" /> holds nothing for the chunk.
     /// </remarks>
     public bool RestrictedFaces;
 
     /// <summary>
-    ///     The face factor <c>k</c> of slot <c>d</c> of voxel <c>v</c> at <c>v * FaceDirections.Count + d</c>,
-    ///     filled by <see cref="EulerFaceTopology.BuildFaceFactors" /> only while <see cref="RestrictedFaces" /> is
-    ///     set.
+    ///     The face factor <c>k</c> of slot <c>d</c> of voxel <c>v</c>, at index <c>v * FaceDirections.Count + d</c>.
+    ///     <see cref="EulerFaceTopology.BuildFaceFactors" /> fills it only when <see cref="RestrictedFaces" /> is
+    ///     true.
     /// </summary>
     /// <remarks>
-    ///     A face that <see cref="OpenMask" /> or <see cref="VoidMask" /> marks holds a factor in (0, 1]. Every other
-    ///     entry of the chunk's voxels holds 0. The array keeps the size of the largest restricted chunk it served,
-    ///     so it can be longer than the chunk needs.
+    ///     A face that has a bit in <see cref="OpenMask" /> or <see cref="VoidMask" /> holds a factor in (0, 1]. All
+    ///     other entries of the chunk's voxels hold 0. The array keeps the length of the largest restricted chunk that
+    ///     used it, so it can be longer than necessary for the chunk.
     /// </remarks>
     public Scalar[] FaceFactors = [];
 
     /// <summary>
-    ///     Directions whose inactive neighbour a sweep asked to have activated.
+    ///     One flag for each direction. A sweep sets the flag when the neighbour in that direction must become active.
     /// </summary>
     public bool[] WakeRequests = new bool[FaceDirections.Count];
 
@@ -563,7 +569,8 @@ internal sealed class EulerChunkWorkspace
     /// <summary>
     ///     Builds <see cref="OpenMask" />, <see cref="VoidMask" />, <see cref="AirMap" />, <see cref="AirRunLength" />,
     ///     <see cref="RestrictedFaces" />, and <see cref="FaceFactors" /> for the attached chunk and neighbours, and
-    ///     records the geometry key. Call it after <see cref="Prepare" /> and after the neighbour slots are linked.
+    ///     records the geometry key. Call it after <see cref="Prepare" /> and after the solver links the neighbour
+    ///     slots.
     /// </summary>
     internal void BuildGeometry()
     {
@@ -583,14 +590,15 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Whether the geometry that <see cref="BuildGeometry" /> fills was built for the attached chunk and
-    ///     neighbours in their current state.
+    ///     <see langword="true" /> if <see cref="BuildGeometry" /> built the geometry for the attached chunk and
+    ///     neighbours as they are at this time.
     /// </summary>
     /// <remarks>
-    ///     The geometry reads the room map, active-air list, blocked faces and permeabilities of the chunk, the same
-    ///     fields of the neighbours, and which neighbours are registered. The key covers each of them through the
-    ///     chunk reference, its generation, and <see cref="TransportChunk.AirTopologyVersion" /> of the chunk and of
-    ///     every neighbour. Call it after <see cref="Prepare" />, which drops the key when it replaces the arrays.
+    ///     The geometry comes from four fields of the chunk and of each neighbour: the room map, the active-air list,
+    ///     the blocked faces, and the permeabilities. It also comes from the set of registered neighbours. The key
+    ///     holds the reference, the generation, and <see cref="TransportChunk.AirTopologyVersion" /> of the chunk, and
+    ///     the reference and <see cref="TransportChunk.AirTopologyVersion" /> of each neighbour. Call it after
+    ///     <see cref="Prepare" />, which discards the key when it replaces the arrays.
     /// </remarks>
     internal bool HasGeometryForBinding()
     {
@@ -750,17 +758,17 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Copies the chunk's channels, momentum, and temperature into the read buffer and derives every
-    ///     cell's primitive state.
+    ///     Copies the chunk's channels, momentum, and temperature into the read buffer and calculates the primitive
+    ///     state of each cell.
     /// </summary>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <remarks>
-    ///     A voxel with no mass or fewer than <see cref="TransportSchedule.MinimumTrackedMoles" /> moles is a
-    ///     trace cell: its momentum is dropped, its energy is <c>C·T</c>, and its primitive state is the vacuum,
-    ///     so neighbouring faces see it as empty and only ever push gas into it. It keeps the moles it has. A voxel
-    ///     whose primitive state does not fit in float (<see cref="EulerCellKind.NonFinite" />) is gathered the
-    ///     same way and counted in <see cref="NonFiniteCellsGathered" />. This is <see cref="BeginGather" />
-    ///     followed by <see cref="GatherRange" /> over the whole active-air list.
+    ///     A voxel with no mass or less than <see cref="TransportSchedule.MinimumTrackedMoles" /> moles is a trace
+    ///     cell. Its momentum becomes zero, its energy is <c>C·T</c>, and its primitive state is the vacuum. Thus, the
+    ///     faces next to it use it as an empty cell, and gas only goes into it. It keeps the moles it has. If the
+    ///     primitive state of a voxel is out of the float range (<see cref="EulerCellKind.NonFinite" />), the gather
+    ///     does the same and counts it in <see cref="NonFiniteCellsGathered" />. This method calls
+    ///     <see cref="BeginGather" />, then <see cref="GatherRange" /> on all of the active-air list.
     /// </remarks>
     internal void Gather(TransportConfig config)
     {
@@ -785,20 +793,22 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Gathers the air voxels at positions <c>[firstActive, endActive)</c> of
+    ///     Collects the air voxels at positions <c>[firstActive, endActive)</c> of
     ///     <see cref="AtmosSolverChunk.ActiveAirIndices" /> into the read buffer.
     /// </summary>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <param name="firstActive">The first position in the active-air list.</param>
-    /// <param name="endActive">One past the last position.</param>
-    /// <param name="nonFiniteCells">Incremented for every cell gathered as vacuum because it was non-finite.</param>
+    /// <param name="endActive">The position after the last position.</param>
+    /// <param name="nonFiniteCells">
+    ///     Increases by one for each cell that the gather writes as vacuum because the cell is not finite.
+    /// </param>
     /// <returns>The highest signal speed of a gas cell in the range, or zero.</returns>
     /// <remarks>
-    ///     A range writes only its own voxels and reads only their channel entries, so disjoint ranges of one chunk
-    ///     can run in parallel. How the list is split cannot change a bit, because the vector and scalar paths agree
-    ///     bit for bit. The caller folds the returned speeds with a max and the counts with a sum. On an all-air
-    ///     chunk the channel copy treats the positions as voxel indices. That holds for the whole list in any order,
-    ///     and for a sub-range only when the list is ascending.
+    ///     A range writes only its own voxels and reads only their channel entries. Thus, ranges of one chunk that have
+    ///     no voxels in common can run in parallel. The division of the list into ranges cannot change a bit, because
+    ///     the vector and scalar paths agree bit for bit. The caller uses the maximum of the returned speeds and the
+    ///     sum of the counts. On an all-air chunk, the channel copy uses the positions as voxel indices. This is
+    ///     correct for all of the list in each order, but for a sub-range only when the list is in increasing order.
     /// </remarks>
     internal MetrePerSecond GatherRange(
         TransportConfig config, int firstActive, int endActive, ref int nonFiniteCells)
@@ -887,7 +897,8 @@ internal sealed class EulerChunkWorkspace
         KilogramMetrePerSecond momentumY = stored.MomentumY[voxelIndex];
         KilogramMetrePerSecond momentumZ = stored.MomentumZ[voxelIndex];
 
-        // Host writes can store any value. Momentum with a component that is not finite counts as rest.
+        // A host write can store all values. If a component of the momentum is not finite, the gather uses zero
+        // momentum.
         if (!float.IsFinite(momentumX) || !float.IsFinite(momentumY) || !float.IsFinite(momentumZ))
         {
             momentumX = 0f;
@@ -941,22 +952,31 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Gathers the air voxels <c>[firstVoxel, firstVoxel + count)</c> a whole vector at a time, with the same
+    ///     Collects the air voxels <c>[firstVoxel, firstVoxel + count)</c> one full vector at a time, with the same
     ///     bits as <see cref="GatherVoxel" />.
     /// </summary>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <param name="buffer">The read buffer.</param>
-    /// <param name="rows">The species rows of the listed gases, parallel to <see cref="GasIds" />.</param>
-    /// <param name="firstVoxel">The first voxel. The voxels are contiguous in voxel memory and all active air.</param>
-    /// <param name="count">Number of voxels.</param>
+    /// <param name="rows">The species rows of the gases in the list, parallel to <see cref="GasIds" />.</param>
+    /// <param name="firstVoxel">
+    ///     The first voxel. The voxels are adjacent in voxel memory, and all of them are active air.
+    /// </param>
+    /// <param name="count">The number of voxels.</param>
     /// <param name="stored">The chunk's stored temperature and momentum.</param>
-    /// <param name="maxSignalSpeed">Raised, per lane, to the signal speed of every gas cell written.</param>
-    /// <param name="nonFiniteCells">Incremented for every cell gathered as vacuum because it was non-finite.</param>
-    /// <returns>Number of voxels done, a multiple of the vector width that is at most <paramref name="count" />.</returns>
+    /// <param name="maxSignalSpeed">
+    ///     For each lane, the largest signal speed of a gas cell that the method writes.
+    /// </param>
+    /// <param name="nonFiniteCells">
+    ///     Increases by one for each cell that the gather writes as vacuum because the cell is not finite.
+    /// </param>
+    /// <returns>
+    ///     The number of voxels that the method completed, a multiple of the vector width that is not more than
+    ///     <paramref name="count" />.
+    /// </returns>
     /// <remarks>
-    ///     The mixture sums run gas by gas in list order, as in <see cref="SumMixtureRows" />. A trace cell's energy
-    ///     is <c>C·T</c>, which is also the first term of <see cref="EulerMixture.TotalEnergy" />, so one select
-    ///     covers both branches.
+    ///     The mixture sums run gas by gas in list order, as in <see cref="SumMixtureRows" />. The energy of a trace
+    ///     cell is <c>C·T</c>, which is also the first term of <see cref="EulerMixture.TotalEnergy" />, so one vector
+    ///     selection is correct for the two branches.
     /// </remarks>
     private int GatherRun(
         TransportConfig config, EulerChunkState buffer, Mole[][] rows, scoped in GatherSources stored, int firstVoxel,
@@ -1001,7 +1021,7 @@ internal sealed class EulerChunkWorkspace
             Vector<KilogramMetrePerSecond> momentumY = new Vector<float>(storedMomentumY.Slice(voxel));
             Vector<KilogramMetrePerSecond> momentumZ = new Vector<float>(storedMomentumZ.Slice(voxel));
 
-            // Momentum with a component that is not finite counts as rest, as in GatherVoxel.
+            // If a component of the momentum is not finite, the momentum is zero, as in GatherVoxel.
             Vector<int> finiteMomentum = Vector.LessThan(Vector.Abs(momentumX), infinity) &
                                          Vector.LessThan(Vector.Abs(momentumY), infinity) &
                                          Vector.LessThan(Vector.Abs(momentumZ), infinity);
@@ -1076,9 +1096,9 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Length of the run of consecutive voxel indices that starts at <paramref name="activeIndex" /> in
-    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" /> and ends before position <paramref name="endActive" />. A run
-    ///     is contiguous in voxel memory, so a vector can load it.
+    ///     The length of the run of voxel indices in <see cref="AtmosSolverChunk.ActiveAirIndices" /> that increase one
+    ///     at a time. The run starts at <paramref name="activeIndex" /> and stops before position
+    ///     <paramref name="endActive" />. The voxels of a run are adjacent in voxel memory, so a vector can load them.
     /// </summary>
     private static int ContiguousRunLength(ReadOnlySpan<ushort> indices, int activeIndex, int endActive)
     {
@@ -1091,10 +1111,10 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Mixture totals of one cell over the listed gases, in ascending gas id order, from species rows the caller
-    ///     looked up once.
+    ///     Calculates the mixture totals of one cell for the gases in the list, in gas id order. The caller found the
+    ///     species rows one time.
     /// </summary>
-    /// <param name="rows">The species rows of the listed gases, parallel to <see cref="GasIds" />.</param>
+    /// <param name="rows">The species rows of the gases in the list, parallel to <see cref="GasIds" />.</param>
     /// <param name="voxelIndex">The cell to sum.</param>
     /// <param name="mass">The mixture mass.</param>
     /// <param name="totalMoles">The total moles.</param>
@@ -1149,17 +1169,17 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     The signal speed <see cref="Gather" /> would give a voxel at rest, computed without a workspace.
+    ///     Calculates the signal speed that <see cref="Gather" /> gives a voxel with no momentum, without a workspace.
     /// </summary>
-    /// <param name="chunk">The chunk holding the voxel.</param>
+    /// <param name="chunk">The chunk that holds the voxel.</param>
     /// <param name="voxelIndex">An air voxel with zero momentum.</param>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <param name="signalSpeed">The speed, or zero when the voxel is not a finite gas cell.</param>
-    /// <returns><see langword="false" /> when the gather would make the voxel a trace or non-finite cell.</returns>
+    /// <returns><see langword="false" /> when the gather makes the voxel a trace or non-finite cell.</returns>
     /// <remarks>
-    ///     The sums run in ascending gas id with negative entries counted as empty, exactly like
-    ///     <see cref="SumMixtureRows" />. A gather lists extra zero rows for neighbours' gases, and a zero row adds
-    ///     nothing to a sum, so the result is the same bits.
+    ///     The sums go in gas id order and use zero for a negative entry, as <see cref="SumMixtureRows" /> does. A
+    ///     gather has more zero rows for the gases of neighbours. A zero row adds nothing to a sum, so the result has
+    ///     the same bits.
     /// </remarks>
     internal static bool TryGetRestSignalSpeed(
         scoped in AtmosSolverChunk chunk, ushort voxelIndex, TransportConfig config, out MetrePerSecond signalSpeed)
@@ -1211,9 +1231,9 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Writes the read buffer back to the chunk: channels, momentum, temperature, heat capacity, pressure, and
-    ///     the vacuum flag. Tests call it. The stage splits it into <see cref="BeginWriteBack" />,
-    ///     <see cref="WriteBackRange" /> per tile, and <see cref="AtmosChunkWriter.Complete" />.
+    ///     Writes the read buffer to the chunk: channels, momentum, temperature, heat capacity, pressure, and the
+    ///     vacuum flag. Tests call it. The stage uses <see cref="BeginWriteBack" />, <see cref="WriteBackRange" /> for
+    ///     each tile, and <see cref="AtmosChunkWriter.Complete" /> in its place.
     /// </summary>
     /// <returns>
     ///     The writer's totals. <see cref="AtmosCommitRepairs.EnergyClamped" /> counts the voxels written at the
@@ -1227,15 +1247,15 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Opens <see cref="Writer" /> on the chunk, with a channel for every listed gas whose row holds gas. Call it
-    ///     once per write-back, before any <see cref="WriteBackRange" />.
+    ///     Opens <see cref="Writer" /> on the chunk, with a channel for each gas in the list that has gas in its row.
+    ///     Call it one time for each write-back, before the first <see cref="WriteBackRange" />.
     /// </summary>
     /// <remarks>
-    ///     A channel is created for a listed gas whose row holds a positive amount anywhere in the chunk, so this
-    ///     step sees the whole chunk and must finish before any range writes a voxel. The amount can be far below
-    ///     <see cref="TransportSchedule.MinimumTrackedMoles" />. The threshold decides what counts as a trace cell for
-    ///     transport, not for conservation: the row's contents were debited from an upwind cell, possibly in another
-    ///     chunk, and nothing could give them back.
+    ///     This method makes a channel for a gas in the list when its row has a positive quantity in a voxel of the
+    ///     chunk. Thus, this step reads all of the chunk, and it must complete before a range writes a voxel. The
+    ///     quantity can be much less than <see cref="TransportSchedule.MinimumTrackedMoles" />. The threshold controls
+    ///     which cells are trace cells for transport, not for conservation. The sweep removed the contents of the row
+    ///     from an upwind cell, possibly in a different chunk. No step can move them to that cell again.
     /// </remarks>
     internal void BeginWriteBack()
     {
@@ -1249,7 +1269,7 @@ internal sealed class EulerChunkWorkspace
         for (int present = 0; present < GasCount; present++)
         {
             int gasId = GasIds[present];
-            // The list is walked in ascending gas id, so channels are created in that order too.
+            // The loop reads the list in gas id order, so the writer makes the channels in the same order.
             if (chunk.ColumnOf(gasId) < 0 && HoldsAny(activeAir, buffer.Species[gasId]!))
                 _newChannelGases[count++] = gasId;
         }
@@ -1258,26 +1278,27 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Writes back the air voxels at positions <c>[firstActive, endActive)</c> of
-    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" /> through <see cref="Writer" />.
+    ///     Writes the air voxels at positions <c>[firstActive, endActive)</c> of
+    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" /> to the chunk through <see cref="Writer" />.
     /// </summary>
     /// <param name="firstActive">The first position in the active-air list.</param>
-    /// <param name="endActive">One past the last position.</param>
+    /// <param name="endActive">The position after the last position.</param>
     /// <remarks>
     ///     <para>
-    ///         The momentum goes to the chunk first. Then the writer takes the species rows and <c>U = E − K</c>,
-    ///         with <c>K</c> from the momentum as it stands in the buffer, so any change the caller made to the
-    ///         momentum first (velocity floor, damping) ends up as heat. A voxel the writer clears to vacuum loses
-    ///         the momentum written here, because the vacuum clear resets <see cref="EulerMomentum" />.
+    ///         The momentum goes to the chunk first. Then the writer gets the species rows and <c>U = E − K</c>.
+    ///         <c>K</c> comes from the momentum in the buffer at that time. Thus, each change that the caller made to
+    ///         the momentum before this step (velocity floor, damping) becomes heat. If the writer changes a voxel to
+    ///         vacuum, the momentum that this method wrote for it becomes zero, because the vacuum clear resets
+    ///         <see cref="EulerMomentum" />.
     ///     </para>
     ///     <para>
-    ///         The sweeps summed the mixture in ascending gas id. The writer sums the heat capacity and total moles
-    ///         in the chunk's channel order, the order every other stage uses, so the cached values match a later
-    ///         refresh bit for bit.
+    ///         The sweeps calculated the mixture sums in gas id order. The writer adds the heat capacity and total
+    ///         moles in the channel order of the chunk, which all other stages use. Thus, the cached values agree bit
+    ///         for bit with a later refresh.
     ///     </para>
     ///     <para>
-    ///         A range writes only its own voxels, so disjoint ranges of one chunk can run in parallel once
-    ///         <see cref="BeginWriteBack" /> has returned.
+    ///         A range writes only its own voxels, so ranges of one chunk that have no voxels in common can run in
+    ///         parallel after <see cref="BeginWriteBack" /> returns.
     ///     </para>
     /// </remarks>
     internal void WriteBackRange(int firstActive, int endActive)
@@ -1294,18 +1315,18 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Gets the storage that one axis of the buffer's momentum is written to for the list positions
+    ///     Gets the storage to which the write-back writes one axis of the buffer's momentum, for the list positions
     ///     <c>[firstActive, endActive)</c>.
     /// </summary>
     /// <returns>
-    ///     The chunk's storage for the axis. When the chunk has none, the storage is created if a voxel of the range
-    ///     holds momentum with any bit set, <c>-0</c> included. Otherwise the write goes to a scratch array and the
-    ///     axis stays without storage, which reads as the same zeros.
+    ///     The chunk's storage for the axis. If the chunk has no storage for the axis, this method makes it when a
+    ///     voxel of the range has a momentum bit set (<c>-0</c> also). If all bits are zero, the write goes to a
+    ///     scratch array and the axis stays without storage, which gives the same zeros.
     /// </returns>
     /// <remarks>
-    ///     Disjoint ranges of one chunk can run in parallel. Concurrent first use from several workers creates one
-    ///     shared array, which starts at zero, so a range that skips the write leaves the zeros it would have
-    ///     written.
+    ///     Ranges of one chunk that have no voxels in common can run in parallel. If some workers use the storage for
+    ///     the first time at the same time, they make one shared array that starts at zero. Thus, a range that does not
+    ///     write gives the same zeros as a write.
     /// </remarks>
     private Span<KilogramMetrePerSecond> MomentumTarget(
         ChunkField<KilogramMetrePerSecond> field, KilogramMetrePerSecond[] momentum, ReadOnlySpan<ushort> activeAir,
@@ -1344,8 +1365,8 @@ internal sealed class EulerChunkWorkspace
     ///     <see cref="_internalEnergy" />, for the list positions <c>[firstActive, endActive)</c>.
     /// </summary>
     /// <remarks>
-    ///     <c>K</c> is subtracted only where the mass is positive. The vector form gives the bits of the scalar form,
-    ///     one vector of contiguous voxels at a time.
+    ///     This method subtracts <c>K</c> only where the mass is positive. The vector path gives the bits of the scalar
+    ///     path, one vector of adjacent voxels at a time.
     /// </remarks>
     private void StoreMomentumAndInternalEnergy(
         ReadOnlySpan<ushort> activeAir, int firstActive, int endActive, Span<KilogramMetrePerSecond> targetX,
@@ -1353,7 +1374,8 @@ internal sealed class EulerChunkWorkspace
     {
         EulerChunkState buffer = Read;
         Joule64[] internalEnergy = _internalEnergy;
-        // The active-air list is ascending, so in a chunk without solid or void voxels, positions are voxel indices.
+        // The active-air list is in increasing order, so in a chunk without solid or void voxels, the positions are
+        // voxel indices.
         bool full = activeAir.Length == Chunk.VoxelCount;
         bool vector = EulerCellKernel.Enabled;
         for (int activeIndex = firstActive; activeIndex < endActive;)
@@ -1389,10 +1411,13 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     The vector form of <see cref="StoreMomentumAndInternalEnergy" /> for the contiguous voxels
+    ///     The vector path of <see cref="StoreMomentumAndInternalEnergy" /> for the adjacent voxels
     ///     <c>[firstVoxel, firstVoxel + count)</c>.
     /// </summary>
-    /// <returns>Number of voxels done, a multiple of the vector width that is at most <paramref name="count" />.</returns>
+    /// <returns>
+    ///     The number of voxels that the method completed, a multiple of the vector width that is not more than
+    ///     <paramref name="count" />.
+    /// </returns>
     private static int StoreMomentumAndInternalEnergyRun(
         EulerChunkState buffer, Joule64[] internalEnergy, Span<KilogramMetrePerSecond> targetX,
         Span<KilogramMetrePerSecond> targetY, Span<KilogramMetrePerSecond> targetZ, int firstVoxel, int count)
@@ -1443,8 +1468,8 @@ internal sealed class EulerChunkWorkspace
 }
 
 /// <summary>
-///     The chunk storage one gather tile reads: the stored temperature and momentum of every voxel. An axis without
-///     storage reads from an array of zeros.
+///     The chunk storage that one gather tile reads: the stored temperature and momentum of each voxel. For an axis
+///     without storage, the tile reads an array of zeros.
 /// </summary>
 internal readonly ref struct GatherSources(
     ReadOnlySpan<Kelvin> temperature,

@@ -8,20 +8,20 @@ using Numos.Maths;
 namespace Numos.Solvers.GasReactions;
 
 /// <summary>
-///     Owns the immutable reaction definitions and the flame and conductivity settings consumed by the built-in
-///     reaction solver.
+///     Owns the immutable reaction definitions and the flame and conductivity settings that the built-in reaction
+///     solver reads.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. Reaction IDs follow list order:
-///         linear reactions first, then standard reactions. Changing definitions invalidates data derived from the
-///         configuration.
+///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. The reaction IDs are in list order:
+///         linear reactions first, then standard reactions. A change to the definitions invalidates the data that the
+///         stage derives from the configuration.
 ///     </para>
 ///     <para>
-///         When Numos captures the configuration, it changes incorrect values of the flame and conductivity
-///         properties. The remarks of each property give the values that Numos changes and the new value. The
-///         reaction lists are fixed at construction, so <see cref="GasReactionConfig(GasReactionConfig)" /> is the way
-///         to change a setting of an existing configuration.
+///         When Numos captures the configuration, it changes incorrect values of the flame and conductivity properties.
+///         The remarks of each property give the values that Numos changes and the new value. The constructor sets the
+///         reaction lists, so to change a setting of an existing configuration, you make a copy with
+///         <see cref="GasReactionConfig(GasReactionConfig)" />.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -38,24 +38,26 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public const string ConfigurationKey = "numos/gas-reactions";
 
     /// <summary>
-    ///     Gets the configuration the stage runs with when none is registered: no reactions and every setting at its
-    ///     default.
+    ///     Gets the configuration that the stage runs with when no configuration is registered: no reactions, and each
+    ///     setting at its default.
     /// </summary>
     public static GasReactionConfig Default { get; } = new();
 
-    // Reaction-ID-indexed and built once at construction, because reaction definitions never change after capture.
-    // Callers that need a reaction's energy balance on every iteration skip the Linear-vs-Standard branch
-    // and the IReadOnlyList indexer call.
+    // The constructor fills this array, indexed by reaction ID, one time, because the reaction definitions do not
+    // change after capture. A caller that reads the energy balance of a reaction in each iteration does not do the
+    // linear-or-standard branch or the IReadOnlyList indexer call.
     private readonly JoulePerMole[] _energyBalances;
 
     private readonly bool[] _requiresIgnition;
 
     /// <summary>
-    ///     Captures ordered reaction definitions without retaining mutable source collections.
+    ///     Captures the ordered reaction definitions and does not keep the mutable source collections.
     /// </summary>
     /// <param name="linearReactions">Linear reactions, or null for none.</param>
     /// <param name="standardReactions">Standard rate-law reactions, or null for none.</param>
-    /// <remarks>Gas names are validated when the simulation captures this configuration.</remarks>
+    /// <remarks>
+    ///     <see cref="CreateSnapshot" /> validates the gas names when the simulation captures this configuration.
+    /// </remarks>
     public GasReactionConfig(
         IEnumerable<LinearGasReaction>? linearReactions = null,
         IEnumerable<StandardGasReaction>? standardReactions = null)
@@ -79,7 +81,7 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     }
 
     /// <summary>
-    ///     Copies another configuration, so an object initializer can override a few settings of an applied one.
+    ///     Copies a configuration, so an object initializer can change some settings of an applied configuration.
     /// </summary>
     /// <param name="source">The configuration to copy, with its reactions.</param>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
@@ -115,7 +117,7 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public IReadOnlyList<StandardGasReaction> StandardReactions { get; }
 
     /// <summary>
-    ///     The dimensionless multiplier on the speed of every flame kernel.
+    ///     The dimensionless multiplier on the speed of each flame kernel.
     /// </summary>
     /// <remarks>
     ///     When Numos captures the configuration, it changes non-finite and negative values to 0. The default is 1.
@@ -127,9 +129,9 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public Scalar FlameSpeedScale { get; init; } = 1f;
 
     /// <summary>
-    ///     The slowest flame speed that still sustains a flame, in metres per second (m/s). Below it a flame kernel
-    ///     recedes, and a voxel that burns across its whole volume stops counting as ignited. The gas itself keeps
-    ///     reacting normally.
+    ///     The slowest flame speed at which a flame continues, in metres per second (m/s). Below it, a flame kernel
+    ///     recedes, and the stage no longer counts a voxel that burns in its full volume as ignited. The gas continues
+    ///     its usual reactions.
     /// </summary>
     /// <remarks>
     ///     When Numos captures the configuration, it changes non-finite and negative values to 0. The default is
@@ -142,8 +144,8 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public MetrePerSecond MinimumFlameSpeed { get; init; } = 0.01f;
 
     /// <summary>
-    ///     Whether a fully ignited voxel may start a flame kernel in its face neighbors. Heat transfer is the main
-    ///     way fire spreads between voxels; this is only a supplement.
+    ///     <see langword="true" /> if a fully ignited voxel can start a flame kernel in its face neighbors. Heat
+    ///     transfer is the primary cause of fire spread between voxels, and the flame kernel transfer only adds to it.
     /// </summary>
     /// <remarks>
     ///     A blocked face stops the flame kernel. A face with a permeability below 1 lets it through. The default is
@@ -154,11 +156,12 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public bool IgnitionTransferEnabled { get; init; } = true;
 
     /// <summary>
-    ///     The fraction of a voxel that a transferred flame kernel starts with. After that the kernel grows or
-    ///     recedes by the same flame speed rules as any other flame.
+    ///     The fraction of a voxel that a transferred flame kernel starts with. After that, the kernel increases or
+    ///     recedes by the same flame-speed rules as all other flames.
     /// </summary>
     /// <remarks>
-    ///     When Numos captures the configuration, it changes non-finite and negative values to 0. The default is 0.01.
+    ///     When Numos captures the configuration, it changes non-finite and negative values to 0. The stage uses a
+    ///     value of 0.5 or less, and the default is 0.01.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
@@ -189,8 +192,8 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public int Count => LinearReactions.Count + StandardReactions.Count;
 
     /// <inheritdoc />
-    /// <exception cref="ArgumentNullException"><paramref name="gasRegistry" /> is null.</exception>
-    /// <exception cref="KeyNotFoundException">A reaction references an unregistered gas name.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="gasRegistry" /> is <see langword="null" />.</exception>
+    /// <exception cref="KeyNotFoundException">A reaction refers to a gas name that is not registered.</exception>
     /// <exception cref="ArgumentException">A reaction contains duplicate definitions of the same gas name.</exception>
     public IAtmosSolverConfiguration CreateSnapshot(IGasRegistry gasRegistry)
     {
@@ -223,8 +226,8 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
 
     internal bool GetReactionIsIgnition(int reactionId) => _requiresIgnition[reactionId];
 
-    // Unlike GetEnergyBalance, this cannot be precomputed at construction.
-    // It depends on the caller's temperature, which changes for every voxel.
+    // The constructor calculates the energy balances in advance, but it cannot do this for the rate constant. The value
+    // changes with the temperature of the caller, which is different for each voxel.
     internal ConcentrationPerSecond GetRateConstant(int reactionId, Kelvin temperature)
     {
         return reactionId < LinearReactions.Count

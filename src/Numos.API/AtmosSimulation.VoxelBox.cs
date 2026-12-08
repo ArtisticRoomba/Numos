@@ -24,9 +24,9 @@ public sealed partial class AtmosSimulation
     ///     <para>
     ///         The result equals the same edit made with one per-voxel call for each part and voxel, except for the
     ///         cost. The edit takes the kernel lock once per box and records one operation, where the per-voxel calls
-    ///         record one operation each. Blocked faces, permeability and gas removal skip solid and void voxels, where
-    ///         the per-voxel calls throw. <see cref="AtmosVoxelBoxEdit.Displacement" /> is the other exception: the box
-    ///         pushes its gas only into voxels outside the box.
+    ///         record one operation each. Blocked faces, permeability and gas removal do not change solid and void
+    ///         voxels, but the per-voxel calls throw for them. <see cref="AtmosVoxelBoxEdit.Displacement" /> is the
+    ///         other difference: the box pushes its gas only into voxels that are not in the box.
     ///     </para>
     ///     <para>
     ///         Numos validates the box and the edit before it changes any state. An invalid edit throws and leaves the
@@ -34,16 +34,16 @@ public sealed partial class AtmosSimulation
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     <paramref name="min" /> exceeds <paramref name="max" /> on an axis, a gas ID is not registered, an amount
-    ///     is not positive and finite, a temperature is not finite or is negative, the blocked-face mask sets a bit
-    ///     outside <see cref="VoxelFaces.All" />, the permeability fails <see cref="VoxelPermeability.IsValid" />, or
-    ///     the displacement is not a defined <see cref="GasDisplacement" /> value, or the displacement is
-    ///     <see cref="GasDisplacement.Displace" /> without a classification.
+    ///     <paramref name="min" /> exceeds <paramref name="max" /> on an axis, a gas ID is not registered, an amount is
+    ///     not positive and finite, or a temperature is not finite or is negative. Or the blocked-face mask sets a bit
+    ///     that is not in <see cref="VoxelFaces.All" />, or the permeability does not pass <see
+    ///     cref="VoxelPermeability.IsValid" />. Or the displacement is not a <see cref="GasDisplacement" /> value, or
+    ///     it is <see cref="GasDisplacement.Displace" /> without a classification.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <see cref="AtmosVoxelBoxEdit.Classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
     /// </exception>
     [PublicAPI]
     public AtmosVoxelBoxEditResult EditVoxelBox(Int3 min, Int3 max, in AtmosVoxelBoxEdit edit)

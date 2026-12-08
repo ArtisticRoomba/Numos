@@ -24,7 +24,7 @@ public sealed class TransferStoredAmountTests
 
     /// <summary>
     ///     A stored amount below zero holds nothing to give. Read as a negative held amount, the share would turn the
-    ///     debit into a credit and the credit into a debit, so the target would lose gas to the source. The second
+    ///     debit into a credit and the credit into a debit. Then the target would lose gas to the source. The second
     ///     debit is of a gas the source has no channel for, which also holds nothing. A lane reads the held amount on
     ///     one path and the two cell forms read it on another, so the test runs each form.
     /// </summary>

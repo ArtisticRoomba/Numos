@@ -5,7 +5,7 @@ using System.Text;
 namespace Numos.Viewer.Ui;
 
 /// <summary>
-///     Metrics of one font glyph that <see cref="UiTextDumpBuilder" /> needs to place it on a text line.
+///     The metrics of one font glyph that <see cref="UiTextDumpBuilder" /> uses to put the glyph on a text line.
 /// </summary>
 /// <param name="Codepoint">Character the glyph draws.</param>
 /// <param name="OffsetX">Left edge of the glyph quad relative to the pen position, in pixels.</param>
@@ -22,14 +22,15 @@ internal readonly record struct UiDumpGlyph(
     float SpaceAdvance);
 
 /// <summary>
-///     Turns the glyph quads of a frame's draw lists into the UI text dump: one <c>window</c> line per draw list
-///     with text, followed by one <c>text</c> line per run of glyphs. Coordinates are rounded to whole pixels.
+///     Makes the UI text dump from the glyph quads of the draw lists of a frame. Each draw list with text gives one
+///     <c>window</c> line, then one <c>text</c> line for each run of glyphs. The builder rounds the coordinates to full
+///     pixels.
 /// </summary>
 /// <remarks>
-///     A run is consecutive glyphs of one draw command on the same line top (within 1 px). A gap of at least half a
-///     space advance between two glyphs becomes one space. A gap wider than 1.5 space advances, or a glyph left of
-///     the previous one, starts a new run. The buffers are reused, so a frame that produces no more text than an
-///     earlier one does not allocate.
+///     A run is the glyphs of one draw command, one after the other, on the same line top (1 px of difference or less).
+///     A distance of half a space advance or more between two glyphs becomes one space. A distance of more than 1.5
+///     space advances, or a glyph to the left of the previous glyph, starts a new run. The builder uses its buffers
+///     again, so a frame with no more text than a previous frame does not allocate.
 /// </remarks>
 internal sealed class UiTextDumpBuilder
 {
@@ -73,8 +74,8 @@ internal sealed class UiTextDumpBuilder
     }
 
     /// <summary>
-    ///     Starts a draw command of the current list. Every command widens the window rectangle by its clip
-    ///     rectangle, given as (x0, y0, x1, y1) in window-client pixels.
+    ///     Starts a draw command of the current list. Each command makes the window rectangle larger to include its
+    ///     clip rectangle, which is (x0, y0, x1, y1) in window-client pixels.
     /// </summary>
     public void BeginCommand(Vector4 clipRect)
     {
@@ -92,7 +93,7 @@ internal sealed class UiTextDumpBuilder
 
     /// <summary>
     ///     Adds one glyph quad of the current command. <paramref name="quad" /> is (x0, y0, x1, y1) in window-client
-    ///     pixels. A quad fully outside the command's clip rectangle is skipped.
+    ///     pixels. The builder ignores a quad that is fully out of the clip rectangle of the command.
     /// </summary>
     public void AddGlyph(Vector4 quad, in UiDumpGlyph glyph)
     {
@@ -133,7 +134,7 @@ internal sealed class UiTextDumpBuilder
     }
 
     /// <summary>
-    ///     Ends the current draw list. A list without any text run adds nothing to <see cref="Text" />.
+    ///     Ends the current draw list. A list with no text run adds nothing to <see cref="Text" />.
     /// </summary>
     public void EndList()
     {

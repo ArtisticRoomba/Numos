@@ -8,27 +8,26 @@ namespace Numos.Solvers.GasReactions;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         A voxel can burn in part. <see cref="Percent" /> is the fraction of the voxel inside the flame, and
-///         <see cref="IgnitedVolumeTemperature" /> is the temperature of that fraction. Ignition reactions run inside
-///         the flame at that temperature, so a small, hot flame can burn a mixture that is too cold to react on
-///         average.
+///         A voxel can burn in part. <see cref="Percent" /> is the fraction of the voxel in the flame, and
+///         <see cref="IgnitedVolumeTemperature" /> is the temperature of that fraction. Ignition reactions run in the
+///         flame at that temperature, so a small, hot flame can burn a mixture that is too cold to react on average.
 ///     </para>
 ///     <para>
 ///         <see cref="SourceTemperature" /> and <see cref="SourceVolume" /> hold an ignition source for the next pass.
-///         The pass folds the source into the flame and clears both fields. Use
-///         <see cref="ReactionIgnitionExtensions.IgniteVoxel(AtmosSimulation, AtmosChunkHandle, ushort, float, float)" />
-///         to add a source from host code, because it also wakes the chunk and records the change.
+///         The pass adds the source to the flame and sets the two fields to zero. Host code adds a source with
+///         <see cref="ReactionIgnitionExtensions.IgniteVoxel(AtmosSimulation, AtmosChunkHandle, ushort, float, float)" />,
+///         because that method also wakes the chunk and records the change.
 ///     </para>
 ///     <para>
-///         The stage creates the storage in each chunk and mixture page that it reacts. A chunk that goes to sleep
-///         loses its flames and its waiting sources, and so does a voxel that turns to vacuum.
+///         The stage makes the storage in each chunk and mixture page that it reacts. Numos clears the flames and the
+///         waiting sources of a chunk that goes to sleep, and of a voxel that becomes vacuum.
 ///     </para>
 /// </remarks>
 [ChunkComponent("numos/gas-reactions/ignition", ClearOnSleep = true, ClearOnVacuum = true)]
 public partial struct ReactionIgnition
 {
     /// <summary>
-    ///     The fraction of the voxel inside the flame, from 0 to 1. Zero means no flame.
+    ///     The fraction of the voxel in the flame, from 0 to 1. A value of zero shows that there is no flame.
     /// </summary>
     [NumosSerialize] public Scalar Percent;
 
@@ -38,7 +37,8 @@ public partial struct ReactionIgnition
     [NumosSerialize] public Kelvin IgnitedVolumeTemperature;
 
     /// <summary>
-    ///     The temperature of the ignition source for the next pass, in kelvins. Zero means no source.
+    ///     The temperature of the ignition source for the next pass, in kelvins. A value of zero shows that there is no
+    ///     source.
     /// </summary>
     [NumosSerialize] public Kelvin SourceTemperature;
 

@@ -92,10 +92,10 @@ public sealed class AtmosTransferBatchTests
     public void Lanes_GiveTheBitsOfTheSameRecordsAppendedDirectly()
     {
         // The direct records come lane by lane in grid order, which is the batch order of the lanes. Direct records
-        // scale and net through the row tables of the direct path, and lanes through the run path and the buckets,
-        // so the two paths must sum each cell's debits, nets, and heat in the same order. The mixture page lacks
-        // gas 1 and gets it from a credit, so its channels are out of gas order and the direct path copies its nets
-        // into channel order.
+        // scale and net through the row tables of the direct path. Lanes scale and net through the run path and the
+        // buckets. Thus the two paths must sum each cell's debits, nets, and heat in the same order. The mixture page
+        // lacks gas 1 and gets it from a credit, so its channels are out of gas order. The direct path thus copies its
+        // nets into channel order.
         TransferPlan plan = TransferPlan.Random(seed: 13, recordsPerLane: 200, conductShare: 0.2);
         var hashes = new AtmosWorldStateHash[2];
         for (int run = 0; run < hashes.Length; run++)
@@ -185,7 +185,7 @@ public sealed class AtmosTransferBatchTests
     [Test]
     public void DirectConducts_ComeBeforeTheLanes()
     {
-        // A batch with lanes takes direct conducts. They come first in batch order, so the batch gives the bits of a
+        // A batch with lanes takes direct conducts. They come first in batch order. Thus the batch gives the bits of a
         // direct batch that appends the conducts, then the lane records lane by lane.
         TransferPlan plan = TransferPlan.Random(seed: 19, recordsPerLane: 120, conductShare: 0.0);
         var conducts = new (int From, int To, double Heat)[40];
@@ -270,8 +270,8 @@ public sealed class AtmosTransferBatchTests
     [Test]
     public void Overdraw_ScalesEachDebitTowardZero()
     {
-        // Three debits of 1 mol from 2 mol. The exact share 2/3 rounds up as a float, so each debit takes the float
-        // below it, and the three never add up to more than the cell holds.
+        // The test makes three debits of 1 mol from 2 mol. The exact share 2/3 rounds up as a float, so each debit
+        // takes the float below it. Thus the three never add up to more than the cell holds.
         using var world = CreateWorld(out var first, out var second, out _);
         AtmosChunkHandle source = new(new Int3(0, 0, 0));
         ushort sourceVoxel = 5;
@@ -349,7 +349,7 @@ public sealed class AtmosTransferBatchTests
     [Test]
     public void Credits_CreateChannelsInBatchOrder()
     {
-        // The lanes open in reverse grid order, but the lane of chunk 0 comes first in the batch, so its gas gets the
+        // The lanes open in reverse grid order, but the lane of chunk 0 comes first in the batch. Thus its gas gets the
         // first new channel of the target.
         using var world = CreateWorld(out var first, out var second, out _);
         AtmosChunkHandle chunk0 = new(new Int3(0, 0, 0));
@@ -571,7 +571,7 @@ public sealed class AtmosTransferBatchTests
     [Test]
     public void DirectBatchOutOfGasOrder_LeavesTheNextLaneBatchExact()
     {
-        // The mixture page holds gases 0 and 2, so its channels are out of gas order, and the direct batch copies the
+        // The mixture page holds gases 0 and 2, so its channels are out of gas order. The direct batch thus copies the
         // page's nets through the scratch of bucket 0. The lane batch then nets chunk 0 in bucket 0. A bucket that grew
         // some of its slot tables for the copy and not the others threw IndexOutOfRangeException here.
         using var world = CreateWorld(out var first, out var second, out var mixture);

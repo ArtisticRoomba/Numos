@@ -54,8 +54,8 @@ internal static partial class Locale
     /// Switches the active localization culture.
     /// </summary>
     /// <remarks>
-    ///     A message or attribute that the culture lacks shows the <c>en</c> text. Loading any other culture also
-    ///     loads <c>en</c>.
+    ///     If the culture does not have a message or attribute, the <c>en</c> text shows. When the viewer loads a
+    ///     culture other than <c>en</c>, it also loads <c>en</c>.
     /// </remarks>
     public static void SetCulture(string culture = "en")
     {
@@ -103,7 +103,7 @@ internal static partial class Locale
     /// <returns>The <c>locale-name</c> text, or <paramref name="culture" /> when the message is missing.</returns>
     /// <remarks>
     ///     This loads the culture bundle into the cache. It does not change <see cref="CurrentCulture" />. It reads
-    ///     only the culture's own files, because the <c>en</c> name would label the culture as English.
+    ///     only the files of the culture, because with the <c>en</c> name, the culture shows as English.
     /// </remarks>
     public static string GetCultureDisplayName(string culture)
     {
@@ -181,13 +181,15 @@ internal static partial class Locale
 
     /// <summary>
     ///     Formats a message from <paramref name="bundle" />, or from <paramref name="fallback" /> when
-    ///     <paramref name="bundle" /> lacks the message or the attribute.
+    ///     <paramref name="bundle" /> does not have the message or the attribute.
     /// </summary>
     /// <param name="bundle">The bundle of the active culture.</param>
-    /// <param name="fallback">The <c>en</c> bundle, or <see langword="null" /> when the active culture is <c>en</c>.</param>
+    /// <param name="fallback">
+    ///     The <c>en</c> bundle, or <see langword="null" /> when the active culture is <c>en</c>.
+    /// </param>
     /// <param name="key">The message id, or <c>id.attribute</c> for an attribute.</param>
     /// <param name="args">The argument names and values for the message.</param>
-    /// <returns>The formatted text, or <see langword="null" /> when neither bundle has the message.</returns>
+    /// <returns>The formatted text, or <see langword="null" /> when the two bundles do not have the message.</returns>
     internal static string? Format(
         FluentBundle bundle,
         FluentBundle? fallback,

@@ -100,7 +100,8 @@ public static class SimulationComponentCatalog
 {
     private static readonly Lock Gate = new();
 
-    // Replaced, never mutated, so a lookup reads it without the gate. Register copies it under the gate.
+    // Register replaces the dictionary and does not change it, so a lookup reads it without the gate. Register
+    // writes the copy under the gate.
     private static Dictionary<string, Entry> _byKey = new(StringComparer.Ordinal);
     private static ReadOnlyCollection<string> _keys = ReadOnlyCollection<string>.Empty;
 

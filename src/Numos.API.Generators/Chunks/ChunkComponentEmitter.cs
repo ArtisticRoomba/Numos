@@ -62,7 +62,7 @@ internal static class ChunkComponentEmitter
     }
 
     /// <summary>
-    ///     Writes the assembly's module initializer, which registers every <c>[ChunkComponent]</c> field when the
+    ///     Writes the assembly's module initializer, which registers each <c>[ChunkComponent]</c> field when the
     ///     assembly loads.
     /// </summary>
     /// <param name="holders">
@@ -70,10 +70,10 @@ internal static class ChunkComponentEmitter
     ///     component struct.
     /// </param>
     /// <remarks>
-    ///     A file cannot be loaded until each saved key in it is registered. A fresh process may load one before
-    ///     anything has read the fields. Running the class constructor of the holder registers through the same
-    ///     static initializer as the lazy path, so registration happens once either way. The static constructor of the
-    ///     component struct does not run early.
+    ///     Numos can load a file only after it registers each saved key in that file. A new process can load a file
+    ///     before code reads the fields. The class constructor of the holder registers the fields through the same
+    ///     static initializer as the lazy path, so the registration occurs only one time in the two paths. The static
+    ///     constructor of the component struct does not run early.
     /// </remarks>
     public static string EmitModuleInitializer(EquatableArray<string> holders)
     {
@@ -94,7 +94,7 @@ internal static class ChunkComponentEmitter
 
         writer.Close();
         writer.Line();
-        // The annotation tells the trim analyzer that the class constructor survives, so a trimmable consumer builds
+        // The annotation tells the trim analyzer that the class constructor stays, so a trimmable consumer builds
         // without IL2059.
         writer.Line(
             "private static void Register(" +
@@ -150,8 +150,8 @@ internal static class ChunkComponentEmitter
         if (component.PresenceKey is not null)
         {
             // The module initializer runs this class constructor. This constructor runs the constructor of the presence
-            // class, so the presence class registers the presence marker before a file that holds it can load. The
-            // presence class is file-local, so the initializer cannot use its name.
+            // class, so the presence class registers the presence marker before Numos can load a file that contains
+            // it. The presence class is file-local, so the initializer cannot use its name.
             writer.Line();
             writer.Line("static " + HolderName + "()");
             writer.Open();

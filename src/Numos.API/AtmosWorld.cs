@@ -64,7 +64,7 @@ public sealed partial class AtmosWorld : IDisposable
     private long _linkSetCollectionRevision;
     [NumosIgnore]
     private AtmosSimulation[] _orderedSimulations = [];
-    // Wraps _orderedSimulations. Assign both through SetOrderedSimulations.
+    // This view wraps _orderedSimulations. Set the two fields only through SetOrderedSimulations.
     [NumosIgnore]
     private AtmosSimulationList _orderedSimulationsView = AtmosSimulationList.Empty;
     // Only a solver callback queues a configuration, and the same tick applies it before it ends.
@@ -74,8 +74,8 @@ public sealed partial class AtmosWorld : IDisposable
     private long _simulationCollectionRevision;
 
     /// <summary>
-    ///     The clock that every simulation's chunks advance. <see cref="AtmosWorldSolverContext.SleepRevision" />
-    ///     reads it.
+    ///     The clock that the chunks of each simulation move forward. <see cref="AtmosWorldSolverContext.SleepRevision"
+    ///     /> reads it.
     /// </summary>
     [NumosIgnore]
     internal readonly ChunkLifecycleClock LifecycleClock = new();
@@ -84,9 +84,8 @@ public sealed partial class AtmosWorld : IDisposable
     ///     Initializes an empty world with the default atmospheric configuration and the default solver layout.
     /// </summary>
     /// <exception cref="InvalidOperationException">
-    ///     No default layout is registered, because the generated <c>NumosModule.EnsureRegistered()</c> of the assembly
-    ///     that registers it has not run. Or a stage of the default layout has no <see cref="AtmosSolverCatalog" />
-    ///     entry.
+    ///     No assembly registered a default layout, because its generated <c>NumosModule.EnsureRegistered()</c> did not
+    ///     run. Or a stage of the default layout has no <see cref="AtmosSolverCatalog" /> entry.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -108,9 +107,8 @@ public sealed partial class AtmosWorld : IDisposable
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     No default layout is registered, because the generated <c>NumosModule.EnsureRegistered()</c> of the assembly
-    ///     that registers it has not run. Or a stage of the default layout has no <see cref="AtmosSolverCatalog" />
-    ///     entry.
+    ///     No assembly registered a default layout, because its generated <c>NumosModule.EnsureRegistered()</c> did not
+    ///     run. Or a stage of the default layout has no <see cref="AtmosSolverCatalog" /> entry.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -128,11 +126,13 @@ public sealed partial class AtmosWorld : IDisposable
     ///     <see cref="SetAtmosConfig" /> is called.
     /// </param>
     /// <param name="layout">
-    ///     The stages the world starts with. A world must run the stages of an archive's layout to restore it.
+    ///     The stages the world starts with. A restore puts in the layout of the checkpoint, but the host-registered
+    ///     stages must be the same as in the checkpoint.
     /// </param>
     /// <remarks>
-    ///     Equivalent to constructing the world and calling <see cref="AtmosWorldSolverPipeline.ResetToLayout" />
-    ///     before anything else. This overload makes the choice before a recorder or timeline can attach.
+    ///     This overload has the same result as <see cref="AtmosWorld(AtmosConfig)" /> and a call to <see
+    ///     cref="AtmosWorldSolverPipeline.ResetToLayout" /> before all other calls. This overload selects the layout
+    ///     before a recorder or timeline can attach.
     /// </remarks>
     /// <exception cref="ArgumentNullException">
     ///     <paramref name="config" /> or <paramref name="layout" /> is <see langword="null" />.
@@ -159,12 +159,12 @@ public sealed partial class AtmosWorld : IDisposable
     /// <param name="layout">The stages the world starts with.</param>
     /// <param name="tickRate">
     ///     Ticks per second of atmospheric time. It must be a multiple of 20 from 20 to 100000, so stage rates of 10
-    ///     and 20 runs per second get whole tick intervals.
+    ///     and 20 runs each second have intervals of a full number of ticks.
     /// </param>
     /// <remarks>
     ///     The tick rate sets the default interval of each stage: <c>max(1, tickRate / runsPerSecond)</c> ticks,
-    ///     rounded down. The stage dt is the real elapsed time, <c>interval / tickRate</c> seconds. A restore adopts
-    ///     the checkpoint's rate.
+    ///     rounded down. The stage dt is the elapsed time, <c>interval / tickRate</c> seconds. A restore uses the rate
+    ///     of the checkpoint.
     /// </remarks>
     /// <exception cref="ArgumentNullException">
     ///     <paramref name="config" /> or <paramref name="layout" /> is <see langword="null" />.
@@ -301,8 +301,8 @@ public sealed partial class AtmosWorld : IDisposable
     public long TickCount { get; private set; }
 
     /// <summary>
-    ///     The tick rate that <see cref="AtmosWorld(AtmosConfig, AtmosSolverLayout, int)" /> assumes when the caller
-    ///     gives none, in ticks per second.
+    ///     The tick rate, in ticks per second, that <see cref="AtmosWorld(AtmosConfig, AtmosSolverLayout)" /> and the
+    ///     other constructors without a tick rate give the world.
     /// </summary>
     [PublicAPI]
     public const int DefaultTickRate = 960;
@@ -784,8 +784,8 @@ public sealed partial class AtmosWorld : IDisposable
     /// <param name="flags">The physical interactions permitted through the portal.</param>
     /// <param name="areaFraction">
     ///     The portal's open area as a fraction of one voxel face, in [0, 1], or <see langword="null" /> to use
-    ///     the gas transport stage's configured default. Gas transport through the
-    ///     portal scales with it; thermal conduction does not.
+    ///     the gas transport stage's configured default. Gas transport through the portal scales with it. Thermal
+    ///     conduction does not change with it.
     /// </param>
     /// <returns>A portal handle that removes the underlying link as one unit.</returns>
     /// <remarks>
@@ -958,7 +958,8 @@ public sealed partial class AtmosWorld : IDisposable
     ///     </para>
     ///     <para>
     ///         The world uses the solver layout of the checkpoint, so you can restore a checkpoint into a world that
-    ///         runs another layout. Numos adds each catalog stage (<see cref="AtmosSolverCatalog" />) that is in the checkpoint and
+    ///         runs a different layout. Numos adds each catalog stage (<see cref="AtmosSolverCatalog" />) that is in
+    ///         the checkpoint and
     ///         not in the world, and restores its saved state into the instance. When the world removed that stage
     ///         before, the instance is the one that the world kept. When the world did not have the stage before,
     ///         Numos makes a new instance. Numos removes each catalog stage that is not in the checkpoint and keeps its
@@ -1058,8 +1059,8 @@ public sealed partial class AtmosWorld : IDisposable
                 RestoreCheckpointCore(checkpoint, schemas);
             }
 
-            // Only a handler that restores during event delivery can find events here. The restore discards the
-            // remaining part of that tick.
+            // Only a handler that restores while Numos sends events can find events here. The restore discards the
+            // remaining events of that tick.
             Events.ClearPending();
 
             // This runs before the solver hooks, so OnRestored reads the scratch data of each component as a new
@@ -1390,8 +1391,8 @@ public sealed partial class AtmosWorld : IDisposable
             TickRate = checkpoint.TickRate;
 
             // The restore calls the hook of each stage after it installs the state. This includes the catalog stages
-            // that this call inserts. The configuration of the checkpoint installs later, so the constructor states
-            // read with its gas registry, as the solver states below do.
+            // that this call adds. Numos installs the configuration of the checkpoint later, so this call reads the
+            // constructor states with the gas registry of the checkpoint, as the solver states below do.
             Solvers.SetLayoutCore(
                 checkpoint.Solvers
                     .Select(static solver => new AtmosWorldSolverLayoutEntry(solver.Name, solver.Enabled, solver.Interval))
@@ -1716,7 +1717,8 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Backs <see cref="AtmosSimulation.RestoreCheckpoint" />, in the same two phases as a world restore.
+    ///     Does the restore of <see cref="AtmosSimulation.RestoreCheckpoint" />, in the same two phases as a world
+    ///     restore.
     /// </summary>
     /// <remarks>
     ///     The mixture gate stays held from the check to the end of the restore. A mixture created in between would
@@ -1740,7 +1742,8 @@ public sealed partial class AtmosWorld : IDisposable
                 {
                     grid.Checkpoint = AtmosKernel.PrepareCheckpoint(checkpoint);
 
-                    // Last, because it writes into the live instances. It puts them back itself when it fails.
+                    // This call is last, because it writes into the current instances. When it fails, it writes their
+                    // earlier state back.
                     components = PrepareComponents([grid], _config.GasRegistry, new SchemaReport(AtmosSchemaCheck.Tolerant));
                 }
                 catch
@@ -1752,8 +1755,8 @@ public sealed partial class AtmosWorld : IDisposable
                 simulation.InstallComponents(components.Sets[0].Slots);
                 simulation.Kernel.InstallPreparedCheckpoint(grid.Checkpoint, TickCount);
 
-                // A grid checkpoint holds no configuration, so its caches can come from another gas law. On caches
-                // that the world's own configuration produced, the refresh changes no bit.
+                // A grid checkpoint holds no configuration, so its caches can be from a different gas law. On caches
+                // that the configuration of this world made, the refresh changes no bit.
                 simulation.Kernel.RefreshDerivedState();
             }
 
@@ -1765,7 +1768,7 @@ public sealed partial class AtmosWorld : IDisposable
 
     /// <summary>
     ///     Rejects a grid-only restore while the world is recording or replaying. It also rejects the restore when
-    ///     other simulations or explicit links could point at chunks that no longer exist.
+    ///     other simulations or explicit links can refer to chunks that the restore removes.
     /// </summary>
     private void EnsureSimulationRestoreAllowed(AtmosSimulation simulation)
     {
@@ -2008,7 +2011,7 @@ public sealed partial class AtmosWorld : IDisposable
         checkpoint.Config.ValidateGasRegistry();
         AtmosGasMixturePool.ValidateCheckpoint(checkpoint.GasMixtures);
 
-        // Checked first, because the stage comparison below assumes unique names.
+        // This loop examines the names first, because the stage loop below is correct only when each name is unique.
         var seenSolvers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var solver in checkpoint.Solvers)
         {
@@ -2122,24 +2125,25 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Checks that the restore can give each stage of the checkpoint a solver, and that it can drop each stage the
-    ///     checkpoint lacks.
+    ///     Makes sure that the restore can give each stage of the checkpoint a solver, and that it can remove each
+    ///     stage that the checkpoint does not have.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The order of the stages may differ. A stage with the name of a checkpoint entry must have the kind of
-    ///         the entry, because the layout keeps a registered stage and would run the wrong solver.
+    ///         The order of the stages can be different. A stage with the name of a checkpoint entry must have the kind
+    ///         of the entry, because the layout keeps a registered stage and then runs the incorrect solver.
     ///     </para>
     ///     <para>
-    ///         A catalog entry needs a descriptor with its name, neighbor selection key, and solver type. The
-    ///         descriptor is the one that the world's stage was created from, or the <see cref="AtmosSolverCatalog" />
-    ///         entry when the world lacks the stage and the layout creates it. The key covers the topology view, which
-    ///         a checkpoint does not store.
+    ///         A catalog entry must have a descriptor with its name, neighbor selection key, and solver type. The
+    ///         descriptor is the one that Numos made the stage of the world from, or the <see cref="AtmosSolverCatalog"
+    ///         /> entry when the world does not have the stage and the layout makes it. The key identifies the topology
+    ///         view, which a checkpoint does not store.
     ///     </para>
     ///     <para>
-    ///         A host entry needs a host stage with its name and neighbor selection key. A catalog stage the checkpoint
-    ///         lacks is removed. A host stage the checkpoint lacks fails the restore, because only
-    ///         <see cref="AtmosWorldSolverPipeline.Unregister" /> removes one.
+    ///         A host entry must have a host stage with its name and neighbor selection key. The layout removes a
+    ///         catalog stage that the checkpoint does not have. When the checkpoint does not have a host stage of the
+    ///         world, the restore throws, because only <see cref="AtmosWorldSolverPipeline.Unregister" /> removes a
+    ///         host stage.
     ///     </para>
     /// </remarks>
     private void ValidateSolvers(AtmosWorldCheckpoint checkpoint)
@@ -2405,11 +2409,13 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Applies a configuration change like <see cref="ApplyConfig" />. When the change alters the pressure law or a
-    ///     heat capacity, the caches of every grid and every pooled mixture are rebuilt from the new configuration.
+    ///     Applies a configuration change as <see cref="ApplyConfig" /> does. When the new configuration has a
+    ///     different pressure law or heat capacity, this method builds the caches of each grid and each pooled mixture
+    ///     again from it.
     /// </summary>
     /// <remarks>
-    ///     A checkpoint restore calls <see cref="ApplyConfig" /> instead, because the checkpoint brings its own caches.
+    ///     A checkpoint restore calls <see cref="ApplyConfig" />, not this method, because the checkpoint has its own
+    ///     caches.
     /// </remarks>
     private void ApplyConfigChange(AtmosConfigSnapshot snapshot)
     {
@@ -2551,8 +2557,8 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Tells whether a link endpoint names a voxel of a registered chunk or an allocated standalone mixture. The
-    ///     caller holds <see cref="Gate" />.
+    ///     Returns <see langword="true" /> if a link endpoint refers to a voxel of a registered chunk or an allocated
+    ///     standalone mixture. The caller holds <see cref="Gate" />.
     /// </summary>
     private bool IsLiveEndpoint(AtmosCellRef cell)
     {
@@ -2703,16 +2709,17 @@ public sealed partial class AtmosWorld : IDisposable
     private static void ValidateFlags(ExplicitLinkFlags flags, string parameterName)
     {
         // Bits outside GasTransport|ThermalTransport are reserved for host-defined capabilities. A link can carry
-        // them so a host solver's AtmosExplicitLinkSelector can pick it out. A transport stage only looks at the bits
-        // it knows about, so it ignores these bits.
+        // them, so that the AtmosExplicitLinkSelector of a host solver can select the link. A transport stage reads
+        // only the bits that it knows, so it ignores these bits.
         if (flags == ExplicitLinkFlags.None)
             throw new ArgumentException("An explicit link must select at least one transport capability.", parameterName);
     }
 
     private static void ValidateAreaFraction(float? areaFraction, string parameterName)
     {
-        // null defers to the gas transport stage's configured default at solve time, so a config change can resize
-        // every unsized link at once. An explicit value must be a real fraction of a face. NaN is not a second "unset".
+        // A null value uses the configured default of the gas transport stage at solve time, so a config change can
+        // change the size of all unsized links at the same time. An explicit value must be a fraction of a face, from 0
+        // to 1. NaN is not a second "unset".
         if (areaFraction is { } area && !(area >= 0f && area <= 1f))
         {
             throw new ArgumentOutOfRangeException(

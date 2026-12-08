@@ -7,7 +7,7 @@ namespace Numos.Solvers.Tests;
 /// <summary>
 ///     <see cref="NumosStages" /> and <see cref="NumosLayouts" /> are the one list of the <c>Numos.Solvers</c> stages
 ///     and layouts. These tests fail when a stage exists in the public names, the solver catalog, or a layout without
-///     the others, or when a preset changes the stage order that existing worlds and archives were built with.
+///     the others. They also fail when a preset changes the stage order that existing worlds and archives use.
 /// </summary>
 [TestFixture]
 public sealed class NumosLayoutsTests
@@ -90,7 +90,7 @@ public sealed class NumosLayoutsTests
     }
 
     /// <summary>
-    ///     Each consumer that reads a producer's batch on the same tick names the producer, so tools can warn when a
+    ///     Each consumer that reads a producer's batch on the same tick names the producer. Thus tools can warn when a
     ///     layout gives the pair different intervals.
     /// </summary>
     [Test]
@@ -111,7 +111,7 @@ public sealed class NumosLayoutsTests
     }
 
     /// <summary>
-    ///     The presets fix the stage order of every new world, so a change here changes the simulated state of every
+    ///     The presets fix the stage order of every new world. Thus a change here changes the simulated state of every
     ///     host that relies on the defaults.
     /// </summary>
     [Test]

@@ -9,8 +9,8 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Tests;
 
 /// <summary>
-///     Checks that the vector face scan of <see cref="HeatWake" /> makes the same wake decision as the scalar face
-///     rule of each transport stage, written out here as a reference.
+///     Checks that the vector face scan of <see cref="HeatWake" /> makes the same wake decision as the scalar face rule
+///     of each transport stage. This file writes out each scalar rule as a reference.
 /// </summary>
 [TestFixture]
 public sealed class HeatWakeFaceTests
@@ -64,8 +64,8 @@ public sealed class HeatWakeFaceTests
 
     /// <summary>
     ///     Every lane of the vector rule and the scalar rule match the legacy reference. The pressures sit at the
-    ///     threshold and a few ulps to each side of it, at many magnitudes, next to zeros, NaN, infinities, and random
-    ///     pairs, for every pair of solid, void, and air rooms.
+    ///     threshold and a few ulps to each side of it, at many magnitudes. Zeros, NaN, infinities, and random pairs
+    ///     come next to them. Each pair runs with every pair of solid, void, and air rooms.
     /// </summary>
     [Test]
     public void LegacyFaceRule_MatchesReference([ValueSource(nameof(SleepEpsilons))] float epsilon)
@@ -76,7 +76,7 @@ public sealed class HeatWakeFaceTests
     }
 
     /// <summary>
-    ///     Every lane of the vector rule and the scalar rule match the Euler reference, with pressure differences at
+    ///     Every lane of the vector rule and the scalar rule match the Euler reference. The pressure differences are at
     ///     <see cref="EulerFlowConfig.WakePressureDelta" /> and a few ulps to each side of it.
     /// </summary>
     [Test]
@@ -116,7 +116,7 @@ public sealed class HeatWakeFaceTests
     }
 
     /// <summary>
-    ///     The scan for chunks with restricted faces skips a face that either voxel's mask blocks, and still finds the
+    ///     The scan for chunks with restricted faces skips a face that either voxel's mask blocks. It still finds the
     ///     same face when a mask blocks only some other side of the two voxels.
     /// </summary>
     [Test]
@@ -132,7 +132,7 @@ public sealed class HeatWakeFaceTests
         int[] lengths = [dimensions.X, dimensions.Y, dimensions.Z];
         for (int axis = 0; axis < 3; axis++)
         {
-            // On an axis one voxel long, the stride of the axis is the stride of a later axis, so a pair that far
+            // On an axis one voxel long, the stride of the axis is the stride of a later axis. Thus a pair that far
             // apart shares a face on that later axis instead.
             if (lengths[axis] == 1)
                 continue;
@@ -167,8 +167,8 @@ public sealed class HeatWakeFaceTests
     }
 
     /// <summary>
-    ///     The scan matches the reference loop on fields near the wake threshold: air at one pressure with small
-    ///     noise, one raised voxel at each position in turn, and random void and solid voxels.
+    ///     The scan matches the reference loop on fields near the wake threshold. The fields hold air at one pressure
+    ///     with small noise, one raised voxel at each position in turn, and random void and solid voxels.
     /// </summary>
     [Test]
     public void Scan_MatchesReferenceOnNearThresholdFields([ValueSource(nameof(Dimensions))] Int3 dimensions)
@@ -199,8 +199,8 @@ public sealed class HeatWakeFaceTests
 
     /// <summary>
     ///     Heat that warms the lower half of a sleeping chunk opens a pressure step at the plane between the halves.
-    ///     The transport stage wakes the chunk when that plane is open, and leaves it asleep when every face of the
-    ///     plane is blocked, whichever half stores the masks.
+    ///     The transport stage wakes the chunk when that plane is open. It leaves the chunk asleep when every face of
+    ///     the plane is blocked, whichever half stores the masks.
     /// </summary>
     [TestCase(AtmosTransportModel.Legacy, "none")]
     [TestCase(AtmosTransportModel.Legacy, "heated")]
@@ -282,8 +282,9 @@ public sealed class HeatWakeFaceTests
     }
 
     /// <summary>
-    ///     Pressure pairs for one rule: random pairs, every pair of special values, and for each magnitude the pair at
-    ///     the threshold given by <paramref name="atThreshold" /> with the other side moved up to four ulps each way.
+    ///     Pressure pairs for one rule: random pairs and every pair of special values. For each magnitude, it also
+    ///     holds the pair at the <paramref name="atThreshold" /> threshold, with the other side moved up to four ulps
+    ///     each way.
     /// </summary>
     private static List<(float, float)> PressurePairs(Func<float, float> atThreshold, Random random)
     {
@@ -335,7 +336,7 @@ public sealed class HeatWakeFaceTests
 
     /// <summary>
     ///     Runs every pressure pair with every pair of rooms, packed into vectors with each pair in every lane
-    ///     position, and checks each lane and the scalar rule against <paramref name="reference" />.
+    ///     position. It then checks each lane and the scalar rule against <paramref name="reference" />.
     /// </summary>
     private static void AssertLanesMatch<TTest>(
         TTest test, List<(float, float)> pairs, Func<int, float, int, float, bool> reference)

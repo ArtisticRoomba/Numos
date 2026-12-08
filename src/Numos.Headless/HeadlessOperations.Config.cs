@@ -9,7 +9,7 @@ namespace Numos.Headless;
 
 internal sealed partial class HeadlessOperations
 {
-    // Configuration members, solver configurations, and gas components, by key and declared member name.
+    // This registry contains the solver configuration types and their members, by key.
     private static readonly SolverConfigurationTypes ConfigurationTypes = new();
 
     private CommandExecution UpdateConfig(HeadlessRequest request)
@@ -121,8 +121,8 @@ internal sealed partial class HeadlessOperations
     }
 
     /// <summary>
-    ///     Checks every member value of the request's `config` and `solverConfig` properties, before any of them is
-    ///     applied.
+    ///     Validates each member value of the `config` and `solverConfig` properties of the request, before the session
+    ///     applies one of them.
     /// </summary>
     /// <exception cref="HeadlessRequestException">
     ///     A key or member is unknown, a member is read-only, or a value does not parse or is out of range.
@@ -160,9 +160,11 @@ internal sealed partial class HeadlessOperations
     }
 
     /// <summary>
-    ///     Applies checked edits in request order as one recorded configuration change.
+    ///     Applies the validated edits in the order of the request as one recorded configuration change.
     /// </summary>
-    /// <returns><see langword="false" /> when <paramref name="edits" /> is empty, so nothing is recorded.</returns>
+    /// <returns>
+    ///     <see langword="false" /> when <paramref name="edits" /> is empty, so the timeline records nothing.
+    /// </returns>
     private bool ApplyConfigEdits(List<WorkbenchConfigEdit> edits)
     {
         try
@@ -222,12 +224,15 @@ internal sealed partial class HeadlessOperations
     }
 
     /// <summary>
-    ///     Finds a writable member and parses and range-checks its JSON value, with the rules the session applies.
+    ///     Finds a writable member, parses its JSON value, and makes sure that the value is in range, with the rules of
+    ///     the session.
     /// </summary>
     /// <param name="members">The descriptors of the owner type.</param>
     /// <param name="member">The declared member name.</param>
     /// <param name="value">The JSON value.</param>
-    /// <param name="owner">The owner as error messages name it, such as `solver configuration 'my-mod/fire'`.</param>
+    /// <param name="owner">
+    ///     The name of the owner in error messages, such as `solver configuration 'my-mod/fire'`.
+    /// </param>
     /// <param name="text">Receives the value as invariant text.</param>
     /// <param name="parsed">Receives the parsed value.</param>
     /// <returns>The member's descriptor.</returns>

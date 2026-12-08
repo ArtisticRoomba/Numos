@@ -4,8 +4,8 @@ using Numos.Maths;
 namespace Numos.CoreSim.Solvers;
 
 /// <summary>
-///     Decides how much gas the face between two voxels lets through, from their classifications, blocked faces and
-///     permeabilities. Every stage and query that needs a face factor calls this rule.
+///     Calculates how much gas the face between two voxels permits, from their classifications, blocked faces and
+///     permeabilities. Each stage and query that uses a face factor calls this rule.
 /// </summary>
 internal static class VoxelFaceRule
 {
@@ -15,17 +15,17 @@ internal static class VoxelFaceRule
     /// <param name="chunk">The chunk that holds the voxel.</param>
     /// <param name="index">The voxel's flat index in <paramref name="chunk" />.</param>
     /// <param name="neighborChunk">
-    ///     The chunk that holds the neighbour. It is <paramref name="chunk" /> for a face inside one chunk.
+    ///     The chunk that holds the neighbour. It is <paramref name="chunk" /> for a face in one chunk.
     /// </param>
     /// <param name="neighborIndex">The neighbour's flat index in <paramref name="neighborChunk" />.</param>
     /// <param name="slot">The direction slot from the voxel to the neighbour, from 0 to 5.</param>
     /// <returns>
-    ///     0 when either voxel is solid, when both are void, or when either mask blocks the face. Otherwise
-    ///     <see cref="VoxelPermeability.FaceFactor" /> of the two permeabilities, in (0, 1].
+    ///     0 if one of the voxels is solid, if the two voxels are void, or if one of the masks has the face blocked. If
+    ///     not, <see cref="VoxelPermeability.FaceFactor" /> of the two permeabilities, in (0, 1].
     /// </returns>
     /// <remarks>
-    ///     A void voxel needs no other case, because only air voxels carry a mask or a permeability below 1. The rule
-    ///     is symmetric: swap the voxels and pass <c>slot ^ 1</c> to get the same float.
+    ///     A void voxel needs no other condition, because only air voxels have a mask or a permeability of less than 1.
+    ///     The rule is symmetric: interchange the voxels and give <c>slot ^ 1</c> to get the same float.
     /// </remarks>
     internal static float GetFaceFactor(
         AtmosChunk chunk,
@@ -52,13 +52,15 @@ internal static class VoxelFaceRule
     }
 
     /// <summary>
-    ///     Finds the neighbour of a voxel across one direction slot when it lies in the same chunk.
+    ///     Finds the neighbour of a voxel across one direction slot when it is in the same chunk.
     /// </summary>
     /// <param name="chunk">The chunk that holds the voxel.</param>
     /// <param name="index">The voxel's flat index.</param>
     /// <param name="slot">The direction slot, from 0 to 5.</param>
-    /// <param name="neighborIndex">The neighbour's flat index, or 0 when the method returns <see langword="false" />.</param>
-    /// <returns><see langword="false" /> when the neighbour lies across the chunk edge.</returns>
+    /// <param name="neighborIndex">
+    ///     The neighbour's flat index, or 0 when the method returns <see langword="false" />.
+    /// </param>
+    /// <returns><see langword="false" /> when the neighbour is across the chunk edge.</returns>
     internal static bool TryGetInChunkNeighbor(AtmosChunk chunk, int index, int slot, out ushort neighborIndex)
     {
         var neighbor = chunk.GetXyzInt3((ushort)index) + NeighborResolution.NeighborDirections[slot];

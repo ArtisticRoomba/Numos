@@ -584,7 +584,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the reset button, the <see cref="AtmosConfig" /> members, and one section per solver configuration key
+    ///     Draws the reset button, the <see cref="AtmosConfig" /> members, and one section for each solver
+    ///     configuration key
     ///     of the configuration draft.
     /// </summary>
     /// <param name="config">The draft to show.</param>
@@ -653,7 +654,7 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws a label and an editor for each member of one configuration section. A <see langword="null" />
-    ///     solver key means the <see cref="AtmosConfig" /> members.
+    ///     solver key identifies the <see cref="AtmosConfig" /> members.
     /// </summary>
     private void RenderConfigMembers(string? solverKey, IReadOnlyList<WorkbenchStateMember> members, bool inspecting)
     {
@@ -680,13 +681,15 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the editor that <see cref="SolverStateDraft.GetEditor" /> picks for a member, at the item width set
-    ///     before the call, and returns the value text to set once an edit ends. A collection shows its item count.
+    ///     Draws the editor that <see cref="SolverStateDraft.GetEditor" /> selects for a member, at the item width set
+    ///     before the call. It returns the value text to set when an edit is completed. A collection shows its item
+    ///     count.
     /// </summary>
     /// <remarks>
-    ///     Typed text waits in the drafts under the draft id until the field loses focus. With the keep flag, the
-    ///     text of a field that is not active stays, such as a value the panel rejected. An edit that ends on the
-    ///     member's current value sets <paramref name="reverted" />, so the caller clears the field's error.
+    ///     Typed text stays in the drafts, with the draft id as its key, until you press Enter or the field goes out of
+    ///     focus. With the keep flag, the text of a field that is not active stays, such as a value that the panel
+    ///     rejected. If an edit is completed on the current value of the member, the method sets
+    ///     <paramref name="reverted" />, so the caller clears the error of the field.
     /// </remarks>
     private static bool RenderStateMemberEditor(
         WorkbenchStateMember member,
@@ -783,8 +786,8 @@ public partial class SimulationViewer
         return changed;
     }
 
-    // A slider for a float or double whose range has two inclusive, finite bounds. An exclusive bound is a value the
-    // slider can reach, so such a member gets a text field.
+    // A float or double member gets a slider if its range has two inclusive, finite limits. The slider can get to an
+    // exclusive limit, so a member with an exclusive limit gets a text field.
     private static bool TryGetSliderRange(WorkbenchStateMember member, out float minimum, out float maximum)
     {
         minimum = 0f;
@@ -801,7 +804,8 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Writes one member into the configuration draft and sends a copy of the draft to the host. A value the
-    ///     member rejects stays in the field with the error under it. A <see langword="null" /> solver key means an
+    ///     member rejects stays in the field, with the error below it. A <see langword="null" /> solver key identifies
+    ///     an
     ///     <see cref="AtmosConfig" /> member.
     /// </summary>
     private void SetConfigMember(string? solverKey, WorkbenchStateMember member, string draftId, string? value)
@@ -856,7 +860,8 @@ public partial class SimulationViewer
         ApplyConfigDraft(title, Locale.GetString("config-section-reset-feedback", ("section", title)));
     }
 
-    // The editor's ArgumentException names the parameter after its message, which means nothing in the panel.
+    // The ArgumentException of the editor puts the parameter name after its message. That name has no meaning in the
+    // panel, so this method removes it.
     private static string DescribeEditFailure(Exception exception)
     {
         return exception is ArgumentException { ParamName: { } parameter }
@@ -871,7 +876,7 @@ public partial class SimulationViewer
 
         ClearConfigurationDrafts();
 
-        // One SetAtmosConfig call, so the Timeline records the whole reset as a single operation.
+        // The reset is one SetAtmosConfig call, so the Timeline records all of the reset as one operation.
         var configDraft = _document.ConfigDraft;
         int token = configDraft.BeginExternalApply();
         Send(
@@ -901,7 +906,7 @@ public partial class SimulationViewer
     ///     makes the draft reload the applied configuration.
     /// </summary>
     /// <param name="field">The label that the error message names.</param>
-    /// <param name="success">The feedback shown once the host applies the copy.</param>
+    /// <param name="success">The feedback that shows when the host applies the copy.</param>
     private void ApplyConfigDraft(string field, string success)
     {
         var configDraft = _document.ConfigDraft;
@@ -1407,8 +1412,8 @@ public partial class SimulationViewer
     ///     Draws the voxel's own blocked faces and permeability, and in Properties its six face factors.
     /// </summary>
     /// <remarks>
-    ///     The mask shows only this voxel's bits. A neighbour can still block the shared face from its side, which the
-    ///     face factors show. The factors come from the host, so tooltips leave them out.
+    ///     The mask shows only the bits of this voxel. The mask of a neighbor can also have the shared face, and the
+    ///     face factors show this. The host supplies the factors, so tooltips do not show them.
     /// </remarks>
     private void DrawVoxelFaceRows(VoxelAddress address, in AtmosVoxelSnapshot details, bool withFactors)
     {
@@ -1727,8 +1732,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Readout of <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. Hidden while every value is zero, which is
-    ///     the case before the first run of a stage that reports diagnostics.
+    ///     Draws the readout of <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. The readout does not show
+    ///     while all values are zero, as before the first run of a stage that writes diagnostics.
     /// </summary>
     private void RenderStageDiagnostics()
     {

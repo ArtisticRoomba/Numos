@@ -1,19 +1,19 @@
 namespace Numos.CoreSim.Solvers.Pipeline;
 
 /// <summary>
-///     Identifies one piece of solver data. Every public key holds one, so keys share one id space and can live in the
+///     Identifies one piece of solver data. Each public key has one, so all keys use one id space and can be in the
 ///     same <see cref="SolverDataStorage" />.
 /// </summary>
 /// <remarks>
-///     Ids follow static-initialization order and differ between processes. They index storage and nothing else.
-///     Never hash, serialize, or iterate in id order. Ids are never reclaimed.
+///     Ids are in static-initialization order and are different between processes. They index storage and have no other
+///     purpose. Do not hash, serialize, or iterate in id order. Numos does not use an id again.
 /// </remarks>
 internal sealed class SolverDataDescriptor
 {
     private static int _nextId = -1;
 
     /// <summary>
-    ///     Creates a descriptor with its own id.
+    ///     Makes a descriptor with its own id.
     /// </summary>
     /// <param name="name">A diagnostic name, used in error messages only.</param>
     internal SolverDataDescriptor(string name)

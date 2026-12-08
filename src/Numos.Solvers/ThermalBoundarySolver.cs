@@ -8,26 +8,27 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Runs the <c>thermal-boundary</c> stage: simultaneous, conservative heat conduction across chunk faces inside
-///     each simulation.
+///     Runs the <c>thermal-boundary</c> stage: conservative heat conduction across chunk faces in each simulation, for
+///     all faces at the same time.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         The stage reads the chunk-face voxels that <c>thermodynamics</c> wrote into
 ///         <see cref="ChunkBoundaryEvents" /> in the same tick, and does nothing in a tick without them. A face edge
-///         joins two air voxels in face-adjacent chunks when neither voxel blocks the face between them. Each edge is
-///         solved once, in canonical voxel order, so the result does not depend on the order of the batches.
+///         connects two air voxels in face-adjacent chunks when the face between them is not blocked. The stage solves
+///         each edge one time, in canonical voxel order, so the order of the batches does not change the result.
 ///     </para>
 ///     <para>
-///         The stage runs on the callback thread. It reads each voxel's cached heat capacity, and it commits the heat
-///         of every edge as one <see cref="AtmosTransferBatch.Conduct" /> record, in edge order, through one batch per
-///         simulation. The batch nets the heat per voxel and keeps the pressure current. It does not wake a sleeping
-///         chunk that it heats.
+///         The stage runs on the callback thread. It reads the cached heat capacity of each voxel. It commits the heat
+///         of each edge as one <see cref="AtmosTransferBatch.Conduct" /> record, in edge order, through one batch for
+///         each simulation. The batch adds the heat of each voxel to one value and keeps the pressure up to date. It
+///         does not wake a sleeping chunk that it adds heat to.
 ///     </para>
 ///     <para>
-///         The transport stage decides whether a heated sleeping chunk wakes. <c>euler-flow</c> wakes it when the
-///         pressure difference across the face passes <c>WakePressureDelta</c>. The legacy layout has no such test, so
-///         a heated sleeping chunk keeps a gradient in its face layer until something else wakes it.
+///         The transport stage selects if a heated sleeping chunk wakes. Each transport stage examines the faces inside
+///         the chunk: <c>euler-flow</c> wakes it when a pressure difference is more than <c>WakePressureDelta</c>, and
+///         <c>advection</c> when a relative pressure difference is equal to or more than <c>SleepEpsilon</c>. A chunk
+///         heated evenly stays asleep.
 ///     </para>
 /// </remarks>
 [AtmosSolver(
@@ -72,7 +73,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         if (!events.TryConsume(context.TickCount))
             return;
 
-        // The workspace is empty on entry, so only a run that consumed events needs the reset.
+        // The workspace is empty on entry, so the reset is necessary only for a run that read events.
         try
         {
             AtmosSolverChunks chunks = context.Chunks(simulation);
@@ -103,16 +104,17 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
     private void CollectEdges(ChunkBoundaryEvents events, AtmosSolverChunks chunks)
     {
-        // Batch order does not matter here. Events only feed the _edges set, which deduplicates them.
-        // Solve sorts _orderedEdges from that set before anything downstream reads edge order.
+        // The batch order has no effect here. The events only go into the _edges set, which removes duplicates.
+        // SolveSimulation sorts _orderedEdges from that set before a later step reads the edge order.
         for (int batchIndex = 0; batchIndex < events.Count; batchIndex++)
         {
             ChunkBoundaryEvents.Batch batch = events[batchIndex];
             if (!chunks.TryGet(new AtmosChunkHandle(batch.Chunk), out AtmosSolverChunk source))
                 continue;
 
-            // A flat grid emits an event for nearly every voxel, so the six face neighbours are looked up once per
-            // batch instead of once per voxel and direction. A missing neighbour skips that face.
+            // A flat grid writes an event for almost each voxel. Thus, the method finds the six face neighbors one time
+            // for each batch, not one time for each voxel and direction. The method ignores the face to a missing
+            // neighbor.
             var faces = new ChunkFaces(chunks, batch.Chunk, source);
             ReadOnlySpan<ushort> voxels = batch.Voxels.AsSpan(0, batch.Count);
             foreach (ushort voxel in voxels)
@@ -144,12 +146,12 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Adds the edge between a source voxel and its neighbour across the chunk face, when both are air and the
-    ///     face is not blocked.
+    ///     Adds the edge between a source voxel and its neighbor across the chunk face, when the two voxels are air
+    ///     and the face is not blocked.
     /// </summary>
     /// <remarks>
-    ///     A blocked face conducts no heat, like a face against a solid voxel. A face with a permeability below 1
-    ///     conducts the full amount.
+    ///     A blocked face conducts no heat, as a face against a solid voxel does not. A face with a permeability
+    ///     less than 1 conducts the full quantity.
     /// </remarks>
     private void TryAddEdge(
         scoped in ChunkFaces faces, Int3 targetPosition, Int3 direction, ChunkRooms neighbor, int slot)
@@ -187,7 +189,8 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     private void AccumulateConductances(
         AtmosSolverChunks chunks, TransportConfig gases, JoulePerKelvin thermalConductance)
     {
-        // The edges are sorted by their first voxel, so the reads of one chunk serve a run of edges.
+        // SolveSimulation sorts the edges by their first voxel, so the reads of one chunk are usable for a run of
+        // edges.
         var firstReads = new ChunkReads();
         var secondReads = new ChunkReads();
         foreach (var edge in _orderedEdges)
@@ -239,7 +242,8 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         if (!reads.TryOpen(chunks, address.ChunkPosition))
             return false;
 
-        // The same test with which ApplyHeat drops heat, so no edge sends heat to a voxel that cannot hold it.
+        // This is the same test that ApplyHeat uses to discard heat, so no edge sends heat to a voxel that cannot
+        // hold it.
         ushort voxelIndex = address.LocalVoxelIndex;
         JoulePerKelvin heatCapacity = reads.HeatCapacity[voxelIndex];
         if (!FloatMath.IsFinitePositive(heatCapacity) || reads.IsVacuum[voxelIndex])
@@ -273,7 +277,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
     /// <summary>
     ///     Holds the spans that <see cref="TryGetState" /> reads from the chunk it opened last, so a run of voxels in
-    ///     one chunk checks the view once.
+    ///     one chunk examines the view one time.
     /// </summary>
     private ref struct ChunkReads
     {
@@ -290,9 +294,9 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         internal ReadOnlySpan<Kelvin> Temperature { get; private set; }
 
         /// <summary>
-        ///     Opens the chunk at a position, unless it is the chunk that is open already.
+        ///     Opens the chunk at a position, unless that chunk is open.
         /// </summary>
-        /// <returns><see langword="false" /> when no chunk is registered at the position.</returns>
+        /// <returns><see langword="false" /> if the position has no registered chunk.</returns>
         internal bool TryOpen(AtmosSolverChunks chunks, Int3 position)
         {
             if (_opened && _position == position)
@@ -314,7 +318,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
     /// <summary>
     ///     Holds the room map, face masks and dimensions of one chunk, or of no chunk when <see cref="Exists" /> is
-    ///     false.
+    ///     <see langword="false" />.
     /// </summary>
     private readonly ref struct ChunkRooms
     {
@@ -337,7 +341,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
         internal ReadOnlySpan<VoxelFaces> BlockedFaces { get; }
 
-        /// <exception cref="IndexOutOfRangeException"><paramref name="position" /> is outside the chunk.</exception>
+        /// <exception cref="IndexOutOfRangeException"><paramref name="position" /> is not in the chunk.</exception>
         internal ushort GetIndex(Int3 position)
         {
             if (!position.IsWithin(Dimensions))
@@ -348,7 +352,8 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Holds the room maps of one source chunk and of its six face neighbors, looked up once per batch.
+    ///     Holds the room maps of one source chunk and of its six face neighbors. The struct finds them one time for
+    ///     each batch.
     /// </summary>
     private readonly ref struct ChunkFaces
     {

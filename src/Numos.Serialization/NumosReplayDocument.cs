@@ -4,7 +4,7 @@ using Numos.CoreSim.State;
 namespace Numos.Serialization;
 
 /// <summary>
-///     Puts a portable world replay together with the file provenance.
+///     Contains a portable world replay and the file provenance.
 /// </summary>
 /// <param name="Metadata">Information about the producer and the simulation project.</param>
 /// <param name="Replay">The complete world replay payload.</param>
@@ -39,8 +39,8 @@ public sealed record NumosReplayMetadata(
     string? SourceReference = null);
 
 /// <summary>
-///     Bounds allocations while reading an untrusted replay or state stream, and says which solver configuration and
-///     gas component types a load can decode.
+///     Limits the allocations when a load reads an untrusted replay or state stream. It also gives the solver
+///     configuration and gas component types that a load can decode.
 /// </summary>
 public sealed class NumosReplayReadOptions
 {
@@ -48,10 +48,11 @@ public sealed class NumosReplayReadOptions
     ///     Gets or sets the solver configuration types a world replay load can decode, by key.
     /// </summary>
     /// <remarks>
-    ///     The default registry knows each solver configuration with <see cref="NumosSerializeAttribute" /> members of
-    ///     an assembly after code in that assembly runs, because the module initializer of the assembly registers it. A
-    ///     saved key with no registered type causes a <see cref="NotSupportedException" />. When two assemblies claim
-    ///     one key, the load throws an <see cref="InvalidOperationException" /> until you register one type here.
+    ///     The default registry knows each solver configuration of an assembly that has
+    ///     <see cref="NumosSerializeAttribute" /> members, after code in that assembly runs. The module initializer of
+    ///     the assembly registers it. A saved key with no registered type causes a
+    ///     <see cref="NotSupportedException" />. When two assemblies use one key, the load throws an
+    ///     <see cref="InvalidOperationException" /> until you register one type here.
     /// </remarks>
     public SolverConfigurationTypes SolverConfigurations { get; set; } = new();
 
@@ -60,10 +61,10 @@ public sealed class NumosReplayReadOptions
     /// </summary>
     /// <remarks>
     ///     The default registry knows each <see cref="GasComponentAttribute" /> struct of an assembly after code in
-    ///     that assembly runs, because the module initializer of the assembly registers the struct. A saved key with no
+    ///     that assembly runs. The module initializer of the assembly registers the struct. A saved key with no
     ///     registered type causes a <see cref="NotSupportedException" />. A component saved with a different schema
-    ///     fingerprint causes an <see cref="InvalidDataException" />. When two assemblies claim one key, the load
-    ///     throws an <see cref="InvalidOperationException" /> until you register one type here.
+    ///     fingerprint causes an <see cref="InvalidDataException" />. When two assemblies use one key, the load throws
+    ///     an <see cref="InvalidOperationException" /> until you register one type here.
     /// </remarks>
     public GasComponentTypes GasComponents { get; set; } = new();
 

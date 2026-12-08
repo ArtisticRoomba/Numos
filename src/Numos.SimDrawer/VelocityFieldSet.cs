@@ -5,17 +5,17 @@ using Numos.Maths;
 namespace Numos.SimDrawer;
 
 /// <summary>
-///     Holds the per-chunk velocity arrays for one frame build.
+///     Contains the velocity arrays of each chunk for one frame build.
 /// </summary>
 /// <remarks>
-///     Velocity is not stored. A <see cref="ChunkVelocityReader" /> computes each chunk's arrays from a snapshot taken
-///     with <see cref="RequiredFields" />. A snapshot without those fields, or one the reader rejects, gets no arrays,
-///     so its voxels read NaN velocity.
+///     Numos does not store velocity. A <see cref="ChunkVelocityReader" /> calculates the arrays of each chunk from a
+///     snapshot that has <see cref="RequiredFields" />. A snapshot without those fields, or a snapshot that the reader
+///     rejects, has no arrays, so its voxels have NaN velocity.
 /// </remarks>
 internal sealed class VelocityFieldSet
 {
     /// <summary>
-    ///     The snapshot fields that velocity derives from.
+    ///     The snapshot fields that the reader calculates velocity from.
     /// </summary>
     internal const AtmosChunkSnapshotFields RequiredFields =
         AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays;
@@ -27,21 +27,21 @@ internal sealed class VelocityFieldSet
     }
 
     /// <summary>
-    ///     Gets the velocity arrays of every snapshot that holds the fields they derive from.
+    ///     Gets the velocity arrays of each snapshot in scope that has the fields and that the reader accepted.
     /// </summary>
     internal IEnumerable<VelocityField> Fields => _fields.Values;
 
     /// <summary>
-    ///     Derives the velocity arrays of the snapshots that hold <see cref="RequiredFields" />.
+    ///     Calculates the velocity arrays of the snapshots that have <see cref="RequiredFields" />.
     /// </summary>
-    /// <param name="snapshots">Every snapshot of the frame.</param>
+    /// <param name="snapshots">All snapshots of the frame.</param>
     /// <param name="scope">
-    ///     The chunks to derive, or <see langword="null" /> for all of them. A velocity range needs every chunk.
+    ///     The chunks to calculate, or <see langword="null" /> for all of them. A velocity range uses all chunks.
     /// </param>
     /// <param name="config">The configuration that supplies the molar masses.</param>
-    /// <param name="reader">Computes the arrays, or <see langword="null" /> when the host supplied none.</param>
+    /// <param name="reader">Calculates the arrays, or <see langword="null" /> when the host supplied no reader.</param>
     /// <returns>
-    ///     The set, or <see langword="null" /> when there is no reader or no snapshot in scope holds the fields.
+    ///     The set, or <see langword="null" /> when there is no reader or no snapshot in scope has the fields.
     /// </returns>
     public static VelocityFieldSet? Build(
         IReadOnlyCollection<AtmosChunkSnapshot> snapshots,
@@ -79,6 +79,6 @@ internal sealed class VelocityFieldSet
 }
 
 /// <summary>
-///     The velocity of every voxel of one chunk, in metres per second, one array per axis.
+///     The velocity of each voxel of one chunk, in meters per second, with one array for each axis.
 /// </summary>
 internal readonly record struct VelocityField(float[] X, float[] Y, float[] Z);

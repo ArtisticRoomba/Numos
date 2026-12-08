@@ -289,8 +289,8 @@ public sealed class AtmosSolverPipelineAddTests
     }
 
     /// <summary>
-    ///     A world constructor that threw on a later stage did not dispose the catalog instances of the earlier
-    ///     stages, because the caller gets no world to dispose.
+    ///     A world constructor that threw on a later stage did not dispose the catalog instances of the earlier stages.
+    ///     The caller gets no world, so it cannot dispose them.
     /// </summary>
     [Test]
     public void FailedWorldConstruction_DisposesTheCatalogInstancesItMade()

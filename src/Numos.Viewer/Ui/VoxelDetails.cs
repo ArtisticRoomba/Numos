@@ -17,8 +17,8 @@ namespace Numos.Viewer.Ui;
 internal static class VoxelDetails
 {
     /// <summary>
-    ///     The snapshot fields <see cref="TryRead" /> needs. The solver arrays hold the momentum that the velocity
-    ///     derives from.
+    ///     The snapshot fields that <see cref="TryRead" /> uses. The solver arrays contain the momentum that the
+    ///     velocity calculation uses.
     /// </summary>
     public const AtmosChunkSnapshotFields RequiredFields =
         AtmosChunkSnapshotFields.VoxelClassification |
@@ -29,9 +29,10 @@ internal static class VoxelDetails
         AtmosChunkSnapshotFields.BlockedFaces |
         AtmosChunkSnapshotFields.Permeability;
 
-    // A snapshot is a value, so the velocity of its chunk is cached on its solver array list, which every copy shares.
-    // Snapshots without solver arrays can share one empty list, so they are not cached. The molar masses of the
-    // configuration set the velocity, so an entry also keeps the configuration it used.
+    // A snapshot is a value, so this class keeps the velocity of its chunk in a cache, with the solver array list of
+    // the snapshot as the key. All copies of the snapshot have the same list. Snapshots without solver arrays can have
+    // the same empty list, so the cache does not include them. The velocity changes with the molar masses of the
+    // configuration, so each entry also keeps its configuration.
     private static readonly ConditionalWeakTable<object, ChunkVelocities> Velocities = new();
 
     /// <summary>
@@ -44,7 +45,8 @@ internal static class VoxelDetails
     /// </param>
     /// <param name="voxel">The voxel values, with one gas entry per gas channel of the chunk.</param>
     /// <param name="velocity">
-    ///     The voxel's velocity in metres per second, from <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfigSnapshot, Span{float}, Span{float}, Span{float})" />.
+    ///     The voxel's velocity in meters per second, from
+    ///     <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfigSnapshot, Span{float}, Span{float}, Span{float})" />.
     ///     Zero for a voxel without gas.
     /// </param>
     /// <returns>
@@ -52,8 +54,8 @@ internal static class VoxelDetails
     ///     outside the chunk.
     /// </returns>
     /// <remarks>
-    ///     The first read of a snapshot computes the velocity of its whole chunk. Later reads of the same snapshot
-    ///     reuse it while <paramref name="config" /> is the same instance.
+    ///     The first read of a snapshot calculates the velocity of all voxels of its chunk. Later reads of the same
+    ///     snapshot use that result again if <paramref name="config" /> is the same instance.
     /// </remarks>
     public static bool TryRead(
         in AtmosChunkSnapshot chunk, ushort localIndex, AtmosConfigSnapshot config, out AtmosVoxelSnapshot voxel,
@@ -88,7 +90,7 @@ internal static class VoxelDetails
 
         if (chunk.SolverArrays.Count == 0)
         {
-            // No stored momentum anywhere in the chunk.
+            // The chunk has no stored momentum.
             velocity = Vector3.Zero;
             return true;
         }

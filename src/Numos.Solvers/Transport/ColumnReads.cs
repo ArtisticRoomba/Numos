@@ -5,9 +5,9 @@ namespace Numos.Solvers.Transport;
 ///     Column reads for the hot gas loops, kept out of line.
 /// </summary>
 /// <remarks>
-///     A column read checks the view, and the inlined check takes registers that a hot loop over voxels needs. The
-///     loops that read a column once per block of voxels call these instead, and copy the values they read many
-///     times with <see cref="Gather" />.
+///     A column read does a check of the view, and the inlined check uses registers that a hot loop through the
+///     voxels needs. The loops that read a column one time for each block of voxels call these methods, and use
+///     <see cref="Gather" /> to copy the values that they read many times.
 /// </remarks>
 internal static class ColumnReads
 {
@@ -18,11 +18,11 @@ internal static class ColumnReads
     }
 
     /// <summary>
-    ///     Copies the moles of each listed voxel into a voxel-indexed copy of the column.
+    ///     Copies the moles of each voxel in the list into a voxel-indexed copy of the column.
     /// </summary>
     /// <remarks>
-    ///     A list of consecutive voxels, which every block of a chunk without solid or void voxels is, copies as one
-    ///     span.
+    ///     The method copies a list of voxels that come one after the other as one span. Each block of a chunk
+    ///     without solid or void voxels is such a list.
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void Gather(ReadOnlySpan<Mole> moles, ReadOnlySpan<ushort> voxels, Span<Mole> copy)

@@ -10,37 +10,37 @@ namespace Numos.API;
 
 /// <summary>
 ///     Commits a solver's changes to one chunk's gas and temperature, and keeps the pressure, heat capacity, and vacuum
-///     caches current while it does.
+///     caches correct while it does.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Open a writer with <see cref="AtmosSolverChunk.BeginWrite" />, commit ranges of the chunk's active-air list
-///         (<see cref="AtmosSolverChunk.ActiveAirIndices" />) with <see cref="SetState" />, <see cref="Apply" />,
-///         <see cref="React" />, or <see cref="ApplyHeat" />, then call <see cref="Complete" /> once. The two
-///         <c>ApplyVoxel</c> overloads commit one voxel, and <see cref="ClearToVacuum" /> empties one. Every call writes
-///         its voxels before it returns, so a later read through the chunk view sees the new moles, temperature,
-///         pressure, and heat capacity.
+///         Open a writer with <see cref="AtmosSolverChunk.BeginWrite" />. Commit ranges of the active-air list of the
+///         chunk (<see cref="AtmosSolverChunk.ActiveAirIndices" />) with <see cref="SetState" />, <see cref="Apply" />,
+///         <see cref="React" />, or <see cref="ApplyHeat" />. Then call <see cref="Complete" /> one time. The two
+///         <c>ApplyVoxel</c> overloads commit one voxel, and <see cref="ClearToVacuum" /> removes all gas from one
+///         voxel. Each call writes its voxels before it returns, so a later read through the chunk view gets the new
+///         moles, temperature, pressure, and heat capacity.
 ///     </para>
 ///     <para>
 ///         A writer from <see cref="AtmosSolverGasMixturePage.BeginWrite" /> commits a mixture page the same way. Its
-///         active-air list holds the allocated cells, and each cell's pressure uses the cell's own volume. A page
-///         writer supports only <see cref="Apply" /> and <see cref="React" />.
+///         active-air list holds the allocated cells, and each cell's pressure uses the cell's own volume. You can use
+///         only <see cref="Apply" /> and <see cref="React" /> on a page writer.
 ///     </para>
 ///     <para>
-///         The writer is a handle. Copies share one state, so a <c>struct</c> parallel action can capture it. Workers
-///         may commit disjoint ranges of one writer at the same time. Two calls must not cover the same voxel at the
-///         same time, and no other code may write the chunk's gas or temperature while the writer is open.
+///         The writer is a handle. All copies use one state, so a <c>struct</c> parallel action can capture it. Workers
+///         can commit disjoint ranges of one writer at the same time. Two calls must not include the same voxel at the
+///         same time. Other code must not write the gas or temperature of the chunk while the writer is open.
 ///     </para>
 ///     <para>
-///         Each value a commit stores is checked with a compare next to the load the loop already does. A bad value
-///         gets one defined repair, and the writer counts it. <see cref="Complete" /> returns the counts
-///         (<see cref="AtmosCommitRepairs" />). With <see cref="AtmosWorldSolverPipeline.CheckedCommits" /> on, a repair
-///         beyond float rounding throws instead.
+///         The commit loop examines each value that it stores with one compare, adjacent to a load that the loop does.
+///         A bad value gets one specified repair, and the writer counts it. <see cref="Complete" /> returns the counts
+///         (<see cref="AtmosCommitRepairs" />). When <see cref="AtmosWorldSolverPipeline.CheckedCommits" /> is on, the
+///         writer throws for a repair that is more than float rounding.
 ///     </para>
 ///     <para>
-///         Every member, also on a copy, throws <see cref="InvalidOperationException" /> after
-///         <see cref="Complete" />, after the tick ends, and on <see langword="default" />(<see cref="AtmosChunkWriter" />).
-///         Writes are not recorded. Replay re-runs the stage, so they must be deterministic.
+///         Each member, also on a copy, throws <see cref="InvalidOperationException" /> after <see cref="Complete" />,
+///         after the end of the tick, and on <see langword="default" />(<see cref="AtmosChunkWriter" />). Numos does
+///         not record the writes. Replay runs the stage again, so the writes must be deterministic.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -71,65 +71,71 @@ public readonly struct AtmosChunkWriter
 
     /// <summary>
     ///     Adds gas and energy to the voxels at active-air positions [<paramref name="firstActive" />,
-    ///     <paramref name="endActive" />), then rebuilds their heat capacity, temperature, pressure, and vacuum flag.
+    ///     <paramref name="endActive" />), then calculates their heat capacity, temperature, pressure, and vacuum flag
+    ///     again.
     /// </summary>
     /// <param name="firstActive">The first active-air position of the range.</param>
     /// <param name="endActive">
-    ///     The end of the range, exclusive. At most the length of <see cref="AtmosSolverChunk.ActiveAirIndices" />.
+    ///     The end of the range, exclusive. It is not more than the length of
+    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" />.
     /// </param>
     /// <param name="deltaMoles">
-    ///     The change in moles of each gas, in moles (mol), as <see cref="GasRows.Interleaved" /> keyed by
-    ///     <see cref="GasKey.Column" />. A gas that leaves is negative.
+    ///     The change in moles of each gas, in moles (mol), as <see cref="GasRows.Interleaved" /> with the key
+    ///     <see cref="GasKey.Column" />. The change of a gas that goes out is negative.
     /// </param>
     /// <param name="excessEnergy">
-    ///     For each active-air position, the energy the voxel gains relative to its own temperature, in joules (J). It
-    ///     is the heat added plus <c>Δn · Cv · (T_in − T)</c> for each amount <c>Δn</c> of gas that arrives at
-    ///     <c>T_in</c>. Gas that leaves goes at the voxel's temperature, so it adds nothing. Index it by active-air
-    ///     position, not by voxel, and make it at least <paramref name="endActive" /> long.
+    ///     For each active-air position, the energy that the voxel gets relative to its own temperature, in joules (J).
+    ///     It is the heat added plus <c>Δn · Cv · (T_in − T)</c> for each amount <c>Δn</c> of gas that goes into the
+    ///     voxel at <c>T_in</c>. Gas that goes out goes at the temperature of the voxel, so it adds nothing. Use the
+    ///     active-air position as the index, not the voxel. Make the span at least <paramref name="endActive" /> long.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The arithmetic per voxel, in this order:
+    ///         The arithmetic for each voxel, in this order:
     ///     </para>
     ///     <list type="number">
     ///         <item>
-    ///             A voxel whose deltas are all zero and whose energy is zero is skipped and keeps every bit.
+    ///             If all deltas and the energy of a voxel are zero, the loop does not change the voxel, and the voxel
+    ///             keeps all its bits.
     ///         </item>
     ///         <item>
-    ///             Each column, in column order, stores <c>n + Δn</c>, added in float. That equals
-    ///             <c>(float)((double)n + Δn)</c>. A result that is negative or not finite stores 0 instead, and -0
-    ///             stays -0. The loop sums <c>Σn</c> and <c>C = Σ n · Cv</c> in float, in column order.
+    ///             Each column, in column order, stores <c>n + Δn</c>, added in float. That is equal to
+    ///             <c>(float)((double)n + Δn)</c>. For a result that is negative or not finite, the column stores 0. A
+    ///             -0 stays -0. The loop calculates the sums <c>Σn</c> and <c>C = Σ n · Cv</c> in float, in column
+    ///             order.
     ///         </item>
     ///         <item>
-    ///             A voxel with <c>Σn ≤ 0</c> becomes vacuum: zero moles, pressure, and heat capacity, the vacuum
-    ///             flag set, and every <see cref="ChunkField{T}.ClearOnVacuum" /> field reset. Its temperature stays.
+    ///             A voxel with <c>Σn ≤ 0</c> becomes vacuum: zero moles, pressure, and heat capacity, the vacuum flag
+    ///             set, and each <see cref="ChunkField{T}.ClearOnVacuum" /> field reset. Its temperature does not
+    ///             change.
     ///         </item>
     ///         <item>
-    ///             Otherwise <c>C</c> goes to the heat capacity cache, and the temperature becomes
+    ///             If <c>Σn &gt; 0</c>, <c>C</c> goes to the heat capacity cache, and the temperature becomes
     ///             <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <paramref name="excessEnergy" />,
-    ///             fallback) with <c>T</c> the validated old temperature. A voxel with <c>C ≤ 0</c> keeps <c>T</c>.
+    ///             fallback) with <c>T</c> the validated previous temperature. A voxel with <c>C ≤ 0</c> keeps
+    ///             <c>T</c>.
     ///         </item>
     ///         <item>
-    ///             The vacuum flag clears and the pressure becomes <c>Σn · T · R/V</c>, as
-    ///             <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> computes it. On a mixture
-    ///             page, <c>R/V</c> comes from the cell's own volume.
+    ///             The commit sets the vacuum flag to false, and the pressure becomes <c>Σn · T · R/V</c>, as
+    ///             <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> calculates it. On a
+    ///             mixture page, <c>R/V</c> uses the volume of the cell.
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         The new temperature never reads another voxel, so the order of voxels and of range calls does not change
-    ///         the result.
+    ///         The calculation of the new temperature does not read a different voxel, so the order of voxels and of
+    ///         range calls does not change the result.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     The range is outside the active-air list, or a span is too short for it.
+    ///     The range is not in the active-air list, or a span is too short for the range.
     /// </exception>
     /// <exception cref="ArgumentException">
-    ///     <paramref name="deltaMoles" /> is not a <see cref="GasRows.Interleaved" /> layout keyed by
+    ///     <paramref name="deltaMoles" /> is not a <see cref="GasRows.Interleaved" /> layout with the key
     ///     <see cref="GasKey.Column" />.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The writer is completed, default, or its tick has ended, or a gas channel was added to the chunk after the
-    ///     writer opened. In checked mode, also a repair beyond rounding.
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened. In checked mode, a repair that is more than rounding also causes this exception.
     /// </exception>
     public void Apply(
         int firstActive, int endActive, GasRows deltaMoles,
@@ -158,34 +164,37 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Adds gas and energy to one voxel, then rebuilds its heat capacity, temperature, pressure, and vacuum flag.
+    ///     Adds gas and energy to one voxel, then calculates its heat capacity, temperature, pressure, and vacuum flag
+    ///     again.
     /// </summary>
     /// <param name="voxel">The voxel index, not an active-air position. It must be an air voxel.</param>
     /// <param name="deltaByColumn">
-    ///     The change in moles of each column, in moles (mol). A gas that leaves is negative. At least
-    ///     <see cref="AtmosSolverChunk.ColumnCount" /> long, and entries past that are not read.
+    ///     The change in moles of each column, in moles (mol). The change of a gas that goes out is negative. The span
+    ///     must be at least <see cref="AtmosSolverChunk.ColumnCount" /> long. The writer does not read the entries
+    ///     after that.
     /// </param>
     /// <param name="excessEnergy">
-    ///     The energy the voxel gains relative to its own temperature, in joules (J), as in <see cref="Apply" />.
+    ///     The energy that the voxel gets relative to its own temperature, in joules (J), as in <see cref="Apply" />.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The arithmetic is <see cref="Apply" /> for one voxel, bit for bit. Use it when the voxels you change are scattered, such as the faces of a chunk, so you do
-    ///         not stage a delta for every active-air position.
+    ///         The arithmetic is <see cref="Apply" /> for one voxel, bit for bit. Use it when the voxels that you
+    ///         change are not adjacent, for example the faces of a chunk. Then you do not prepare a delta for each
+    ///         active-air position.
     ///     </para>
     ///     <para>
-    ///         Each call adds its counts to the writer's totals with an interlocked add. A loop over most of the chunk
-    ///         is cheaper as one range call.
+    ///         Each call adds its counts to the totals of the writer with an interlocked add. For a loop on most of the
+    ///         chunk, one range call uses less time.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="voxel" /> is outside the chunk, or <paramref name="deltaByColumn" /> is shorter than
+    ///     <paramref name="voxel" /> is not in the chunk, or <paramref name="deltaByColumn" /> is shorter than
     ///     <see cref="AtmosSolverChunk.ColumnCount" />.
     /// </exception>
     /// <exception cref="ArgumentException"><paramref name="voxel" /> is solid or void.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The writer is completed, default, or its tick has ended, or a gas channel was added to the chunk after the
-    ///     writer opened. In checked mode, also a repair beyond rounding.
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened. In checked mode, a repair that is more than rounding also causes this exception.
     /// </exception>
     /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
     public void ApplyVoxel(
@@ -200,38 +209,40 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Adds or removes one gas and adds energy in one voxel, then rebuilds its heat capacity, temperature,
-    ///     pressure, and vacuum flag.
+    ///     Adds or removes one gas and adds energy in one voxel, then calculates its heat capacity, temperature,
+    ///     pressure, and vacuum flag again.
     /// </summary>
     /// <param name="voxel">The voxel index, not an active-air position. It must be an air voxel.</param>
     /// <param name="gasId">
-    ///     The registered gas ID. The chunk must have a column for it. List a gas the chunk may lack in
-    ///     <see cref="AtmosSolverChunk.BeginWrite" />, which creates its column.
+    ///     The registered gas ID. The chunk must have a column for it. Give a gas that the chunk possibly does not have
+    ///     to <see cref="AtmosSolverChunk.BeginWrite" />, which makes its column.
     /// </param>
-    /// <param name="deltaMoles">The change in moles of the gas, in moles (mol). A gas that leaves is negative.</param>
+    /// <param name="deltaMoles">
+    ///     The change in moles of the gas, in moles (mol). The change of a gas that goes out is negative.
+    /// </param>
     /// <param name="excessEnergy">
-    ///     The energy the voxel gains relative to its own temperature, in joules (J), as in <see cref="Apply" />.
+    ///     The energy that the voxel gets relative to its own temperature, in joules (J), as in <see cref="Apply" />.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         This is <see cref="ApplyVoxel(ushort, ReadOnlySpan{float}, double)" /> with <paramref name="deltaMoles" />
-    ///         in the gas's column and zero in every other column, bit for bit. The other columns keep their stored
-    ///         bits.
+    ///         This is <see cref="ApplyVoxel(ushort, ReadOnlySpan{float}, double)" /> with
+    ///         <paramref name="deltaMoles" /> in the gas's column and zero in each other column, bit for bit. The other
+    ///         columns keep their stored values, but a -0 in a different column changes to +0.
     ///     </para>
     ///     <para>
-    ///         Use it for a stage that burns or vents one gas. A fire that consumes <c>n</c> moles of oxidizer and
-    ///         releases <c>n · ΔH</c> calls <c>ApplyVoxel(voxel, oxidizer, -n, n · ΔH)</c>. The oxidizer leaves at the
-    ///         voxel's temperature, so it takes its own sensible heat, and the commit computes the new temperature from
-    ///         the new heat capacity.
+    ///         Use it for a stage that burns or releases one gas. A fire that uses <c>n</c> moles of oxidizer and
+    ///         releases <c>n · ΔH</c> calls <c>ApplyVoxel(voxel, oxidizer, -n, n · ΔH)</c>. The oxidizer goes out at
+    ///         the temperature of the voxel, so it removes its own sensible heat. The commit calculates the new
+    ///         temperature from the new heat capacity.
     ///     </para>
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="voxel" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="voxel" /> is not in the chunk.</exception>
     /// <exception cref="ArgumentException">
     ///     <paramref name="voxel" /> is solid or void, or the chunk has no column for <paramref name="gasId" />.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The writer is completed, default, or its tick has ended, or a gas channel was added to the chunk after the
-    ///     writer opened. In checked mode, also a repair beyond rounding.
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened. In checked mode, a repair that is more than rounding also causes this exception.
     /// </exception>
     /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
     public void ApplyVoxel(
@@ -252,45 +263,48 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Applies the gas a reaction consumes and produces, and the heat it releases, to the voxels at active-air
-    ///     positions [<paramref name="firstActive" />, <paramref name="endActive" />), then rebuilds their heat
-    ///     capacity, temperature, pressure, and vacuum flag.
+    ///     Applies the gas that a reaction uses and makes, and the heat that it releases, to the voxels at active-air
+    ///     positions [<paramref name="firstActive" />, <paramref name="endActive" />). Then it calculates their heat
+    ///     capacity, temperature, pressure, and vacuum flag again.
     /// </summary>
     /// <param name="firstActive">The first active-air position of the range.</param>
     /// <param name="endActive">
-    ///     The end of the range, exclusive. At most the length of <see cref="AtmosSolverChunk.ActiveAirIndices" />.
+    ///     The end of the range, exclusive. It is not more than the length of
+    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" />.
     /// </param>
     /// <param name="deltaMoles">
-    ///     The change in moles of each gas, in moles (mol), as <see cref="GasRows.Interleaved" /> keyed by either
-    ///     <see cref="GasKey" />. A consumed gas is negative. A key with no column is not read.
+    ///     The change in moles of each gas, in moles (mol), as <see cref="GasRows.Interleaved" /> with one of the two
+    ///     <see cref="GasKey" /> values. The change of a used gas is negative. The writer does not read a key that has
+    ///     no column.
     /// </param>
     /// <param name="reactionHeat">
-    ///     For each active-air position, the heat the reactions release, in joules (J). An endothermic reaction is
-    ///     negative. Index it by active-air position, not by voxel, and make it at least <paramref name="endActive" />
-    ///     long.
+    ///     For each active-air position, the heat that the reactions release, in joules (J). The heat of an endothermic
+    ///     reaction is negative. Use the active-air position as the index, not the voxel. Make the span at least
+    ///     <paramref name="endActive" /> long.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         A reaction happens inside the voxel, so the internal energy <c>U = C · T</c> gains exactly the heat
-    ///         <c>Q</c>: <c>C_new · T_new = C_old · T + Q</c>. A consumed gas leaves its sensible heat behind, and a
-    ///         produced gas takes its share from the mixture. Use <see cref="Apply" /> instead for gas
-    ///         that enters or leaves the voxel.
+    ///         A reaction occurs in the voxel, so the internal energy <c>U = C · T</c> increases by the heat <c>Q</c>:
+    ///         <c>C_new · T_new = C_old · T + Q</c>. A used gas keeps its sensible heat in the mixture, and a gas that
+    ///         the reaction makes gets its share from the mixture. For gas that goes into or out of the voxel, use
+    ///         <see cref="Apply" />.
     ///     </para>
     ///     <para>
-    ///         The arithmetic per voxel, in this order:
+    ///         The arithmetic for each voxel, in this order:
     ///     </para>
     ///     <list type="number">
     ///         <item>
-    ///             A voxel whose deltas are all zero and whose heat is zero is skipped and keeps every bit.
+    ///             If all deltas and the heat of a voxel are zero, the loop does not change the voxel, and the voxel
+    ///             keeps all its bits.
     ///         </item>
     ///         <item>
-    ///             With <c>T</c> the validated old temperature, each column with <c>Δn ≠ 0</c>, in column order,
-    ///             subtracts <c>Δn · Cv · T</c> from <c>Q</c> in double. That gives <c>ΔE′</c>, the energy relative
-    ///             to <c>T</c>. The column then stores <c>n + Δn</c> in float, or 0 when that is below 1e-10 mol. A
+    ///             With <c>T</c> the validated previous temperature, each column with <c>Δn ≠ 0</c>, in column order,
+    ///             subtracts <c>Δn · Cv · T</c> from <c>Q</c> in double. That gives <c>ΔE′</c>, the energy relative to
+    ///             <c>T</c>. The column then stores <c>n + Δn</c> in float, or 0 when that is less than 1e-10 mol. A
     ///             column with <c>Δn = 0</c> keeps its stored bits.
     ///         </item>
     ///         <item>
-    ///             Every column adds to <c>Σn</c> and to <c>C</c> with
+    ///             Each column adds to <c>Σn</c> and to <c>C</c> with
     ///             <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />, in column order.
     ///         </item>
     ///         <item>
@@ -298,29 +312,29 @@ public readonly struct AtmosChunkWriter
     ///             <see cref="Apply" />.
     ///         </item>
     ///         <item>
-    ///             Otherwise <c>C</c> goes to the heat capacity cache, and the temperature becomes
+    ///             If <c>Σn &gt; 0</c>, <c>C</c> goes to the heat capacity cache, and the temperature becomes
     ///             <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <c>ΔE′</c>, fallback). A voxel
-    ///             with <c>C ≤ 0</c> keeps <c>T</c>. The vacuum flag clears and the pressure becomes
+    ///             with <c>C ≤ 0</c> keeps <c>T</c>. The commit sets the vacuum flag to false, and the pressure becomes
     ///             <c>Σn · T · R/V</c>.
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         The snap removes the residue that rounding leaves of a consumed gas. A positive residue counts as
+    ///         The 1e-10 mol limit removes the residue that rounding makes of a used gas. A positive residue counts as
     ///         <see cref="AtmosCommitRepairs.TinyMolesSnapped" />, and a negative one as
-    ///         <see cref="AtmosCommitRepairs.NegativeMoles" />. Checked mode accepts a negative residue down to
-    ///         <c>-2⁻¹⁹ · |Δn|</c>.
+    ///         <see cref="AtmosCommitRepairs.NegativeMoles" />. Checked mode accepts a negative residue that is not
+    ///         less than <c>-2⁻¹⁹ · |Δn|</c>.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     The range is outside the active-air list, or a span is too short for it.
+    ///     The range is not in the active-air list, or a span is too short for the range.
     /// </exception>
     /// <exception cref="ArgumentException">
     ///     <paramref name="deltaMoles" /> is not a <see cref="GasRows.Interleaved" /> layout.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The writer is completed, default, or its tick has ended, or a gas channel was added to the chunk after the
-    ///     writer opened. In checked mode, also a repair beyond rounding, or a positive delta at a gas ID that has no
-    ///     column.
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened. In checked mode, a repair that is more than rounding also causes this exception, and so does
+    ///     a positive delta at a gas ID that has no column.
     /// </exception>
     public void React(
         int firstActive, int endActive, GasRows deltaMoles,
@@ -361,32 +375,34 @@ public readonly struct AtmosChunkWriter
 
     /// <summary>
     ///     Sets the gas and internal energy of the voxels at active-air positions [<paramref name="firstActive" />,
-    ///     <paramref name="endActive" />), then rebuilds their heat capacity, temperature, pressure, and vacuum flag.
+    ///     <paramref name="endActive" />), then calculates their heat capacity, temperature, pressure, and vacuum flag
+    ///     again.
     /// </summary>
     /// <param name="firstActive">The first active-air position of the range.</param>
     /// <param name="endActive">
-    ///     The end of the range, exclusive. At most the length of <see cref="AtmosSolverChunk.ActiveAirIndices" />.
+    ///     The end of the range, exclusive. It is not more than the length of
+    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" />.
     /// </param>
     /// <param name="moles">
-    ///     The new amount of each gas, in moles (mol), as <see cref="GasRows.Columns" /> keyed by either
-    ///     <see cref="GasKey" />. Each column's row is copied into its channel as it is.
+    ///     The new amount of each gas, in moles (mol), as <see cref="GasRows.Columns" /> with one of the two
+    ///     <see cref="GasKey" /> values. The writer copies the row of each column into its channel as it is.
     /// </param>
     /// <param name="internalEnergy">
     ///     The internal energy of each voxel, in joules (J), at a 0 K reference with constant <c>Cv</c>, so that
-    ///     <c>T = U / C</c>. Index it by voxel, not by active-air position, and make it at least
+    ///     <c>T = U / C</c>. Use the voxel as the index, not the active-air position. Make the span at least
     ///     <see cref="AtmosSolverChunk.VoxelCount" /> long.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The arithmetic per voxel, in this order:
+    ///         The arithmetic for each voxel, in this order:
     ///     </para>
     ///     <list type="number">
     ///         <item>
-    ///             Each column stores its row value. A value that is negative or not finite stores 0 instead, and -0
-    ///             stays -0.
+    ///             Each column stores its row value. For a value that is negative or not finite, the column stores 0. A
+    ///             -0 stays -0.
     ///         </item>
     ///         <item>
-    ///             In column order, each value above zero adds to <c>Σn</c> and to <c>C = Σ n · Cv</c> in float,
+    ///             In column order, each value more than zero adds to <c>Σn</c> and to <c>C = Σ n · Cv</c> in float,
     ///             and to <c>C64 = Σ n · Cv</c> in double.
     ///         </item>
     ///         <item>
@@ -394,29 +410,32 @@ public readonly struct AtmosChunkWriter
     ///             <see cref="Apply" />.
     ///         </item>
     ///         <item>
-    ///             Otherwise a negative <c>U</c> becomes 0. The temperature is <c>(float)(U / C64)</c> when
-    ///             <c>C64</c> is positive and both are finite, and the stored temperature when not. Either one is
-    ///             validated as <see cref="AtmosConfigSnapshot.GetValidatedTemp" /> does, so a <c>U</c> of 0 stores
-    ///             the fallback temperature.
+    ///             If <c>Σn &gt; 0</c>, a negative <c>U</c> becomes 0. The temperature is <c>(float)(U / C64)</c> when
+    ///             <c>C64</c> is positive and the two values are finite. If not, the temperature is the stored
+    ///             temperature. The commit validates the result as <see cref="AtmosConfigSnapshot.GetValidatedTemp" />
+    ///             does, so a <c>U</c> of 0 stores the fallback temperature.
     ///         </item>
     ///         <item>
-    ///             <c>C</c> goes to the heat capacity cache, the vacuum flag clears, and the pressure becomes
+    ///             <c>C</c> goes to the heat capacity cache, the vacuum flag changes to false, and the pressure becomes
     ///             <c>Σn · T · R/V</c>.
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         The temperature divides by <c>C64</c>, so a heat capacity that saturates the float cache to infinity
-    ///         still gives a finite temperature. Every voxel of the range counts as written, so
-    ///         <see cref="Complete" /> after a range with any voxel advances the revision.
+    ///         The temperature divides <c>U</c> by <c>C64</c>, so a heat capacity that makes the float cache infinite
+    ///         gives a finite temperature. Each voxel of the range counts as written, so <see cref="Complete" /> after
+    ///         a range that is not empty increases the revision.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     The range is outside the active-air list, or a row or the energy span is shorter than the chunk.
+    ///     The range is not in the active-air list, or a row or the energy span is shorter than the chunk.
     /// </exception>
-    /// <exception cref="ArgumentException"><paramref name="moles" /> is not a <see cref="GasRows.Columns" /> layout.</exception>
+    /// <exception cref="ArgumentException">
+    ///     <paramref name="moles" /> is not a <see cref="GasRows.Columns" /> layout.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The writer is completed, default, or its tick has ended, or a gas channel was added to the chunk after the
-    ///     writer opened. In checked mode, also a repair, or a positive amount in a gas-ID row that has no channel.
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened. In checked mode, a repair also causes this exception, and so does a positive amount in a
+    ///     gas-ID row that has no channel.
     /// </exception>
     /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
     public void SetState(
@@ -449,42 +468,43 @@ public readonly struct AtmosChunkWriter
 
     /// <summary>
     ///     Adds heat to the voxels at active-air positions [<paramref name="firstActive" />,
-    ///     <paramref name="endActive" />), then refreshes their pressure.
+    ///     <paramref name="endActive" />), then calculates their pressure again.
     /// </summary>
     /// <param name="firstActive">The first active-air position of the range.</param>
     /// <param name="endActive">
-    ///     The end of the range, exclusive. At most the length of <see cref="AtmosSolverChunk.ActiveAirIndices" />.
+    ///     The end of the range, exclusive. It is not more than the length of
+    ///     <see cref="AtmosSolverChunk.ActiveAirIndices" />.
     /// </param>
     /// <param name="heatByVoxel">
-    ///     The heat each voxel gains, in joules (J). A loss is negative. Index it by voxel, not by active-air position,
-    ///     and make it at least <see cref="AtmosSolverChunk.VoxelCount" /> long.
+    ///     The heat that each voxel gets, in joules (J). A loss is negative. Use the voxel as the index, not the
+    ///     active-air position. Make the span at least <see cref="AtmosSolverChunk.VoxelCount" /> long.
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The moles do not change, so the heat capacity comes from the cache, which every commit keeps current. A
-    ///         voxel with zero heat is skipped. A vacuum voxel, or one whose cached heat capacity is not finite and
-    ///         positive, keeps its temperature, and the heat counts as <see cref="AtmosCommitRepairs.HeatDropped" />.
-    ///         Every other voxel gets <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>,
-    ///         <paramref name="heatByVoxel" />, fallback) with <c>T</c> the validated old temperature.
+    ///         The moles do not change, so the writer reads the heat capacity from the cache, which each commit keeps
+    ///         correct. The writer ignores a voxel with zero heat. A vacuum voxel, or a voxel with a cached heat
+    ///         capacity that is not finite and positive, keeps its temperature, and the heat counts as
+    ///         <see cref="AtmosCommitRepairs.HeatDropped" />. Each other voxel gets
+    ///         <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <paramref name="heatByVoxel" />,
+    ///         fallback) with <c>T</c> the validated previous temperature.
     ///     </para>
     ///     <para>
-    ///         The pressure then becomes <c>Σn · T · R/V</c>, with <c>Σn</c> summed over the columns in column order. A
-    ///         voxel whose moles sum to zero or less becomes vacuum, as in
-    ///         <see cref="Apply" />.
+    ///         The pressure then becomes <c>Σn · T · R/V</c>, with <c>Σn</c> the sum of all columns in column order. A
+    ///         voxel with a mole sum of zero or less becomes vacuum, as in <see cref="Apply" />.
     ///     </para>
     ///     <para>
-    ///         This call never wakes a sleeping chunk, so <see cref="Complete" /> after only this call leaves the chunk
-    ///         asleep, with current caches and an advanced revision. It also advances
-    ///         <see cref="AtmosSolverChunk.SleepStamp" />. If you heat a sleeping chunk and need it to run, your
-    ///         stage must wake it by its own test.
+    ///         This call does not wake a sleeping chunk, so <see cref="Complete" /> after only this call lets the chunk
+    ///         stay asleep, with correct caches and an increased revision. It also increases
+    ///         <see cref="AtmosSolverChunk.SleepStamp" />. If you add heat to a sleeping chunk and the chunk must run,
+    ///         your stage must wake it by its own test.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     The range is outside the active-air list, or the span is shorter than the chunk.
+    ///     The range is not in the active-air list, or the span is shorter than the chunk.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The writer is completed, default, or its tick has ended, or a gas channel was added to the chunk after the
-    ///     writer opened. In checked mode, also a repair beyond rounding.
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened. In checked mode, a repair that is more than rounding also causes this exception.
     /// </exception>
     /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
     public void ApplyHeat(
@@ -503,23 +523,26 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Clears one voxel to vacuum: zeroes every gas channel, the heat capacity, and the pressure, sets the vacuum
-    ///     flag, and resets the voxel in each per-voxel field registered with <c>clearOnVacuum</c>.
+    ///     Changes one voxel to vacuum. It sets each gas channel, the heat capacity, and the pressure to zero, and sets
+    ///     the vacuum flag. It also resets the voxel in each per-voxel field registered with <c>clearOnVacuum</c>.
     /// </summary>
     /// <param name="voxel">The flat voxel index, in [0, <see cref="AtmosSolverChunk.VoxelCount" />).</param>
     /// <remarks>
     ///     <para>
-    ///         The temperature keeps its value. The voxel counts once in
-    ///         <see cref="AtmosCommitDiagnostics.VoxelsWritten" /> and once in
+    ///         The temperature keeps its value. The voxel counts one time in
+    ///         <see cref="AtmosCommitDiagnostics.VoxelsWritten" /> and one time in
     ///         <see cref="AtmosCommitDiagnostics.VoxelsVacuumed" />, also when it held no gas.
     ///     </para>
     ///     <para>
-    ///         The clear never wakes a sleeping chunk, so a stage can empty a chunk that just fell asleep and leave it
-    ///         asleep. Workers may clear different voxels of one writer at the same time.
+    ///         This call does not wake a sleeping chunk, so a stage can remove all gas from a chunk that went to sleep
+    ///         a short time before, and the chunk stays asleep. Workers can change different voxels of one writer to
+    ///         vacuum at the same time.
     ///     </para>
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="voxel" /> is outside the chunk.</exception>
-    /// <exception cref="InvalidOperationException">The writer is completed, default, or its tick has ended.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="voxel" /> is not in the chunk.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The writer is completed or default, or its tick is closed.
+    /// </exception>
     /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
     public void ClearToVacuum(ushort voxel)
     {
@@ -532,45 +555,50 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Closes the writer. When any voxel was written, it also advances the chunk's revision. When a gas commit
-    ///     changed a stored amount or temperature, it also wakes a chunk that slept.
+    ///     Closes the writer. When a call wrote a voxel, it also increases the revision of the chunk. When a gas commit
+    ///     changed a stored amount or temperature, it also wakes a sleeping chunk.
     /// </summary>
     /// <returns>
-    ///     The totals of every call since <see cref="AtmosSolverChunk.BeginWrite" />, with the repairs each call made.
+    ///     The totals of all calls since <see cref="AtmosSolverChunk.BeginWrite" />, with the repairs that each call
+    ///     made.
     ///     <see cref="AtmosCommitDiagnostics.DebitsScaled" /> is zero and
     ///     <see cref="AtmosCommitDiagnostics.SmallestScale" /> is one.
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         The revision advances once when <see cref="AtmosCommitDiagnostics.VoxelsWritten" /> is not zero. A chunk
-    ///         that slept when the writer opened and still sleeps wakes only when a <see cref="SetState" />,
-    ///         <see cref="React" />, <see cref="Apply" />, or <c>ApplyVoxel</c> call stored a mole amount or a temperature with
-    ///         different bits, or left a voxel without gas. <see cref="ApplyHeat" /> never wakes the chunk, or else
-    ///         chunks with a temperature difference across their face would keep waking each other and never sleep.
-    ///         <see cref="ClearToVacuum" /> never wakes it either.
+    ///         The revision increases one time when <see cref="AtmosCommitDiagnostics.VoxelsWritten" /> is not zero. If
+    ///         a chunk was asleep when the writer opened, it wakes only when a <see cref="SetState" />,
+    ///         <see cref="React" />, <see cref="Apply" />, or <c>ApplyVoxel</c> call stored a mole amount or a
+    ///         temperature with different bits, or removed all gas from a voxel. <see cref="ApplyHeat" /> does not wake
+    ///         the chunk, or else two chunks with a temperature difference across their face wake each other on each
+    ///         run and do not go to sleep. <see cref="ClearToVacuum" /> also does not wake it.
     ///     </para>
     ///     <para>
-    ///         A chunk that slept when the writer opened and still sleeps after a write advances
-    ///         <see cref="AtmosSolverChunk.SleepStamp" /> once, unless the writer only cleared voxels.
+    ///         If a chunk was asleep when the writer opened and is asleep after a write, its
+    ///         <see cref="AtmosSolverChunk.SleepStamp" /> increases one time. This does not occur if the writer only
+    ///         used <see cref="ClearToVacuum" />.
     ///     </para>
     ///     <para>
-    ///         A chunk that was awake with a sleep request of the running stage
-    ///         (<see cref="AtmosSolverChunk.RequestSleep" />) when the writer opened keeps awake by the same test: such
-    ///         a commit cancels the request. A stage that decides to sleep a chunk and then changes it in a later pass
-    ///         therefore leaves it awake, and the stage decides again on its next run.
+    ///         If a chunk was awake with a sleep request of the running stage
+    ///         (<see cref="AtmosSolverChunk.RequestSleep" />) when the writer opened, the same test keeps the chunk
+    ///         awake. Such a commit cancels the request. Thus, if a stage tells a chunk to sleep and then changes the
+    ///         chunk in a later pass, the chunk stays awake. The stage selects again on its next run.
     ///     </para>
     ///     <para>
-    ///         On the tick thread the chunk wakes at once. On a worker the wake waits until the outermost
-    ///         <c>AtmosParallel.Run</c> returns, or until the stage returns, and the queued wakes then run in chunk grid
-    ///         order. A wake resets the chunk's clear-on-wake fields (<see cref="ChunkField{T}.ClearOnWake" />). A
-    ///         mixture page never sleeps, so its writer only advances the revision.
+    ///         On the tick thread, the chunk wakes immediately. On a worker, the wake waits until the outermost
+    ///         <c>AtmosParallel.Run</c> returns, or until the stage returns. Then the wakes in the queue run in chunk
+    ///         grid order. A wake resets the clear-on-wake fields of the chunk
+    ///         (<see cref="ChunkField{T}.ClearOnWake" />). A mixture page does not sleep, so its writer only increases
+    ///         the revision.
     ///     </para>
     ///     <para>
-    ///         Call it once, after the last range call has returned on every worker. A stage that returns with a writer
-    ///         still open throws <see cref="InvalidOperationException" /> after it returns.
+    ///         Call it one time, after the last range call returns on all workers. If a stage returns with an open
+    ///         writer, the pipeline throws <see cref="InvalidOperationException" /> after the stage returns.
     ///     </para>
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The writer is completed, default, or its tick has ended.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The writer is completed or default, or its tick is closed.
+    /// </exception>
     public AtmosCommitDiagnostics Complete()
     {
         ChunkCommit commit = Open;
@@ -596,13 +624,13 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Opens a writer on a grid chunk or a mixture page and creates the listed gases' missing channels, in list
+    ///     Opens a writer on a grid chunk or a mixture page and makes the missing channels of the given gases, in list
     ///     order.
     /// </summary>
-    /// <param name="scope">The tick scope, already checked open.</param>
+    /// <param name="scope">The tick scope, which the caller found open.</param>
     /// <param name="chunk">The chunk, or the chunk storage of the page.</param>
     /// <param name="cellVolumes">The page's cell volumes, or <see langword="null" /> for a grid chunk.</param>
-    /// <param name="gasIdsNeedingChannels">The gases that need a channel.</param>
+    /// <param name="gasIdsNeedingChannels">The gases that must have a channel.</param>
     internal static AtmosChunkWriter Begin(
         AtmosSolverTickScope scope, AtmosChunk chunk, float[]? cellVolumes,
         ReadOnlySpan<int> gasIdsNeedingChannels)
@@ -649,7 +677,7 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Checks the writer and a voxel for a single-voxel commit.
+    ///     Examines the writer and a voxel for a single-voxel commit.
     /// </summary>
     private ChunkCommit OpenVoxel(ushort voxel, out int columns)
     {
@@ -707,7 +735,7 @@ public readonly struct AtmosChunkWriter
 }
 
 /// <summary>
-///     Names what a column index of a <see cref="GasRows" /> layout means.
+///     Gives the meaning of a column index in a <see cref="GasRows" /> layout.
 /// </summary>
 public enum GasKey
 {
@@ -728,15 +756,17 @@ public enum GasKey
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The layout only describes the caller's buffer. The writer reads it in place and copies nothing.
+    ///         The layout only gives the shape of the caller's buffer. The writer reads the buffer where it is and does
+    ///         not copy it.
 ///     </para>
 ///     <para>
-///         Each writer method takes some layouts and throws <see cref="ArgumentException" /> for the others:
+    ///         Each writer method accepts some layouts and throws <see cref="ArgumentException" /> for the other
+    ///         layouts:
 ///     </para>
 ///     <list type="table">
 ///         <listheader>
 ///             <term>Method</term>
-///             <description>Layouts it takes</description>
+///             <description>Layouts that it accepts</description>
 ///         </listheader>
 ///         <item>
 ///             <term><see cref="AtmosChunkWriter.Apply" /></term>
@@ -744,16 +774,16 @@ public enum GasKey
 ///         </item>
 ///         <item>
 ///             <term><see cref="AtmosChunkWriter.React" /></term>
-///             <description><see cref="Interleaved" /> with either key</description>
+///             <description><see cref="Interleaved" /> with one of the two keys</description>
 ///         </item>
 ///         <item>
 ///             <term><see cref="AtmosChunkWriter.SetState" /></term>
-///             <description><see cref="Columns" /> with either key</description>
+///             <description><see cref="Columns" /> with one of the two keys</description>
 ///         </item>
 ///     </list>
 ///     <para>
-///         The energy span follows the layout. An <see cref="Interleaved" /> commit indexes it by active-air position,
-///         and a <see cref="Columns" /> commit by voxel.
+    ///         The index of the energy span agrees with the layout. An <see cref="Interleaved" /> commit uses the
+    ///         active-air position as the index, and a <see cref="Columns" /> commit uses the voxel.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -782,23 +812,25 @@ public readonly ref struct GasRows
     internal GasKey Key { get; }
 
     /// <summary>
-    ///     Whether the layout is <see cref="Columns" />: one voxel-indexed row per key.
+    ///     Gets <see langword="true" /> if the layout is <see cref="Columns" />, with one voxel-indexed row for each
+    ///     key.
     /// </summary>
     internal bool IsColumns { get; }
 
     /// <summary>
-    ///     Describes values stored per gas, one voxel-indexed row for each key.
+    ///     Makes a layout of values in rows, one voxel-indexed row for each key.
     /// </summary>
     /// <param name="rows">
     ///     The rows, in moles (mol). The value of a voxel and key is at <c>rows[key][voxel]</c>, with <c>voxel</c> the
     ///     voxel index, not the active-air position. Each row is at least <see cref="AtmosSolverChunk.VoxelCount" />
-    ///     long, and entries past that are not read. A <see langword="null" /> row, or a key past the end of
-    ///     <paramref name="rows" />, reads as zeros.
+    ///     long, and the writer does not read the entries after that. The writer reads a <see langword="null" /> row,
+    ///     or a key after the end of <paramref name="rows" />, as zeros.
     /// </param>
-    /// <param name="key">What the index into <paramref name="rows" /> means.</param>
+    /// <param name="key">The meaning of the index into <paramref name="rows" />.</param>
     /// <returns>The layout.</returns>
     /// <remarks>
-    ///     Only <see cref="AtmosChunkWriter.SetState" /> takes this layout, and it indexes its energy span by voxel too.
+    ///     Only <see cref="AtmosChunkWriter.SetState" /> accepts this layout. <see cref="AtmosChunkWriter.SetState" />
+    ///     also uses the voxel as the index of its energy span.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="key" /> is not a defined value.</exception>
     public static GasRows Columns(ReadOnlySpan<float[]?> rows, GasKey key)
@@ -810,19 +842,20 @@ public readonly ref struct GasRows
     }
 
     /// <summary>
-    ///     Describes values stored per voxel, one run of gas values after another.
+    ///     Makes a layout of values in runs, one run of gas values for each voxel, one run after the other.
     /// </summary>
     /// <param name="values">
     ///     The values, in moles (mol). The value of a voxel and key is at <c>activePosition · stride + key</c>, with
     ///     <c>activePosition</c> the voxel's position in <see cref="AtmosSolverChunk.ActiveAirIndices" />.
     /// </param>
     /// <param name="stride">
-    ///     The distance between two voxels' runs. At least <see cref="AtmosSolverChunk.ColumnCount" />, or with
-    ///     <see cref="GasKey.GasId" /> one more than the largest gas ID the chunk has a column for.
+    ///     The distance between the runs of two voxels. It must be at least
+    ///     <see cref="AtmosSolverChunk.ColumnCount" />. With <see cref="GasKey.GasId" />, it must be one more than the
+    ///     largest gas ID that has a column in the chunk.
     /// </param>
     /// <param name="key">
-    ///     What the index inside a run means. <see cref="AtmosChunkWriter.React" /> takes either key, and
-    ///     <see cref="AtmosChunkWriter.Apply" /> takes only <see cref="GasKey.Column" />.
+    ///     The meaning of the index in a run. <see cref="AtmosChunkWriter.React" /> accepts the two keys, and
+    ///     <see cref="AtmosChunkWriter.Apply" /> accepts only <see cref="GasKey.Column" />.
     /// </param>
     /// <returns>The layout.</returns>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -842,20 +875,27 @@ public readonly ref struct GasRows
 /// <summary>
 ///     Counts the repairs that chunk writer commits made.
 /// </summary>
-/// <param name="NegativeMoles">Gas values whose <c>n + Δn</c> was negative and that were stored as 0.</param>
-/// <param name="NonFiniteMoles">Gas values whose <c>n + Δn</c> was not finite and that were stored as 0.</param>
+/// <param name="NegativeMoles">Gas values with a negative <c>n + Δn</c>, which the writer stored as 0.</param>
+/// <param name="NonFiniteMoles">
+///     Gas values with an <c>n + Δn</c> that was not finite, which the writer stored as 0.
+/// </param>
 /// <param name="TinyMolesSnapped">
-///     Gas values that <see cref="AtmosChunkWriter.React" /> stored as 0 because <c>n + Δn</c> was positive and below
-///     1e-10 mol.
+///     Gas values that <see cref="AtmosChunkWriter.React" /> stored as 0 because <c>n + Δn</c> was positive and less
+///     than 1e-10 mol.
 /// </param>
 /// <param name="EnergyClamped">
-///     Voxels whose new temperature was at or below 0 K and that were stored at the configured fallback temperature.
+///     Voxels with a new temperature at or less than 0 K, which the writer set to the configured fallback temperature.
 /// </param>
-/// <param name="NonFiniteEnergy">Voxels whose new temperature was not finite and that kept their old temperature.</param>
-/// <param name="HeatDropped">Voxels sent heat they could not hold, because they were vacuum or had no heat capacity.</param>
+/// <param name="NonFiniteEnergy">
+///     Voxels with a new temperature that was not finite, which kept their previous temperature.
+/// </param>
+/// <param name="HeatDropped">
+///     Voxels sent heat they could not hold, because they were vacuum or had no heat capacity.
+/// </param>
 /// <remarks>
-///     A count of rounding repairs is normal. A float sum that drains a voxel can end a few ulps below zero. Checked
-///     mode tells rounding from a solver bug (see <see cref="AtmosWorldSolverPipeline.CheckedCommits" />).
+///     A count of rounding repairs is usual. A float sum that removes all gas from a voxel can be a small number of
+///     ulps less than zero. Checked mode finds the difference between rounding and a solver bug (see
+///     <see cref="AtmosWorldSolverPipeline.CheckedCommits" />).
 /// </remarks>
 public readonly record struct AtmosCommitRepairs(
     int NegativeMoles, int NonFiniteMoles, int TinyMolesSnapped, int EnergyClamped, int NonFiniteEnergy,
@@ -870,25 +910,25 @@ public readonly record struct AtmosCommitRepairs(
 }
 
 /// <summary>
-///     Totals what one chunk writer, or one stage run's writers, committed.
+///     Gives the totals of what one chunk writer, or all writers of one stage run, committed.
 /// </summary>
-/// <param name="VoxelsWritten">Voxels whose state changed, vacuumed voxels included.</param>
-/// <param name="VoxelsVacuumed">Voxels the commit left without gas, which became vacuum.</param>
+/// <param name="VoxelsWritten">Voxels that a commit wrote, vacuumed voxels included.</param>
+/// <param name="VoxelsVacuumed">Voxels from which the commit removed all gas, which became vacuum.</param>
 /// <param name="Repairs">The repairs, by kind.</param>
 /// <param name="MolesCreated">The moles the negative-moles repairs added, in moles (mol).</param>
 /// <param name="MolesSnapped">
 ///     The moles the <see cref="AtmosCommitRepairs.TinyMolesSnapped" /> repairs removed, in moles (mol).
 /// </param>
 /// <param name="EnergyCreated">
-///     The energy the 0 K repairs added, in joules (J): for each clamped voxel, <c>C · T_fallback</c> minus the
-///     energy <c>C · T + ΔE</c> the voxel had left.
+///     The energy that the 0 K repairs added, in joules (J): for each voxel that a 0 K repair changed,
+///     <c>C · T_fallback</c> minus the remaining energy <c>C · T + ΔE</c> of the voxel.
 /// </param>
 /// <param name="DebitsScaled">
-///     The number of transfer debits that an overdraw scaled down. Zero for a chunk writer.
+///     The number of transfer debits that an overdraw scaled. It is zero for a chunk writer.
 /// </param>
 /// <param name="SmallestScale">
-///     The smallest <c>held / requested</c> of any overdrawn cell and gas of a transfer batch, or 1 when nothing was
-///     scaled. One for a chunk writer.
+///     The smallest <c>held / requested</c> of all overdrawn cells and gases of a transfer batch, or 1 when the batch
+///     scaled no debit. It is 1 for a chunk writer.
 /// </param>
 public readonly record struct AtmosCommitDiagnostics(
     int VoxelsWritten, int VoxelsVacuumed, AtmosCommitRepairs Repairs, double MolesCreated, double MolesSnapped,

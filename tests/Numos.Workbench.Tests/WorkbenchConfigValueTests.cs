@@ -311,8 +311,8 @@ public sealed partial class WorkbenchConfigValueTests
     }
 
     /// <summary>
-    ///     A bad edit late in the list leaves the configuration and the timeline as they were, so the edits before it
-    ///     do not reach the world on their own.
+    ///     A bad edit late in the list leaves the configuration and the timeline as they were. Thus the edits before it
+    ///     do not get to the world on their own.
     /// </summary>
     [Test]
     public void ApplyConfigEdits_FailedEditAppliesNothing()

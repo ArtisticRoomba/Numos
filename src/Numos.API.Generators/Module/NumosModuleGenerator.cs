@@ -7,22 +7,24 @@ using Numos.API.Generators.Common;
 namespace Numos.API.Generators.Module;
 
 /// <summary>
-///     Emits <c>NumosModule.EnsureRegistered()</c>, the call that makes an assembly's module initializer run, once per
-///     assembly that has chunk fields, solver configurations, <c>[AtmosSolver]</c> classes,
-///     <c>[SimulationComponent]</c> classes, or <c>[GasComponent]</c> structs to register.
+///     Emits <c>NumosModule.EnsureRegistered()</c>, the call that makes the module initializer of an assembly run.
+///     The generator emits it one time for each assembly that has chunk fields, solver configurations,
+///     <c>[AtmosSolver]</c> classes, <c>[SimulationComponent]</c> classes, or <c>[GasComponent]</c> structs to
+///     register.
 /// </summary>
 /// <remarks>
 ///     <para>
 ///         The chunk component, state, and solver generators each emit their own module initializer, and none of them
-///         can see the others' output. This generator decides on its own whether the assembly has registrations, so the
-///         type is emitted exactly once.
+///         can see the others' output. This generator examines the assembly for registrations on its own, so it
+///         emits the type only one time.
 ///     </para>
 ///     <para>
-///         The decision is a little looser than the generators' own. A <c>[ChunkComponent]</c> struct counts even
-///         when the chunk component generator rejects it. A <c>[NumosSerialize]</c> member counts when its type
-///         implements <c>IAtmosSolverConfiguration</c>, even without a constant key. An <c>[AtmosSolver]</c> or <c>[SimulationComponent]</c> class or a
-///         <c>[GasComponent]</c> struct counts even when its generator rejects it. In those cases the type exists and
-///         does nothing, and a diagnostic points at the cause.
+///         This test is less strict than the tests of the generators. A <c>[ChunkComponent]</c> struct is a
+///         registration also when the chunk component generator rejects it. A <c>[NumosSerialize]</c> member is a
+///         registration when the type that contains it implements <c>IAtmosSolverConfiguration</c>, also without a
+///         constant key. An <c>[AtmosSolver]</c> or <c>[SimulationComponent]</c> class, or a
+///         <c>[GasComponent]</c> struct, is a registration also when its generator rejects it. In those conditions,
+///         the type is there and does nothing, and a diagnostic shows the cause.
 ///     </para>
 ///     <para>
 ///         The assembly that declares <c>IAtmosSolverConfiguration</c> gets no type, because any load path already runs
@@ -83,8 +85,8 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    ///     Gets whether any declaration that <paramref name="predicate" /> accepts has the attribute. When
-    ///     <paramref name="counts" /> is given, the declared symbol must pass it too.
+    ///     Gets <see langword="true" /> if a declaration that <paramref name="predicate" /> accepts has the attribute.
+    ///     When the caller gives <paramref name="counts" />, it must also accept the declared symbol.
     /// </summary>
     private static IncrementalValueProvider<bool> AnyMarked(
         IncrementalGeneratorInitializationContext context,

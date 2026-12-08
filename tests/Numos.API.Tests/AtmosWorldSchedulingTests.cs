@@ -106,9 +106,9 @@ public sealed class AtmosWorldSchedulingTests
     }
 
     /// <summary>
-    ///     100 Hz is a valid rate that 60 does not divide. Each interval is <c>max(1, 100 / rate)</c>, which is 1 tick
-    ///     for <c>euler-flow</c>, 5 for the gas stages and 10 for the thermal stages, and each run covers the real gap
-    ///     of its interval.
+    ///     100 Hz is a valid rate that 60 does not divide. Each interval is <c>max(1, 100 / rate)</c>: 1 tick for
+    ///     <c>euler-flow</c>, 5 for the gas stages and 10 for the thermal stages. Each run covers the real gap of its
+    ///     interval.
     /// </summary>
     [Test]
     public void A100HzWorld_RunsEveryStageAtItsIntervalWithTheRealDeltaTime()

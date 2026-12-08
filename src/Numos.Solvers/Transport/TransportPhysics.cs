@@ -7,16 +7,17 @@ using Numos.Maths;
 namespace Numos.Solvers.Transport;
 
 /// <summary>
-///     Gives the conduction, bulk-flow, and diffusion rules that the Numos transport stages share.
+///     Gives the conduction, bulk-flow, and diffusion rules that the Numos transport stages use.
 /// </summary>
 /// <remarks>
-///     Every member is pure. The exact arithmetic, including operation order and rounding, is part of each contract.
-///     A custom stage that wants Numos's transport results calls these members and gets the same bits.
+///     Each member is pure. The arithmetic, with the operation order and rounding, is part of each contract.
+///     A custom stage that must have the same transport results as Numos calls these members and receives the
+///     same bits.
 /// </remarks>
 public static class TransportPhysics
 {
     /// <summary>
-    ///     Returns the thermal conductance between two cells: the configured conductance capped at
+    ///     Returns the thermal conductance between two cells: the configured conductance, with a limit of
     ///     <c>C1·C2 / (C1 + C2)</c>.
     /// </summary>
     /// <param name="firstHeatCapacity">The first cell's heat capacity, in joules per kelvin (J/K).</param>
@@ -24,9 +25,9 @@ public static class TransportPhysics
     /// <param name="thermalConductance">The configured conductance of one step, in joules per kelvin (J/K).</param>
     /// <returns>The capped conductance, in joules per kelvin (J/K).</returns>
     /// <remarks>
-    ///     The cap is the conductance that equalizes the two temperatures in one step, so a transfer cannot overshoot
-    ///     equilibrium. The result is symmetric in the two heat capacities, bit for bit, because the method orders them
-    ///     with <see cref="MathF.Min" /> and <see cref="MathF.Max" /> first.
+    ///     The cap is the conductance that equalizes the two temperatures in one step, so a transfer cannot go past
+    ///     the equilibrium. The result is symmetric in the two heat capacities, bit for bit, because the method first
+    ///     puts them in order with <see cref="MathF.Min" /> and <see cref="MathF.Max" />.
     /// </remarks>
     [return: Quantity("heatCapacity")]
     public static JoulePerKelvin LimitThermalConductance(
@@ -45,19 +46,19 @@ public static class TransportPhysics
     /// </summary>
     /// <param name="firstHeatCapacity">The first cell's heat capacity, in joules per kelvin (J/K).</param>
     /// <param name="firstIncidentConductance">
-    ///     The sum of the limited conductances of every edge at the first cell, in joules per kelvin (J/K). It must be
+    ///     The sum of the limited conductances of each edge at the first cell, in joules per kelvin (J/K). It must be
     ///     positive.
     /// </param>
     /// <param name="secondHeatCapacity">The second cell's heat capacity, in joules per kelvin (J/K).</param>
     /// <param name="secondIncidentConductance">
-    ///     The sum of the limited conductances of every edge at the second cell, in joules per kelvin (J/K). It must be
+    ///     The sum of the limited conductances of each edge at the second cell, in joules per kelvin (J/K). It must be
     ///     positive.
     /// </param>
     /// <returns>The scale, from 0 to 1.</returns>
     /// <remarks>
-    ///     Every edge of a step reads the temperatures from before the step. The scale bounds each cell's total scaled
-    ///     conductance by its heat capacity, so no cell can overshoot the mean of its neighbors. The edge takes the
-    ///     smaller of its two cell scales, so the heat it moves stays equal and opposite at both ends.
+    ///     Each edge of a step reads the temperatures from before the step. The scale limits the total scaled
+    ///     conductance of each cell to its heat capacity, so no cell can go past the mean of its neighbors. The edge
+    ///     uses the smaller of its two cell scales, so the heat that it moves stays equal and opposite at the two ends.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     [return: Quantity("dimensionless64")]
@@ -108,10 +109,12 @@ public static class TransportPhysics
     /// <param name="validatedUpstreamTemperature">
     ///     The upstream temperature, in kelvins (K), after <see cref="AtmosConfigSnapshot.GetValidatedTemp" />.
     /// </param>
-    /// <param name="pressurePerMoleKelvin">The upstream cell's <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)).</param>
-    /// <returns>The moles that move, in moles (mol). It is never negative.</returns>
+    /// <param name="pressurePerMoleKelvin">The upstream cell's <c>R/V</c>, in pascals per
+    ///     mole-kelvin (Pa/(mol·K)).</param>
+    /// <returns>The moles that move, in moles (mol). The value is zero or more.</returns>
     /// <remarks>
-    ///     The method caps the coefficient at 0.5, so a transfer never asks for more than half the pressure difference.
+    ///     The method limits the coefficient to 0.5, so a transfer moves the moles of half the pressure difference
+    ///     or less.
     ///     A difference that is zero, negative, or NaN moves nothing.
     /// </remarks>
     [return: Quantity("amount")]
@@ -135,20 +138,20 @@ public static class TransportPhysics
 
     /// <summary>
     ///     Returns the moles of one gas that a source voxel sends to each neighbor in one diffusion step,
-    ///     <c>D · f · n · Δt</c>, capped at <c>n / 7</c>.
+    ///     <c>D · f · n · Δt</c>, with a limit of <c>n / 7</c>.
     /// </summary>
     /// <param name="diffusivity">The gas's reference diffusivity, in square metres per second (m²/s).</param>
     /// <param name="environmentFactor">
     ///     The source voxel's environment factor, in inverse square metres (1/m²). It scales the reference diffusivity
-    ///     to the voxel's temperature and pressure, over the square of the voxel edge.
+    ///     to the voxel's temperature and pressure, divided by the square of the voxel edge.
     /// </param>
     /// <param name="sourceMoles">The source voxel's positive moles of the gas, in moles (mol).</param>
-    /// <param name="deltaTime">The time the step covers, in seconds (s).</param>
+    /// <param name="deltaTime">The time of the step, in seconds (s).</param>
     /// <returns>The moles sent to each neighbor, in moles (mol).</returns>
     /// <remarks>
-    ///     A voxel can lose at most one seventh of a gas to each of its six neighbors plus itself, so the debit
-    ///     cannot exceed the inventory. Both cells of a face that crosses a chunk boundary evaluate this method, and
-    ///     the operation order here is what makes them agree bit for bit.
+    ///     A voxel can send a maximum of one seventh of a gas to each of its six neighbors, and keeps the remaining
+    ///     seventh. Thus, the debit cannot be more than the moles of the voxel. The two cells of a face across a
+    ///     chunk boundary call this method, and the operation order here makes them agree bit for bit.
     /// </remarks>
     [return: Quantity("amount")]
     public static Mole DiffusedMoles(
@@ -172,12 +175,13 @@ public static class TransportPhysics
     /// <param name="molarMass">The gas's molar mass, in kilograms per mole (kg/mol).</param>
     /// <param name="referenceMolarMass">The reference molar mass, in kilograms per mole (kg/mol).</param>
     /// <returns>
-    ///     The factor. It is above 1 for a gas lighter than the reference and below 1 for a heavier one. It is exactly
-    ///     1 when the two masses are equal, and also when either mass or the result is not finite and positive.
+    ///     The factor. It is more than 1 for a gas that is lighter than the reference gas, and less than 1 for a
+    ///     heavier gas. It is 1, with no rounding error, when the two masses are equal, and also when one mass or the
+    ///     result is not finite and positive.
     /// </returns>
     /// <remarks>
-    ///     Pass the factor to <see cref="EffectiveFaceFactor" />. The factor depends only on the gas, so a stage
-    ///     computes it once per gas and run, not once per face.
+    ///     Give the factor to <see cref="EffectiveFaceFactor" />. Only the gas changes the factor, so a stage
+    ///     calculates it one time for each gas and run, not for each face.
     /// </remarks>
     [return: Quantity("dimensionless")]
     public static Scalar GrahamFactor(
@@ -192,8 +196,8 @@ public static class TransportPhysics
     }
 
     /// <summary>
-    ///     Returns the fraction of an open face's transfer that one gas gets through a partly open face:
-    ///     <c>k_eff = f·k / (f·k + 1 − k)</c>.
+    ///     Returns the fraction of an open face's transfer that one gas receives through a face that is not fully
+    ///     open: <c>k_eff = f·k / (f·k + 1 − k)</c>.
     /// </summary>
     /// <param name="faceFactor">
     ///     The face factor <c>k</c>, in [0, 1], from <see cref="AtmosSolverChunk.GetFaceFactor(int, int)" />.
@@ -202,16 +206,17 @@ public static class TransportPhysics
     /// <returns>The gas's factor for the face, in [0, 1].</returns>
     /// <remarks>
     ///     <para>
-    ///         Graham's law scales effusion through a small opening by <c>1/√M</c>, and a face is only partly a small
-    ///         opening. Split the face's resistance <c>R₀/k</c> into the open-face part <c>R₀</c>, which every gas
-    ///         sees alike, and the extra <c>R₀(1/k − 1)</c> that the restriction adds. Only the extra part is divided
-    ///         by <c>f</c>, so <c>R = R₀ + R₀(1/k − 1)/f</c>, and <c>k_eff = R₀ / R</c>. A narrow crack is almost all
-    ///         restriction and passes about <c>f·k</c>. A wide grille barely separates gases.
+    ///         Graham's law scales effusion through a small opening by <c>1/√M</c>, and a face is not fully a small
+    ///         opening. The model divides the face's resistance <c>R₀/k</c> into two parts. The open-face part
+    ///         <c>R₀</c> is the same for each gas, and the restriction adds the remaining <c>R₀(1/k − 1)</c>. The
+    ///         model divides only the restriction part by <c>f</c>, so <c>R = R₀ + R₀(1/k − 1)/f</c>, and
+    ///         <c>k_eff = R₀ / R</c>. A narrow crack is almost all restriction and gives approximately <c>f·k</c>.
+    ///         A wide grille gives almost the same factor to each gas.
     ///     </para>
     ///     <para>
-    ///         Three cases are exact in float arithmetic. <c>k = 1</c> gives exactly 1, so an open face passes every
-    ///         gas unscaled. <c>k = 0</c> gives exactly 0. <c>f = 1</c> gives exactly <c>k</c>, because
-    ///         <c>k + (1 − k)</c> rounds to 1 for every float in [0, 1].
+    ///         Three conditions have no rounding error in float arithmetic. <c>k = 1</c> gives 1, so an open face
+    ///         does not scale a gas. <c>k = 0</c> gives 0. <c>f = 1</c> gives <c>k</c>, because
+    ///         <c>k + (1 − k)</c> rounds to 1 for each float in [0, 1].
     ///     </para>
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

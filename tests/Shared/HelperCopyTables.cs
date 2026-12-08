@@ -1,9 +1,9 @@
 namespace Numos.Tests;
 
 /// <summary>
-///     The expected results of the helpers that <c>Numos.Solvers</c> copies from <c>Numos.CoreSim</c>. The engine copy
-///     is checked against these tables in <c>Numos.CoreSim.Tests</c> and the Numos copy in <c>Numos.Solvers.Tests</c>,
-///     so the two copies stay bit-equal without either test project reading the other assembly's internals.
+///     <c>Numos.CoreSim.Tests</c> compares the engine copy with these tables, and <c>Numos.Solvers.Tests</c> compares
+///     the <c>Numos.Solvers</c> copy. Thus the two copies stay bit-equal, and no test project reads the internals of
+///     the other assembly.
 /// </summary>
 internal static class HelperCopyTables
 {

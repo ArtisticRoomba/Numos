@@ -30,8 +30,8 @@ public sealed class SimulationFrameBuilder
     ///     Registry to draw from, or <see langword="null" /> for <see cref="VisualizationRegistry.CreateDefault" />.
     /// </param>
     /// <param name="velocityReader">
-    ///     Computes the voxel velocities, or <see langword="null" /> when the host has none. Without a reader, every
-    ///     voxel reads NaN velocity.
+    ///     Calculates the voxel velocities, or <see langword="null" /> when the host has no reader. Without a reader,
+    ///     each voxel has NaN velocity.
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="visualizations" /> has no registered methods.</exception>
     public SimulationFrameBuilder(
@@ -71,12 +71,13 @@ public sealed class SimulationFrameBuilder
     }
 
     /// <summary>
-    ///     The snapshot fields that the voxel velocities of a frame derive from: the gas channels and the solver
-    ///     arrays, which hold the stored momentum.
+    ///     The snapshot fields that the builder calculates the voxel velocities of a frame from: the gas channels and
+    ///     the solver arrays, which contain the stored momentum.
     /// </summary>
     /// <remarks>
-    ///     Request them for a visualization that does not need velocity when something else reads
-    ///     <see cref="VoxelDrawData.VelocityX" /> and its siblings, such as velocity arrows.
+    ///     If other code reads <see cref="VoxelDrawData.VelocityX" /> and the other velocity components, such as
+    ///     velocity arrows, include these fields in the snapshots. This is also necessary for a visualization that does
+    ///     not use velocity.
     /// </remarks>
     public const AtmosChunkSnapshotFields VelocitySnapshotFields = VelocityFieldSet.RequiredFields;
 
@@ -85,15 +86,15 @@ public sealed class SimulationFrameBuilder
     /// </summary>
     /// <param name="visualizationId">Registered visualization ID, compared case-insensitively.</param>
     /// <param name="additionalData">
-    ///     Data the frame carries on top of what the visualization needs, such as
-    ///     <see cref="VisualizationDataRequirements.BlockedFaces" /> for a face overlay. Pass the same value to
+    ///     The data that the frame has in addition to the data of the visualization, such as
+    ///     <see cref="VisualizationDataRequirements.BlockedFaces" /> for a face overlay. Give the same value to
     ///     <see cref="BuildSimulation" />.
     /// </param>
     /// <returns>
-    ///     Voxel classification plus whichever of temperature, pressure, gases, blocked faces and permeability the
-    ///     visualization declares in <see cref="IVisualizationMethod.RequiredData" /> or
-    ///     <paramref name="additionalData" /> adds. Density and density gradient need the gases. Velocity needs the
-    ///     gases and the solver arrays, because it is the stored momentum divided by the gas mass.
+    ///     Voxel classification, and each of temperature, pressure, gases, blocked faces and permeability that the
+    ///     visualization declares in <see cref="IVisualizationMethod.RequiredData" /> or that
+    ///     <paramref name="additionalData" /> adds. Density and density gradient use the gases. Velocity uses the gases
+    ///     and the solver arrays, because it is the stored momentum divided by the gas mass.
     /// </returns>
     /// <exception cref="KeyNotFoundException">
     ///     No visualization is registered under <paramref name="visualizationId" />.
@@ -150,16 +151,17 @@ public sealed class SimulationFrameBuilder
     ///     <paramref name="resolution" />.
     /// </param>
     /// <param name="additionalData">
-    ///     Data the frame carries beyond what the visualization needs. Only
+    ///     The data that the frame has in addition to the data of the visualization. Only
     ///     <see cref="VisualizationDataRequirements.BlockedFaces" /> and
-    ///     <see cref="VisualizationDataRequirements.Permeability" /> have an effect: every in-scope snapshot must carry
-    ///     the matching field, and every cell gets <see cref="VoxelDrawData.BlockedFaces" /> or
+    ///     <see cref="VisualizationDataRequirements.Permeability" /> have an effect. Each in-scope snapshot must have
+    ///     the related field, and each cell then has <see cref="VoxelDrawData.BlockedFaces" /> or
     ///     <see cref="VoxelDrawData.Permeability" />.
     /// </param>
     /// <returns>A new frame with a fresh <see cref="SimulationDrawData.FrameVersion" />.</returns>
     /// <exception cref="ArgumentException">
-    ///     Two snapshots share a grid position, <paramref name="rangeOverride" /> is not finite and increasing, or an
-    ///     in-scope snapshot lacks a field that the visualization or <paramref name="additionalData" /> requires.
+    ///     Two snapshots have the same grid position, <paramref name="rangeOverride" /> is not finite or its minimum is
+    ///     not less than its maximum, or an in-scope snapshot does not have a field that the visualization or
+    ///     <paramref name="additionalData" /> makes necessary.
     /// </exception>
     /// <exception cref="KeyNotFoundException">
     ///     No visualization is registered under <paramref name="visualizationId" />.
@@ -167,8 +169,8 @@ public sealed class SimulationFrameBuilder
     /// <remarks>
     ///     The automatic range spans the finite temperature, pressure, or speed values in <paramref name="snapshots" />,
     ///     depending on what the visualization requires. A chunk is reused only when its identity, visualization,
-    ///     mapping revision, snapshot revision and face data all match and the range is unchanged. A range change
-    ///     therefore remaps every in-scope chunk.
+    ///     mapping revision, snapshot revision and face data are all the same and the range does not change. Thus, a
+    ///     range change remaps all in-scope chunks.
     ///     A visualization that requires <see cref="VisualizationDataRequirements.DensityGradient" /> also reads the six
     ///     face neighbors of each chunk. Such a chunk is reused only when its neighbors match the previous frame too.
     ///     Include the neighbor snapshots of the chunks in <paramref name="mappingScope" />, otherwise the voxels at
@@ -197,8 +199,8 @@ public sealed class SimulationFrameBuilder
         FlowFieldSet? flowFields = (visualization.RequiredData & FlowFieldRequirements) != 0
             ? FlowFieldSet.Build(snapshotList, mappingScope, _config, needsGradient)
             : null;
-        // Snapshots taken for arrows carry the velocity fields under any visualization. Only a velocity range needs
-        // the chunks outside the scope.
+        // Snapshots for arrows contain the velocity fields with all visualizations. Only a velocity range uses the
+        // chunks out of the scope.
         VelocityFieldSet? velocityFields = VelocityFieldSet.Build(
             snapshotList,
             (visualization.RequiredData & VisualizationDataRequirements.Velocity) != 0 ? null : mappingScope,
@@ -454,7 +456,8 @@ public sealed class SimulationFrameBuilder
     {
         for (int index = 0; index < field.X.Length; index++)
         {
-            // Frame data is unannotated float, so the quantity check ends at the FlowFieldMath call.
+            // The frame data is float with no quantity annotation, so the quantity check stops at the FlowFieldMath
+            // call.
 #pragma warning disable QNT002, QNT003
             float speed = FlowFieldMath.Speed(field.X[index], field.Y[index], field.Z[index]);
 #pragma warning restore QNT002, QNT003
@@ -758,21 +761,24 @@ public sealed class SimulationFrameBuilder
     }
 
     /// <summary>
-    ///     Places a voxel's faces on the sides of its cell in a slice cut along <paramref name="axis" />.
+    ///     Puts the faces of a voxel on the sides of its cell in a slice cut along <paramref name="axis" />.
     /// </summary>
-    /// <param name="axis">The slice axis, matching <see cref="SimulationSliceDrawData.Axis" />.</param>
-    /// <param name="faces">Any combination of voxel faces, such as <see cref="VoxelDrawData.BlockedFaces" />.</param>
+    /// <param name="axis">The slice axis. It is the same as <see cref="SimulationSliceDrawData.Axis" />.</param>
+    /// <param name="faces">A combination of voxel faces, such as <see cref="VoxelDrawData.BlockedFaces" />.</param>
     /// <returns>
-    ///     The cell edges the in-plane faces land on, plus <see cref="SliceCellSides.AlongAxis" /> when either face
-    ///     along the slice axis is set.
+    ///     The cell edges of the in-plane faces, plus <see cref="SliceCellSides.AlongAxis" /> when
+    ///     <paramref name="faces" /> has one or the two faces on the slice axis.
     /// </returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis" /> is not a defined axis.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="axis" /> is not one of the <see cref="SliceAxis" /> values.
+    /// </exception>
     /// <remarks>
-    ///     The U/V mapping is the one the slices use: an X slice has U = z and V = y, a Y slice has U = x and V = z, and
-    ///     a Z slice has U = x and V = y.
+    ///     The U/V mapping is the same as in the slices. An X slice has U = z and V = y. A Y slice has U = x and V = z.
+    ///     A Z slice has U = x and V = y.
     /// </remarks>
     /// <example>
-    ///     A blocked +X face is the right-hand edge of its cell in a Z slice and faces the viewer in an X slice:
+    ///     A blocked +X face is the right-hand edge of its cell in a Z slice, and it points to the viewer in an X
+    ///     slice:
     ///     <code>
     ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.Z, VoxelFaces.PosX); // SliceCellSides.PositiveU
     ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.X, VoxelFaces.PosX); // SliceCellSides.AlongAxis
@@ -900,7 +906,7 @@ public sealed class SimulationFrameBuilder
             float velocityY = hasVelocity ? velocity.Y[index] : float.NaN;
             float velocityZ = hasVelocity ? velocity.Z[index] : float.NaN;
 
-            // Snapshots can be built by hand, so reserved bits are dropped here instead of reaching a renderer.
+            // Code can make snapshots directly, so this line removes the reserved bits before they get to a renderer.
             var blockedFaces = includeBlockedFaces
                 ? snapshot.BlockedFaces[index] & VoxelFaces.All
                 : VoxelFaces.None;
@@ -1204,7 +1210,7 @@ public sealed class SimulationFrameBuilder
 
         foreach (var gas in gases)
         {
-            // Frame data is unannotated float, so the quantity check ends at the snapshot read.
+            // The frame data is float with no quantity annotation, so the quantity check stops at the snapshot read.
 #pragma warning disable QNT002
             float moles = gas.Moles[localIndex];
 #pragma warning restore QNT002

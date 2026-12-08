@@ -76,8 +76,7 @@ public sealed class EulerStaticChunkTests
     ///     interior pass on that revision, so without it the awake chunk stays skipped and never moves.
     /// </summary>
     /// <remarks>
-    ///     Only <c>euler-flow</c> runs. The tick advances the revision of every awake chunk before each other stage,
-    ///     which would hide the bug.
+    ///     Only <c>euler-flow</c> runs, so no other stage writes the chunk and hides the bug.
     /// </remarks>
     [Test]
     public void HostMomentumWrite_StartsAStaticAwakeChunkWithoutAWake()
@@ -260,7 +259,7 @@ public sealed class EulerStaticChunkTests
     }
 
     /// <summary>
-    ///     A void voxel behind a blocked face drains nothing, so it must not keep a uniform chunk from being static,
+    ///     A void voxel behind a blocked face drains nothing. Thus it must not keep a uniform chunk from being static,
     ///     inside the chunk or across a chunk face. Clearing the mask advances the chunk version, so a void pass stored
     ///     at the blocked state runs again.
     /// </summary>
@@ -340,10 +339,9 @@ public sealed class EulerStaticChunkTests
 
     /// <summary>
     ///     A sweep over uniform air at rest keeps every bit when the chunk has restricted faces. A partly open face
-    ///     adds an open part and a wall part of normal momentum, and the sum must have the bits of <c>p·A</c>, the
-    ///     rate of an open face. The sum <c>p·(k·A) + p·((1 − k)·A)</c> missed it by an ulp at some pressures, which
-    ///     gave a voxel next to an open face momentum from nothing. The velocity floor is off, so that momentum would
-    ///     stay.
+    ///     adds an open part and a wall part of normal momentum. The sum must have the bits of <c>p·A</c>, the rate of
+    ///     an open face. The sum <c>p·(k·A) + p·((1 − k)·A)</c> missed it by an ulp at some pressures, which gave a
+    ///     voxel next to an open face momentum from nothing. The velocity floor is off, so that momentum would stay.
     /// </summary>
     [Test]
     public void UniformAirAtRest_KeepsEveryBitAcrossRestrictedFaces([Values] RestrictedFaceScene scene)
@@ -370,7 +368,7 @@ public sealed class EulerStaticChunkTests
     /// <summary>
     ///     Skipping the static chunks of a room with restricted faces changes no bit. The skipping copy never sweeps
     ///     the room, so the hashes differ if a sweep over resting gas moves any bit. A separate chunk with a lump of
-    ///     gas keeps <c>euler-flow</c> sweeping in both copies, or else the stage would not advance its own state in
+    ///     gas keeps <c>euler-flow</c> sweeping in both copies. Without it, the stage does not advance its own state in
     ///     the skipping copy.
     /// </summary>
     [Test]
@@ -401,7 +399,7 @@ public sealed class EulerStaticChunkTests
 
     /// <summary>
     ///     A momentum below the velocity floor next to the restricted faces makes its chunk sweep once. The motion is
-    ///     too small to move a bit of the gas, and the floor stops it, so both chunks are static again on the next
+    ///     too small to move a bit of the gas, and the floor stops it. Thus both chunks are static again on the next
     ///     tick. The floor is low, so the momentum that a porous face could give resting gas stays above it and keeps
     ///     the chunk moving.
     /// </summary>
@@ -468,21 +466,10 @@ public sealed class EulerStaticChunkTests
     }
 
     /// <summary>
-    ///     The stage reuses a chunk's static test while its revision holds. A custom stage right after
-    ///     <c>euler-flow</c> advances every chunk's revision on every call, so that copy rescans every chunk.
-    ///     The two must agree bit for bit over 3 s of the default 960 Hz pipeline, with rooms falling asleep and a
-    ///     low-pressure room emptied by vacuum cleanup.
-    /// </summary>
-    /// <remarks>
-    ///     The reuse is exact only if <c>euler-flow</c> marks every chunk it writes. So after every call, any chunk
-    ///     whose snapshot changed since the call before must also have a new revision. The settle period is 32
-    ///     ticks, so settle passes also land on ticks where <c>euler-flow</c> runs alone.
-    /// </remarks>
-    /// <summary>
     ///     Advances a chunk's revision and leaves its state as it is, through a writer that counts one voxel as
     ///     written. A chunk with a vacuum voxel clears it to vacuum again. Any other chunk sets the state of its first
-    ///     air voxel to what it holds: the same moles, and <c>U = T · C</c> with <c>C</c> summed in double as the commit
-    ///     sums it, so <c>U / C</c> rounds back to <c>T</c>.
+    ///     air voxel to what it holds: the same moles, and <c>U = T · C</c>. It sums <c>C</c> in double as the commit
+    ///     does, so <c>U / C</c> rounds back to <c>T</c>.
     /// </summary>
     /// <returns><see langword="false" /> for a chunk with no air voxel, which keeps its revision.</returns>
     private static bool MarkChanged(AtmosSolverChunk chunk, AtmosConfigSnapshot config)
@@ -519,6 +506,17 @@ public sealed class EulerStaticChunkTests
         return true;
     }
 
+    /// <summary>
+    ///     The stage reuses a chunk's static test while its revision holds. A custom stage right after
+    ///     <c>euler-flow</c> advances every chunk's revision on every call, so that copy rescans every chunk.
+    ///     The two must agree bit for bit over 3 s of the default 960 Hz pipeline. During that time, rooms fall asleep
+    ///     and vacuum cleanup empties a low-pressure room.
+    /// </summary>
+    /// <remarks>
+    ///     The reuse is exact only if <c>euler-flow</c> marks every chunk it writes. So after every call, any chunk
+    ///     whose snapshot changed since the call before must also have a new revision. The settle period is 32
+    ///     ticks, so settle passes also land on ticks where <c>euler-flow</c> runs alone.
+    /// </remarks>
     [Test]
     public void ReusedStaticTest_MatchesARescanOnEveryCall()
     {

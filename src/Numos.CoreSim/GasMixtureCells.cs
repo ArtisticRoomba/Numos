@@ -4,7 +4,7 @@ using Numos.CoreSim.Solvers;
 namespace Numos.CoreSim;
 
 /// <summary>
-///     Cached totals that accompany one mixture write: heat capacity and pressure.
+///     Cached totals of one mixture write: heat capacity and pressure.
 /// </summary>
 internal readonly record struct GasMixtureCellTotals(
     JoulePerKelvin HeatCapacity,
@@ -14,8 +14,8 @@ internal readonly record struct GasMixtureCellTotals(
 ///     Mixture math for one voxel of a chunk, shared by the kernel's voxel mixtures and the standalone mixture pool.
 /// </summary>
 /// <remarks>
-///     Every pressure comes from the caller's <c>R / V</c> coefficient. A grid voxel passes the configured
-///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />. A pool cell passes the coefficient of its own volume.
+///     Every pressure comes from the caller's <c>R / V</c> coefficient. A grid voxel gives the configured
+///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />. A pool cell gives the coefficient of its own volume.
 ///     The methods take no locks and do not wake chunks. Callers own both.
 /// </remarks>
 internal static class GasMixtureCells
@@ -180,9 +180,9 @@ internal static class GasMixtureCells
     ///     Resets the vacuum-cleared fields of a voxel that holds no gas.
     /// </summary>
     /// <remarks>
-    ///     Every mixture write calls this after it writes the gas amounts. A recorded mixture write carries the
-    ///     amounts but no chunk fields. Replay calls <see cref="HoldsGas" /> on the recorded amounts
-    ///     to decide whether to reset the fields, so this method must make the same decision.
+    ///     Every mixture write calls this after it writes the gas amounts. A recorded mixture write has the amounts but
+    ///     no chunk fields. Replay calls <see cref="HoldsGas" /> on the recorded amounts to find if it must reset the
+    ///     fields, so this method must make the same decision.
     /// </remarks>
     internal static void ClearIfEmpty(AtmosChunk chunk, ushort localVoxelIndex)
     {
@@ -193,7 +193,7 @@ internal static class GasMixtureCells
     }
 
     /// <summary>
-    ///     Tells whether any gas channel holds a positive amount at a voxel.
+    ///     Returns <see langword="true" /> if one or more gas channels hold a positive amount at a voxel.
     /// </summary>
     internal static bool HoldsGas(AtmosChunk chunk, ushort localVoxelIndex)
     {
@@ -337,8 +337,8 @@ internal static class GasMixtureCells
     ///     Replaces the complete mixture of an eligible voxel from a detached list of gas amounts.
     /// </summary>
     /// <remarks>
-    ///     The caller has validated the amounts. The totals are summed in channel order after the write, as
-    ///     <see cref="CalculateTotals" /> sums them for every other mixture write.
+    ///     The caller validates the amounts before the call. The method calculates the sum of the totals in channel
+    ///     order after the write, as <see cref="CalculateTotals" /> does for each other mixture write.
     /// </remarks>
     internal static void Replace(
         AtmosConfigSnapshot config,
@@ -365,12 +365,12 @@ internal static class GasMixtureCells
     }
 
     /// <summary>
-    ///     Recomputes the cached heat capacity, pressure, and vacuum flag of every allocated cell of a page, each from
-    ///     its own volume.
+    ///     Calculates the cached heat capacity, pressure, and vacuum flag again for each allocated cell of a page, each
+    ///     from its own volume.
     /// </summary>
-    /// <param name="config">The configuration whose heat capacities and temperature fallback apply.</param>
+    /// <param name="config">The configuration that gives the heat capacities and the temperature fallback.</param>
     /// <param name="page">The page. Its active-air index lists the allocated cells.</param>
-    /// <param name="volumes">The volume of every cell of the page, indexed by cell.</param>
+    /// <param name="volumes">The volume of each cell of the page, indexed by cell.</param>
     internal static void RefreshPage(AtmosConfigSnapshot config, AtmosChunk page, CubicMetre[] volumes)
     {
         for (int active = 0; active < page.ActiveAirCount; active++)

@@ -29,7 +29,7 @@ internal sealed class GasMixtureState
     internal float Temperature { get; set; }
 
     /// <summary>
-    ///     Maps each gas identifier to its positive amount in moles, in ascending gas-ID order.
+    ///     Maps each gas identifier to its positive quantity in moles, from the lowest gas ID to the highest.
     /// </summary>
     internal GasMoleList Moles { get; } = new();
 
@@ -96,10 +96,10 @@ internal sealed class GasMixtureState
 }
 
 /// <summary>
-///     Holds gas amounts keyed by gas identifier, sorted by identifier.
+/// Holds gas quantities with the gas identifier as key, sorted by identifier.
 /// </summary>
 /// <remarks>
-///     A mixture holds few gases, so a sorted list with a binary search is enough. Its
+///     A mixture holds a small number of gases, so a sorted list with a binary search is sufficient. Its
 ///     <see cref="GetEnumerator" /> returns the struct enumerator of <see cref="List{T}" />, so a <c>foreach</c>
 ///     allocates nothing.
 /// </remarks>
@@ -110,7 +110,7 @@ internal sealed class GasMoleList
     internal int Count => _entries.Count;
 
     /// <summary>
-    ///     Sets the amount for a gas, and inserts the gas when it has no entry.
+    ///     Sets the quantity for a gas, and adds the gas when it has no entry.
     /// </summary>
     internal float this[int gasId]
     {
@@ -127,7 +127,7 @@ internal sealed class GasMoleList
     /// <summary>
     ///     Adds a gas that has no entry.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="gasId" /> already has an entry.</exception>
+    /// <exception cref="ArgumentException"><paramref name="gasId" /> has an entry.</exception>
     internal void Add(int gasId, float moles)
     {
         int index = IndexOf(gasId);
@@ -156,7 +156,7 @@ internal sealed class GasMoleList
     ///     Finds the entry for a gas.
     /// </summary>
     /// <returns>
-    ///     The index of the entry, or the bitwise complement of the index where the gas would go.
+    ///     The index of the entry, or the bitwise complement of the index where <see cref="Add" /> puts the gas.
     /// </returns>
     private int IndexOf(int gasId)
     {

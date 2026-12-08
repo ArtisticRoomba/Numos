@@ -160,7 +160,7 @@ public sealed partial class WorkbenchSession
     ///     The session calls this after each operation that can add or remove simulations. Call it also after other
     ///     code changes the world, for example a replay restore. If the active simulation is missing, the method
     ///     selects the first simulation. The method keeps all names, because a change of timeline position can put a
-    ///     removed simulation back.
+    ///     removed simulation into the world again.
     /// </remarks>
     public void ReconcileSimulations()
     {

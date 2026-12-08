@@ -126,13 +126,14 @@ public sealed partial class AtmosWorld
     /// <remarks>
     ///     <para>
     ///         The state digest comes from <see cref="CaptureCheckpointCore" />, before anything else runs, and
-    ///         <see cref="ApplySolverCommand" /> takes it at the same point. That capture runs no solver-state
-    ///         boundary, so nothing lands in the recording ahead of the command. It reads the live solver members, not
-    ///         the baselines, which replay never refreshes.
+    ///         <see cref="ApplySolverCommand" /> gets it at the same point. That capture runs no solver-state
+    ///         boundary, so the recording gets nothing before the command. It reads the live solver members, not the
+    ///         baselines, which replay does not refresh.
     ///     </para>
     ///     <para>
-    ///         The body's host calls stay applied, so a capture failure still records the operation, with no digest.
-    ///         Each later step runs after a failure in the step before it, so the flags clear and the baselines refresh.
+    ///         The host calls of the body stay applied, so after a capture failure, Numos records the operation with
+    ///         no digest. Each later step runs after a failure in the step before it, so the flags clear and the
+    ///         baselines refresh.
     ///     </para>
     /// </remarks>
     private void CompleteThrownSolverCommand(string stage, byte[]? payload, int command, Exception thrown)
@@ -216,7 +217,7 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Runs a recorded command on its stage, and makes sure that the outcome agrees with the recording.
+    ///     Runs a recorded command on its stage, and makes sure that the result agrees with the recording.
     /// </summary>
     /// <param name="stage">The stage name that the operation records.</param>
     /// <param name="id">The command id.</param>
@@ -231,13 +232,13 @@ public sealed partial class AtmosWorld
     ///     </para>
     ///     <para>
     ///         The generated dispatch returns only an exception from <c>Apply{Name}</c> through the <c>thrown</c>
-    ///         parameter. If the stage is missing, the id is unknown, or the payload does not decode, this method
+    ///         parameter. If the stage does not exist, the id is unknown, or the payload does not decode, this method
     ///         or the dispatch throws. That exception always stops the replay.
     ///     </para>
     ///     <para>
     ///         For a recorded throw, the exception type must match first. Only then does this method hash the world, at
     ///         the point where <see cref="CompleteThrownSolverCommand" /> hashed it live. An operation without a digest
-    ///         skips the hash, because the live capture failed and gave nothing to compare.
+    ///         has no hash comparison, because the live capture failed and gave nothing to compare.
     ///     </para>
     /// </remarks>
     private void ApplySolverCommand(

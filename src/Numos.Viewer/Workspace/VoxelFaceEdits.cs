@@ -7,7 +7,7 @@ using Numos.Workbench;
 namespace Numos.Viewer.Workspace;
 
 /// <summary>
-///     How the face tools combine the face draft with a voxel's own mask.
+///     How the face tools apply the face draft to the voxel's own mask.
 /// </summary>
 internal enum BlockedFacesEditMode
 {
@@ -17,7 +17,7 @@ internal enum BlockedFacesEditMode
     Set,
 
     /// <summary>
-    ///     Adds the draft's faces and keeps the faces already blocked.
+    ///     Adds the faces of the draft and keeps the blocked faces of the voxel.
     /// </summary>
     Block,
 
@@ -31,35 +31,37 @@ internal enum BlockedFacesEditMode
 ///     What a face edit of a voxel set did.
 /// </summary>
 /// <param name="Edited">Air voxels that got the new face data.</param>
-/// <param name="SolidOrVoidSkipped">Solid and void voxels left out, because they hold no face data.</param>
+/// <param name="SolidOrVoidSkipped">
+///     The solid and void voxels that the edit did not change, because they have no face data.
+/// </param>
 internal readonly record struct VoxelFaceEditResult(int Edited, int SolidOrVoidSkipped);
 
 /// <summary>
-///     A permeability value the Paint permeability tool offers as a preset.
+///     A permeability value that the Paint permeability tool shows as a preset.
 /// </summary>
 /// <param name="LabelKey">Locale key of the preset name.</param>
 /// <param name="Value">The permeability, in (0, 1].</param>
 internal readonly record struct PermeabilityPreset(string LabelKey, float Value);
 
 /// <summary>
-///     Applies the face tools' edits to voxel sets through the session. Every member that takes a
-///     <see cref="WorkbenchSession" /> runs on the host thread.
+///     Applies the edits of the face tools to voxel sets through the session. Each member with a
+///     <see cref="WorkbenchSession" /> parameter runs on the host thread.
 /// </summary>
 /// <remarks>
-///     The session setters throw on the first solid or void voxel and keep the voxels edited before it. A box
-///     selection over a room usually includes its walls, so these methods read each voxel first, or edit a filled box
-///     through <see cref="WorkbenchSession.EditRegion" />, and skip solid and void voxels instead.
+///     The session setters throw on the first solid or void voxel and keep the voxels edited before it. A box selection
+///     of a room usually includes its walls. Thus, these methods read each voxel first, or edit a filled box through
+///     <see cref="WorkbenchSession.EditRegion" />, and do not edit solid and void voxels.
 /// </remarks>
 internal static class VoxelFaceEdits
 {
     /// <summary>
-    ///     Smallest permeability the tool slider reaches. The slider is logarithmic, so 0 is out of reach and every
-    ///     value it gives passes <see cref="VoxelPermeability.IsValid" />.
+    ///     The smallest permeability that the tool slider can set. The slider is logarithmic, so it cannot set 0, and
+    ///     <see cref="VoxelPermeability.IsValid" /> returns true for each value that it gives.
     /// </summary>
     public const float MinimumSliderPermeability = 0.001f;
 
     /// <summary>
-    ///     The presets, from open air to a cracked window. The values follow the starting points in the
+    ///     The presets, from open air to a cracked window. The values agree with the starting points in the
     ///     <see cref="VoxelPermeability" /> docs. A sealed face is a blocked face, so no preset is 0.
     /// </summary>
     public static IReadOnlyList<PermeabilityPreset> Presets { get; } =
@@ -75,7 +77,7 @@ internal static class VoxelFaceEdits
     /// </summary>
     /// <param name="current">The voxel's own mask.</param>
     /// <param name="draft">The tool's faces.</param>
-    /// <param name="mode">How to combine them.</param>
+    /// <param name="mode">How the draft changes the mask.</param>
     public static VoxelFaces Combine(VoxelFaces current, VoxelFaces draft, BlockedFacesEditMode mode)
     {
         draft &= VoxelFaces.All;
@@ -93,13 +95,13 @@ internal static class VoxelFaceEdits
     /// <param name="session">The session. Call this on the host thread.</param>
     /// <param name="cells">The voxels.</param>
     /// <param name="draft">The tool's faces.</param>
-    /// <param name="mode">How to combine the draft with each voxel's mask.</param>
+    /// <param name="mode">How the draft changes the mask of each voxel.</param>
     /// <param name="chunkDimensions">The simulation's chunk dimensions.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
     ///     A Set edit sends the voxels of each chunk that fill a box as one <see cref="WorkbenchSession.EditRegion" />,
-    ///     which records one operation. The other voxels go to the session grouped by their new mask, one recorded
-    ///     operation per voxel, so a group logs one line.
+    ///     which records one operation. The method gives the other voxels to the session in groups with the same new
+    ///     mask. Each voxel is one recorded operation, and each group writes one line to the log.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">A voxel's chunk does not exist.</exception>
     /// <exception cref="InvalidOperationException">Edits are blocked.</exception>
@@ -157,11 +159,13 @@ internal static class VoxelFaceEdits
     /// <param name="chunkDimensions">The simulation's chunk dimensions.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The voxels of each chunk that fill a box go to the session as one <see cref="WorkbenchSession.EditRegion" />,
+    ///     The voxels of each chunk that fill a box go to the session as one
+    ///     <see cref="WorkbenchSession.EditRegion" />,
     ///     which records one operation. The other air voxels get one recorded operation each.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="permeability" /> fails <see cref="VoxelPermeability.IsValid" />. Nothing is edited.
+    ///     <see cref="VoxelPermeability.IsValid" /> returns false for <paramref name="permeability" />. The method
+    ///     edits no voxels.
     /// </exception>
     /// <exception cref="KeyNotFoundException">A voxel's chunk does not exist.</exception>
     /// <exception cref="InvalidOperationException">Edits are blocked.</exception>
@@ -201,15 +205,17 @@ internal static class VoxelFaceEdits
     }
 
     /// <summary>
-    ///     Sends <paramref name="edit" /> once for each chunk whose voxels in <paramref name="cells" /> fill a box of
-    ///     more than one voxel.
+    ///     Sends <paramref name="edit" /> one time for each chunk in which the voxels of <paramref name="cells" /> fill
+    ///     a box of more than one voxel.
     /// </summary>
     /// <param name="session">The session.</param>
     /// <param name="cells">Distinct voxels.</param>
     /// <param name="chunkDimensions">The simulation's chunk dimensions.</param>
-    /// <param name="edit">The edit for each box. It must touch only face data, or the solid voxels count is wrong.</param>
+    /// <param name="edit">
+    ///     The edit for each box. It must change only face data, or the count of solid and void voxels is incorrect.
+    /// </param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
-    /// <param name="rest">The voxels of the other chunks, in their order in <paramref name="cells" />.</param>
+    /// <param name="rest">The voxels of the other chunks, grouped by chunk.</param>
     private static VoxelFaceEditResult EditChunkBoxes(
         WorkbenchSession session,
         VoxelCell[] cells,
@@ -246,7 +252,7 @@ internal static class VoxelFaceEdits
     /// <param name="cells">Distinct voxels of that chunk.</param>
     /// <param name="dimensions">The chunk dimensions.</param>
     /// <param name="box">The box in global voxel coordinates.</param>
-    /// <returns><see langword="true" /> when every voxel of the box is in <paramref name="cells" />.</returns>
+    /// <returns><see langword="true" /> when each voxel of the box is in <paramref name="cells" />.</returns>
     internal static bool TryGetFilledBox(Int3 chunk, IReadOnlyList<VoxelCell> cells, Int3 dimensions, out VoxelBox box)
     {
         var min = new Int3(int.MaxValue, int.MaxValue, int.MaxValue);
@@ -262,7 +268,8 @@ internal static class VoxelFaceEdits
 
         long volume = (long)(max.X - min.X + 1) * (max.Y - min.Y + 1) * (max.Z - min.Z + 1);
 
-        // The cells are distinct and inside the box, so a matching count means they fill it.
+        // The cells are different from each other and are in the box, so if the count is equal to the volume, they fill
+        // the box.
         if (cells.Count == 0 || volume != cells.Count)
         {
             box = default;
@@ -278,7 +285,7 @@ internal static class VoxelFaceEdits
     }
 
     /// <summary>
-    ///     Returns the box of every voxel in one chunk, for <see cref="WorkbenchSession.EditRegion" />.
+    ///     Returns the box of all voxels in one chunk, for <see cref="WorkbenchSession.EditRegion" />.
     /// </summary>
     /// <param name="chunk">The chunk's grid position.</param>
     /// <param name="dimensions">The simulation's chunk dimensions.</param>
@@ -294,8 +301,8 @@ internal static class VoxelFaceEdits
     /// <param name="action">The localized action, such as the text of <c>set-blocked-faces-action</c>.</param>
     /// <param name="result">What the edit did.</param>
     /// <returns>
-    ///     An error when every voxel was solid or void, so a click on a wall says why nothing changed. Otherwise the
-    ///     edited count, with the skipped count when there is one.
+    ///     An error when all voxels were solid or void, so a click on a wall tells the user why nothing changed. If one
+    ///     or more voxels changed, the edited count, with the skipped count when it is not zero.
     /// </returns>
     public static FeedbackMessage Describe(string action, VoxelFaceEditResult result)
     {

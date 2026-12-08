@@ -86,8 +86,8 @@ public sealed class VacuumCleanupSolverTests
     }
 
     /// <summary>
-    ///     A full voxel behind a blocked face does not keep a thin voxel's gas, in the same chunk and across a chunk
-    ///     edge, whichever voxel stores the mask. A face at half permeability still keeps it.
+    ///     A full voxel behind a blocked face does not keep a thin voxel's gas, whichever voxel stores the mask. This
+    ///     is true in the same chunk and across a chunk edge. A face at half permeability still keeps it.
     /// </summary>
     [TestCase(false, "thin")]
     [TestCase(false, "full")]
@@ -144,8 +144,9 @@ public sealed class VacuumCleanupSolverTests
     }
 
     /// <summary>
-    ///     The stage skips a run when every chunk sleeps and the sleep revision has not changed. Swapping a covered chunk
-    ///     for a new one that the host puts to sleep must move the revision, so the new chunk is still emptied once.
+    ///     The stage skips a run when every chunk sleeps and the sleep revision did not change. A swap of a covered
+    ///     chunk for a new one that the host puts to sleep must move the revision. Thus the stage still empties the new
+    ///     chunk once.
     /// </summary>
     [Test]
     public void AChunkSwappedInWhileEverythingSleeps_IsStillCovered()
@@ -171,7 +172,8 @@ public sealed class VacuumCleanupSolverTests
     }
 
     /// <summary>
-    ///     Removing the stage and putting it back reuses the world's instance, and the stage runs on the gas ticks again.
+    ///     A removal of the stage and a later add reuse the world's instance, and the stage runs on the gas ticks
+    ///     again.
     /// </summary>
     [Test]
     public void ResetToDefaults_PutsTheStageBack()
@@ -189,8 +191,8 @@ public sealed class VacuumCleanupSolverTests
     }
 
     /// <summary>
-    ///     A restore into a world that does not have the stage creates it again from the checkpoint's layout, and the
-    ///     run continues as if nothing happened.
+    ///     A restore into a world that does not have the stage creates it again from the checkpoint's layout. The run
+    ///     then continues as if nothing happened.
     /// </summary>
     [Test]
     public void ARestore_RecreatesTheStage_AndMatchesAnUnbrokenRun()
@@ -215,9 +217,9 @@ public sealed class VacuumCleanupSolverTests
     }
 
     /// <summary>
-    ///     Heat that cools a covered sleeping chunk below the threshold advances its sleep stamp without a wake, so the
-    ///     next run covers the chunk again and empties it. A move into a new world between the cooling and that run
-    ///     must give the same state, because only the checkpointed stamps tell the stage which chunk is due.
+    ///     Heat that cools a covered sleeping chunk below the threshold advances its sleep stamp without a wake. Thus
+    ///     the next run covers the chunk again and empties it. A move into a new world between the cooling and that run
+    ///     must give the same state. Only the checkpointed stamps tell the stage which chunk is due.
     /// </summary>
     [Test]
     public void ASleepingChunkThatHeatCooled_IsCoveredAgain_AcrossACheckpointMove()
@@ -279,8 +281,8 @@ public sealed class VacuumCleanupSolverTests
     }
 
     /// <summary>
-    ///     A checkpoint taken while a sleeping chunk is settled, followed by a recorded threshold change, a wake and
-    ///     more ticks, replays to the state hash of the recorded run.
+    ///     A checkpoint taken while a sleeping chunk is settled replays to the state hash of the recorded run. The
+    ///     recording after it holds a threshold change, a wake, and more ticks.
     /// </summary>
     [Test]
     public void AThresholdChangeOnASettledSleepingChunk_ReplaysToTheRecordedState()

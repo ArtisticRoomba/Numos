@@ -48,9 +48,9 @@ public sealed partial class WorkbenchSession
     ///     no solver named <paramref name="name" />.
     /// </returns>
     /// <remarks>
-    ///     Without <paramref name="before" /> and <paramref name="after" />, the world places the stage by the order of
-    ///     its layout, as <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" /> describes. The
-    ///     world records the new stage, so a replay makes it at the same position.
+    ///     Without <paramref name="before" /> and <paramref name="after" />, the world puts the stage at the position
+    ///     that its layout gives, as <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" />
+    ///     describes. The world records the new stage, so a replay makes it at the same position.
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     The stage is already registered, or both <paramref name="before" /> and <paramref name="after" /> are given.
@@ -83,7 +83,8 @@ public sealed partial class WorkbenchSession
     ///     in the catalog or the pipeline does not hold the stage.
     /// </returns>
     /// <remarks>
-    ///     The world records the removal. Stages the host registered cannot leave while the timeline records.
+    ///     The world records the removal. While the timeline records, the world cannot remove a stage that the host
+    ///     registered.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public SolverEditResult RemoveSolver(string name)
@@ -111,7 +112,7 @@ public sealed partial class WorkbenchSession
     /// <param name="solver">The stage name.</param>
     /// <param name="members">The members in declaration order, or an empty list.</param>
     /// <returns>
-    ///     <see langword="true" /> when the stage holds a class solver. A delegate stage returns
+    ///     <see langword="true" /> when the stage holds a class solver. For a delegate stage, the method returns
     ///     <see langword="false" />.
     /// </returns>
     /// <exception cref="InvalidOperationException">No project is open.</exception>

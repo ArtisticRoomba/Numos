@@ -123,9 +123,9 @@ public static class NumosWorldReplaySerializer
     ///     names section.
     /// </returns>
     /// <remarks>
-    ///     The serializer finds rollback chunk fields in the process-wide <c>ChunkField&lt;T&gt;</c> registry.
-    ///     Before you load a file, register each field that the file can contain. A <c>[ChunkComponent]</c> field
-    ///     registers when its assembly loads or when you call the generated <c>NumosModule.EnsureRegistered()</c>.
+    ///     The serializer finds rollback chunk fields in the process-wide <c>ChunkField&lt;T&gt;</c> registry. Before
+    ///     you load a file, register each field that the file can contain. A <c>[ChunkComponent]</c> field registers
+    ///     when code in its assembly first runs, or when you call the generated <c>NumosModule.EnsureRegistered()</c>.
     ///     Register any other field with <c>ChunkField&lt;T&gt;.Register</c>.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>

@@ -29,7 +29,7 @@ internal sealed record StateFieldModel(
     StateRangeModel? Range = null);
 
 /// <summary>
-///     The bounds of a <c>System.ComponentModel.DataAnnotations.RangeAttribute</c>, read at build time.
+///     The limits of a <c>System.ComponentModel.DataAnnotations.RangeAttribute</c>, read at build time.
 /// </summary>
 internal sealed record StateRangeModel(
     double Minimum, double Maximum, bool MinimumIsExclusive, bool MaximumIsExclusive);
@@ -159,7 +159,7 @@ internal sealed record StateHooksModel(
 ///     fingerprint.
 /// </param>
 /// <param name="FoldFields">
-///     For a class restored in place with the fold method: each field of the chain in this compilation that holds
+///     For a class restored in place with the fold method: each field of the chain in this compilation that contains
 ///     nested state types, in ascending id order. Each field has the C# of each nested fingerprint for it.
 /// </param>
 /// <param name="FoldBase">
@@ -275,7 +275,8 @@ internal sealed record StateFieldDeclaration(StateFieldModel Field, string Displ
 /// </param>
 /// <param name="Fields">The state fields in ascending id order, before alias resolution.</param>
 /// <param name="Constructors">
-///     Every constructor the generated reader could call. Empty for a type restored in place, which has no reader.
+///     Each constructor that the generated reader can call. The list is empty for a type restored in place, which
+///     has no reader.
 /// </param>
 /// <param name="Scratch">The class solver's scratch resets, or null when it has no <c>[NumosScratch]</c> member.</param>
 /// <param name="Diagnostics">Diagnostics found so far.</param>
@@ -360,7 +361,8 @@ internal sealed record StateLevelOutput(StateTypeModel? Model, ScratchTypeModel?
 /// <summary>
 ///     A resolved declaration: the diagnostics to report and, when there were no errors, the models to emit. The
 ///     pipeline reads the component registrations from <see cref="Model" />. <see cref="LevelDiagnostics" /> are about
-///     the base classes in <see cref="Levels" />, which several derived classes share, so they are reported once.
+///     the base classes in <see cref="Levels" />, which more than one derived class can share, so the pipeline reports
+///     them only one time.
 /// </summary>
 internal sealed record StateTypeResult(
     StateTypeModel? Model, ScratchTypeModel? Scratch, SolverConfigurationRegistration? Registration,
@@ -371,5 +373,8 @@ internal sealed record StateTypeResult(
 ///     A solver configuration the module initializer registers.
 /// </summary>
 /// <param name="Type">The fully qualified type.</param>
-/// <param name="Creatable">Whether the initializer passes a factory that calls its parameterless constructor.</param>
+/// <param name="Creatable">
+///     <see langword="true" /> if the initializer gives a factory that calls the parameterless constructor of the
+///     type.
+/// </param>
 internal readonly record struct SolverConfigurationRegistration(string Type, bool Creatable);

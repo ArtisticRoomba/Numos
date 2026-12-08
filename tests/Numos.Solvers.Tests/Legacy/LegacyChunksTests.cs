@@ -7,8 +7,9 @@ namespace Numos.Solvers.Tests.Legacy;
 
 /// <summary>
 ///     <c>advection</c> and <c>boundary-flow</c> keep their chunk instances across restores and move each one to the
-///     next incarnation of its chunk. A restore that puts another chunk at a dense id must get a new instance, or
-///     boundary flow reaches the chunk that used to sit there. A simulation that leaves the world loses its instances.
+///     next incarnation of its chunk. A restore that puts another chunk at a dense id must get a new instance. Without
+///     a new instance, boundary flow reaches the chunk that sat there before. A simulation that leaves the world loses
+///     its instances.
 /// </summary>
 [TestFixture]
 public sealed class LegacyChunksTests

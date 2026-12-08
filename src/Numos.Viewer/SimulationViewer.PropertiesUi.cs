@@ -437,7 +437,7 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws a gas's details, the editor of its components, and its remove button.
+    ///     Draws the summary of a gas, the editor of its components, and its remove button.
     /// </summary>
     private void DrawGasProperties(TreeNode node, bool inspecting)
     {

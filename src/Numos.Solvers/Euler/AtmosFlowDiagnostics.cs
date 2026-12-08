@@ -3,64 +3,71 @@ using Magnitudo;
 namespace Numos.Solvers.Euler;
 
 /// <summary>
-///     What the <c>euler-flow</c> stage did during its most recent run on one simulation.
+///     What the <c>euler-flow</c> stage did during its last run on one simulation.
 /// </summary>
-/// <param name="Substeps">Number of CFL substeps the run took.</param>
+/// <param name="Substeps">The number of CFL substeps in the run.</param>
 /// <param name="SimulatedSeconds">
-///     Real gas time the run advanced, in seconds, whatever the acoustic scaling factor. Equal to the stage's time step unless
-///     <see cref="EulerFlowConfig.MaxSubstepsPerSecond" /> cut the run short.
+///     The gas time that the run moved forward, in seconds. The acoustic scaling factor does not change it. It is
+///     equal to the stage's time step, unless <see cref="EulerFlowConfig.MaxSubstepsPerSecond" /> stopped the run
+///     before its end.
 /// </param>
 /// <param name="SubstepCapEngaged">
-///     Whether the substep cap stopped the run before it had simulated the stage's whole time step.
+///     <see langword="true" /> if the substep cap stopped the run before it completed all of the stage's time step.
 /// </param>
 /// <param name="MaxCourantNumber">
-///     Largest <c>λ·Δt/Δx</c> any substep actually ran at, measured with the fastest signal speed <c>λ</c> found
-///     after the substep's sweeps. A value above <see cref="EulerFlowConfig.CourantNumber" /> means a signal sped
-///     up inside a substep faster than the speed it was sized for. Values below 1 are still linearly stable.
+///     The largest <c>λ·Δt/Δx</c> of a substep, with the fastest signal speed <c>λ</c> that the stage found after
+///     the sweeps of the substep. A value more than <see cref="EulerFlowConfig.CourantNumber" /> shows that a signal
+///     became faster in a substep than the speed that set the length of the substep. Values less than 1 are linearly
+///     stable.
 /// </param>
 /// <param name="MaxSignalSpeed">
-///     Fastest <c>|u| + c</c> seen in any active voxel during the run, in metres per second. Under acoustic scaling
-///     <c>u</c> is the scaled velocity, so this and <paramref name="MaxCourantNumber" /> describe the solve that ran,
-///     not the real flow.
+///     The fastest <c>|u| + c</c> of an active voxel during the run, in metres per second. With acoustic scaling,
+///     <c>u</c> is the scaled velocity. Thus, this value and <paramref name="MaxCourantNumber" /> are for the scaled
+///     solution, not for the unscaled flow.
 /// </param>
 /// <param name="ClampedVelocityCount">
-///     Number of cell updates whose speed was clamped to <see cref="EulerFlowConfig.MaxVelocity" />. Nonzero
-///     means a state went wrong somewhere. The clamp is a safety net, not physics.
+///     The number of cell updates in which the stage decreased the speed to
+///     <see cref="EulerFlowConfig.MaxVelocity" />. A value that is not zero shows that a state became incorrect. The
+///     clamp is a safety net, not physics.
 /// </param>
 /// <param name="NegativeInternalEnergyCount">
-///     Number of voxels whose kinetic energy exceeded their total energy at write-back. Their internal energy is
-///     clamped to zero, and 0 K is not a valid stored temperature, so they are written at
-///     <see cref="Numos.CoreSim.AtmosConfig.DefaultTemperatureFallback" />. Rare rounding at a vacuum front is
-///     tolerable. A steady count points at a bug.
+///     The number of voxels with a kinetic energy more than their total energy at the write-back. The writer sets
+///     their internal energy to zero. 0 K is not a permitted stored temperature, so the writer writes them at
+///     <see cref="Numos.CoreSim.AtmosConfig.DefaultTemperatureFallback" />. A small count from rounding at a vacuum
+///     front is permitted. A count that stays is a sign of a bug.
 /// </param>
 /// <param name="NegativeMolesCount">
-///     Number of species updates that went below zero and were floored. Same reading as
-///     <paramref name="NegativeInternalEnergyCount" />: a face drained more than the upwind cell held.
+///     The number of species updates that became less than zero, which the stage then set to zero. As with
+///     <paramref name="NegativeInternalEnergyCount" />, a small count is permitted and a count that stays is a sign
+///     of a bug. Here, a face removed more gas than the upwind cell held.
 /// </param>
 /// <param name="NonFiniteCellCount">
-///     Number of cell states, gathered or swept, whose energy density, temperature, pressure, or sound speed did not
-///     fit in <see langword="float" />, plus cells whose species update came out non-finite (written as zero) and
-///     written-back voxels whose pressure is not finite (kept awake). A non-finite cell keeps its gas but transports
-///     like a vacuum for the rest of the sweep, with no momentum. Nonzero means a gas's heat capacity or a voxel's
-///     energy is far outside the range the stage is built for. Check the registry before anything else.
+///     The number of cell states, from the gather or the sweeps, with an energy density, temperature, pressure, or
+///     sound speed that <see langword="float" /> cannot hold. It also counts each cell with a species update that is
+///     not finite (the stage writes it as zero). It also counts each written-back voxel with a pressure that is not
+///     finite (the chunk stays awake). A non-finite cell keeps its gas, but for the remaining part of the sweep it
+///     moves gas as a vacuum does, with no momentum. If the value is not zero, a gas heat capacity or a voxel energy
+///     is far from the range of the stage. You must examine the gas registry first.
 /// </param>
 /// <param name="SoundSpeedReduction">
-///     Largest acoustic scaling factor α the run used. 1 when <see cref="EulerFlowConfig.MaxSoundSpeedReduction" />
-///     is 1 or the run was not slowed. Substeps and the signal speeds above are those of the scaled solve.
+///     The largest value of the acoustic scaling factor α in the run. It is 1 when
+///     <see cref="EulerFlowConfig.MaxSoundSpeedReduction" /> is 1 or when the run used the full sound speed. The
+///     substeps and the signal speeds above are those of the scaled solution.
 /// </param>
 /// <param name="FlowGroups">
-///     Number of flow groups the run solved: sets of active chunks that share no open face, each with its own
-///     substep loop and scaling factor. 1 when <see cref="EulerFlowConfig.MaxSoundSpeedReduction" /> is 1. The
-///     substeps, Courant number, and signal speed above are the largest over groups, and the simulated time is the
-///     smallest.
+///     The number of flow groups in the run. A flow group is a set of active chunks that shares no open face with a
+///     different set. Each group has its own substep loop and scaling factor. It is 1 when
+///     <see cref="EulerFlowConfig.MaxSoundSpeedReduction" /> is 1. The substeps, Courant number, and signal speed
+///     above are the largest values of all groups, and the simulated time is the smallest value.
 /// </param>
 /// <param name="SlowedChunks">
-///     Number of chunks in groups that ran at a scaling factor above 1, counting chunks activated during the run.
+///     The number of chunks in groups with a scaling factor more than 1. It includes the chunks that became active
+///     during the run.
 /// </param>
 /// <remarks>
-///     A plain measurement, not simulation state: it is neither checkpointed nor hashed, and it reads as all zeros
-///     under the legacy transport model, after a configuration change or a checkpoint restore, and before the first
-///     run. The values stay the same on the ticks between runs.
+///     This record is a measurement, not simulation state. The checkpoint and the state hash do not include it. It is
+///     all zeros with the legacy transport model, after a configuration change or a checkpoint restore, and before
+///     the first run. The values stay the same on the ticks between runs.
 /// </remarks>
 public readonly record struct AtmosFlowDiagnostics(
     int Substeps,

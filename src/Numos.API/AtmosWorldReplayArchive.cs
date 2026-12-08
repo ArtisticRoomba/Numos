@@ -69,13 +69,13 @@ public sealed class AtmosWorldReplayArchive
     public AtmosWorldStateHash HeadStateHash { get; }
 
     /// <summary>
-    ///     Gets the name of every solver stage that replaying this archive needs, in ordinal order.
+    ///     Gets the names of the solver stages that a replay of this archive must have, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     The list covers every stage of <see cref="InitialCheckpoint" /> and every name in a recorded
-    ///     <see cref="SetAtmosWorldSolverLayoutOperation" />. It includes the Numos stages, which are catalog stages.
-    ///     A world that replays the archive must find each catalog stage in <see cref="AtmosSolverCatalog" />, and
-    ///     must have each host stage registered.
+    ///     The list includes each stage of <see cref="InitialCheckpoint" /> and each name in a recorded <see
+    ///     cref="SetAtmosWorldSolverLayoutOperation" />. It includes the Numos stages, which are catalog stages. A
+    ///     world that replays the archive must find each catalog stage in <see cref="AtmosSolverCatalog" />, and the
+    ///     host must register each host stage.
     /// </remarks>
     public IReadOnlyList<string> RequiredSolvers => _requiredSolvers ??= FindRequiredSolvers(InitialCheckpoint, Recording);
 
@@ -99,11 +99,10 @@ public sealed class AtmosWorldReplayArchive
     /// <remarks>
     ///     <para>
     ///         A required solver (see <see cref="RequiredSolvers" />) is listed when <see cref="AtmosSolverCatalog" />
-    ///         lacks it, or when <see cref="InitialCheckpoint" /> saved it as a
-    ///         <see cref="AtmosWorldSolverKind.Host" /> stage. A standalone host then has no way to create it. Its name
-    ///         and any <see cref="NumosSerializeAttribute" /> state are still saved. Such an archive can be written to
-    ///         a file and loaded back with <see cref="AtmosWorldReplayTimeline.Restore" /> by a host that registers the
-    ///         same solvers.
+    ///         does not have it, or when <see cref="InitialCheckpoint" /> saved it as a <see
+    ///         cref="AtmosWorldSolverKind.Host" /> stage. A standalone host then cannot make it. The archive keeps its
+    ///         name and its <see cref="NumosSerializeAttribute" /> state. A host that registers the same solvers can
+    ///         write such an archive to a file and load it again with <see cref="AtmosWorldReplayTimeline.Restore" />.
     ///     </para>
     ///     <para>
     ///         A required simulation component (see <see cref="RequiredSimulationComponents" />) is listed when
@@ -143,10 +142,10 @@ public sealed class AtmosWorldReplayArchive
     ///     Throws when this archive depends on host-defined solver state.
     /// </summary>
     /// <exception cref="NotSupportedException">
-    ///     The archive needs host stages, catalog solvers that <see cref="AtmosSolverCatalog" /> lacks, simulation
-    ///     components that <see cref="SimulationComponentCatalog" /> lacks, solver configurations without
-    ///     <see cref="NumosSerializeAttribute" /> members, or rollback chunk fields or recorded chunk-field writes
-    ///     whose element type isn't a primitive or an enum.
+    ///     The archive has host stages, catalog solvers that are not in <see cref="AtmosSolverCatalog" />, or
+    ///     simulation components that are not in <see cref="SimulationComponentCatalog" />. Or it has solver
+    ///     configurations without <see cref="NumosSerializeAttribute" /> members, or rollback chunk fields or recorded
+    ///     chunk-field writes with an element type that is not a primitive or an enum.
     /// </exception>
     public void EnsurePortable()
     {
@@ -154,9 +153,9 @@ public sealed class AtmosWorldReplayArchive
     }
 
     /// <summary>
-    ///     Throws when this archive holds state the replay file format can't encode. Unlike
-    ///     <see cref="EnsurePortable" />, host stages and missing catalog solvers are fine here: the file records their
-    ///     names and saved state, and leaves supplying their implementations to whoever loads it.
+    ///     Throws when this archive holds state that the replay file format cannot encode. Host stages and missing
+    ///     catalog solvers do not cause an exception here, but they do in <see cref="EnsurePortable" />. The file
+    ///     records their names and saved state. The host that loads the file must supply these solvers.
     /// </summary>
     /// <exception cref="NotSupportedException">
     ///     The archive contains solver configurations without <see cref="NumosSerializeAttribute" /> members, or rollback
@@ -180,8 +179,8 @@ public sealed class AtmosWorldReplayArchive
         foreach (var solver in checkpoint.Solvers)
             names.Add(solver.Name);
 
-        // A layout entry has no kind. A recording cannot register a host stage, so a name that the checkpoint lacks
-        // is a catalog stage.
+        // A layout entry has no kind. A recording cannot register a host stage, so a name that the checkpoint does not
+        // have is a catalog stage.
         foreach (var recorded in recording.Operations)
         {
             if (recorded.Operation is not SetAtmosWorldSolverLayoutOperation layout)

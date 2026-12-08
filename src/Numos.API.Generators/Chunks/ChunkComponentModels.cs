@@ -10,7 +10,7 @@ namespace Numos.API.Generators.Chunks;
 /// <remarks>
 ///     A quantity alias such as <c>Kelvin</c> is an error type here (see <see cref="QuantityAliasCatalog" />).
 ///     <see cref="ChunkComponentDeclaration.Resolve" /> discards these diagnostics when the catalog has the alias.
-///     When the catalog does not have the alias, it adds them to the diagnostics of the component. This record holds
+///     When the catalog does not have the alias, it adds them to the diagnostics of the component. This record contains
 ///     only strings and <see cref="DiagnosticInfo" /> values, so it stays equatable.
 /// </remarks>
 /// <param name="Alias">The name of the error type.</param>
@@ -25,7 +25,9 @@ internal sealed record UnresolvedElementType(string Alias, EquatableArray<Diagno
 /// <param name="Name">The field's name, unescaped.</param>
 /// <param name="Key">The registry key, <c>{component key}/{wire name}</c>.</param>
 /// <param name="ElementTypeDisplay">The element type, fully qualified, for generated code.</param>
-/// <param name="Scratch">Whether the field is <c>[NumosScratch]</c> and registers as transient.</param>
+/// <param name="Scratch">
+///     <see langword="true" /> if the field is <c>[NumosScratch]</c> and registers as transient.
+/// </param>
 /// <param name="Length">The <c>[PerChunk]</c> length, or null for one value per voxel.</param>
 internal sealed record ChunkComponentFieldModel(
     string Name,
@@ -39,15 +41,15 @@ internal sealed record ChunkComponentFieldModel(
 /// </summary>
 /// <remarks>
 ///     <para>
-///         This record holds no symbols, syntax, or locations. The generator runs in downstream IDEs on every
-///         keystroke, and a model that does not compare equal across runs defeats caching for every step after it.
+///         This record holds no symbols, syntax, or locations. The generator runs in downstream IDEs on each
+///         keystroke. A model that is not equal across runs makes each later step run again.
 ///         <c>DisplayName</c> is the struct name with the names of its containing types, for messages.
 ///         <c>AccessorName</c> is the name in <c>Get{Name}</c> and the other accessors. <c>IsPublic</c> is
 ///         <see langword="true" /> if the struct and all types around it are public. <c>HasAccessors</c> is
 ///         <see langword="true" /> if no language or name check removed the extension members.
 ///     </para>
 ///     <para>
-///         <c>Fields</c> holds the fields that have no errors, in declaration order.
+///         <c>Fields</c> contains the fields that have no errors, in declaration order.
 ///         <c>PresenceKey</c> is the key of the saved presence marker that records which chunks have a component with
 ///         only scratch fields. It is null when the component has a saved field, because the storage of that field
 ///         records which chunks have the component.
@@ -73,7 +75,7 @@ internal sealed record ChunkComponentModel(
 /// <remarks>
 ///     <c>ElementTypeIdentity</c> is the element type without nullability. Registration compares this value. The
 ///     generator sets <c>Unresolved</c> when the type of the field is an error type, such as a quantity alias.
-///     <c>Unresolved</c> then holds the checks that wait for the units catalog.
+///     <c>Unresolved</c> then contains the checks that wait for the units catalog.
 /// </remarks>
 internal sealed record ChunkComponentFieldDeclaration(
     ChunkComponentFieldModel Field,
@@ -104,10 +106,10 @@ internal sealed record ChunkComponentDeclaration(
     ///     Resolves each error-type field against the units catalog.
     /// </summary>
     /// <remarks>
-    ///     A field whose alias the catalog has gets the identity of its storage primitive, so a <c>Kelvin</c> field and
-    ///     a <c>float</c> field under one key are the same declaration. The display type keeps the alias. For an alias
-    ///     that the catalog does not have, the component gets the diagnostics that wait in the field's
-    ///     <c>Unresolved</c> value.
+    ///     When the catalog has the alias of a field, that field gets the identity of its storage primitive. Thus a
+    ///     <c>Kelvin</c> field and a <c>float</c> field with one key are the same declaration. The display type keeps
+    ///     the alias. For an alias that the catalog does not have, the component gets the diagnostics that wait in the
+    ///     field's <c>Unresolved</c> value.
     /// </remarks>
     public ChunkComponentDeclaration Resolve(EquatableArray<QuantityAlias> aliases)
     {

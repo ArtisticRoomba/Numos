@@ -199,9 +199,10 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Sets a voxel's temperature and pressure, wakes its chunk, and marks its chunk changed. A voxel without gas
-    ///     is emptied through <see cref="AtmosChunk.SetVoxelToVacuum" />, which also resets its vacuum-cleared fields,
-    ///     as <see cref="GasMixtureCells.ClearIfEmpty" /> does after any other mixture write.
+    ///     Sets a voxel's temperature and pressure, wakes its chunk, and marks its chunk changed. For a voxel without
+    ///     gas, the method calls <see cref="AtmosChunk.SetVoxelToVacuum" />, which also resets the vacuum-cleared
+    ///     fields of the voxel. <see cref="GasMixtureCells.ClearIfEmpty" /> does the same after each other mixture
+    ///     write.
     /// </summary>
     internal void SetVoxelMixtureTemperature(
         Int3 position,

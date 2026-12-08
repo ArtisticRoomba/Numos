@@ -90,7 +90,8 @@ internal sealed class CatalogSolverInfo
     public required bool Added { get; init; }
 
     /// <summary>
-    ///     The solver configuration keys the stage reads. Left out when it reads none.
+    ///     The solver configuration keys that the stage reads. The response does not include it when the stage reads no
+    ///     key.
     /// </summary>
     public string[]? Configurations { get; init; }
 
@@ -118,27 +119,32 @@ internal sealed class StateMemberInfo
     public string? Description { get; init; }
 
     /// <summary>
-    ///     The lower bound of the member's range, in the member's unit. Left out when the member has none.
+    ///     The lower bound of the member's range, in the member's unit. The response does not include it when the
+    ///     member has no lower bound.
     /// </summary>
     public double? Minimum { get; init; }
 
     /// <summary>
-    ///     The upper bound of the member's range, in the member's unit. Left out when the member has none.
+    ///     The upper bound of the member's range, in the member's unit. The response does not include it when the
+    ///     member has no upper bound.
     /// </summary>
     public double? Maximum { get; init; }
 
     /// <summary>
-    ///     <see langword="true" /> when <see cref="Minimum" /> itself is out of range. Left out otherwise.
+    ///     <see langword="true" /> when the value of <see cref="Minimum" /> is out of range. The response does not
+    ///     include it in other cases.
     /// </summary>
     public bool? MinimumExclusive { get; init; }
 
     /// <summary>
-    ///     <see langword="true" /> when <see cref="Maximum" /> itself is out of range. Left out otherwise.
+    ///     <see langword="true" /> when the value of <see cref="Maximum" /> is out of range. The response does not
+    ///     include it in other cases.
     /// </summary>
     public bool? MaximumExclusive { get; init; }
 
     /// <summary>
-    ///     The element count of a collection member, which tools show read-only. Left out for any other member.
+    ///     The element count of a collection member, which tools show read-only. The response does not include it for
+    ///     other members.
     /// </summary>
     public int? ItemCount { get; init; }
 }
@@ -161,8 +167,8 @@ internal sealed class SolverConfigInfo
     public required string Key { get; init; }
 
     /// <summary>
-    ///     Whether the configuration holds an entry under the key. Without one, <see cref="Members" /> shows the
-    ///     registered default, which the stages use.
+    ///     <see langword="true" /> if the configuration holds an entry with the key. If it does not,
+    ///     <see cref="Members" /> shows the registered default, which the stages use.
     /// </summary>
     public required bool Present { get; init; }
 

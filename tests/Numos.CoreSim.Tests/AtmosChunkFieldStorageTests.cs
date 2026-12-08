@@ -300,8 +300,8 @@ public sealed class AtmosChunkFieldStorageTests
     public void SolverArrayHash_MatchesObjectKeyedFormat()
     {
         // Pins the solver-array section of the state hash: XxHash3 with seed 0 over the wire bytes, strings as UTF-8.
-        // The bytes are the layout that the object-keyed GetOrCreateSolverArray path first wrote. A change here breaks
-        // every saved state hash that includes rollback fields.
+        // The bytes keep the layout of the first object-keyed solver-array format, which saved hashes use. A change
+        // here breaks every saved state hash that includes rollback fields.
         const ulong expected = 0x76549048F535475EUL;
         var chunk = new AtmosChunk(2, 1, 1);
         chunk.GetOrCreateField(HashValueField)[0] = new HashValue { Flag = 3, Amount = 1.5f };
@@ -391,9 +391,9 @@ public sealed class AtmosChunkFieldStorageTests
     }
 
     /// <summary>
-    ///     Every wake resets a clear-on-wake field, also on an awake chunk, so a stage can keep a sleep timer in one that
-    ///     restarts on every host write. <see cref="AtmosChunk.KeepAwake" /> does the same without rebuilding the
-    ///     active-air list. Sleep leaves the field alone.
+    ///     Every wake resets a clear-on-wake field, also on an awake chunk. Thus a stage can keep a sleep timer in such
+    ///     a field, and the timer restarts on every host write. <see cref="AtmosChunk.KeepAwake" /> does the same
+    ///     without rebuilding the active-air list. Sleep leaves the field alone.
     /// </summary>
     [Test]
     public void WakeAndKeepAwake_ResetClearOnWakeFields_AndSleepKeepsThem()

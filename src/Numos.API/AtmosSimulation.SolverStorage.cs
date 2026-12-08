@@ -67,14 +67,14 @@ public sealed partial class AtmosSimulation
     {
         ArgumentNullException.ThrowIfNull(key);
         ThrowIfDisposed();
-        // Every value under a key comes from that key's factory, so a hit is always a T.
+        // Each value for a key is from the factory of that key, so a cache hit is always a T.
         if (_kernel.TryGetTickSolverData(key.Descriptor) is { } cached)
             return Unsafe.As<T>(cached);
 
         return GetSolverDataLocked(key);
     }
 
-    // Out of line, so the lookup on the tick thread keeps a small frame.
+    // This method is not inlined, so the lookup on the tick thread keeps a small stack frame.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private T GetSolverDataLocked<T>(SolverDataKey<T> key) where T : class
     {
@@ -228,7 +228,8 @@ public sealed partial class AtmosSimulation
     ///     </para>
     ///     <para>
     ///         The write creates the field's storage in the chunk when it has none, as <see cref="AtmosSolverChunk.Get{T}" />
-    ///         does. It advances the chunk's revision, so a stage that caches work per revision sees the new values.
+    ///         does. It increases the revision of the chunk, so a stage that keeps cached work for each revision gets
+    ///         the new values.
     ///         It does not wake a sleeping chunk. Call <see cref="WakeChunk" /> after a write that must make a
     ///         sleeping chunk run again.
     ///     </para>

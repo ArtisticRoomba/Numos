@@ -74,9 +74,9 @@ public sealed class ThermalBoundarySolverTests
 
     /// <summary>
     ///     In the Euler layout, heat that crosses the face into a sleeping chunk leaves the chunk asleep with current
-    ///     caches, and <c>euler-flow</c> wakes it by its own pressure test. This guards against two bugs: heat that piled
-    ///     up in the face layer of a chunk that never woke, and heat that woke the chunk itself, so adjacent chunks
-    ///     with a temperature difference kept each other awake.
+    ///     caches. <c>euler-flow</c> wakes it by its own pressure test. This guards against two bugs. In one, heat
+    ///     piled up in the face layer of a chunk that never woke. In the other, heat woke the chunk itself, so adjacent
+    ///     chunks with a temperature difference kept each other awake.
     /// </summary>
     [Test]
     public void HeatIntoASleepingEulerChunk_LeavesItAsleepUntilEulerFlowWakesIt()
@@ -193,8 +193,8 @@ public sealed class ThermalBoundarySolverTests
     }
 
     /// <summary>
-    ///     Two 8×8×4 chunks side by side on x at 1 atm, a warm one at 400 K and a cold one at 293 K, in the full Euler
-    ///     layout. With one gas, species diffusion moves nothing, and no chunk falls asleep by itself.
+    ///     Two 8×8×4 chunks side by side on x at 1 atm in the full Euler layout. The warm one is at 400 K and the cold
+    ///     one is at 293 K. With one gas, species diffusion moves nothing, and no chunk falls asleep by itself.
     /// </summary>
     private static AtmosWorld CreateEulerWorld(out AtmosSimulation simulation, out AtmosChunkHandle cold)
     {

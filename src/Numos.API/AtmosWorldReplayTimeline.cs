@@ -689,12 +689,12 @@ public sealed class AtmosWorldReplayTimeline
 }
 
 /// <summary>
-///     Puts a kept checkpoint of the complete world together with its digest.
+///     Holds a kept checkpoint of the full world and its digest.
 /// </summary>
-/// <param name="Checkpoint">The immutable continuation state of the complete world.</param>
+/// <param name="Checkpoint">The immutable continuation state of the full world.</param>
 /// <param name="Hash">
-///     The digest of <paramref name="Checkpoint" />. The timeline calculates it one time, when it keeps the checkpoint,
-///     so it is not necessary for readers to calculate the digest of the checkpoint again.
+///     The digest of <paramref name="Checkpoint" />. The timeline calculates it one time, when it keeps the checkpoint.
+///     Thus, readers do not calculate the digest of the checkpoint again.
 /// </param>
 public sealed record AtmosWorldReplayVerificationPoint(
     AtmosWorldCheckpoint Checkpoint,

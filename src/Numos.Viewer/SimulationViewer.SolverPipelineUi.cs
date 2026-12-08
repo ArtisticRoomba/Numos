@@ -241,8 +241,8 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the "Solver state" section: the stage's <c>[NumosSerialize]</c> members, with an editor for each one
-    ///     that a tool can write. With <c>always</c> the section shows while the state loads and for a stage without
-    ///     state. Otherwise it appears only once the stage has members.
+    ///     that a tool can write. If <c>always</c> is true, the section shows while the state loads and for a stage
+    ///     without state. If <c>always</c> is false, the section shows only when the stage has members.
     /// </summary>
     private void RenderSolverState(string stage, bool inspecting, bool always)
     {

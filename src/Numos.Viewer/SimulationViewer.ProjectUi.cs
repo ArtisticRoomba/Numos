@@ -43,8 +43,8 @@ public partial class SimulationViewer
     /// <summary>
     ///     Draws the "Push gas out" checkbox for <see cref="ProjectDocument.PushGasOut" />.
     /// </summary>
-    /// <param name="id">The ImGui id suffix, unique among the checkbox's places in one window.</param>
-    /// <returns>Whether the user toggled it.</returns>
+    /// <param name="id">The ImGui id suffix. It must be unique for each position of the checkbox in one window.</param>
+    /// <returns><see langword="true" /> if the user changed the checkbox.</returns>
     private bool DrawPushGasOutCheckbox(string id)
     {
         bool changed = ImGui.Checkbox($"{Locale.GetString("push-gas-out")}##push-gas-out-{id}", ref _document.PushGasOut);
@@ -53,7 +53,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws <see cref="DrawPushGasOutCheckbox" /> after the last item, or on the next line when it does not fit.
+    ///     Draws <see cref="DrawPushGasOutCheckbox" /> after the last item, or on the next line when there is no space
+    ///     for it.
     /// </summary>
     /// <inheritdoc cref="DrawPushGasOutCheckbox" />
     private bool DrawPushGasOutCheckboxSameLine(string id)
@@ -199,8 +200,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Picks the catalog layout that fills the stage list of a new project. The Solvers properties change the
-    ///     stages afterwards.
+    ///     Draws the combo that selects the catalog layout for the stage list of a new project. Later, the Solvers
+    ///     properties change the stages.
     /// </summary>
     private void RenderLayoutCombo()
     {
@@ -600,7 +601,7 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Lists the gas definition and each member of each component the gas holds, one per line.
+    ///     Lists the gas definition and each member of each component of the gas, one item on each line.
     /// </summary>
     private string FormatGasDetails(int gasId, GasProperties gas)
     {
@@ -632,13 +633,13 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws one section per component with a remove button and an editor per member, then a combo that adds a
-    ///     registered component the gas lacks.
+    ///     Draws one section for each component, with a remove button and an editor for each member. Then it draws a
+    ///     combo that adds a registered component that the gas does not have.
     /// </summary>
     /// <param name="gasId">The registered gas, or <see cref="NewGasId" /> for the add-gas form.</param>
-    /// <param name="components">The components the gas holds.</param>
-    /// <param name="inspecting">Whether editing is blocked.</param>
-    /// <returns>Whether an edit was made.</returns>
+    /// <param name="components">The components that the gas has.</param>
+    /// <param name="inspecting"><see langword="true" /> if editing is blocked.</param>
+    /// <returns><see langword="true" /> if the method made an edit.</returns>
     private bool RenderGasComponents(int gasId, IReadOnlyList<WorkbenchComponentState> components, bool inspecting)
     {
         var draft = _document.Gas;

@@ -7,8 +7,8 @@ namespace Numos.CoreSim.IntegrationTests;
 public sealed class NeighborKindMappingTests
 {
     /// <summary>
-    ///     <c>AtmosSolverChunk.ResolveNeighbors</c> casts its public kind span to the internal kind span without
-    ///     a copy, so every pair of members must share a value, and the types must share a size.
+    ///     <c>AtmosSolverChunk.ResolveNeighbors</c> casts its public kind span to the internal kind span without a
+    ///     copy. Thus each pair of members must share a value, and the two types must share a size.
     /// </summary>
     [Test]
     public void AtmosVoxelNeighborKind_MatchesTheInternalNeighborKind()

@@ -11,7 +11,7 @@ namespace Numos.SimDrawer.Tests;
 ///     Gives hand-built snapshots the stored momentum that velocity derives from.
 /// </summary>
 /// <remarks>
-///     Code outside Numos cannot build the solver arrays of a snapshot, so the helper writes the momentum into a real
+///     Code outside Numos cannot build the solver arrays of a snapshot. Thus the helper writes the momentum into a real
 ///     simulation and copies the arrays from its snapshot.
 /// </remarks>
 internal static class VelocitySnapshots

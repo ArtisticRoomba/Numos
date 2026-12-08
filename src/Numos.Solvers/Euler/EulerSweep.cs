@@ -53,7 +53,7 @@ internal struct EulerFaceUpwind
 }
 
 /// <summary>
-///     Counts the repairs a sweep had to make, surfaced through <see cref="AtmosFlowDiagnostics" />.
+///     Counts the repairs that a sweep makes. <see cref="AtmosFlowDiagnostics" /> shows these counts.
 /// </summary>
 internal struct EulerSweepCounters
 {
@@ -63,52 +63,52 @@ internal struct EulerSweepCounters
 }
 
 /// <summary>
-///     One dimensionally split first-order Godunov sweep along a grid axis for one chunk, reading the chunk's
-///     read buffer (and its active neighbours' read buffers at chunk faces) and writing every active cell of its
+///     One dimensionally split first-order Godunov sweep along a grid axis for one chunk. It reads the read buffer of
+///     the chunk (and the read buffers of its active neighbours at chunk faces) and writes each active cell of its
 ///     write buffer.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Work is cut into pencil bundles. A bundle is a set of parallel lines that each march along the sweep
-///         axis: an X sweep takes one z-slab (the <c>H</c> rows of one <c>z</c>), a Y sweep takes one z-slab (the
-///         <c>W</c> columns of one <c>z</c>), and a Z sweep takes one y-sheet (the <c>W</c> columns of one
-///         <c>y</c>). Bundle data is stored march-major, so the cells and faces at one march position are
-///         contiguous. A bundle runs in three passes. The first solves every face of the bundle once into
-///         a scratch array. Interior faces inside a stretch of air go through
-///         <see cref="HllcFluxVector" />, which gives the same bits as <see cref="HllcFlux.Solve" />. The second
-///         updates the species of every air cell, one gas at a time, and sums the mixture as it goes. The third
-///         updates momentum and energy per cell and rebuilds its primitive state. Stretches of air at least one
-///         vector wide use <see cref="EulerCellKernel" /> for this, with the same bits as the scalar update. Each
-///         pass finds its stretches with <see cref="AirSpans" />, so a wall voxel takes only its own cells and
-///         faces off the vector path.
-///         Going gas by gas keeps one source row, one target row, and the two neighbour rows in hand for a whole
-///         bundle instead of looking them up again per cell.
+///         The sweep divides the work into pencil bundles. A bundle is a set of parallel lines that each go along the
+///         sweep axis: an X sweep uses one z-slab (the <c>H</c> rows of one <c>z</c>), a Y sweep uses one z-slab (the
+///         <c>W</c> columns of one <c>z</c>), and a Z sweep uses one y-sheet (the <c>W</c> columns of one <c>y</c>).
+///         The sweep stores bundle data march-major, so the cells and faces at one march position are adjacent in
+///         memory. A bundle runs in three passes. The first pass calculates the flux of each face of the bundle one
+///         time, into a scratch array. <see cref="HllcFluxVector" /> calculates the internal faces in a stretch of air,
+///         and gives the same bits as <see cref="HllcFlux.Solve" />. The second pass updates the species of each air
+///         cell, one gas at a time, and calculates the mixture sums at the same time. The third pass updates the
+///         momentum and energy of each cell and calculates its primitive state again. Stretches of air of one vector
+///         width or more use <see cref="EulerCellKernel" /> for this pass, with the same bits as the scalar update.
+///         Each pass finds its stretches with <see cref="AirSpans" />, so a wall voxel removes only its own cells and
+///         faces from the vector path. When the pass goes gas by gas, it keeps one source row, one target row, and the
+///         two neighbour rows ready for all of the bundle. It does not find them again for each cell.
 ///     </para>
 ///     <para>
-///         A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> solves every face one at a time, in
-///         <see cref="SolveRestrictedFace" />, because a partly open face gives its two cells different normal
-///         momentum rates. The species and cell passes keep their vector kernels. The cell update reads the upper
-///         cell's rate from <see cref="EulerCellRun.FaceNormalUpper" />.
+///         A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> calculates each face one at a time, in
+///         <see cref="SolveRestrictedFace" />, because a face that is not fully open gives its two cells different
+///         normal momentum rates. The species and cell passes keep their vector kernels. The cell update reads the
+///         upper cell's rate from <see cref="EulerCellRun.FaceNormalUpper" />.
 ///     </para>
 ///     <para>
-///         A face shared with an active neighbouring chunk is solved by both chunks from identical inputs: each
-///         side projects the same two <see cref="EulerCellState" />s (its own from its read buffer, the other from
-///         the neighbour's read buffer, never recomputed from the neighbour's channels) and calls
-///         <see cref="HllcFlux.Solve" /> with the lower-coordinate cell on the left. The two evaluations are the
-///         same bits and each side applies its own <c>F_right − F_left</c>, which is what makes a two-chunk run
-///         bitwise equal to the same tube in one chunk. A face into a chunk that is not active this sweep is a
-///         wall, and the sweep raises an activation request for it. A wall is exact while the neighbour is at
-///         rest at the same pressure: the wall flux is then <c>p</c>, the same as the interior flux of a gas at
-///         rest, and the mass flux is zero either way.
+///         The two chunks calculate a face shared with an active neighbouring chunk from the same inputs. Each side
+///         projects the same two <see cref="EulerCellState" />s (its own from its read buffer, the other from the read
+///         buffer of the neighbour, not calculated again from the channels of the neighbour). Then it calls
+///         <see cref="HllcFlux.Solve" /> with the lower-coordinate cell on the left. The two calculations give the same
+///         bits, and each side applies its own <c>F_right − F_left</c>. This makes a two-chunk run bitwise equal to the
+///         same tube in one chunk. A face into a chunk that is not active this sweep is a wall. The sweep sets a wake
+///         request for that chunk only when <see cref="WakesNeighbor" /> is true for the face. A wall is accurate while
+///         the neighbour is at rest at the same pressure. Then the wall flux is <c>p</c>, the same as the internal flux
+///         of a gas at rest, and the mass flux is zero in the two cases.
 ///     </para>
 ///     <para>
-///         Determinism rests on three things. A cell's update is a two-term difference of the rates of its own two
-///         faces, each rate computed from read buffers no sweep writes, so the order pencils run in, or which worker
-///         runs them, cannot change a result. Mixture sums run in the workspace's ascending gas list, because the
-///         second pass visits the gases in that order. Nothing uses <see cref="MathF.FusedMultiplyAdd" /> or any call
-///         whose rounding is platform dependent beyond what <see cref="HllcFlux" /> already documents. Each pencil
-///         writes its maximum signal speed and repair counts into its own slot, and the tick thread reduces them with
-///         max and sum, which are order free.
+///         Three conditions keep the result deterministic. The update of a cell is a two-term difference of the rates
+///         of its two faces. The sweep calculates each rate from read buffers that no sweep writes. Thus, the order of
+///         the pencils, or the worker that runs them, cannot change a result. Mixture sums use the gas list of the
+///         workspace in increasing order, because the second pass reads the gases in that order. No code uses
+///         <see cref="MathF.FusedMultiplyAdd" /> or a call with platform-dependent rounding, other than the calls that
+///         <see cref="HllcFlux" /> gives in its documentation. Each pencil writes its maximum signal speed and repair
+///         counts into its own slot. The tick thread calculates the max and the sum of them, which do not change with
+///         the order.
 ///     </para>
 /// </remarks>
 internal static class EulerSweep
@@ -228,10 +228,10 @@ internal static class EulerSweep
         int innerRunCount = alongMarch ? lineCount : marchCount - 1;
         int innerRunLength = alongMarch ? marchCount - 1 : lineCount;
 
-        // Interior faces whose two cells share a stretch of air go through the vector kernel and are flagged. A
-        // stretch shorter than a vector runs through the spill buffer. Every other face is solved one at a time.
-        // The vector kernel assumes every air-to-air face is open, so a chunk with restricted faces solves every
-        // face one at a time.
+        // The vector kernel calculates the internal faces that have their two cells in one stretch of air, and the loop
+        // sets a flag for each of them. A stretch shorter than a vector runs through the spill buffer. The code
+        // calculates all other faces one at a time. The vector kernel uses the open flux for all air-to-air faces, so a
+        // chunk with restricted faces calculates each face one at a time.
         bool restricted = workspace.RestrictedFaces;
         bool vectorFaces = !restricted && HllcFluxVector.Enabled && !settings.AllMachCorrection;
         bool[] vectorFace = scratch.VectorFace;
@@ -593,21 +593,22 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Classifies and solves the face between a lower-coordinate cell and the next cell along the axis, in a
-    ///     chunk without <see cref="EulerChunkWorkspace.RestrictedFaces" />.
+    ///     Finds the type of the face between a lower-coordinate cell and the next cell along the axis and calculates
+    ///     its flux, in a chunk without <see cref="EulerChunkWorkspace.RestrictedFaces" />.
     /// </summary>
     /// <param name="workspace">The chunk's workspace, for the face masks and neighbour slots.</param>
     /// <param name="read">The buffer the sweep reads cell states from.</param>
     /// <param name="axis">The sweep axis, which is the face normal.</param>
-    /// <param name="lowerIndex">The lower cell, or -1 outside the chunk.</param>
-    /// <param name="upperIndex">The upper cell, or -1 outside the chunk.</param>
-    /// <param name="faceArea">Area of one voxel face.</param>
+    /// <param name="lowerIndex">The lower cell, or -1 if it is not in the chunk.</param>
+    /// <param name="upperIndex">The upper cell, or -1 if it is not in the chunk.</param>
+    /// <param name="faceArea">The area of one voxel face.</param>
     /// <param name="settings">The stage's settings.</param>
     /// <param name="scratch">The worker's scratch, which receives the face's rates and upwind cell.</param>
-    /// <param name="face">Index of the face in the scratch face arrays.</param>
+    /// <param name="face">The index of the face in the scratch face arrays.</param>
     /// <remarks>
-    ///     Without restricted faces every air-to-air face inside the chunk is open, so two air cells share one flux.
-    ///     Every other face is one-sided and goes to <see cref="SolveOneSided{TFaces}" />.
+    ///     Without restricted faces, all air-to-air faces in the chunk are open, so two air cells use one flux. A face
+    ///     with one air cell is one-sided and goes to <see cref="SolveOneSided{TFaces}" />. A face with no air cell
+    ///     gets no flux.
     /// </remarks>
     private static void SolveFace(
         EulerChunkWorkspace workspace, EulerChunkState read, int axis,
@@ -644,24 +645,24 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Classifies and solves the face between a lower-coordinate cell and the next cell along the axis, in a
-    ///     chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" />. Writes the normal momentum rate of both
-    ///     sides, <see cref="BundleScratch.FaceNormal" /> for the lower cell and
-    ///     <see cref="BundleScratch.FaceNormalUpper" /> for the upper one.
+    ///     Finds the type of the face between a lower-coordinate cell and the next cell along the axis and calculates
+    ///     its flux, in a chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" />. The method writes the normal
+    ///     momentum rate of the two sides: <see cref="BundleScratch.FaceNormal" /> for the lower cell and
+    ///     <see cref="BundleScratch.FaceNormalUpper" /> for the upper cell.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A face with factor <c>k</c> is split by area. The part <c>k·A</c> is open and takes the two-sided flux.
-    ///         The part <c>(1 − k)·A</c> is a wall, and each side takes the wall flux of its own cell over it, as it
-    ///         would against a solid voxel. The wall flux carries no mass, species, tangential momentum or energy,
-    ///         so those cross only through the open part and both cells see the same rate. Only the normal momentum
-    ///         differs, because each side pushes on the wall with its own pressure.
+    ///         The method divides a face with factor <c>k</c> by area. The part <c>k·A</c> is open and gets the
+    ///         two-sided flux. The part <c>(1 − k)·A</c> is a wall. Each side gets the wall flux of its own cell on
+    ///         that part, as against a solid voxel. The wall flux moves no mass, species, tangential momentum, or
+    ///         energy. Thus, these go across only through the open part, and the two cells get the same rate. Only the
+    ///         normal momentum is different, because each side pushes on the wall with its own pressure.
     ///         <see cref="SplitNormalMomentum" /> adds the two parts for each side.
     ///     </para>
     ///     <para>
-    ///         <c>k = 1</c> takes the path of <see cref="SolveFace" /> exactly, so a face that the restriction does
-    ///         not reach gives the bits of an open chunk. <c>k = 0</c> is a wall on each side and solves no open
-    ///         flux. A one-sided face writes the same rate to both arrays.
+    ///         <c>k = 1</c> uses the same path as <see cref="SolveFace" />, so a face that the restriction does not
+    ///         change gives the bits of an open chunk. <c>k = 0</c> is a wall on each side, and the method calculates
+    ///         no open flux. For a one-sided face, the method writes the same rate to the two arrays.
     ///     </para>
     /// </remarks>
     /// <inheritdoc cref="SolveFace" path="/param" />
@@ -733,39 +734,41 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Solves the face of an air cell whose other side is not an air cell of this chunk: an air cell of the
-    ///     neighbouring chunk, a void, or a wall.
+    ///     Calculates the flux of the face of an air cell when the other side is not an air cell of this chunk: an air
+    ///     cell of the neighbouring chunk, a void, or a wall.
     /// </summary>
     /// <param name="workspace">The chunk's workspace.</param>
     /// <param name="read">This chunk's read buffer.</param>
     /// <param name="axis">The sweep axis.</param>
     /// <param name="cellIndex">The air cell.</param>
-    /// <param name="direction">The direction slot of the face, seen from the cell.</param>
-    /// <param name="faceArea">Area of one voxel face.</param>
+    /// <param name="direction">The direction slot of the face, from the side of the cell.</param>
+    /// <param name="faceArea">The area of one voxel face.</param>
     /// <param name="settings">The stage's settings.</param>
     /// <param name="scratch">The worker's scratch, which receives the face's rates and upwind cell.</param>
-    /// <param name="face">Index of the face in the scratch face arrays.</param>
+    /// <param name="face">The index of the face in the scratch face arrays.</param>
     /// <remarks>
     ///     <para>
-    ///         An open bit on a face that reaches here means the face leaves the chunk into an air voxel of a
-    ///         registered neighbour. If that neighbour has a workspace this sweep, the face is the shared-face
-    ///         Riemann problem described on the class, with the lower global coordinate on the left regardless of
-    ///         which chunk this is. Otherwise the face is a wall for this sweep, and the neighbour is requested for
-    ///         activation when the pressures differ by more than <see cref="EulerFlowConfig.WakePressureDelta" /> or
-    ///         this cell moves normal to the face faster than <see cref="EulerFlowConfig.WakeSpeed" />. Slower
-    ///         motion reflects off the wall and carries no gas into the neighbour. The neighbour's pressure is its live <see cref="AtmosSolverChunk.Pressure" />, which nothing writes while
-    ///         the chunk has no workspace, and its momentum is zero by invariant.
+    ///         If a face that gets to this method has an open bit, the face goes out of the chunk into an air voxel of
+    ///         a registered neighbour. If that neighbour has a workspace in this sweep, the face is the shared-face
+    ///         Riemann problem in the class remarks. The lower global coordinate is on the left in the two chunks. If
+    ///         the neighbour has no workspace, the face is a wall for this sweep. The sweep sets a wake request for the
+    ///         neighbour when the pressure difference is more than <see cref="EulerFlowConfig.WakePressureDelta" />, or
+    ///         when this cell moves normal to the face faster than <see cref="EulerFlowConfig.WakeSpeed" />. The wall
+    ///         sends slower movement back, and no gas goes into the neighbour. The neighbour's pressure is its live
+    ///         <see cref="AtmosSolverChunk.Pressure" />, which no code writes while the chunk has no workspace. Its
+    ///         momentum is zero by invariant.
     ///     </para>
     ///     <para>
-    ///         Gas that crosses into a void cell is gone. The void cell is never updated. A trace cell presents as
-    ///         the vacuum state, so the face is an expansion into vacuum and the trace cell can only receive.
+    ///         The simulation removes gas that goes into a void cell. The sweep does not update the void cell. A trace
+    ///         cell has the vacuum state, so the face is an expansion into vacuum and the trace cell can only receive
+    ///         gas.
     ///     </para>
     ///     <para>
-    ///         Under <see cref="RestrictedFaces" />, a face into an active neighbour or a void with factor
-    ///         <c>k &lt; 1</c> is split by area as <see cref="SolveRestrictedFace" /> describes. The neighbour's own
-    ///         sweep reads the same <c>k</c> and solves the same open flux, so the mass, species and energy that
-    ///         cross the chunk face still match bit for bit. A face into an inactive neighbour is a wall whatever
-    ///         its factor.
+    ///         With <see cref="RestrictedFaces" />, if a face into an active neighbour or a void has a factor <c>k &lt;
+    ///         1</c>, the method divides it by area as in <see cref="SolveRestrictedFace" />. The sweep of the
+    ///         neighbour reads the same <c>k</c> and calculates the same open flux, so the mass, species, and energy
+    ///         that go across the chunk face agree bit for bit. A face into a neighbour that is not active is a wall
+    ///         for all factors.
     ///     </para>
     /// </remarks>
     private static void SolveOneSided<TFaces>(
@@ -864,28 +867,29 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Solves the row of faces between a chunk-boundary row of a Y or Z bundle and the facing row of the active
-    ///     neighbour chunk with <see cref="HllcFluxVector" />, if every face of the row is an open air-to-air face.
+    ///     Calculates the row of faces between a chunk-boundary row of a Y or Z bundle and the facing row of the active
+    ///     neighbour chunk with <see cref="HllcFluxVector" />, if all faces of the row are open air-to-air faces.
     /// </summary>
     /// <param name="workspace">The chunk's workspace.</param>
     /// <param name="read">This chunk's read buffer.</param>
     /// <param name="scratch">The worker's scratch.</param>
     /// <param name="axis">The sweep axis, 1 for Y or 2 for Z.</param>
-    /// <param name="selfFirst">Voxel index of the first cell of this chunk's boundary row.</param>
-    /// <param name="count">Number of faces in the row, which is the chunk width.</param>
+    /// <param name="selfFirst">The voxel index of the first cell of this chunk's boundary row.</param>
+    /// <param name="count">The number of faces in the row, which is the chunk width.</param>
     /// <param name="march">0 for the lower boundary of the bundle, or the march count for the upper one.</param>
-    /// <param name="faceArea">Area of one voxel face.</param>
-    /// <param name="neighborFirst">Voxel index of the first facing cell in the neighbour's read buffer.</param>
+    /// <param name="faceArea">The area of one voxel face.</param>
+    /// <param name="neighborFirst">The voxel index of the first facing cell in the neighbour's read buffer.</param>
     /// <returns>
-    ///     <see langword="true" /> if the row is solved. <see langword="false" /> leaves every face of the row to
-    ///     <see cref="SolveFace" />, which also raises the wake requests of faces into an inactive neighbour.
+    ///     <see langword="true" /> if the method calculated the row. If it returns <see langword="false" />,
+    ///     <see cref="SolveFace" /> calculates each face of the row and also sets the wake requests of faces into a
+    ///     neighbour that is not active.
     /// </returns>
     /// <remarks>
-    ///     The row takes the path of <see cref="SolveOneSided{TFaces}" /> for an active neighbour: the
-    ///     lower-coordinate cell is on the left, the neighbour's cell comes from its read buffer, and an upwind cell
-    ///     on the neighbour's side is named by side and index. The neighbour has a workspace, so no wake request can
-    ///     come from this row. A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> never calls it,
-    ///     because a face of the row can be partly open.
+    ///     The row uses the path of <see cref="SolveOneSided{TFaces}" /> for an active neighbour. The lower-coordinate
+    ///     cell is on the left, the cell of the neighbour is from its read buffer, and the upwind cell on the side of
+    ///     the neighbour has a side and an index. The neighbour has a workspace, so this row cannot set a wake request.
+    ///     A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> does not call this method, because a face of
+    ///     the row can have a factor less than 1.
     /// </remarks>
     private static bool SolveEdgeRow(
         EulerChunkWorkspace workspace, EulerChunkState read, BundleScratch scratch, int axis, int selfFirst,
@@ -1098,11 +1102,11 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Stores a one-sided face with factor <paramref name="faceFactor" />: the open flux over <c>k·A</c> and the
-    ///     wall flux of <paramref name="cell" /> over <c>(1 − k)·A</c>.
+    ///     Stores a one-sided face with factor <paramref name="faceFactor" />: the open flux on <c>k·A</c> and the wall
+    ///     flux of <paramref name="cell" /> on <c>(1 − k)·A</c>.
     /// </summary>
     /// <remarks>
-    ///     <c>k = 1</c> stores the open flux alone, with the bits of <see cref="Store" />.
+    ///     For <c>k = 1</c>, the method stores only the open flux, with the bits of <see cref="Store" />.
     /// </remarks>
     private static void StorePorous(
         in EulerFaceFlux open, EulerUpwindSide upwindSide, int upwindIndex, in EulerFaceState cell, bool cellIsLeft,
@@ -1121,18 +1125,19 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Adds the normal momentum rate of one side of a partly open face, in newtons: the open flux over
-    ///     <paramref name="openArea" /> and the side's wall flux over the rest of <paramref name="faceArea" />.
+    ///     Adds the normal momentum rate of one side of a face that is not fully open, in newtons: the open flux on
+    ///     <paramref name="openArea" /> and the wall flux of the side on the remaining part of
+    ///     <paramref name="faceArea" />.
     /// </summary>
     /// <param name="open">The normal momentum flux of the open part, in pascals.</param>
     /// <param name="wall">The wall flux of the side's own cell, in pascals.</param>
-    /// <param name="faceArea">The area <c>A</c> of the whole face.</param>
-    /// <param name="openArea">The open area <c>k·A</c>, as the caller passes it to <see cref="Store" />.</param>
+    /// <param name="faceArea">The area <c>A</c> of the full face.</param>
+    /// <param name="openArea">The open area <c>k·A</c>, as the caller gives it to <see cref="Store" />.</param>
     /// <remarks>
     ///     The sum is <c>wall·A + (open − wall)·k·A</c>. Gas at rest has <c>open = wall = p</c> bitwise, so the
-    ///     second term is exactly 0 and the rate has the bits of an open face, <c>p·A</c>. Do not write it as
-    ///     <c>open·k·A + wall·(1 − k)·A</c>, because the two products round on their own and can miss <c>p·A</c> by
-    ///     an ulp. That gives resting gas momentum, so a uniform chunk never keeps its bits.
+    ///     second term is 0 and the rate has the bits of an open face, <c>p·A</c>. Do not write it as <c>open·k·A +
+    ///     wall·(1 − k)·A</c>, because each of the two products rounds, and the sum can be one ulp different from
+    ///     <c>p·A</c>. That gives momentum to gas at rest, so a chunk with a constant state does not keep its bits.
     /// </remarks>
     internal static Newton SplitNormalMomentum(Pascal open, Pascal wall, SquareMetre faceArea, SquareMetre openArea)
     {
@@ -1258,7 +1263,7 @@ internal static class EulerSweep
         public Newton[] FaceNormal = [];
 
         /// <summary>
-        ///     The normal momentum rate of each face as its upper cell takes it. Only a chunk with
+        ///     The normal momentum rate of each face, as the upper cell of the face gets it. Only a chunk with
         ///     <see cref="EulerChunkWorkspace.RestrictedFaces" /> writes it.
         /// </summary>
         public Newton[] FaceNormalUpper = [];

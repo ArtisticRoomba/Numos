@@ -3,7 +3,8 @@ using Numos.CoreSim.State;
 namespace Numos.CoreSim.Replay;
 
 /// <summary>
-///     A <see cref="BinaryReader" /> over replay payloads that also carries what decoding them needs from the host.
+///     A <see cref="BinaryReader" /> on replay payloads. It also holds the host registries that the payload readers
+///     need.
 /// </summary>
 /// <remarks>
 ///     The generator writes each operation reader with a fixed <c>(BinaryReader, int maxStringBytes)</c> shape. Thus,

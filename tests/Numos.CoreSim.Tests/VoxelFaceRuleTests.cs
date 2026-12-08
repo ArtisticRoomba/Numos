@@ -5,8 +5,8 @@ using Numos.Maths;
 namespace Numos.CoreSim.Tests;
 
 /// <summary>
-///     The face rule on chunk data, and the in-chunk neighbour resolution that applies its blocked faces. Each test uses
-///     a 4x1x1 row of voxels and checks the face between x = 1 and x = 2 (slot 1 from x = 1, slot 0 from x = 2).
+///     The face rule on chunk data, and the in-chunk neighbour resolution that applies its blocked faces. Each test
+///     uses a 4x1x1 row of voxels and checks the face between x = 1 and x = 2 (slot 1 from x = 1, slot 0 from x = 2).
 /// </summary>
 [TestFixture]
 public sealed class VoxelFaceRuleTests

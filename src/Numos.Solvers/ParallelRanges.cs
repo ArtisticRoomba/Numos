@@ -4,11 +4,11 @@ using Numos.API;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Runs one item of a <see cref="ParallelRanges.Run{TAction}" /> phase over a contiguous run of indices.
+///     Runs one item of a <see cref="ParallelRanges.Run{TAction}" /> phase on a run of adjacent indices.
 /// </summary>
 /// <remarks>
-///     An item opens its chunk view and takes its spans once, then loops over the run. A per-index item could not keep
-///     the spans, because a ref struct cannot be a field of an <see cref="IAtmosParallelAction" />.
+///     An item opens its chunk view and gets its spans one time. Then it does a loop on the run. An item for each index
+///     cannot keep the spans, because a ref struct cannot be a field of an <see cref="IAtmosParallelAction" />.
 /// </remarks>
 internal interface IParallelRangeAction
 {
@@ -19,24 +19,24 @@ internal interface IParallelRangeAction
 }
 
 /// <summary>
-///     Splits a per-index phase into the runs that the scheduler would hand out one at a time.
+///     Splits a per-index phase into the runs that the scheduler gives to the workers one at a time.
 /// </summary>
 internal static class ParallelRanges
 {
     /// <summary>
-    ///     The scheduler's target number of runs per worker. The test table <c>HelperCopyTables</c> pins it and the
-    ///     default of <c>ParallelPhase.GrainsPerWorker</c> to the same value.
+    ///     The scheduler's target number of runs for each worker. The test table <c>HelperCopyTables</c> makes sure
+    ///     that it and the default of <c>ParallelPhase.GrainsPerWorker</c> have the same value.
     /// </summary>
     internal const int RunsPerWorker = 4;
 
     /// <summary>
-    ///     Runs <paramref name="count" /> indices and returns after every one has finished.
+    ///     Runs <paramref name="count" /> indices and returns when all of them are completed.
     /// </summary>
     /// <remarks>
     ///     A run holds <c>max(1, count / (WorkerCount · 4))</c> indices, the grain that <see cref="AtmosParallel" />
-    ///     gives a phase of <paramref name="count" /> items. Each index is still visited exactly once, so an action
-    ///     whose indices write only their own outputs gives the same result for any worker count. With one worker, or
-    ///     one index, the caller runs every index in one run.
+    ///     gives a phase of <paramref name="count" /> items. The method runs each index one time only. Thus, if the
+    ///     indices of an action write only their own outputs, the result is the same for all worker counts. With one
+    ///     worker, or one index, the caller runs all indices in one run.
     /// </remarks>
     internal static void Run<TAction>(int count, TAction action)
         where TAction : struct, IParallelRangeAction

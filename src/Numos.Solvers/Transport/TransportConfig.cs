@@ -6,15 +6,16 @@ using Numos.Solvers.Euler;
 namespace Numos.Solvers.Transport;
 
 /// <summary>
-///     Holds the settings and per-gas properties that the transport and thermal stages read. The class takes them from
-///     one <see cref="AtmosConfigSnapshot" />, its <see cref="GasTransportConfig" /> and <see cref="ThermalConfig" />,
-///     and its <see cref="GasTransportProperties" /> and <see cref="GasPhaseChange" /> components.
+///     Holds the settings and per-gas properties that the transport and thermal stages read. The class gets them
+///     from one <see cref="AtmosConfigSnapshot" />, its <see cref="EulerFlowConfig" />,
+///     <see cref="GasTransportConfig" />, and <see cref="ThermalConfig" />, and its
+///     <see cref="GasTransportProperties" /> and <see cref="GasPhaseChange" /> components.
 /// </summary>
 /// <remarks>
 ///     The per-gas reads of the snapshot copy each field of <see cref="GasProperties" />, so the stages read the molar
-///     mass table here. The molar masses are the values that the snapshot stores, so a stage rounds the same way as one
-///     that reads the snapshot. The diffusion and condensation tables hold the component values after the checks of
-///     this class. Heat capacities and the pressure law come from the snapshot itself.
+///     mass table here. The molar masses are the values that the snapshot stores, so a stage gets the same
+///     rounding as a stage that reads the snapshot. The diffusion and condensation tables hold the component values
+///     after the checks of this class. The heat capacities and the pressure law are from the snapshot.
 /// </remarks>
 internal sealed class TransportConfig
 {
@@ -72,7 +73,7 @@ internal sealed class TransportConfig
     }
 
     /// <summary>
-    ///     Gets the configuration that the table was built from.
+    ///     Gets the configuration that the constructor built the table from.
     /// </summary>
     internal AtmosConfigSnapshot Source { get; }
 
@@ -93,9 +94,6 @@ internal sealed class TransportConfig
 
     internal int GasPropertyCount { get; }
 
-    /// <summary>
-    ///     Gets <see cref="AtmosConfigSnapshot.MolarHeatCapacitiesAtConstantVolume" />.
-    /// </summary>
     internal ReadOnlySpan<JoulePerMoleKelvin> HeatCapacities => Source.MolarHeatCapacitiesAtConstantVolume;
 
     /// <summary>
@@ -131,8 +129,8 @@ internal sealed class TransportConfig
     internal Scalar CondensationRateFactor { get; }
 
     /// <summary>
-    ///     Returns the table for <paramref name="config" />, and builds a new one when <paramref name="cache" /> holds
-    ///     another configuration's.
+    ///     Returns the table for <paramref name="config" />, and builds a new one when <paramref name="cache" />
+    ///     contains the table of a different configuration.
     /// </summary>
     internal static TransportConfig Get(ref TransportConfig? cache, AtmosConfigSnapshot config)
     {
@@ -143,13 +141,13 @@ internal sealed class TransportConfig
     }
 
     /// <summary>
-    ///     Returns a stored temperature, or <see cref="DefaultTemperatureFallback" /> when it is not finite and positive,
-    ///     as <see cref="AtmosConfigSnapshot.GetValidatedTemp" /> does.
+    ///     Returns a stored temperature, or <see cref="DefaultTemperatureFallback" /> when it is not finite and
+    ///     positive, as <see cref="AtmosConfigSnapshot.GetValidatedTemp" /> does.
     /// </summary>
     /// <remarks>
-    ///     The rule is a copy, because a call through <see cref="Source" /> adds a load and a null check to every
-    ///     voxel. Instruction counts of the thermal and legacy stages rose 0.1% to 0.35% with that call.
-    ///     <c>TransportConfigTests</c> pins the copy to the snapshot.
+    ///     The rule is a copy, because a call through <see cref="Source" /> adds a load and a null check for each
+    ///     voxel. With that call, the instruction counts of the thermal and legacy stages increased by 0.1% to 0.35%.
+    ///     <c>TransportConfigTests</c> makes sure that the copy agrees with the snapshot.
     /// </remarks>
     internal Kelvin GetValidatedTemp(Kelvin storedTemperature)
     {
@@ -157,7 +155,7 @@ internal sealed class TransportConfig
     }
 
     /// <summary>
-    ///     Gets the molar mass of a gas. A gas outside the registry gets the reference molar mass.
+    ///     Gets the molar mass of a gas. A gas that is not in the registry receives the reference molar mass.
     /// </summary>
     internal KilogramPerMole GetMolarMass(int gasId)
     {
@@ -165,8 +163,8 @@ internal sealed class TransportConfig
     }
 
     /// <summary>
-    ///     Gets the <see cref="TransportPhysics.GrahamFactor" /> of a gas against the reference molar mass. A gas
-    ///     outside the registry gets 1.
+    ///     Gets the <see cref="TransportPhysics.GrahamFactor" /> of a gas against the reference molar mass. A gas that
+    ///     is not in the registry receives 1.
     /// </summary>
     [return: Quantity("dimensionless")]
     internal Scalar GetGrahamFactor(int gasId)
@@ -175,8 +173,8 @@ internal sealed class TransportConfig
     }
 
     /// <summary>
-    ///     Returns <see cref="AtmosConfigSnapshot.GetMolarHeatCapacityAtConstantVolume" />, which gives a gas outside
-    ///     the registry the configured default.
+    ///     Returns <see cref="AtmosConfigSnapshot.GetMolarHeatCapacityAtConstantVolume" />, which gives a gas that
+    ///     is not in the registry the configured default.
     /// </summary>
     internal JoulePerMoleKelvin GetMolarHeatCapacityAtConstantVolume(int gasId)
     {
@@ -184,7 +182,8 @@ internal sealed class TransportConfig
     }
 
     /// <summary>
-    ///     Gets the diffusion coefficient of a gas. A gas outside the registry gets the configured default.
+    ///     Gets the diffusion coefficient of a gas. A gas that is not in the registry receives the configured
+    ///     default.
     /// </summary>
     internal SquareMetrePerSecond GetDiffusionCoefficient(int gasId)
     {
@@ -195,8 +194,9 @@ internal sealed class TransportConfig
     ///     Gets the condensation properties of a gas when the <c>thermodynamics</c> stage condenses it.
     /// </summary>
     /// <returns>
-    ///     <see langword="false" /> for a gas outside the registry and for a gas whose <see cref="GasPhaseChange" />
-    ///     is missing, disabled, or has a boiling point or enthalpy that is not finite and positive.
+    ///     <see langword="false" /> for a gas that is not in the registry, and for a gas with a
+    ///     <see cref="GasPhaseChange" /> that is missing or disabled, or that has a boiling point or enthalpy that
+    ///     is not finite and positive.
     /// </returns>
     internal bool TryGetCondensingGas(int gasId, out CondensingGasProperties properties)
     {
@@ -215,7 +215,7 @@ internal sealed class TransportConfig
 ///     Holds the values of a condensing gas that the phase-change solve reads.
 /// </summary>
 /// <param name="Condenses">
-///     <see langword="true" /> if the gas passed the checks of <see cref="TransportConfig.TryGetCondensingGas" />.
+///     <see langword="true" /> if <see cref="TransportConfig.TryGetCondensingGas" /> accepts the gas.
 /// </param>
 /// <param name="MolarEnthalpyOfVaporization">The <see cref="GasPhaseChange.MolarEnthalpyOfVaporization" />.</param>
 /// <param name="InverseBoilingPoint">

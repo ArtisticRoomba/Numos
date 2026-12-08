@@ -167,7 +167,7 @@ internal sealed partial class HeadlessOperations
         return value.ValueKind == JsonValueKind.Undefined ? throw Missing("value") : StateValueJson.ToText(value, "value");
     }
 
-    // A bound at double.MinValue or double.MaxValue only rules out infinity, so the response leaves it out.
+    // A bound at double.MinValue or double.MaxValue rejects only infinity, so the response does not include it.
     private static StateMemberInfo MemberInfo(WorkbenchStateMember member)
     {
         double? minimum = member.Minimum is { } low && low > double.MinValue ? low : null;

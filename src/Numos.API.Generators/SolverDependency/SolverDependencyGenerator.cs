@@ -18,9 +18,9 @@ namespace Numos.API.Generators.SolverDependency;
 ///         is inferred from its <c>[SolverDependency]</c> properties. It can also be in metadata.
 ///     </para>
 ///     <para>
-///         Every check runs in the attribute transform, which sees one property at a time. The grouping step after
-///         <c>Collect</c> splits diagnostics from one location-free model per type, so a file is only rewritten when that
-///         type's output changes.
+///         Each check runs in the attribute transform, which sees one property at a time. The grouping step after
+///         <c>Collect</c> keeps the diagnostics apart from one location-free model for each type. Thus the generator
+///         writes a file again only when the output of that type changes.
 ///     </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]

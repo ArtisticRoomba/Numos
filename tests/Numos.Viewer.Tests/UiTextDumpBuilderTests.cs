@@ -79,7 +79,7 @@ public sealed class UiTextDumpBuilderTests
     [Test]
     public void GlyphOffsets_AreRemoved_SoTheRunStartsAtThePen()
     {
-        // A lower-case glyph's quad starts below and right of the pen; the run rectangle uses the line top.
+        // A lower-case glyph's quad starts below and right of the pen. The run rectangle uses the line top.
         var builder = new UiTextDumpBuilder();
         builder.BeginList("w");
         builder.BeginCommand(WideClip);

@@ -518,8 +518,8 @@ public sealed class StateGeneratorTests
     }
 
     /// <summary>
-    ///     The registry's default for a configuration is what <c>new T()</c> builds, so the initializer passes a factory
-    ///     only where <c>new T()</c> compiles from outside the type and sets every required member.
+    ///     The registry's default for a configuration is what <c>new T()</c> builds. Thus the initializer gives a
+    ///     factory only where <c>new T()</c> compiles from outside the type and sets every required member.
     /// </summary>
     [Test]
     public void SolverConfigurationFactory_OnlyWhereNewTCompiles()

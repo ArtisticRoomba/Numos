@@ -128,9 +128,9 @@ public sealed class AtmosSolverCatalogTests
 
     /// <summary>
     ///     A checkpoint stores <see cref="Type.FullName" />, which for a generic type contains the assembly versions of
-    ///     its type arguments. A blank description shows as an empty line in tools, a stage with its own name in
-    ///     SharesIntervalWith does not get the mismatch warning, and a blank or repeated configuration key shows a
-    ///     configuration that is not there or shows one twice.
+    ///     its type arguments. A blank description shows as an empty line in tools. A stage with its own name in
+    ///     <c>SharesIntervalWith</c> does not get the mismatch warning. A blank or repeated configuration key shows a
+    ///     configuration that is not there, or shows one twice.
     /// </summary>
     [Test]
     public void Descriptor_RejectsAGenericType_BlankMetadata_AndASelfReference()

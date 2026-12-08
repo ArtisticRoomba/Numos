@@ -90,9 +90,9 @@ public sealed class AtmosSolverLifecycleTests
     }
 
     /// <summary>
-    ///     A writer opened after a sleep request of the same stage cancels the request when it changes the chunk, so the
-    ///     chunk cannot fall asleep with changes the stage made after it decided. This is the advection bug where
-    ///     diffusion wrote into a chunk that the sleep decision before it had put to sleep, and the mixing front froze.
+    ///     A writer opened after a sleep request of the same stage cancels the request when it changes the chunk. Thus
+    ///     the chunk cannot fall asleep with changes that the stage made after its decision. This is the advection bug
+    ///     where diffusion wrote into a chunk that the earlier sleep decision put to sleep, and the mixing front froze.
     ///     A writer that changes nothing leaves the request.
     /// </summary>
     [TestCase(true)]
@@ -121,9 +121,9 @@ public sealed class AtmosSolverLifecycleTests
     }
 
     /// <summary>
-    ///     A wake asked for on a worker waits until the outermost <see cref="AtmosParallel.Run{TAction}" /> returns. The
-    ///     code after the phase then sees the chunk awake whichever worker asked first, and a nested phase does not wake
-    ///     it while items of the outer phase can still run.
+    ///     A wake asked for on a worker waits until the outermost <see cref="AtmosParallel.Run{TAction}" /> returns.
+    ///     Then the code after the phase sees the chunk awake, whichever worker asked first. A nested phase does not
+    ///     wake it while items of the outer phase can still run.
     /// </summary>
     [Test]
     public void RequestWake_OnAWorker_WaitsForTheOutermostParallelRun()

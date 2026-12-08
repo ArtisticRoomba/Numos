@@ -35,10 +35,10 @@ internal sealed record SolverDependencyPropertyModel(
 /// <param name="Location">The property's identifier.</param>
 /// <param name="Diagnostics">Problems with the property itself.</param>
 /// <param name="TypeDiagnostics">
-///     Problems with the containing types and the base chain. The output step skips a diagnostic that an earlier
-///     property of the type already reported with the same arguments.
+///     Problems with the containing types and the base chain. The output step does not report a diagnostic again
+///     when an earlier property of the type gave it with the same arguments.
 /// </param>
-/// <param name="Hook">How the type's injection hook relates to its base classes.</param>
+/// <param name="Hook">How the injection hook of the type connects to its base classes.</param>
 internal sealed record SolverDependencyDeclaration(
     PartialTypeModel Type,
     SolverDependencyPropertyModel Property,

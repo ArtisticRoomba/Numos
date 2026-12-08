@@ -92,19 +92,19 @@ public sealed class AtmosReplayCheckOptions
     public bool CheckSecondWorld { get; init; } = true;
 
     /// <summary>
-    ///     Gets the worker limits that <see cref="AtmosReplayCheckKind.WorkerCount" /> runs the world at. The default is
-    ///     empty, which skips that check.
+    ///     Gets the worker limits that <see cref="AtmosReplayCheckKind.WorkerCount" /> runs the world at. The default
+    ///     is empty, and then that check does not run.
     /// </summary>
     /// <remarks>
     ///     <para>
     ///         For each count in order, the check builds a new world and runs it like the recorded run inside an
-    ///         <see cref="AtmosWorkerCountScope" />. It compares the state with the recorded run at each hashed tick and
-    ///         stops at the first count that differs. The recorded run uses the worker limit that is in effect when
-    ///         <see cref="AtmosReplayCheck.Run" /> starts.
+    ///         <see cref="AtmosWorkerCountScope" />. It compares the state with the recorded run at each hashed tick
+    ///         and stops at the first count with a different state. The recorded run uses the worker limit that is in
+    ///         effect when <see cref="AtmosReplayCheck.Run" /> starts.
     ///     </para>
     ///     <para>
-    ///         The worker limit is process-wide, so a check with worker counts must not run at the same time as another
-    ///         test that ticks a world.
+    ///         The worker limit is process-wide, so a check with worker counts must not run at the same time as a
+    ///         different test that runs the ticks of a world.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException">The value is <see langword="null" />.</exception>

@@ -84,7 +84,8 @@ public sealed class ChunkField<T>
     public bool ClearOnSleep => Descriptor.ClearOnSleep;
 
     /// <summary>
-    ///     Gets whether a chunk resets the whole array to default values when it wakes, also when it was already awake.
+    ///     Gets <see langword="true" /> if a chunk resets the whole array to default values when it wakes. A host wake
+    ///     of an awake chunk also resets it.
     /// </summary>
     /// <remarks>
     ///     <see cref="ChunkComponentAttribute.ClearOnWake" /> lists the events that wake a chunk.
@@ -119,8 +120,8 @@ public sealed class ChunkField<T>
     ///         </item>
     ///     </list>
     ///     <para>
-    ///         A fixed-length field keeps its values on these events. Vacuuming a whole chunk resets the whole array,
-    ///         including a fixed-length one.
+    ///         A fixed-length field keeps its values on these events. When a whole chunk becomes a vacuum, the whole
+    ///         array resets, and also a fixed-length one.
     ///     </para>
     /// </remarks>
     public bool ClearOnVacuum => Descriptor.ClearOnVacuum;
@@ -135,7 +136,7 @@ public sealed class ChunkField<T>
     ///     so it must stay stable across versions.
     /// </param>
     /// <param name="rollback">
-    ///     <see langword="true" /> to capture the field in checkpoints and state hashes and restore it on rollback;
+    ///     <see langword="true" /> to capture the field in checkpoints and state hashes and restore it on rollback.
     ///     <see langword="false" /> for scratch storage that starts empty after a restore.
     /// </param>
     /// <param name="length">
@@ -147,14 +148,14 @@ public sealed class ChunkField<T>
     ///     including through <see cref="AtmosSimulation.SleepChunk" />.
     /// </param>
     /// <param name="clearOnVacuum">
-    ///     <see langword="true" /> to reset values to default when gas is vacuumed away. A voxel's element of a
-    ///     per-voxel field resets when the voxel becomes a vacuum, or when a mixture write leaves it without gas. It
-    ///     also resets when a box edit clears the voxel's gas. A fixed-length field ignores these single-voxel events.
-    ///     Vacuuming a whole chunk resets any opted-in array.
+    ///     <see langword="true" /> to reset values to default when a voxel or chunk becomes a vacuum. A voxel's
+    ///     element of a per-voxel field resets when the voxel becomes a vacuum, or when a mixture write leaves it
+    ///     without gas. It also resets when a box edit clears the voxel's gas. A fixed-length field ignores these
+    ///     single-voxel events. When a whole chunk becomes a vacuum, each array that opts in resets.
     /// </param>
     /// <param name="clearOnWake">
-    ///     <see langword="true" /> to reset the whole array to default values when the chunk wakes, also when it was
-    ///     already awake. <see cref="ChunkComponentAttribute.ClearOnWake" /> lists the events that wake a chunk.
+    ///     <see langword="true" /> to reset the whole array to default values when the chunk wakes, and at a host wake
+    ///     of an awake chunk. <see cref="ChunkComponentAttribute.ClearOnWake" /> lists the events.
     /// </param>
     /// <returns>
     ///     The field for <paramref name="key" />. Repeated registrations of the same definition return the same
@@ -188,15 +189,18 @@ public sealed class ChunkField<T>
     ///     Finds the field registered under <paramref name="key" /> when its element type is <typeparamref name="T" />.
     /// </summary>
     /// <param name="key">The registered key.</param>
-    /// <param name="field">The field, or <see langword="null" /> when the method returns <see langword="false" />.</param>
+    /// <param name="field">
+    ///     The field, or <see langword="null" /> when the method returns <see langword="false" />.
+    /// </param>
     /// <returns>
     ///     <see langword="true" /> when a field is registered under <paramref name="key" /> with element type
     ///     <typeparamref name="T" />. A key registered with another element type gives <see langword="false" />.
     /// </returns>
     /// <remarks>
-    ///     The call never registers a field. Use it in tools that address a field by its key, such as a script
-    ///     command. A field is registered once the assembly that declares it has loaded, or after its
-    ///     <c>NumosModule.EnsureRegistered()</c>.
+    ///     The call does not register a field. Use it in tools that address a field by its key, such as a script
+    ///     command. The module initializer registers each [ChunkComponent] field when its assembly loads, or
+    ///     when you call its <c>NumosModule.EnsureRegistered()</c>. A field from <see cref="Register" /> exists only
+    ///     after the code that calls Register runs.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     public static bool TryGet(string key, [NotNullWhen(true)] out ChunkField<T>? field)

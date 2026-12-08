@@ -33,8 +33,8 @@ public readonly record struct RegionGas(int GasId, float? Moles = null, float? P
 /// <param name="CreateChunks">Whether to create missing chunks inside the box, with classification 0, first.</param>
 /// <param name="Classification">The classification for every voxel, or <see langword="null" /> to keep it.</param>
 /// <param name="Displacement">
-///     What happens to the gas of the air voxels that a solid <paramref name="Classification" /> covers.
-///     <see cref="GasDisplacement.Displace" /> needs a <paramref name="Classification" />. See
+///     What occurs to the gas of the air voxels that get a solid <paramref name="Classification" />.
+///     <see cref="GasDisplacement.Displace" /> is possible only with a <paramref name="Classification" />. See
 ///     <see cref="AtmosVoxelBoxEdit.Displacement" />.
 /// </param>
 /// <param name="ClearGas">Whether to remove the gas from every voxel before anything is added.</param>
@@ -50,12 +50,12 @@ public readonly record struct RegionGas(int GasId, float? Moles = null, float? P
 ///     changes. A voxel with no gas keeps zero momentum.
 /// </param>
 /// <param name="BlockedFaces">
-///     The blocked faces for every air voxel, or <see langword="null" /> to keep each mask. Solid and void voxels are
-///     skipped and counted in <see cref="RegionEditResult.SolidOrVoidVoxelsSkipped" />.
+///     The blocked faces for each air voxel, or <see langword="null" /> to keep each mask. The session ignores solid
+///     and void voxels and counts them in <see cref="RegionEditResult.SolidOrVoidVoxelsSkipped" />.
 /// </param>
 /// <param name="Permeability">
-///     The permeability for every air voxel, in (0, 1], or <see langword="null" /> to keep each value. Solid and void
-///     voxels are skipped like they are for <paramref name="BlockedFaces" />.
+///     The permeability for each air voxel, in (0, 1], or <see langword="null" /> to keep each value. The session
+///     ignores solid and void voxels, as for <paramref name="BlockedFaces" />.
 /// </param>
 public sealed record RegionEdit(
     bool CreateChunks = false,
@@ -79,8 +79,8 @@ public sealed record RegionEdit(
 /// <param name="MolesPerVoxel">The moles added to each voxel for each entry of <see cref="RegionEdit.Gases" />.</param>
 /// <param name="VelocityVoxels">The voxels that received momentum from <see cref="RegionEdit.Velocity" />.</param>
 /// <param name="SolidOrVoidVoxelsSkipped">
-///     Solid and void voxels that <see cref="RegionEdit.BlockedFaces" /> or <see cref="RegionEdit.Permeability" />
-///     skipped, counted after the classification change.
+///     Solid and void voxels that <see cref="RegionEdit.BlockedFaces" /> or <see cref="RegionEdit.Permeability" /> did
+///     not change, counted after the classification change.
 /// </param>
 public sealed record RegionEditResult(
     long VoxelsEdited,
@@ -172,11 +172,11 @@ public sealed partial class WorkbenchSession
     ///         call adds one operation to the replay for the whole region. The session writes one summary line to the log.
     ///     </para>
     ///     <para>
-    ///         A velocity sets the momentum of each air voxel to its gas mass times the velocity. The
-    ///         mass is <c>sum(n_k M_k)</c> over the gases in the voxel after the other changes. Solid and void voxels and
-    ///         voxels without gas ignore the velocity. Each chunk that gets momentum is woken, then gets one recorded
-    ///         <see cref="AtmosSimulation.WriteChunkData{T}" /> per axis over the span of voxel indices the box covers
-    ///         in it. Voxels of that span outside the box keep their values.
+    ///         A velocity sets the momentum of each air voxel to its gas mass times the velocity. The mass is
+    ///         <c>sum(n_k M_k)</c> over the gases in the voxel after the other changes. Solid and void voxels and
+    ///         voxels without gas ignore the velocity. The session wakes each chunk that gets momentum. Then it records
+    ///         one <see cref="AtmosSimulation.WriteChunkData{T}" /> for each axis, for the span of voxel indices that
+    ///         the box includes in the chunk. Voxels of that span outside the box keep their values.
     ///     </para>
     ///     <para>
     ///         The session validates the edit before it changes anything. A failure while it creates chunks leaves the

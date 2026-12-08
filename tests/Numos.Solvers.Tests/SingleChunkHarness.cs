@@ -60,12 +60,13 @@ internal sealed class SingleChunkHarness : IDisposable
     /// <summary>
     ///     Fills the chunk with gas and temperatures through supported writes.
     /// </summary>
-    /// <param name="channelGasIds">The gases, in the channel order the chunk gets. The chunk has no channel yet.</param>
+    /// <param name="channelGasIds">The gases, in the channel order the chunk gets.
+    ///     The chunk has no channel yet.</param>
     /// <param name="moles">The moles of a voxel and a position in <paramref name="channelGasIds" />.</param>
     /// <param name="temperature">The temperature of a voxel, in kelvins.</param>
     /// <remarks>
     ///     The temperatures go in through host writes first. One writer then creates the channels in list order and
-    ///     adds the gas with no energy, so each voxel keeps its temperature bit for bit and gets current caches.
+    ///     adds the gas with no energy. Thus each voxel keeps its temperature bit for bit and gets current caches.
     /// </remarks>
     internal void Seed(int[] channelGasIds, Func<int, int, float> moles, Func<int, float> temperature)
     {

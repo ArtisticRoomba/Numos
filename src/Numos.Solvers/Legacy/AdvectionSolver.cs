@@ -12,27 +12,29 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers.Legacy;
 
 /// <summary>
-///     Runs the <c>advection</c> stage: intra-chunk pressure advection and per-species diffusion in ordered parallel
-///     phases.
+///     Runs the <c>advection</c> stage: intra-chunk pressure advection and per-species diffusion in parallel phases
+///     that run in a fixed order.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Bulk advection is calculated and applied before diffusion. The separation stops either pass from observing
-///         partially applied work from the other. A gas can therefore move once through bulk flow and once through
-///         diffusion in the same tick. The diffusion phases come from <see cref="SpeciesDiffusionKernel" />.
+///         The stage calculates and applies bulk advection before diffusion, so no pass reads partly applied work of
+///         the other pass. Thus, a gas can move one time through bulk flow and one time through diffusion in the same
+///         tick. The diffusion phases come from <see cref="SpeciesDiffusionKernel" />.
 ///     </para>
 ///     <para>
-///         The stage reads the pressure and heat capacity caches as it finds them. Every commit leaves them current.
+///         The stage reads the pressure cache as it finds it. Every commit keeps the pressure and heat capacity caches
+///         current.
 ///     </para>
 ///     <para>
-///         A blocked face moves nothing. In a chunk with <see cref="AtmosSolverChunk.HasRestrictedFaces" />, each
-///         gas's bulk flow and diffusion across a face scale by <see cref="TransportPhysics.EffectiveFaceFactor" /> of
-///         the face factor and the gas's <see cref="TransportPhysics.GrahamFactor" />, so a light gas leaks through a
-///         partly open face faster than a heavy one. The sleep score counts a partly open face like an open one.
+///         A blocked face moves no gas. In a chunk with <see cref="AtmosSolverChunk.HasRestrictedFaces" />, the bulk
+///         flow and diffusion of each gas across a face scale by <see cref="TransportPhysics.EffectiveFaceFactor" /> of
+///         the face factor and the <see cref="TransportPhysics.GrahamFactor" /> of the gas. Thus, a light gas leaks
+///         through a partly open face faster than a heavy gas. The sleep score counts a partly open face like an open
+///         one.
 ///     </para>
 ///     <para>
 ///         Each awake chunk publishes its face voxels into <see cref="ChunkBoundaryEvents" />, and
-///         <c>boundary-flow</c> reads them in the same tick. The two stages therefore share their rate.
+///         <c>boundary-flow</c> reads them in the same tick. Thus, the two stages have the same rate.
 ///     </para>
 /// </remarks>
 [AtmosSolver(
@@ -42,21 +44,22 @@ namespace Numos.Solvers.Legacy;
     Description = "Legacy pressure-relaxation gas advection inside each chunk.")]
 internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 {
-    // The active-air entries GatherBulkDeltas handles per gas loop, and the most terms one voxel can have: an outflow
-    // in each of its six directions and an inflow from each of its six neighbors.
+    // GatherBulkDeltas handles this many active-air entries in each gas loop.
     private const int GatherBlock = 32;
 
     // Up to this many columns, a gather keeps its table of molar heat capacities on the stack.
     private const int StackGasLimit = 64;
+    // The most terms that one voxel can have: an outflow in each of its six directions and an inflow from each of its
+    // six neighbors.
     private const int MaximumTerms = FaceDirections.Count * 2;
 
     [NumosIgnore] private TransportConfig? _config;
 
-    // Kept across restores, which drop only the chunk views (see OnRestored).
+    // This dictionary stays across restores, which discard only the chunk views (see OnRestored).
     [NumosIgnore] private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
 
-    // The sleep revision when the stage last checked the sleeping chunks for heat. A restore advances the revision, so
-    // the stage checks again after one.
+    // This field holds the sleep revision at the last heat check of the sleeping chunks. A restore increases the
+    // revision, so the stage examines the sleeping chunks again after a restore.
     [NumosIgnore] private long _sleepRevisionChecked;
     [NumosIgnore] private int[] _heatedIndices = [];
 
@@ -72,7 +75,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         IReadOnlyList<AtmosSimulation> simulations = context.Simulations;
         LegacyChunks.DropRemoved(_chunks, simulations);
 
-        // On the tick thread a wake applies at once, so a chunk woken here joins this run's awake loop.
+        // On the tick thread a wake applies at once, so a chunk that this call wakes is part of the awake loop of this
+        // run.
         long sleepRevision = context.SleepRevision;
         if (sleepRevision != _sleepRevisionChecked)
         {
@@ -93,21 +97,21 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Advances advection for every awake chunk of one simulation and publishes its boundary voxels.
+    ///     Advances advection for each awake chunk of one simulation and publishes its boundary voxels.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         With enough chunks to occupy the worker pool, each worker owns a complete chunk solve. Smaller
-    ///         workloads split the active voxels into tiles and step them through the same phases behind barriers.
-    ///         Every phase is tile-major. The tile that owns a voxel produces and consumes its scratch state,
-    ///         including the bulk and diffusion delta gathers.
+    ///         With sufficient chunks to use all of the worker pool, each worker owns a full chunk solve. For smaller
+    ///         workloads, the stage divides the active voxels into tiles and moves them through the same phases behind
+    ///         barriers. Each phase is tile-major. The tile that owns a voxel makes and consumes its scratch state.
+    ///         This includes the bulk-delta and diffusion-delta gathers.
     ///     </para>
     ///     <para>
-    ///         Every barrier from the conductance phase on guards a real cross-tile read-after-write. The incident
-    ///         reduction needs the neighbor's edge conductance. Bulk flow needs the neighbor's incident conductance.
-    ///         The bulk gather needs the neighbor's outgoing fractions. The diffusion gather needs the neighbor's
-    ///         post-bulk moles and temperature. Both schedules call the same phase methods in the same order, so a
-    ///         chunk solved whole and a chunk solved in tiles produce identical state.
+    ///         Each barrier from the conductance phase onward guards a necessary cross-tile read-after-write. The
+    ///         incident reduction reads the edge conductance of the neighbor. Bulk flow reads the incident conductance
+    ///         of the neighbor. The bulk gather reads the outgoing fractions of the neighbor. The diffusion gather
+    ///         reads the post-bulk moles and temperature of the neighbor. The two schedules call the same phase methods
+    ///         in the same order, so a chunk solved whole and a chunk solved in tiles give the same state.
     ///     </para>
     /// </remarks>
     private void SolveSimulation(AtmosWorldSolverContext context, AtmosSimulation simulation, RunInputs run)
@@ -133,16 +137,16 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                 legacyChunks ??= LegacyChunks.For(_chunks, simulation);
                 if (solver.ColumnCount == 0)
                 {
-                    // An awake gasless chunk has no transfer work. Its sleep timer must still advance every run, as it
-                    // does after a normal bulk-flow pass.
+                    // An awake chunk with no gas has no gas to move. Its sleep timer must advance for each run, as
+                    // after a usual bulk-flow pass.
                     SleepPolicy.UpdateSleepState(
                         legacyChunks.Get(solver), run.Config, 0f, run.Interval, run.SleepDelayTicks);
 
                     continue;
                 }
 
-                // boundary-flow consumes only events stamped with its own tick, and a restore drops the storage. A run
-                // with no chunk to solve can leave the storage alone and skip the lookup.
+                // boundary-flow reads only the events of its own tick, and a restore discards the storage. Thus, a run
+                // with no chunk to solve does not change the storage and does not do the lookup.
                 if (events is null)
                 {
                     events = simulation.GetSolverData(ChunkBoundaryEvents.FlowKey);
@@ -161,8 +165,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
             if (workspaceCount == 0)
                 return;
 
-            // When whole chunks fill the worker pool, each chunk stays on one worker. That avoids global barriers and
-            // shortens scratch-buffer lifetimes. The per-chunk operation order stays the same as in the tiled schedule.
+            // When there are sufficient chunks to fill the worker pool, each chunk stays on one worker. This prevents
+            // global barriers and decreases the life of the scratch buffers. The operation order in each chunk stays
+            // the same as in the tiled schedule.
             voxelWorkItems = VoxelTiling.Plan(
                 new WorkspaceActiveAirCounts(workspaces!),
                 workspaceCount,
@@ -210,10 +215,10 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Runs all ordered phases for one chunk while the calling worker owns its workspace.
+    ///     Runs all phases, in their order, for one chunk while the calling worker owns its workspace.
     /// </summary>
     /// <param name="workspace">The initialized scratch storage for the chunk.</param>
-    /// <param name="workspaceIndex">The workspace index embedded in locally constructed work items.</param>
+    /// <param name="workspaceIndex">The workspace index that the work items made in this method contain.</param>
     /// <param name="run">The inputs of the run.</param>
     private static void SolveChunkWorkspace(ref ChunkWorkspace workspace, int workspaceIndex, RunInputs run)
     {
@@ -240,7 +245,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <summary>
     ///     Fills the tile's moles, capacitance, and neighbor buffers from the chunk's gas and pressure cache.
     /// </summary>
-    /// <param name="workspace">The workspace containing the tile's chunk and scratch buffers.</param>
+    /// <param name="workspace">The workspace that contains the chunk of the tile and the scratch buffers.</param>
     /// <param name="workItem">The active-air range owned by this invocation.</param>
     private static void ResolveWorkspace(ref ChunkWorkspace workspace, VoxelWorkItem workItem)
     {
@@ -266,8 +271,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
             Span<Mole> totalMoles = workspace.TotalMoles.AsSpan(start, length);
             totalMoles.Clear();
 
-            // Keep gas-channel order and each voxel's addition order. A horizontal reduction would change
-            // floating-point rounding and therefore deterministic replay state.
+            // Keep the gas-channel order and the addition order of each voxel. A horizontal reduction changes the
+            // floating-point rounding and thus the deterministic replay state.
             for (int gas = 0; gas < gasCount; gas++)
                 TensorPrimitives.Add<float>(totalMoles, view.ColumnMoles(gas).Slice(start, length), totalMoles);
 
@@ -316,7 +321,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <param name="temperatures">The chunk's temperatures.</param>
     /// <param name="voxelIndex">The source-side voxel index.</param>
     /// <param name="neighborIndex">The neighbor voxel index, ignored for pressure when the neighbor is void.</param>
-    /// <param name="isVoid">Whether the neighbor represents zero-pressure space outside the atmosphere.</param>
+    /// <param name="isVoid">
+    ///     <see langword="true" /> if the neighbor is zero-pressure space out of the atmosphere.
+    /// </param>
     /// <returns>The nonnegative mole conductance for the pressure difference.</returns>
     private static MolePerPascal CalculateBulkConductance(
         TransportConfig config,
@@ -342,15 +349,15 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Calculates directed edge conductance for every source voxel in a tile.
+    ///     Calculates the directed edge conductance for each source voxel in a tile.
     /// </summary>
-    /// <param name="workspace">The workspace containing resolved geometry and conductance output.</param>
+    /// <param name="workspace">The workspace that contains the resolved geometry and the conductance output.</param>
     /// <param name="workItem">The active-air range owned by this invocation.</param>
     /// <param name="config">The configuration table of the run.</param>
     /// <remarks>
     ///     In a restricted chunk the conductance of a face scales by
-    ///     <see cref="TransportPhysics.EffectiveFaceFactor" /> for the lightest gas in the chunk. No gas moves a larger share of the bulk flow across the face, so the
-    ///     limiter in <see cref="ComputeBulkFlow" /> still bounds every gas.
+    ///     <see cref="TransportPhysics.EffectiveFaceFactor" /> for the lightest gas in the chunk. No gas moves a larger
+    ///     share of the bulk flow across the face, so the limiter in <see cref="ComputeBulkFlow" /> limits each gas.
     /// </remarks>
     private static void ComputeConductance(ref ChunkWorkspace workspace, VoxelWorkItem workItem, TransportConfig config)
     {
@@ -418,12 +425,12 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <summary>
     ///     Gathers directed edge conductance into the incident conductance of each destination voxel.
     /// </summary>
-    /// <param name="workspace">The workspace containing completed edge conductance.</param>
+    /// <param name="workspace">The workspace that contains the completed edge conductance.</param>
     /// <param name="workItem">The destination active-air range owned by this invocation.</param>
     /// <param name="config">The configuration table of the run.</param>
     /// <remarks>
-    ///     The voxel's self-conductance takes part in the scaling denominator, so simultaneous outflows cannot
-    ///     overshoot equilibrium. Every edge writer must finish before this method runs.
+    ///     The self-conductance of the voxel is part of the scaling denominator, so outflows at the same time cannot
+    ///     overshoot equilibrium. All edge writers must complete before this method runs.
     /// </remarks>
     private static void ReduceIncidentConductance(
         ref ChunkWorkspace workspace,
@@ -459,7 +466,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
             }
 
             // This tile owns the destination and gathers the two directed copies of each air edge after the
-            // conductance phase has finished.
+            // conductance phase is completed.
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 AtmosVoxelNeighborKind neighborKind = neighborKinds[slotBase + direction];
@@ -481,13 +488,13 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <summary>
     ///     Calculates stable outgoing bulk-flow fractions and pressure activity for a voxel tile.
     /// </summary>
-    /// <param name="workspace">The workspace containing pressure, capacitance, and conductance data.</param>
+    /// <param name="workspace">The workspace that contains the pressure, capacitance, and conductance data.</param>
     /// <param name="workItem">The active-air range owned by this invocation.</param>
     /// <param name="config">The configuration table of the run.</param>
     /// <remarks>
-    ///     This phase reads the tick's pressure snapshot and records fractions without mutating gas channels. Source
-    ///     and neighbor conductance scaling bounds simultaneous transfers. It also avoids checkerboard instability at
-    ///     aggressive bulk-flow coefficients.
+    ///     This phase reads the pressure snapshot of the tick and records fractions, and does not change gas channels.
+    ///     Source and neighbor conductance scaling limits the transfers that occur at the same time. It also prevents
+    ///     checkerboard instability at aggressive bulk-flow coefficients.
     /// </remarks>
     private static void ComputeBulkFlow(ref ChunkWorkspace workspace, VoxelWorkItem workItem, TransportConfig config)
     {
@@ -572,23 +579,23 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Gathers every bulk-flow mole and thermal-energy delta owed to the destination voxels in one tile.
+    ///     Gathers all bulk-flow mole and thermal-energy deltas owed to the destination voxels in one tile.
     /// </summary>
-    /// <param name="workspace">The workspace containing completed bulk fractions and the delta buffers.</param>
+    /// <param name="workspace">The workspace that contains the completed bulk fractions and the delta buffers.</param>
     /// <param name="workItem">The destination active-air range owned by this invocation.</param>
     /// <param name="config">The configuration table of the run.</param>
     /// <remarks>
     ///     <para>
-    ///         Each air neighbor that flows toward a destination credits it. The destination is debited once per
-    ///         outgoing direction of its own, void directions included, because transfers into void remove gas. A
-    ///         credit brings <c>n · Cv · (T_source − T_destination)</c> of energy. A debit leaves at the destination's
-    ///         own temperature, so it brings none. The gas-independent term list is built once per voxel. The per-gas
-    ///         loop then reads only that gas's mole channel.
+    ///         Each air neighbor that flows to a destination credits it. The gather debits the destination one time for
+    ///         each outgoing direction of its own, void directions included, because transfers into void remove gas. A
+    ///         credit adds <c>n · Cv · (T_source − T_destination)</c> of energy. A debit leaves at the temperature of
+    ///         the destination, so it adds no energy. The gather builds the gas-independent term list one time for each
+    ///         voxel. The loop for each gas then reads only the mole channel of that gas.
     ///     </para>
     ///     <para>
-    ///         Terms are ordered by ascending source voxel index (<see cref="FaceDirections.AscendingSourceSlots" />).
-    ///         Each source's own terms stay in direction order. Reordering them changes floating-point rounding and
-    ///         therefore deterministic replay state.
+    ///         The term list is in order of ascending source voxel index
+    ///         (<see cref="FaceDirections.AscendingSourceSlots" />). The terms of each source stay in direction order.
+    ///         A different order changes the floating-point rounding and thus the deterministic replay state.
     ///     </para>
     ///     <para>
     ///         In a restricted chunk each term's moles of a gas scale by
@@ -696,8 +703,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                 termCounts[index] = termCount;
             }
 
-            // Gas-major over the block, so each gas resolves its channel once per block instead of once per voxel.
-            // Each voxel still sums its terms in term order and its gases in channel order.
+            // The loop is gas-major over the block, so each gas resolves its channel one time for each block, not for
+            // each voxel. Each voxel adds its terms in term order and its gases in channel order.
             for (int gas = 0; gas < gasCount; gas++)
             {
                 ReadOnlySpan<Mole> gasMoles = ColumnReads.Moles(workspace.Chunk, gas);
@@ -749,12 +756,13 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Completes the bulk-flow writer, decides sleep, and opens the writer that diffusion commits through.
+    ///     Completes the bulk-flow writer, makes the sleep decision, and opens the writer that diffusion commits
+    ///     through.
     /// </summary>
     /// <remarks>
-    ///     The score reads pressure only, so a chunk where two gases still mix at one pressure scores as quiet. The
+    ///     The score reads only pressure, so a chunk where two gases mix at one pressure scores as quiet. The
     ///     diffusion writer opens after the request, so a diffusion commit that changes the chunk cancels it (see
-    ///     <see cref="AtmosChunkWriter.Complete" />). The chunk then sleeps only once diffusion stops changing it.
+    ///     <see cref="AtmosChunkWriter.Complete" />). The chunk then sleeps only when diffusion does not change it.
     /// </remarks>
     private static void DecideSleepBetweenCommits(ref ChunkWorkspace workspace, RunInputs run)
     {
@@ -764,9 +772,10 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Reduces per-voxel relative pressure activity and advances the chunk sleep state once per run.
+    ///     Reduces the relative pressure activity of each voxel and updates the chunk sleep state one time for each
+    ///     run.
     /// </summary>
-    /// <param name="workspace">The workspace containing relative pressure differences for the chunk.</param>
+    /// <param name="workspace">The workspace that contains the relative pressure differences of the chunk.</param>
     /// <param name="run">The inputs of the run.</param>
     private static void UpdateWorkspaceSleepState(ref ChunkWorkspace workspace, RunInputs run)
     {
@@ -782,9 +791,10 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     Writes the geometrically eligible voxels into the chunk's private boundary batch, in active-air order.
+    ///     Writes the boundary voxels that have pressure and gas into the private boundary batch of the chunk, in
+    ///     active-air order.
     /// </summary>
-    /// <param name="workspace">The workspace containing boundary eligibility for the chunk.</param>
+    /// <param name="workspace">The workspace that contains the boundary eligibility of the chunk.</param>
     private static void PublishBoundaryEvents(ref ChunkWorkspace workspace)
     {
         ReadOnlySpan<ushort> activeAir = workspace.Chunk.Solver.ActiveAirIndices;
@@ -802,7 +812,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    ///     The per-run inputs that every phase reads.
+    ///     The inputs of a run that each phase reads.
     /// </summary>
     /// <param name="Config">The configuration table of the run.</param>
     /// <param name="DeltaTime">The gas time the diffusion transfers cover.</param>
@@ -818,13 +828,13 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <remarks>
     ///     <para>
     ///         <see cref="ComputeBulkFlow" /> scores each air voxel with a nonzero pressure and positive total moles
-    ///         against every neighbour inside the chunk that is not solid. The cached pressure is positive exactly
-    ///         when both hold. A void neighbour reads zero pressure, so its face scores 100%. A face counts when
-    ///         either side passes as the source, and the score is the same from both sides.
+    ///         against each neighbor in the chunk that is not solid. The cached pressure is positive when the two
+    ///         conditions are true, and only then. A void neighbor reads zero pressure, so its face scores 100%. A face
+    ///         counts when one of the two sides is a source, and the score is the same from the two sides.
     ///     </para>
     ///     <para>
-    ///         The threshold must be the sleep threshold of the stage. A lower one wakes a chunk that the next runs
-    ///         put back to sleep after the sleep delay, and then wakes it again at the next heat.
+    ///         The threshold must be the sleep threshold of the stage. A lower threshold wakes a chunk that the next
+    ///         runs send to sleep again after the sleep delay. The next heat then wakes the chunk again.
     ///     </para>
     /// </remarks>
     /// <param name="sleepEpsilon">The stage's <see cref="TransportConfig.SleepEpsilon" />, in percent.</param>
@@ -862,13 +872,15 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <summary>
     ///     One gas-independent bulk-flow contribution to a destination voxel.
     /// </summary>
-    /// <param name="Source">The voxel the moles come from, which is the destination itself for a debit.</param>
+    /// <param name="Source">The voxel that the moles come from. For a debit, it is the destination.</param>
     /// <param name="Fraction">The source's outgoing mole fraction along this edge.</param>
     /// <param name="TemperatureDifference">
     ///     The source's validated temperature minus the destination's. It is zero for a debit, because the moles leave
     ///     at the destination's own temperature.
     /// </param>
-    /// <param name="IsDebit">Whether the term leaves the destination rather than entering it.</param>
+    /// <param name="IsDebit">
+    ///     <see langword="true" /> if the term leaves the destination, and <see langword="false" /> if it goes into it.
+    /// </param>
     /// <param name="FaceFactor">The factor of the term's face. It is 1 in an open chunk.</param>
     private readonly record struct BulkTransferTerm(
         ushort Source, Scalar Fraction, Kelvin64 TemperatureDifference, bool IsDebit, Scalar FaceFactor);

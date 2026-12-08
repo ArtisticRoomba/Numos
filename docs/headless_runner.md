@@ -2,7 +2,7 @@
 
 `Numos.Headless` is the viewer without a window. The viewer and the runner both drive one `WorkbenchSession` from
 `Numos.Workbench`. The session owns the project, the timeline, and the replay files. A script can therefore do
-anything a person does in the viewer. It can also read data out of the simulation, so an agent or a script can run a
+anything a person does in the viewer. It can also read data out of the simulation. Thus an agent or a script can run a
 validation study without a person at the screen.
 
 The runner speaks newline-delimited JSON (NDJSON). Each nonblank input line is one request. Each request produces one
@@ -11,14 +11,10 @@ runner writes it to standard error and also serves it through the `getLog` opera
 directly.
 
 This is protocol version 3. It works on a project with a world, several simulations, a timeline, and replay files.
-Momentum is the `numos/euler-flow/momentum` chunk component, so a client writes it with the generic `setChunkField`
-operation, as it writes any other chunk field. Configuration values, solver configurations, and gas components are
-addressed by their keys and declared member names, so a solver package's settings work the same way as the Numos ones.
-`listSolvers` reports each stage's `kind` as `"catalog"` or `"host"`. `listSolverCatalog` lists the built-in stages too.
 
 ## Running the runner
 
-Pick one of four input modes:
+Pick one of three input modes:
 
 ```bash
 # Interactive: read requests from stdin until `exit` or end of file.
@@ -34,8 +30,8 @@ dotnet run --project src/Numos.Headless -- examples/headless/two-voxel-flow.json
 dotnet run --project src/Numos.Headless -- --socket /tmp/numos.sock
 ```
 
-Use a script for a run that you repeat or diff. Use the socket when a person or an agent works step by step and wants the
-project to stay open between commands. See "Socket server".
+Use a script for a run that you repeat or diff. Use the socket when a person or an agent works step by step. The
+project then stays open between commands. See "Socket server".
 
 Add `--quiet` to drop info-level lines from the log. Use `--help` for the summary. When you automate a run, capture
 stdout and stderr separately:
@@ -48,7 +44,7 @@ A script holds JSON objects only. It has no comments and no multi-line requests.
 
 ## The log stream on stderr
 
-The session log works like the output shell of a simulation server. The runner writes one line for each entry:
+The runner writes one line for each log entry:
 
 ```text
 2026-10-23T14:03:11.123 INFO  tick=100 Simulation: Tick 100 (100/400), 0.15 s elapsed.
@@ -72,8 +68,8 @@ protocol is the same as in stdin mode: one request line in, one response line ou
   disconnects.
 - The session lives as long as the server. A client can create a project, disconnect, and let a later client tick it.
 - Line numbers in error responses count per connection.
-- A disconnect does not stop the server. The `exit` op responds, shuts the server down, and deletes the socket file.
-  Ctrl+C and SIGTERM also stop the server and delete the file.
+- A disconnect does not stop the server. The `exit` operation responds, shuts the server down, and deletes the socket
+  file. Ctrl+C and SIGTERM also stop the server and delete the file.
 - The log still goes to stderr. A client reads it with `getLog`.
 
 The socket accepts anyone who can open the file, and the protocol can read and write any path the runner can. Keep the
@@ -83,8 +79,8 @@ socket in a directory that only you can use.
 
 [`examples/headless/numos_client.py`](../examples/headless/numos_client.py) needs Python 3.10 and nothing else.
 `NumosClient.call(op, **fields)` adds `protocolVersion` and an incrementing `id`, and it returns the response. It raises
-`NumosError` with `code` and `message` when `ok` is `false`. The client retries the connection for 30 seconds, so you can
-start it right after the server.
+`NumosError` with `code` and `message` when `ok` is `false`. The client retries the connection for 30 seconds, so you
+can start it right after the server.
 
 ```python
 from numos_client import NumosClient
@@ -171,16 +167,17 @@ An unreadable script also produces one error response with code `scriptUnavailab
 | `fieldNotFound` | A field name is unknown, or `setChunkField` names no registered chunk field with a number or boolean element type. |
 | `invalidRegion` | A region has `max` below `min`. |
 | `invalidTickCount` | `tick` has both or neither of `count` and `seconds`, or the tick count of `tick` or `verifyDeterminism` is outside 1 to 1000000. |
-| `solverNotFound` | No solver stage has that name, or no class solver for the state commands. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name. |
+| `solverNotFound` | No solver stage has that name, or, for the state commands, no stage with that name holds a class solver. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name. |
 | `memberNotFound` | The class solver, simulation component, configuration, or gas component has no state member with that name. |
 | `memberReadOnly` | Tools cannot write that state member. |
-| `invalidValue` | A state member value does not parse for the member's type or is outside its range, a `setChunkField` value does not fit the field's element type, a `blockedFaces` mask or `permeability` is invalid, or `displacement` is not `delete` or `displace`, or is `displace` on an `editRegion` without `classification`. |
+| `invalidValue` | A state member value does not parse for the member's type or is outside its range. A `setChunkField` value does not fit the field's element type. A `blockedFaces` mask or `permeability` is invalid. `displacement` is not `delete` or `displace`, or it is `displace` on an `editRegion` without `classification`. |
+| `invalidProperty` | `getLog` has `maxEntries` outside 1 to 5000, or `minLevel` is not one of the five levels. |
 | `voxelNotAir` | `setVoxelBlockedFaces` or `setVoxelPermeability` names a solid or void voxel. |
-| `componentNotFound` | The simulation holds no simulation component with that key, no gas component type is registered under it, or `updateGas` removes a component that the gas does not hold. |
+| `componentNotFound` | No simulation component or gas component type has that key. `updateGas` also returns it for a removed component that the gas does not hold. |
 | `branchNotFound` | No branch has that id. |
 | `ioError` | A file operation failed, such as saving over an existing replay. |
 | `operationRejected` | Numos rejected the operation or its arguments. |
-| `internalError` | An unexpected failure. The exception is on stderr. |
+| `internalError` | The operation failed unexpectedly. The exception is on stderr. |
 | `scriptUnavailable` | The script path could not be opened. |
 
 ## Coordinates and units
@@ -209,29 +206,29 @@ second and velocity is in metres per second.
 | `closeProject` | None | Closes the project. |
 | `exit` | None | Closes the project, responds, and stops reading input. In socket mode it stops the server. |
 
-`createProject` builds the new project first. The old project stays open if a value fails its checks or the new world
-cannot be built.
+`createProject` builds the new project first. The old project stays open if a value fails its checks or Numos cannot
+build the new world.
 
 `layout` names the `AtmosSolverLayoutCatalog` layout that fills the stage list. The match is ordinal. Without it the
 project gets the catalog default, `"euler"` unless the host set a different one. A name that the catalog does not hold
-fails with `unknownLayout`. `listLayouts` gives the names. `Numos.Solvers` registers two layouts. `"euler"` is
-compressible Euler flow (`NumosLayouts.Euler`). `"legacy"` is the pressure-relaxation stages `advection` and
-`boundary-flow` (`NumosLayouts.Legacy`). A solver package that the host loads can register more. The stage list is
-recorded, so a script that pins legacy numbers must say `"legacy"` and not rely on the default.
+fails with `unknownLayout`. `listLayouts` gives the names.
 
-`tickRate` is the number of ticks per second of atmospheric time. The default is 960. It must be a multiple of 20 from 20
-to 100000, so stage rates of 10 and 20 runs per second get whole tick intervals. Any other value fails with
+`Numos.Solvers` registers two layouts. `"euler"` is compressible Euler flow (`NumosLayouts.Euler`). `"legacy"` is the
+pressure-relaxation stages `advection` and `boundary-flow` (`NumosLayouts.Legacy`). A solver package that the host
+loads can register more. The world records the stage list, so a script that pins legacy numbers must say `"legacy"`
+and not rely on the default.
+
+`tickRate` is the number of ticks per second of atmospheric time. The default is 960. It must be a multiple of 20 from
+20 to 100000, so stage rates of 10 and 20 runs per second get whole tick intervals. Any other value fails with
 `invalidRequest`.
 
 `getLog` returns entries in sequence order. `afterSequence` (default `0`) skips entries up to that sequence number.
 `maxEntries` (default 200, maximum 5000) caps the reply, and `more` is `true` when entries remain. `minLevel` is
-`debug`, `info`, `warn`, `error`, or `fatal`. Each entry has `sequence`, `timestamp`, `level`, `tick` (absent before a
-project exists), `source`, and `message`. `latestSequence` is the newest sequence in the log. To follow the log, pass
-the last `sequence` you saw as `afterSequence`. The session keeps the newest 5000 entries.
+`debug`, `info`, `warn`, `error`, or `fatal`.
 
-The default gases add a `GasReactionConfig` solver configuration. A replay file cannot hold that configuration, so
-`saveReplay` rejects a world that has one. The built-in Euler configuration is portable. For that reason
-`includeDefaultGases` is `false` unless you set it. Leave it off for any study you save.
+Each entry has `sequence`, `timestamp`, `level`, `tick` (absent before a project exists), `source`, and `message`.
+`latestSequence` is the newest sequence in the log. To follow the log, pass the last `sequence` you saw as
+`afterSequence`. The session keeps the newest 5000 entries.
 
 ### Simulations
 
@@ -263,7 +260,7 @@ All of these take the optional `simulation`.
 
 `displacement` says what happens to the gas of an air voxel that turns solid. `"delete"`, the default, removes it.
 `"displace"` pushes it into the air voxels next to the edit, across chunk edges too, in proportion to the open face
-they share. The share of a void neighbour is lost, and gas with no open face to leave through is deleted. Use
+they share. The share of a void neighbor is lost, and gas with no open face to leave through is deleted. Use
 `"displace"` for a door or wall that closes during play, so closing it does not destroy the gas. A voxel that turns void
 always loses its gas.
 
@@ -272,14 +269,14 @@ always loses its gas.
 ```
 
 `blockedFaces` is either an integer mask or an array of face names. The names are `NegX`, `PosX`, `NegY`, `PosY`,
-`NegZ` and `PosZ`, and their bits are 1, 2, 4, 8, 16 and 32, so `["NegX","PosX"]` and `3` block both X faces and `63`
+`NegZ` and `PosZ`, with the bits 1, 2, 4, 8, 16 and 32. Thus `["NegX","PosX"]` and `3` block the two X faces, and `63`
 blocks all six. The face between two voxels is blocked when either voxel blocks its side of it. A blocked face stops gas
 and conducted heat like a solid wall. `permeability` is a number above 0 and at most 1 that slows gas through every face
 of the voxel. The face between two voxels lets through a fraction `2ab / (a + b)` of an open face, where `a` and `b` are
 their permeabilities. Portals and docks ignore the mask. The physical model is in
 [using.md](using.md#block-faces-and-slow-gas-with-permeability).
 
-Only air voxels hold face data. Both operations fail with `voxelNotAir` on a solid or void voxel, and with
+Only air voxels hold face data. The two operations fail with `voxelNotAir` on a solid or void voxel. They fail with
 `invalidValue` on a mask outside 0 to 63, an unknown face name, or a permeability outside (0, 1]. Making a voxel solid
 or void resets its mask and permeability, so send them again when it turns back into air.
 
@@ -294,9 +291,9 @@ chunk, so a sleeping chunk runs again.
 
 Momentum is the `numos/euler-flow/momentum` chunk component, one field per axis: `numos/euler-flow/momentum/X`, `/Y`,
 and `/Z`. Each holds the total momentum of the voxel's gas in kg·m/s, not a velocity. The reported velocity is that
-momentum divided by the gas mass in the voxel (moles times `molarMassKgPerMol`, or `referenceMolarMassKgPerMol` for
-gases without one). Inject gas first, then multiply the velocity you want by that mass. `euler-flow` treats momentum on
-a solid, void, or empty voxel as zero, and the same for a non-finite value.
+momentum divided by the gas mass in the voxel (moles times `molarMassKgPerMol`, or the configured `ReferenceMolarMass`
+for gases without one). Inject the gas first. Then multiply the velocity you want by that mass. `euler-flow` treats
+momentum on a solid, void, or empty voxel as zero. It also treats a non-finite value as zero.
 
 ```json
 {"protocolVersion":3,"id":"push","op":"setChunkField","position":{"x":0,"y":0,"z":0},"key":"numos/euler-flow/momentum/X","voxel":{"x":0,"y":0,"z":0},"value":0.06}
@@ -304,7 +301,7 @@ a solid, void, or empty voxel as zero, and the same for a non-finite value.
 
 `injectGas` adds the gas with its internal energy by default. Set `vent` to `true` to add it as a vent does, with its
 enthalpy. An empty voxel then settles at gamma times `temperatureK`. Use `vent` for pressurized sources, because a
-source cell fed by the default form settles at `temperatureK` divided by gamma.
+source voxel fed by the default form settles at `temperatureK` divided by gamma.
 
 ### Regions and sampling
 
@@ -317,9 +314,9 @@ source cell fed by the default form settles at `temperatureK` divided by gamma.
 order:
 
 1. `createChunks`: when `true`, create each missing chunk inside the box with classification `0`.
-2. `classification`: set it on every voxel. With `displacement` set to `"displace"`, the gas of the air voxels that
-   turn solid is pooled and pushed into the voxels just outside the box after every other step, so the gas steps
-   below do not see it. `"displace"` without `classification` fails with `invalidValue`.
+2. `classification`: set it on every voxel. With `displacement` set to `"displace"`, Numos pools the gas of the air
+   voxels that turn solid. It pushes that gas into the voxels just outside the box after steps 3 to 7, so the gas
+   steps below do not see it. `"displace"` without `classification` fails with `invalidValue`.
 3. `blockedFaces`: set the mask on every air voxel, in the form `setVoxelBlockedFaces` takes.
 4. `permeability`: set it on every air voxel.
 5. `clearGas`: when `true`, remove the gas from every voxel.
@@ -332,9 +329,9 @@ temperature. Give each gas exactly one of `moles` and `partialPressurePa`.
 
 `velocity` starts a flow state, such as the gas behind a shock. The runner stores momentum equal to the gas mass in each
 voxel times the velocity. It applies the velocity last, so the mass includes the gas you just added. Solid, void, and
-empty voxels ignore it, and `result.region.velocityVoxels` counts the voxels that took it. A later `addGas` lowers the
-velocity of a voxel, because the new gas starts at rest. The runner rejects a missing or non-finite component with
-`invalidRequest`.
+empty voxels ignore it, and `result.region.velocityVoxels` counts the voxels that took it. A later `injectGas` or `gas`
+edit lowers the velocity of a voxel, because the new gas starts at rest. The runner rejects a missing component with
+`missingProperty` and a non-finite one with `invalidRequest`.
 
 A partial pressure converts to moles with the ideal-gas law, `n = pV / (RT)`. `V` is the configured voxel volume and `T`
 is the gas temperature. A gas added at the same temperature as the voxel keeps that temperature. Use `clearGas` when you
@@ -344,10 +341,6 @@ The result reports `voxelsEdited`, `voxelsSkipped` (inside the box but outside e
 `chunksCreated`, and `molesPerVoxel` for each gas. A solid voxel counts as edited but ignores gas.
 `solidOrVoidVoxelsSkipped` counts the solid and void voxels that `blockedFaces` and `permeability` left alone, after
 the classification step. An invalid mask or permeability fails with `invalidValue` before anything changes.
-
-A region edit costs about 9 microseconds per voxel for gas and 0.1 microseconds for temperature. Each voxel edit is
-also one recorded operation, so a large region makes a large replay. A classification that covers a whole chunk uses
-one call for the chunk.
 
 `sampleVoxels` reads detached snapshots and never changes the simulation. `result.samples.values[i][j]` is field `j` at
 point `i`. A point outside every chunk is NaN. A solid voxel is NaN for every field except `classification`.
@@ -372,8 +365,8 @@ The built-in fields are:
 
 A solver package can register more fields through `WorkbenchSession.Fields`.
 
-`density` uses `molarMassKgPerMol` of each gas, or `referenceMolarMassKgPerMol` when a gas has none. It is NaN in solid
-and void voxels. The velocity fields are zero in a voxel with no gas.
+`density` uses `molarMassKgPerMol` of each gas, or `ReferenceMolarMass` when a gas has none. It is NaN in solid and
+void voxels. The velocity fields are zero in a voxel with no gas.
 
 `densityGradient` and `schlieren` need the neighbors of a voxel, so the runner computes them over a whole region.
 The runner reads the density over the region plus a one-voxel halo, and the halo can lie in a neighboring chunk. A
@@ -396,7 +389,7 @@ A relative path starts at the working directory, and the response reports the fu
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
-| `exportField` | `fields`, `region` or `slice`, `path`, optional `format` (`npy` or `json`), `schlierenReference` | Writes fields over a box or a slice. |
+| `exportField` | `fields`, `region` or `slice`, optional `format` (`npy` or `json`), `path` (for `npy`), optional `schlierenReference` | Writes fields over a box or a slice. |
 | `renderSlice` | `axis`, `index`, `path`, optional `visualization`, `scale`, `range`, `levels`, `schlierenReference` | Writes a PNG of a slice. |
 | `tick` with `probes` | `probes` object, see below | Writes a time series of fields at chosen voxels. |
 
@@ -421,7 +414,7 @@ The files use NumPy format version 1.0, little-endian `float32`. Load one with `
 {"protocolVersion":3,"id":"p","op":"exportField","fields":["pressure","temperature"],"region":{"min":{"x":0,"y":0,"z":0},"max":{"x":2399,"y":149,"z":0}},"path":"out/duct-{field}.npy"}
 ```
 
-`tick` accepts a `probes` object. It takes an optional `schlierenReference` for `schlieren` columns:
+`tick` accepts a `probes` object. The object takes an optional `schlierenReference` for `schlieren` columns:
 
 ```json
 {"protocolVersion":3,"id":"run","op":"tick","count":2000,"probes":{"points":[{"name":"wall1","voxel":{"x":100,"y":1,"z":0}}],"fields":["pressure"],"path":"out/probes.csv","every":10}}
@@ -440,20 +433,20 @@ contain commas or quotes. A voxel outside every chunk reads as NaN.
 
 The flow visualizations are `density`, `velocity-x`, `velocity-y`, `velocity-z`, and `schlieren`. `density` uses a
 sequential color ramp. The velocity components use a blue, white, and red ramp, and the automatic range is symmetric
-around 0. `schlieren` is greyscale with white for no gradient and black for the steepest gradient. Its range maximum is
-`g_ref`, and its automatic range is 0 to the largest gradient in the slice. Pass `schlierenReference` or `range` to fix
-it, which keeps one scale across frames.
+around 0. `schlieren` is grayscale, with white for no gradient and black for the steepest gradient. Its range maximum
+is `g_ref`, and its automatic range is 0 to the largest gradient in the slice. Pass `schlierenReference` or `range` to
+fix it, which keeps one scale across frames.
 
 By default, the color range spans the finite values of the air voxels in the slice. Solid and void voxels do not count.
-Pass `range` as `{min, max}` to fix it. The response reports the range used. The image has `u` left to right and `v` bottom to top. Hidden solid voxels are gray. Voxels
-without a chunk are black.
+Pass `range` as `{min, max}` to fix it. The response reports the range used. The image has `u` left to right and `v`
+bottom to top. Hidden solid voxels are gray. Voxels without a chunk are black.
 
 ### Gases and configuration
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
 | `addGas` | `gas` definition | Appends a gas. `result.gasId` is its id. |
-| `removeGas` | `gasId` | Removes a gas that no chunk has used yet. |
+| `removeGas` | `gasId` | Removes a gas when no chunk holds it or a later gas. |
 | `updateGas` | `gasId`, `components`, `removeComponents` | Adds, changes, and removes the gas components of a registered gas. |
 | `listGases` | None | Lists the registry. |
 | `updateConfig` | `config`, `solverConfig` | Sets the given members. |
@@ -461,10 +454,10 @@ without a chunk are black.
 | `describeConfig` | None | Lists every configuration member, solver configuration, and gas component type with its members. |
 | `resetSolverConfig` | `key` | Removes one solver configuration entry, so its stages use their defaults. |
 
-A configuration has three parts, and each is addressed by name. `config` holds `AtmosConfig` members by declared
-name. `solverConfig` holds solver configurations by key, and each one holds members by declared name. A gas
+A configuration has three parts, and a request addresses each part by name. `config` holds `AtmosConfig` members by
+declared name. `solverConfig` holds solver configurations by key, and each one holds members by declared name. A gas
 definition's `components` holds gas components the same way. A solver package's configurations and components appear
-here as soon as its assembly runs, with no runner change.
+here once its assembly loads, with no runner change.
 
 ```json
 {"protocolVersion":3,"id":"create","op":"createProject","layout":"legacy","chunkDimensions":{"x":2,"y":1,"z":1},
@@ -477,11 +470,10 @@ here as soon as its assembly runs, with no runner change.
 
 The example wraps the first request for reading. A script puts each request on one line.
 
-A value is a JSON number, boolean, string, or `null`, as in `setSolverState`. Numbers keep their exact digits, an enum
-takes one of its names, and `null` works only on a nullable member. A member outside its declared `[Range]` fails with
-`invalidValue`. An unknown key fails with `configNotFound` or `componentNotFound`, and an unknown member with
-`memberNotFound`. Collection members, such as the reaction lists of `numos/gas-reactions`, are read-only to tools and
-fail with `memberReadOnly`. Each error message names the key and the member.
+A value follows the rules of `setSolverState` (see "Catalog solvers and solver state"). A member outside its declared
+`[Range]` fails with `invalidValue`. An unknown key fails with `configNotFound` or `componentNotFound`, and an unknown
+member with `memberNotFound`. Collection members, such as the reaction lists of `numos/gas-reactions`, are read-only to
+tools and fail with `memberReadOnly`. Each error message names the key and the member.
 
 The runner checks every value of a request before it applies any. `updateConfig` and `updateGas` then apply all of
 their edits as one recorded configuration change, in request order. If the world rejects the result, nothing changes.
@@ -494,17 +486,21 @@ the default with that member changed. `resetSolverConfig` removes the entry and 
 
 A gas definition has a `name`, `molarHeatCapacityAtConstantVolume`, `liquidId`, `molarMassKgPerMol`, and optional
 `components`. A component takes the tool default of `NumosToolDefaults.TryCreateGasComponent` for each member the
-object leaves out, the same default as `updateGas`. Gas ids follow insertion
-order and stay stable. A molar mass of 0 or an omitted one means unknown. Such a gas weighs `ReferenceMolarMass`.
+object leaves out, the same default as `updateGas`. Gas ids follow insertion order and stay stable. A molar mass of 0
+or an omitted one means unknown. Such a gas weighs `ReferenceMolarMass`.
+
 `numos/gas/transport` holds `DiffusionCoefficient` and `ThermalConductivity`. `numos/gas/phase-change` holds
 `BoilingPoint`, `CondensationEnabled`, and `MolarEnthalpyOfVaporization`. A gas without a component behaves the same
 as one whose members are all 0.
 
 `updateGas` changes the components of the gas with id `gasId`. `components` has the shape of a gas definition's
-`components`. A key that the gas holds gets the given members. A key that the gas does not hold is added with the
-tool default of `NumosToolDefaults.TryCreateGasComponent`, then gets the given members, so `{}` adds the default. `removeComponents` is an array of keys to
-remove. The request needs one of the two. A key in both fails with `invalidRequest`, and a removed key that the gas
-does not hold fails with `componentNotFound`. The result has `changed`.
+`components`. A key that the gas holds gets the given members. Numos adds a key that the gas does not hold with the
+tool default of `NumosToolDefaults.TryCreateGasComponent`. The key then gets the given members, so `{}` adds the
+default.
+
+`removeComponents` is an array of keys to remove. The request needs one of the two. A key in both fails with
+`invalidRequest`, and a removed key that the gas does not hold fails with `componentNotFound`. The result has
+`changed`.
 
 ```json
 {"protocolVersion":3,"id":"components","op":"updateGas","gasId":0,"components":{"numos/gas/transport":{"ThermalConductivity":0.03}},"removeComponents":["numos/gas/phase-change"]}
@@ -519,8 +515,8 @@ without an entry is absent. Each gas lists its `components` by key. `RandomSeed`
 `key`, `present`, and `members`, which show the registered default while `present` is `false`. Each gas component type
 has `key` and `members` with the tool default values. A member has the fields of a solver state member (see the next
 section) and, when the declaration gives them, `description`, `minimum`, `maximum`, `minimumExclusive`,
-`maximumExclusive`, and `itemCount`. A bound at the largest `double` is left out. `listSolverCatalog` lists the keys each
-stage reads in `configurations`.
+`maximumExclusive`, and `itemCount`. A bound at the smallest or largest `double` is left out. `listSolverCatalog` lists
+the keys each stage reads in `configurations`.
 
 Defaults change between versions. Set every member a study depends on.
 
@@ -535,34 +531,38 @@ Defaults change between versions. Set every member a study depends on.
 | `applyTransportPreset` | `layout` (`euler` or `legacy`) | Swaps the transport stages and keeps every other stage as it is. |
 | `resetSolvers` | optional `layout` | Restores the stage defaults of one layout, or of the project's layout. |
 | `createPortal` | `first`, `second`, optional `flags` and `areaFraction` | Links two voxels, possibly in different simulations. |
-| `createDock` | `first`, `second`, `rotation`, `flipU`, `flipV`, `flags`, optional `areaFraction` | Links two chunk faces voxel by voxel. |
+| `createDock` | `first`, `second`, optional `rotation`, `flipU`, `flipV`, `flags`, and `areaFraction` | Links two chunk faces voxel by voxel. |
 | `destroyLinkSet` | `linkSet` (`index`, `generation`) | Queues a portal or dock for removal. |
 | `listLinkSets` | None | Lists portals and docks with kind, state, link count, flags, and `areaFraction`. |
 
 The built-in stages, in default order, are `euler-flow`, `vacuum-cleanup`, `explicit-gas-transport`,
 `thermodynamics`, `explicit-thermal-transport`, `thermal-boundary`, and `gas-reactions`. The legacy model runs
-`advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, and then the same last four. At 960 Hz `euler-flow` runs every 16 ticks by
-default. Send `setSolverInterval` with an `interval` of 1 to run it on every tick.
+`advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, and then the same last four. At 960 Hz
+`euler-flow` runs every 16 ticks by default. Send `setSolverInterval` with an `interval` of 1 to run it on every tick.
 
 `setSolverLayout` lists every stage, and no name repeats. Each name is a solver in the catalog (`AtmosSolverCatalog`) or
 a stage the world holds. The built-in stages are catalog solvers. Numos creates a catalog stage that the world does not
 hold. It drops a catalog stage that the list omits. A host stage, which the host registered with `Register`, must still
 appear.
-A bad list fails with `operationRejected` and changes nothing. A project always records, and the world
-records a layout change, so a replay reproduces it. `applyTransportPreset` replaces `euler-flow` with `advection` and
-`boundary-flow` (or the reverse) at the same positions. `layout` is required there, and a layout other than `euler`
-or `legacy` fails with `unknownLayout`. Both commands report
-`changed: false` when the layout already matches. An `interval` of zero or a missing `interval` keeps the current
-interval of a registered stage and gives a new catalog stage its default. Give `advection` and `boundary-flow` one
-interval, and give `thermodynamics` and `thermal-boundary` one interval. The stages hand data over within a tick.
 
-When the world holds only catalog stages, `resetSolvers` installs the layout that `layout` names.
-Without it, it installs the layout that `createProject` used, even after `applyTransportPreset` changed the
-transport stages. A project from `loadReplay` has no such layout, so the reset uses the Numos layout of the transport
-model that the stage list runs, or the catalog default when the list runs neither model or both. Each stage gets its
-default interval, and `resetSolvers` drops each catalog stage outside that layout. When the
-world holds a host stage, `resetSolvers` enables every stage, leaves the order and the intervals alone, and returns
-`changed: false`.
+A bad list fails with `operationRejected` and changes nothing. A project always records, and the world records a layout
+change, so a replay reproduces it.
+
+`applyTransportPreset` replaces `euler-flow` with `advection` at the same position and adds `boundary-flow` after
+`explicit-gas-transport`. The reverse puts one `euler-flow` at the position of the first of the two. `layout` is
+required there, and a layout other than `euler` or `legacy` fails with `unknownLayout`. Both commands report
+`changed: false` when the layout already matches.
+
+An `interval` of zero or a missing `interval` keeps the current interval of a registered stage and gives a new catalog
+stage its default. Give `advection` and `boundary-flow` the same interval. Give `thermodynamics` and
+`thermal-boundary` the same interval. The stages hand data over within a tick.
+
+When the world holds only catalog stages, `resetSolvers` installs the layout that `layout` names. Without it, it
+installs the layout that `createProject` used, even after `applyTransportPreset` changed the transport stages. A
+project from `loadReplay` has no such layout. The reset then uses the Numos layout of the transport model that the
+stage list runs. When the list runs neither model or both, it uses the catalog default. Each stage gets its default
+interval, and `resetSolvers` drops each catalog stage outside that layout. When the world holds a host stage,
+`resetSolvers` enables every stage, leaves the order and the intervals alone, and returns `changed: false`.
 
 `areaFraction` is the open area of each link as a fraction of one voxel face, from 0 to 1. Without it the link follows
 `DefaultLinkAreaFraction` of `numos/gas-transport`, and `listLinkSets` omits the field.
@@ -575,9 +575,9 @@ is `negativeX`, `positiveX`, `negativeY`, `positiveY`, `negativeZ`, or `positive
 
 A class solver marked `[AtmosSolver]` is in the solver catalog once its assembly loads. The runner loads no plugin
 assemblies, so the catalog holds only the solvers compiled into the process that hosts the session. A study can add
-such a solver by name and then read and edit its `[NumosSerialize]` members. The commands also cover the members of simulation
-components. Each edit goes through the session like any other host edit, so the world records it at the next tick and a
-replay reproduces it.
+such a solver by name and then read and edit its `[NumosSerialize]` members. The commands also cover the members of
+simulation components. Each edit goes through the session like any other host edit, so the world records it at the
+next tick and a replay reproduces it.
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
@@ -592,9 +592,12 @@ replay reproduces it.
 `addSolver` and `removeSolver` return `changed` and the new stage list in `solvers`. Without `before` and `after`, the
 stage goes where `AtmosSolverLayoutCatalog.GetInsertionIndex` puts it. The first registered layout that lists the
 stage decides, starting with the project's layout and then the catalog default. The stage goes next to its nearest
-neighbor from that layout, or last when no layout lists it. An `interval` of zero or a missing `interval` keeps the declared rate. `removeSolver` accepts only catalog
-solvers, the built-in stages included, and reports `changed: false` when the pipeline does not hold the stage.
-`getSolverState` returns an empty `members` list for a class solver that declares no `[NumosSerialize]` members.
+neighbor from that layout, or last when no layout lists it. An `interval` of zero or a missing `interval` keeps the
+declared rate.
+
+`removeSolver` accepts only catalog solvers, the built-in stages included, and reports `changed: false` when the
+pipeline does not hold the stage. `getSolverState` returns an empty `members` list for a class solver that declares no
+`[NumosSerialize]` members.
 
 Each state member has `name`, `wireName`, `type` (C# spelling, such as `float` or `List<int>`), `unit` (the quantity
 alias, such as `Kelvin`, when there is one), `canWrite`, `scalar`, and `value`. A scalar is a number, boolean, string,
@@ -627,13 +630,14 @@ because the recording boundary does not hash it. Change it through a solver comm
 | `timelineInfo` | None | Returns head, position, their times in seconds (`headTime`, `positionTime`), checkpoints, branches, and the state hash. |
 | `verifyDeterminism` | `ticks` (1 to 1000000) | Runs the same ticks twice from the current state and reports where the two end states differ. |
 
-`tick` takes exactly one of `count` and `seconds`. The runner converts `seconds` to `round(seconds × tickRate)` ticks at the
-current rate. The result must be from 1 to 1000000 ticks, which covers over 1000 s at 960 Hz. `tick` writes a progress
-line to the log every `progressInterval` ticks (default about 5 s of atmospheric time, `0` for none). It calls the world
-tick directly, so a script runs the same number of solver steps on every machine. See "Data extraction" for `probes`.
+`tick` takes exactly one of `count` and `seconds`. The runner converts `seconds` to `round(seconds × tickRate)` ticks
+at the current rate. The result must be from 1 to 1000000 ticks, which covers over 1000 s at 960 Hz. `tick` writes a
+progress line to the log every `progressInterval` ticks (default about 5 s of atmospheric time, `0` for none). It
+calls the world tick directly, so a script runs the same number of solver steps on every machine. See "Data
+extraction" for `probes`.
 
-While the timeline inspects history, every operation that edits the world fails with `operationRejected`. Call
-`returnToHead` and `continueBranch` first.
+While the timeline inspects history, every operation that edits the world fails with `operationRejected`. First call
+`returnToHead`. Then call `continueBranch`.
 
 `timelineInfo` reports the XxHash3 state hash as 16 hex digits. Two runs that end in the same state have the same hash.
 
@@ -652,13 +656,13 @@ at most 64 entries. Each entry has a `path`, such as `Simulations / 0 / Chunks /
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
-| `saveReplay` | `path`, `throughCurrentPosition`, `overwrite` | Writes the selected branch to a `.numos` file. |
+| `saveReplay` | `path`, optional `throughCurrentPosition` and `overwrite` (default `false`) | Writes the selected branch to a `.numos` file. |
 | `loadReplay` | `path`, optional `atHead` | Replaces the project with the replay, verified by replaying it. |
 
 `loadReplay` blocks until the replay is verified. It leaves the timeline at the start of the replay in inspection mode,
 like the viewer. Call `returnToHead` to reach the saved final state. Its `timelineInfo.stateHash` equals the hash that
-was current when you saved. Call `continueBranch` to keep ticking. With `"atHead":true`, `loadReplay` does both steps, so
-the next `tick` extends the branch.
+was current when you saved. Call `continueBranch` to keep ticking. With `"atHead":true`, `loadReplay` does both
+steps, so the next `tick` extends the branch.
 
 `saveReplay` fails with `ioError` when the file exists, unless `overwrite` is `true`. `loadReplay` fails with
 `operationRejected` when the replay needs host stages, or catalog solvers that the solver catalog lacks. The message
@@ -672,26 +676,40 @@ by name, such as `"simulation":"Deck"`.
 `observe` captures a coherent report of one simulation. `result.stateHash` carries the world state hash. The report has
 these parts:
 
-- `tick`, `simulationRate`, `tickRate`, `simulatedTime`, and `simulationChunkCount`. `simulationRate` and `tickRate` both
-  hold the world's tick rate. New scripts read `tickRate`.
+- `tick`, `simulationRate`, `tickRate`, `simulatedTime`, and `simulationChunkCount`. `simulationRate` and `tickRate`
+  both hold the world's tick rate. New scripts read `tickRate`.
 - `config`, in the shape that `getConfig` returns.
 - `solverPipeline` in execution order.
-- `flow`, what `euler-flow` did on its latest run, as `NumosToolDefaults.GetStageDiagnostics` lists it: `substepsLastTick`, `simulatedSeconds`, `substepCapEngaged`,
-  `maxCourantNumber`, `maxSignalSpeedMps`, `clampedVelocityCount`, `negativeInternalEnergyCount`,
-  `negativeMolesCount`, `nonFiniteCellCount`, `soundSpeedReduction` (the largest acoustic scaling factor, 1 when off), `flowGroups`, and
-  `slowedChunks`. The values stay the same on the ticks between runs. All values are zero before the first run and under
-  the legacy model.
-  Alert on `substepCapEngaged` and the four counts. The rest are for tuning `numos/euler-flow`.
-- `global`, with topology counts, total moles, estimated sensible energy, pressure, temperature, and speed statistics, totals by
-  gas, and anomaly counts.
+- `flow`, what `euler-flow` did on its latest run, as `NumosToolDefaults.GetStageDiagnostics` lists it:
+  `substepsLastTick`, `simulatedSeconds`, `substepCapEngaged`, `maxCourantNumber`, `maxSignalSpeedMps`,
+  `clampedVelocityCount`, `negativeInternalEnergyCount`, `negativeMolesCount`, `nonFiniteCellCount`,
+  `soundSpeedReduction` (the largest acoustic scaling factor, 1 when off), `flowGroups`, and `slowedChunks`. The
+  values stay the same on the ticks between runs. All values are zero before the first run and under the legacy
+  model. Alert on `substepCapEngaged`, the four counts, and a `maxCourantNumber` above 1. The rest are for tuning
+  `numos/euler-flow`.
+- `global`, with topology counts, total moles, estimated sensible energy, pressure, temperature, and speed
+  statistics, totals by gas, and anomaly counts.
 - `chunks`, sorted by `(x, y, z)`, each with its own summary and optional `voxels`.
 - `issueLocations`, a bounded sample of voxels with non-finite or negative values, plus non-finite velocity.
 
-Gas totals and definitions are ordered by gas ID. Statistics report the full sample count, the finite and non-finite counts, and a nullable finite minimum, maximum, and mean. Invalid samples stay visible.
+Gas totals and definitions are in gas id order. Statistics report the full sample count, the finite and non-finite
+counts, and a nullable finite minimum, maximum, and mean. Invalid samples stay visible.
 
-Dense voxel data is opt-in because it can dominate output for normal chunk sizes. Set `includeVoxels` to `true` for it. Set `onlyGasBearingVoxels` to keep occupied voxels only. A chunk `position` limits the report to one chunk. With `position` and a local `voxel`, the report returns that voxel even when `includeVoxels` is `false`. A `voxel` without `position` is invalid. `maxIssueLocations` caps the coordinate samples on invalid-value diagnostics (default 32, maximum 1024).
+Dense voxel data is opt-in because it can dominate output for normal chunk sizes. Set `includeVoxels` to `true` for
+it. Set `onlyGasBearingVoxels` to keep occupied voxels only. A chunk `position` limits the report to one chunk. With
+`position` and a local `voxel`, the report returns that voxel even when `includeVoxels` is `false`. A `voxel` without
+`position` is invalid.
 
-Each voxel has a stable local index, local coordinates, classification, gas-capable and gas-bearing flags, raw pressure and temperature, total moles, estimated sensible energy, and per-gas moles. `blockedFaces` lists the names of the faces its own mask blocks, `permeability` is its permeability, and `faceFactors` holds the fraction of an open face that each face lets through, in the order `NegX`, `PosX`, `NegY`, `PosY`, `NegZ`, `PosZ`. A face factor counts both voxels of the face. It is 0 toward a solid voxel, across a blocked face, and toward a chunk that does not exist. It also reports the derived velocity vector (`velocityMps`) and its magnitude (`speedMps`). Numos derives velocity from the voxel's momentum and gas mass at observation time. A voxel with no gas reports zero.
+`maxIssueLocations` caps the coordinate samples on invalid-value diagnostics (default 32, maximum 1024).
+
+Each voxel has a stable local index, local coordinates, a classification, gas-capable and gas-bearing flags, raw
+pressure and temperature, total moles, estimated sensible energy, per-gas moles, and `permeability`. `blockedFaces`
+lists the names of the faces that its own mask blocks. `faceFactors` holds the fraction of an open face that each face
+lets through, in the order `NegX`, `PosX`, `NegY`, `PosY`, `NegZ`, `PosZ`. A face factor counts both voxels of the
+face. It is 0 toward a solid voxel, across a blocked face, and toward a chunk that does not exist.
+
+Each voxel also reports the derived velocity vector (`velocityMps`) and its magnitude (`speedMps`). Numos derives
+velocity from the voxel's momentum and gas mass at observation time. A voxel with no gas reports zero.
 
 ## Determinism and comparison
 
@@ -700,7 +718,7 @@ diffs:
 
 1. Add gases in an explicit order and use their returned ids.
 2. Set every configuration field the study depends on.
-3. Compare `stateHash` values for a quick check, and compare parsed JSON for details.
+3. Compare `stateHash` values for a quick check. Compare parsed JSON for details.
 
 The runner reports state. It does not assert conservation. Void flow, vacuum cleanup, phase change, and thermal
 boundaries can remove mass or energy on purpose.
@@ -714,9 +732,10 @@ legacy model. It injects gas into the left voxel and observes the pressure imbal
 builds an `8 x 1 x 1` tube of air at 1 m³ per voxel with the left half at twice the pressure of the right. It observes
 the tube after 0.05 s, 0.25 s, and 1 s, so the `flow` block and the per-voxel velocities have something to show.
 
-[`examples/headless/euler-moving-shock.jsonl`](../examples/headless/euler-moving-shock.jsonl) starts a Mach 1.53 shock in a
-400-voxel air tube. The left quarter holds the post-shock state, with 260 kPa, 393 K, and a gas velocity of 251 m/s set by
-`editRegion`. The script exports `density`, `schlieren`, and `velocityX` and renders the schlieren after each of two 0.05 s steps.
+[`examples/headless/euler-moving-shock.jsonl`](../examples/headless/euler-moving-shock.jsonl) starts a Mach 1.53 shock
+in a 400-voxel air tube. The left quarter holds the post-shock state, with 260 kPa, 393 K, and a gas velocity of 251 m/s
+set by `editRegion`. The script exports six fields, `density`, `schlieren`, and `velocityX` among them. It renders the
+schlieren at the start and after each of two 0.05 s steps.
 
 [`examples/headless/blocked-faces.jsonl`](../examples/headless/blocked-faces.jsonl) builds two air rows on the Euler
 model, separated by a solid row. Each row starts at 2 atmospheres on the left and 1 atmosphere on the right. A blocked
@@ -730,8 +749,9 @@ times with `"displacement":"displace"`, ticking 0.05 s after each opening, then 
 
 [`examples/headless/shock-tube-1d.jsonl`](../examples/headless/shock-tube-1d.jsonl) builds a 2000-voxel tube with solid
 walls. The left half starts at 2 atmospheres and the right half at 1 atmosphere. The script uses one `editRegion` call
-for each half and runs 20 s with four wall probes sampled every 0.5 s. It writes the pressure, temperature, and mole
-slices at 0 s and 20 s as `.npy` files, the probe CSV, and a PNG of the pressure. The files go to `artifacts/headless/`.
+for each half and runs 20 s with four probes in the tube, sampled every 0.5 s. It writes the pressure and temperature
+slices at 0 s and the pressure, temperature, and mole slices at 20 s as `.npy` files. It also writes the probe CSV and
+a PNG of the pressure. The files go to `artifacts/headless/`.
 
 Load the result in Python:
 
@@ -740,27 +760,27 @@ import numpy as np
 pressure = np.load("artifacts/headless/shock-tube-t400-pressure.npy")[1]  # row y = 1 is the tube
 ```
 
-The default Euler solver keeps the waves sharp, so the tube rings. Sound speed is about 347 m/s. By 20 s the waves have crossed the 2 km tube several times, and the profile is a
-mix of reflections. To see the first passage, tick for less time. At 1 s the pressure falls through a rarefaction fan from the left end of the
-driver, holds a plateau near 142 kPa, and jumps back to 101 kPa across a steep shock front. The total moles stay
-constant.
+The default Euler solver keeps the waves sharp, so the tube rings. Sound speed is about 347 m/s. By 20 s the waves
+cross the 2 km tube several times, and the profile is a mix of reflections. To see the first passage, tick for less
+time. At 1 s, read from the left, the pressure falls through a rarefaction fan from the driver pressure to a plateau
+near 142 kPa. It then jumps back to 101 kPa across a steep shock front. The total moles stay constant.
 
 ## Writing a study
 
 A validation study is a script that builds geometry, runs, and exports. For a 2D duct about 150 by 2400 voxels and one
 voxel thick in `z`:
 
-1. `createProject` with chunks of `150 x 100 x 1` voxels. A chunk can hold at most 65535 voxels.
-2. One `editRegion` with `createChunks` and a solid classification fills the bounding box. A second one with
-   classification `1` opens the interior.
-3. `editRegion` with `clearGas` and `partialPressurePa` sets the initial state of each region.
-4. `tick` with `probes` records wall pressure over time.
-5. `exportField` and `renderSlice` write the fields and pictures. Export `density` and `schlieren` for shadowgraph-style
-   frames, and pass one `schlierenReference` to every frame.
+1. Send `createProject` with chunks of `150 x 100 x 1` voxels. A chunk can hold at most 65535 voxels.
+2. Send one `editRegion` with `createChunks` and a solid classification to fill the bounding box. Send a second one
+   with classification `1` to open the interior.
+3. Send `editRegion` with `clearGas` and `partialPressurePa` to set the initial state of each region.
+4. Send `tick` with `probes` to record wall pressure over time.
+5. Write the fields and pictures with `exportField` and `renderSlice`. For schlieren frames, export `density` and
+   `schlieren`. Give the same `schlierenReference` to every frame.
 
-For a moving shock, fill the shocked region with `clearGas`, `partialPressurePa`, `gasTemperatureK`, and `velocity` in one
-`editRegion`. The Euler solver substeps inside each run. Its default `maxSubstepsPerSecond` can stop a call early on
-a fine grid, so check `flow.substepCapEngaged` and raise `MaxSubstepsPerSecond` of `numos/euler-flow` when it is set.
+For a moving shock, fill the shocked region with `clearGas`, `partialPressurePa`, `gasTemperatureK`, and `velocity` in
+one `editRegion`. The Euler solver substeps inside each run. Its default `MaxSubstepsPerSecond` can stop a call early
+on a fine grid. If `flow.substepCapEngaged` is set, raise `MaxSubstepsPerSecond` of `numos/euler-flow`.
 
 `editRegion` records one replay operation for the whole box, plus one chunk operation for each chunk that `createChunks`
 creates. A large region therefore adds little to the replay file.

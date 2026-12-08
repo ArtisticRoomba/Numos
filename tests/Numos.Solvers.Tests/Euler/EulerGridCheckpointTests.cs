@@ -6,8 +6,8 @@ using Numos.Solvers.Euler;
 namespace Numos.Solvers.Tests.Euler;
 
 /// <summary>
-///     The <c>euler-flow</c> counters are a simulation component, so a grid checkpoint has to carry them for a grid
-///     restore to continue on the same settle schedule and sweep order.
+///     The <c>euler-flow</c> counters are a simulation component, so a grid checkpoint must carry them. Then a grid
+///     restore continues on the same settle schedule and sweep order.
 /// </summary>
 [TestFixture]
 public sealed class EulerGridCheckpointTests

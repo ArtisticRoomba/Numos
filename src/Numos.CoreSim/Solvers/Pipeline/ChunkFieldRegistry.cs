@@ -81,8 +81,8 @@ internal abstract class ChunkFieldDescriptor
     internal bool ClearOnVacuum { get; }
 
     /// <summary>
-    ///     Gets whether <see cref="AtmosChunk.Wake" /> and <see cref="AtmosChunk.KeepAwake" /> reset this field's storage
-    ///     to default.
+    ///     Gets <see langword="true" /> if <see cref="AtmosChunk.Wake" /> and <see cref="AtmosChunk.KeepAwake" /> reset
+    ///     the storage of this field to default.
     /// </summary>
     internal bool ClearOnWake { get; }
 
@@ -105,22 +105,23 @@ internal abstract class ChunkFieldDescriptor
     ///     type, and the element size.
     /// </summary>
     /// <remarks>
-    ///     Each string is its UTF-8 byte count followed by the bytes, and every integer is little-endian. These are the
+    ///     Each string is its UTF-8 byte count followed by the bytes, and each integer is little-endian. These are the
     ///     bytes that <see cref="StateBinarySink" /> writes and <see cref="StateHashSink" /> hashes for the same
     ///     <see cref="IStateSink.WriteString" /> and <see cref="IStateSink.WriteInt32" /> calls.
     /// </remarks>
     internal ReadOnlySpan<byte> CheckpointHeader => Volatile.Read(ref _checkpointHeader) ?? CreateCheckpointHeader();
 
     /// <summary>
-    ///     Reads <paramref name="length" /> little-endian elements in the encoding of a checkpoint's chunk-field arrays.
+    ///     Reads <paramref name="length" /> little-endian elements in the encoding of a checkpoint's chunk-field
+    ///     arrays.
     /// </summary>
-    /// <remarks>Only valid for portable element types.</remarks>
+    /// <remarks>The method is valid only for portable element types.</remarks>
     /// <returns>A new array of the element type.</returns>
     /// <exception cref="InvalidDataException">The data holds fewer elements.</exception>
     internal abstract Array Read(ref StateReader reader, int length);
 
     /// <summary>
-    ///     Creates storage holding a copy of <paramref name="values" />.
+    ///     Makes storage that holds a copy of <paramref name="values" />.
     /// </summary>
     /// <param name="values">An array of the element type.</param>
     internal abstract SolverArrayStorage CreateStorage(Array values);
@@ -279,20 +280,28 @@ internal static class ChunkFieldRegistry
     internal static int SlotCount => Volatile.Read(ref _slotCount);
 
     /// <summary>
-    ///     Gets every rollback descriptor in ordinal key order, the order a checkpoint writes chunk fields in.
+    ///     Gets all rollback descriptors in ordinal key order, the order in which a checkpoint writes chunk fields.
     /// </summary>
-    /// <remarks>Registration publishes a new array, so a caller can walk the one it read without a lock.</remarks>
+    /// <remarks>
+    ///     Registration publishes a new array, so a caller can read the array that it got without a lock.
+    /// </remarks>
     internal static ChunkFieldDescriptor[] RollbackFieldsByKey => Volatile.Read(ref _rollbackFieldsByKey);
 
     /// <summary>
-    ///     Gets the descriptor for a key, creating it on first registration.
+    ///     Gets the descriptor for a key. The first registration makes the descriptor.
     /// </summary>
-    /// <param name="key">The ordinal key. Captured fields persist it in checkpoints, so it must stay stable.</param>
+    /// <param name="key">The ordinal key. Captured fields keep it in checkpoints, so it must stay stable.</param>
     /// <param name="captureForRollback">Whether chunks capture and restore the field.</param>
     /// <param name="length">The array length, or null for one element per voxel.</param>
-    /// <param name="clearOnSleep">Whether the array is reset to default when a chunk sleeps.</param>
-    /// <param name="clearOnVacuum">Whether the array is reset to default when a voxel becomes a vacuum.</param>
-    /// <param name="clearOnWake">Whether the array is reset to default when a chunk wakes.</param>
+    /// <param name="clearOnSleep">
+    ///     <see langword="true" /> if a chunk resets the array to default when it sleeps.
+    /// </param>
+    /// <param name="clearOnVacuum">
+    ///     <see langword="true" /> if a chunk resets the array to default when a voxel becomes a vacuum.
+    /// </param>
+    /// <param name="clearOnWake">
+    ///     <see langword="true" /> if a chunk resets the array to default when the chunk wakes.
+    /// </param>
     /// <returns>The descriptor shared by every registration of the same definition.</returns>
     /// <exception cref="ArgumentException">
     ///     <paramref name="key" /> is blank, or a captured <typeparamref name="T" /> contains managed references.
@@ -338,7 +347,7 @@ internal static class ChunkFieldRegistry
         }
     }
 
-    // Caller holds Gate.
+    // The caller holds Gate.
     private static void AddRollbackField(ChunkFieldDescriptor descriptor)
     {
         ChunkFieldDescriptor[] current = _rollbackFieldsByKey;

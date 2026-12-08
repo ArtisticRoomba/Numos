@@ -22,8 +22,8 @@ internal static class EulerSetup
     internal const float AirMolarMass = 0.02897f;
 
     /// <summary>
-    ///     SI configuration for the Euler transport tests: 1 m³ voxels, real molar masses, <c>Cv = 5R/2</c>
-    ///     (γ = 1.4), no sleep, no vacuum cleanup, no diffusion, and no substep cap unless the caller passes one.
+    ///     SI configuration for the Euler transport tests: 1 m³ voxels, real molar masses, and <c>Cv = 5R/2</c> (γ =
+    ///     1.4). It has no sleep, no vacuum cleanup, no diffusion, and no substep cap unless the caller gives one.
     /// </summary>
     internal static AtmosConfig CreateConfig(EulerFlowConfig? eulerFlow = null)
     {
@@ -199,7 +199,8 @@ internal static class EulerSetup
     }
 
     /// <summary>
-    ///     The transport sleep timer of a snapshot taken with the solver arrays. A chunk without the storage reads zero.
+    ///     The transport sleep timer of a snapshot taken with the solver arrays. A chunk without the storage reads
+    ///     zero.
     /// </summary>
     internal static int SleepTimer(this AtmosChunkSnapshot snapshot)
     {

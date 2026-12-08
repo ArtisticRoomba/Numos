@@ -26,18 +26,18 @@ public sealed partial class AtmosWorldCheckpoint
     ///     Identifies the in-memory world checkpoint schema.
     /// </summary>
     /// <remarks>
-    ///     The version history of the world and grid checkpoints is in <c>docs/deterministic_replay.md</c>, under
-    ///     "Checkpoints store continuation state".
+    ///     The version history of the world and grid checkpoints is in <c>docs/deterministic_replay.md</c>, in the
+    ///     section "Checkpoints store continuation state".
     /// </remarks>
     public const int CurrentFormatVersion = 20;
 
     /// <summary>
     ///     The combined schema fingerprint of the generated state types in <c>Numos.CoreSim</c> and <c>Numos.API</c>
-    ///     when <see cref="CurrentFormatVersion" /> was last examined.
+    ///     when a maintainer last examined <see cref="CurrentFormatVersion" />.
     /// </summary>
     /// <remarks>
-    ///     A test recomputes it and fails when a checkpoint or configuration type changes shape. The state types of solver
-    ///     assemblies are outside this pin.
+    ///     A test calculates it again and gives an error when a checkpoint or configuration type changes shape. The
+    ///     state types of solver assemblies are not part of this value.
     ///     Whoever updates it decides whether the change also moves <see cref="CurrentFormatVersion" />.
     /// </remarks>
     internal const ulong SchemaFingerprint = 0x97E6FAB277E9BBA9UL;
@@ -100,9 +100,9 @@ public sealed partial class AtmosWorldCheckpoint
     /// </summary>
     /// <remarks>
     ///     The list is a view of the <see cref="AtmosSimulationCheckpoint.SimulationComponents" /> of each grid in
-    ///     <see cref="Simulations" />. Restoring writes each entry into the receiving simulation's component in place,
-    ///     creates a missing one from <see cref="SimulationComponentCatalog" />, and drops a component the checkpoint
-    ///     lacks. Every key must be registered.
+    ///     <see cref="Simulations" />. A restore writes each entry into the component of the receiving simulation in
+    ///     place, makes a missing one from <see cref="SimulationComponentCatalog" />, and removes a component that the
+    ///     checkpoint does not have. Each key must be registered.
     /// </remarks>
     public IReadOnlyList<AtmosSimulationComponentCheckpoint> SimulationComponents =>
         _simulationComponents ??= CreateSimulationComponents(Simulations);
@@ -180,8 +180,8 @@ public sealed partial class AtmosWorldCheckpoint
     }
 
     /// <summary>
-    ///     Checks what a file holds beyond its framing: solver metadata, that solver states follow their solvers in
-    ///     pipeline order, that simulation components are ordered and registered, and link-set states.
+    ///     Examines what a file holds in addition to its framing: solver metadata, that solver states follow their
+    ///     solvers in pipeline order, that each simulation component key is registered, and link-set states.
     /// </summary>
     /// <exception cref="InvalidDataException">The checkpoint is inconsistent.</exception>
     partial void OnDecoded()
@@ -281,11 +281,11 @@ public sealed partial class AtmosWorldCheckpoint
 ///     Captures the identity and enablement of one world solver stage.
 /// </summary>
 /// <param name="Name">The stable solver name.</param>
-/// <param name="Kind">Whether the stage came from the solver catalog or from a host registration.</param>
+/// <param name="Kind">The source of the stage: the solver catalog or a host registration.</param>
 /// <param name="SolverType">
 ///     The full name of the <see cref="AtmosSolverDescriptor.SolverType" /> of a catalog stage, or
-///     <see langword="null" /> for a host stage. A restore requires the catalog entry of the same name to have this
-///     type.
+///     <see langword="null" /> for a host stage. A restore accepts the stage only when the catalog entry of the same
+///     name has this type.
 /// </param>
 /// <param name="Enabled">Whether the solver participates in ticks.</param>
 /// <param name="NeighborSelectionKey">The stable compiled-neighborhood policy key, or <see langword="null" />.</param>
@@ -327,7 +327,7 @@ public readonly partial record struct AtmosWorldSolverStateCheckpoint(
 }
 
 /// <summary>
-///     Holds the state of one simulation component, with the simulation whose grid checkpoint holds it.
+///     Holds the state of one simulation component, and the simulation that holds the component in its grid checkpoint.
 /// </summary>
 /// <param name="Simulation">The simulation that holds the component.</param>
 /// <param name="Key">The <see cref="SimulationComponentAttribute" /> key.</param>

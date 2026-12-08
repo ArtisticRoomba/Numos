@@ -3,9 +3,9 @@ using System.IO.Hashing;
 
 namespace Numos.CoreSim.Replay;
 
-// The XxHash3 (64-bit, seed 0) core behind StateHashSink, which is what state hashes should go through so they see the
-// wire bytes. Integers are little-endian and floats their raw IEEE bits. Never hash CLR identities or pool capacity.
-// The struct holds a reference to the running hash, so every copy of it feeds the same state.
+// This struct is the XxHash3 (64-bit, seed 0) core of StateHashSink. State hashes must go through StateHashSink, so
+// they see the wire bytes. Integers are little-endian, and floats are their raw IEEE bits. Do not hash CLR identities
+// or pool capacity. The struct holds a reference to the current hash, so each copy of it writes to the same hash.
 internal readonly struct AtmosStateHasher
 {
     private readonly XxHash3 _hash;
@@ -15,7 +15,7 @@ internal readonly struct AtmosStateHasher
         _hash = new XxHash3();
     }
 
-    // Continues from whatever hash already holds. Reset it first for an empty hash.
+    // This constructor continues from the state of the hash. To start an empty hash, reset the hash first.
     internal AtmosStateHasher(XxHash3 hash)
     {
         _hash = hash;

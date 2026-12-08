@@ -4,26 +4,26 @@ using Numos.Maths;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Carries the chunk-face voxels that one stage finds to a later stage in the same tick: <c>thermodynamics</c> to
+///     Gives the chunk-face voxels that one stage finds to a later stage in the same tick: <c>thermodynamics</c> to
 ///     <c>thermal-boundary</c> through <see cref="ThermalKey" />, and <c>advection</c> to <c>boundary-flow</c> through
 ///     <see cref="FlowKey" />.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The storage is per simulation. Numos drops it on restore and on a configuration change, so a restored world
-///         starts with no events. The consumer reads only events from its own tick. A disabled producer, or stages on
-///         intervals that do not run on the same tick, thus gives the consumer nothing to do.
+///         Each simulation has its own storage. Numos discards it at a restore and at a configuration change, so a
+///         restored world starts with no events. The consumer reads only events from its own tick. Thus, if the
+///         producer is disabled, or if the two stages do not run on the same tick, the consumer has nothing to do.
 ///     </para>
 ///     <para>
-///         The producer reserves one batch per chunk on the tick thread before its parallel phase. Each worker then
-///         writes only its own chunk's batch, so no event write is shared. The consumer reads the batches after that
-///         phase has finished.
+///         The producer reserves one batch for each chunk on the tick thread before its parallel phase. Then each
+///         worker writes only the batch of its own chunk, so no two workers write the same batch. The consumer reads
+///         the batches after that phase is completed.
 ///     </para>
 /// </remarks>
 internal sealed class ChunkBoundaryEvents
 {
     /// <summary>
-    ///     The key that both thermal stages read the storage through.
+    ///     The key through which <c>thermodynamics</c> and <c>thermal-boundary</c> read the storage.
     /// </summary>
     internal static readonly SolverDataKey<ChunkBoundaryEvents> ThermalKey =
         new("numos/thermodynamics/boundary-events", static _ => new ChunkBoundaryEvents());
@@ -42,7 +42,7 @@ internal sealed class ChunkBoundaryEvents
     internal Batch this[int index] => _batches[index]!;
 
     /// <summary>
-    ///     Drops any unconsumed events and starts collecting batches for a new tick.
+    ///     Discards the unconsumed events and starts the batches of a new tick.
     /// </summary>
     internal void BeginTick(long tickCount)
     {
@@ -67,9 +67,9 @@ internal sealed class ChunkBoundaryEvents
     }
 
     /// <summary>
-    ///     Claims the batches produced for this tick, so they cannot be consumed twice.
+    ///     Claims the batches of this tick, so no consumer can read them two times.
     /// </summary>
-    /// <returns><see langword="true" /> when the producer ran in <paramref name="tickCount" />.</returns>
+    /// <returns><see langword="true" /> if the producer ran in <paramref name="tickCount" />.</returns>
     internal bool TryConsume(long tickCount)
     {
         bool isCurrent = _producedTick == tickCount;
@@ -78,7 +78,8 @@ internal sealed class ChunkBoundaryEvents
     }
 
     /// <summary>
-    ///     Holds one chunk's events in voxel-index order. The array only grows, so a steady tick allocates nothing.
+    ///     Holds the events of one chunk in voxel-index order. The array size only increases, so a tick that needs no
+    ///     larger array allocates no memory.
     /// </summary>
     internal sealed class Batch
     {
@@ -89,7 +90,7 @@ internal sealed class ChunkBoundaryEvents
         internal Int3 Chunk { get; private set; }
 
         /// <summary>
-        ///     Gets the event storage. It holds at least the capacity of the latest <see cref="Reset" />.
+        ///     Gets the event storage. It holds at least the capacity of the last <see cref="Reset" />.
         /// </summary>
         internal ushort[] Voxels => _voxels;
 

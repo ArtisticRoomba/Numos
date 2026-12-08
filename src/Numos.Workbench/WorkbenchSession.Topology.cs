@@ -203,9 +203,9 @@ public sealed partial class WorkbenchSession
     ///     exists.
     /// </returns>
     /// <remarks>
-    ///     The world records an actual change. Keep the interval of a stage equal to that of the stage that its
-    ///     <see cref="AtmosSolverDescriptor.SharesIntervalWith" /> names. <see cref="SolverPipelineEditor.GetWarnings" />
-    ///     reports a mismatch.
+    ///     The world records an actual change. Keep the interval of a stage equal to the interval of the stage that its
+    ///     <see cref="AtmosSolverDescriptor.SharesIntervalWith" /> identifies.
+    ///     <see cref="SolverPipelineEditor.GetWarnings" /> reports a mismatch.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public SolverEditResult SetSolverInterval(string name, int interval)
@@ -244,7 +244,7 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Sets the stages, order, intervals, and enabled flags back to those of an
+    ///     Sets the stages, the order, the intervals, and the enabled flags to those of an
     ///     <see cref="AtmosSolverLayoutCatalog" /> layout.
     /// </summary>
     /// <returns>
@@ -253,9 +253,9 @@ public sealed partial class WorkbenchSession
     /// </returns>
     /// <param name="layoutName">
     ///     The name of the catalog layout to install, or <see langword="null" /> for the project's layout. The
-    ///     project's layout is <see cref="LayoutName" /> when the catalog holds it. If not, it is the Numos layout of
-    ///     the transport model that the stage list runs. If the stage list runs neither model or both, it is
-    ///     <see cref="AtmosSolverLayoutCatalog.Default" />.
+    ///     project's layout is <see cref="LayoutName" /> when the catalog contains it. If the catalog does not contain
+    ///     it, it is the Numos layout of the transport model that the stage list runs. If the stage list runs no model
+    ///     or the two models, it is <see cref="AtmosSolverLayoutCatalog.Default" />.
     /// </param>
     /// <remarks>
     ///     A world without host stages gets the layout through <see cref="AtmosWorldSolverPipeline.SetLayout" />,
@@ -265,7 +265,7 @@ public sealed partial class WorkbenchSession
     ///     stage and keeps the order, the intervals, and the other stages.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The catalog has no layout named <paramref name="layoutName" />. The pipeline stays unchanged.
+    ///     The catalog has no layout named <paramref name="layoutName" />. The pipeline does not change.
     /// </exception>
     public SolverEditResult ResetSolvers(string? layoutName = null)
     {

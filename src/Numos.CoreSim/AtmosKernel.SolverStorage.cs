@@ -34,17 +34,17 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Gets cached host solver data without the state lock when the caller is the thread running a world tick.
+    ///     Gets cached host solver data without the state lock when the caller is the thread that runs a world tick.
     /// </summary>
     /// <param name="descriptor">The slot's descriptor.</param>
     /// <returns>
     ///     The cached value, or <see langword="null" /> when the caller is not the tick thread or the slot is empty.
-    ///     On <see langword="null" />, use <see cref="GetSolverData{T,TState}" />.
+    ///     If the value is <see langword="null" />, use <see cref="GetSolverData{T,TState}" />.
     /// </returns>
     /// <remarks>
     ///     The tick thread holds <see cref="StateGate" /> from <see cref="BeginWorldTick" /> to
-    ///     <see cref="CompleteWorldTick" />, and the tick configuration does not change in that window. A hit returns
-    ///     the value <see cref="GetSolverData{T,TState}" /> would return.
+    ///     <see cref="CompleteWorldTick" />, and the tick configuration does not change in that window. When the slot
+    ///     has a value, the method returns the value that <see cref="GetSolverData{T,TState}" /> returns.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal object? TryGetTickSolverData(SolverDataDescriptor descriptor)
@@ -64,13 +64,14 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Gets a chunk's live storage for a field, creating it on first use. A rollback field also advances the
-    ///     chunk's revision.
+    ///     Gets the storage of a chunk for a field, not a copy, and makes the storage at the first call. For a rollback
+    ///     field, it also increases the revision of the chunk.
     /// </summary>
     /// <remarks>
-    ///     The caller can write through the array, and nothing else tells a snapshot consumer, so every call for a
-    ///     rollback field marks the chunk changed. Snapshots leave transient fields out, so those calls do not. The
-    ///     mark runs under <see cref="StateGate" />, the lock a conditional snapshot takes.
+    ///     The caller can write through the array, and no other path tells a snapshot consumer, so each call for a
+    ///     rollback field marks the chunk changed. Snapshots do not include transient fields, so calls for those fields
+    ///     do not mark the chunk. The method marks the chunk while it holds <see cref="StateGate" />, the lock that a
+    ///     conditional snapshot also holds.
     /// </remarks>
     internal T[] GetOrCreateChunkField<T>(Int3 position, ChunkFieldDescriptor<T> field)
     {
@@ -108,8 +109,8 @@ internal sealed partial class AtmosKernel
     /// </summary>
     /// <param name="op">The write. The kernel validates all of it before it changes any state.</param>
     /// <remarks>
-    ///     The write creates the storage when the chunk has none. It advances the chunk's revision and does not wake
-    ///     the chunk. An empty run changes nothing and records nothing.
+    ///     The write makes the storage when the chunk has none. It increases the revision of the chunk and does not
+    ///     wake the chunk. An empty run changes nothing and records nothing.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     No rollback field with the operation's element size is registered under its key.
@@ -152,8 +153,8 @@ internal sealed partial class AtmosKernel
     /// </summary>
     /// <param name="op">The fill. The kernel validates all of it before it changes any state.</param>
     /// <remarks>
-    ///     Chunks that do not exist are skipped. Every chunk the box touches gets the field's storage and a new
-    ///     revision. The fill wakes no chunk.
+    ///     The fill ignores chunks that are not there. Each chunk that the box touches gets the storage of the field
+    ///     and a new revision. The fill wakes no chunk.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     No per-voxel rollback field with the operation's element size is registered under its key.

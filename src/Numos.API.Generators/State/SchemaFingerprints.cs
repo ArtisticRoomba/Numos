@@ -11,9 +11,9 @@ namespace Numos.API.Generators.State;
 /// <remarks>
 ///     <para>
 ///         The remarks on <c>INumosStateSchema</c> give the rule that the generated code and the run-time fold must
-///         both follow. Here, each field adds its wire name, a zero byte, its shape description (see
-///         <see cref="Describe" />), and another zero byte, all as UTF-8. A result of 0 maps to 1, so 0 can mean "not
-///         recorded".
+///         obey. Here, each field adds its wire name, a zero byte, its shape description (see
+///         <see cref="Describe" />), and a second zero byte, all as UTF-8. A result of 0 changes to 1, so 0 can mean
+///         "not recorded".
 ///     </para>
 ///     <para>
 ///         <see cref="Combine" /> folds in the nested types. In one field, they are in the order that
@@ -23,7 +23,7 @@ namespace Numos.API.Generators.State;
 internal static class SchemaFingerprints
 {
     /// <summary>
-    ///     The generated constant that holds the part of the fingerprint that the generator calculates.
+    ///     The generated constant that contains the part of the fingerprint that the generator calculates.
     /// </summary>
     public const string ConstantName = "__numosSchemaFingerprint";
 
@@ -109,8 +109,8 @@ internal static class SchemaFingerprints
     ///         An array and a list write the same bytes, and so do the two nullable types, so each pair has the same
     ///         description. Each set type writes its elements in canonical order, and each dictionary type writes its
     ///         keys in that order. So a <c>HashSet&lt;T&gt;</c> and a <c>SortedSet&lt;T&gt;</c> also have the same
-    ///         description. An enum gives its underlying primitive. A quantity alias resolves to its storage primitive
-    ///         before this method runs.
+    ///         description. An enum gives its underlying primitive in <c>Enum(...)</c>. A quantity alias resolves to
+    ///         its storage primitive before this method runs.
     ///     </para>
     ///     <para>
     ///         A nested state type gives only the word <c>State</c>, so its name is not in the description. A custom

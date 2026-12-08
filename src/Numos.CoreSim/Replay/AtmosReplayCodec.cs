@@ -63,7 +63,9 @@ internal static partial class AtmosReplayCodec
     /// <exception cref="InvalidOperationException">
     ///     Two types claim a solver configuration or gas component key, and no registry selects one.
     /// </exception>
-    /// <exception cref="NotSupportedException">A solver configuration or gas component key has no registered type.</exception>
+    /// <exception cref="NotSupportedException">
+    ///     A solver configuration or gas component key has no registered type.
+    /// </exception>
     internal static AtmosConfigSnapshot ReadAtmosConfigSnapshot(BinaryReader reader, int maxStringBytes)
     {
         // Read into a mutable AtmosConfig so the snapshot constructor normalizes it, exactly as for a live config.
@@ -255,9 +257,9 @@ internal static partial class AtmosReplayCodec
             displacement);
     }
 
-    // The voxels go to the wire grouped by chunk: the chunk count, then for each chunk its position, its voxel count
-    // and its voxel indices. One ushort per voxel keeps a large selection small. The grouping needs the canonical
-    // order, so the writer checks it and the reader rejects any other order.
+    // The voxels go to the wire in groups by chunk: the chunk count, then for each chunk its position, its voxel count
+    // and its voxel indices. One ushort for each voxel keeps a large selection small. The groups need the canonical
+    // order, so the writer examines it and the reader rejects a different order.
     private static void WriteSetVoxelSetClassificationOperation(
         BinaryWriter writer, SetVoxelSetClassificationOperation operation)
     {

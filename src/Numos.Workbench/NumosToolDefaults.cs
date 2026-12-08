@@ -16,32 +16,34 @@ using Numos.Solvers.Transport;
 namespace Numos.Workbench;
 
 /// <summary>
-///     The tool behavior that depends on the <c>Numos.Solvers</c> stages: the voxel velocity, the transport-model
+///     The tool behavior that is specific to the <c>Numos.Solvers</c> stages: the voxel velocity, the transport-model
 ///     presets, the transport warnings of the pipeline editor, the gas component defaults, ignition, and the
 ///     <c>euler-flow</c> diagnostics.
 /// </summary>
 /// <remarks>
 ///     Apart from <see cref="DefaultGases" />, this is the one Workbench file that names <c>Numos.Solvers</c> types.
-///     Every other part of the tools reads stages, configurations and gas components through the generic catalogs.
+///     All other parts of the tools read stages, configurations and gas components through the generic catalogs.
 /// </remarks>
 public static class NumosToolDefaults
 {
     private static readonly GasComponentTypes ComponentTypes = new();
 
     /// <summary>
-    ///     Computes the velocity of every voxel of a chunk snapshot from its <see cref="EulerMomentum" />.
+    ///     Calculates the velocity of each voxel of a chunk snapshot from its <see cref="EulerMomentum" />.
     /// </summary>
     /// <param name="snapshot">
-    ///     A snapshot taken with <see cref="AtmosChunkSnapshotFields.Gases" /> and
-    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" />.
+    ///     A snapshot that has the <see cref="AtmosChunkSnapshotFields.Gases" /> and
+    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" /> fields.
     /// </param>
     /// <param name="config">The configuration that supplies the voxel volume and the molar masses.</param>
     /// <param name="velocityX">Receives the X velocity of each voxel, in m/s.</param>
     /// <param name="velocityY">Receives the Y velocity of each voxel, in m/s.</param>
     /// <param name="velocityZ">Receives the Z velocity of each voxel, in m/s.</param>
-    /// <returns><see langword="false" /> when the snapshot lacks the fields. The spans are then unchanged.</returns>
+    /// <returns>
+    ///     <see langword="false" /> when the snapshot does not have the fields. The spans then stay unchanged.
+    /// </returns>
     /// <remarks>
-    ///     The method matches <see cref="ChunkVelocityReader" />, so a host passes it to
+    ///     The method agrees with <see cref="ChunkVelocityReader" />, so a host can give it to
     ///     <see cref="SimulationFrameBuilder" />. See
     ///     <see cref="EulerMomentum.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" />
     ///     for the voxels that read zero.
@@ -56,18 +58,20 @@ public static class NumosToolDefaults
     }
 
     /// <summary>
-    ///     Computes the velocity of every voxel of a chunk snapshot from its <see cref="EulerMomentum" />, with the
+    ///     Calculates the velocity of each voxel of a chunk snapshot from its <see cref="EulerMomentum" />, with the
     ///     detached configuration of a simulation.
     /// </summary>
     /// <param name="snapshot">
-    ///     A snapshot taken with <see cref="AtmosChunkSnapshotFields.Gases" /> and
-    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" />.
+    ///     A snapshot that has the <see cref="AtmosChunkSnapshotFields.Gases" /> and
+    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" /> fields.
     /// </param>
     /// <param name="config">The configuration that supplies the voxel volume and the molar masses.</param>
     /// <param name="velocityX">Receives the X velocity of each voxel, in m/s.</param>
     /// <param name="velocityY">Receives the Y velocity of each voxel, in m/s.</param>
     /// <param name="velocityZ">Receives the Z velocity of each voxel, in m/s.</param>
-    /// <returns><see langword="false" /> when the snapshot lacks the fields. The spans are then unchanged.</returns>
+    /// <returns>
+    ///     <see langword="false" /> when the snapshot does not have the fields. The spans then stay unchanged.
+    /// </returns>
     public static bool TryGetVelocity(
         in AtmosChunkSnapshot snapshot, AtmosConfigSnapshot config,
         [ElementQuantity("velocity")] Span<float> velocityX,
@@ -78,23 +82,26 @@ public static class NumosToolDefaults
     }
 
     /// <summary>
-    ///     Gets the names of the layouts that <see cref="TryApplyTransportPreset" /> takes, in
+    ///     Gets the names of the layouts that <see cref="TryApplyTransportPreset" /> accepts, in
     ///     <see cref="AtmosTransportModel" /> order.
     /// </summary>
     public static IReadOnlyList<string> TransportPresetLayouts { get; } =
         Enum.GetValues<AtmosTransportModel>().Select(static model => NumosLayouts.Get(model).Name).ToArray();
 
     /// <summary>
-    ///     Switches the transport stages of the session's pipeline to the model of a <see cref="NumosLayouts" />
-    ///     layout, named by its layout name, and keeps every other stage as it is.
+    ///     Changes the transport stages of the pipeline of the session to the model of a <see cref="NumosLayouts" />
+    ///     layout, and keeps all other stages as they are.
     /// </summary>
     /// <param name="session">The session with an open project.</param>
     /// <param name="layout">A name from <see cref="TransportPresetLayouts" />, compared ordinally.</param>
     /// <param name="result">
     ///     Receives the logged message, or <see langword="default" /> when the method returns <see langword="false" />.
-    ///     <see cref="SolverEditResult.Applied" /> is <see langword="false" /> when the layout already matched.
+    ///     <see cref="SolverEditResult.Applied" /> is <see langword="false" /> when the pipeline was in that layout
+    ///     before the call.
     /// </param>
-    /// <returns><see langword="false" /> when <paramref name="layout" /> names no transport preset.</returns>
+    /// <returns>
+    ///     <see langword="false" /> when <paramref name="layout" /> is not the name of a transport preset.
+    /// </returns>
     /// <remarks>
     ///     See <see cref="NumosLayouts.ConvertTransportModel" /> for how the stages move. The session records the new
     ///     layout through <see cref="WorkbenchSession.SetSolverLayout" />.
@@ -125,7 +132,7 @@ public static class NumosToolDefaults
     /// </summary>
     /// <param name="simulation">The simulation to read.</param>
     /// <returns>
-    ///     The same keys on every call. Every value is zero before the first run, after a restore, and under the legacy
+    ///     The same keys on each call. Each value is zero before the first run, after a restore, and with the legacy
     ///     model. A count above zero, an engaged substep cap, and a Courant number above 1 are warnings.
     /// </returns>
     public static IReadOnlyList<WorkbenchStageDiagnostic> GetStageDiagnostics(AtmosSimulation simulation)
@@ -155,11 +162,11 @@ public static class NumosToolDefaults
     }
 
     /// <summary>
-    ///     Registers the <c>Numos.Solvers</c> stages, layouts and types. Repeated calls do nothing.
+    ///     Registers the <c>Numos.Solvers</c> stages, layouts and types. A second call does nothing.
     /// </summary>
     /// <remarks>
-    ///     A <see cref="WorkbenchSession" /> calls this when it is created. A host calls it first when it reads the
-    ///     catalogs before it creates a session.
+    ///     The <see cref="WorkbenchSession" /> constructor calls this method. A host calls it first when it reads the
+    ///     catalogs before it makes a session.
     /// </remarks>
     public static void EnsureRegistered()
     {
@@ -167,8 +174,8 @@ public static class NumosToolDefaults
     }
 
     /// <summary>
-    ///     Creates the components that a gas a tool adds starts with: the
-    ///     <see cref="TryCreateGasComponent">tool default</see> of <see cref="GasTransportProperties" />.
+    ///     Makes the components of a new gas that a tool adds: the <see cref="TryCreateGasComponent">tool default</see>
+    ///     of <see cref="GasTransportProperties" />.
     /// </summary>
     public static IReadOnlyList<GasComponentEntry> CreateNewGasComponents()
     {
@@ -176,14 +183,15 @@ public static class NumosToolDefaults
     }
 
     /// <summary>
-    ///     Creates the value a tool gives a gas component when it attaches it to a gas.
+    ///     Makes the value that a tool gives a gas component when the tool attaches the component to a gas.
     /// </summary>
     /// <param name="key">The gas component key.</param>
     /// <param name="entry">The component, or <see langword="null" /> when no type is registered under the key.</param>
-    /// <returns>Whether a type is registered under <paramref name="key" />.</returns>
+    /// <returns><see langword="true" /> if a type is registered with <paramref name="key" />.</returns>
     /// <remarks>
-    ///     A <see cref="GasTransportProperties" /> gets the <see cref="GasTransportConfig.DefaultDiffusionCoefficient" />
-    ///     of <see cref="GasTransportConfig.Default" />. Any other key gets its registered default.
+    ///     A <see cref="GasTransportProperties" /> gets the
+    ///     <see cref="GasTransportConfig.DefaultDiffusionCoefficient" /> of <see cref="GasTransportConfig.Default" />.
+    ///     All other keys get their registered default.
     /// </remarks>
     public static bool TryCreateGasComponent(string key, [NotNullWhen(true)] out GasComponentEntry? entry)
     {
@@ -205,7 +213,7 @@ public static class NumosToolDefaults
 
     /// <summary>
     ///     Gets the <see cref="NumosLayouts" /> layout of the transport model that a stage list runs, or
-    ///     <see langword="null" /> when it runs neither model or both.
+    ///     <see langword="null" /> when it runs no model or the two models.
     /// </summary>
     /// <param name="steps">The stages in execution order. Disabled stages count.</param>
     public static AtmosSolverLayout? DetectLayout(IReadOnlyList<AtmosWorldSolverStep> steps)
@@ -251,13 +259,13 @@ public static class NumosToolDefaults
     }
 
     /// <summary>
-    ///     Stores <see cref="EulerMomentum" /> equal to the gas mass times <paramref name="velocity" /> in every
+    ///     Stores <see cref="EulerMomentum" /> equal to the gas mass times <paramref name="velocity" /> in each
     ///     gas-bearing air voxel of the box, and returns how many voxels got it.
     /// </summary>
     /// <remarks>
-    ///     A voxel is skipped when it is solid or void, when its pressure is not positive, when its gas mass is not
-    ///     positive, or when a momentum component would not be finite. The mass is the density
-    ///     <c>sum(n_k M_k) / V</c> over the finite positive amounts, times <c>V</c>, so it rounds like
+    ///     The method ignores a solid or void voxel, and a voxel with a pressure or a gas mass that is not positive. It
+    ///     also ignores a voxel when a momentum component is not finite. The mass is the density
+    ///     <c>sum(n_k M_k) / V</c> of the finite positive quantities, times <c>V</c>, so it rounds like
     ///     <see cref="FlowFieldMath.GetDensity" />.
     /// </remarks>
     internal static long ApplyVelocity(AtmosSimulation target, VoxelBox box, Vector3 velocity)
@@ -330,7 +338,7 @@ public static class NumosToolDefaults
             if (chunkVoxels == 0)
                 continue;
 
-            // The region can cover sleeping chunks, and a chunk-field write does not wake one.
+            // The region can include sleeping chunks, and a chunk-field write does not wake one.
             target.WakeChunk(handle);
             target.WriteChunkData(handle, EulerMomentum.Fields.X, momentumX, first);
             target.WriteChunkData(handle, EulerMomentum.Fields.Y, momentumY, first);

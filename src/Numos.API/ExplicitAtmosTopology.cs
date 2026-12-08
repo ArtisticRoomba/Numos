@@ -141,12 +141,13 @@ public readonly partial record struct AtmosCellRef(
 /// </summary>
 /// <remarks>
 ///     <see cref="GasTransport" /> and <see cref="ThermalTransport" /> are the bits that the explicit-link
-///     transport stages read. The remaining bits of this <see langword="byte" />-backed flag set
-///     are reserved for hosts. A link can carry a host-defined bit (for example
-///     <c>(ExplicitLinkFlags)(1 &lt;&lt; 2)</c>) so a host-registered <see cref="AtmosExplicitLinkSelector" /> can pick
-///     it out. Those stages ignore bits they do not recognize. A link can mix <see cref="GasTransport" /> and
-///     <see cref="ThermalTransport" /> with host-defined bits. A link can also use only host-defined bits to opt out of
-///     default physics. It still takes part in checkpointing, recording, and topology enumeration like any other link.
+///     transport stages read. Numos keeps the remaining bits of this <see langword="byte" />-backed flag set for hosts.
+///     A link can have a host-defined bit (for example <c>(ExplicitLinkFlags)(1 &lt;&lt; 2)</c>), so that a
+///     host-registered <see cref="AtmosExplicitLinkSelector" /> can select the link. The explicit-link transport stages
+///     ignore the bits that they do not know. A link can mix <see cref="GasTransport" /> and <see
+///     cref="ThermalTransport" /> with host-defined bits. A link can also use only host-defined bits, so that no Numos
+///     stage moves gas or heat through it. Numos includes such a link in checkpoints, recordings, and topology
+///     enumeration, as it does for all other links.
 /// </remarks>
 [Flags]
 public enum ExplicitLinkFlags : byte
@@ -209,8 +210,9 @@ public enum ExplicitLinkSetKind : byte
 /// </param>
 /// <remarks>
 ///     The gas transport stage scales the gas it moves through the link by <paramref name="AreaFraction" />. A fraction
-///     of 0 lets no gas through. Conductive heat transfer through <see cref="ExplicitLinkFlags.ThermalTransport" /> is
-///     not scaled. Registration rejects a fraction that is not finite or lies outside [0, 1].
+///     of 0 lets no gas go through. The thermal transport stage does not scale conductive heat transfer through <see
+///     cref="ExplicitLinkFlags.ThermalTransport" />. Registration rejects a fraction that is not finite or is not in
+///     [0, 1].
 /// </remarks>
 public readonly partial record struct ExplicitLinkDefinition(
     [property: NumosSerialize] AtmosCellRef First,

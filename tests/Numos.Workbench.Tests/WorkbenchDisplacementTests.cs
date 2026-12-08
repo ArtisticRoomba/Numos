@@ -81,7 +81,7 @@ public sealed class WorkbenchDisplacementTests
     [Test]
     public void SetVoxelClassification_DisplaceEnclosedSelection_KeepsTheMolesInOneOperation()
     {
-        // One edit per voxel lost the gas of (0, 0): its only open neighbours were closed by the earlier edits.
+        // One edit per voxel lost the gas of (0, 0): the earlier edits closed all of its open neighbours.
         using var session = new WorkbenchSession();
         session.CreateProject(
             new WorkbenchProjectOptions("Enclosed", 3, 3, 1, false, TickRate: 20),

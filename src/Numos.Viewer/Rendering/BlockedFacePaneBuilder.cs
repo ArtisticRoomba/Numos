@@ -5,14 +5,15 @@ using Numos.SimDrawer;
 namespace Numos.Viewer.Rendering;
 
 /// <summary>
-///     Turns the blocked faces of one chunk into thin slab triangles for the 3D view. The builder makes no raylib
+///     Makes thin slab triangles from the blocked faces of one chunk, for the 3D view. The builder makes no raylib
 ///     calls.
 /// </summary>
 /// <remarks>
-///     A voxel is drawn as a whole cube, so a quad on a blocked face would lie in the cube's own surface and z-fight
-///     with it. A slab centred on the face sticks out by half its thickness and stays visible from outside. It is
-///     inset from the face's edges, so its sides do not fight with the cube's edges either. Every cell's faces get
-///     slabs, visible or not, so a wall shows even where the visualization hides the air beside it.
+///     The viewer draws a voxel as a full cube, so a quad on a blocked face is in the surface of the cube and z-fights
+///     with it. A slab with its center on the face goes out of the face by half its thickness, so you can see it from
+///     out of the cube. The slab is smaller than the face at each edge, so its sides do not z-fight with the edges of
+///     the cube. The faces of each cell get slabs, shown or not, so a wall shows also where the visualization does not
+///     show the air adjacent to it.
 /// </remarks>
 internal static class BlockedFacePaneBuilder
 {
@@ -32,8 +33,9 @@ internal static class BlockedFacePaneBuilder
     public const float Width = 0.9f;
 
     /// <summary>
-    ///     Colour of the slabs: a light neutral that reads against every visualization colour and borrows neither the
-    ///     selection nor the error colours. The slice view strokes blocked edges in the same colour.
+    ///     The color of the slabs. It is a light neutral color that shows on all visualization colors, and it is
+    ///     different from the selection color and the error colors. The slice view draws blocked edges in the same
+    ///     color.
     /// </summary>
     public static readonly ColorRgba Color = new(0.93f, 0.94f, 0.96f);
 
@@ -41,7 +43,7 @@ internal static class BlockedFacePaneBuilder
     ///     Counts the slab vertices of <paramref name="chunk" />.
     /// </summary>
     /// <returns>
-    ///     <see cref="VerticesPerPane" /> for each blocked face of each cell, or 0 when the chunk carries no
+    ///     <see cref="VerticesPerPane" /> for each blocked face of each cell, or 0 when the chunk has no
     ///     <see cref="VisualizationDataRequirements.BlockedFaces" /> data.
     /// </returns>
     public static int CountVertices(ChunkDrawData chunk)
@@ -58,11 +60,15 @@ internal static class BlockedFacePaneBuilder
     }
 
     /// <summary>
-    ///     Writes the slab positions in world coordinates and their colours.
+    ///     Writes the slab positions in world coordinates and their colors.
     /// </summary>
     /// <param name="chunk">The chunk.</param>
-    /// <param name="positions">Receives three floats per vertex. It must hold <c>CountVertices(chunk) * 3</c>.</param>
-    /// <param name="colors">Receives four bytes per vertex. It must hold <c>CountVertices(chunk) * 4</c>.</param>
+    /// <param name="positions">
+    ///     Receives three floats for each vertex. It must have space for <c>CountVertices(chunk) * 3</c>.
+    /// </param>
+    /// <param name="colors">
+    ///     Receives four bytes for each vertex. It must have space for <c>CountVertices(chunk) * 4</c>.
+    /// </param>
     /// <returns>The number of vertices written.</returns>
     public static int Write(ChunkDrawData chunk, Span<float> positions, Span<byte> colors)
     {

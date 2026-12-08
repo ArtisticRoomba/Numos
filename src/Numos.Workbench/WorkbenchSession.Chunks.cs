@@ -28,11 +28,11 @@ public readonly record struct VoxelCell(Int3 ChunkPosition, ushort LocalIndex)
 ///     The face data of one voxel, read from the live simulation.
 /// </summary>
 /// <param name="Classification">The voxel's room id. Solid and void voxels always hold open face data.</param>
-/// <param name="BlockedFaces">The faces the voxel blocks by its own mask.</param>
+/// <param name="BlockedFaces">The faces that the voxel blocks with its own mask.</param>
 /// <param name="Permeability">The voxel's permeability, in (0, 1].</param>
 /// <param name="FaceFactors">
-///     The six face factors from <see cref="AtmosSimulation.GetFaceFactor" />, in the order -X, +X, -Y, +Y, -Z, +Z. Each
-///     is in [0, 1] and counts both voxels of the face.
+///     The six face factors from <see cref="AtmosSimulation.GetFaceFactor" />, in the order -X, +X, -Y, +Y, -Z, +Z.
+///     Each factor is in [0, 1] and includes the two voxels of the face.
 /// </param>
 public sealed record VoxelFaceState(
     int Classification,
@@ -45,14 +45,14 @@ public sealed record VoxelFaceState(
 /// </summary>
 /// <param name="Classification">The voxel's room id.</param>
 /// <param name="BlockedFaces">
-///     The faces the voxel blocks by its own mask. Solid and void voxels hold <see cref="VoxelFaces.None" />.
+///     The faces that the voxel blocks with its own mask. Solid and void voxels have <see cref="VoxelFaces.None" />.
 /// </param>
 /// <param name="Permeability">The voxel's permeability, in (0, 1].</param>
 public readonly record struct VoxelFaceData(int Classification, VoxelFaces BlockedFaces, float Permeability)
 {
     /// <summary>
-    ///     Whether the voxel is air, which means neither solid nor void. Only air voxels take blocked faces and
-    ///     permeability edits.
+    ///     Gets <see langword="true" /> if the voxel is air, that is, not solid and not void. Only air voxels accept
+    ///     blocked faces and permeability edits.
     /// </summary>
     public bool IsAir =>
         Classification != VoxelClassification.RoomSolid && Classification != VoxelClassification.RoomVoid;
@@ -110,8 +110,10 @@ public sealed partial class WorkbenchSession
     /// </summary>
     /// <param name="position">The chunk position.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
-    /// <param name="displacement">What happens to the gas of the air voxels that turn solid.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <param name="displacement">What occurs to the gas of the air voxels that change to solid.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="displacement" /> is not a defined value.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
     public void SealChunk(
         Int3 position,
@@ -172,7 +174,7 @@ public sealed partial class WorkbenchSession
     /// <param name="position">The chunk position.</param>
     /// <param name="classification">The room id, or a solid or void classification.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
-    /// <param name="displacement">What happens to the gas of the air voxels that turn solid.</param>
+    /// <param name="displacement">What occurs to the gas of the air voxels that change to solid.</param>
     /// <exception cref="ArgumentOutOfRangeException">The classification or displacement is invalid.</exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
     public void FillChunk(
@@ -220,7 +222,7 @@ public sealed partial class WorkbenchSession
     /// <param name="cell">The voxel.</param>
     /// <param name="classification">The room id, or a solid or void classification.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
-    /// <param name="displacement">What happens to the gas of the voxel when it turns solid.</param>
+    /// <param name="displacement">What occurs to the gas of the voxel when it changes to solid.</param>
     public void SetVoxelClassification(
         VoxelCell cell,
         int classification,
@@ -236,13 +238,13 @@ public sealed partial class WorkbenchSession
     /// <param name="cells">The voxels to edit.</param>
     /// <param name="classification">The room id, or a solid or void classification.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
-    /// <param name="displacement">What happens to the gas of each voxel that turns solid.</param>
+    /// <param name="displacement">What occurs to the gas of each voxel that changes to solid.</param>
     /// <returns>The number of distinct voxels edited.</returns>
     /// <remarks>
-    ///     The session classifies the whole set as one recorded operation through
+    ///     The session sets the classification of the full set as one recorded operation through
     ///     <see cref="AtmosSimulation.SetVoxelClassification(IReadOnlyList{AtmosCellRef}, VoxelClassification, GasDisplacement)" />.
-    ///     With <see cref="GasDisplacement.Displace" />, the gas of the voxels that turn solid goes to the open voxels
-    ///     around the set and never into another voxel of the set. A failure edits no voxel.
+    ///     With <see cref="GasDisplacement.Displace" />, the gas of the voxels that change to solid goes to the open
+    ///     voxels around the set. It does not go into a voxel of the set. If the edit fails, no voxel changes.
     /// </remarks>
     public int SetVoxelClassification(
         IEnumerable<VoxelCell> cells,
@@ -284,8 +286,12 @@ public sealed partial class WorkbenchSession
     /// <remarks>
     ///     The edit stops at the first failure. Voxels edited before it keep the new mask.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="faces" /> sets a bit outside <see cref="VoxelFaces.All" />.</exception>
-    /// <exception cref="InvalidOperationException">A voxel is solid or void, or edits are blocked.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="faces" /> sets a bit outside <see cref="VoxelFaces.All" />.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
     public int SetVoxelBlockedFaces(
         IEnumerable<VoxelCell> cells,
         VoxelFaces faces,
@@ -317,9 +323,12 @@ public sealed partial class WorkbenchSession
     ///     The edit stops at the first failure. Voxels edited before it keep the new value.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="permeability" /> fails <see cref="VoxelPermeability.IsValid" />.
+    ///     <see cref="VoxelPermeability.IsValid" /> returns <see langword="false" /> for
+    ///     <paramref name="permeability" />.
     /// </exception>
-    /// <exception cref="InvalidOperationException">A voxel is solid or void, or edits are blocked.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
     public int SetVoxelPermeability(
         IEnumerable<VoxelCell> cells,
         float permeability,
@@ -339,11 +348,15 @@ public sealed partial class WorkbenchSession
     ///     Reads the classification, blocked faces and permeability of one voxel.
     /// </summary>
     /// <remarks>
-    ///     This skips the face factors and the gas copy of <see cref="GetVoxelFaceState" />. Use the list overload for
-    ///     many voxels, because it copies each chunk's classification once.
+    ///     This method does not read the face factors and does not make the gas copy of
+    ///     <see cref="GetVoxelFaceState" />. Use the list overload for many voxels, because it copies the
+    ///     classification of each chunk one time.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The local index is outside the chunk.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     No project is open, or the project has no active simulation.
+    /// </exception>
     public VoxelFaceData GetVoxelFaceData(VoxelCell cell, AtmosSimulationId? simulation = null)
     {
         return GetVoxelFaceData([cell], simulation)[0];
@@ -352,15 +365,19 @@ public sealed partial class WorkbenchSession
     /// <summary>
     ///     Reads the classification, blocked faces and permeability of each voxel in <paramref name="cells" />.
     /// </summary>
-    /// <param name="cells">The voxels. Duplicates are read again.</param>
+    /// <param name="cells">The voxels. The method reads a duplicate again.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
-    /// <returns>One entry per voxel, in the order of <paramref name="cells" />.</returns>
+    /// <returns>One entry for each voxel, in the order of <paramref name="cells" />.</returns>
     /// <remarks>
-    ///     The session copies the classification of each chunk once, then reads each voxel's mask and permeability
-    ///     with <see cref="AtmosSimulation.GetBlockedFaces" /> and <see cref="AtmosSimulation.GetPermeability" />.
+    ///     The session copies the classification of each chunk one time, then reads the mask and permeability of each
+    ///     voxel with <see cref="AtmosSimulation.GetBlockedFaces" /> and
+    ///     <see cref="AtmosSimulation.GetPermeability" />.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">A voxel's chunk does not exist.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A local index is outside its chunk.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     No project is open, or the project has no active simulation.
+    /// </exception>
     public VoxelFaceData[] GetVoxelFaceData(IReadOnlyList<VoxelCell> cells, AtmosSimulationId? simulation = null)
     {
         ArgumentNullException.ThrowIfNull(cells);
@@ -408,6 +425,9 @@ public sealed partial class WorkbenchSession
     /// </summary>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The local index is outside the chunk.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     No project is open, or the project has no active simulation.
+    /// </exception>
     public VoxelFaceState GetVoxelFaceState(VoxelCell cell, AtmosSimulationId? simulation = null)
     {
         var target = RequireSimulation(simulation);
@@ -452,17 +472,17 @@ public sealed partial class WorkbenchSession
     /// </summary>
     /// <typeparam name="T">The field's element type.</typeparam>
     /// <param name="chunk">The chunk's grid position.</param>
-    /// <param name="field">The field. It must be registered with rollback.</param>
+    /// <param name="field">The field. You must register it with rollback.</param>
     /// <param name="values">The elements to write.</param>
     /// <param name="start">
-    ///     The index of the first element. For a per-voxel field it is the flat local voxel index.
+    ///     The index of the first element. For a per-voxel field it is the flat index of the local voxel.
     /// </param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The write does not wake a sleeping chunk, so the session wakes the chunk after it. Both steps are recorded:
-    ///     <see cref="AtmosSimulation.WriteChunkData{T}" /> and <see cref="AtmosSimulation.WakeChunk" />. A write that
-    ///     fails records and wakes nothing. The values go in as given. A stage that owns the field decides what it
-    ///     accepts.
+    ///     The write does not wake a sleeping chunk, so the session wakes the chunk after it. The world records the two
+    ///     steps: <see cref="AtmosSimulation.WriteChunkData{T}" /> and <see cref="AtmosSimulation.WakeChunk" />. A
+    ///     write that fails records and wakes nothing. The values go in as given. The stage that owns the field is
+    ///     responsible for the values that it accepts.
     /// </remarks>
     public void SetChunkField<T>(
         Int3 chunk,
@@ -601,9 +621,9 @@ public sealed partial class WorkbenchSession
     /// <param name="volume">The volume of the ignition source, in cubic metres.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The session adds the source through <see cref="NumosToolDefaults" />. The source lasts until the next run of
-    ///     the reaction stage, and solid and void voxels ignore it. The world records the ignition, so it replays at the
-    ///     same position.
+    ///     The session adds the source through <see cref="NumosToolDefaults" />. The source stays until the next run of
+    ///     the reaction stage, and solid and void voxels ignore it. The world records the ignition, so it replays at
+    ///     the same position.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The voxel index is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>

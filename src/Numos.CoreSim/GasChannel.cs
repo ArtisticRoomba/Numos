@@ -27,8 +27,8 @@ internal struct GasChannel
     ///     The amount of this gas in each voxel of the chunk, in moles (mol).
     /// </summary>
     /// <remarks>
-    ///     This field is not annotated as nullable, but it is null until <see cref="Initialize" /> runs. Each channel
-    ///     allocates its own array, exactly as long as the chunk's voxel count.
+    ///     The declaration has no nullable annotation, but the field is null until <see cref="Initialize" /> runs. Each
+    ///     channel allocates its own array, with a length equal to the voxel count of the chunk.
     /// </remarks>
     [ElementQuantity("amount")]
     public Mole[] Moles;
@@ -53,7 +53,7 @@ internal struct GasChannel
     }
 
     /// <summary>
-    ///     Drops the moles array.
+    ///     Releases the moles array.
     /// </summary>
     public void Release()
     {

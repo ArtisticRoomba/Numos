@@ -212,17 +212,17 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     The gas id that stands for the add-gas form in the component editor. Its components sit on gas 0 of
+    ///     The gas id that the component editor uses for the add-gas form. The components of the form are on gas 0 of
     ///     <see cref="GasDraft.NewComponents" />.
     /// </summary>
     private const int NewGasId = -1;
 
     /// <summary>
     ///     Stores one component member of a gas. The edit runs on the configuration draft first, so a value the
-    ///     member rejects stays in the field with the error under it. A registered gas then gets the same edit from
+    ///     member rejects stays in the field, with the error below it. A registered gas then gets the same edit from
     ///     the host as one recorded change.
     /// </summary>
-    /// <returns>Whether the member took the value.</returns>
+    /// <returns><see langword="true" /> if the member accepted the value.</returns>
     private bool SetGasComponentMember(int gasId, string key, WorkbenchStateMember member, string draftId, string? value)
     {
         var draft = _document.Gas;
@@ -268,7 +268,7 @@ public partial class SimulationViewer
         return true;
     }
 
-    /// <returns>Whether the gas took the component.</returns>
+    /// <returns><see langword="true" /> if the editor added the component to the gas.</returns>
     private bool AddGasComponent(int gasId, string key)
     {
         if (GetGasComponentConfig(gasId) is not { } config)
@@ -295,7 +295,7 @@ public partial class SimulationViewer
         return true;
     }
 
-    /// <returns>Whether the gas held the component.</returns>
+    /// <returns><see langword="true" /> if the gas had the component.</returns>
     private bool RemoveGasComponent(int gasId, string key, string title)
     {
         if (GetGasComponentConfig(gasId) is not { } config ||
@@ -319,8 +319,8 @@ public partial class SimulationViewer
         return true;
     }
 
-    // The add-gas form edits its own placeholder configuration. A registered gas edits the configuration draft, which
-    // the next sync after the host's apply replaces.
+    // The add-gas form edits its own placeholder configuration. For a registered gas, the editor changes the
+    // configuration draft. The next sync after the host applies the change replaces that draft.
     private AtmosConfig? GetGasComponentConfig(int gasId)
     {
         if (gasId == NewGasId)

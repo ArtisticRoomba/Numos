@@ -3,19 +3,19 @@ using Numos.API;
 namespace Numos.Testing;
 
 /// <summary>
-///     Saves the <see cref="AtmosSolverLayoutCatalog" /> and sets it back when you dispose the scope, so that no
-///     layout or default that a test registers stays in the process.
+///     Saves the <see cref="AtmosSolverLayoutCatalog" />. When you dispose the scope, it sets the catalog to the saved
+///     state, so no layout or default from a test stays in the process.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The catalog is process-wide. A test that creates a scope must not run at the same time as another test that
-///         reads the catalog or creates a world, or else the other test sees the layouts of this one. With NUnit, mark
-///         the fixture <c>[NonParallelizable]</c>.
+///         The catalog is process-wide. A test that makes a scope must not run at the same time as a different test
+///         that reads the catalog or makes a world. If it does, the other test sees the layouts of this test. With
+///         NUnit, mark the fixture <c>[NonParallelizable]</c>.
 ///     </para>
 ///     <para>
-///         <see cref="Dispose" /> sets back every entry and the default as they were when the scope was created. A
-///         layout that a package registers inside the scope is also removed, so do not let a module initializer run
-///         for the first time inside one.
+///         <see cref="Dispose" /> sets each entry and the default to their state when the constructor ran. It also
+///         removes the layouts that packages register in the scope, so a module initializer must not run for the first
+///         time in a scope.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -33,9 +33,9 @@ public sealed class AtmosSolverLayoutCatalogScope : IDisposable
     ///     Saves the catalog.
     /// </summary>
     /// <param name="clearDefault">
-    ///     Whether to remove the default layout for the life of the scope. The registered layouts stay. A test then sees
-    ///     the catalog as if no package registered a default, so <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" />
-    ///     throws until the test registers one.
+    ///     <see langword="true" /> to remove the default layout for the life of the scope. The registered layouts stay.
+    ///     A test then sees the catalog as if no package registered a default, so
+    ///     <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" /> throws until the test registers one.
     /// </param>
     public AtmosSolverLayoutCatalogScope(bool clearDefault = false)
     {
@@ -45,8 +45,8 @@ public sealed class AtmosSolverLayoutCatalogScope : IDisposable
     }
 
     /// <summary>
-    ///     Sets the catalog back to the entries and the default that it held when the scope was created. A second call
-    ///     does nothing.
+    ///     Sets the catalog to the entries and the default that it held when the constructor ran. A second call does
+    ///     nothing.
     /// </summary>
     public void Dispose()
     {

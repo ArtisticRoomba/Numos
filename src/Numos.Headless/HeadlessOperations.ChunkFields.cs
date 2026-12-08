@@ -13,9 +13,9 @@ internal sealed partial class HeadlessOperations
     ///     <see cref="WorkbenchSession.SetChunkField{T}" />.
     /// </summary>
     /// <remarks>
-    ///     The field is found by its key. Its element type must be a primitive number type or <see cref="bool" />.
-    ///     `voxel` gives the first element as local voxel coordinates, `index` as a flat element index. `value` is one
-    ///     JSON value or an array of them.
+    ///     The command finds the field by its key. Its element type must be a primitive number type or
+    ///     <see cref="bool" />. `voxel` gives the first element as local voxel coordinates, and `index` gives it as a
+    ///     flat element index. `value` is one JSON value or an array of them.
     /// </remarks>
     private CommandExecution SetChunkField(HeadlessRequest request)
     {

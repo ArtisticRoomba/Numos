@@ -29,8 +29,9 @@ public static class AtmosReplayCheck
     /// </summary>
     /// <param name="createWorld">
     ///     Builds a new world with its simulations, chunks, gas, solvers, and configuration. It must build the same
-    ///     world on each call. <see cref="Run" /> calls it one time for each check and disposes each world that it
-    ///     gets.
+    ///     world on each call. <see cref="Run" /> calls it one time for the recorded run, which the record and replay
+    ///     check also uses. It calls it again for each other check and each worker count. It disposes each world that
+    ///     it gets.
     /// </param>
     /// <param name="script">
     ///     Does the external operations of the host between ticks. <see cref="Run" /> calls it before each tick with
@@ -52,10 +53,10 @@ public static class AtmosReplayCheck
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.SyncTest" /> runs a new world and does not record it. After each
-    ///                 interval of <see cref="AtmosReplayCheckOptions.SyncInterval" /> ticks, it makes a checkpoint and
-    ///                 runs <see cref="AtmosReplayCheckOptions.SyncDistance" /> ticks. It then restores the checkpoint,
-    ///                 runs the same ticks again, and compares the two passes tick by tick.
+    ///                 <see cref="AtmosReplayCheckKind.SyncTest" /> runs a new world and does not record it. At the
+    ///                 start of each interval of <see cref="AtmosReplayCheckOptions.SyncInterval" /> ticks, it makes a
+    ///                 checkpoint and runs <see cref="AtmosReplayCheckOptions.SyncDistance" /> ticks. It then restores
+    ///                 the checkpoint, runs the same ticks again, and compares the two passes tick by tick.
     ///             </description>
     ///         </item>
     ///         <item>
@@ -74,9 +75,9 @@ public static class AtmosReplayCheck
     ///         <item>
     ///             <description>
     ///                 <see cref="AtmosReplayCheckKind.WorkerCount" /> runs a new world the same as the recorded run at
-    ///                 each count of <see cref="AtmosReplayCheckOptions.WorkerCounts" />. It compares each world with the
-    ///                 kept checkpoints and stops at the first count that differs. It runs only when the list is not
-    ///                 empty.
+    ///                 each count of <see cref="AtmosReplayCheckOptions.WorkerCounts" />. It compares each world with
+    ///                 the kept checkpoints and stops at the first count with a different state. It runs only when the
+    ///                 list is not empty.
     ///             </description>
     ///         </item>
     ///     </list>
@@ -202,7 +203,7 @@ public static class AtmosReplayCheck
         AtmosReplayCommandDivergedException? Command = null)
     {
         /// <summary>
-        ///     Gives the failure message for the replay that <paramref name="replay" /> names.
+        ///     Gives the failure message for the replay that <paramref name="replay" /> identifies.
         /// </summary>
         /// <remarks>
         ///     The message of the command exception contains the stage, the wire name, the two results, and the
@@ -429,7 +430,7 @@ public static class AtmosReplayCheck
 
         /// <summary>
         ///     Builds a new world, runs it like the recorded run, and compares it with the kept checkpoints. Each
-        ///     failure message starts with <paramref name="subject" />, which names the world.
+        ///     failure message starts with <paramref name="subject" />, which identifies the world.
         /// </summary>
         private AtmosReplayCheckFailure? RunAgain(RecordedRun recorded, AtmosReplayCheckKind kind, string subject)
         {
@@ -497,7 +498,7 @@ public static class AtmosReplayCheck
             }
             catch (AtmosReplayDivergedException exception)
             {
-                // The replay put the pre-call state back when it stopped. The overload without a trail stops at the
+                // The replay restored the pre-call state when it stopped. The overload without a trail stops at the
                 // position.
                 // When a command reads unrecorded state, its result can change on this second run.
                 try

@@ -60,8 +60,8 @@ internal class AtmosChunk
     public int ActiveGasCount;
 
     /// <summary>
-    ///     Increases on each write of <see cref="VoxelRoomMap" /> in this class and at the end of each
-    ///     <see cref="RebuildActiveAirIndices" />. Solvers that calculate geometry from the room map and the
+    ///     Increases on each write of <see cref="VoxelRoomMap" /> or of the face data in this class, and at the end of
+    ///     each <see cref="RebuildActiveAirIndices" />. Solvers that calculate geometry from the room map and the
     ///     active-air list compare it to know when to build the geometry again.
     /// </summary>
     /// <remarks>
@@ -74,21 +74,21 @@ internal class AtmosChunk
 
     /// <summary>
     ///     The state of the chunk's open writer, or <see langword="null" />. A writer sets it with an interlocked
-    ///     compare when it opens, so a second open on the chunk fails.
+    ///     compare-exchange when it opens, so a second writer cannot open on the chunk.
     /// </summary>
     [NumosIgnore]
     internal ChunkCommit? OpenWriter;
 
     /// <summary>
-    ///     Is not zero from the time a writer that closed on a worker asks to wake this chunk until the tick thread
-    ///     wakes it, after the stage returns.
+    ///     A value that is not zero when a writer that closed on a worker must wake this chunk. The tick thread wakes
+    ///     the chunk after the stage returns.
     /// </summary>
     [NumosIgnore]
     internal int PendingWriterWake;
 
     /// <summary>
-    ///     Is not zero from the time a stage asks this chunk to sleep until the tick thread puts it to sleep, after the
-    ///     stage returns.
+    ///     A value that is not zero when a stage tells this chunk to sleep. The tick thread puts the chunk to sleep
+    ///     after the stage returns.
     /// </summary>
     [NumosIgnore]
     internal int PendingSleep;
@@ -136,8 +136,8 @@ internal class AtmosChunk
     public int Height;
 
     /// <summary>
-    ///     Whether this chunk is eligible to be processed by the simulation. Stages do not process a sleeping chunk
-    ///     during simulation ticks, but a stage that compares <see cref="SleepStamp" /> can find one to process again.
+    ///     <see langword="true" /> if stages can process this chunk. Stages do not process a sleeping chunk during
+    ///     simulation ticks, but a stage that compares <see cref="SleepStamp" /> can find one to process again.
     /// </summary>
     [NumosSerialize]
     public bool IsAwake;
@@ -146,31 +146,34 @@ internal class AtmosChunk
     ///     Whether each voxel currently represents vacuum.
     /// </summary>
     /// <remarks>
-    ///     Every pressure refresh and solver commit sets it for a voxel without gas and clears it for a voxel with gas,
-    ///     and <see cref="SetVoxelToVacuum" /> sets it. Consumers should use it instead of interpreting a vacuum voxel's
-    ///     temperature.
+    ///     Each pressure refresh and solver commit sets it for a voxel without gas and clears it for a voxel with gas,
+    ///     and <see cref="SetVoxelToVacuum" /> sets it. Consumers must use this flag, and not the temperature of a
+    ///     vacuum voxel, to find vacuum.
     /// </remarks>
     [NumosIgnore]
     public FlatArray<bool> IsVacuum;
 
     /// <summary>
-    ///     Advances to the next even value each time <see cref="Sleep" /> puts this chunk to sleep while it was awake,
-    ///     and to the next odd value each time <see cref="StampWrittenAsleep" /> records a write that left it asleep.
+    ///     Increases to the next even value each time <see cref="Sleep" /> puts this awake chunk to sleep. Increases to
+    ///     the next odd value each time <see cref="StampWrittenAsleep" /> records a write after which the chunk stays
+    ///     asleep.
     /// </summary>
     /// <remarks>
-    ///     A stage that must see a sleeping chunk again after either event stores the stamp it last saw and compares it
-    ///     with the current stamp. An odd stamp says that a write reached the chunk since it last fell asleep. The
-    ///     stamp never resets and wraps around, which keeps its parity, so compare it only for equality.
+    ///     A stage that must see a sleeping chunk again after one of these changes keeps the stamp that it read last.
+    ///     It compares that stamp with the current stamp. An odd stamp shows that a write changed the chunk after the
+    ///     chunk last went to sleep. Only Initialize sets the stamp to zero. The stamp can overflow, and an overflow
+    ///     keeps its parity, so compare it only for equality.
     /// </remarks>
     [NumosSerialize]
     public int SleepStamp;
 
     /// <summary>
-    ///     The world clock that <see cref="SleepStamp" /> advances, or <see langword="null" /> outside a kernel.
+    ///     The world clock that increases when <see cref="SleepStamp" /> increases, or <see langword="null" /> when no
+    ///     kernel owns the chunk.
     /// </summary>
     /// <remarks>
-    ///     The owning kernel sets it when it registers or restores the chunk and clears it when it unregisters the
-    ///     chunk. Mixture pages never sleep and have none.
+    ///     The kernel that owns the chunk sets it when it registers or restores the chunk, and clears it when it
+    ///     unregisters the chunk. Mixture pages do not sleep and have no clock.
     /// </remarks>
     [NumosIgnore]
     internal ChunkLifecycleClock? LifecycleClock;
@@ -234,31 +237,34 @@ internal class AtmosChunk
     /// </summary>
     /// <remarks>
     ///     A solid or void voxel always holds <see cref="VoxelFaces.None" />, because the classification setters reset
-    ///     it. Write the mask through <see cref="SetBlockedFaces" />, or <see cref="RestrictedVoxelCount" /> goes stale.
+    ///     it. You must write the mask through <see cref="SetBlockedFaces" />, or <see cref="RestrictedVoxelCount" />
+    ///     becomes incorrect.
     /// </remarks>
     [NumosSerialize("BlockedFaces")]
     public FlatArray<VoxelFaces> BlockedFaces;
 
     /// <summary>
-    ///     The permeability of each voxel, indexed like <see cref="VoxelRoomMap" />. Every value passes
-    ///     <see cref="VoxelPermeability.IsValid" />, and the default is <see cref="VoxelPermeability.Open" />.
+    ///     The permeability of each voxel, indexed like <see cref="VoxelRoomMap" />.
+    ///     <see cref="VoxelPermeability.IsValid" /> returns true for each value, and the default is
+    ///     <see cref="VoxelPermeability.Open" />.
     /// </summary>
     /// <remarks>
     ///     A solid or void voxel always holds <see cref="VoxelPermeability.Open" />, because the classification setters
-    ///     reset it. Write the value through <see cref="SetPermeability" />, or <see cref="RestrictedVoxelCount" />
-    ///     goes stale.
+    ///     reset it. You must write the value through <see cref="SetPermeability" />, or
+    ///     <see cref="RestrictedVoxelCount" /> becomes incorrect.
     /// </remarks>
     [NumosSerialize("Permeability")]
     public FlatArray<float> Permeability;
 
     /// <summary>
-    ///     The number of voxels with at least one blocked face or a permeability below
-    ///     <see cref="VoxelPermeability.Open" />. A voxel with both counts once.
+    ///     The number of voxels with one or more blocked faces or a permeability less than
+    ///     <see cref="VoxelPermeability.Open" />. A voxel with the two counts one time.
     /// </summary>
     /// <remarks>
     ///     <see cref="SetBlockedFaces" />, <see cref="SetPermeability" />, the classification setters,
-    ///     <see cref="Initialize" /> and a checkpoint restore keep it. A stage reads <see cref="HasRestrictedFaces" />
-    ///     before it reads any face data, so an open chunk skips that work.
+    ///     <see cref="Initialize" /> and a checkpoint restore keep it correct. A stage reads
+    ///     <see cref="HasRestrictedFaces" /> before it reads face data, so the stage does not do that work for an open
+    ///     chunk.
     /// </remarks>
     [NumosIgnore]
     public int RestrictedVoxelCount;
@@ -276,8 +282,8 @@ internal class AtmosChunk
     [NumosIgnore]
     private SolverArrayStorage?[]? _fields;
 
-    // The rollback storages of _fields in ordinal key order, which a capture walks. Built on the first capture after
-    // the set changes. Writers hold _fieldGate and reset it to null whenever they add or replace a rollback field.
+    // The rollback storages of _fields in ordinal key order, which a capture reads in sequence. The first capture after
+    // the set changes builds it. Writers hold _fieldGate and set it to null when they add or replace a rollback field.
     [NumosIgnore]
     private SolverArrayStorage[]? _rollbackFields;
 
@@ -313,7 +319,7 @@ internal class AtmosChunk
     internal bool HasCapturedSolverArrays => Volatile.Read(ref _capturedFieldCount) > 0;
 
     /// <summary>
-    ///     Gets whether any voxel of the chunk has a face that is not fully open.
+    ///     Gets <see langword="true" /> if one or more voxels of the chunk have a face that is not fully open.
     /// </summary>
     public bool HasRestrictedFaces => RestrictedVoxelCount > 0;
 
@@ -321,7 +327,7 @@ internal class AtmosChunk
     ///     Identity and revision used by conditional snapshot consumers.
     /// </summary>
     /// <remarks>
-    ///     The read is atomic, so a worker can read it while another worker marks the chunk changed.
+    ///     The read is atomic, so a worker can read it while a different worker marks the chunk changed.
     /// </remarks>
     public AtmosChunkVersion Version => new(_generation, Volatile.Read(ref _revision));
 
@@ -489,10 +495,10 @@ internal class AtmosChunk
     ///     Marks the externally observable state as potentially changed.
     /// </summary>
     /// <remarks>
-    ///     Every write to the chunk's checkpointed state must call this, rollback chunk fields included. Inside a
-    ///     tick, a chunk writer and a transfer batch call it for each chunk they change (see
-    ///     <see cref="AtmosChunkVersion" />). A stage that writes a rollback field in place calls it through
-    ///     <c>AtmosSolverChunk.MarkChanged</c>. Safe from parallel workers.
+    ///     Each write to the checkpointed state of the chunk must call this, also a write to a rollback chunk field. In
+    ///     a tick, a chunk writer and a transfer batch call it for each chunk they change (see
+    ///     <see cref="AtmosChunkVersion" />). A stage that writes directly to a rollback field calls it through
+    ///     <c>AtmosSolverChunk.MarkChanged</c>. Parallel workers can call this method at the same time.
     /// </remarks>
     public void MarkChanged()
     {
@@ -552,12 +558,12 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Reads the first element of an int field by its slot, or zero when the chunk has no storage for it. Never
-    ///     allocates.
+    ///     Reads the first element of an int field by its slot, or zero when the chunk has no storage for it. This
+    ///     method does not allocate.
     /// </summary>
     /// <remarks>
-    ///     The caller passes the slot of a fixed-length int field with at least one element. Safe from parallel
-    ///     workers.
+    ///     The caller gives the slot of a fixed-length int field with one or more elements. Parallel workers can call
+    ///     this method at the same time.
     /// </remarks>
     internal int ReadFirstInt(int slot)
     {
@@ -568,7 +574,8 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Advances <see cref="SleepStamp" /> for a write that changed the chunk while it slept and left it asleep.
+    ///     Increases <see cref="SleepStamp" /> for a write that changed the chunk when it was asleep and did not wake
+    ///     it.
     /// </summary>
     /// <remarks>
     ///     Only the chunk's writer calls it, as it closes, and a chunk has one writer at a time.
@@ -654,8 +661,8 @@ internal class AtmosChunk
             if (_rollbackFields is { } current)
                 return current;
 
-            // Key order, never slot order: slots follow static initialization order, which must not reach
-            // checkpoints or hashes.
+            // The loop uses key order, not slot order. The slot order comes from the static initialization order, which
+            // must not get into checkpoints or hashes.
             SolverArrayStorage?[]? fields = _fields;
             var ordered = new List<SolverArrayStorage>();
             if (fields != null)
@@ -673,7 +680,7 @@ internal class AtmosChunk
         }
     }
 
-    // Replaces every field, transient ones included, with copies of the given arrays.
+    // This method replaces each field, also the transient fields, with copies of the given arrays.
     internal void RestoreSolverArrays(IReadOnlyList<AtmosSolverArraySnapshot> snapshots)
     {
         ReadOnlySpan<AtmosSolverArraySnapshot> arrays = snapshots is StateArray<AtmosSolverArraySnapshot> owned
@@ -687,7 +694,8 @@ internal class AtmosChunk
             ref SolverArrayStorage? first = ref MemoryMarshal.GetArrayDataReference(fields);
             foreach (var snapshot in arrays)
             {
-                // The table was just created with this exact element type, so the store needs no covariance check.
+                // This method made the table with this element type, so a covariance check of the store is not
+                // necessary.
                 int slot = snapshot.Field.Slot;
                 if ((uint)slot >= (uint)fields.Length)
                     throw new InvalidOperationException($"Chunk field '{snapshot.Key}' has no slot in the table.");
@@ -705,12 +713,12 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Wakes the chunk, resets every field that clears on wake, and rebuilds its active gas-bearing voxel index.
+    ///     Wakes the chunk, resets each field that clears on wake, and builds its active gas-bearing voxel index again.
     /// </summary>
     /// <remarks>
-    ///     Every non-solid, non-void voxel participates while the chunk is awake. Classification IDs do not
-    ///     partition simulation work. A chunk that is already awake resets its clear-on-wake fields too, so a host
-    ///     write restarts a sleep timer kept in one.
+    ///     Every non-solid, non-void voxel participates while the chunk is awake. Classification IDs do not partition
+    ///     simulation work. A chunk that is awake also resets its clear-on-wake fields, so a host write starts a sleep
+    ///     timer in one of these fields again.
     /// </remarks>
     public virtual void Wake()
     {
@@ -721,8 +729,8 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Wakes a sleeping chunk. An awake chunk only resets its clear-on-wake fields, without the cost of a rebuilt
-    ///     active-air index.
+    ///     Wakes a sleeping chunk. An awake chunk only resets its clear-on-wake fields and does not build its
+    ///     active-air index again.
     /// </summary>
     public void KeepAwake()
     {
@@ -772,8 +780,8 @@ internal class AtmosChunk
     ///     Marks the chunk as sleeping. Simulation ticks skip it.
     /// </summary>
     /// <remarks>
-    ///     An awake chunk also advances <see cref="SleepStamp" />,
-    ///     so a stage that compares the stamp sees the chunk again.
+    ///     An awake chunk also increases <see cref="SleepStamp" />, so a stage that compares the stamp sees the chunk
+    ///     again.
     /// </remarks>
     public virtual void Sleep()
     {
@@ -863,7 +871,7 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Clears one voxel to vacuum: zeroes <see cref="TotalPressure" />, every gas channel, and
+    ///     Clears one voxel to vacuum: zeroes <see cref="TotalPressure" />, each gas channel, and
     ///     <see cref="TotalHeatCapacity" />, and sets <see cref="IsVacuum" />. Per-voxel fields that opt into vacuum
     ///     clearing are reset for this voxel.
     /// </summary>
@@ -884,11 +892,12 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Resets one voxel's element of every per-voxel field that opts into vacuum clearing.
+    ///     Resets the element of one voxel in each per-voxel field that clears on vacuum.
     /// </summary>
     /// <param name="idx">Index of voxel</param>
     /// <remarks>
-    ///     Solver workers call this per voxel, so it walks only this chunk's allocated fields without locking.
+    ///     Solver workers call this for each voxel, so it reads only the allocated fields of this chunk and does not
+    ///     use a lock.
     /// </remarks>
     internal void ClearVacuumFields(ushort idx)
     {
@@ -1015,11 +1024,13 @@ internal class AtmosChunk
     ///     Stores the blocked faces of one voxel and keeps <see cref="RestrictedVoxelCount" />.
     /// </summary>
     /// <param name="idx">The flat voxel index.</param>
-    /// <param name="faces">A mask without reserved bits. A solid or void voxel only accepts <see cref="VoxelFaces.None" />.</param>
+    /// <param name="faces">
+    ///     A mask without reserved bits. A solid or void voxel only accepts <see cref="VoxelFaces.None" />.
+    /// </param>
     /// <returns><see langword="true" /> when the stored mask changed.</returns>
     /// <remarks>
-    ///     A change advances <see cref="AirTopologyVersion" />, so cached face geometry rebuilds. The caller validates
-    ///     the mask and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
+    ///     A change increases <see cref="AirTopologyVersion" />, so solvers build the cached face geometry again. The
+    ///     caller validates the mask and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
     /// </remarks>
     internal bool SetBlockedFaces(ushort idx, VoxelFaces faces)
     {
@@ -1044,8 +1055,8 @@ internal class AtmosChunk
     /// </param>
     /// <returns><see langword="true" /> when the stored value changed.</returns>
     /// <remarks>
-    ///     A change advances <see cref="AirTopologyVersion" />, so cached face geometry rebuilds. The caller validates
-    ///     the value and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
+    ///     A change increases <see cref="AirTopologyVersion" />, so solvers build the cached face geometry again. The
+    ///     caller validates the value and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
     /// </remarks>
     internal bool SetPermeability(ushort idx, float permeability)
     {
@@ -1065,7 +1076,7 @@ internal class AtmosChunk
     /// </summary>
     internal void RebuildRestrictedVoxelCount()
     {
-        // Most chunks carry no face data, so the count starts at the first voxel that does.
+        // Most chunks have no face data, so the count starts at the first voxel that has face data.
         ReadOnlySpan<VoxelFaces> faces = BlockedFaces.AsSpan();
         ReadOnlySpan<float> permeabilities = Permeability.AsSpan();
         int firstMask = MemoryMarshal.AsBytes(faces).IndexOfAnyExcept((byte)VoxelFaces.None);

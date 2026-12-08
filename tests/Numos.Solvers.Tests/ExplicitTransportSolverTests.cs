@@ -97,8 +97,8 @@ public sealed class ExplicitTransportSolverTests
     }
 
     /// <summary>
-    ///     A restore to a checkpoint taken before the portal existed gives the stage a new topology without the link,
-    ///     so the stage does not move gas through the link it copied before the restore.
+    ///     A restore to a checkpoint from before the portal gives the stage a new topology without the link. Thus the
+    ///     stage does not move gas through the link that it copied before the restore.
     /// </summary>
     [Test]
     public void ARestoreToAStateWithoutTheLink_StopsTheTransfer()
@@ -117,8 +117,8 @@ public sealed class ExplicitTransportSolverTests
 
     /// <summary>
     ///     Trace gas below the tracked-moles threshold crosses a portal into a chunk that has no channel for it. The
-    ///     target must create the channel and keep the gas, or else the gas is lost at every run while the target's
-    ///     heat capacity and pressure still count it (bug B1).
+    ///     target must create the channel and keep the gas. If the target does not, it loses the gas at every run, but
+    ///     its heat capacity and pressure still count the gas (bug B1).
     /// </summary>
     [Test]
     public void TraceGasIntoAChunkWithoutItsChannel_IsKeptAndMatchesARefresh()
@@ -196,7 +196,7 @@ public sealed class ExplicitTransportSolverTests
 
     /// <summary>
     ///     Builds an Euler world where only the gas transport stage runs, once per tick, with two 4³ air chunks that
-    ///     share no face. Sleep is far away, so both chunks stay awake.
+    ///     share no face. The sleep delay is 1e6 s, so both chunks stay awake.
     /// </summary>
     private static AtmosWorld CreateLinkWorld(
         out AtmosSimulation simulation, out AtmosChunkHandle source, out AtmosChunkHandle target)
@@ -285,8 +285,8 @@ public sealed class ExplicitTransportSolverTests
     }
 
     /// <summary>
-    ///     Reads one voxel through its cell reference, which stays valid across a restore that a mixture handle does not
-    ///     survive.
+    ///     Reads one voxel through its cell reference, which stays valid across a restore that a mixture handle does
+    ///     not survive.
     /// </summary>
     private readonly record struct Voxel(AtmosWorld World, AtmosCellRef CellRef)
     {

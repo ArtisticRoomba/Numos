@@ -9,8 +9,9 @@ namespace Numos.API.Generators.Common;
 /// <remarks>
 ///     <para>
 ///         The compiler applies <c>#pragma warning disable</c>, <c>[SuppressMessage]</c>, and per-file
-///         <c>.editorconfig</c> severities only to a location in a syntax tree. A path-based location escapes all
-///         three. The models stay location-free, and this maps each stored path back to its tree at report time.
+///         <c>.editorconfig</c> severities only to a location in a syntax tree. None of the three applies to a
+///         path-based location. The models stay location-free, and this class finds the tree of each stored path when
+///         it reports.
 ///     </para>
 ///     <para>
 ///         The reporting node combines with <see cref="IncrementalGeneratorInitializationContext.CompilationProvider" />,

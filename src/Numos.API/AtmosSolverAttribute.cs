@@ -7,25 +7,25 @@ namespace Numos.API;
 ///     generator can build its <see cref="AtmosSolverDescriptor" />.
 /// </summary>
 /// <param name="name">
-///     The stage name. Checkpoints and recordings store it, so it must stay stable across versions. Namespace it
-///     (for example <c>my-mod/fire</c>).
+///     The stage name. Checkpoints and recordings store it, so it must stay stable across versions.
+///     Put a namespace prefix on it (for example <c>my-mod/fire</c>).
 /// </param>
 /// <remarks>
 ///     <para>
 ///         Put the attribute on a <see langword="partial" /> class that implements <see cref="IAtmosWorldSolver" />.
-///         Every type the class is nested in must be <see langword="partial" /> too. The class must not be abstract,
-///         static, generic, nested in a generic type, or <see langword="file" />-local. It needs a public or internal
-///         parameterless constructor.
+///         Each type that contains the class must be <see langword="partial" /> too. The class must not be abstract,
+///         static, generic, nested in a generic type, or <see langword="file" />-local. It must have a public or
+///         internal constructor with no parameters.
 ///     </para>
 ///     <para>
-///         The generator implements <see cref="IAtmosSolverDefinition{TSelf}" /> on the class. The descriptor it
-///         builds creates each instance with the parameterless constructor. The assembly's module initializer adds
-///         the descriptor to <see cref="AtmosSolverCatalog" /> when the assembly loads.
+///         The generator implements <see cref="IAtmosSolverDefinition{TSelf}" /> on the class. The descriptor that
+///         it builds makes each instance with the constructor that has no parameters. The assembly's module
+///         initializer adds the descriptor to <see cref="AtmosSolverCatalog" /> when the assembly loads.
 ///     </para>
 ///     <para>
 ///         Set at most one of <see cref="After" /> and <see cref="Before" />. Set at most one of
-///         <see cref="RunsPerSecond" /> and <see cref="Interval" />. When neither rate is set, the stage runs every
-///         tick and the build reports a warning (<c>NUMOSSOLVER017</c>).
+///         <see cref="RunsPerSecond" /> and <see cref="Interval" />. If you set no rate, the stage runs at each
+///         tick and the build gives a warning (<c>NUMOSSOLVER017</c>).
 ///     </para>
 /// </remarks>
 /// <example>
@@ -60,7 +60,7 @@ public sealed class AtmosSolverAttribute(string name) : Attribute
     public string? Before { get; set; }
 
     /// <summary>
-    ///     Gets or sets how many times a second the stage runs, or zero to leave the rate unset.
+    ///     Gets or sets how many times a second the stage runs, or zero for no rate.
     /// </summary>
     /// <remarks>
     ///     Numos converts the rate to a tick interval with the world's tick rate. A rate that is more than the tick
@@ -89,17 +89,17 @@ public sealed class AtmosSolverAttribute(string name) : Attribute
 
     /// <summary>
     ///     Gets or sets a one-line description of what the stage does, or <see langword="null" /> for none. Tools show
-    ///     it next to the stage name.
+    ///     it with the stage name.
     /// </summary>
     public string? Description { get; set; }
 
     /// <summary>
-    ///     Gets or sets the stage that hands data to this one within a tick, or <see langword="null" /> for none.
+    ///     Gets or sets the stage that gives data to this one in a tick, or <see langword="null" /> for none.
     /// </summary>
     /// <remarks>
-    ///     Set it when this stage reads data that the named stage produces on the same tick, so both must run at one
-    ///     interval. Numos does not enforce it, and tools warn when the two intervals differ. See
-    ///     <see cref="AtmosSolverDescriptor.SharesIntervalWith" />.
+    ///     Set it when this stage reads data that the named stage makes on the same tick. Then the two stages must run
+    ///     at the same interval. Numos does not make sure of this, and tools show a warning when the two intervals are
+    ///     different. See <see cref="AtmosSolverDescriptor.SharesIntervalWith" />.
     /// </remarks>
     public string? SharesIntervalWith { get; set; }
 
@@ -107,9 +107,9 @@ public sealed class AtmosSolverAttribute(string name) : Attribute
     ///     Gets or sets the keys of the solver configurations the stage reads, or <see langword="null" /> for none.
     /// </summary>
     /// <remarks>
-    ///     Tools use them to show the configurations' members with the stage, in the order listed here. List the
-    ///     stage's main configuration first. Several stages can name one key. Numos does not check that a key is
-    ///     registered. A blank or repeated key is a compile error. See
+    ///     Tools use them to show the configurations' members with the stage, in the order listed here. Put the
+    ///     primary configuration of the stage first. Several stages can name one key. Numos does not make sure that a
+    ///     key is registered. A blank key, or a key that is in the list two times, is a compile error. See
     ///     <see cref="AtmosSolverDescriptor.Configurations" />.
     /// </remarks>
     public string[]? Configurations { get; set; }

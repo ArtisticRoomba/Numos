@@ -11,16 +11,16 @@ namespace Numos.CoreSim.Replay;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The payload is a count, then one entry per array in ordinal key order. Each entry holds the key and the full
-///         name of the element type. It also holds the element size and count as <c>int32</c>, and then the elements as
-///         one little-endian block. The state hash sees the same bytes. A struct-typed array therefore hashes its native
-///         bytes even though it cannot be saved. Writing one to any sink other than the hash or a
-///         <see cref="StateTraceSink" /> throws.
+///         The payload is a count, then one entry for each array in ordinal key order. Each entry holds the key and the
+///         full name of the element type. It also holds the element size and count as <c>int32</c>, and then the
+///         elements as one little-endian block. The state hash sees the same bytes. Thus a struct-typed array hashes
+///         its native bytes, but a checkpoint cannot save it. A write of such an array to a sink that is not the hash
+///         or a <see cref="StateTraceSink" /> throws.
 ///     </para>
 ///     <para>
-///         Reading maps each key back to its registered field. Here the length is checked only against the data. The
-///         dimensions of the chunk are not known yet, so <see cref="AtmosChunkCheckpoint.OnDecoded" /> checks the
-///         length against the registration afterwards.
+///         The reader maps each key to its registered field. Here, the reader compares the length only with the data.
+///         The reader does not know the chunk dimensions at this point, so
+///         <see cref="AtmosChunkCheckpoint.OnDecoded" /> compares the length with the registration later.
 ///     </para>
 /// </remarks>
 internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolverArraySnapshot>>
@@ -56,8 +56,8 @@ internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolv
 
         if (typeof(TSink) == typeof(StateHashSink) || typeof(TSink) == typeof(StateBinarySink))
         {
-            // One-byte elements are never swapped, so these sinks take the cached header as the bytes of the
-            // two strings and the size.
+            // A sink does not reverse the bytes of one-byte elements, so these sinks get the cached header as the bytes
+            // of the two strings and the size.
             sink.WriteElements(field.CheckpointHeader, 1);
         }
         else

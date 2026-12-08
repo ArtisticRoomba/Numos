@@ -18,8 +18,9 @@ namespace Numos.CoreSim.Benchmarks.Infrastructure;
 ///         microseconds of pipeline overhead.
 ///     </para>
 ///     <para>
-///         The chunks hold the same gas and temperatures as <see cref="SimulationWorkload" /> gives them. Standalone
-///         mixtures, when the options ask for them, fill whole pages with the condensing gases.
+///         The chunks hold the same gas and temperatures as <see cref="SimulationWorkload" /> gives them. When the
+///         constructor gets a <c>mixtureCount</c> more than zero, standalone mixtures hold the condensing gases, 256 to
+///         a page.
 ///     </para>
 /// </remarks>
 internal sealed class WorldThermalWorkload : IDisposable
@@ -151,7 +152,7 @@ internal sealed class WorldThermalWorkload : IDisposable
     }
 
     /// <summary>
-    ///     Creates a voxel-sized mixture that holds every condensing gas, a quarter of them supersaturated.
+    ///     Creates a voxel-sized mixture that holds every condensing gas. One mixture in four is supersaturated.
     /// </summary>
     private GasMixture CreateMixture(ScalingWorkloadOptions options, int index)
     {

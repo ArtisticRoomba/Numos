@@ -8,14 +8,14 @@ The analysis runs at compile time, so it keeps Native AOT compatibility. A quant
 is a C# `using` alias for a primitive. In CLR metadata `Kelvin` is `System.Single`. Arrays stay primitive arrays, and
 arithmetic stays ordinary primitive arithmetic, so vectorized code is unchanged.
 
-Magnitudo's own docs cover the catalog format, the full rules, and the `QNT000` to `QNT004` diagnostics. This page
+Magnitudo's own docs cover the catalog format, the full rules, and the `QNT000` to `QNT005` diagnostics. This page
 covers only how Numos uses it.
 
 ## How Numos uses Magnitudo
 
 `Numos.CoreSim` references both packages. `Magnitudo.Analyzers` reads the catalog at
 `src/Numos.CoreSim/Numos.CoreSim.magnitudo`, which the project includes as an `AdditionalFiles` item. The catalog
-declares each alias (`Kelvin`, `Pascal`, `Mole`, and their 64-bit variants) and the external unit conversions.
+declares every alias, such as `Kelvin`, `Pascal`, `Mole`, and `Joule64`, and the external unit conversions.
 
 `Numos.Solvers` runs the same analyzer with the same catalog, linked in as an `AdditionalFiles` item. It references
 only `Magnitudo.Analyzers`, because `Numos.CoreSim` already brings in `Magnitudo`. The analyzer cannot see the aliases

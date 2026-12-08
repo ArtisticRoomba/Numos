@@ -9,8 +9,8 @@ namespace Numos.API.Generators.Common;
 internal static class SymbolExtensions
 {
     /// <summary>
-    ///     Gets the first attribute on <paramref name="symbol" /> whose class is <paramref name="attributeType" />, or
-    ///     null. A null <paramref name="attributeType" /> matches nothing.
+    ///     Gets the first attribute on <paramref name="symbol" /> that has the class <paramref name="attributeType" />,
+    ///     or null. When <paramref name="attributeType" /> is null, the result is null.
     /// </summary>
     public static AttributeData? FindAttribute(this ISymbol symbol, INamedTypeSymbol? attributeType)
     {
@@ -27,7 +27,7 @@ internal static class SymbolExtensions
     }
 
     /// <summary>
-    ///     Gets the first attribute on <paramref name="symbol" /> whose class has the metadata name
+    ///     Gets the first attribute on <paramref name="symbol" /> with a class that has the metadata name
     ///     <paramref name="metadataName" />, or null.
     /// </summary>
     public static AttributeData? FindAttribute(this ISymbol symbol, string metadataName)
@@ -49,7 +49,7 @@ internal static class SymbolExtensions
         symbol.FindAttribute(metadataName) is not null;
 
     /// <summary>
-    ///     Gets the named argument <paramref name="name" /> when the attribute passes it.
+    ///     Gets the named argument <paramref name="name" /> when the attribute sets it.
     /// </summary>
     public static bool TryGetNamed(this AttributeData attribute, string name, out TypedConstant value)
     {
@@ -67,7 +67,8 @@ internal static class SymbolExtensions
     }
 
     /// <summary>
-    ///     Whether <paramref name="type" /> is <paramref name="expected" /> or a construction of it.
+    ///     Returns <see langword="true" /> if <paramref name="type" /> is <paramref name="expected" /> or a
+    ///     construction of it.
     /// </summary>
     public static bool Is(this ITypeSymbol type, INamedTypeSymbol? expected)
     {
@@ -94,11 +95,12 @@ internal static class SymbolExtensions
     }
 
     /// <summary>
-    ///     Gets the compiler-generated backing field of <paramref name="property" /> in <paramref name="type" />, or null.
+    ///     Gets the compiler-generated backing field of <paramref name="property" /> in <paramref name="type" />,
+    ///     or null.
     /// </summary>
     /// <remarks>
     ///     Auto-properties, positional record properties, and <c>field</c>-keyword properties have one. The field
-    ///     lives in the type that declares the property, so an inherited property has none in a derived type.
+    ///     is in the type that declares the property, so an inherited property has none in a derived type.
     /// </remarks>
     public static IFieldSymbol? FindBackingField(this INamedTypeSymbol type, IPropertySymbol property)
     {
@@ -115,7 +117,8 @@ internal static class SymbolExtensions
         type.FindBackingField(property) is not null;
 
     /// <summary>
-    ///     Whether generated code outside <paramref name="type" /> can call a parameterless constructor of it.
+    ///     Returns <see langword="true" /> if generated code that is not in <paramref name="type" /> can call a
+    ///     parameterless constructor of it.
     /// </summary>
     public static bool HasAccessibleParameterlessConstructor(this INamedTypeSymbol type)
     {
@@ -130,8 +133,8 @@ internal static class SymbolExtensions
     }
 
     /// <summary>
-    ///     Whether code in <paramref name="derived" /> can reach <paramref name="member" />, which a base class of
-    ///     <paramref name="derived" /> declares.
+    ///     Returns <see langword="true" /> if code in <paramref name="derived" /> can get access to
+    ///     <paramref name="member" />, which a base class of <paramref name="derived" /> declares.
     /// </summary>
     public static bool IsVisibleFromDerived(this ISymbol member, INamedTypeSymbol derived)
     {
@@ -156,14 +159,14 @@ internal static class SymbolExtensions
             Accessibility.Public => "public",
             Accessibility.Internal => "internal",
             Accessibility.ProtectedAndInternal => "private protected",
-            // Overriding a protected internal member from another assembly has to drop the internal part.
+            // An override of a protected internal member in a different assembly must not have the internal part.
             Accessibility.ProtectedOrInternal => sameAssembly ? "protected internal" : "protected",
             _ => "protected",
         };
     }
 
     /// <summary>
-    ///     Gets the operand under every conversion that wraps <paramref name="operation" />.
+    ///     Gets the operand in all the conversions around <paramref name="operation" />.
     /// </summary>
     public static IOperation SkipConversions(this IOperation operation)
     {
@@ -175,7 +178,7 @@ internal static class SymbolExtensions
 
     /// <summary>
     ///     Gets the outermost conversion around <paramref name="operation" />, or <paramref name="operation" /> when
-    ///     no conversion wraps it.
+    ///     no conversion is around it.
     /// </summary>
     public static IOperation WithParentConversions(this IOperation operation)
     {

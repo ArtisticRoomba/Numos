@@ -1193,9 +1193,9 @@ public partial class SimulationViewer : IDisposable
     }
 
     /// <summary>
-    ///     Fields the visualization and the face overlays need, plus velocity whenever either viewport draws arrows:
-    ///     the arrows read <see cref="VoxelDrawData.VelocityX" /> and friends, which are NaN unless the snapshot carried
-    ///     them.
+    ///     Gets the fields that the visualization and the face overlays use, plus velocity when one of the viewports
+    ///     draws arrows. The arrows read <see cref="VoxelDrawData.VelocityX" /> and the other velocity components,
+    ///     which are NaN unless the snapshot contained them.
     /// </summary>
     private AtmosChunkSnapshotFields GetDrawSnapshotFields()
     {

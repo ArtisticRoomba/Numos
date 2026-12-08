@@ -241,8 +241,9 @@ public sealed record SetAtmosWorldSolverEnabledOperation(string Name, bool Enabl
 ///     Records a replacement of the world solver stage order and enabled flags.
 /// </summary>
 /// <remarks>
-///     The list names every stage. Replay creates a catalog stage from its <see cref="AtmosSolverCatalog" /> entry when
-///     the world does not have it. A host-registered custom stage must be registered, because Numos cannot recreate it.
+///     The list has the name of each stage. Replay makes a catalog stage from its <see cref="AtmosSolverCatalog" />
+///     entry when the world does not have it. The host must register each custom stage of its own, because Numos cannot
+///     make it again.
 /// </remarks>
 public sealed record SetAtmosWorldSolverLayoutOperation : AtmosWorldOperation
 {
@@ -329,27 +330,29 @@ public sealed record InvokeAtmosSolverCommandOperation(string Solver, int Comman
 /// </param>
 /// <param name="ExceptionType">The <see cref="Type.FullName" /> of the exception that <c>Apply{Name}</c> threw.</param>
 /// <param name="StateDigest">
-///     The <see cref="AtmosWorldStateHash.Digest" /> of the world state right after <c>Apply{Name}</c> threw. The
-///     digest covers the timeline position, which is the tick and the sequence of the operation before this one. It
-///     is <see langword="null" /> when Numos could not capture the world state after the throw.
+///     The <see cref="AtmosWorldStateHash.Digest" /> of the world state immediately after <c>Apply{Name}</c> threw. The
+///     digest includes the timeline position, which is the tick and the sequence number of the operation before this
+///     one. It is <see langword="null" /> when Numos did not capture the world state after the method threw.
 /// </param>
 /// <remarks>
 ///     <para>
-///         The host calls that <c>Apply{Name}</c> made before the throw stay applied. Numos records the call, so replay
-///         does these host calls again. The first three fields and their wire encoding are the same as in
-///         <see cref="InvokeAtmosSolverCommandOperation" />.
+///         The host calls that <c>Apply{Name}</c> made before it threw stay applied. Numos records the call, so replay
+///         does these host calls again. The first three fields and their wire encoding are the same as in <see
+///         cref="InvokeAtmosSolverCommandOperation" />.
 ///     </para>
 ///     <para>
-///         Replay runs <c>Apply{Name}</c> again and expects a throw of the same type. It then hashes the world at the
-///         same point and compares the digest, so a body that throws at another point also fails the replay. A return,
-///         another exception type, or another digest throws <see cref="AtmosReplayCommandDivergedException" />. The
-///         hash captures the whole world on both sides, so each thrown command costs one checkpoint capture live and
-///         one in replay. A missing stage, a stage without commands, an unknown id, or a payload that replay cannot
-///         decode causes the same exceptions as for <see cref="InvokeAtmosSolverCommandOperation" />.
+///         Replay runs <c>Apply{Name}</c> again, and the call must throw an exception of the same type. Replay then
+///         hashes the world at the same point and compares the digest, so a body that throws at a different point also
+///         stops the replay. If the call returns, throws a different exception type, or gives a different digest,
+///         replay throws <see cref="AtmosReplayCommandDivergedException" />. The hash captures all of the world on the
+///         two sides, so each command that throws causes one checkpoint capture in the recorded run and one in replay.
+///         A missing stage, a stage without commands, an unknown id, or a payload that replay cannot decode causes the
+///         same exceptions as for <see cref="InvokeAtmosSolverCommandOperation" />.
 ///     </para>
 ///     <para>
-///         When <see cref="StateDigest" /> is <see langword="null" />, replay checks only the throw and the exception
-///         type, and takes no capture. So replay cannot then find a body that throws the same type at another point.
+///         When <see cref="StateDigest" /> is <see langword="null" />, replay examines only that the call threw and the
+///         exception type, and makes no capture. So replay cannot then find a body that throws the same type at a
+///         different point.
 ///     </para>
 /// </remarks>
 public sealed record InvokeAtmosSolverCommandThrownOperation(
@@ -607,7 +610,8 @@ public sealed class AtmosWorldRecording
     public IReadOnlyList<AtmosWorldRecordedOperation> Operations => _operations;
 
     /// <summary>
-    ///     Gets how many Dangerous field arrays were handed to host code while the world recorded this interval.
+    ///     Gets the number of Dangerous field arrays that Numos gave to host code while the world recorded this
+    ///     interval.
     /// </summary>
     /// <remarks>
     ///     <para>

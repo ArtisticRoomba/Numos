@@ -6,19 +6,20 @@ namespace Numos.Workbench;
 
 /// <summary>
 ///     Reads and edits the members of an <see cref="AtmosConfig" />, its solver configurations, and its gas components
-///     by name, on a configuration that no world needs to hold.
+///     by name. The configuration can be one that no world uses.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each edit changes the given instance in place. A scalar edit copies the new values back into it, a solver
+///         Each edit changes the given instance in place. A scalar edit copies the new values back into it. A solver
 ///         configuration edit replaces the entry in <see cref="AtmosConfig.SolverConfigurations" />, and a gas
-///         component edit goes through <see cref="AtmosConfig.GasRegistry" />. A front end can so edit a draft
+///         component edit goes through <see cref="AtmosConfig.GasRegistry" />. Thus, a front end can edit a draft
 ///         configuration and apply it later.
 ///     </para>
 ///     <para>
 ///         The methods parse values with <see cref="WorkbenchStateValues.TryParse" /> and check the member's
-///         <c>[Range]</c>. They do not ask a world, so a world can still reject the result when it is applied.
-///         <see cref="WorkbenchSession" /> runs the same edits through <see cref="WorkbenchSession.ApplyConfigChange" />.
+///         <c>[Range]</c>. They do not send a query to a world, so a world can reject the result when the host applies
+///         it. <see cref="WorkbenchSession" /> runs the same edits through
+///         <see cref="WorkbenchSession.ApplyConfigChange" />.
 ///     </para>
 /// </remarks>
 public static class AtmosConfigEditor
@@ -31,7 +32,7 @@ public static class AtmosConfigEditor
     /// </summary>
     /// <param name="config">The configuration to read.</param>
     /// <remarks>
-    ///     The gas registry is a collection member, so it is listed read-only with its gas count.
+    ///     The gas registry is a collection member, so the method lists it as read-only with its gas count.
     /// </remarks>
     public static IReadOnlyList<WorkbenchStateMember> GetAtmosConfigMembers(AtmosConfig config)
     {
@@ -42,9 +43,13 @@ public static class AtmosConfigEditor
     /// <summary>
     ///     Parses a value and stores it in one <see cref="AtmosConfig" /> member.
     /// </summary>
-    /// <param name="config">The configuration to change. Its gas registry and solver configurations stay as they are.</param>
+    /// <param name="config">
+    ///     The configuration to change. Its gas registry and solver configurations stay as they are.
+    /// </param>
     /// <param name="member">The member name as declared.</param>
-    /// <param name="value">The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> describes it.</param>
+    /// <param name="value">
+    ///     The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> gives the format.
+    /// </param>
     /// <returns>The member after the change.</returns>
     /// <exception cref="KeyNotFoundException"><see cref="AtmosConfig" /> has no such member.</exception>
     /// <exception cref="ArgumentException">
@@ -64,12 +69,14 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Lists every registered solver configuration key and each key a configuration holds, in ordinal key order.
+    ///     Lists each registered solver configuration key and each key that a configuration holds, in ordinal key
+    ///     order.
     /// </summary>
     /// <param name="config">The configuration to read.</param>
     /// <remarks>
-    ///     A key the configuration does not hold shows the value its type's default builds. A configuration type
-    ///     registers when code in its assembly first runs, so a key from an assembly that has not run yet is missing.
+    ///     A key that the configuration does not hold shows the value that the default of its type builds. A
+    ///     configuration type registers when code in its assembly first runs, so the list has no key from an assembly
+    ///     that did not run.
     /// </remarks>
     public static IReadOnlyList<WorkbenchSolverConfiguration> GetSolverConfigurations(AtmosConfig config)
     {
@@ -103,14 +110,18 @@ public static class AtmosConfigEditor
     /// <param name="config">The configuration to change.</param>
     /// <param name="key">The solver configuration key.</param>
     /// <param name="member">The member name as declared.</param>
-    /// <param name="value">The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> describes it.</param>
+    /// <param name="value">
+    ///     The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> gives the format.
+    /// </param>
     /// <returns>The member after the change.</returns>
     /// <remarks>
-    ///     The new entry takes the place of the old one in <see cref="AtmosConfig.SolverConfigurations" />. When the
-    ///     configuration holds no entry under <paramref name="key" />, the method appends the registered default with
+    ///     The new entry replaces the old entry in <see cref="AtmosConfig.SolverConfigurations" />. When the
+    ///     configuration holds no entry with <paramref name="key" />, the method appends the registered default with
     ///     the one member changed.
     /// </remarks>
-    /// <exception cref="KeyNotFoundException">No type is registered under <paramref name="key" />, or it has no such member.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     No type is registered under <paramref name="key" />, or it has no such member.
+    /// </exception>
     /// <exception cref="ArgumentException">
     ///     The text does not parse for the member's type, or the value is outside the member's <c>[Range]</c>.
     /// </exception>
@@ -147,13 +158,13 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Removes the solver configuration entry under a key, so the stages that read it use their defaults.
+    ///     Removes the solver configuration entry with a key, so the stages that read it use their defaults.
     /// </summary>
     /// <param name="config">The configuration to change.</param>
     /// <param name="key">The solver configuration key.</param>
     /// <returns><see langword="true" /> when the configuration held an entry.</returns>
     /// <remarks>
-    ///     Removal also drops members that tools cannot edit, such as a list of reactions.
+    ///     The removal also discards members that tools cannot edit, such as a list of reactions.
     /// </remarks>
     public static bool ResetSolverConfiguration(AtmosConfig config, string key)
     {
@@ -163,14 +174,15 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Gets whether a configuration holds an entry under a solver configuration key that a tool can reset: one with
-    ///     a member a tool can write whose value differs from the registered default.
+    ///     Gets <see langword="true" /> if a configuration holds an entry for a solver configuration key that a tool
+    ///     can reset. Such an entry has a member that a tool can write, with a value that is different from the
+    ///     registered default.
     /// </summary>
     /// <param name="config">The configuration to read.</param>
     /// <param name="key">The solver configuration key.</param>
     /// <returns>
-    ///     <see langword="false" /> when the configuration holds no entry under <paramref name="key" />. An entry whose
-    ///     key has no registered default counts as changed.
+    ///     <see langword="false" /> when the configuration holds no entry with <paramref name="key" />. If the key of
+    ///     an entry has no registered default, the entry counts as changed.
     /// </returns>
     public static bool DiffersFromDefault(AtmosConfig config, string key)
     {
@@ -194,11 +206,11 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Lists every registered gas component key, in ordinal order.
+    ///     Lists each registered gas component key, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     A component type registers when code in its assembly first runs, so a key from an assembly that has not run
-    ///     yet is missing.
+    ///     A component type registers when code in its assembly first runs, so the list has no key from an assembly
+    ///     that did not run.
     /// </remarks>
     public static IReadOnlyList<string> GetGasComponentKeys()
     {
@@ -206,7 +218,7 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Reads the components a gas holds, in the registry's order.
+    ///     Reads the components that a gas holds, in the order of the registry.
     /// </summary>
     /// <param name="config">The configuration to read.</param>
     /// <param name="gasId">The registered gas id.</param>
@@ -231,8 +243,10 @@ public static class AtmosConfigEditor
     /// <param name="key">The gas component key.</param>
     /// <returns>The new component.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
-    /// <exception cref="KeyNotFoundException">No component type is registered under <paramref name="key" />.</exception>
-    /// <exception cref="ArgumentException">The gas already holds a component under <paramref name="key" />.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     No component type is registered under <paramref name="key" />.
+    /// </exception>
+    /// <exception cref="ArgumentException">The gas holds a component with the key <paramref name="key" />.</exception>
     public static WorkbenchComponentState AddGasComponent(AtmosConfig config, int gasId, string key)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -255,14 +269,18 @@ public static class AtmosConfigEditor
     /// <param name="gasId">The registered gas id.</param>
     /// <param name="key">The gas component key.</param>
     /// <param name="member">The member name as declared.</param>
-    /// <param name="value">The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> describes it.</param>
+    /// <param name="value">
+    ///     The value as invariant text. <see cref="WorkbenchStateValues.TryParse" /> gives the format.
+    /// </param>
     /// <returns>The member after the change.</returns>
     /// <remarks>
-    ///     The method checks the member's <c>[Range]</c>. Numos stores a component as given, so a component without a
-    ///     range takes any value that parses.
+    ///     The method makes sure that the value is in the <c>[Range]</c> of the member. Numos stores a component as
+    ///     given, so a component without a range accepts all values that parse.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
-    /// <exception cref="KeyNotFoundException">The gas holds no component under <paramref name="key" />, or it has no such member.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     The gas holds no component with the key <paramref name="key" />, or the component has no such member.
+    /// </exception>
     /// <exception cref="ArgumentException">
     ///     The text does not parse for the member's type, or the value is outside the member's <c>[Range]</c>.
     /// </exception>
@@ -309,7 +327,7 @@ public static class AtmosConfigEditor
     /// <param name="edits">The edits. A later edit sees the result of the earlier ones.</param>
     /// <remarks>
     ///     When an edit throws, the method restores the scalars, the gas registry, and the solver configurations of
-    ///     <paramref name="config" /> to their values before the first edit, then rethrows.
+    ///     <paramref name="config" /> to their values before the first edit, then throws the exception again.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">An edit names an unknown key or member.</exception>
     /// <exception cref="ArgumentException">An edit's value does not parse or is out of range.</exception>
@@ -332,8 +350,8 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Copies the scalars, the gas registry, and the solver configuration list of a configuration, and returns an
-    ///     action that puts the copies back.
+    ///     Copies the scalars, the gas registry, and the solver configuration list of a configuration. It returns an
+    ///     action that writes the copies back.
     /// </summary>
     internal static Action Capture(AtmosConfig config)
     {
