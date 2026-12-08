@@ -199,10 +199,20 @@ internal static partial class AtmosReplayCodec
 
     private static void WriteEditVoxelBoxOperation(BinaryWriter writer, EditVoxelBoxOperation operation)
     {
+        if (operation.Displacement != GasDisplacement.Delete && !operation.Parts.HasFlag(AtmosVoxelBoxParts.Classification))
+        {
+            throw new ArgumentException(
+                "A voxel box operation with a gas displacement needs the classification part, or the displacement is lost.",
+                nameof(operation));
+        }
+
         WriteInt3(writer, operation.Min);
         WriteInt3(writer, operation.Max);
         writer.Write((byte)operation.Parts);
         WriteVoxelClassification(writer, operation.Classification);
+        if (operation.Parts.HasFlag(AtmosVoxelBoxParts.Classification))
+            WriteGasDisplacement(writer, operation.Displacement);
+
         WriteVoxelFaces(writer, operation.BlockedFaces);
         writer.Write(operation.Permeability);
         writer.Write(operation.VoxelTemperature);
@@ -219,6 +229,10 @@ internal static partial class AtmosReplayCodec
             throw new InvalidDataException("The voxel box operation selects an unknown part.");
 
         var classification = ReadVoxelClassification(reader);
+        var displacement = parts.HasFlag(AtmosVoxelBoxParts.Classification)
+            ? ReadGasDisplacement(reader)
+            : GasDisplacement.Delete;
+
         var blockedFaces = ReadVoxelFaces(reader);
         float permeability = reader.ReadSingle();
         if (parts.HasFlag(AtmosVoxelBoxParts.Permeability) && !VoxelPermeability.IsValid(permeability))
@@ -237,7 +251,84 @@ internal static partial class AtmosReplayCodec
             permeability,
             voxelTemperature,
             gasTemperature,
-            gases);
+            gases,
+            displacement);
+    }
+
+    // The voxels go to the wire grouped by chunk: the chunk count, then for each chunk its position, its voxel count
+    // and its voxel indices. One ushort per voxel keeps a large selection small. The grouping needs the canonical
+    // order, so the writer checks it and the reader rejects any other order.
+    private static void WriteSetVoxelSetClassificationOperation(
+        BinaryWriter writer, SetVoxelSetClassificationOperation operation)
+    {
+        IReadOnlyList<AtmosVoxelAddress> voxels = operation.Voxels;
+        for (int index = 1; index < voxels.Count; index++)
+        {
+            if (voxels[index - 1].CompareTo(voxels[index]) >= 0)
+            {
+                throw new ArgumentException(
+                    "The voxels of a voxel set classification are not in ascending order or repeat a voxel.",
+                    nameof(operation));
+            }
+        }
+
+        int chunkCount = SetVoxelSetClassificationOperation.CountChunks(voxels);
+        if (chunkCount > SetVoxelSetClassificationOperation.MaxChunkCount)
+        {
+            throw new ArgumentException(
+                $"A voxel set classification spans more than {SetVoxelSetClassificationOperation.MaxChunkCount} chunks.",
+                nameof(operation));
+        }
+
+        WriteVoxelClassification(writer, operation.Classification);
+        WriteGasDisplacement(writer, operation.Displacement);
+        writer.Write(chunkCount);
+        int first = 0;
+        while (first < voxels.Count)
+        {
+            Int3 chunk = voxels[first].Chunk;
+            int end = first + 1;
+            while (end < voxels.Count && voxels[end].Chunk == chunk)
+                end++;
+
+            WriteInt3(writer, chunk);
+            writer.Write(end - first);
+            for (int index = first; index < end; index++)
+                writer.Write(voxels[index].LocalVoxelIndex);
+
+            first = end;
+        }
+    }
+
+    private static SetVoxelSetClassificationOperation ReadSetVoxelSetClassificationOperation(BinaryReader reader)
+    {
+        var classification = ReadVoxelClassification(reader);
+        var displacement = ReadGasDisplacement(reader);
+        int chunkCount = ReadCount(reader, SetVoxelSetClassificationOperation.MaxChunkCount, "voxel set chunk");
+        var voxels = new List<AtmosVoxelAddress>();
+        for (int chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+        {
+            var chunk = ReadInt3(reader);
+            if (chunkIndex > 0 && Int3.CompareXYZ(voxels[^1].Chunk, chunk) >= 0)
+                throw new InvalidDataException("The chunks of a voxel set classification are not in ascending order.");
+
+            int voxelCount = ReadCount(reader, ushort.MaxValue + 1, "voxel set voxel");
+            if (voxelCount == 0)
+                throw new InvalidDataException("A chunk of a voxel set classification holds no voxel.");
+
+            int previous = -1;
+            for (int index = 0; index < voxelCount; index++)
+            {
+                ushort voxel = reader.ReadUInt16();
+                if (voxel <= previous)
+                    throw new InvalidDataException("The voxels of a voxel set classification are not in ascending order.");
+
+                previous = voxel;
+                voxels.Add(new AtmosVoxelAddress(chunk, voxel));
+            }
+        }
+
+        return new SetVoxelSetClassificationOperation(Array.AsReadOnly(voxels.ToArray()), classification, displacement);
     }
 
     // The element bytes are already little-endian, so they go to the wire as one length-prefixed run.
@@ -319,6 +410,20 @@ internal static partial class AtmosReplayCodec
     private static VoxelClassification ReadVoxelClassification(BinaryReader reader)
     {
         return new VoxelClassification(reader.ReadInt32());
+    }
+
+    private static void WriteGasDisplacement(BinaryWriter writer, GasDisplacement value)
+    {
+        writer.Write((byte)value);
+    }
+
+    private static GasDisplacement ReadGasDisplacement(BinaryReader reader)
+    {
+        var displacement = (GasDisplacement)reader.ReadByte();
+        if (displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
+            throw new InvalidDataException($"A classification operation has unknown gas displacement {(byte)displacement}.");
+
+        return displacement;
     }
 
     private static void WriteVoxelFaces(BinaryWriter writer, VoxelFaces value)

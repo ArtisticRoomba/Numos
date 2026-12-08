@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
@@ -5,17 +6,6 @@ using Numos.CoreSim.Solvers;
 using Numos.Maths;
 
 namespace Numos.CoreSim;
-
-/// <summary>
-///     What a classification edit does with the gas of a voxel that turns solid or void.
-/// </summary>
-internal enum GasDisplacement : byte
-{
-    /// <summary>
-    ///     Delete the gas.
-    /// </summary>
-    Delete
-}
 
 internal sealed partial class AtmosKernel
 {
@@ -421,36 +411,56 @@ internal sealed partial class AtmosKernel
     /// </summary>
     /// <param name="position">The target chunk's grid position.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
+    /// <param name="displacement">What happens to the gas of an air voxel that turns solid.</param>
     /// <remarks>
     ///     A change between air, solid and void wakes the chunk and its face neighbours, as
     ///     <see cref="ApplyClassification" /> describes.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    internal void SetChunkClassification(Int3 position, VoxelClassification classification)
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    internal void SetChunkClassification(
+        Int3 position, VoxelClassification classification,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
         lock (StateGate)
         {
+            ThrowIfDisplacingDuringTick(classification, displacement);
             var chunk = GetChunk(position);
-            ApplyClassification(
-                chunk, ClassificationShape.Chunk, default, default, classification, GasDisplacement.Delete);
+            ApplyClassification(chunk, ClassificationShape.Chunk, default, default, classification, displacement);
 
-            if (ShouldRecord) RecordOperation(new SetChunkClassificationOperation(position, classification));
+            if (ShouldRecord) RecordOperation(new SetChunkClassificationOperation(position, classification, displacement));
         }
     }
 
     /// <summary>
     ///     Assigns one classification to the voxels on every simulated outer face of a chunk.
     /// </summary>
+    /// <param name="position">The target chunk's grid position.</param>
+    /// <param name="classification">The room, solid, or void classification to assign.</param>
+    /// <param name="displacement">What happens to the gas of an air voxel that turns solid.</param>
     /// <remarks>
     ///     X and Y faces are always included. Z faces are included only for chunks with more than one
     ///     layer, since sealing a single-layer chunk's only Z layer would classify every voxel in it
     ///     rather than just its perimeter. A change between air, solid and void wakes the chunk and its face
     ///     neighbours, as <see cref="ApplyClassification" /> describes.
     /// </remarks>
-    internal void SetChunkBoundaryClassification(Int3 position, VoxelClassification classification)
+    /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    internal void SetChunkBoundaryClassification(
+        Int3 position, VoxelClassification classification,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
         lock (StateGate)
         {
+            ThrowIfDisplacingDuringTick(classification, displacement);
             var chunk = GetChunk(position);
             var dimensions = chunk.Dimensions;
             ApplyClassification(
@@ -459,9 +469,10 @@ internal sealed partial class AtmosKernel
                 Int3.Zero,
                 new Int3(dimensions.X - 1, dimensions.Y - 1, dimensions.Z - 1),
                 classification,
-                GasDisplacement.Delete);
+                displacement);
 
-            if (ShouldRecord) RecordOperation(new SetChunkBoundaryClassificationOperation(position, classification));
+            if (ShouldRecord)
+                RecordOperation(new SetChunkBoundaryClassificationOperation(position, classification, displacement));
         }
     }
 
@@ -471,23 +482,37 @@ internal sealed partial class AtmosKernel
     /// <param name="position">The target chunk's grid position.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
+    /// <param name="displacement">What happens to the gas of the voxel when it turns from air to solid.</param>
     /// <remarks>
     ///     A change between air, solid and void wakes the chunk and its face neighbours, as
     ///     <see cref="ApplyClassification" /> describes.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="displacement" /> is not a
+    ///     defined value.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
     internal void SetVoxelClassification(
         Int3 position, ushort localVoxelIndex,
-        VoxelClassification classification)
+        VoxelClassification classification,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
         lock (StateGate)
         {
+            ThrowIfDisplacingDuringTick(classification, displacement);
             var chunk = GetChunk(position);
             ValidateVoxelIndex(chunk, localVoxelIndex);
             var voxel = chunk.GetXyzInt3(localVoxelIndex);
-            ApplyClassification(chunk, ClassificationShape.Box, voxel, voxel, classification, GasDisplacement.Delete);
-            if (ShouldRecord) RecordOperation(new SetVoxelClassificationOperation(position, localVoxelIndex, classification));
+            ApplyClassification(chunk, ClassificationShape.Box, voxel, voxel, classification, displacement);
+            if (ShouldRecord)
+            {
+                RecordOperation(
+                    new SetVoxelClassificationOperation(position, localVoxelIndex, classification, displacement));
+            }
         }
     }
 
@@ -499,17 +524,130 @@ internal sealed partial class AtmosKernel
     /// <param name="y">The zero-based local y-coordinate.</param>
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
+    /// <param name="displacement">What happens to the gas of the voxel when it turns from air to solid.</param>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A local coordinate is outside the chunk, or <paramref name="displacement" /> is not a defined value.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
     internal void SetVoxelClassification(
         Int3 position, int x, int y, int z,
-        VoxelClassification classification)
+        VoxelClassification classification,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
         lock (StateGate)
         {
             var chunk = GetChunk(position);
-            SetVoxelClassification(position, GetValidatedVoxelIndex(chunk, x, y, z), classification);
+            SetVoxelClassification(position, GetValidatedVoxelIndex(chunk, x, y, z), classification, displacement);
         }
+    }
+
+    /// <summary>
+    ///     Assigns one classification to a set of voxels in any registered chunks, as one edit.
+    /// </summary>
+    /// <param name="voxels">The voxels, in any order. A voxel listed twice is classified once.</param>
+    /// <param name="classification">The room, solid, or void classification to assign.</param>
+    /// <param name="displacement">What happens to the gas of an air voxel that turns solid.</param>
+    /// <remarks>
+    ///     <para>
+    ///         The kernel validates every voxel before it changes any. It then gathers the displaced gas of the whole
+    ///         set, classifies the voxels chunk by chunk in canonical order, and deposits the gas, as
+    ///         <see cref="EditVoxelBox" /> does for a box. A voxel of the set never receives gas that another voxel of
+    ///         the set pushes out. Each chunk wakes as <see cref="ApplyClassification" /> describes.
+    ///     </para>
+    ///     <para>
+    ///         The edit records one <see cref="SetVoxelSetClassificationOperation" /> with the voxels in canonical
+    ///         order. An empty set changes nothing and records nothing.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="voxels" /> is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The voxels lie in more than <see cref="SetVoxelSetClassificationOperation.MaxChunkCount" /> chunks.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">A voxel names a chunk that is not registered.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A voxel index is outside its chunk, or <paramref name="displacement" /> is not a defined value.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    internal void SetVoxelSetClassification(
+        IReadOnlyList<AtmosVoxelAddress> voxels,
+        VoxelClassification classification,
+        GasDisplacement displacement = GasDisplacement.Delete)
+    {
+        ArgumentNullException.ThrowIfNull(voxels);
+        if (displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
+            throw new ArgumentOutOfRangeException(nameof(displacement), displacement, "Unknown gas displacement.");
+
+        lock (StateGate)
+        {
+            ThrowIfDisplacingDuringTick(classification, displacement);
+            AtmosVoxelAddress[] sorted = SortDistinct(voxels);
+            if (sorted.Length == 0)
+                return;
+
+            if (SetVoxelSetClassificationOperation.CountChunks(sorted) > SetVoxelSetClassificationOperation.MaxChunkCount)
+            {
+                throw new ArgumentException(
+                    $"A voxel set can span at most {SetVoxelSetClassificationOperation.MaxChunkCount} chunks.",
+                    nameof(voxels));
+            }
+
+            var runs = new List<(AtmosChunk Chunk, int First, int End)>();
+            int first = 0;
+            while (first < sorted.Length)
+            {
+                var chunk = GetChunk(sorted[first].Chunk);
+                int end = first;
+                while (end < sorted.Length && sorted[end].Chunk == sorted[first].Chunk)
+                    ValidateVoxelIndex(chunk, sorted[end++].LocalVoxelIndex);
+
+                runs.Add((chunk, first, end));
+                first = end;
+            }
+
+            ClassificationDisplacement? displaced = null;
+            if (displacement == GasDisplacement.Displace && classification.IsSolid)
+            {
+                displaced = BeginDisplacement();
+                foreach (var run in runs)
+                {
+                    for (int voxel = run.First; voxel < run.End; voxel++)
+                        displaced.AddEditedVoxel(run.Chunk, sorted[voxel].LocalVoxelIndex);
+                }
+
+                displaced.Gather(_chunkMap, _config);
+            }
+
+            foreach (var run in runs)
+                ClassifyVoxels(run.Chunk, sorted.AsSpan(run.First, run.End - run.First), classification);
+
+            displaced?.Deposit(_config);
+            if (ShouldRecord)
+                RecordOperation(new SetVoxelSetClassificationOperation(Array.AsReadOnly(sorted), classification, displacement));
+        }
+    }
+
+    private static AtmosVoxelAddress[] SortDistinct(IReadOnlyList<AtmosVoxelAddress> voxels)
+    {
+        var sorted = new AtmosVoxelAddress[voxels.Count];
+        for (int index = 0; index < sorted.Length; index++)
+            sorted[index] = voxels[index];
+
+        Array.Sort(sorted);
+        int count = 0;
+        for (int index = 0; index < sorted.Length; index++)
+        {
+            if (count == 0 || sorted[index] != sorted[count - 1])
+                sorted[count++] = sorted[index];
+        }
+
+        return count == sorted.Length ? sorted : sorted[..count];
     }
 
     /// <summary>
@@ -683,26 +821,60 @@ internal sealed partial class AtmosKernel
         {
             var chunk = GetChunk(position);
             ValidateVoxelIndex(chunk, localVoxelIndex);
-            if (VoxelFaceRule.TryGetInChunkNeighbor(chunk, localVoxelIndex, slot, out ushort neighborIndex))
-                return VoxelFaceRule.GetFaceFactor(chunk, localVoxelIndex, chunk, neighborIndex, slot);
-
-            var direction = NeighborResolution.NeighborDirections[slot];
-            if (!_chunkMap.TryGetValue(position + direction, out var neighborChunk))
+            if (!TryGetFaceNeighbor(_chunkMap, chunk, localVoxelIndex, slot, out var neighborChunk, out ushort neighborIndex))
                 return 0f;
 
-            // The neighbour sits on the opposite edge of its own chunk, at the same coordinates on the other two axes.
-            var voxel = chunk.GetXyzInt3(localVoxelIndex);
-            var neighborDimensions = neighborChunk.Dimensions;
-            var neighbor = new Int3(
-                WrapAcrossEdge(voxel.X, direction.X, neighborDimensions.X),
-                WrapAcrossEdge(voxel.Y, direction.Y, neighborDimensions.Y),
-                WrapAcrossEdge(voxel.Z, direction.Z, neighborDimensions.Z));
-
-            if (!neighbor.IsWithin(neighborDimensions))
-                return 0f;
-
-            return VoxelFaceRule.GetFaceFactor(chunk, localVoxelIndex, neighborChunk, neighborChunk.GetIndexUnsafe(neighbor), slot);
+            return VoxelFaceRule.GetFaceFactor(chunk, localVoxelIndex, neighborChunk, neighborIndex, slot);
         }
+    }
+
+    /// <summary>
+    ///     Finds the neighbour of a voxel across one face, in the same chunk or across the chunk edge.
+    /// </summary>
+    /// <param name="chunks">The registered chunks of the simulation.</param>
+    /// <param name="chunk">The chunk that holds the voxel.</param>
+    /// <param name="index">The voxel's flat index.</param>
+    /// <param name="slot">The direction slot, from 0 to 5.</param>
+    /// <param name="neighborChunk">The chunk that holds the neighbour.</param>
+    /// <param name="neighborIndex">The neighbour's flat index.</param>
+    /// <returns>
+    ///     <see langword="false" /> when the neighbour lies in a chunk that is not registered, or outside a
+    ///     neighbour chunk with other dimensions. Such a face has no neighbour, so no gas crosses it.
+    /// </returns>
+    internal static bool TryGetFaceNeighbor(
+        IReadOnlyDictionary<Int3, AtmosChunk> chunks,
+        AtmosChunk chunk,
+        ushort index,
+        int slot,
+        [NotNullWhen(true)] out AtmosChunk? neighborChunk,
+        out ushort neighborIndex)
+    {
+        if (VoxelFaceRule.TryGetInChunkNeighbor(chunk, index, slot, out neighborIndex))
+        {
+            neighborChunk = chunk;
+            return true;
+        }
+
+        var direction = NeighborResolution.NeighborDirections[slot];
+        if (!chunks.TryGetValue(chunk.GridPosition + direction, out neighborChunk))
+            return false;
+
+        // The neighbour sits on the opposite edge of its own chunk, at the same coordinates on the other two axes.
+        var voxel = chunk.GetXyzInt3(index);
+        var neighborDimensions = neighborChunk.Dimensions;
+        var neighbor = new Int3(
+            WrapAcrossEdge(voxel.X, direction.X, neighborDimensions.X),
+            WrapAcrossEdge(voxel.Y, direction.Y, neighborDimensions.Y),
+            WrapAcrossEdge(voxel.Z, direction.Z, neighborDimensions.Z));
+
+        if (!neighbor.IsWithin(neighborDimensions))
+        {
+            neighborChunk = null;
+            return false;
+        }
+
+        neighborIndex = neighborChunk.GetIndexUnsafe(neighbor);
+        return true;
     }
 
     private static int WrapAcrossEdge(int coordinate, int step, int neighborSize)
@@ -766,8 +938,9 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Assigns a classification to a region of one chunk. Every classification edit runs through this method,
-    ///     replayed ones included.
+    ///     Assigns a classification to a region of one chunk. Every classification edit except a voxel set runs
+    ///     through this method, replayed ones included. A voxel set runs through <see cref="ClassifyVoxels" />, which
+    ///     ends with the same refresh and wake rules.
     /// </summary>
     /// <param name="chunk">The registered chunk to edit.</param>
     /// <param name="shape">Which voxels of the box the edit covers.</param>
@@ -778,20 +951,26 @@ internal sealed partial class AtmosKernel
     ///     The inclusive maximum corner, in local voxel coordinates. <see cref="ClassificationShape.Chunk" /> ignores it.
     /// </param>
     /// <param name="classification">The classification to assign.</param>
-    /// <param name="displacement">What happens to the gas of a voxel that turns solid or void.</param>
+    /// <param name="displacement">
+    ///     What happens to the gas of an air voxel that turns solid. An edit that spans several chunks gathers the
+    ///     displaced gas itself and passes <see cref="GasDisplacement.Delete" /> here.
+    /// </param>
     /// <returns>
     ///     <see langword="true" /> when at least one voxel changed between air, solid and void.
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         A voxel that turns solid or void loses its gas. The method stores every covered voxel, also one that
+    ///         A voxel that turns void loses its gas. A voxel that turns solid loses its gas too, unless
+    ///         <paramref name="displacement" /> pushes it into the voxels around the edit
+    ///         (<see cref="ClassificationDisplacement" />). The method stores every covered voxel, also one that
     ///         already holds <paramref name="classification" />.
     ///     </para>
     ///     <para>
     ///         When a voxel changes between air, solid and void, the chunk wakes. An awake chunk resets its
     ///         clear-on-wake fields, so its sleep timer restarts. Each sleeping neighbour across a face that a changed
     ///         voxel sits on wakes too, because the flow across that face changes. A move from one air room to
-    ///         another wakes nothing, because no stage reads the room ID.
+    ///         another wakes nothing, because no stage reads the room ID. Each chunk that receives displaced gas
+    ///         wakes or resets its clear-on-wake fields, as a host gas injection does.
     ///     </para>
     /// </remarks>
     private bool ApplyClassification(
@@ -802,7 +981,7 @@ internal sealed partial class AtmosKernel
         VoxelClassification classification,
         GasDisplacement displacement)
     {
-        if (displacement != GasDisplacement.Delete)
+        if (displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
             throw new ArgumentOutOfRangeException(nameof(displacement), displacement, "Unknown gas displacement.");
 
         var dimensions = chunk.Dimensions;
@@ -820,18 +999,32 @@ internal sealed partial class AtmosKernel
         var changedFaces = ChunkFaces.None;
         bool changed = false;
 
+        ClassificationDisplacement? displaced = null;
+        if (displacement == GasDisplacement.Displace && classification.IsSolid)
+        {
+            displaced = BeginDisplacement();
+            for (int z = min.Z; z <= max.Z; z++)
+            for (int y = min.Y; y <= max.Y; y++)
+            {
+                int row = dimensions.X * (y + dimensions.Y * z);
+                for (int x = min.X; x <= max.X; x++)
+                {
+                    if (!IsOffShell(shell, shellHasZFaces, min, max, x, y, z))
+                        displaced.AddEditedVoxel(chunk, (ushort)(row + x));
+                }
+            }
+
+            displaced.Gather(_chunkMap, _config);
+        }
+
         for (int z = min.Z; z <= max.Z; z++)
         for (int y = min.Y; y <= max.Y; y++)
         {
             int row = dimensions.X * (y + dimensions.Y * z);
             for (int x = min.X; x <= max.X; x++)
             {
-                if (shell &&
-                    x != min.X && x != max.X && y != min.Y && y != max.Y &&
-                    !(shellHasZFaces && (z == min.Z || z == max.Z)))
-                {
+                if (IsOffShell(shell, shellHasZFaces, min, max, x, y, z))
                     continue;
-                }
 
                 var index = (ushort)(row + x);
                 int previous = chunk.VoxelRoomMap[index];
@@ -849,6 +1042,55 @@ internal sealed partial class AtmosKernel
         if (wholeChunk)
             chunk.SetChunkClassification(classification);
 
+        FinishClassification(chunk, changed, changedFaces);
+        displaced?.Deposit(_config);
+        return changed;
+    }
+
+    /// <summary>
+    ///     Assigns a classification to a list of distinct voxels in one chunk, and deletes the gas of each air voxel
+    ///     that turns solid or void. The caller gathers any displaced gas first.
+    /// </summary>
+    /// <remarks>
+    ///     A list that covers the whole chunk goes through <see cref="AtmosChunk.SetChunkClassification(VoxelClassification)" />,
+    ///     as <see cref="ApplyClassification" /> does for a whole chunk. Only that path resets the fixed-length fields
+    ///     that clear on vacuum, so a voxel set and a box over the same chunk give the same state.
+    /// </remarks>
+    private void ClassifyVoxels(AtmosChunk chunk, ReadOnlySpan<AtmosVoxelAddress> voxels, VoxelClassification classification)
+    {
+        var dimensions = chunk.Dimensions;
+        bool wholeChunk = voxels.Length == chunk.VoxelCount;
+        int roomId = classification.RoomId;
+        bool airRoom = VoxelClassification.IsAirRoom(roomId);
+        var changedFaces = ChunkFaces.None;
+        bool changed = false;
+        foreach (var voxel in voxels)
+        {
+            ushort index = voxel.LocalVoxelIndex;
+            int previous = chunk.VoxelRoomMap[index];
+            if (previous != roomId && !(VoxelClassification.IsAirRoom(previous) && airRoom))
+            {
+                changed = true;
+                var position = chunk.GetXyzInt3(index);
+                changedFaces |= GetChunkFaces(dimensions, position.X, position.Y, position.Z);
+            }
+
+            if (!wholeChunk)
+                chunk.SetVoxelClassification(index, classification);
+        }
+
+        if (wholeChunk)
+            chunk.SetChunkClassification(classification);
+
+        FinishClassification(chunk, changed, changedFaces);
+    }
+
+    /// <summary>
+    ///     Rebuilds the chunk's active topology after a classification edit, and wakes the chunk and the sleeping
+    ///     neighbours across <paramref name="changedFaces" /> when a voxel changed between air, solid and void.
+    /// </summary>
+    private void FinishClassification(AtmosChunk chunk, bool changed, ChunkFaces changedFaces)
+    {
         RebuildActiveTopology(chunk);
         if (changed)
         {
@@ -857,7 +1099,36 @@ internal sealed partial class AtmosKernel
         }
 
         chunk.MarkChanged();
-        return changed;
+    }
+
+    /// <summary>
+    ///     Throws during a tick when the edit pushes gas into the voxels around it. The deposit writes chunks outside
+    ///     the edit, and a running stage can hold a writer open on any of them.
+    /// </summary>
+    private void ThrowIfDisplacingDuringTick(VoxelClassification classification, GasDisplacement displacement)
+    {
+        if (displacement == GasDisplacement.Displace && classification.IsSolid)
+            ThrowIfTickExecuting("displace gas");
+    }
+
+    /// <summary>
+    ///     Starts a displacement on the kernel's reused buffers.
+    /// </summary>
+    private ClassificationDisplacement BeginDisplacement()
+    {
+        _displacement ??= new ClassificationDisplacement();
+        _displacement.Begin();
+        return _displacement;
+    }
+
+    private static bool IsOffShell(bool shell, bool shellHasZFaces, Int3 min, Int3 max, int x, int y, int z)
+    {
+        return shell &&
+               x != min.X &&
+               x != max.X &&
+               y != min.Y &&
+               y != max.Y &&
+               !(shellHasZFaces && (z == min.Z || z == max.Z));
     }
 
     private static ChunkFaces GetChunkFaces(Int3 dimensions, int x, int y, int z)

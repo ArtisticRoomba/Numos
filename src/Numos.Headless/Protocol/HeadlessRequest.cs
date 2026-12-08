@@ -64,6 +64,12 @@ internal sealed class HeadlessRequest
     public float? Permeability { get; init; }
 
     /// <summary>
+    ///     What happens to the gas of air voxels that turn solid, for setVoxelClassification, fillChunk, sealChunk and
+    ///     editRegion: <c>"delete"</c> (the default) or <c>"displace"</c>.
+    /// </summary>
+    public string? Displacement { get; init; }
+
+    /// <summary>
     ///     A <see cref="GasDefinition" /> object for addGas, or an array of <see cref="RegionGasRequest" /> for editRegion.
     /// </summary>
     public JsonElement? Gas { get; init; }

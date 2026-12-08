@@ -229,6 +229,59 @@ Each voxel in `VoxelRoomMap` holds an integer that determines its behavior:
 | `-1`  | `RoomVoid`            | Infinite sink / true vacuum. Gas entering this voxel is destroyed. Used for map boundaries or active vents. Pressure is always treated as 0. |
 | `-2`  | `RoomSolid`           | Solid obstruction (wall/floor). Blocks gas flow and conduction completely.                                                                   |
 
+A voxel that turns void loses its gas. A voxel that turns solid loses its gas too, unless the edit asks for
+displacement (§3.3.1). A solid voxel that turns air starts as vacuum, and the transport stages fill it from its
+neighbours. A move between two air rooms changes no gas.
+
+#### 3.3.1 Displacing gas when air turns solid
+
+A door that closes during play should not delete the air under it, or a room loses gas every time the door cycles.
+Every classification edit takes a `GasDisplacement` mode. `Delete` (the default) removes the gas. `Displace` moves the
+gas of each voxel that changes from air to solid into the first ring of voxels around the edit. The mode is part of
+the recorded operation, and the rule reads only the state before the edit. Replay therefore reruns it exactly.
+
+The rule lives in the kernel and not in a stage. It defines what a recorded host classification edit does, as gas
+deletion and host gas injection do, and replay reruns it from the mode alone. It is not transport physics, so no layout
+replaces it. A mod that wants another rule classifies with `Delete` and adds the gas itself through the host API.
+
+`ClassificationDisplacement` in `Numos.CoreSim` runs in three phases, all between ticks under the kernel's state gate:
+
+1. Gather, before any voxel changes. The sources are the voxels that the edit moves from air to solid. Two sources
+   join one region when the face factor `k` (§3.4) between them is above 0. Each region pools its gas per gas ID, its
+   heat capacity `C = Σ n·Cv`, and its internal energy `E = Σ n·Cv·T`, in double. Each voxel outside the edit that
+   shares a face with `k > 0` with a source is a receiver of that source's region. Its weight `w` is the sum of `k`
+   over those faces. Air and void voxels both qualify. A solid voxel has `k = 0`. A face into a chunk that is not
+   registered has no receiver.
+2. Store the classification. The chunk setters delete the sources' gas and reset their face data and their chunk
+   fields that clear on vacuum, as with `Delete`.
+3. Deposit. Each region with total weight `W = Σ w > 0` sends the gas in at `T_in = E / C`. An air receiver gets
+   `n_g · w / W` of every gas `g`. A void receiver's share is dropped.
+
+The deposit uses the chunk commit arithmetic (§12.4), so the receiver mixes at constant volume and conserves energy:
+
+```
+ΔE    = Σ_g Δn_g · Cv_g · (T_in − T_old)
+T_new = T_old + ΔE / C_new
+```
+
+`T_old` is the receiver's stored temperature, or the configuration's fallback temperature when that is not a finite
+positive value. Each receiver chunk gets one commit. The chunk then wakes, or clears its clear-on-wake fields when it
+is already awake, and advances its revision. The revision makes the Euler static-chunk test see the new gas. The
+receivers keep their momentum, so added gas at rest lowers their velocity.
+
+The result does not depend on hash-map or call order. Sources, receivers, and the deposit sort by chunk position
+(`Int3.CompareXYZ`) and then by voxel index. Each region takes the number of its first source in that order. Shares are
+computed in double and stored as float, so the per-gas totals and the energy are conserved to float rounding per
+receiver.
+
+A region with `W = 0` loses its gas, as with `Delete`. That covers a sealed pocket, a region that fills its whole room,
+and a region whose only exit is a portal or a dock.
+
+**The box edit.** `EditVoxelBox` with a solid classification and `Displace` gathers the whole box before the first
+chunk changes. It then runs every part of every chunk, and deposits once at the end. Every box voxel is in the edit, so
+the receivers always lie outside the box. A per-chunk gather would push gas into a box chunk that a later chunk of the
+same edit then fills. The other parts of the edit write box voxels only, so they never touch a receiver.
+
 ### 3.4 Blocked faces and permeability
 
 Classification works on whole voxels. A thin window, a windoor, or an edge firelock blocks one edge of a tile and
@@ -257,8 +310,9 @@ A solid or void voxel always holds the mask `None` and `φ = 1`. Every stage can
 void voxel, and the face rule needs no case for a void neighbour. Each write path keeps the invariant:
 
 - A classification edit that makes a voxel solid or void resets its mask and permeability in the same recorded
-  operation that deletes its gas. This covers the voxel and chunk setters, the classification part of `EditVoxelBox`,
-  and the replay of each. A voxel that turns back into air has open faces until the host sends its data again.
+  operation that deletes or displaces its gas. This covers the voxel and chunk setters, the classification part of
+  `EditVoxelBox`, and the replay of each. A voxel that turns back into air has open faces until the host sends its
+  data again.
 - `SetVoxelBlockedFaces` and `SetVoxelPermeability` throw `InvalidOperationException` on a solid or void voxel, and
   record nothing.
 - The `BlockedFaces` and `Permeability` parts of `EditVoxelBox` apply after its classification part and write air
@@ -269,7 +323,7 @@ void voxel, and the face rule needs no case for a void neighbour. Each write pat
 
 There are two deliberate ways to stop flow out of a voxel. An air voxel with the mask `All` is a sealed pocket that
 keeps its gas, such as a closed airlock or a holofan. A solid voxel holds no gas at all, and making a voxel solid
-deletes the gas it held. The gas in the voxel is the difference, so both exist. They match SS14's two cases for a
+deletes the gas it held or pushes it out (§3.3.1). The gas in the voxel is the difference, so both exist. They match SS14's two cases for a
 fully blocked tile ([using.md](using.md#map-space-station-14-airtight-data)).
 
 #### The face rule
@@ -2825,6 +2879,11 @@ The host owns wire serialization of individual snapshots, transport, quantizatio
   the voxel blocks, and the chunk lookup at a chunk edge. Numos does not do that yet. Chunks without restricted faces
   pay nothing either way. Under `euler-flow` a restricted chunk and its neighbours also solve their faces one at a time
   instead of with the vector kernel (§5.3).
+- Displacement reaches the first ring only (§3.3.1). A large region that turns solid next to a small rim puts all its
+  gas into the rim in one step, so the rim pressure can jump far above the room's. The transport stages spread it on
+  the following ticks.
+- Displacement does not cross portals or docks. A region whose only exit is an explicit link loses its gas, and so does
+  a region with no open face at all, such as a sealed pocket or a fill of a whole room.
 - Per-tick chunk ordering. Every world tick builds each simulation's chunk array by sorting the chunk map by grid
   position and copying it (`OrderBy(...).ToArray()`). With many chunks that is an O(n log n) sort and an array
   allocation per simulation per tick.

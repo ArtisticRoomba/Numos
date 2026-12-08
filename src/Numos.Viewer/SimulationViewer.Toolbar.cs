@@ -316,8 +316,8 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the options of the active voxel tool after the tool buttons: the classification for Paint room, the
-    ///     gas, amount, and temperature for Paint gas, the mode and faces for Paint faces, the value for Paint
+    ///     Draws the options of the active voxel tool after the tool buttons: the classification and "Push gas out" for
+    ///     Paint room, the gas, amount, and temperature for Paint gas, the mode and faces for Paint faces, the value for Paint
     ///     permeability, and the temperature and volume for Ignite. Each field shows its unit after it and its full
     ///     name as a tooltip.
     /// </summary>
@@ -355,6 +355,8 @@ public partial class SimulationViewer
                     ImGuiExtensions.TextDisabledUnformatted(FormatRoomId(_voxelClassificationDraft));
                 }
 
+                ImGui.SameLine(0f, ToolbarGroupSpacing);
+                changed |= DrawPushGasOutCheckbox("toolbar");
                 break;
             case VoxelEditTool.PaintGas:
                 changed |= RenderToolbarGasCombo(fieldWidth * 1.6f);

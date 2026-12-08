@@ -108,18 +108,29 @@ public sealed partial class WorkbenchSession
     /// <summary>
     ///     Replaces the outer faces of a chunk with solid walls.
     /// </summary>
+    /// <param name="position">The chunk position.</param>
+    /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
+    /// <param name="displacement">What happens to the gas of the air voxels that turn solid.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
-    public void SealChunk(Int3 position, AtmosSimulationId? simulation = null)
+    public void SealChunk(
+        Int3 position,
+        AtmosSimulationId? simulation = null,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
         Guard(
             $"Could not seal chunk {FormatChunk(position)}",
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation)
-                    .SetChunkBoundaryClassification(new AtmosChunkHandle(position), VoxelClassification.RoomSolid);
+                RequireSimulation(simulation).SetChunkBoundaryClassification(
+                    new AtmosChunkHandle(position),
+                    VoxelClassification.RoomSolid,
+                    displacement);
 
-                Info($"Sealed chunk {FormatChunk(position)} with solid outer faces.");
+                Info(
+                    $"Sealed chunk {FormatChunk(position)} with solid outer faces" +
+                    $"{DescribeDisplacement(VoxelClassification.RoomSolid, displacement)}.");
             });
     }
 
@@ -158,19 +169,31 @@ public sealed partial class WorkbenchSession
     /// <summary>
     ///     Sets the classification of every voxel in a chunk.
     /// </summary>
-    /// <exception cref="ArgumentOutOfRangeException">The classification is invalid.</exception>
+    /// <param name="position">The chunk position.</param>
+    /// <param name="classification">The room id, or a solid or void classification.</param>
+    /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
+    /// <param name="displacement">What happens to the gas of the air voxels that turn solid.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The classification or displacement is invalid.</exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
-    public void FillChunk(Int3 position, int classification, AtmosSimulationId? simulation = null)
+    public void FillChunk(
+        Int3 position,
+        int classification,
+        AtmosSimulationId? simulation = null,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
         Guard(
             $"Could not fill chunk {FormatChunk(position)}",
             () =>
             {
                 ThrowIfInspecting();
-                RequireSimulation(simulation)
-                    .SetChunkClassification(new AtmosChunkHandle(position), new VoxelClassification(classification));
+                RequireSimulation(simulation).SetChunkClassification(
+                    new AtmosChunkHandle(position),
+                    new VoxelClassification(classification),
+                    displacement);
 
-                Info($"Filled chunk {FormatChunk(position)} with classification {classification}.");
+                Info(
+                    $"Filled chunk {FormatChunk(position)} with classification {classification}" +
+                    $"{DescribeDisplacement(classification, displacement)}.");
             });
     }
 
@@ -194,34 +217,56 @@ public sealed partial class WorkbenchSession
     /// <summary>
     ///     Sets the classification of one voxel.
     /// </summary>
+    /// <param name="cell">The voxel.</param>
+    /// <param name="classification">The room id, or a solid or void classification.</param>
+    /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
+    /// <param name="displacement">What happens to the gas of the voxel when it turns solid.</param>
     public void SetVoxelClassification(
         VoxelCell cell,
         int classification,
-        AtmosSimulationId? simulation = null)
+        AtmosSimulationId? simulation = null,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
-        SetVoxelClassification([cell], classification, simulation);
+        SetVoxelClassification([cell], classification, simulation, displacement);
     }
 
     /// <summary>
     ///     Sets the classification of each distinct voxel in <paramref name="cells" />.
     /// </summary>
+    /// <param name="cells">The voxels to edit.</param>
+    /// <param name="classification">The room id, or a solid or void classification.</param>
+    /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
+    /// <param name="displacement">What happens to the gas of each voxel that turns solid.</param>
     /// <returns>The number of distinct voxels edited.</returns>
     /// <remarks>
-    ///     The edit stops at the first failure. Voxels edited before it keep the new value.
+    ///     The session classifies the whole set as one recorded operation through
+    ///     <see cref="AtmosSimulation.SetVoxelClassification(IReadOnlyList{AtmosCellRef}, VoxelClassification, GasDisplacement)" />.
+    ///     With <see cref="GasDisplacement.Displace" />, the gas of the voxels that turn solid goes to the open voxels
+    ///     around the set and never into another voxel of the set. A failure edits no voxel.
     /// </remarks>
     public int SetVoxelClassification(
         IEnumerable<VoxelCell> cells,
         int classification,
-        AtmosSimulationId? simulation = null)
+        AtmosSimulationId? simulation = null,
+        GasDisplacement displacement = GasDisplacement.Delete)
     {
-        return EditVoxels(
+        return EditVoxelSet(
             cells,
             simulation,
-            $"Set classification {classification}",
-            (target, cell) => target.SetVoxelClassification(
-                new AtmosChunkHandle(cell.ChunkPosition),
-                cell.LocalIndex,
-                new VoxelClassification(classification)));
+            $"Set classification {classification}{DescribeDisplacement(classification, displacement)} for",
+            (target, targets) =>
+            {
+                var voxels = new AtmosCellRef[targets.Length];
+                for (int index = 0; index < targets.Length; index++)
+                {
+                    voxels[index] = new AtmosCellRef(
+                        target.Id,
+                        new AtmosChunkHandle(targets[index].ChunkPosition),
+                        targets[index].LocalIndex);
+                }
+
+                target.SetVoxelClassification(voxels, new VoxelClassification(classification), displacement);
+            });
     }
 
     /// <summary>
@@ -584,6 +629,23 @@ public sealed partial class WorkbenchSession
         string action,
         Action<AtmosSimulation, VoxelCell> edit)
     {
+        return EditVoxelSet(
+            cells,
+            simulation,
+            action,
+            (target, targets) =>
+            {
+                foreach (var cell in targets)
+                    edit(target, cell);
+            });
+    }
+
+    private int EditVoxelSet(
+        IEnumerable<VoxelCell> cells,
+        AtmosSimulationId? simulation,
+        string action,
+        Action<AtmosSimulation, VoxelCell[]> edit)
+    {
         return Guard(
             "Could not edit the voxel selection",
             () =>
@@ -591,14 +653,20 @@ public sealed partial class WorkbenchSession
                 ThrowIfInspecting();
                 var target = RequireSimulation(simulation);
                 VoxelCell[] targets = cells.Distinct().ToArray();
-                foreach (var cell in targets)
-                    edit(target, cell);
+                edit(target, targets);
 
                 if (targets.Length > 0)
                     Info($"{action} {targets.Length} voxel{(targets.Length == 1 ? string.Empty : "s")}.");
 
                 return targets.Length;
             });
+    }
+
+    private static string DescribeDisplacement(int classification, GasDisplacement displacement)
+    {
+        return displacement == GasDisplacement.Displace && classification == VoxelClassification.RoomSolid
+            ? " (pushing gas out)"
+            : string.Empty;
     }
 
     private static string FormatChunk(Int3 position)

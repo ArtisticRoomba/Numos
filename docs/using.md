@@ -167,8 +167,8 @@ blocks the face. It is also 0 when the neighbour's chunk is not registered. It c
 ignores portals and docks. A machine that reaches into the neighbouring tiles, such as a scrubber, can use `k > 0` to
 find the tiles it can reach.
 
-Only air voxels carry a mask or a permeability. Making a voxel solid or void deletes its gas and resets both values to
-`None` and 1. When the voxel turns back into air its faces are open, so send its mask and permeability again, after
+Only air voxels carry a mask or a permeability. Making a voxel solid or void removes its gas (see the next section)
+and resets both values to `None` and 1. When the voxel turns back into air its faces are open, so send its mask and permeability again, after
 the classification. The single-voxel setters throw `InvalidOperationException` on a solid or void voxel and record
 nothing.
 
@@ -176,6 +176,57 @@ Every set call is recorded, also when the value does not change. A change wakes 
 neighbour chunk across each changed face on the chunk edge. A classification edit that turns a voxel between air,
 solid, and void wakes the same way. A move from one air room to another wakes nothing. Numos applies each edit at
 once, between ticks, so the stages see it from the next tick on.
+
+### Push gas out when a voxel turns solid
+
+A shutter that closes over a room should not eat the air under it. Each classification setter has an overload that
+takes a `GasDisplacement`, and `AtmosVoxelBoxEdit` has a `Displacement` property:
+
+```csharp
+// A shutter closes: its gas moves into the voxels around it.
+simulation.SetVoxelClassification(chunk, 5, 4, 0, VoxelClassification.RoomSolid, GasDisplacement.Displace);
+
+// A map edit: the gas is deleted.
+simulation.SetVoxelClassification(chunk, 5, 4, 0, VoxelClassification.RoomSolid);
+```
+
+Close a door or shutter that covers several voxels with one call. The overload that takes a list of `AtmosCellRef`
+gathers the gas of the whole set before it changes any voxel. With one call per voxel, a voxel pushes its gas into a
+neighbour that a later call closes, and a voxel whose open neighbours all closed earlier loses its gas:
+
+```csharp
+// A door two voxels wide closes as one edit.
+simulation.SetVoxelClassification(
+    [simulation.GetCellRef(chunk, 5), simulation.GetCellRef(chunk, 6)],
+    VoxelClassification.RoomSolid,
+    GasDisplacement.Displace);
+```
+
+`Delete` is the default of the box edit and of every setter but the list overload, which always takes a mode.
+`Displace` acts only on a voxel that changes from air to solid. A voxel that turns void always loses its gas, because
+void is a sink. A move between two air rooms keeps the gas.
+
+With `Displace`, Numos pushes the gas into the first ring of voxels around the edit:
+
+- The voxels that turn solid form connected regions. Two of them join when the face between them had a factor above 0
+  before the edit.
+- Each region pools its gas and its internal energy.
+- Each voxel outside the edit that touches the region through a face with `k > 0` gets a share. The share is the sum of
+  `k` over the faces it shares with the region, divided by that sum over all receivers.
+- The gas arrives at the pool's mean temperature, and each receiver mixes it in at constant volume.
+- A void receiver takes its share, and that share is lost.
+- A region with no receiver loses its gas, as with `Delete`. This happens to a sealed pocket, to a region that fills
+  its whole room, and to a region whose only exit is a portal or a dock. Displacement does not cross explicit links.
+
+The voxels that turn solid lose the chunk fields that clear on vacuum, so their Euler momentum and ignition state are
+gone. The receivers keep their own. Each chunk that receives gas wakes. The whole edit runs at once, between ticks, and
+replay reruns it from the recorded mode. A solver callback that calls a classification setter or `EditVoxelBox` during
+a tick with a solid classification and `Displace` gets `InvalidOperationException`, and nothing changes. A solver
+callback can make `Delete` edits.
+
+The gas moves in one step. A door in a corridor one voxel wide gives its gas to two voxels, so each gains half a voxel
+of gas. A large region next to a small rim raises the rim pressure much more. The transport stages spread the step on
+the following ticks.
 
 ### Map Space Station 14 airtight data
 
@@ -207,11 +258,21 @@ and sends the result when any of them changes.
 
 A fully blocked tile has two forms in SS14, and each has its own Numos form:
 
-- With `noAirWhenFullyAirBlocked` set, make the voxel `RoomSolid`. Numos deletes the gas, as SS14 does.
-- Without it, set the mask `All` on the air voxel. The voxel keeps its gas as a sealed pocket.
+- With `noAirWhenFullyAirBlocked` set, make the voxel `RoomSolid`.
+- Without it, set the mask `All` on the air voxel. The voxel keeps its gas as a sealed pocket. Airlocks, holofans,
+  foamed metal and tiny fans take this form.
+
+SS14 deletes the gas of a `RoomSolid` tile. Pick the displacement by the cause of the change instead:
+
+- A blocker that closes or appears during play passes `Displace`. This covers firelocks, shutters, blast doors, and
+  material, secret and inflatable doors. It also covers walls, full windows and inflatable walls that are spawned or
+  anchored in play, and force walls, mime walls and airtight flaps.
+- Map load, a floor that is removed or turned into map atmosphere, and admin resets such as `fixgridatmos` pass
+  `Delete`.
 
 Numos has no `FixVacuum`. A solid voxel that turns back into air starts as vacuum, and flow from its neighbours refills
-it.
+it. With `Displace` the gas that the door pushed out is still in the room, so the room keeps it across the cycle.
+SS14 instead creates gas from nothing when the door opens.
 
 ## Connect cells with portals and docks
 
@@ -2358,7 +2419,10 @@ fixed order: classification, blocked faces, permeability, gas removal, temperatu
 chunks that do not exist. The blocked-faces and permeability parts skip solid and void voxels and count each one once in
 `result.SolidOrVoidVoxelsSkipped`. A
 temperature or gas edit wakes each chunk it changes. A classification edit wakes each chunk where a voxel changes
-between air, solid and void, and the sleeping neighbour chunks across the faces those voxels sit on. `TemperatureK` sets the temperature of every
+between air, solid and void, and the sleeping neighbour chunks across the faces those voxels sit on. A solid
+classification with `Displacement = GasDisplacement.Displace` pools the gas of the whole box before any chunk changes,
+and gives it to the voxels around the box after every other part has run. No voxel of the box receives gas, so the gas
+parts of the same edit do not see it. `Displace` without a classification throws. `TemperatureK` sets the temperature of every
 voxel in the box. `GasTemperatureK` is only the temperature of the gas that `Gases` adds, so it does nothing without
 `Gases`.
 

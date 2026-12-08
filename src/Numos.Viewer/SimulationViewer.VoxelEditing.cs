@@ -508,24 +508,27 @@ public partial class SimulationViewer
             : null;
     }
 
-    private void ApplyPaintMutation(VoxelAddress address)
+    private void ApplyPaintMutation(List<VoxelAddress> addresses)
     {
+        if (addresses.Count == 0)
+            return;
+
         switch (_voxelEditTool)
         {
             case VoxelEditTool.PaintClassification:
-                ApplyClassification([address], _voxelClassificationDraft);
+                ApplyClassification(addresses, _voxelClassificationDraft);
                 break;
             case VoxelEditTool.PaintGas:
-                ApplyGasInjection([address]);
+                ApplyGasInjection(addresses);
                 break;
             case VoxelEditTool.EraseGas:
-                ApplyClearGas([address]);
+                ApplyClearGas(addresses);
                 break;
             case VoxelEditTool.PaintFaces:
-                ApplyBlockedFaces([address], _voxelBlockedFacesDraft, _blockedFacesEditMode);
+                ApplyBlockedFaces(addresses, _voxelBlockedFacesDraft, _blockedFacesEditMode);
                 break;
             case VoxelEditTool.PaintPermeability:
-                ApplyPermeability([address], _voxelPermeabilityDraft);
+                ApplyPermeability(addresses, _voxelPermeabilityDraft);
                 break;
         }
     }
@@ -537,10 +540,15 @@ public partial class SimulationViewer
             _drawData == null ||
             !_drawData.Chunks.TryGetValue(address.Chunk.Position, out var chunk))
         {
-            PaintVoxelOnce(address);
+            if (_paintedCells.Add(address))
+                ApplyPaintMutation([address]);
+
             _lastPaintedCell = address;
             return;
         }
+
+        // The cells of one frame go out as one edit, so a displacing stroke gathers their gas together.
+        var stroke = new List<VoxelAddress>();
 
         var from = chunk.GetCoordinates(_lastPaintedCell.Value.LocalIndex);
         var to = chunk.GetCoordinates(address.LocalIndex);
@@ -551,16 +559,13 @@ public partial class SimulationViewer
             int x = (int)MathF.Round(from.X + (to.X - from.X) * amount);
             int y = (int)MathF.Round(from.Y + (to.Y - from.Y) * amount);
             int z = (int)MathF.Round(from.Z + (to.Z - from.Z) * amount);
-            PaintVoxelOnce(new VoxelAddress(chunk.Identity, chunk.GetLocalIndex(x, y, z)));
+            var cell = new VoxelAddress(chunk.Identity, chunk.GetLocalIndex(x, y, z));
+            if (_paintedCells.Add(cell))
+                stroke.Add(cell);
         }
 
+        ApplyPaintMutation(stroke);
         _lastPaintedCell = address;
-    }
-
-    private void PaintVoxelOnce(VoxelAddress address)
-    {
-        if (_paintedCells.Add(address))
-            ApplyPaintMutation(address);
     }
 
     private void RenderVoxelContextMenu()
@@ -714,10 +719,11 @@ public partial class SimulationViewer
 
     private void ApplyClassification(IEnumerable<VoxelAddress> addresses, int classification)
     {
+        var displacement = _document.Displacement;
         ApplyVoxelMutation(
             addresses,
             Locale.GetString("set-classification-action", ("classification", classification)),
-            (session, cells, id) => session.SetVoxelClassification(cells, classification, id));
+            (session, cells, id) => session.SetVoxelClassification(cells, classification, id, displacement));
     }
 
     private void ApplyGasInjection(IEnumerable<VoxelAddress> addresses)

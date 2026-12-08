@@ -165,13 +165,15 @@ internal sealed partial class HeadlessOperations
         AddProject("listSimulations", [], static (o, _) => o.ListSimulations());
         AddProject("addChunk", ["simulation", "position", "classification"], static (o, r) => o.AddChunk(r));
         AddProject("removeChunk", ["simulation", "position"], static (o, r) => o.RemoveChunk(r));
-        AddProject("sealChunk", ["simulation", "position"], static (o, r) => o.SealChunk(r));
+        AddProject("sealChunk", ["simulation", "position", "displacement"], static (o, r) => o.SealChunk(r));
         AddProject("wakeChunk", ["simulation", "position"], static (o, r) => o.WakeChunk(r));
         AddProject("sleepChunk", ["simulation", "position"], static (o, r) => o.SleepChunk(r));
-        AddProject("fillChunk", ["simulation", "position", "classification"], static (o, r) => o.FillChunk(r));
+        AddProject(
+            "fillChunk",
+            ["simulation", "position", "classification", "displacement"], static (o, r) => o.FillChunk(r));
         AddProject(
             "setVoxelClassification",
-            ["simulation", "position", "voxel", "classification"],
+            ["simulation", "position", "voxel", "classification", "displacement"],
             static (o, r) => o.SetVoxelClassification(r));
         AddProject(
             "setVoxelBlockedFaces",
@@ -198,7 +200,7 @@ internal sealed partial class HeadlessOperations
             "editRegion",
             [
                 "simulation", "min", "max", "createChunks", "classification", "blockedFaces", "permeability",
-                "clearGas", "temperatureK", "gas", "gasTemperatureK", "velocity"
+                "clearGas", "temperatureK", "gas", "gasTemperatureK", "velocity", "displacement"
             ],
             static (o, r) => o.EditRegion(r));
         AddProject(
@@ -524,7 +526,10 @@ internal sealed partial class HeadlessOperations
     private CommandExecution SealChunk(HeadlessRequest request)
     {
         var position = Require(request.Position, "position");
-        _session.SealChunk(position.ToInt3(), ResolveSimulation(request.Simulation));
+        _session.SealChunk(
+            position.ToInt3(),
+            ResolveSimulation(request.Simulation),
+            ParseDisplacement(request.Displacement));
         return Result(new CommandResult { Position = position });
     }
 
@@ -544,7 +549,11 @@ internal sealed partial class HeadlessOperations
     {
         var position = Require(request.Position, "position");
         int classification = Require(request.Classification, "classification");
-        _session.FillChunk(position.ToInt3(), classification, ResolveSimulation(request.Simulation));
+        _session.FillChunk(
+            position.ToInt3(),
+            classification,
+            ResolveSimulation(request.Simulation),
+            ParseDisplacement(request.Displacement));
         return Result(new CommandResult { Position = position });
     }
 
@@ -563,7 +572,11 @@ internal sealed partial class HeadlessOperations
     private CommandExecution SetVoxelClassification(HeadlessRequest request)
     {
         var cell = Cell(request);
-        _session.SetVoxelClassification(cell, Require(request.Classification, "classification"), ResolveSimulation(request.Simulation));
+        _session.SetVoxelClassification(
+            cell,
+            Require(request.Classification, "classification"),
+            ResolveSimulation(request.Simulation),
+            ParseDisplacement(request.Displacement));
         return new CommandExecution();
     }
 
@@ -652,6 +665,18 @@ internal sealed partial class HeadlessOperations
         return permeability;
     }
 
+    private static GasDisplacement ParseDisplacement(string? displacement)
+    {
+        return displacement switch
+        {
+            null or "delete" => GasDisplacement.Delete,
+            "displace" => GasDisplacement.Displace,
+            _ => throw new HeadlessRequestException(
+                "invalidValue",
+                $"displacement must be \"delete\" or \"displace\", not \"{displacement}\".")
+        };
+    }
+
     private CommandExecution SetVoxelTemperature(HeadlessRequest request)
     {
         var cell = Cell(request);
@@ -697,6 +722,14 @@ internal sealed partial class HeadlessOperations
         if (!box.IsValid)
             throw new HeadlessRequestException("invalidRegion", "Region max must be at least min on every axis.");
 
+        var displacement = ParseDisplacement(request.Displacement);
+        if (displacement == GasDisplacement.Displace && request.Classification == null)
+        {
+            throw new HeadlessRequestException(
+                "invalidValue",
+                "displacement \"displace\" needs a classification.");
+        }
+
         RegionGas[] gases = [];
         if (request.Gas is { } gasElement)
         {
@@ -720,7 +753,8 @@ internal sealed partial class HeadlessOperations
             request.GasTemperatureK,
             ParseVelocity(request.Velocity),
             request.BlockedFaces is { ValueKind: not JsonValueKind.Null } faces ? ParseBlockedFaces(faces) : null,
-            request.Permeability is { } permeability ? ParsePermeability(permeability) : null);
+            request.Permeability is { } permeability ? ParsePermeability(permeability) : null,
+            displacement);
 
         var result = _session.EditRegion(box, edit, ResolveSimulation(request.Simulation));
         return Result(new CommandResult

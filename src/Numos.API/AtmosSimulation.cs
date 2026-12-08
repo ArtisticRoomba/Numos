@@ -756,8 +756,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
-    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
-    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    ///     An air voxel that turns solid or void loses its gas. A voxel that changes between air, solid and void
+    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. A move from
+    ///     one air room to another wakes nothing.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -769,14 +770,44 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
+    ///     Assigns one classification to every voxel in a chunk, and selects what happens to the gas of the air voxels
+    ///     that turn solid.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="classification">The air, solid, or void classification to assign.</param>
+    /// <param name="displacement">
+    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
+    /// </param>
+    /// <remarks>
+    ///     A whole chunk that turns solid pushes its gas into the neighbour chunks, through the faces on the chunk
+    ///     edge. A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping
+    ///     neighbour chunk across each face that it sits on. Each chunk that receives gas wakes too.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    [PublicAPI]
+    public void SetChunkClassification(
+        AtmosChunkHandle chunk, VoxelClassification classification, GasDisplacement displacement)
+    {
+        ThrowIfDisposed();
+        _kernel.SetChunkClassification(chunk.Position, classification, displacement);
+    }
+
+    /// <summary>
     ///     Assigns one classification to the voxels on every simulated outer face of a chunk.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
     ///     X and Y faces are always included. Z faces are included only when the chunk has more than one layer, so a
-    ///     two-dimensional chunk gets a perimeter and is not classified entirely.
-    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
+    ///     two-dimensional chunk gets a perimeter and is not classified entirely. An air voxel that turns solid or
+    ///     void loses its gas. A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
     ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -791,14 +822,49 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
+    ///     Assigns one classification to the voxels on every simulated outer face of a chunk, and selects what happens
+    ///     to the gas of the air voxels that turn solid.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="classification">The air, solid, or void classification to assign.</param>
+    /// <param name="displacement">
+    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
+    /// </param>
+    /// <remarks>
+    ///     X and Y faces are always included. Z faces are included only when the chunk has more than one layer, so a
+    ///     two-dimensional chunk gets a perimeter and is not classified entirely. A solid shell pushes its gas both
+    ///     into the chunk interior and into the neighbour chunks. A voxel that changes between air, solid and void
+    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. Each chunk
+    ///     that receives gas wakes too.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="displacement" /> is not a defined value.</exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    [PublicAPI]
+    public void SetChunkBoundaryClassification(
+        AtmosChunkHandle chunk,
+        VoxelClassification classification,
+        GasDisplacement displacement)
+    {
+        ThrowIfDisposed();
+        _kernel.SetChunkBoundaryClassification(chunk.Position, classification, displacement);
+    }
+
+    /// <summary>
     ///     Assigns a classification to one voxel addressed by its flat local index.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
-    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
-    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    ///     An air voxel that turns solid or void loses its gas. A voxel that changes between air, solid and void
+    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. A move from
+    ///     one air room to another wakes nothing.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="localVoxelIndex" /> is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -813,6 +879,42 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
+    ///     Assigns a classification to one voxel addressed by its flat local index, and selects what happens to its
+    ///     gas when it turns from air to solid.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
+    /// <param name="classification">The air, solid, or void classification to assign.</param>
+    /// <param name="displacement">
+    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
+    /// </param>
+    /// <remarks>
+    ///     Use <see cref="GasDisplacement.Displace" /> for a door, shutter or wall that closes during play, so the
+    ///     room keeps its gas. A voxel that changes between air, solid and void wakes the chunk. It also wakes the
+    ///     sleeping neighbour chunk across each face that it sits on. Each chunk that receives gas wakes too.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="localVoxelIndex" /> is outside the chunk, or <paramref name="displacement" /> is not a
+    ///     defined value.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    [PublicAPI]
+    public void SetVoxelClassification(
+        AtmosChunkHandle chunk, ushort localVoxelIndex,
+        VoxelClassification classification,
+        GasDisplacement displacement)
+    {
+        ThrowIfDisposed();
+        _kernel.SetVoxelClassification(chunk.Position, localVoxelIndex, classification, displacement);
+    }
+
+    /// <summary>
     ///     Assigns a classification to one voxel addressed by local coordinates.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
@@ -821,8 +923,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="classification">The air, solid, or void classification to assign.</param>
     /// <remarks>
-    ///     A voxel that changes between air, solid and void wakes the chunk. It also wakes the sleeping neighbour
-    ///     chunk across each face that it sits on. A move from one air room to another wakes nothing.
+    ///     An air voxel that turns solid or void loses its gas. A voxel that changes between air, solid and void
+    ///     wakes the chunk. It also wakes the sleeping neighbour chunk across each face that it sits on. A move from
+    ///     one air room to another wakes nothing.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">A local coordinate is outside the chunk.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -834,6 +937,105 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         ThrowIfDisposed();
         _kernel.SetVoxelClassification(chunk.Position, x, y, z, classification);
+    }
+
+    /// <summary>
+    ///     Assigns a classification to one voxel addressed by local coordinates, and selects what happens to its gas
+    ///     when it turns from air to solid.
+    /// </summary>
+    /// <param name="chunk">A handle identifying the target chunk.</param>
+    /// <param name="x">The zero-based local x-coordinate.</param>
+    /// <param name="y">The zero-based local y-coordinate.</param>
+    /// <param name="z">The zero-based local z-coordinate.</param>
+    /// <param name="classification">The air, solid, or void classification to assign.</param>
+    /// <param name="displacement">
+    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
+    /// </param>
+    /// <remarks>
+    ///     Use <see cref="GasDisplacement.Displace" /> for a door, shutter or wall that closes during play, so the
+    ///     room keeps its gas. A voxel that changes between air, solid and void wakes the chunk. It also wakes the
+    ///     sleeping neighbour chunk across each face that it sits on. Each chunk that receives gas wakes too.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A local coordinate is outside the chunk, or <paramref name="displacement" /> is not a defined value.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    [PublicAPI]
+    public void SetVoxelClassification(
+        AtmosChunkHandle chunk, int x, int y, int z,
+        VoxelClassification classification,
+        GasDisplacement displacement)
+    {
+        ThrowIfDisposed();
+        _kernel.SetVoxelClassification(chunk.Position, x, y, z, classification, displacement);
+    }
+
+    /// <summary>
+    ///     Assigns one classification to a set of voxels, in any chunks of this simulation, as one edit, and selects
+    ///     what happens to the gas of the air voxels that turn solid.
+    /// </summary>
+    /// <param name="voxels">
+    ///     The voxels, in any order. Each one names this simulation (<see cref="Id" />). A voxel listed twice is
+    ///     classified once. An empty list changes nothing and records nothing.
+    /// </param>
+    /// <param name="classification">The air, solid, or void classification to assign.</param>
+    /// <param name="displacement">
+    ///     What happens to the gas of an air voxel that turns solid. <see cref="GasDisplacement.Delete" /> deletes it.
+    ///     <see cref="GasDisplacement.Displace" /> pushes it into the open voxels next to the set.
+    /// </param>
+    /// <remarks>
+    ///     <para>
+    ///         Use this overload when you close several voxels at once with <see cref="GasDisplacement.Displace" />,
+    ///         such as a door several voxels wide. Numos gathers the gas of the whole set before it changes any voxel,
+    ///         so no voxel of the set receives gas. Separate calls per voxel push the gas of one voxel into a
+    ///         neighbour that a later call closes, and a voxel whose only open neighbours were already closed loses
+    ///         its gas. For a box, the result equals <see cref="EditVoxelBox" /> with the same classification and
+    ///         displacement.
+    ///     </para>
+    ///     <para>
+    ///         Numos validates every voxel before it changes any, and records one operation. A voxel that changes
+    ///         between air, solid and void wakes its chunk. It also wakes the sleeping neighbour chunk across each
+    ///         face that it sits on. Each chunk that receives gas wakes too.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="voxels" /> is <see langword="null" />.</exception>
+    /// <exception cref="ArgumentException">
+    ///     A voxel names another simulation, or the voxels lie in more than 1,000,000 chunks.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A voxel index is outside its chunk, or <paramref name="displacement" /> is not a defined value.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">A voxel names a chunk that is not registered.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
+    [PublicAPI]
+    public void SetVoxelClassification(
+        IReadOnlyList<AtmosCellRef> voxels,
+        VoxelClassification classification,
+        GasDisplacement displacement)
+    {
+        ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(voxels);
+        var addresses = new AtmosVoxelAddress[voxels.Count];
+        for (int index = 0; index < addresses.Length; index++)
+        {
+            var cell = voxels[index];
+            if (cell.Simulation != Id)
+                throw new ArgumentException($"Voxel {index} names another simulation.", nameof(voxels));
+
+            addresses[index] = new AtmosVoxelAddress(cell.Chunk.Position, cell.LocalVoxelIndex);
+        }
+
+        _kernel.SetVoxelSetClassification(addresses, classification, displacement);
     }
 
     /// <summary>

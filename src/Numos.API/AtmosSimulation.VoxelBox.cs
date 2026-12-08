@@ -25,7 +25,8 @@ public sealed partial class AtmosSimulation
     ///         The result equals the same edit made with one per-voxel call for each part and voxel, except for the
     ///         cost. The edit takes the kernel lock once per box and records one operation, where the per-voxel calls
     ///         record one operation each. Blocked faces, permeability and gas removal skip solid and void voxels, where
-    ///         the per-voxel calls throw.
+    ///         the per-voxel calls throw. <see cref="AtmosVoxelBoxEdit.Displacement" /> is the other exception: the box
+    ///         pushes its gas only into voxels outside the box.
     ///     </para>
     ///     <para>
     ///         Numos validates the box and the edit before it changes any state. An invalid edit throws and leaves the
@@ -35,15 +36,27 @@ public sealed partial class AtmosSimulation
     /// <exception cref="ArgumentException">
     ///     <paramref name="min" /> exceeds <paramref name="max" /> on an axis, a gas ID is not registered, an amount
     ///     is not positive and finite, a temperature is not finite or is negative, the blocked-face mask sets a bit
-    ///     outside <see cref="VoxelFaces.All" />, or the permeability fails <see cref="VoxelPermeability.IsValid" />.
+    ///     outside <see cref="VoxelFaces.All" />, the permeability fails <see cref="VoxelPermeability.IsValid" />, or
+    ///     the displacement is not a defined <see cref="GasDisplacement" /> value, or the displacement is
+    ///     <see cref="GasDisplacement.Displace" /> without a classification.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid <see cref="AtmosVoxelBoxEdit.Classification" /> and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
+    /// </exception>
     [PublicAPI]
     public AtmosVoxelBoxEditResult EditVoxelBox(Int3 min, Int3 max, in AtmosVoxelBoxEdit edit)
     {
         lock (_mixtureGate)
         {
             ThrowIfDisposed();
+            if (edit.Displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
+                throw new ArgumentException($"Unknown gas displacement {(byte)edit.Displacement}.", nameof(edit));
+
+            if (edit.Displacement != GasDisplacement.Delete && edit.Classification is null)
+                throw new ArgumentException("A gas displacement needs a classification.", nameof(edit));
+
             var parts = AtmosVoxelBoxParts.None;
             VoxelClassification classification = default;
             if (edit.Classification is { } assigned)
@@ -94,7 +107,8 @@ public sealed partial class AtmosSimulation
                 permeability,
                 voxelTemperature,
                 gasTemperature,
-                gases));
+                gases,
+                edit.Displacement));
 
             return new AtmosVoxelBoxEditResult(
                 counts.VoxelsEdited,

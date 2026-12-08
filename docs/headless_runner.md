@@ -174,7 +174,7 @@ An unreadable script also produces one error response with code `scriptUnavailab
 | `solverNotFound` | No solver stage has that name, or no class solver for the state commands. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name. |
 | `memberNotFound` | The class solver, simulation component, configuration, or gas component has no state member with that name. |
 | `memberReadOnly` | Tools cannot write that state member. |
-| `invalidValue` | A state member value does not parse for the member's type or is outside its range, a `setChunkField` value does not fit the field's element type, or a `blockedFaces` mask or `permeability` is invalid. |
+| `invalidValue` | A state member value does not parse for the member's type or is outside its range, a `setChunkField` value does not fit the field's element type, a `blockedFaces` mask or `permeability` is invalid, or `displacement` is not `delete` or `displace`, or is `displace` on an `editRegion` without `classification`. |
 | `voxelNotAir` | `setVoxelBlockedFaces` or `setVoxelPermeability` names a solid or void voxel. |
 | `componentNotFound` | The simulation holds no simulation component with that key, no gas component type is registered under it, or `updateGas` removes a component that the gas does not hold. |
 | `branchNotFound` | No branch has that id. |
@@ -248,10 +248,10 @@ The default gases add a `GasReactionConfig` solver configuration. A replay file 
 | --- | --- | --- |
 | `addChunk` | `position`, optional `classification` (default `0`) | Creates a chunk filled with the classification. |
 | `removeChunk` | `position` | Removes a chunk. `result.changed` tells whether it existed. |
-| `sealChunk` | `position` | Makes the outer faces solid. |
+| `sealChunk` | `position`, optional `displacement` | Makes the outer faces solid. |
 | `wakeChunk`, `sleepChunk` | `position` | Wakes a chunk or puts it to sleep. |
-| `fillChunk` | `position`, `classification` | Sets every voxel of a chunk. |
-| `setVoxelClassification` | `position`, local `voxel`, `classification` | Sets one voxel. |
+| `fillChunk` | `position`, `classification`, optional `displacement` | Sets every voxel of a chunk. |
+| `setVoxelClassification` | `position`, local `voxel`, `classification`, optional `displacement` | Sets one voxel. |
 | `setVoxelBlockedFaces` | `position`, local `voxel`, `blockedFaces` | Sets the faces an air voxel blocks. |
 | `setVoxelPermeability` | `position`, local `voxel`, `permeability` | Sets the permeability of an air voxel. |
 | `setVoxelTemperature` | `position`, local `voxel`, `temperatureK` | Sets the stored temperature. |
@@ -260,6 +260,16 @@ The default gases add a `GasReactionConfig` solver configuration. A replay file 
 | `clearVoxelGas` | `position`, local `voxel` | Removes the gas from one voxel. |
 
 All of these take the optional `simulation`.
+
+`displacement` says what happens to the gas of an air voxel that turns solid. `"delete"`, the default, removes it.
+`"displace"` pushes it into the air voxels next to the edit, across chunk edges too, in proportion to the open face
+they share. The share of a void neighbour is lost, and gas with no open face to leave through is deleted. Use
+`"displace"` for a door or wall that closes during play, so closing it does not destroy the gas. A voxel that turns void
+always loses its gas.
+
+```json
+{"protocolVersion":3,"id":"close","op":"setVoxelClassification","position":{"x":0,"y":0,"z":0},"voxel":{"x":2,"y":1,"z":0},"classification":-2,"displacement":"displace"}
+```
 
 `blockedFaces` is either an integer mask or an array of face names. The names are `NegX`, `PosX`, `NegY`, `PosY`,
 `NegZ` and `PosZ`, and their bits are 1, 2, 4, 8, 16 and 32, so `["NegX","PosX"]` and `3` block both X faces and `63`
@@ -307,7 +317,9 @@ source cell fed by the default form settles at `temperatureK` divided by gamma.
 order:
 
 1. `createChunks`: when `true`, create each missing chunk inside the box with classification `0`.
-2. `classification`: set it on every voxel.
+2. `classification`: set it on every voxel. With `displacement` set to `"displace"`, the gas of the air voxels that
+   turn solid is pooled and pushed into the voxels just outside the box after every other step, so the gas steps
+   below do not see it. `"displace"` without `classification` fails with `invalidValue`.
 3. `blockedFaces`: set the mask on every air voxel, in the form `setVoxelBlockedFaces` takes.
 4. `permeability`: set it on every air voxel.
 5. `clearGas`: when `true`, remove the gas from every voxel.
@@ -710,6 +722,11 @@ the tube after 0.05 s, 0.25 s, and 1 s, so the `flow` block and the per-voxel ve
 model, separated by a solid row. Each row starts at 2 atmospheres on the left and 1 atmosphere on the right. A blocked
 `PosX` face holds the difference in the bottom row. Two voxels with permeability 0.05 slow the flow in the top row. The
 script samples pressure before and after 0.5 s.
+
+[`examples/headless/door-displacement.jsonl`](../examples/headless/door-displacement.jsonl) builds two rooms of air
+at 1 atmosphere on the Euler model, joined through a one-voxel door in a solid wall. It closes and opens the door ten
+times with `"displacement":"displace"`, ticking 0.05 s after each opening, then ten times with the default delete. The
+`totalMoles` samples stay level through the first ten and fall by about half through the second.
 
 [`examples/headless/shock-tube-1d.jsonl`](../examples/headless/shock-tube-1d.jsonl) builds a 2000-voxel tube with solid
 walls. The left half starts at 2 atmospheres and the right half at 1 atmosphere. The script uses one `editRegion` call

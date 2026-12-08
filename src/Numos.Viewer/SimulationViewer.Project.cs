@@ -131,9 +131,10 @@ public partial class SimulationViewer
     private void SealProjectChunk(AtmosChunkHandle chunk)
     {
         var position = chunk.Position;
+        var displacement = _document.Displacement;
         string label = FormatChunkPosition(position);
         SendChunkEdit(
-            (session, id) => session.SealChunk(position, id),
+            (session, id) => session.SealChunk(position, id, displacement),
             Locale.GetString("message-project-seal-chunk", ("position", label)),
             message => Locale.GetString(
                 "message-project-seal-chunk-failed",
@@ -153,9 +154,10 @@ public partial class SimulationViewer
     private void FillProjectChunk(AtmosChunkHandle chunk, int classification)
     {
         var position = chunk.Position;
+        var displacement = _document.Displacement;
         string label = FormatChunkPosition(position);
         SendChunkEdit(
-            (session, id) => session.FillChunk(position, classification, id),
+            (session, id) => session.FillChunk(position, classification, id, displacement),
             Locale.GetString(
                 "message-project-fill-chunk",
                 ("position", label),

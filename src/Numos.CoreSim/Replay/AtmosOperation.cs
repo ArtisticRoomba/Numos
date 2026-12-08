@@ -89,7 +89,12 @@ public enum AtmosOperationCode : ushort
     /// <summary>
     ///     Store the permeability of one air voxel.
     /// </summary>
-    SetVoxelPermeability = 20
+    SetVoxelPermeability = 20,
+
+    /// <summary>
+    ///     Classify a set of voxels across chunks in one operation.
+    /// </summary>
+    SetVoxelSetClassification = 21
 }
 
 /// <summary>

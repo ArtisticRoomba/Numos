@@ -38,9 +38,20 @@ internal sealed partial class AtmosKernel
     ///         Blocked faces, permeability, gas removal and gas injection skip solid and void voxels. The per-voxel
     ///         blocked-faces, permeability and removal calls throw for them.
     ///     </para>
+    ///     <para>
+    ///         A solid classification with <see cref="GasDisplacement.Displace" /> gathers the gas of the whole box
+    ///         before the first chunk changes, so no box voxel receives gas that a later chunk of the box then deletes.
+    ///         The deposit runs after every part of every chunk. The other parts write only box voxels, and the
+    ///         receivers lie outside the box, so the order changes only when a receiver chunk wakes and advances its
+    ///         revision.
+    ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The box, a gas, a temperature, the blocked-face mask, or a selected permeability is invalid.
+    ///     The box, a gas, a temperature, the blocked-face mask, a selected permeability, or the displacement is invalid.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A solver callback calls it during a tick with a solid classification and
+    ///     <see cref="GasDisplacement.Displace" />. Nothing changes and nothing is recorded.
     /// </exception>
     internal VoxelBoxEditCounts EditVoxelBox(EditVoxelBoxOperation op)
     {
@@ -48,11 +59,17 @@ internal sealed partial class AtmosKernel
         lock (StateGate)
         {
             ValidateVoxelBoxEdit(op);
+            if (op.Parts.HasFlag(AtmosVoxelBoxParts.Classification))
+                ThrowIfDisplacingDuringTick(op.Classification, op.Displacement);
+
             var chunks = CollectBoxChunks(op.Min, op.Max);
+            var displaced = GatherBoxDisplacement(chunks, op);
             long edited = 0;
             long solidOrVoid = 0;
             foreach (var chunk in chunks)
                 edited += ApplyVoxelBoxToChunk(chunk, op, ref solidOrVoid);
+
+            displaced?.Deposit(_config);
 
             Int128 total = (Int128)((long)op.Max.X - op.Min.X + 1) *
                            ((long)op.Max.Y - op.Min.Y + 1) *
@@ -81,6 +98,12 @@ internal sealed partial class AtmosKernel
 
         if (op.Parts.HasFlag(AtmosVoxelBoxParts.Permeability) && !VoxelPermeability.IsValid(op.Permeability))
             throw new ArgumentException("The permeability must be a normal float greater than 0 and at most 1.", nameof(op));
+
+        if (op.Displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
+            throw new ArgumentException($"Unknown gas displacement {(byte)op.Displacement}.", nameof(op));
+
+        if (op.Displacement != GasDisplacement.Delete && !op.Parts.HasFlag(AtmosVoxelBoxParts.Classification))
+            throw new ArgumentException("A gas displacement needs the classification part.", nameof(op));
 
         if (op.Min.X > op.Max.X || op.Min.Y > op.Max.Y || op.Min.Z > op.Max.Z)
             throw new ArgumentException("The voxel box minimum must not exceed its maximum.", nameof(op));
@@ -174,18 +197,63 @@ internal sealed partial class AtmosKernel
         return chunks;
     }
 
-    private long ApplyVoxelBoxToChunk(AtmosChunk chunk, EditVoxelBoxOperation op, ref long solidOrVoidSkipped)
+    /// <summary>
+    ///     Gathers the gas that a displacing solid classification pushes out of the box, or returns
+    ///     <see langword="null" /> when the edit deletes it.
+    /// </summary>
+    private ClassificationDisplacement? GatherBoxDisplacement(AtmosChunk[] chunks, EditVoxelBoxOperation op)
+    {
+        if (!op.Parts.HasFlag(AtmosVoxelBoxParts.Classification) ||
+            op.Displacement != GasDisplacement.Displace ||
+            !op.Classification.IsSolid)
+        {
+            return null;
+        }
+
+        var displaced = BeginDisplacement();
+        foreach (var chunk in chunks)
+        {
+            var dimensions = chunk.Dimensions;
+            GetLocalBox(chunk, op, out int x0, out int x1, out int y0, out int y1, out int z0, out int z1);
+            for (int z = z0; z <= z1; z++)
+            for (int y = y0; y <= y1; y++)
+            {
+                int row = dimensions.X * (y + dimensions.Y * z);
+                for (int x = x0; x <= x1; x++)
+                    displaced.AddEditedVoxel(chunk, (ushort)(row + x));
+            }
+        }
+
+        displaced.Gather(_chunkMap, _config);
+        return displaced;
+    }
+
+    private static void GetLocalBox(
+        AtmosChunk chunk,
+        EditVoxelBoxOperation op,
+        out int x0,
+        out int x1,
+        out int y0,
+        out int y1,
+        out int z0,
+        out int z1)
     {
         var dimensions = chunk.Dimensions;
         long originX = (long)chunk.GridPosition.X * dimensions.X;
         long originY = (long)chunk.GridPosition.Y * dimensions.Y;
         long originZ = (long)chunk.GridPosition.Z * dimensions.Z;
-        int x0 = (int)(Math.Max(op.Min.X, originX) - originX);
-        int x1 = (int)(Math.Min(op.Max.X, originX + dimensions.X - 1) - originX);
-        int y0 = (int)(Math.Max(op.Min.Y, originY) - originY);
-        int y1 = (int)(Math.Min(op.Max.Y, originY + dimensions.Y - 1) - originY);
-        int z0 = (int)(Math.Max(op.Min.Z, originZ) - originZ);
-        int z1 = (int)(Math.Min(op.Max.Z, originZ + dimensions.Z - 1) - originZ);
+        x0 = (int)(Math.Max(op.Min.X, originX) - originX);
+        x1 = (int)(Math.Min(op.Max.X, originX + dimensions.X - 1) - originX);
+        y0 = (int)(Math.Max(op.Min.Y, originY) - originY);
+        y1 = (int)(Math.Min(op.Max.Y, originY + dimensions.Y - 1) - originY);
+        z0 = (int)(Math.Max(op.Min.Z, originZ) - originZ);
+        z1 = (int)(Math.Min(op.Max.Z, originZ + dimensions.Z - 1) - originZ);
+    }
+
+    private long ApplyVoxelBoxToChunk(AtmosChunk chunk, EditVoxelBoxOperation op, ref long solidOrVoidSkipped)
+    {
+        var dimensions = chunk.Dimensions;
+        GetLocalBox(chunk, op, out int x0, out int x1, out int y0, out int y1, out int z0, out int z1);
         long voxels = (long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
         bool awake = false;
 

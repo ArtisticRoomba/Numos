@@ -40,6 +40,32 @@ public partial class SimulationViewer
     private int _newProjectTickRateDraft = AtmosWorld.DefaultTickRate;
     private int _voxelClassificationDraft;
 
+    /// <summary>
+    ///     Draws the "Push gas out" checkbox for <see cref="ProjectDocument.PushGasOut" />.
+    /// </summary>
+    /// <param name="id">The ImGui id suffix, unique among the checkbox's places in one window.</param>
+    /// <returns>Whether the user toggled it.</returns>
+    private bool DrawPushGasOutCheckbox(string id)
+    {
+        bool changed = ImGui.Checkbox($"{Locale.GetString("push-gas-out")}##push-gas-out-{id}", ref _document.PushGasOut);
+        ImGuiExtensions.ItemTooltip(Locale.GetString("push-gas-out-tooltip"));
+        return changed;
+    }
+
+    /// <summary>
+    ///     Draws <see cref="DrawPushGasOutCheckbox" /> after the last item, or on the next line when it does not fit.
+    /// </summary>
+    /// <inheritdoc cref="DrawPushGasOutCheckbox" />
+    private bool DrawPushGasOutCheckboxSameLine(string id)
+    {
+        var style = ImGui.GetStyle();
+        float width = ImGui.GetFrameHeight() + style.ItemInnerSpacing.X +
+                      ImGui.CalcTextSize(Locale.GetString("push-gas-out")).X;
+
+        SameLineIf(FitsOnLine(width));
+        return DrawPushGasOutCheckbox(id);
+    }
+
     private void RequestCreateProject()
     {
         _projectNameDraft = !_frame.HasProject
@@ -444,6 +470,9 @@ public partial class SimulationViewer
         ImGui.BeginDisabled(inspecting);
         if (ImGui.Button(Locale.GetString("fill-selected-chunk")))
             FillProjectChunk(chunk, _document.Chunk.ToolClassification);
+
+        if (DrawPushGasOutCheckboxSameLine("chunk"))
+            _document.ChunkFeedback = null;
 
         ImGui.EndDisabled();
         RenderChunkFaceActions(chunk, inspecting);

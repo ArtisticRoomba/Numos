@@ -32,6 +32,11 @@ public readonly record struct RegionGas(int GasId, float? Moles = null, float? P
 /// </remarks>
 /// <param name="CreateChunks">Whether to create missing chunks inside the box, with classification 0, first.</param>
 /// <param name="Classification">The classification for every voxel, or <see langword="null" /> to keep it.</param>
+/// <param name="Displacement">
+///     What happens to the gas of the air voxels that a solid <paramref name="Classification" /> covers.
+///     <see cref="GasDisplacement.Displace" /> needs a <paramref name="Classification" />. See
+///     <see cref="AtmosVoxelBoxEdit.Displacement" />.
+/// </param>
 /// <param name="ClearGas">Whether to remove the gas from every voxel before anything is added.</param>
 /// <param name="TemperatureK">The stored temperature for every voxel, or <see langword="null" /> to keep it.</param>
 /// <param name="Gases">The gases to add to every voxel.</param>
@@ -61,7 +66,8 @@ public sealed record RegionEdit(
     float? GasTemperatureK = null,
     Vector3? Velocity = null,
     VoxelFaces? BlockedFaces = null,
-    float? Permeability = null);
+    float? Permeability = null,
+    GasDisplacement Displacement = GasDisplacement.Delete);
 
 /// <summary>
 ///     What <see cref="WorkbenchSession.EditRegion" /> did.
@@ -178,7 +184,8 @@ public sealed partial class WorkbenchSession
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The box, a gas, a temperature, a pressure, the blocked faces, or the permeability is invalid.
+    ///     The box, a gas, a temperature, a pressure, the blocked faces, the permeability, or the displacement is
+    ///     invalid.
     /// </exception>
     /// <exception cref="InvalidOperationException">Edits are blocked, or the edit would create too many chunks.</exception>
     public RegionEditResult EditRegion(VoxelBox box, RegionEdit edit, AtmosSimulationId? simulation = null)
@@ -192,6 +199,12 @@ public sealed partial class WorkbenchSession
                 var target = RequireSimulation(simulation);
                 var config = RequireConfig();
                 box.ThrowIfInvalid();
+                if (edit.Displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
+                    throw new ArgumentException($"Unknown gas displacement {(byte)edit.Displacement}.");
+
+                if (edit.Displacement != GasDisplacement.Delete && edit.Classification is null)
+                    throw new ArgumentException("A gas displacement needs a classification.");
+
                 var plan = PlanRegionGases(edit, config);
                 var dimensions = target.ChunkDimensions;
                 var minChunk = VoxelBox.SplitGlobal(box.Min, dimensions, out _);
@@ -235,6 +248,7 @@ public sealed partial class WorkbenchSession
                     Classification = edit.Classification is { } classification
                         ? new VoxelClassification(classification)
                         : null,
+                    Displacement = edit.Displacement,
                     BlockedFaces = edit.BlockedFaces,
                     Permeability = edit.Permeability,
                     ClearGas = clearGas,
@@ -330,6 +344,9 @@ public sealed partial class WorkbenchSession
         var parts = new List<string>();
         if (edit.Classification is { } classification)
             parts.Add($"classification {classification}");
+
+        if (edit.Displacement == GasDisplacement.Displace && edit.Classification == VoxelClassification.RoomSolid)
+            parts.Add("pushing gas out");
 
         if (edit.BlockedFaces is { } faces)
             parts.Add($"blocked faces {VoxelFaceLabels.Format(faces)}");

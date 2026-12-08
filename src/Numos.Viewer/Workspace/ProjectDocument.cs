@@ -83,7 +83,20 @@ internal sealed class ProjectDocument : IDisposable
     public readonly PortalEndpointCapture PortalCapture = new();
 
     public readonly ChunkDraft Chunk = new();
+
+    /// <summary>
+    ///     The "Push gas out" checkbox. It applies to every classification edit: the Paint room tool, Set
+    ///     classification on the voxel selection, and the chunk fill and seal actions.
+    /// </summary>
+    public bool PushGasOut;
+
     public readonly GasDraft Gas = new();
+
+    /// <summary>
+    ///     Gets what the classification edits do with the gas of air voxels that turn solid, from
+    ///     <see cref="PushGasOut" />.
+    /// </summary>
+    public GasDisplacement Displacement => PushGasOut ? GasDisplacement.Displace : GasDisplacement.Delete;
     public readonly NewSimulationDraft NewSimulation = new();
     public readonly SolverAddDraft SolverAdd = new();
 

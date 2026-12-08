@@ -318,6 +318,8 @@ public partial class SimulationViewer
 
         ImGui.SameLine();
         TextMuted(FormatRoomId(_voxelClassificationDraft));
+        if (DrawPushGasOutCheckboxSameLine("selected-voxels"))
+            _document.VoxelFeedback = null;
 
         if (ImGui.Button(Locale.GetString("common-inject-gas") + "##selected-voxels"))
             ApplyGasInjection(_selectedCells);

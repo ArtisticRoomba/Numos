@@ -44,6 +44,8 @@ internal sealed partial class AtmosKernel : IDisposable
     private int _worldTickThreadId;
     [NumosIgnore]
     private int _nextChunkDenseId;
+    [NumosIgnore]
+    private ClassificationDisplacement? _displacement;
 
     internal AtmosKernel(
         int chunkWidth = AtmosChunkConstants.DefaultWidth,

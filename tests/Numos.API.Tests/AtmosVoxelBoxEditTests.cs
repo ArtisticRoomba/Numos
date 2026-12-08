@@ -4,6 +4,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.Serialization;
 using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
@@ -330,6 +331,13 @@ public sealed class AtmosVoxelBoxEditTests
             new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { BlockedFaces = (VoxelFaces)0b1000_0000 })
             .SetName("ReservedFaceBit");
 
+        yield return new TestCaseData(
+            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = 300f, Displacement = (GasDisplacement)2 })
+            .SetName("UnknownDisplacement");
+
+        yield return new TestCaseData(
+            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = 300f, Displacement = GasDisplacement.Displace })
+            .SetName("DisplaceWithoutClassification");
     }
 
     [TestCaseSource(nameof(InvalidEdits))]
@@ -348,5 +356,245 @@ public sealed class AtmosVoxelBoxEditTests
             Assert.That(simulation.World.ComputeStateHash(), Is.EqualTo(before));
             Assert.That(recording.Operations, Is.Empty);
         });
+    }
+
+    private const float CvA = 20.8f;
+    private const float CvB = 32f;
+
+    private static AtmosSimulation CreateDisplacementSimulation(Int3 dimensions, params Int3[] chunks)
+    {
+        var simulation = new AtmosSimulation(
+            new AtmosConfig
+            {
+                GasRegistry =
+                [
+                    new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = CvA, MolarMass = 0.029f },
+                    new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = CvB, MolarMass = 0.044f }
+                ]
+            },
+            dimensions.X,
+            dimensions.Y,
+            dimensions.Z);
+
+        int seed = 7;
+        foreach (var position in chunks)
+        {
+            var chunk = simulation.CreateAndRegisterChunk(position);
+            simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+            for (int index = 0; index < dimensions.X * dimensions.Y * dimensions.Z; index++)
+            {
+                seed = seed * 1103515245 + 12345;
+                float temperature = 250f + (seed >>> 4 & 0x7F);
+                simulation.AddGasToVoxel(chunk, (ushort)index, 0, 0.5f + (seed >>> 16 & 0xFF) / 128f, temperature);
+                simulation.AddGasToVoxel(chunk, (ushort)index, 1, 0.25f + (seed >>> 8 & 0x7F) / 256f, temperature);
+            }
+        }
+
+        return simulation;
+    }
+
+    private static (double A, double B, double Energy) Totals(AtmosSimulation simulation)
+    {
+        double a = 0d;
+        double b = 0d;
+        double energy = 0d;
+        int voxels = simulation.ChunkDimensions.X * simulation.ChunkDimensions.Y * simulation.ChunkDimensions.Z;
+        foreach (var chunk in simulation.GetChunkHandles())
+        {
+            for (int index = 0; index < voxels; index++)
+            {
+                var mixture = simulation.GetVoxelGasMixture(chunk, (ushort)index);
+                double molesA = mixture.GetMoles(0);
+                double molesB = mixture.GetMoles(1);
+                a += molesA;
+                b += molesB;
+                energy += (molesA * CvA + molesB * CvB) * mixture.Temperature;
+            }
+        }
+
+        return (a, b, energy);
+    }
+
+    private static void AssertConserved((double A, double B, double Energy) before, AtmosSimulation simulation)
+    {
+        var after = Totals(simulation);
+        Assert.Multiple(() =>
+        {
+            Assert.That(after.A, Is.EqualTo(before.A).Within(before.A * 1e-6));
+            Assert.That(after.B, Is.EqualTo(before.B).Within(before.B * 1e-6));
+            Assert.That(after.Energy, Is.EqualTo(before.Energy).Within(before.Energy * 1e-6));
+        });
+    }
+
+    private static float MolesA(AtmosSimulation simulation, Int3 chunk, int x, int y)
+    {
+        var dimensions = simulation.ChunkDimensions;
+        return simulation.GetVoxelGasMixture(new AtmosChunkHandle(chunk), (ushort)(x + dimensions.X * y)).GetMoles(0);
+    }
+
+    // A box edit that ran chunk by chunk would push the gas of its first chunk into box voxels of the second chunk,
+    // and the second chunk would then delete it. Pooled, the gas of all four box voxels reaches the eight voxels
+    // around the box, on both sides of the chunk edge.
+    [Test]
+    public void Displace_AcrossAChunkEdge_PoolsTheWholeBoxAndConserves()
+    {
+        var dimensions = new Int3(4, 4, 1);
+        using var simulation = CreateDisplacementSimulation(dimensions, Int3.Zero, Int3.PosX);
+        var before = Totals(simulation);
+        Int3[] receivers =
+        [
+            new(2, 1, 0), new(2, 2, 0), new(5, 1, 0), new(5, 2, 0),
+            new(3, 0, 0), new(4, 0, 0), new(3, 3, 0), new(4, 3, 0)
+        ];
+
+        float[] receiverBefore = receivers.Select(r => GlobalMolesA(simulation, r)).ToArray();
+        double pooled = 0d;
+        for (int y = 1; y <= 2; y++)
+        for (int x = 3; x <= 4; x++)
+            pooled += GlobalMolesA(simulation, new Int3(x, y, 0));
+
+        simulation.EditVoxelBox(
+            new Int3(3, 1, 0),
+            new Int3(4, 2, 0),
+            new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, Displacement = GasDisplacement.Displace });
+
+        AssertConserved(before, simulation);
+        Assert.Multiple(() =>
+        {
+            for (int i = 0; i < receivers.Length; i++)
+            {
+                Assert.That(
+                    GlobalMolesA(simulation, receivers[i]) - receiverBefore[i],
+                    Is.EqualTo(pooled / receivers.Length).Within(pooled * 1e-5),
+                    $"receiver {receivers[i]}");
+            }
+
+            for (int y = 1; y <= 2; y++)
+            for (int x = 3; x <= 4; x++)
+                Assert.That(GlobalMolesA(simulation, new Int3(x, y, 0)), Is.Zero);
+        });
+    }
+
+    private static float GlobalMolesA(AtmosSimulation simulation, Int3 global)
+    {
+        var dimensions = simulation.ChunkDimensions;
+        var chunk = new Int3(global.X / dimensions.X, global.Y / dimensions.Y, 0);
+        return MolesA(simulation, chunk, global.X % dimensions.X, global.Y % dimensions.Y);
+    }
+
+    [Test]
+    public void Displace_TwoByTwoByTwoBox_ConservesEachGasAndEnergy()
+    {
+        using var simulation = CreateDisplacementSimulation(new Int3(4, 4, 4), Int3.Zero);
+        var before = Totals(simulation);
+
+        var result = simulation.EditVoxelBox(
+            new Int3(1, 1, 1),
+            new Int3(2, 2, 2),
+            new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, Displacement = GasDisplacement.Displace });
+
+        Assert.That(result.VoxelsEdited, Is.EqualTo(8));
+        AssertConserved(before, simulation);
+    }
+
+    // The box runs into the chunks at y = 1, which do not exist. Faces into them have no receiver, so the gas of the
+    // four box voxels that exist goes to the six voxels around them in the existing chunks.
+    [Test]
+    public void Displace_BoxIntoMissingChunks_SharesOnlyAmongExistingVoxels()
+    {
+        using var simulation = CreateDisplacementSimulation(new Int3(4, 4, 1), Int3.Zero, Int3.PosX);
+        var before = Totals(simulation);
+
+        var result = simulation.EditVoxelBox(
+            new Int3(2, 3, 0),
+            new Int3(5, 4, 0),
+            new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, Displacement = GasDisplacement.Displace });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.VoxelsEdited, Is.EqualTo(4));
+            Assert.That(result.VoxelsSkipped, Is.EqualTo(4));
+            Assert.That(simulation.GetChunkHandles(), Has.Length.EqualTo(2));
+        });
+
+        AssertConserved(before, simulation);
+    }
+
+    // The gas parts run before the deposit and skip the box voxels, which are solid by then. A gas injection in the
+    // same edit therefore adds nothing, and the receivers get only the displaced gas.
+    [Test]
+    public void Displace_WithOtherParts_LeavesTheReceiversToTheDeposit()
+    {
+        using var plain = CreateDisplacementSimulation(new Int3(4, 4, 1), Int3.Zero);
+        using var combined = CreateDisplacementSimulation(new Int3(4, 4, 1), Int3.Zero);
+        var solid = new AtmosVoxelBoxEdit
+        {
+            Classification = VoxelClassification.RoomSolid,
+            Displacement = GasDisplacement.Displace
+        };
+
+        plain.EditVoxelBox(new Int3(1, 1, 0), new Int3(2, 2, 0), solid);
+        combined.EditVoxelBox(
+            new Int3(1, 1, 0),
+            new Int3(2, 2, 0),
+            solid with
+            {
+                BlockedFaces = VoxelFaces.PosX,
+                Permeability = 0.5f,
+                ClearGas = true,
+                TemperatureK = 300f,
+                Gases = [new AtmosGasAmount(0, 1f)]
+            });
+
+        for (int index = 0; index < 16; index++)
+        {
+            int x = index % 4;
+            int y = index / 4;
+            if (x is 1 or 2 && y is 1 or 2)
+                continue;
+
+            var expected = plain.GetVoxelGasMixture(new AtmosChunkHandle(Int3.Zero), (ushort)index);
+            var actual = combined.GetVoxelGasMixture(new AtmosChunkHandle(Int3.Zero), (ushort)index);
+            Assert.That(
+                (actual.GetMoles(0), actual.GetMoles(1), actual.Temperature),
+                Is.EqualTo((expected.GetMoles(0), expected.GetMoles(1), expected.Temperature)),
+                $"voxel {index}");
+        }
+    }
+
+    [Test]
+    public void Displace_RoundTripsThroughANumosArchiveAndReplaysToTheHead()
+    {
+        using var simulation = CreateDisplacementSimulation(new Int3(4, 4, 1), Int3.Zero, Int3.PosX);
+        var world = simulation.World;
+        var timeline = new AtmosWorldReplayTimeline(world, 0.05);
+        world.Tick();
+        simulation.EditVoxelBox(
+            new Int3(3, 1, 0),
+            new Int3(4, 2, 0),
+            new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, Displacement = GasDisplacement.Displace });
+
+        world.Tick();
+        var archive = timeline.CaptureReplay();
+        Assert.That(archive.UnsupportedFeatures, Is.Empty);
+
+        var metadata = new NumosReplayMetadata("Box displacement", DateTimeOffset.UnixEpoch, "tests", "1", "1");
+        using var stream = new MemoryStream();
+        NumosWorldReplaySerializer.Serialize(stream, new NumosWorldReplayDocument(metadata, archive));
+        stream.Position = 0;
+        var restored = NumosWorldReplaySerializer.Deserialize(stream).Replay;
+
+        var op = restored.Recording.Operations
+            .Select(static entry => entry.Operation)
+            .OfType<AtmosWorldSimulationOperation>()
+            .Select(static entry => entry.Operation)
+            .OfType<EditVoxelBoxOperation>()
+            .Single();
+
+        Assert.That(op.Displacement, Is.EqualTo(GasDisplacement.Displace));
+
+        using var replayed = CreateDisplacementSimulation(new Int3(4, 4, 1));
+        replayed.World.ReplayTo(restored.InitialCheckpoint, restored.Recording);
+        Assert.That(replayed.World.ComputeStateHash(), Is.EqualTo(world.ComputeStateHash()));
     }
 }

@@ -259,17 +259,22 @@ internal sealed partial class AtmosKernel
 
     internal void Apply(SetChunkClassificationOperation op)
     {
-        SetChunkClassification(op.Position, op.Classification);
+        SetChunkClassification(op.Position, op.Classification, op.Displacement);
     }
 
     internal void Apply(SetChunkBoundaryClassificationOperation op)
     {
-        SetChunkBoundaryClassification(op.Position, op.Classification);
+        SetChunkBoundaryClassification(op.Position, op.Classification, op.Displacement);
     }
 
     internal void Apply(SetVoxelClassificationOperation op)
     {
-        SetVoxelClassification(op.Position, op.LocalVoxelIndex, op.Classification);
+        SetVoxelClassification(op.Position, op.LocalVoxelIndex, op.Classification, op.Displacement);
+    }
+
+    internal void Apply(SetVoxelSetClassificationOperation op)
+    {
+        SetVoxelSetClassification(op.Voxels, op.Classification, op.Displacement);
     }
 
     internal void Apply(SetVoxelBlockedFacesOperation op)

@@ -35,10 +35,31 @@ public readonly record struct AtmosVoxelBoxEdit
     /// </summary>
     /// <remarks>
     ///     A solid or void classification removes the gas of the voxel and resets its element of every field that clears
-    ///     on vacuum (<see cref="ChunkField{T}.ClearOnVacuum" />). A voxel that changes between air, solid and void
-    ///     wakes the chunk, and the sleeping neighbour chunk across each face that it sits on.
+    ///     on vacuum (<see cref="ChunkField{T}.ClearOnVacuum" />). A solid classification can push the gas into the
+    ///     voxels around the box instead (<see cref="Displacement" />). A voxel that changes between air, solid and
+    ///     void wakes the chunk, and the sleeping neighbour chunk across each face that it sits on.
     /// </remarks>
     public VoxelClassification? Classification { get; init; }
+
+    /// <summary>
+    ///     Gets what happens to the gas of the air voxels that a solid <see cref="Classification" /> covers. The default
+    ///     is <see cref="GasDisplacement.Delete" />.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Numos reads it only when <see cref="Classification" /> is solid, and
+    ///         <see cref="AtmosSimulation.EditVoxelBox" /> rejects <see cref="GasDisplacement.Displace" /> without a
+    ///         classification. With <see cref="GasDisplacement.Displace" />, Numos pools the gas of the whole box
+    ///         before it changes any voxel. It shares that gas among the voxels just outside the box, across chunk edges too, after every
+    ///         other part has run. No voxel of the box receives gas, so the gas parts of the same edit do not see it.
+    ///     </para>
+    ///     <para>
+    ///         Each air voxel outside the box that shares an open face with the box gets a share in proportion to the
+    ///         face factors it shares. A void voxel's share is lost. Gas from a part of the box that touches no open
+    ///         face is deleted.
+    ///     </para>
+    /// </remarks>
+    public GasDisplacement Displacement { get; init; }
 
     /// <summary>
     ///     Gets the blocked faces to store in every air voxel, or <see langword="null" /> to keep each voxel's mask.
