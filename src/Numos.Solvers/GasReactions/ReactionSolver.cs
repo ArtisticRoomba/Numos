@@ -240,9 +240,12 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         _anyFullyIgnited = false;
         AtmosParallel.Run(chunkCount, new ProcessChunkAction(this, chunks, tables, awakeChunkCount, deltaTime));
 
-        // The transfer ignores sleeping chunks. The run above wakes the chunks that the reactions changed.
+        // The transfer ignores sleeping chunks, so it must see the chunks that the reactions changed awake.
         if (tables.IgnitionTransferEnabled && _anyFullyIgnited)
+        {
+            context.RunQueuedWakes();
             AtmosParallel.Run(chunkCount, new TransferIgnitionAction(chunks, tables));
+        }
     }
 
     private static Mole[] RentReactionSpeeds(int reactionCount)
@@ -450,9 +453,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///         The voxel pass stores each voxel's mole change <c>Δn = mix − n</c> and its reaction heat. One
     ///         <see cref="AtmosChunkWriter.React" /> writer then commits them, and its
     ///         <see cref="AtmosChunkWriter.Complete" /> increases the revision of a chunk that changed. A sleeping
-    ///         chunk that changed wakes at once on the tick thread, or else when the outermost
-    ///         <see cref="AtmosParallel.Run{TAction}" /> returns. The method resets the sleep timer of an awake chunk
-    ///         that changed.
+    ///         chunk that changed queues its wake (see <see cref="AtmosSolverChunk.QueueWake" />). The method resets
+    ///         the sleep timer of an awake chunk that changed.
     ///     </para>
     /// </remarks>
     internal void ProcessChunk<TCells>(

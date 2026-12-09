@@ -209,6 +209,27 @@ internal sealed partial class SortedQueueSolver : IAtmosWorldSolver
     }
 }
 
+/// <summary>
+///     A solver whose <see cref="OnRestored" /> throws when a restore puts its world back at <see cref="HeadTick" />.
+///     A failed replay restores the head of the recorded run, so only that rollback throws.
+/// </summary>
+internal sealed partial class RollbackThrowingSolver(AtmosWorld world) : IAtmosWorldSolver
+{
+    public const long HeadTick = 20;
+
+    [NumosIgnore] private readonly AtmosWorld _world = world;
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+
+    public void OnRestored()
+    {
+        if (_world.TickCount == HeadTick)
+            throw new InvalidOperationException("rollback hook");
+    }
+}
+
 [TestFixture]
 public sealed class AtmosReplayCheckTests
 {
@@ -362,6 +383,33 @@ public sealed class AtmosReplayCheckTests
             Assert.That(replay.Differences[0].Path, Does.StartWith(FedChunkPath));
             Assert.That(sync.Differences, Is.Not.Empty);
             Assert.That(sync.Differences[0].Path, Does.StartWith(FedChunkPath));
+        });
+    }
+
+    /// <summary>
+    ///     A replay that diverges, then fails to roll back, throws an <see cref="AggregateException" /> with the
+    ///     divergence first. The bug: the check did not catch it, so <see cref="AtmosReplayCheck.Run" /> threw instead
+    ///     of reporting the divergence.
+    /// </summary>
+    [Test]
+    public void DivergenceWhoseRollbackThrows_IsReportedAsADivergence()
+    {
+        var result = AtmosReplayCheck.Run(
+            () =>
+            {
+                var world = CreateLeakyWorld();
+                world.Solvers.Register("tests/replay-check/rollback-throwing", new RollbackThrowingSolver(world));
+                return world;
+            },
+            ticks: (int)RollbackThrowingSolver.HeadTick);
+
+        var replay = result.Failures.Single(static failure => failure.Check == AtmosReplayCheckKind.RecordReplay);
+        Assert.Multiple(() =>
+        {
+            Assert.That(replay.Position.Tick, Is.EqualTo(1UL));
+            Assert.That(
+                replay.Differences.Select(static difference => difference.Path),
+                Has.Some.StartWith(FedChunkPath));
         });
     }
 

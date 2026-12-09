@@ -18,20 +18,14 @@ namespace Numos.Solvers.Legacy;
 ///         they refer to the same chunk, which the stages use as chunk identity.
 ///     </para>
 ///     <para>
-///         Every member runs on the tick thread. A worker of the call can read <see cref="Chunks" /> and
-///         <see cref="TryGetChunk" />, but must not call another member. <see cref="Get" /> binds one chunk, and
-///         <see cref="Bind" /> binds them all and builds the position lookup.
+///         Every member runs on the tick thread. A worker of the call can read <see cref="TryGetChunk" />, but must
+///         not call another member. <see cref="Get" /> binds one chunk, and <see cref="Bind" /> binds them all and
+///         builds the position lookup.
 ///     </para>
 /// </remarks>
 internal sealed class LegacyChunks
 {
     private readonly TransportChunkCache _cache = new(reuseOnMatch: true);
-
-    /// <summary>
-    ///     The simulation's chunks in the order of <see cref="AtmosSolverChunks" />, bound to the latest call of
-    ///     <see cref="Bind" />.
-    /// </summary>
-    internal TransportChunk[] Chunks => _cache.Chunks;
 
     /// <summary>
     ///     Returns the instance of one chunk's incarnation, bound to this call.

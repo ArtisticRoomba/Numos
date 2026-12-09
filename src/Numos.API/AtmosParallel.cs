@@ -50,6 +50,17 @@ public static class AtmosParallel
     public static int WorkerCount => ParallelPhase.WorkerCount;
 
     /// <summary>
+    ///     The number of <see cref="Run{TAction}" /> calls open on this thread. A nested phase in an item also counts.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="AtmosSolverTickScope.IsSerialTickThread" /> compares it with the depth at the start of the tick.
+    ///     While it is higher on the tick thread, an item of the phase can run on a worker at the same time. A wake now
+    ///     or a transfer commit there would then change a chunk that the worker reads.
+    /// </remarks>
+    [ThreadStatic]
+    internal static int PhaseDepth;
+
+    /// <summary>
     ///     Runs <paramref name="count" /> work items and returns after every one has finished.
     /// </summary>
     /// <typeparam name="TAction">The struct that runs one item.</typeparam>
@@ -66,11 +77,11 @@ public static class AtmosParallel
     ///         simulation state that an item of the same phase also writes.
     ///     </para>
     ///     <para>
-    ///         When a callback thread of a stage calls this method, the outermost phase runs the wakes that workers put
-    ///         in the queue with <see cref="AtmosChunkWriter.Complete" /> or
-    ///         <see cref="AtmosSolverChunk.RequestWake" /> before it returns. The wakes run in chunk grid order, so the
-    ///         code after the phase gets the same awake chunks for each worker count. A phase in an item of a different
-    ///         phase lets the outer phase run them.
+    ///         A wake from <see cref="AtmosChunkWriter.Complete" /> or <see cref="AtmosSolverChunk.QueueWake" /> waits
+    ///         in a queue until the stage returns, so the items and the code after the phase see the same awake chunks
+    ///         for each worker count. Call <see cref="AtmosWorldSolverContext.RunQueuedWakes" /> after the phase when a
+    ///         later pass of the stage must see those chunks awake. <see cref="AtmosSolverChunk.Wake" /> throws in an
+    ///         item.
     ///     </para>
     /// </remarks>
     /// <example>
@@ -89,18 +100,15 @@ public static class AtmosParallel
         if (count <= 0)
             return;
 
-        WorkerWakes.ParallelDepth++;
+        PhaseDepth++;
         try
         {
             ParallelPhase.Run(count, new Adapter<TAction>(action));
         }
         finally
         {
-            WorkerWakes.ParallelDepth--;
+            PhaseDepth--;
         }
-
-        if (WorkerWakes.ParallelDepth == 0 && WorkerWakes.Any)
-            WorkerWakes.RunOnThisThread();
     }
 
     private struct Adapter<TAction>(TAction action) : IAction

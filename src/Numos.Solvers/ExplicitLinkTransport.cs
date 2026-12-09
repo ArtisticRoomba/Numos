@@ -726,9 +726,9 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     ///     <see cref="AtmosSolverChunk.Version" /> shows such a chunk.
     /// </summary>
     /// <remarks>
-    ///     The batch wakes a sleeping chunk only when a cell that moves gas changed a stored value, so a chunk that
-    ///     only conducts can stay asleep. An awake chunk only resets its timer, because a wake also builds the
-    ///     active-air index again and increases the air topology version. Then the euler-flow stage builds the face
+    ///     The batch queues a wake for a sleeping chunk only when a cell that moves gas changed a stored value, so a
+    ///     chunk that only conducts can stay asleep. An awake chunk only resets its timer, because a wake also builds
+    ///     the active-air index again and increases the air topology version. Then the euler-flow stage builds the face
     ///     geometry of that chunk again on its next run.
     /// </remarks>
     private static void ResetSleepTimers(

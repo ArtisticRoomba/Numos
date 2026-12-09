@@ -143,9 +143,10 @@ public interface IAtmosWorldSolver
     ///         cannot do the change again.
     ///     </para>
     ///     <para>
-    ///         When this method runs, the services and the other solvers stay registered. An exception goes to the
-    ///         caller of the restore or of the layout call. The restored state stays installed, but Numos does not
-    ///         call the hook of the solvers later in the pipeline.
+    ///         When this method runs, the services and the other solvers stay registered. An exception does not stop
+    ///         the hooks of the solvers later in the pipeline. After every hook has run, the exception goes to the
+    ///         caller of the restore or of the layout call, and the restored state stays installed. When two or more
+    ///         hooks throw, the caller gets one <see cref="AggregateException" /> in pipeline order.
     ///     </para>
     /// </remarks>
     void OnRestored()
@@ -605,6 +606,35 @@ public sealed class AtmosWorldSolverContext
     }
 
     /// <summary>
+    ///     Wakes now each chunk whose wake the stage queued, simulations in tick order and chunks in grid order.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         A commit that changes a sleeping chunk queues its wake, and so does
+    ///         <see cref="AtmosSolverChunk.QueueWake" />. Numos runs the queue when the stage returns. Call this method
+    ///         between two passes of a stage when the later pass must see those chunks awake, for example after an
+    ///         <see cref="AtmosParallel.Run{TAction}" /> phase whose items commit.
+    ///     </para>
+    ///     <para>
+    ///         The wakes run in grid order and each one changes only its own chunk, so the result does not change with
+    ///         the worker count. A chunk that is awake already stays as it is.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    ///     The tick has ended. Or the caller is not the solver callback thread, or the stage opened an
+    ///     <see cref="AtmosParallel.Run{TAction}" /> phase on it.
+    /// </exception>
+    public void RunQueuedWakes()
+    {
+        _solverScope.ThrowIfClosed();
+        if (!_solverScope.IsSerialTickThread)
+            throw new InvalidOperationException(
+                "Run the queued wakes on the solver callback thread, outside a parallel phase.");
+
+        _solverScope.RunQueuedWakes();
+    }
+
+    /// <summary>
     ///     Opens a batch of gas and heat transfers between cells.
     /// </summary>
     /// <param name="overdraw">
@@ -619,7 +649,8 @@ public sealed class AtmosWorldSolverContext
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="overdraw" /> is not a defined value.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The call comes from a thread that is not the callback thread, the tick has ended, or a batch is open.
+    ///     The call comes from a thread that is not the callback thread or from an
+    ///     <see cref="AtmosParallel.Run{TAction}" /> item, the tick has ended, or a batch is open.
     /// </exception>
     /// <example>
     ///     <code>
@@ -632,8 +663,9 @@ public sealed class AtmosWorldSolverContext
     public AtmosTransferBatch BeginTransfers(AtmosOverdraw overdraw = AtmosOverdraw.Fail)
     {
         _solverScope.ThrowIfClosed();
-        if (Environment.CurrentManagedThreadId != _solverScope.ThreadId)
-            throw new InvalidOperationException("Begin a transfer batch on the solver callback thread.");
+        if (!_solverScope.IsSerialTickThread)
+            throw new InvalidOperationException(
+                "Begin a transfer batch on the solver callback thread, outside a parallel phase.");
 
         if (overdraw is not (AtmosOverdraw.Fail or AtmosOverdraw.Share))
             throw new ArgumentOutOfRangeException(nameof(overdraw));

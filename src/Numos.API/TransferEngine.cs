@@ -43,7 +43,7 @@ namespace Numos.API;
 ///         </item>
 ///         <item>
 ///             On the tick thread, the engine closes the writers in storage order. This calls MarkChanged on each
-///             changed storage, wakes chunks, and adds the counts.
+///             changed storage, queues the chunk wakes, and adds the counts.
 ///         </item>
 ///     </list>
 ///     <para>
@@ -560,7 +560,9 @@ internal sealed class TransferEngine
     ///     and adds the counts. It also wakes a sleeping chunk if the gas cells of the chunk changed a stored value.
     /// </summary>
     /// <remarks>
-    ///     The writers close on the tick thread, so each wake runs immediately, in grid order.
+    ///     The writers close on the tick thread in grid order. Each wake waits in the queue of the tick scope, so the
+    ///     stage sees a woken chunk as asleep until the stage returns or calls
+    ///     <see cref="AtmosWorldSolverContext.RunQueuedWakes" />.
     /// </remarks>
     private void CloseWriters(AtmosSolverTickScope scope, ref CommitCounts totals)
     {
@@ -647,7 +649,7 @@ internal sealed class TransferEngine
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void ThrowIfOffTickThread()
     {
-        if (Environment.CurrentManagedThreadId != _scope!.ThreadId)
+        if (!_scope!.IsSerialTickThread)
             ThrowOffTickThread();
     }
 
@@ -655,7 +657,7 @@ internal sealed class TransferEngine
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowOffTickThread()
     {
-        throw new InvalidOperationException("Call this on the solver callback thread.");
+        throw new InvalidOperationException("Call this on the solver callback thread, outside a parallel phase.");
     }
 
     [DoesNotReturn]
@@ -1256,9 +1258,8 @@ internal sealed class TransferLane
     }
 
     /// <summary>
-    ///     Fills <see cref="_slotColumns" /> with the first channel of each gas to <see cref="MaxGasId" />, as
-    ///     <see cref="AtmosChunk.FindGasChannel" /> finds it, or -1. It does this for the storage of each of the first
-    ///     <paramref name="slots" /> slots.
+    ///     Fills <see cref="_slotColumns" /> with the channel of each gas to <see cref="MaxGasId" />, or -1. It does
+    ///     this for the storage of each of the first <paramref name="slots" /> slots.
     /// </summary>
     private void MapSlotColumns(int slots, int stride)
     {
@@ -1488,9 +1489,6 @@ internal sealed class TransferBucket
     /// <param name="rowEnergy">The energy or heat of each row of the batch.</param>
     /// <param name="rowDeltas">The mole net of each row and gas of the batch, at <c>row · stride + gas</c>.</param>
     /// <param name="stride">The number of gases in a row of <paramref name="rowDeltas" />.</param>
-    /// <remarks>
-    ///     The net of a gas with more than one channel goes into its last channel, as <see cref="NetAndCommit" /> does.
-    /// </remarks>
     internal void CommitRows(
         ReadOnlySpan<int> rows, ushort[] rowVoxels, bool[] rowMovesGas, double[] rowEnergy, double[] rowDeltas,
         int stride)
@@ -2220,8 +2218,8 @@ internal sealed class DirectTransfers
     }
 
     /// <summary>
-    ///     Reads the validated temperature of each row. It also reads the quantity of each gas, in the first channel of
-    ///     the gas, for each row that gives gas.
+    ///     Reads the validated temperature of each row. It also reads the quantity of each gas for each row that gives
+    ///     gas.
     /// </summary>
     /// <returns>
     ///     <see langword="true" /> if the sum of the debits of a row and gas can be more than the row holds.
@@ -2250,9 +2248,6 @@ internal sealed class DirectTransfers
                     _sourceRows[sourceCount++] = row;
             }
 
-            // The loop goes through the columns from last to first, so the first channel of a gas writes last. A later
-            // channel of the same gas can find an overdraw that the first channel does not find. This causes only one
-            // ScaleRecords pass that scales nothing.
             ReadOnlySpan<int> sourceRows = _sourceRows.AsSpan(0, sourceCount);
             for (int column = chunk.ActiveGasCount - 1; column >= 0; column--)
             {

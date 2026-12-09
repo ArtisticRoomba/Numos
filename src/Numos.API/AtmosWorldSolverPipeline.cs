@@ -235,7 +235,8 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="interval" /> is less than one.</exception>
     /// <exception cref="KeyNotFoundException">The <paramref name="before" /> or <paramref name="after" /> stage is not registered.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is recording or replaying, because Numos cannot recreate a host-registered stage on replay.
+    ///     The world is recording or replaying, because Numos cannot recreate a host-registered stage on replay. Or
+    ///     the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
@@ -299,7 +300,8 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="InvalidOperationException">
     ///     The world is recording or replaying. Or <paramref name="solver" /> has <c>[NumosSerialize]</c> members or
     ///     solver commands and is registered in another world that is not disposed, or under another name in this
-    ///     world. Or <paramref name="solver" /> is a catalog instance of this world.
+    ///     world. Or <paramref name="solver" /> is a catalog instance of this world. Or the call comes from an
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
@@ -565,8 +567,8 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     Two or more instances of <typeparamref name="T" /> are registered. Or the world is replaying history. Or the
-    ///     stage is a host-registered stage and the world is recording. Or the stage is a catalog stage and the call
-    ///     comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    ///     stage is a host-registered stage and the world is recording. Or the call comes from an
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
@@ -614,8 +616,8 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is replaying history, or it is recording and the stage is a host stage. Or the stage is a
-    ///     catalog stage and the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    ///     The world is replaying history, or it is recording and the stage is a host stage. Or the call comes from an
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
@@ -652,6 +654,9 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook and changes the stage.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     [PublicAPI]
     public bool SetEnabled(string name, bool enabled)
@@ -667,6 +672,7 @@ public sealed class AtmosWorldSolverPipeline
             if (_steps[index].IsEnabled == enabled)
                 return true;
 
+            _world.ThrowIfRunningRestoreHooks();
             _steps[index].IsEnabled = enabled;
             if (enabled)
                 AlignSchedule(_steps[index]);
@@ -700,14 +706,15 @@ public sealed class AtmosWorldSolverPipeline
     ///         Unlike registration, this works during recording. A change records one solver layout operation that
     ///         carries every interval, and a call that changes nothing records nothing. Numos does not record a call
     ///         from inside a solver tick, because replay does it again.
-    ///         The call throws while a replay applies history.
+    ///         A change throws while a replay applies history.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="interval" /> is less than one.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    ///     The call changes the interval while the world replays history, a solver command runs, or an
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> hook runs.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
     /// <example>
@@ -724,7 +731,6 @@ public sealed class AtmosWorldSolverPipeline
         lock (_world.Gate)
         {
             _world.ThrowIfDisposedForPipeline();
-            _world.EnsureCanChangeSolverLayout();
             int index = IndexOf(name);
             if (index < 0)
                 return false;
@@ -732,6 +738,7 @@ public sealed class AtmosWorldSolverPipeline
             if (_steps[index].Interval == interval)
                 return true;
 
+            _world.EnsureCanChangeSolverLayout();
             ApplyInterval(_steps[index], interval);
             _world.RecordWorldSolverLayout(ResolveLayout());
             return true;
@@ -803,7 +810,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     <para>
     ///         Unlike registration, this works during recording. A change records one operation, and a call that
     ///         changes nothing records nothing. Numos does not record a call from inside a solver tick, because replay
-    ///         does it again. The call throws while a replay applies history.
+    ///         does it again. A change throws while a replay applies history.
     ///     </para>
     ///     <para>
     ///         The recorded operation lists the resolved interval of every stage, so replay never depends on a
@@ -816,7 +823,8 @@ public sealed class AtmosWorldSolverPipeline
     ///     list does not contain a stage registered with <c>Register</c>, or an interval is negative.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The world is replaying history, or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
+    ///     The call changes the layout while the world replays history, a solver command runs, or an
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> hook runs.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a catalog stage that the layout inserts names a gas that the world's gas registry
@@ -841,6 +849,9 @@ public sealed class AtmosWorldSolverPipeline
         lock (_world.Gate)
         {
             _world.ThrowIfDisposedForPipeline();
+            if (IsCurrentLayout(copy))
+                return false;
+
             _world.EnsureCanChangeSolverLayout();
             return ApplyAndRecordLayout(copy);
         }
@@ -901,26 +912,45 @@ public sealed class AtmosWorldSolverPipeline
     ///     in list order.
     /// </summary>
     /// <remarks>
-    ///     The first exception stops the pass and goes to the caller. While the pass runs,
-    ///     <see cref="AtmosWorld.EnsureCanChangeSolverLayout" /> throws. A replay rejects a layout change outside a
-    ///     tick, so a hook that changed the layout live makes the replay of that history fail.
+    ///     A hook that throws does not stop the pass, so each later solver still resets its transient state. One
+    ///     failure is rethrown as it is. Two or more become one <see cref="AggregateException" /> in list order. While
+    ///     the pass runs, <see cref="AtmosWorld.ThrowIfRunningRestoreHooks" /> throws, so no pipeline call can change
+    ///     the layout.
     /// </remarks>
     private void NotifyAll(IReadOnlyList<WorldSolverRegistration>? registrations)
     {
         if (registrations is null)
             return;
 
+        List<Exception>? errors = null;
         bool wasRunning = _world.IsRunningRestoreHooks;
         _world.IsRunningRestoreHooks = true;
         try
         {
             for (int index = 0; index < registrations.Count; index++)
-                registrations[index].NotifyRestored();
+            {
+                try
+                {
+                    registrations[index].NotifyRestored();
+                }
+                catch (Exception exception)
+                {
+                    (errors ??= []).Add(exception);
+                }
+            }
         }
         finally
         {
             _world.IsRunningRestoreHooks = wasRunning;
         }
+
+        if (errors is null)
+            return;
+
+        if (errors.Count == 1)
+            ExceptionDispatchInfo.Throw(errors[0]);
+
+        throw new AggregateException(errors);
     }
 
     /// <summary>
@@ -1524,7 +1554,8 @@ public sealed class AtmosWorldSolverPipeline
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     The world is recording or replaying, no default layout is registered, or a stage of the layout has no
-    ///     <see cref="AtmosSolverCatalog" /> entry.
+    ///     <see cref="AtmosSolverCatalog" /> entry. Or the call comes from an
+    ///     <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -1560,7 +1591,7 @@ public sealed class AtmosWorldSolverPipeline
     /// <exception cref="ArgumentNullException"><paramref name="layout" /> is <see langword="null" />.</exception>
     /// <exception cref="InvalidOperationException">
     ///     The world is recording or replaying, or a stage of the layout has no <see cref="AtmosSolverCatalog" />
-    ///     entry.
+    ///     entry. Or the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -1901,8 +1932,7 @@ public sealed class AtmosWorldSolverPipeline
     ///     Calls <see cref="IAtmosWorldSolver.OnRestored" /> on every class solver, enabled or not, in pipeline order.
     /// </summary>
     /// <remarks>
-    ///     Iterates a snapshot, so a solver that edits the pipeline from its hook does not break the loop. The first
-    ///     exception stops the pass and propagates to the restore's caller.
+    ///     A hook exception goes to the restore's caller after every hook has run.
     /// </remarks>
     internal void NotifyRestored()
     {

@@ -75,8 +75,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         IReadOnlyList<AtmosSimulation> simulations = context.Simulations;
         LegacyChunks.DropRemoved(_chunks, simulations);
 
-        // On the tick thread a wake applies at once, so a chunk that this call wakes is part of the awake loop of this
-        // run.
+        // HeatWake wakes each chunk at once, so a chunk that this call wakes is part of the awake loop of this run.
         long sleepRevision = context.SleepRevision;
         if (sleepRevision != _sleepRevisionChecked)
         {

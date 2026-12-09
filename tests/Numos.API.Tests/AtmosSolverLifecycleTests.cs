@@ -68,8 +68,9 @@ public sealed class AtmosSolverLifecycleTests
         });
     }
 
-    [Test]
-    public void RequestWake_CancelsASleepRequestOfTheSameStage()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AWake_CancelsASleepRequestOfTheSameStage(bool queued)
     {
         using var world = CreateWorld(out var simulation, out var first, out _);
         world.Solvers.Register("numos-tests/lifecycle/sleep-then-wake", context =>
@@ -80,7 +81,10 @@ public sealed class AtmosSolverLifecycleTests
                     continue;
 
                 chunk.RequestSleep();
-                chunk.RequestWake();
+                if (queued)
+                    chunk.QueueWake();
+                else
+                    chunk.Wake();
             }
         });
 
@@ -121,17 +125,18 @@ public sealed class AtmosSolverLifecycleTests
     }
 
     /// <summary>
-    ///     A wake asked for on a worker waits until the outermost <see cref="AtmosParallel.Run{TAction}" /> returns.
-    ///     Then the code after the phase sees the chunk awake, whichever worker asked first. A nested phase does not
-    ///     wake it while items of the outer phase can still run.
+    ///     A wake queued on a worker waits for the stage, also after a nested and an outer
+    ///     <see cref="AtmosParallel.Run{TAction}" /> return. <see cref="AtmosWorldSolverContext.RunQueuedWakes" />
+    ///     runs it earlier.
     /// </summary>
     [Test]
-    public void RequestWake_OnAWorker_WaitsForTheOutermostParallelRun()
+    public void QueueWake_OnAWorker_WaitsForRunQueuedWakes()
     {
         using var world = CreateWorld(out var simulation, out var first, out _);
         simulation.SleepChunk(first);
         bool awakeAfterTheNestedRun = true;
-        bool awakeAfterTheRun = false;
+        bool awakeAfterTheRun = true;
+        bool awakeAfterRunQueuedWakes = false;
         world.Solvers.Register("numos-tests/lifecycle/worker-wake", context =>
         {
             foreach (var each in context.Simulations)
@@ -141,10 +146,12 @@ public sealed class AtmosSolverLifecycleTests
 
                 AtmosParallel.Run(1, new RunBody(_ =>
                 {
-                    AtmosParallel.Run(1, new RunBody(_ => Task.Run(chunk.RequestWake).Wait()));
+                    AtmosParallel.Run(1, new RunBody(_ => Task.Run(chunk.QueueWake).Wait()));
                     awakeAfterTheNestedRun = chunk.IsAwake;
                 }));
                 awakeAfterTheRun = chunk.IsAwake;
+                context.RunQueuedWakes();
+                awakeAfterRunQueuedWakes = chunk.IsAwake;
             }
         });
 
@@ -153,8 +160,44 @@ public sealed class AtmosSolverLifecycleTests
         Assert.Multiple(() =>
         {
             Assert.That(awakeAfterTheNestedRun, Is.False);
-            Assert.That(awakeAfterTheRun, Is.True);
+            Assert.That(awakeAfterTheRun, Is.False);
+            Assert.That(awakeAfterRunQueuedWakes, Is.True);
         });
+    }
+
+    /// <summary>
+    ///     <see cref="AtmosWorldSolverContext.RunQueuedWakes" /> runs a queue that other threads can still fill, so it
+    ///     throws off the callback thread and inside a phase.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void RunQueuedWakes_OffTheCallbackThreadOrInAPhase_Throws(bool inPhase)
+    {
+        using var world = CreateWorld(out _, out _, out _);
+        Exception? thrown = null;
+        world.Solvers.Register("numos-tests/lifecycle/run-queued-wakes", context =>
+        {
+            void Run()
+            {
+                try
+                {
+                    context.RunQueuedWakes();
+                }
+                catch (Exception exception)
+                {
+                    thrown = exception;
+                }
+            }
+
+            if (inPhase)
+                AtmosParallel.Run(1, new RunBody(_ => Run()));
+            else
+                Task.Run(Run).Wait();
+        });
+
+        world.Tick(1);
+
+        Assert.That(thrown, Is.InstanceOf<InvalidOperationException>());
     }
 
     /// <summary>
@@ -186,7 +229,7 @@ public sealed class AtmosSolverLifecycleTests
                 writer.ApplyHeat(0, 1, heat);
                 writer.Complete();
                 revisionAfterHeat = context.SleepRevision;
-                chunk.RequestWake();
+                chunk.Wake();
                 revisionAfterWake = context.SleepRevision;
                 stampAfterWake = chunk.SleepStamp;
             }
@@ -200,6 +243,123 @@ public sealed class AtmosSolverLifecycleTests
             Assert.That(stampAfterWake, Is.EqualTo(stampBefore + 1));
             Assert.That(revisionAfterHeat, Is.GreaterThan(revisionBefore));
             Assert.That(revisionAfterWake, Is.EqualTo(revisionAfterHeat));
+            Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.True);
+        });
+    }
+
+    /// <summary>
+    ///     A heat-only write after a queued wake makes the sleep stamp odd, because the chunk sleeps until the queue
+    ///     runs. The bug: the writer skipped the stamp when a wake was queued, so a
+    ///     <see cref="AtmosSolverChunk.QueueWake" /> from another item decided by timing whether the hashed stamp
+    ///     changed.
+    /// </summary>
+    [Test]
+    public void AHeatOnlyWriteAfterAQueuedWake_StillAdvancesTheSleepStamp()
+    {
+        using var world = CreateWorld(out var simulation, out var first, out _);
+        simulation.AddGasToVoxel(first, 0, 0, 1f, 293f);
+        simulation.SleepChunk(first);
+        int stampBefore = ReadSleepStamp(world, first);
+        int stampAfterHeat = -1;
+        world.Solvers.Register("numos-tests/lifecycle/queue-then-heat", context =>
+        {
+            foreach (var each in context.Simulations)
+            {
+                if (!context.Chunks(each).TryGet(first, out var chunk))
+                    continue;
+
+                chunk.QueueWake();
+                double[] heat = new double[chunk.VoxelCount];
+                heat[0] = 10.0;
+                AtmosChunkWriter writer = chunk.BeginWrite([]);
+                writer.ApplyHeat(0, 1, heat);
+                writer.Complete();
+                stampAfterHeat = chunk.SleepStamp;
+            }
+        });
+
+        world.Tick(1);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(stampAfterHeat, Is.EqualTo(stampBefore + 1));
+            Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.True);
+        });
+    }
+
+    /// <summary>
+    ///     A wake now rebuilds the active-air list, so only the callback thread can ask for it. A worker that read the
+    ///     chunk while another thread rebuilt the list would see a short list.
+    /// </summary>
+    [Test]
+    public void Wake_OffTheCallbackThread_Throws()
+    {
+        using var world = CreateWorld(out var simulation, out var first, out _);
+        simulation.SleepChunk(first);
+        Exception? thrown = null;
+        world.Solvers.Register("numos-tests/lifecycle/wake-on-worker", context =>
+        {
+            foreach (var each in context.Simulations)
+            {
+                if (!context.Chunks(each).TryGet(first, out var chunk))
+                    continue;
+
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        chunk.Wake();
+                    }
+                    catch (Exception exception)
+                    {
+                        thrown = exception;
+                    }
+                }).Wait();
+            }
+        });
+
+        world.Tick(1);
+
+        Assert.That(thrown, Is.InstanceOf<InvalidOperationException>());
+    }
+
+    /// <summary>
+    ///     A commit on the callback thread outside a phase queues its wake like a commit in a phase item, so the stage
+    ///     sees the chunk asleep until it returns. <see cref="AtmosSolverChunk.Wake" /> wakes it at once.
+    /// </summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CompleteOnTheCallbackThread_WakesTheChunkWhenTheStageReturns(bool wakeNow)
+    {
+        using var world = CreateWorld(out var simulation, out var first, out _);
+        simulation.AddGasToVoxel(first, 0, 0, 1f, 293f);
+        simulation.SleepChunk(first);
+        bool awakeAfterComplete = true;
+        bool awakeAfterWake = false;
+        world.Solvers.Register("numos-tests/lifecycle/complete-then-wake", context =>
+        {
+            foreach (var each in context.Simulations)
+            {
+                if (!context.Chunks(each).TryGet(first, out var chunk))
+                    continue;
+
+                AtmosChunkWriter writer = chunk.BeginWrite([]);
+                writer.ApplyVoxel(0, [0.5f], 0d);
+                writer.Complete();
+                awakeAfterComplete = chunk.IsAwake;
+                if (wakeNow)
+                    chunk.Wake();
+
+                awakeAfterWake = chunk.IsAwake;
+            }
+        });
+
+        world.Tick(1);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(awakeAfterComplete, Is.False);
+            Assert.That(awakeAfterWake, Is.EqualTo(wakeNow));
             Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.True);
         });
     }

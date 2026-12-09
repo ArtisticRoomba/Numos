@@ -382,8 +382,10 @@ public static class AtmosReplayCheck
                 _ = AtmosWorldReplayTimeline.Restore(world, loaded);
                 return null;
             }
-            catch (Exception exception) when (exception is InvalidDataException or AtmosReplayCommandDivergedException)
+            catch (Exception caught) when (ReplayFailure(caught) is InvalidDataException or
+                                               AtmosReplayCommandDivergedException)
             {
+                Exception exception = ReplayFailure(caught);
                 // A replay with the hash trail finds the first divergence. When it finds no divergence, the error from
                 // the restore is the only report.
                 var divergence = Locate(world, loaded.InitialCheckpoint, loaded.Recording, recorded) ??
@@ -492,28 +494,28 @@ public static class AtmosReplayCheck
             {
                 world.ReplayTo(start, recording);
             }
-            catch (AtmosReplayCommandDivergedException exception)
+            catch (Exception exception) when (ReplayFailure(exception) is AtmosReplayCommandDivergedException command)
             {
-                return Divergence.Of(exception);
+                return Divergence.Of(command);
             }
-            catch (AtmosReplayDivergedException exception)
+            catch (Exception exception) when (ReplayFailure(exception) is AtmosReplayDivergedException diverged)
             {
                 // The replay restored the pre-call state when it stopped. The overload without a trail stops at the
                 // position.
                 // When a command reads unrecorded state, its result can change on this second run.
                 try
                 {
-                    world.ReplayTo(start, recording.Operations, exception.Position);
+                    world.ReplayTo(start, recording.Operations, diverged.Position);
                 }
-                catch (AtmosReplayCommandDivergedException command)
+                catch (Exception second) when (ReplayFailure(second) is AtmosReplayCommandDivergedException command)
                 {
                     return Divergence.Of(command);
                 }
 
                 var replayed = world.CaptureCheckpoint();
-                var expected = recorded.Trail.FirstOrDefault(checkpoint => checkpoint.Position == exception.Position);
+                var expected = recorded.Trail.FirstOrDefault(checkpoint => checkpoint.Position == diverged.Position);
                 return new Divergence(
-                    exception.Position,
+                    diverged.Position,
                     expected?.Diff(replayed, options.MaxDifferences) ?? []);
             }
 
@@ -522,6 +524,18 @@ public static class AtmosReplayCheck
                 return null;
 
             return new Divergence(recorded.Head.Position, recorded.Head.Diff(head, options.MaxDifferences));
+        }
+
+        /// <summary>
+        ///     Gets the exception that failed a replay. When the restore of the pre-call state also throws,
+        ///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> throws an
+        ///     <see cref="AggregateException" /> with the replay failure first.
+        /// </summary>
+        private static Exception ReplayFailure(Exception exception)
+        {
+            return exception is AggregateException { InnerExceptions.Count: > 0 } aggregate
+                ? aggregate.InnerExceptions[0]
+                : exception;
         }
 
         private bool IsTrailTick(long tick)

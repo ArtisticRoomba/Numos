@@ -1159,7 +1159,8 @@ The overdraw mode says whether a scale is a bug:
 
 #### What Apply checks, and what it leaves to you
 
-- Open one batch at a time, on the callback thread. Apply it before the stage returns, or the pipeline throws.
+- Open one batch at a time, on the callback thread and outside an `AtmosParallel.Run` item. Apply it before the stage
+  returns, or the pipeline throws.
 - `Apply` reads each cell's moles when it starts. Do not commit to a debited cell between `BeginTransfers` and
   `Apply`.
 - `Apply` throws when a chunk writer is open on a chunk or page that the batch changes.
@@ -1173,7 +1174,8 @@ The overdraw mode says whether a scale is a bug:
 A stage decides when a chunk may sleep, but Numos applies the decision. `chunk.RequestSleep()` asks for sleep, and Numos
 puts the chunk to sleep when the stage returns, simulations in tick order and chunks in grid order. The chunk stays
 awake for the rest of the stage, so a later pass of the same stage can still write it. Any worker can call it.
-`chunk.RequestWake()` wakes a sleeping chunk, and it cancels a sleep request of the same stage.
+`chunk.Wake()` wakes a sleeping chunk at once, and `chunk.QueueWake()` queues the wake. Both cancel a sleep request of
+the same stage.
 
 Writes wake chunks too. A writer's `Complete()` wakes a chunk that slept when the writer opened, under one condition.
 A `SetState`, `Apply`, `ApplyVoxel`, or `React` call must have changed the bits of a stored amount or temperature. A
@@ -1191,11 +1193,20 @@ the pressure difference across a face exceeds `WakePressureDelta`. `advection` w
 reaches `SleepEpsilon`, the score that keeps an awake chunk awake. Heat that reaches every voxel alike opens no step, so
 that chunk stays asleep.
 
-A wake on the callback thread happens at once. A wake from a worker waits in a queue. The queue runs in grid order when
-the outermost `AtmosParallel.Run` returns on the callback thread. The code after the parallel loop therefore sees every
-woken chunk awake, whichever worker finished first. A stage that runs workers some other way, such as `Parallel.For`,
-gets its wakes when it returns. The `gas-reactions` ignition transfer skips sleeping chunks, so it relies on the first
-form.
+A commit's wake and `QueueWake()` wait in a queue on every thread, also on the callback thread. The queue runs in grid
+order when the stage returns. A serial loop, an `AtmosParallel.Run` phase, and a `Parallel.For` loop therefore leave
+the same chunks awake for each worker count. A stage that must see those chunks awake in a later pass calls
+`context.RunQueuedWakes()` between the passes. The `gas-reactions` ignition transfer skips sleeping chunks, so the
+stage calls it after the reaction phase.
+
+`Wake()` is for a stage that must read the chunk as awake right after its own commit. Call it after `Complete()` or
+`Apply()`, on the callback thread with no `AtmosParallel.Run` open. `RunQueuedWakes()` has the same rule. Anywhere
+else they throw, because a wake rebuilds the active-air list while workers can read the chunk. `euler-flow` calls
+`Wake()` when it activates a sleeping chunk. `euler-flow` and `advection` also call it when their heat check wakes a
+chunk. The same run then steps that chunk.
+
+The check sees only `AtmosParallel.Run`. An item of `Parallel.For` or another scheduler that runs on the callback thread
+passes it, so a `Wake()` there would depend on the worker count. Use `QueueWake()` in every parallel item.
 
 Numos tracks only whether a chunk is awake. The policy is the stage's, and so is its state:
 
@@ -1701,7 +1712,8 @@ insert. By then the marked members are restored and the scratch members are rese
 than once (a failed `ReplayTo` restores twice), so make it idempotent.
 
 `OnRestored` resets the solver's own transient state and must not change world state. A hook that changes the solver
-layout gets `InvalidOperationException`, because a replay could not repeat the change.
+layout gets `InvalidOperationException`, because a replay could not repeat the change. This covers every
+`world.Solvers` call that changes the layout, `SetEnabled` and `Register` among them.
 
 The examples on this page declare temperatures as `float`. A unit alias such as `Kelvin` works too, but only in a
 project with the `Magnitudo` and `Magnitudo.Analyzers` packages. The project also needs its own `.magnitudo` catalog
@@ -2017,10 +2029,11 @@ stage. A steady-state phase allocates nothing. `AtmosParallel.WorkerCount` gives
 processor count unless a test sets another with `AtmosWorkerCountScope` from `Numos.Testing`. The built-in stages use
 the same limit.
 
-An item implements `IAtmosParallelAction`, must write only its own outputs, and cannot rely on item order. Before it
-returns, the outermost phase on the callback thread runs the wakes that its workers queued. The code after the phase
-therefore sees every woken chunk awake. Use `Parallel.For` for work that does not fit this shape. Its queued wakes run
-when the stage returns.
+An item implements `IAtmosParallelAction`, must write only its own outputs, and cannot rely on item order. A wake in an
+item waits in a queue until the stage returns, so the chunk stays asleep for the rest of the phase. Call
+`context.RunQueuedWakes()` after the phase when the code after it must see the woken chunks awake. Use `QueueWake()` in
+an item, because `Wake()` throws there. Use `Parallel.For` for work that does not fit this shape. Its queued wakes
+follow the same rule.
 
 ## Test a custom solver
 

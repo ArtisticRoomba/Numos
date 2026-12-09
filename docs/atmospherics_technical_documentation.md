@@ -2700,8 +2700,11 @@ turned odd. They wake it when heat opened a pressure step across a face inside i
 
 A stage asks for sleep with `RequestSleep()`. Numos applies the requests when the stage returns, simulations in tick
 order and chunks in grid order. A later commit in the same stage that changes the chunk by the wake test cancels the
-request. `RequestWake()` and a commit's wake run at once on the callback thread. On a worker they wait in a queue,
-which runs in grid order when the outermost `AtmosParallel.Run` returns or when the stage returns.
+request. A commit's wake and `QueueWake()` wait in a queue on every thread, also on the callback thread. The queue
+runs in grid order when the stage returns, or earlier when the stage calls `RunQueuedWakes()`. `Wake()` wakes the
+chunk at once. `Wake()` and `RunQueuedWakes()` run only on the callback thread with no `AtmosParallel.Run` open, and
+throw anywhere else. A host can tick a world from a phase item, so the check counts only the phases that the tick
+opened.
 
 #### Repairs, diagnostics, and checked mode
 

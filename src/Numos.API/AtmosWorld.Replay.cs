@@ -141,6 +141,7 @@ public sealed partial class AtmosWorld
 
     internal void EnsureCanChangeWorldSolverDefinition()
     {
+        ThrowIfRunningRestoreHooks();
         if (IsRecordingOrReplaying())
         {
             throw new InvalidOperationException(
@@ -167,10 +168,24 @@ public sealed partial class AtmosWorld
         }
     }
 
-    internal void EnsureCanChangeSolverLayout()
+    /// <summary>
+    ///     Throws when the call comes from an <see cref="IAtmosWorldSolver.OnRestored" /> hook. The restore at the
+    ///     start of a replay calls the hooks, and the live run did not call them there, so a layout change from a hook
+    ///     makes the replay end on a different layout.
+    /// </summary>
+    /// <remarks>
+    ///     A pipeline call checks this only when it is about to change the layout. A call that names no stage, or
+    ///     that sets the value or the layout that the pipeline already has, returns its result from a hook too.
+    /// </remarks>
+    internal void ThrowIfRunningRestoreHooks()
     {
         if (IsRunningRestoreHooks)
             throw new InvalidOperationException("The solver layout cannot change inside OnRestored.");
+    }
+
+    internal void EnsureCanChangeSolverLayout()
+    {
+        ThrowIfRunningRestoreHooks();
 
         // History replay applies layouts through the non-recording core. A solver tick may still change the layout,
         // because replay reproduces that work itself.
@@ -471,6 +486,11 @@ public sealed partial class AtmosWorld
     /// <exception cref="InvalidOperationException">
     ///     Recording or replay is active, or this is called during a tick, an event handler, or a solver command.
     /// </exception>
+    /// <exception cref="AggregateException">
+    ///     The replay failed, and the restore of the pre-call state threw too. The replay failure comes first, then
+    ///     the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every restore
+    ///     causes this.
+    /// </exception>
     public AtmosWorldReplayResult ReplayTo(
         AtmosWorldCheckpoint checkpoint,
         IReadOnlyList<AtmosWorldRecordedOperation> operations,
@@ -515,6 +535,11 @@ public sealed partial class AtmosWorld
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     Recording or replay is active, or this is called during a tick, an event handler, or a solver command.
+    /// </exception>
+    /// <exception cref="AggregateException">
+    ///     The replay failed, and the restore of the pre-call state threw too. The replay failure comes first, then
+    ///     the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every restore
+    ///     causes this.
     /// </exception>
     public AtmosWorldReplayResult ReplayTo(AtmosWorldCheckpoint checkpoint, AtmosWorldRecording recording)
     {
@@ -632,11 +657,21 @@ public sealed partial class AtmosWorld
                 ChangedSchemas = changedSchemas,
             };
         }
-        catch
+        catch (Exception failure)
         {
-            // The checkpoint then matches every stage by name and restores its state in place.
-            Solvers.RestoreLayoutSnapshot(previousLayout);
-            RestoreCheckpoint(previous);
+            // The rollback calls every OnRestored hook again, so a hook that failed the replay can throw here too. The
+            // replay failure stays first, so the rollback failure cannot hide it.
+            try
+            {
+                // The checkpoint then matches every stage by name and restores its state in place.
+                Solvers.RestoreLayoutSnapshot(previousLayout);
+                RestoreCheckpoint(previous);
+            }
+            catch (Exception rollbackFailure)
+            {
+                throw new AggregateException(failure, rollbackFailure);
+            }
+
             throw;
         }
         finally

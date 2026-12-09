@@ -151,9 +151,10 @@ public readonly struct AtmosSolverChunk
     ///         goes to sleep, it clears each chunk field registered with <c>clearOnSleep</c>.
     ///     </para>
     ///     <para>
-    ///         A request on a sleeping chunk does nothing. <see cref="RequestWake" /> on the same chunk later in the
-    ///         stage cancels the request. So does a writer opened after the request that changes a stored amount or
-    ///         temperature (see <see cref="AtmosChunkWriter.Complete" />), and a transfer batch that does.
+    ///         A request on a sleeping chunk does nothing. <see cref="Wake" /> or <see cref="QueueWake" /> on the same
+    ///         chunk later in the stage cancels the request. So does a writer opened after the request that changes a
+    ///         stored amount or temperature (see <see cref="AtmosChunkWriter.Complete" />), and a transfer batch that
+    ///         does.
     ///     </para>
     ///     <para>
     ///         All threads can call it, and workers can tell different chunks to sleep at the same time.
@@ -167,25 +168,57 @@ public readonly struct AtmosSolverChunk
     }
 
     /// <summary>
-    ///     Wakes the chunk, or tells Numos to wake it after the parallel work of the stage.
+    ///     Wakes the chunk now, so the rest of the stage sees it awake.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         On the solver callback thread, a sleeping chunk wakes immediately, and the remaining part of the stage
-    ///         sees it awake. On a worker, the wake waits until the outermost <c>AtmosParallel.Run</c> returns, or
-    ///         until the stage returns. Then the queued wakes run in chunk grid order. A wake rebuilds the chunk's
-    ///         active-air list and resets its clear-on-wake fields (<see cref="ChunkField{T}.ClearOnWake" />).
+    ///         A wake rebuilds the active-air list of the chunk and resets its clear-on-wake fields
+    ///         (<see cref="ChunkField{T}.ClearOnWake" />). Call it after <see cref="AtmosChunkWriter.Complete" /> or a
+    ///         transfer batch's <c>Apply</c> when the stage must read the chunk as awake in the same stage. A commit
+    ///         only queues its wake (see <see cref="QueueWake" />).
     ///     </para>
     ///     <para>
-    ///         An awake chunk stays as it is, and the call cancels a sleep that <see cref="RequestSleep" /> requested
-    ///         in this stage.
+    ///         An awake chunk stays as it is, and a queued wake of the chunk then does nothing. The call cancels a
+    ///         sleep that <see cref="RequestSleep" /> requested in this stage.
+    ///     </para>
+    ///     <para>
+    ///         Numos sees only its own phases. An item of <c>Parallel.For</c> or another scheduler that runs on the
+    ///         callback thread passes the check, and its wake then depends on the worker count. Call
+    ///         <see cref="QueueWake" /> in every parallel item.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    ///     The view is default or its tick has ended. Or the caller is not the solver callback thread, or the stage
+    ///     opened an <see cref="AtmosParallel.Run{TAction}" /> phase on it. A wake there would rebuild the active-air
+    ///     list while a worker reads the chunk.
+    /// </exception>
+    public void Wake()
+    {
+        AtmosSolverTickScope scope = OpenScope;
+        scope.Wake(_chunk!);
+    }
+
+    /// <summary>
+    ///     Tells Numos to wake the chunk when the stage returns.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The chunk stays asleep until the stage returns or calls
+    ///         <see cref="AtmosWorldSolverContext.RunQueuedWakes" />. Then the queued wakes run in chunk grid order, so
+    ///         the result does not change with the worker count. Writer and transfer commits that change a sleeping
+    ///         chunk join the same queue. Call <see cref="Wake" /> on the callback thread when you need the chunk awake
+    ///         now.
+    ///     </para>
+    ///     <para>
+    ///         All threads can call it. An awake chunk stays as it is, and the call cancels a sleep that
+    ///         <see cref="RequestSleep" /> requested in this stage.
     ///     </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
-    public void RequestWake()
+    public void QueueWake()
     {
         AtmosSolverTickScope scope = OpenScope;
-        scope.RequestWake(_chunk!);
+        scope.QueueWake(_chunk!);
     }
 
     /// <summary>
@@ -500,7 +533,7 @@ public readonly struct AtmosSolverChunk
     /// <remarks>
     ///     The list holds each voxel that is not solid and not void, in increasing voxel order. The range methods of
     ///     <see cref="AtmosChunkWriter" /> use positions in this list. A wake rebuilds the list, so read it again
-    ///     after <see cref="RequestWake" /> wakes the chunk.
+    ///     after <see cref="Wake" />.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public ReadOnlySpan<ushort> ActiveAirIndices
@@ -1132,9 +1165,9 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
 internal sealed class AtmosSolverTickScope
 {
     /// <summary>
-    ///     The bit of the pending set that shows that a writer closed on a worker must wake its chunk.
+    ///     The bit of the pending set that shows that the stage queued the wake of a chunk.
     /// </summary>
-    private const int WriterWakes = 1;
+    private const int QueuedWakes = 1;
 
     /// <summary>
     ///     The bit of the pending set that shows that a stage told a chunk to sleep.
@@ -1145,7 +1178,7 @@ internal sealed class AtmosSolverTickScope
     private readonly int[] _indexBySlot;
     private volatile bool _closed;
 
-    // This field holds the WriterWakes and SleepRequests bits. Writers and requests set them from all workers. The
+    // This field holds the QueuedWakes and SleepRequests bits. Writers and requests set them from all workers. The
     // tick thread clears them between stages.
     private int _pending;
 
@@ -1200,6 +1233,19 @@ internal sealed class AtmosSolverTickScope
     internal int ThreadId { get; } = Environment.CurrentManagedThreadId;
 
     /// <summary>
+    ///     Gets <see cref="AtmosParallel.PhaseDepth" /> of the tick thread when the tick began. A host can tick a world
+    ///     from a phase item, so the depth can be above zero.
+    /// </summary>
+    internal int BasePhaseDepth { get; } = AtmosParallel.PhaseDepth;
+
+    /// <summary>
+    ///     Gets <see langword="true" /> if the caller is the tick thread and the tick opened no
+    ///     <see cref="AtmosParallel.Run{TAction}" /> phase on it that is still open.
+    /// </summary>
+    internal bool IsSerialTickThread =>
+        Environment.CurrentManagedThreadId == ThreadId && AtmosParallel.PhaseDepth == BasePhaseDepth;
+
+    /// <summary>
     ///     Gets the interval of the running stage, in ticks.
     /// </summary>
     internal int Interval { get; private set; } = 1;
@@ -1244,7 +1290,7 @@ internal sealed class AtmosSolverTickScope
     }
 
     /// <summary>
-    ///     Adds a closed writer's totals to the stage's, and wakes or queues the wake of its chunk.
+    ///     Adds a closed writer's totals to the stage's, and queues the wake of its chunk.
     /// </summary>
     /// <param name="chunk">The writer's chunk.</param>
     /// <param name="totals">The writer's totals.</param>
@@ -1254,9 +1300,15 @@ internal sealed class AtmosSolverTickScope
     ///     or a wake.
     /// </param>
     /// <remarks>
-    ///     A wake on the tick thread runs immediately. A wake on a worker waits for <see cref="FlushWriterWakes" />.
-    ///     That method runs the queued wakes in chunk grid order, so the result does not change with the worker that
-    ///     closed first.
+    ///     <para>
+    ///         The wake waits for <see cref="RunQueuedWakes" /> on every thread. That method runs the queued wakes in
+    ///         chunk grid order, so the result does not change with the worker count or the worker that closed first.
+    ///     </para>
+    ///     <para>
+    ///         A write to a chunk with a queued wake still counts as a write to a sleeping chunk. Another thread can
+    ///         queue a wake at any time, so the stamp must depend only on this writer, or else it changes with the
+    ///         worker timing. The cost is one extra rescan by a stage that compares the stamp.
+    ///     </para>
     /// </remarks>
     internal void WriterClosed(AtmosChunk chunk, in CommitCounts totals, bool wake, bool writtenAsleep)
     {
@@ -1269,7 +1321,7 @@ internal sealed class AtmosSolverTickScope
         if (!wake)
             return;
 
-        WakeOrQueue(chunk);
+        QueueWake(chunk);
     }
 
     /// <summary>
@@ -1292,21 +1344,45 @@ internal sealed class AtmosSolverTickScope
     }
 
     /// <summary>
-    ///     Wakes a chunk immediately on the tick thread, or queues the wake for <see cref="FlushWriterWakes" /> on a
-    ///     worker.
+    ///     Cancels a sleep request on the chunk, and queues its wake for <see cref="RunQueuedWakes" /> when it sleeps.
     /// </summary>
-    private void WakeOrQueue(AtmosChunk chunk)
+    /// <remarks>
+    ///     All threads queue, also a phase item or a <c>Parallel.For</c> item that runs on the tick thread. If such an
+    ///     item woke the chunk at once, the item would see a different awake state with each worker count. The wake
+    ///     would also rebuild the active-air list while a worker reads the chunk as a neighbour. The queue runs only
+    ///     when the stage returns or asks for it, so a serial loop and a phase leave the same chunks awake.
+    /// </remarks>
+    internal void QueueWake(AtmosChunk chunk)
     {
-        if (Environment.CurrentManagedThreadId == ThreadId)
-        {
-            chunk.Wake();
+        Volatile.Write(ref chunk.PendingSleep, 0);
+        if (chunk.IsAwake)
             return;
-        }
 
         Volatile.Write(ref chunk.PendingWriterWake, 1);
-        if ((Volatile.Read(ref _pending) & WriterWakes) == 0 &&
-            (Interlocked.Or(ref _pending, WriterWakes) & WriterWakes) == 0)
-            WorkerWakes.Add(this);
+
+        // No read of the bit first: a concurrent RunQueuedWakes can clear it after that read and scan before the
+        // store above is visible. The run then misses this chunk and the wake is lost.
+        Interlocked.Or(ref _pending, QueuedWakes);
+    }
+
+    /// <summary>
+    ///     Cancels a sleep request on the chunk and wakes it now when it sleeps.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">
+    ///     The caller is not the tick thread, or the tick opened an <c>AtmosParallel.Run</c> phase on it.
+    /// </exception>
+    internal void Wake(AtmosChunk chunk)
+    {
+        if (!IsSerialTickThread)
+        {
+            throw new InvalidOperationException(
+                "Wake a chunk now only on the solver callback thread, outside a parallel phase. Use QueueWake in a " +
+                "parallel item.");
+        }
+
+        Volatile.Write(ref chunk.PendingSleep, 0);
+        if (!chunk.IsAwake)
+            chunk.Wake();
     }
 
     /// <summary>
@@ -1326,18 +1402,8 @@ internal sealed class AtmosSolverTickScope
     }
 
     /// <summary>
-    ///     Cancels a sleep request on the chunk, and wakes it immediately or queues the wake when it sleeps.
-    /// </summary>
-    internal void RequestWake(AtmosChunk chunk)
-    {
-        Volatile.Write(ref chunk.PendingSleep, 0);
-        if (!chunk.IsAwake)
-            WakeOrQueue(chunk);
-    }
-
-    /// <summary>
-    ///     Runs the wakes that writers queued during the stage that ran, then the sleeps that the stage requested. Then
-    ///     it closes the writers that the stage did not complete and returns the commit totals of the stage.
+    ///     Runs the wakes that the stage queued, then the sleeps that the stage requested. Then it closes the writers
+    ///     that the stage did not complete and returns the commit totals of the stage.
     /// </summary>
     /// <param name="leftOpen">The number of writers the stage did not complete.</param>
     /// <remarks>
@@ -1349,9 +1415,9 @@ internal sealed class AtmosSolverTickScope
     {
         AtmosWorldSolverPipeline solvers = World.Solvers;
         leftOpen = Volatile.Read(ref solvers.OpenWriters);
-        if ((Volatile.Read(ref _pending) & (WriterWakes | SleepRequests)) != 0)
+        if ((Volatile.Read(ref _pending) & (QueuedWakes | SleepRequests)) != 0)
         {
-            FlushWriterWakes();
+            RunQueuedWakes();
             ApplySleepRequests();
         }
         if (leftOpen != 0)
@@ -1372,18 +1438,18 @@ internal sealed class AtmosSolverTickScope
     }
 
     /// <summary>
-    ///     Runs the wakes that writers queued on workers, simulations in tick order and chunks in grid order.
+    ///     Runs the queued wakes, simulations in tick order and chunks in grid order. A chunk that is awake already,
+    ///     after <see cref="Wake(AtmosChunk)" />, stays as it is.
     /// </summary>
     /// <remarks>
     ///     Call it on the tick thread, after each worker that can complete a writer returns.
     /// </remarks>
-    internal void FlushWriterWakes()
+    internal void RunQueuedWakes()
     {
-        if ((Volatile.Read(ref _pending) & WriterWakes) == 0)
+        if ((Volatile.Read(ref _pending) & QueuedWakes) == 0)
             return;
 
-        Interlocked.And(ref _pending, ~WriterWakes);
-        WorkerWakes.Remove(this);
+        Interlocked.And(ref _pending, ~QueuedWakes);
         foreach (var context in Contexts)
         {
             foreach (var chunk in context.Chunks)
@@ -1392,7 +1458,8 @@ internal sealed class AtmosSolverTickScope
                     continue;
 
                 chunk.PendingWriterWake = 0;
-                chunk.Wake();
+                if (!chunk.IsAwake)
+                    chunk.Wake();
             }
         }
     }
@@ -1476,80 +1543,5 @@ internal sealed class AtmosSolverTickScope
 
         int index = _indexBySlot[id.Index];
         return index >= 0 && Simulations[index].Id == id ? index : -1;
-    }
-}
-
-/// <summary>
-///     Keeps a list of the tick scopes that hold wakes queued on workers. The outermost <c>AtmosParallel.Run</c>
-///     on a tick thread runs these wakes before it returns.
-/// </summary>
-/// <remarks>
-///     A scope goes into the list when a worker queues its first wake of a stage, and goes out when the wakes run.
-///     Most stages queue no wake, so the registry costs them nothing. A phase costs one thread-local count and one
-///     shared read.
-/// </remarks>
-internal static class WorkerWakes
-{
-    private static readonly Lock Gate = new();
-    private static readonly List<AtmosSolverTickScope> Scopes = [];
-    private static int _count;
-
-    /// <summary>
-    ///     The number of <c>AtmosParallel.Run</c> calls open on this thread.
-    /// </summary>
-    /// <remarks>
-    ///     An item can run a nested phase on the tick thread. Its wakes must wait for the outermost phase. If they do
-    ///     not wait, they can run at the same time as the items of the outer phase that run on workers.
-    /// </remarks>
-    [ThreadStatic]
-    internal static int ParallelDepth;
-
-    /// <summary>
-    ///     Gets <see langword="true" /> if a scope holds queued wakes. All threads can read it.
-    /// </summary>
-    internal static bool Any => Volatile.Read(ref _count) != 0;
-
-    internal static void Add(AtmosSolverTickScope scope)
-    {
-        lock (Gate)
-        {
-            Scopes.Add(scope);
-            Volatile.Write(ref _count, Scopes.Count);
-        }
-    }
-
-    internal static void Remove(AtmosSolverTickScope scope)
-    {
-        lock (Gate)
-        {
-            if (Scopes.Remove(scope))
-                Volatile.Write(ref _count, Scopes.Count);
-        }
-    }
-
-    /// <summary>
-    ///     Runs the queued wakes of the scope whose tick runs on the calling thread, if it has any.
-    /// </summary>
-    /// <remarks>
-    ///     Call it on the tick thread after the outermost phase returns, so no worker of the scope runs.
-    /// </remarks>
-    internal static void RunOnThisThread()
-    {
-        int thread = Environment.CurrentManagedThreadId;
-        AtmosSolverTickScope? found = null;
-        lock (Gate)
-        {
-            foreach (AtmosSolverTickScope scope in Scopes)
-            {
-                if (scope.ThreadId == thread)
-                {
-                    found = scope;
-                    break;
-                }
-            }
-        }
-
-        if (found is { IsClosed: false })
-            found.FlushWriterWakes();
     }
 }

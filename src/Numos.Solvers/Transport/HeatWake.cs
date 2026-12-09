@@ -49,8 +49,9 @@ internal interface IHeatWakeTest
 ///         no gas goes across it.
 ///     </para>
 ///     <para>
-///         Call it on the tick thread before the stage reads <see cref="AtmosSolverChunk.IsAwake" />, so a woken
-///         chunk is part of the same call. It examines the chunks in grid order, so the wakes are the same for
+///         It wakes each chunk at once with <see cref="AtmosSolverChunk.Wake" />, so call it on the tick thread,
+///         outside a parallel phase. Call it before the stage reads <see cref="AtmosSolverChunk.IsAwake" />, so a
+///         woken chunk is part of the same call. It examines the chunks in grid order, so the wakes are the same for
 ///         each worker count. The pass stores the stamp of a chunk that stays asleep in
 ///         <see cref="TransportHeatCheck" />, so the next call examines it again only after more heat.
 ///     </para>
@@ -85,7 +86,7 @@ internal static class HeatWake
             int stamp = chunk.SleepStamp;
             if ((stamp & 1) != 0 && HasWakingFace(chunk, test))
             {
-                chunk.RequestWake();
+                chunk.Wake();
             }
             else
             {

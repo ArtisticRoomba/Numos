@@ -585,11 +585,12 @@ public readonly struct AtmosChunkWriter
     ///         chunk in a later pass, the chunk stays awake. The stage selects again on its next run.
     ///     </para>
     ///     <para>
-    ///         On the tick thread, the chunk wakes immediately. On a worker, the wake waits until the outermost
-    ///         <c>AtmosParallel.Run</c> returns, or until the stage returns. Then the wakes in the queue run in chunk
-    ///         grid order. A wake resets the clear-on-wake fields of the chunk
-    ///         (<see cref="ChunkField{T}.ClearOnWake" />). A mixture page does not sleep, so its writer only increases
-    ///         the revision.
+    ///         The wake waits in a queue on every thread, as <see cref="AtmosSolverChunk.QueueWake" /> does. The queue
+    ///         runs in chunk grid order when the stage returns or calls
+    ///         <see cref="AtmosWorldSolverContext.RunQueuedWakes" />. Until then the chunk reads as asleep. Call
+    ///         <see cref="AtmosSolverChunk.Wake" /> after this method when the stage must see the chunk awake at once.
+    ///         A wake resets the clear-on-wake fields of the chunk (<see cref="ChunkField{T}.ClearOnWake" />). A
+    ///         mixture page does not sleep, so its writer only increases the revision.
     ///     </para>
     ///     <para>
     ///         Call it one time, after the last range call returns on all workers. If a stage returns with an open

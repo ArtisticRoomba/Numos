@@ -123,11 +123,11 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
     /// </summary>
     /// <remarks>
     ///     A chunk wakes through <see cref="AtmosSimulation.WakeChunk" />, through each gas or temperature write of
-    ///     the host, through a stage's <see cref="AtmosSolverChunk.RequestWake" />, and when a writer or a transfer
-    ///     changes a sleeping chunk. A host wake of an awake chunk (<see cref="AtmosSimulation.WakeChunk" /> or a host
-    ///     gas or temperature write) also resets the field, so a stage can keep a timer here that starts again at each
-    ///     host write. <see cref="AtmosSolverChunk.RequestWake" /> and stage writes do not reset the field of an awake
-    ///     chunk.
+    ///     the host, through a stage's <see cref="AtmosSolverChunk.Wake" /> or
+    ///     <see cref="AtmosSolverChunk.QueueWake" />, and when a writer or a transfer changes a sleeping chunk. A host
+    ///     wake of an awake chunk (<see cref="AtmosSimulation.WakeChunk" /> or a host gas or temperature write) also
+    ///     resets the field, so a stage can keep a timer here that starts again at each host write. A stage wake and
+    ///     stage writes do not reset the field of an awake chunk.
     /// </remarks>
     public bool ClearOnWake { get; set; }
 

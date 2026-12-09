@@ -80,8 +80,8 @@ internal class AtmosChunk
     internal ChunkCommit? OpenWriter;
 
     /// <summary>
-    ///     A value that is not zero when a writer that closed on a worker must wake this chunk. The tick thread wakes
-    ///     the chunk after the stage returns.
+    ///     A value that is not zero when a commit or a stage queued the wake of this chunk. The tick thread wakes the
+    ///     chunk when the stage returns or runs the queued wakes.
     /// </summary>
     [NumosIgnore]
     internal int PendingWriterWake;
@@ -1135,6 +1135,13 @@ internal class AtmosChunk
         return -1;
     }
 
+    /// <summary>
+    ///     Gets the channel index of <paramref name="gasId" />, and appends an empty channel if the chunk has none.
+    /// </summary>
+    /// <remarks>
+    ///     This is the only method that adds a channel, so a chunk holds at most one channel for each gas. Code that
+    ///     maps gas IDs to columns relies on this.
+    /// </remarks>
     internal int GetOrCreateGasChannel(int gasId)
     {
         int existing = FindGasChannel(gasId);

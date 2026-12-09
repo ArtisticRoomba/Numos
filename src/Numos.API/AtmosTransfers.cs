@@ -263,8 +263,9 @@ public readonly struct AtmosTransferBatch
     /// <exception cref="ArgumentException">A cell is default or from a different tick or world.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is negative.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied or default, its tick is closed, the call is not on the callback thread, or the batch
-    ///     has a lane. In checked mode, a negative or non-finite amount also causes this exception.
+    ///     The batch is applied or default, its tick is closed, the call is not on the callback thread or is in an
+    ///     <see cref="AtmosParallel.Run{TAction}" /> item, or the batch has a lane. In checked mode, a negative or
+    ///     non-finite amount also causes this exception.
     /// </exception>
     public void Move(AtmosTransferCell from, AtmosTransferCell to, int gasId, [Quantity("amount")] float moles)
     {
@@ -340,8 +341,9 @@ public readonly struct AtmosTransferBatch
     /// </remarks>
     /// <exception cref="ArgumentException">A cell is default or from a different tick or world.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied or default, its tick is closed, or the call is not on the callback thread. In checked
-    ///     mode, a non-finite heat also causes this exception.
+    ///     The batch is applied or default, its tick is closed, or the call is not on the callback thread or is in an
+    ///     <see cref="AtmosParallel.Run{TAction}" /> item. In checked mode, a non-finite heat also causes this
+    ///     exception.
     /// </exception>
     public void Conduct(AtmosTransferCell from, AtmosTransferCell to, [Quantity("energy64")] double heat)
     {
@@ -358,8 +360,9 @@ public readonly struct AtmosTransferBatch
     ///     lane, and threads can append to different lanes at the same time.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied or default, or its tick is closed. The call is not on the callback thread, the chunk
-    ///     has a lane, or the batch has a direct Move or <see cref="Vent" />.
+    ///     The batch is applied or default, or its tick is closed. The call is not on the callback thread or is in an
+    ///     <see cref="AtmosParallel.Run{TAction}" /> item, the chunk has a lane, or the batch has a direct Move or
+    ///     <see cref="Vent" />.
     /// </exception>
     public AtmosTransferLane Lane(AtmosSolverChunk source)
     {
@@ -417,8 +420,9 @@ public readonly struct AtmosTransferBatch
     ///             does. A cell that only conducts gets the arithmetic of <see cref="AtmosChunkWriter.ApplyHeat" />.
     ///         </item>
     ///         <item>
-    ///             The revision of each changed chunk or page increases one time. A sleeping chunk wakes when a cell
-    ///             that moves gas changed a stored amount or temperature, in chunk grid order, before the call returns.
+    ///             The revision of each changed chunk or page increases one time. A sleeping chunk queues its wake when
+    ///             a cell that moves gas changed a stored amount or temperature. The wake runs when the stage returns
+    ///             or calls <see cref="AtmosWorldSolverContext.RunQueuedWakes" />.
     ///             A cell that only conducts does not wake its chunk. If a changed chunk stays asleep, it increases
     ///             <see cref="AtmosSolverChunk.SleepStamp" /> one time. An awake chunk keeps its clear-on-wake fields.
     ///             The same test cancels a sleep request of the running stage on the chunk.
@@ -430,10 +434,10 @@ public readonly struct AtmosTransferBatch
     ///     </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The batch is applied or default, its tick is closed, the call is not on the callback thread, or a chunk
-    ///     writer is open on a chunk or page that the batch changes. In checked mode, a repair that is more than
-    ///     rounding also causes this exception, and so does an overdraw that is more than rounding in an
-    ///     <see cref="AtmosOverdraw.Fail" /> batch.
+    ///     The batch is applied or default, its tick is closed, the call is not on the callback thread or is in an
+    ///     <see cref="AtmosParallel.Run{TAction}" /> item, or a chunk writer is open on a chunk or page that the batch
+    ///     changes. In checked mode, a repair that is more than rounding also causes this exception, and so does an
+    ///     overdraw that is more than rounding in an <see cref="AtmosOverdraw.Fail" /> batch.
     /// </exception>
     public AtmosCommitDiagnostics Apply()
     {

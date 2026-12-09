@@ -969,6 +969,217 @@ public sealed class AtmosSolverPipelineAddTests
     }
 
     [Test]
+    public void OnRestored_CannotSetEnabledDuringReplay()
+    {
+        // The replay's restore calls the hook where the live run did not, so the change would leave the stage disabled.
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick();
+        world.Tick();
+        var recording = world.StopRecording();
+        var live = world.ComputeStateHash();
+        var layout = LayoutOf(world);
+
+        PipelineHookSolver.Hook = () => world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
+        AggregateException? thrown;
+        try
+        {
+            // The rollback restore calls the hook again, and the hook throws there too.
+            thrown = Assert.Throws<AggregateException>(() => world.ReplayTo(start, recording));
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                thrown!.InnerExceptions.Select(static exception => exception.Message),
+                Is.EqualTo(Enumerable.Repeat("The solver layout cannot change inside OnRestored.", 2)));
+            Assert.That(LayoutOf(world), Is.EqualTo(layout));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
+        });
+    }
+
+    [Test]
+    public void OnRestored_CannotRegister()
+    {
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        var start = world.CaptureCheckpoint();
+        var layout = LayoutOf(world);
+
+        PipelineHookSolver.Hook = () => world.Solvers.Register("numos-tests/pipeline/hook-registered", static _ => { });
+        AssertRestoreRejectsTheHook(world, start);
+
+        Assert.That(LayoutOf(world), Is.EqualTo(layout));
+    }
+
+    [Test]
+    public void OnRestored_CannotUnregisterAHostStage()
+    {
+        const string host = "numos-tests/pipeline/hook-host";
+        using var world = CreateWorld();
+        world.Solvers.Register(host, static _ => { });
+        world.Solvers.Add<PipelineHookSolver>();
+        var start = world.CaptureCheckpoint();
+        var layout = LayoutOf(world);
+
+        PipelineHookSolver.Hook = () => world.Solvers.Unregister(host);
+        AssertRestoreRejectsTheHook(world, start);
+
+        Assert.That(LayoutOf(world), Is.EqualTo(layout));
+    }
+
+    [Test]
+    public void OnRestored_CannotResetToLayout()
+    {
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        var start = world.CaptureCheckpoint();
+        var layout = LayoutOf(world);
+
+        PipelineHookSolver.Hook = () => world.Solvers.ResetToLayout(NumosLayouts.Legacy);
+        AssertRestoreRejectsTheHook(world, start);
+
+        Assert.That(LayoutOf(world), Is.EqualTo(layout));
+    }
+
+    [Test]
+    public void OnRestored_CanMakeLayoutCallsThatChangeNothing()
+    {
+        // SetEnabled and SetLayout checked the hook before the no-change test, so a call that changed nothing threw
+        // from a hook.
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        var start = world.CaptureCheckpoint();
+        var layout = LayoutOf(world);
+        int interval = world.Solvers.Steps[IndexOf(world.Solvers.Steps, NumosStages.EulerFlow)].Interval;
+        bool[]? results = null;
+
+        PipelineHookSolver.Hook = () => results =
+        [
+            world.Solvers.SetEnabled("numos-tests/pipeline/missing", false),
+            world.Solvers.SetEnabled(NumosStages.EulerFlow, true),
+            world.Solvers.SetInterval("numos-tests/pipeline/missing", 3),
+            world.Solvers.SetInterval(NumosStages.EulerFlow, interval),
+            world.Solvers.Unregister("numos-tests/pipeline/missing"),
+            world.Solvers.Remove<PipelineReuseSolver>(),
+            world.Solvers.SetLayout(world.Solvers.Steps
+                .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
+                .ToArray()),
+        ];
+        try
+        {
+            world.RestoreCheckpoint(start);
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(results, Is.EqualTo(new[] { false, true, false, true, false, false, false }));
+            Assert.That(LayoutOf(world), Is.EqualTo(layout));
+        });
+    }
+
+    [Test]
+    public void OnRestored_ThrowingHookStillLetsTheLaterHooksRun()
+    {
+        // The first hook exception stopped the pass, so the later solvers kept stale transient state.
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        var reuse = world.Solvers.Add<PipelineReuseSolver>(after: PipelineHookSolver.Name);
+        var start = world.CaptureCheckpoint();
+        int restored = reuse.RestoredCount;
+
+        PipelineHookSolver.Hook = static () => throw new InvalidOperationException("hook");
+        try
+        {
+            Assert.That(
+                () => world.RestoreCheckpoint(start),
+                Throws.InvalidOperationException.With.Message.EqualTo("hook"),
+                "one failure goes to the caller as it is");
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+
+        Assert.That(reuse.RestoredCount, Is.EqualTo(restored + 1));
+    }
+
+    [Test]
+    public void OnRestored_TwoThrowingHooksBecomeOneAggregateInPipelineOrder()
+    {
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        world.Solvers.Register(
+            "numos-tests/pipeline/throwing-hook", new PipelineThrowingHookSolver(), after: PipelineHookSolver.Name);
+        var start = world.CaptureCheckpoint();
+
+        PipelineHookSolver.Hook = static () => throw new InvalidOperationException("first");
+        AggregateException? thrown;
+        try
+        {
+            thrown = Assert.Throws<AggregateException>(() => world.RestoreCheckpoint(start));
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+
+        Assert.That(
+            thrown!.InnerExceptions.Select(static exception => exception.Message),
+            Is.EqualTo(new[] { "first", PipelineThrowingHookSolver.Message }));
+    }
+
+    [Test]
+    public void ReplayTo_KeepsTheReplayFailureWhenTheRollbackHookThrows()
+    {
+        // The rollback restore called the hooks again, and the hook's second exception replaced the replay failure.
+        using var world = CreateWorld();
+        world.Solvers.Add<PipelineHookSolver>();
+        var reuse = world.Solvers.Add<PipelineReuseSolver>(after: PipelineHookSolver.Name);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick();
+        world.Tick();
+        var recording = world.StopRecording();
+        var live = world.ComputeStateHash();
+        var layout = LayoutOf(world);
+        int restored = reuse.RestoredCount;
+
+        int calls = 0;
+        PipelineHookSolver.Hook = () => throw new InvalidOperationException($"hook call {++calls}");
+        AggregateException? thrown;
+        try
+        {
+            thrown = Assert.Throws<AggregateException>(() => world.ReplayTo(start, recording));
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(
+                thrown!.InnerExceptions.Select(static exception => exception.Message),
+                Is.EqualTo(new[] { "hook call 1", "hook call 2" }),
+                "the replay failure comes first, then the rollback failure");
+            Assert.That(reuse.RestoredCount, Is.EqualTo(restored + 2), "the later hook runs in both restores");
+            Assert.That(LayoutOf(world), Is.EqualTo(layout));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
+        });
+    }
+
+    [Test]
     public void Register_RejectsTheWorldsCatalogInstance()
     {
         using var world = CreateWorld();
@@ -1007,6 +1218,26 @@ public sealed class AtmosSolverPipelineAddTests
             () => world.Solvers.Register("tests/counter-again", solver),
             Throws.InvalidOperationException.With.Message.Contain("tests/counter"));
         Assert.That(IndexOf(world.Solvers.Steps, "tests/counter-again"), Is.EqualTo(-1));
+    }
+
+    private static void AssertRestoreRejectsTheHook(AtmosWorld world, AtmosWorldCheckpoint checkpoint)
+    {
+        try
+        {
+            Assert.That(
+                () => world.RestoreCheckpoint(checkpoint),
+                Throws.InvalidOperationException.With.Message.EqualTo(
+                    "The solver layout cannot change inside OnRestored."));
+        }
+        finally
+        {
+            PipelineHookSolver.Hook = null;
+        }
+    }
+
+    private static (string Name, bool IsEnabled, int Interval)[] LayoutOf(AtmosWorld world)
+    {
+        return world.Solvers.Steps.Select(static step => (step.Name, step.IsEnabled, step.Interval)).ToArray();
     }
 
     private static AtmosWorld CreateWorld()
@@ -1226,6 +1457,20 @@ public sealed partial class PipelineFuelSolver : IAtmosWorldSolver
     public const string FuelName = "numos-tests/late-gas";
 
     [NumosSerialize] public GasProperties Fuel = TestGases.Create(FuelName);
+
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+}
+
+/// <summary>
+///     Throws <see cref="Message" /> from every <see cref="OnRestored" />.
+/// </summary>
+public sealed class PipelineThrowingHookSolver : IAtmosWorldSolver
+{
+    public const string Message = "second";
+
+    public void OnRestored() => throw new InvalidOperationException(Message);
 
     public void Solve(AtmosWorldSolverContext context)
     {

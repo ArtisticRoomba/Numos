@@ -122,7 +122,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         transfers.Apply();
 
         // Intra-chunk sleep detection cannot see cross-chunk gradients, so each chunk that gave or received gas stays
-        // eligible for the next tick. Apply wakes each sleeping chunk whose stored values changed.
+        // eligible for the next tick. Apply queues a wake for each sleeping chunk whose stored values changed.
         for (int index = 0; index < batchCount; index++)
         {
             PendingTransferBuffer pending = _pendingBuffers[index];

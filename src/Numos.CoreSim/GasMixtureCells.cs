@@ -363,40 +363,4 @@ internal static class GasMixtureCells
             localVoxelIndex,
             CalculateTotals(config, pressurePerMoleKelvin, chunk, localVoxelIndex, temperature));
     }
-
-    /// <summary>
-    ///     Calculates the cached heat capacity, pressure, and vacuum flag again for each allocated cell of a page, each
-    ///     from its own volume.
-    /// </summary>
-    /// <param name="config">The configuration that gives the heat capacities and the temperature fallback.</param>
-    /// <param name="page">The page. Its active-air index lists the allocated cells.</param>
-    /// <param name="volumes">The volume of each cell of the page, indexed by cell.</param>
-    internal static void RefreshPage(AtmosConfigSnapshot config, AtmosChunk page, CubicMetre[] volumes)
-    {
-        for (int active = 0; active < page.ActiveAirCount; active++)
-        {
-            ushort cell = page.ActiveAirIndices[active];
-            PascalPerMoleKelvin pressurePerMoleKelvin = AtmosPhysicalConstants.MolarGasConstant / volumes[cell];
-            RefreshCaches(config, pressurePerMoleKelvin, page, cell);
-        }
-    }
-
-    /// <summary>
-    ///     Recomputes the cached heat capacity, pressure, and vacuum flag from a voxel's moles and temperature.
-    /// </summary>
-    internal static void RefreshCaches(
-        AtmosConfigSnapshot config,
-        PascalPerMoleKelvin pressurePerMoleKelvin,
-        AtmosChunk chunk,
-        ushort localVoxelIndex)
-    {
-        Pascal pressure = AtmosSolverMath.CalculatePressureAtVoxel(
-            config, pressurePerMoleKelvin, chunk, localVoxelIndex);
-
-        chunk.TotalPressure[localVoxelIndex] = pressure;
-        chunk.TotalHeatCapacity[localVoxelIndex] =
-            AtmosSolverMath.CalculateHeatCapacityAtVoxel(config, chunk, localVoxelIndex);
-
-        chunk.IsVacuum[localVoxelIndex] = pressure <= 0f;
-    }
 }

@@ -806,6 +806,55 @@ public sealed class AtmosTransferBatchTests
         Assert.That(() => world.Tick(), Throws.InvalidOperationException.With.Message.Contains(StageName));
     }
 
+    /// <summary>
+    ///     <see cref="AtmosTransferBatch.Lane(AtmosSolverChunk)" /> and <see cref="AtmosTransferBatch.Apply" /> throw
+    ///     in every <see cref="AtmosParallel.Run{TAction}" /> item, also in one that runs on the callback thread. With
+    ///     one worker, every item runs there.
+    /// </summary>
+    [TestCase(1)]
+    [TestCase(4)]
+    public void LaneAndApplyInAnItem_Throw(int workerCount)
+    {
+        using var workers = new AtmosWorkerCountScope(workerCount);
+        using var world = CreateWorld(out var first, out _, out _);
+        int thrown = 0;
+        world.Solvers.Register(
+            StageName,
+            context =>
+            {
+                AtmosTransferBatch transfers = context.BeginTransfers();
+                AtmosParallel.Run(
+                    FirstChunks,
+                    new OpenLaneAndApply(transfers, context.Chunks(first), () => Interlocked.Increment(ref thrown)));
+                transfers.Apply();
+            });
+
+        world.Tick();
+
+        Assert.That(thrown, Is.EqualTo(2 * FirstChunks));
+    }
+
+    /// <summary>
+    ///     <see cref="AtmosWorldSolverContext.BeginTransfers" /> throws in every
+    ///     <see cref="AtmosParallel.Run{TAction}" /> item, also in one that runs on the callback thread.
+    /// </summary>
+    [TestCase(1)]
+    [TestCase(4)]
+    public void BeginTransfersInAnItem_Throws(int workerCount)
+    {
+        using var workers = new AtmosWorkerCountScope(workerCount);
+        using var world = CreateWorld(out _, out _, out _);
+        int thrown = 0;
+        world.Solvers.Register(
+            StageName,
+            context => AtmosParallel.Run(
+                FirstChunks, new BeginInAnItem(context, () => Interlocked.Increment(ref thrown))));
+
+        world.Tick();
+
+        Assert.That(thrown, Is.EqualTo(FirstChunks));
+    }
+
     private const ushort SolidVoxel = 63;
 
     /// <summary>
@@ -1111,6 +1160,45 @@ public sealed class AtmosTransferBatchTests
             }
 
             return new TransferPlan(lanes);
+        }
+    }
+
+    private readonly struct BeginInAnItem(AtmosWorldSolverContext context, Action onThrow) : IAtmosParallelAction
+    {
+        public void Invoke(int index)
+        {
+            try
+            {
+                context.BeginTransfers().Apply();
+            }
+            catch (InvalidOperationException exception) when (exception.Message.Contains("outside a parallel phase"))
+            {
+                onThrow();
+            }
+        }
+    }
+
+    private readonly struct OpenLaneAndApply(AtmosTransferBatch transfers, AtmosSolverChunks chunks, Action onThrow)
+        : IAtmosParallelAction
+    {
+        public void Invoke(int index)
+        {
+            AtmosTransferBatch batch = transfers;
+            AtmosSolverChunk chunk = chunks[index];
+            Catch(() => batch.Lane(chunk), onThrow);
+            Catch(() => batch.Apply(), onThrow);
+        }
+
+        private static void Catch(Action action, Action onThrow)
+        {
+            try
+            {
+                action();
+            }
+            catch (InvalidOperationException exception) when (exception.Message.Contains("outside a parallel phase"))
+            {
+                onThrow();
+            }
         }
     }
 }

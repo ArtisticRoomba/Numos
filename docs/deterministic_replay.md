@@ -645,8 +645,10 @@ existing simulation objects and host integrations, clears transient solver state
 swap, a restore holds the old and the new storage at the same time.
 
 Last, restore visits every `IAtmosWorldSolver` in the pipeline, enabled or not. It resets the solver's `[NumosScratch]`
-members and then calls `OnRestored()`. The hook therefore sees time, configuration, and topology already restored. An
-exception from that hook propagates with the restored state already in place.
+members and then calls `OnRestored()`. The hook therefore sees time, configuration, and topology already restored. A
+hook that throws does not stop the pass, so each later solver still resets its transient state. The exception then
+propagates with the restored state already in place. When two or more hooks throw, the caller gets one
+`AggregateException` in pipeline order.
 
 Address-only `AtmosChunkHandle` values can still identify the same chunk positions after restore. Voxel mixture objects
 are bound to a chunk generation and become stale, so reacquire them from the simulation.
@@ -674,7 +676,9 @@ After validation, replay follows this order:
 
 If an operation, a solver, or dependency injection throws, Numos restores the world state from before the `ReplayTo`
 call (calling `OnRestored()` again) and propagates the exception. Each catalog stage comes back with the same
-instance. Numos cannot undo side effects in host code.
+instance. Numos cannot undo side effects in host code. If that restore throws too, the caller gets an
+`AggregateException` that holds the replay failure first and the restore failure second. A hook that throws on every
+restore causes this, because the rollback calls it again.
 
 A replay keeps each catalog stage's instance, so a reference from `Add<T>` stays valid. The restore of the starting
 checkpoint removes a stage that the checkpoint lacks, and the world keeps its instance. A recorded layout operation that
@@ -684,9 +688,12 @@ Each catalog stage that a layout inserts gets its scratch reset and `OnRestored(
 The live `Add<T>` and a replay in the same or a new world therefore make the same hook calls. This is true for each
 stage that a layout operation inserts. The restore at the start of a replay calls the hook on its own.
 
-`OnRestored()` resets the solver's own transient state and must not change world state. A layout change from the hook
-throws `InvalidOperationException`, because replay rejects a layout change outside a tick. Numos reads the constructor
-state with the gas registry in effect at the insert. A kept instance and a new one therefore fail or succeed together.
+`OnRestored()` resets the solver's own transient state and must not change world state. Each `world.Solvers` call that
+changes the layout, including `SetEnabled`, `Register` and `Unregister`, throws `InvalidOperationException` from the
+hook. The restore at the start of a replay calls the hooks where the live run did not, so a change from a hook would
+leave the replay on a different layout. A call that names no stage or changes nothing returns as usual. Numos reads
+the constructor state with the gas registry in effect at the insert. A kept instance and a new one therefore fail or
+succeed together.
 
 A custom solver that drives damage, audio, spawning, telemetry, or similar host effects emits events through
 `context.Emit` (see "Tell the host about something" in `using.md`). Replayed ticks deliver only to `Always`

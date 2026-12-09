@@ -258,6 +258,11 @@ public sealed class AtmosWorldReplayTimeline
     /// </exception>
     /// <exception cref="ObjectDisposedException"><paramref name="world" /> has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken" /> requests cancellation.</exception>
+    /// <exception cref="AggregateException">
+    ///     A replay step failed, and the restore of the state before that step threw too. The replay failure comes
+    ///     first, then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every
+    ///     restore causes this.
+    /// </exception>
     public static AtmosWorldReplayTimeline Import(
         AtmosWorld world,
         AtmosWorldReplayArchive archive,
@@ -306,6 +311,11 @@ public sealed class AtmosWorldReplayTimeline
     /// <exception cref="InvalidDataException">A reference digest does not match reconstructed state.</exception>
     /// <exception cref="ObjectDisposedException"><paramref name="world" /> has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken" /> requests cancellation.</exception>
+    /// <exception cref="AggregateException">
+    ///     A replay step failed, and the restore of the state before that step threw too. The replay failure comes
+    ///     first, then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every
+    ///     restore causes this.
+    /// </exception>
     public static AtmosWorldReplayTimeline Restore(
         AtmosWorld world,
         AtmosWorldReplayArchive archive,
@@ -439,6 +449,11 @@ public sealed class AtmosWorldReplayTimeline
     /// <exception cref="InvalidOperationException">
     ///     The observed world's recording state was changed outside this timeline, or replay cannot begin.
     /// </exception>
+    /// <exception cref="AggregateException">
+    ///     The replay failed, and the restore of the state before the seek threw too. The replay failure comes first,
+    ///     then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every restore
+    ///     causes this.
+    /// </exception>
     public AtmosWorldReplayResult SeekTick(ulong tick)
     {
         if (tick < Start.Tick || tick > Head.Tick)
@@ -466,6 +481,11 @@ public sealed class AtmosWorldReplayTimeline
     /// <exception cref="ObjectDisposedException">The observed world has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     The observed world's recording state was changed outside this timeline, or replay cannot begin.
+    /// </exception>
+    /// <exception cref="AggregateException">
+    ///     The replay failed, and the restore of the state before the seek threw too. The replay failure comes first,
+    ///     then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every restore
+    ///     causes this.
     /// </exception>
     public AtmosWorldReplayResult SeekPosition(AtmosTimelinePosition target)
     {

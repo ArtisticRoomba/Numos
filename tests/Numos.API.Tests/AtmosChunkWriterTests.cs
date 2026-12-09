@@ -429,10 +429,10 @@ public sealed class AtmosChunkWriterTests
 
         world.Tick();
 
-        // A wake from a worker waits for the end of the stage. One on the tick thread runs at once.
+        // The wake waits for the end of the stage on every thread.
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(awakeInStage, Is.EqualTo(!onWorker));
+            Assert.That(awakeInStage, Is.False);
             Assert.That(ChunkReadback.Read(simulation, handle).IsAwake, Is.True);
         }
     }
@@ -548,16 +548,19 @@ public sealed class AtmosChunkWriterTests
     }
 
     /// <summary>
-    ///     A writer completed on a worker queues the wake of its sleeping chunk, and the outermost
-    ///     <see cref="AtmosParallel.Run{TAction}" /> runs it before it returns.
+    ///     A writer completed on a worker queues the wake of its sleeping chunk. The chunk stays asleep after the
+    ///     <see cref="AtmosParallel.Run{TAction}" /> phase, as after a serial loop, and
+    ///     <see cref="AtmosWorldSolverContext.RunQueuedWakes" /> wakes it. The bug: the end of the phase ran the queue,
+    ///     so a phase and a serial loop left different chunks awake.
     /// </summary>
     [Test]
-    public void AtmosParallelRun_WakesAChunkThatAWorkerChangedBeforeItReturns()
+    public void AWakeQueuedInAPhase_WaitsForRunQueuedWakes()
     {
         using var world = CreateWorld(out var simulation, out var handle);
         simulation.SleepChunk(handle);
         bool awakeInsideThePhase = true;
-        bool awakeAfterThePhase = false;
+        bool awakeAfterThePhase = true;
+        bool awakeAfterTheRun = false;
         world.Solvers.Register(
             StageName,
             context =>
@@ -571,6 +574,8 @@ public sealed class AtmosChunkWriterTests
                     awakeInsideThePhase = chunk.IsAwake;
                 }));
                 awakeAfterThePhase = chunk.IsAwake;
+                context.RunQueuedWakes();
+                awakeAfterTheRun = chunk.IsAwake;
             });
 
         world.Tick();
@@ -578,7 +583,8 @@ public sealed class AtmosChunkWriterTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(awakeInsideThePhase, Is.False);
-            Assert.That(awakeAfterThePhase, Is.True);
+            Assert.That(awakeAfterThePhase, Is.False);
+            Assert.That(awakeAfterTheRun, Is.True);
         }
     }
 

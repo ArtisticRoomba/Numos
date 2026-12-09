@@ -485,7 +485,7 @@ internal sealed class EulerFlowSolver
     /// </remarks>
     private void Activate(TransportChunk chunk, EulerStageContext context)
     {
-        chunk.Solver.RequestWake();
+        chunk.Solver.Wake();
 
         EulerChunkWorkspace workspace = TakeFromPool(chunk);
         workspace.Attach(chunk);
