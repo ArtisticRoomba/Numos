@@ -11,6 +11,7 @@ namespace Numos.Solvers.Tests.Euler;
 ///     the tube in one chunk), activation of inactive neighbours before and during a tick, and sleep across a face.
 /// </summary>
 [TestFixture]
+[NonParallelizable]
 public sealed class EulerCrossChunkTests
 {
     private const int Length = 100;

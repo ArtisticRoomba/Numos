@@ -1176,7 +1176,7 @@ internal sealed partial class AtmosKernel
         {
             var chunk = GetChunk(position);
             ValidateVoxelIndex(chunk, localVoxelIndex);
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             chunk.Temperature[localVoxelIndex] = temperature;
             chunk.TotalPressure[localVoxelIndex] =
                 AtmosSolverMath.CalculatePressureAtVoxel(_config, chunk, localVoxelIndex);
@@ -1232,7 +1232,7 @@ internal sealed partial class AtmosKernel
             if (!VoxelClassification.IsAirRoom(classification))
                 return;
 
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             HostGasInjection.Inject(chunk, localVoxelIndex, gasId, moles, temperature, _config);
             if (ShouldRecord) RecordOperation(new AddGasToVoxelOperation(position, localVoxelIndex, gasId, moles, temperature));
         }
@@ -1295,7 +1295,7 @@ internal sealed partial class AtmosKernel
             if (!VoxelClassification.IsAirRoom(classification))
                 return;
 
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             HostGasInjection.Vent(chunk, localVoxelIndex, gasId, moles, temperature, _config);
             if (ShouldRecord) RecordOperation(new VentGasToVoxelOperation(position, localVoxelIndex, gasId, moles, temperature));
         }

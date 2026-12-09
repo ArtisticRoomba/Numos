@@ -27,7 +27,9 @@ reference. [Test a custom solver](using.md#test-a-custom-solver) describes the c
 
 `Numos.Solvers.Tests` uses no engine internals. It sets the process-wide worker limit and layout catalog through
 `AtmosWorkerCountScope` and `AtmosSolverLayoutCatalogScope` from `Numos.Testing`, the same as a mod's tests would. A
-fixture that uses either scope is `[NonParallelizable]`. Tests of `Numos.CoreSim` internals, such as the two loops of
+fixture that uses either scope is `[NonParallelizable]`. The project runs its fixtures in parallel, one NUnit worker per CPU
+thread (`AssemblyInfo.cs`), so a fixture that changes any other process-wide state, such as the `HllcFluxVector` and
+`EulerCellKernel` switches, the `EulerFlowSolver` test hooks or the GC counters, is `[NonParallelizable]` too. Tests of `Numos.CoreSim` internals, such as the two loops of
 the chunk writer, live in `Numos.CoreSim.Tests` and `Numos.CoreSim.IntegrationTests`.
 
 `Numos.Solvers` keeps copies of a few small engine helpers (`GapTime`, `DivideRoundUp`, the grains per worker, and the

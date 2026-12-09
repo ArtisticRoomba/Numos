@@ -214,7 +214,7 @@ internal sealed partial class AtmosKernel
         {
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
             GasMixtureCells.ValidateGasVoxel(chunk, localVoxelIndex);
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             chunk.Temperature[localVoxelIndex] = temperature;
             chunk.TotalPressure[localVoxelIndex] = AtmosSolverMath.CalculatePressureAtVoxel(_config, chunk, localVoxelIndex);
             chunk.MarkChanged();
@@ -245,7 +245,7 @@ internal sealed partial class AtmosKernel
                 gasId,
                 moles);
 
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             RecordVoxelMixture(chunk, localVoxelIndex);
         }
     }
@@ -273,7 +273,7 @@ internal sealed partial class AtmosKernel
                 gasId,
                 deltaMoles);
 
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             RecordVoxelMixture(chunk, localVoxelIndex);
         }
     }
@@ -304,7 +304,7 @@ internal sealed partial class AtmosKernel
                 moles,
                 temperature);
 
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             RecordVoxelMixture(chunk, localVoxelIndex);
         }
     }
@@ -321,7 +321,7 @@ internal sealed partial class AtmosKernel
         {
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
             GasMixtureCells.Clear(chunk, localVoxelIndex);
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             RecordVoxelMixture(chunk, localVoxelIndex);
         }
     }
@@ -374,7 +374,7 @@ internal sealed partial class AtmosKernel
                 temperature,
                 gases);
 
-            chunk.Wake();
+            chunk.WakeForStateWrite();
             RecordVoxelMixture(chunk, localVoxelIndex);
         }
     }

@@ -11,6 +11,7 @@ namespace Numos.Solvers.Tests.Euler;
 ///     The Euler stage's behaviour at rest, next to void, and around trace amounts of gas.
 /// </summary>
 [TestFixture]
+[NonParallelizable]
 public sealed class EulerRestAndDrainTests
 {
     private const float Temperature = 293f;

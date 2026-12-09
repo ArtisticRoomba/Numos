@@ -740,6 +740,28 @@ internal class AtmosChunk
             Wake();
     }
 
+    /// <summary>
+    ///     Wakes the chunk for a gas or temperature write and marks it changed. An awake chunk resets its clear-on-wake
+    ///     fields and keeps its active-air index.
+    /// </summary>
+    /// <remarks>
+    ///     The active-air index changes only when a chunk wakes from sleep or a voxel changes classification, and a
+    ///     classification edit rebuilds the index itself through <c>AtmosKernel.RebuildActiveTopology</c>. A write
+    ///     that changes <see cref="VoxelRoomMap" /> must not use this method. A host that fills an awake chunk one voxel
+    ///     at a time does not scan the chunk on each write.
+    /// </remarks>
+    internal void WakeForStateWrite()
+    {
+        if (!IsAwake)
+        {
+            Wake();
+            return;
+        }
+
+        ClearFieldsOnWake();
+        MarkChanged();
+    }
+
     private void ClearFieldsOnWake()
     {
         SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);

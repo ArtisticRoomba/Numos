@@ -12,6 +12,7 @@ namespace Numos.Solvers.Tests.Euler;
 ///     just went to sleep.
 /// </summary>
 [TestFixture]
+[Parallelizable(ParallelScope.All)]
 public sealed class EulerRoomSleepTests
 {
     private const int ChunkSize = 8;

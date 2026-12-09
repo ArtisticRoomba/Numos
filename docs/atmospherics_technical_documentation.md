@@ -197,7 +197,9 @@ phase-change temperature. Every energy update stores a finite, positive temperat
 
 **Active air list.** Physics loops iterate the dense `ActiveAirIndices` list rather than every voxel. Waking a chunk
 rebuilds the list by scanning all `VoxelCount` entries and keeping every non-solid, non-void voxel. The rebuild is
-O(`VoxelCount`), or 4,096 entries for a default chunk. All later work is proportional to the active list.
+O(`VoxelCount`), or 4,096 entries for a default chunk. A host gas or temperature write to an awake chunk keeps the
+list, because only a classification change or a wake from sleep changes it. All later work is proportional to the
+active list.
 
 ### 3.2 Gas channels: one array per gas
 
