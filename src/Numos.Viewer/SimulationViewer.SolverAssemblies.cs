@@ -1,6 +1,6 @@
 using System.Numerics;
 using ImGuiNET;
-using NativeFileDialogNET;
+using NativeFileDialogs.Net;
 using Numos.Viewer.Ui;
 using Numos.Workbench;
 
@@ -113,10 +113,6 @@ public partial class SimulationViewer
     {
         try
         {
-            using var dialog = folder
-                ? new NativeFileDialog().SelectFolder()
-                : new NativeFileDialog().SelectFile().AddFilter(Locale.GetString("load-solvers-filter-name"), "dll");
-
             string? initialDirectory = null;
             if (!string.IsNullOrWhiteSpace(_solverAssemblyPath))
             {
@@ -124,11 +120,14 @@ public partial class SimulationViewer
                 initialDirectory = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath);
             }
 
-            var result = dialog.Open(out string? path, initialDirectory);
-            if (result == DialogResult.Cancel)
+            string? path;
+            var result = folder
+                ? FileDialogs.PickFolder(out path, initialDirectory)
+                : FileDialogs.OpenFile(out path, Locale.GetString("load-solvers-filter-name"), "dll", initialDirectory);
+            if (result == NfdStatus.Cancelled)
                 return;
 
-            if (result == DialogResult.Error || string.IsNullOrWhiteSpace(path))
+            if (string.IsNullOrWhiteSpace(path))
             {
                 _solverAssemblyFeedback = new FeedbackLines([Locale.GetString("replay-file-open-dialog-error")], true);
                 return;

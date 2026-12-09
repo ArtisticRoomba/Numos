@@ -1,6 +1,6 @@
 using System.Numerics;
 using ImGuiNET;
-using NativeFileDialogNET;
+using NativeFileDialogs.Net;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Serialization;
@@ -52,16 +52,16 @@ public partial class SimulationViewer
     {
         try
         {
-            using var dialog = new NativeFileDialog()
-                .SelectFile()
-                .AddFilter(Locale.GetString("replay-file-filter-name"), "numos");
-
             string? initialDirectory = GetReplayOpenDirectory();
-            var result = dialog.Open(out string? path, initialDirectory);
-            if (result == DialogResult.Cancel)
+            var result = FileDialogs.OpenFile(
+                out string? path,
+                Locale.GetString("replay-file-filter-name"),
+                "numos",
+                initialDirectory);
+            if (result == NfdStatus.Cancelled)
                 return;
 
-            if (result == DialogResult.Error || string.IsNullOrWhiteSpace(path))
+            if (string.IsNullOrWhiteSpace(path))
             {
                 SetReplayFileError(Locale.GetString("replay-file-open-dialog-select-error"));
                 _requestOpenReplayModal = true;
@@ -107,18 +107,19 @@ public partial class SimulationViewer
     {
         try
         {
-            using var dialog = new NativeFileDialog()
-                .SaveFile()
-                .AddFilter(Locale.GetString("replay-file-filter-name"), "numos");
-
             string fullPath = Path.GetFullPath(_replaySavePath);
             string? initialDirectory = Path.GetDirectoryName(fullPath);
             string suggestedName = Path.GetFileName(fullPath);
-            var result = dialog.Open(out string? path, initialDirectory, suggestedName);
-            if (result == DialogResult.Cancel)
+            var result = FileDialogs.SaveFile(
+                out string? path,
+                Locale.GetString("replay-file-filter-name"),
+                "numos",
+                initialDirectory,
+                suggestedName);
+            if (result == NfdStatus.Cancelled)
                 return;
 
-            if (result == DialogResult.Error || string.IsNullOrWhiteSpace(path))
+            if (string.IsNullOrWhiteSpace(path))
             {
                 SetReplayFileError(Locale.GetString("replay-file-save-dialog-select-error"));
                 _requestSaveReplayModal = true;
