@@ -54,8 +54,16 @@ public readonly record struct VoxelFaceData(int Classification, VoxelFaces Block
     ///     Gets <see langword="true" /> if the voxel is air, that is, not solid and not void. Only air voxels accept
     ///     blocked faces and permeability edits.
     /// </summary>
-    public bool IsAir =>
-        Classification != VoxelClassification.RoomSolid && Classification != VoxelClassification.RoomVoid;
+    public bool IsAir => IsAirRoom(Classification);
+
+    /// <summary>
+    ///     Returns <see langword="true" /> if a voxel with this room id is air, that is, not solid and not void.
+    /// </summary>
+    /// <param name="classification">The voxel's room id.</param>
+    public static bool IsAirRoom(int classification)
+    {
+        return classification != VoxelClassification.RoomSolid && classification != VoxelClassification.RoomVoid;
+    }
 }
 
 public sealed partial class WorkbenchSession

@@ -32,6 +32,7 @@ public partial class SimulationViewer
     private (VoxelAddress Address, AtmosSimulationId Simulation, AtmosChunkVersion Version)? _faceStateKey;
     private VoxelFaceState? _faceState;
     private bool _faceStateInFlight;
+    private Func<FaceSelectionSummary?>? _selectedFaceSummarySource;
 
     private void Update3DPicking()
     {
@@ -58,6 +59,10 @@ public partial class SimulationViewer
         RebuildHighlights();
     }
 
+    /// <summary>
+    ///     Draws the tooltip of the voxel under the pointer in the 3D view: what Paint Faces would do to it while that
+    ///     tool is active, and its full details otherwise.
+    /// </summary>
     private void Render3DVoxelTooltip()
     {
         if (_viewport is not { IsHovered: true } ||
@@ -71,8 +76,85 @@ public partial class SimulationViewer
         ImGui.BeginTooltip();
         ImGui.TextUnformatted(Locale.GetString("three-d-voxel"));
         ImGui.Separator();
-        DrawCellSelectionDetails(_hovered3DCell.Value);
+        if (_voxelEditTool == VoxelEditTool.PaintFaces)
+            DrawPaintFacesPreview(_hovered3DCell.Value);
+        else
+            DrawCellSelectionDetails(_hovered3DCell.Value);
+
         ImGui.EndTooltip();
+    }
+
+    /// <summary>
+    ///     Draws the cell coordinates and the Paint Faces summary, then the voxel's mask now and after a paint. A solid
+    ///     or void voxel gets one line instead, because painting skips it.
+    /// </summary>
+    /// <param name="address">The voxel under the pointer.</param>
+    private void DrawPaintFacesPreview(VoxelAddress address)
+    {
+        ImGui.TextUnformatted(FormatCellCoordinates(address));
+        ImGui.SameLine();
+        ImGuiExtensions.TextColoredUnformatted(
+            ViewerTheme.SecondaryText,
+            VoxelFacePicker.FormatSummary(_voxelBlockedFacesDraft, _blockedFacesEditMode));
+
+        if (!TryReadVoxelFaces(address, out var faces, out bool isAir))
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("details-unavailable-revision"));
+        else if (!isAir)
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("faces-preview-solid-or-void"));
+        else
+            VoxelFacePicker.DrawPaintPreview(faces, _voxelBlockedFacesDraft, _blockedFacesEditMode);
+    }
+
+    /// <summary>
+    ///     Builds the face summary of the selected air voxels for the picker popup. It leaves out a selected voxel whose
+    ///     snapshot it cannot read yet.
+    /// </summary>
+    private FaceSelectionSummary? GetSelectedFaceSummary()
+    {
+        return _selectedCells.Count == 0 ? null : FaceSelectionSummary.From(EnumerateSelectedAirFaces());
+    }
+
+    private IEnumerable<VoxelFaces> EnumerateSelectedAirFaces()
+    {
+        foreach (var address in _selectedCells)
+        {
+            if (TryReadVoxelFaces(address, out var faces, out bool isAir) && isAir)
+                yield return faces;
+        }
+    }
+
+    /// <summary>
+    ///     Reads a voxel's own mask and whether it is air from the active simulation's snapshot.
+    /// </summary>
+    /// <param name="address">The voxel.</param>
+    /// <param name="faces">The voxel's own mask.</param>
+    /// <param name="isAir">
+    ///     <see langword="true" /> unless the voxel is solid or void, by <see cref="VoxelFaceData.IsAirRoom" />.
+    /// </param>
+    /// <returns>
+    ///     <see langword="false" /> when the chunk is gone or its snapshot lacks the classification or the masks.
+    /// </returns>
+    private bool TryReadVoxelFaces(VoxelAddress address, out VoxelFaces faces, out bool isAir)
+    {
+        const AtmosChunkSnapshotFields required =
+            AtmosChunkSnapshotFields.VoxelClassification | AtmosChunkSnapshotFields.BlockedFaces;
+
+        faces = VoxelFaces.None;
+        isAir = false;
+        if (_simulation == null ||
+            !_simulation.Snapshots.TryGetValue(address.Chunk.Position, out var chunk) ||
+            chunk.Version.Generation != address.Chunk.Generation ||
+            !chunk.HasFields(required) ||
+            address.LocalIndex >= chunk.VoxelRoomMap.Length)
+        {
+            return false;
+        }
+
+        isAir = VoxelFaceData.IsAirRoom(chunk.VoxelRoomMap[address.LocalIndex]);
+        if (chunk.BlockedFaces is { Length: > 0 } masks)
+            faces = masks[address.LocalIndex];
+
+        return true;
     }
 
     private VoxelAddress? Pick3DVoxel(SimulationViewport viewport)

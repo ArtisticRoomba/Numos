@@ -10,52 +10,6 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     /// <summary>
-    ///     Draws one checkbox for each face in slot order, then the All and None buttons.
-    /// </summary>
-    /// <param name="id">The ImGui id prefix.</param>
-    /// <param name="faces">The draft to edit.</param>
-    /// <param name="wrap">
-    ///     Puts the checkboxes in two rows of three, and puts the buttons on the next line when there is no space for
-    ///     them, for a narrow pane.
-    /// </param>
-    /// <returns><see langword="true" /> when the draft changed.</returns>
-    private static bool DrawBlockedFacesDraft(string id, ref VoxelFaces faces, bool wrap = false)
-    {
-        bool changed = false;
-        for (int slot = 0; slot < VoxelFaceLabels.Faces.Count; slot++)
-        {
-            var (face, label) = VoxelFaceLabels.Faces[slot];
-            if (slot > 0 && !(wrap && slot == 3))
-                ImGui.SameLine();
-
-            bool blocked = (faces & face) != 0;
-            if (ImGui.Checkbox($"{label}##{id}-{slot}", ref blocked))
-            {
-                faces = blocked ? faces | face : faces & ~face;
-                changed = true;
-            }
-        }
-
-        string all = Locale.GetString("faces-all");
-        SameLineIf(!wrap || FitsOnLine(ButtonWidth(all)));
-        if (ImGui.Button($"{all}##{id}-all"))
-        {
-            faces = VoxelFaces.All;
-            changed = true;
-        }
-
-        string none = Locale.GetString("faces-none");
-        SameLineIf(!wrap || FitsOnLine(ButtonWidth(none)));
-        if (ImGui.Button($"{none}##{id}-none"))
-        {
-            faces = VoxelFaces.None;
-            changed = true;
-        }
-
-        return changed;
-    }
-
-    /// <summary>
     ///     Draws a button after the last item when there is space for it on that line, or on the next line when there
     ///     is no space.
     /// </summary>
@@ -90,57 +44,6 @@ public partial class SimulationViewer
     private static float ButtonWidth(string label)
     {
         return ImGui.CalcTextSize(label, true).X + ImGui.GetStyle().FramePadding.X * 2f;
-    }
-
-    /// <summary>
-    ///     Draws the Set/Block/Unblock combo of the face tools.
-    /// </summary>
-    /// <returns><see langword="true" /> when the mode changed.</returns>
-    private bool DrawBlockedFacesModeCombo(string id, float width)
-    {
-        bool changed = false;
-        ImGui.SetNextItemWidth(width);
-        if (ImGui.BeginCombo(id, GetBlockedFacesModeLabel(_blockedFacesEditMode)))
-        {
-            foreach (var mode in Enum.GetValues<BlockedFacesEditMode>())
-            {
-                bool selected = mode == _blockedFacesEditMode;
-                if (ImGui.Selectable(GetBlockedFacesModeLabel(mode), selected))
-                {
-                    _blockedFacesEditMode = mode;
-                    changed = true;
-                }
-
-                ImGuiExtensions.ItemTooltip(GetBlockedFacesModeTooltip(mode));
-                if (selected)
-                    ImGui.SetItemDefaultFocus();
-            }
-
-            ImGui.EndCombo();
-        }
-
-        ImGuiExtensions.ItemTooltip(Locale.GetString("blocked-faces-mode-tooltip"));
-        return changed;
-    }
-
-    private static string GetBlockedFacesModeLabel(BlockedFacesEditMode mode)
-    {
-        return mode switch
-        {
-            BlockedFacesEditMode.Block => Locale.GetString("faces-mode-block"),
-            BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock"),
-            _ => Locale.GetString("faces-mode-set")
-        };
-    }
-
-    private static string GetBlockedFacesModeTooltip(BlockedFacesEditMode mode)
-    {
-        return mode switch
-        {
-            BlockedFacesEditMode.Block => Locale.GetString("faces-mode-block-tooltip"),
-            BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock-tooltip"),
-            _ => Locale.GetString("faces-mode-set-tooltip")
-        };
     }
 
     /// <summary>
@@ -195,7 +98,7 @@ public partial class SimulationViewer
         var draft = _document.Chunk;
         ImGui.SeparatorText(Locale.GetString("chunk-faces-section"));
         ImGui.BeginDisabled(inspecting);
-        if (DrawBlockedFacesDraft("chunk-faces", ref draft.ToolBlockedFaces, wrap: true))
+        if (DrawChunkFacesDraft(ref draft.ToolBlockedFaces))
             _document.ChunkFeedback = null;
 
         if (ImGui.Button(Locale.GetString("fill-chunk-faces")))
@@ -221,6 +124,31 @@ public partial class SimulationViewer
             FillProjectChunkPermeability(chunk, VoxelPermeability.Open);
 
         ImGui.EndDisabled();
+    }
+
+    /// <summary>
+    ///     Draws the net for the chunk faces draft, with the All, None and Invert buttons in a column to its right when
+    ///     the column fits, or in a row under it.
+    /// </summary>
+    /// <returns><see langword="true" /> when the draft changed.</returns>
+    private static bool DrawChunkFacesDraft(ref VoxelFaces faces)
+    {
+        bool changed = VoxelFacePicker.DrawNet("chunk-faces", ref faces, mode: null);
+        var style = ImGui.GetStyle();
+        float column = 0f;
+        foreach (string key in (ReadOnlySpan<string>)["faces-all", "faces-none", "faces-invert"])
+            column = MathF.Max(column, ImGui.CalcTextSize(Locale.GetString(key)).X);
+
+        bool vertical = FitsOnLine(column + style.FramePadding.X * 2f);
+        SameLineIf(vertical);
+        if (vertical)
+            ImGui.BeginGroup();
+
+        changed |= VoxelFacePicker.DrawQuickButtons("chunk-faces-quick", ref faces, vertical);
+        if (vertical)
+            ImGui.EndGroup();
+
+        return changed;
     }
 
     /// <summary>

@@ -22,14 +22,6 @@ public sealed class VoxelFaceLabelsTests
             Assert.That(VoxelFaceLabels.Faces[slot].Face, Is.EqualTo(VoxelFaceDirections.FromSlot(slot)), $"slot {slot}");
     }
 
-    [Test]
-    public void FormatFactors_PairsEachFactorWithItsFace()
-    {
-        Assert.That(
-            VoxelFaceLabels.FormatFactors([0f, 0.4f, 1f, 1f, 0.18181818f, 1f]),
-            Is.EqualTo("-X 0.00, +X 0.40, -Y 1.00, +Y 1.00, -Z 0.18, +Z 1.00"));
-    }
-
     [TestCase(1f, "1")]
     [TestCase(0.02f, "0.02")]
     [TestCase(0.001f, "0.001")]

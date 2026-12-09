@@ -1312,6 +1312,10 @@ public partial class SimulationViewer
         }
     }
 
+    /// <summary>
+    ///     Draws the tooltip of the voxel under the pointer in the slice view: what Paint Faces would do to it while
+    ///     that tool is active, and its full details otherwise.
+    /// </summary>
     private void RenderSliceCellTooltip()
     {
         if (_sliceViewport is not { IsHovered: true } || !_hoveredSliceCell.HasValue)
@@ -1320,10 +1324,17 @@ public partial class SimulationViewer
         ImGui.BeginTooltip();
         ImGui.TextUnformatted(Locale.GetString("slice-cell-2d"));
         ImGui.Separator();
-        DrawCellSelectionDetails(
-            _hoveredSliceCell.Value.Address,
-            _hoveredSliceCell.Value.U + (_sliceDrawData?.OriginU ?? 0),
-            _hoveredSliceCell.Value.V + (_sliceDrawData?.OriginV ?? 0));
+        if (_voxelEditTool == VoxelEditTool.PaintFaces)
+        {
+            DrawPaintFacesPreview(_hoveredSliceCell.Value.Address);
+        }
+        else
+        {
+            DrawCellSelectionDetails(
+                _hoveredSliceCell.Value.Address,
+                _hoveredSliceCell.Value.U + (_sliceDrawData?.OriginU ?? 0),
+                _hoveredSliceCell.Value.V + (_sliceDrawData?.OriginV ?? 0));
+        }
 
         ImGui.EndTooltip();
     }
@@ -1392,10 +1403,13 @@ public partial class SimulationViewer
 
                     ImGuiExtensions.DefinitionRow(Locale.GetString("primary-gas"), FormatGas(summary.PrimaryGasId));
                     ImGuiExtensions.DefinitionRow(Locale.GetString("room"), FormatRoomId(details.RoomId));
-                    DrawVoxelFaceRows(address, details, wrapped);
+                    DrawVoxelFaceRows(details, compactNet: !wrapped);
                 }
             }
         }
+
+        if (hasDetails && wrapped)
+            DrawVoxelFaceFactors(address, details.BlockedFaces);
 
         if (!exists)
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("selected-voxel-chunk-missing"));
@@ -1408,13 +1422,15 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Draws the voxel's own blocked faces and permeability, and in Properties its six face factors.
+    ///     Draws the voxel's own blocked faces and permeability as table rows.
     /// </summary>
     /// <remarks>
     ///     The mask shows only the bits of this voxel. The mask of a neighbor can also have the shared face, and the
-    ///     face factors show this. The host supplies the factors, so tooltips do not show them.
+    ///     face factors of <see cref="DrawVoxelFaceFactors" /> show this.
     /// </remarks>
-    private void DrawVoxelFaceRows(VoxelAddress address, in AtmosVoxelSnapshot details, bool withFactors)
+    /// <param name="details">The voxel.</param>
+    /// <param name="compactNet">Whether to add a small net of the own mask after the blocked faces row.</param>
+    private static void DrawVoxelFaceRows(in AtmosVoxelSnapshot details, bool compactNet)
     {
         if (details.BlockedFaces == VoxelFaces.None)
         {
@@ -1426,6 +1442,13 @@ public partial class SimulationViewer
                 Locale.GetString("blocked-faces"),
                 VoxelFaceLabels.Format(details.BlockedFaces, Locale.GetString("blocked-faces-none")),
                 ViewerTheme.Caution);
+        }
+
+        if (compactNet)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(1);
+            VoxelFacePicker.DrawCompactFaceState(details.BlockedFaces);
         }
 
         if (details.Permeability < VoxelPermeability.Open)
@@ -1442,15 +1465,28 @@ public partial class SimulationViewer
                 Locale.GetString("permeability-open", ("value", VoxelFaceLabels.FormatPermeability(details.Permeability))));
         }
 
-        if (!withFactors)
-            return;
+    }
 
+    /// <summary>
+    ///     Draws the face factors line and a net of the six faces with their factors, across the full pane width.
+    /// </summary>
+    /// <remarks>
+    ///     The host supplies the factors, so only Properties shows them. Until it replies, the net shows the own mask.
+    /// </remarks>
+    /// <param name="address">The voxel.</param>
+    /// <param name="own">The voxel's own mask.</param>
+    private void DrawVoxelFaceFactors(VoxelAddress address, VoxelFaces own)
+    {
         var state = GetVoxelFaceState(address);
-        ImGuiExtensions.DefinitionRow(
-            Locale.GetString("face-factors"),
-            state != null ? VoxelFaceLabels.FormatFactors(state.FaceFactors) : Locale.GetString("face-factors-pending"));
-
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("face-factors"));
         ImGuiExtensions.QuestionTooltip(Locale.GetString("face-factors-tooltip"));
+        if (state == null)
+        {
+            ImGui.SameLine();
+            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.SecondaryText, Locale.GetString("face-factors-pending"));
+        }
+
+        VoxelFacePicker.DrawFaceState(own, state?.FaceFactors);
     }
 
     private void DrawGasMakeupBar(

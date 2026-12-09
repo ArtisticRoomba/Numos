@@ -1,5 +1,6 @@
 using System.Numerics;
 using Numos.SimDrawer;
+using Numos.Viewer.Ui;
 using Raylib_cs;
 
 namespace Numos.Viewer.Rendering;
@@ -14,9 +15,9 @@ public static class NavigationGizmo
     private const float LineThickness = 3f;
     private const int LabelFontSize = 14;
 
-    private readonly static Color XColor = new(0.92f, 0.25f, 0.25f, 1f);
-    private readonly static Color YColor = new(0.35f, 0.82f, 0.35f, 1f);
-    private readonly static Color ZColor = new(0.3f, 0.55f, 1f, 1f);
+    private readonly static Color XColor = ToColor(ViewerTheme.AxisX);
+    private readonly static Color YColor = ToColor(ViewerTheme.AxisY);
+    private readonly static Color ZColor = ToColor(ViewerTheme.AxisZ);
     private readonly static Color BackdropColor = new(0.02f, 0.02f, 0.025f, 0.7f);
 
     /// <summary>
@@ -117,5 +118,10 @@ public static class NavigationGizmo
             (int)(labelPosition.Y - LabelFontSize * 0.5f),
             LabelFontSize,
             color);
+    }
+
+    private static Color ToColor(Vector4 color)
+    {
+        return new Color(color.X, color.Y, color.Z, color.W);
     }
 }

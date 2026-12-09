@@ -317,8 +317,8 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the fields of the active voxel tool after the tool buttons. Paint room has the classification and
-    ///     "Push gas out". Paint gas has the gas, the quantity, and the temperature. Paint faces has the mode and the
-    ///     faces. Paint permeability has the value. Ignite has the temperature and the volume. Each field shows its
+    ///     "Push gas out". Paint gas has the gas, the quantity, and the temperature. Paint faces has the face picker
+    ///     swatch, which edits the mode and the faces. Paint permeability has the value. Ignite has the temperature and the volume. Each field shows its
     ///     unit after it and its full name in a tooltip.
     /// </summary>
     /// <remarks>
@@ -372,9 +372,11 @@ public partial class SimulationViewer
 
                 break;
             case VoxelEditTool.PaintFaces:
-                changed |= DrawBlockedFacesModeCombo("##toolbar-faces-mode", fieldWidth * 1.4f);
-                ImGui.SameLine();
-                changed |= DrawBlockedFacesDraft("toolbar-faces", ref _voxelBlockedFacesDraft);
+                changed |= VoxelFacePicker.DrawSwatch(
+                    "toolbar-faces",
+                    ref _voxelBlockedFacesDraft,
+                    ref _blockedFacesEditMode,
+                    _selectedFaceSummarySource ??= GetSelectedFaceSummary);
                 break;
             case VoxelEditTool.PaintPermeability:
                 changed |= DrawPermeabilityDraft("toolbar-permeability", ref _voxelPermeabilityDraft, fieldWidth * 1.6f);

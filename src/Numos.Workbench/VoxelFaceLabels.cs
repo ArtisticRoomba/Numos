@@ -45,21 +45,6 @@ public static class VoxelFaceLabels
     }
 
     /// <summary>
-    ///     Formats the six face factors of <see cref="VoxelFaceState.FaceFactors" />.
-    /// </summary>
-    /// <param name="factors">The factors in slot order. The method ignores entries after the sixth.</param>
-    /// <returns>Each face label with its factor to two decimals, such as <c>-X 1.00, +X 0.18</c>.</returns>
-    public static string FormatFactors(IReadOnlyList<float> factors)
-    {
-        int count = Math.Min(factors.Count, Faces.Count);
-        var parts = new string[count];
-        for (int slot = 0; slot < count; slot++)
-            parts[slot] = string.Create(CultureInfo.InvariantCulture, $"{Faces[slot].Label} {factors[slot]:F2}");
-
-        return string.Join(", ", parts);
-    }
-
-    /// <summary>
     ///     Formats a permeability with at most three decimals, in the invariant culture.
     /// </summary>
     public static string FormatPermeability(float permeability)

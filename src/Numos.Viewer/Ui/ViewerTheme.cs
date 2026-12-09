@@ -56,6 +56,17 @@ internal static class ViewerTheme
     /// </summary>
     public readonly static Vector4 FlowArrow = new(0.97f, 0.95f, 0.86f, 1f);
 
+    /// <summary>
+    ///     World axis colours, shared by the navigation gizmo and the face picker stripes.
+    /// </summary>
+    public readonly static Vector4 AxisX = new(0.92f, 0.25f, 0.25f, 1f);
+
+    /// <inheritdoc cref="AxisX" />
+    public readonly static Vector4 AxisY = new(0.35f, 0.82f, 0.35f, 1f);
+
+    /// <inheritdoc cref="AxisX" />
+    public readonly static Vector4 AxisZ = new(0.3f, 0.55f, 1f, 1f);
+
     public readonly static Vector4[] GasPalette =
     [
         new(0.24f, 0.67f, 0.90f, 1f),
@@ -75,11 +86,14 @@ internal static class ViewerTheme
         new(0.88f, 0.52f, 0.38f, 1f)
     ];
 
+    /// <summary>The frame padding that <see cref="Apply" /> sets.</summary>
+    public static readonly Vector2 FramePadding = new(7f, 4f);
+
     public static void Apply()
     {
         var style = ImGui.GetStyle();
         style.WindowPadding = new Vector2(8f, 8f);
-        style.FramePadding = new Vector2(7f, 4f);
+        style.FramePadding = FramePadding;
         style.CellPadding = new Vector2(6f, 4f);
         style.ItemSpacing = new Vector2(7f, 5f);
         style.ItemInnerSpacing = new Vector2(5f, 4f);

@@ -56,13 +56,29 @@ paint-faces-tool = Paint Faces
 paint-permeability-tool = Paint Permeability
 faces-all = All
 faces-none = None
+faces-invert = Invert
+blocked-faces-summary =
+    { $mode ->
+        [block] Block { $faces }
+        [unblock] Unblock { $faces }
+       *[set] { $faces }
+    }
 faces-mode-set = Set
 faces-mode-block = Block
 faces-mode-unblock = Unblock
-faces-mode-set-tooltip = Replace the voxel's blocked faces with the ticked ones
-faces-mode-block-tooltip = Block the ticked faces
-faces-mode-unblock-tooltip = Unblock the ticked faces
+faces-mode-set-tooltip = Replace the voxel's blocked faces with the marked ones
+faces-mode-block-tooltip = Block the marked faces
+faces-mode-unblock-tooltip = Unblock the marked faces
 blocked-faces-mode-tooltip = Portals and docks ignore blocked faces.
+faces-selection = Selected
+faces-selection-count =
+    { $count ->
+        [one] { $count } air voxel
+       *[other] { $count } air voxels
+    }
+faces-use-selection = Use
+faces-use-selection-tooltip = Mark the faces that every selected voxel blocks
+faces-preview-solid-or-void = Solid or void, so Paint Faces skips it
 set-blocked-faces-menu = Set Faces ({ $faces })
 block-faces-menu = Block Faces ({ $faces })
 unblock-faces-menu = Unblock Faces ({ $faces })
