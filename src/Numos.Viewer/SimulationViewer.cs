@@ -1003,9 +1003,8 @@ public partial class SimulationViewer : IDisposable
             1,
             (int)MathF.Round(smallerViewportDimension * _viewportBrandingSizePercent / 100f));
 
-        int logoSize = Math.Min(requestedLogoSize, Math.Max(1, Math.Min(viewportHeight, viewportWidth / 4)));
-        int textLineGap = Math.Max(1, (int)MathF.Round(logoSize * 0.08f));
-        int textHeight = Math.Max(3, logoSize - textLineGap * 2);
+        int textLineGap = Math.Max(1, (int)MathF.Round(requestedLogoSize * 0.08f));
+        int textHeight = Math.Max(3, requestedLogoSize - textLineGap * 2);
         int titleSplit = textHeight / 2;
         int coreSimSplit = (textHeight - titleSplit) / 2;
 
@@ -1014,7 +1013,8 @@ public partial class SimulationViewer : IDisposable
         int coreSimVersionTextSize = Math.Max(MinimumBrandingTextSize, coreSimSplit);
         int viewerVersionTextSize = Math.Max(MinimumBrandingTextSize, textHeight - titleSplit - coreSimSplit);
         int textBlockHeight = titleTextSize + coreSimVersionTextSize + viewerVersionTextSize + textLineGap * 2;
-        int brandingHeight = Math.Max(logoSize, textBlockHeight);
+        int logoSize = Math.Max(requestedLogoSize, textBlockHeight);
+        int brandingHeight = logoSize;
         int logoTextGap = Math.Max(1, (int)MathF.Round(logoSize * 0.23f));
         int textColumnWidth = Math.Max(
             Raylib.MeasureText(label, titleTextSize),
@@ -1022,9 +1022,18 @@ public partial class SimulationViewer : IDisposable
                 Raylib.MeasureText(coreSimVersionLabel, coreSimVersionTextSize),
                 Raylib.MeasureText(viewerVersionLabel, viewerVersionTextSize)));
 
-        int totalWidth = logoSize + logoTextGap + textColumnWidth;
         int offsetX = Math.Max(0, (int)MathF.Round(_viewportBrandingOffsetX));
         int offsetY = Math.Max(0, (int)MathF.Round(_viewportBrandingOffsetY));
+
+        // Text that does not fit is dropped rather than clipped, and a logo that does not fit alone is not drawn.
+        if (brandingHeight + offsetY > viewportHeight || logoSize + offsetX > viewportWidth)
+            return;
+
+        int totalWidth = logoSize + logoTextGap + textColumnWidth;
+        bool drawText = totalWidth + offsetX <= viewportWidth;
+        if (!drawText)
+            totalWidth = logoSize;
+
         (int left, int top) = _viewportBrandingCorner switch
         {
             ViewportBrandingCorner.TopLeft => (offsetX, offsetY),
@@ -1046,6 +1055,9 @@ public partial class SimulationViewer : IDisposable
             Vector2.Zero,
             0f,
             tint);
+
+        if (!drawText)
+            return;
 
         int textLeft = left + logoSize + logoTextGap;
         Raylib.DrawText(label, textLeft, top, titleTextSize, tint);

@@ -11,7 +11,8 @@ namespace Numos.Viewer.Rendering;
 public static class NavigationGizmo
 {
     private const float Radius = 27f;
-    private const float Margin = 20f;
+    private const float BackdropRadius = Radius + 22f;
+    private const float Margin = 12f;
     private const float LineThickness = 3f;
     private const int LabelFontSize = 14;
 
@@ -95,10 +96,10 @@ public static class NavigationGizmo
         Vector2 zDirection)
     {
         var origin = new Vector2(
-            Math.Max(Margin + Radius, viewportWidth - Margin - Radius),
-            Math.Max(Margin + Radius, viewportHeight - Margin - Radius));
+            Math.Max(Margin + BackdropRadius, viewportWidth - Margin - BackdropRadius),
+            Math.Max(Margin + BackdropRadius, viewportHeight - Margin - BackdropRadius));
 
-        Raylib.DrawCircleV(origin, Radius + 22f, BackdropColor);
+        Raylib.DrawCircleV(origin, BackdropRadius, BackdropColor);
         DrawAxis(origin, xDirection, "X", XColor);
         DrawAxis(origin, yDirection, "Y", YColor);
         DrawAxis(origin, zDirection, "Z", ZColor);
