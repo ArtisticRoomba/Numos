@@ -152,7 +152,7 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     ///     <see langword="true" />.
     /// </remarks>
     [NumosSerialize]
-    [Description("Lets a fully ignited voxel start a flame kernel in its face neighbors.")]
+    [Description("Lets a fully ignited voxel start a flame kernel in its face neighbours.")]
     public bool IgnitionTransferEnabled { get; init; } = true;
 
     /// <summary>

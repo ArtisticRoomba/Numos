@@ -94,7 +94,7 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
-    [Description("Largest neighboring pressure difference, as a percentage of the higher pressure, still treated as at rest.")]
+    [Description("Largest neighbouring pressure difference, as a percentage of the higher pressure, still treated as at rest.")]
     [Range(0, double.MaxValue)]
     public Scalar SleepEpsilon { get; init; } = 3.5f;
 
@@ -123,7 +123,7 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("diffusivity")]
-    [Description("Effective diffusivity for gases missing from the registry. Each tick a voxel sends D·n·dt/dx² moles to each neighbor.")]
+    [Description("Effective diffusivity for gases missing from the registry. Each tick a voxel sends D·n·dt/dx² moles to each neighbour.")]
     [Range(0, double.MaxValue)]
     public SquareMetrePerSecond DefaultDiffusionCoefficient { get; init; } = 0.02f;
 
@@ -146,7 +146,7 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("pressure")]
-    [Description("Below this pressure a voxel's gas is removed, provided every adjacent air voxel that no blocked face separates is also below it. A sleeping chunk the stage already covered is not checked again until it wakes.")]
+    [Description("Gas below this pressure is deleted when its open air neighbours are below it too.")]
     [Range(0, double.MaxValue)]
     public Pascal VacuumThreshold { get; init; } = 1f;
 

@@ -143,10 +143,6 @@ public partial class SimulationViewer
 
         ImGui.Separator();
         ImGui.Checkbox(Locale.GetString("include-oxygen-and-nitrogen"), ref _includeDefaultGasesDraft);
-        ImGuiExtensions.QuestionTooltip(
-            _includeDefaultGasesDraft
-                ? Locale.GetString("default-gases-appended-description")
-                : Locale.GetString("blank-gas-registry-description"));
 
         if (_frame.HasProject)
         {
@@ -225,7 +221,7 @@ public partial class SimulationViewer
 
         int branchCount = _frame.Timeline?.Branches.Count ?? 0;
         string branchWarning = branchCount > 1
-            ? Locale.GetString("close-project-branches-warning", ("branchCount", branchCount))
+            ? " " + Locale.GetString("close-project-branches-warning", ("branchCount", branchCount))
             : string.Empty;
 
         ImGuiExtensions.TextWrappedUnformatted(
@@ -443,7 +439,6 @@ public partial class SimulationViewer
             UnsleepProjectChunk(chunk);
 
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("unsleep-tooltip"));
 
         ImGui.BeginDisabled(inspecting);
         if (ImGui.Button(Locale.GetString("seal-with-walls-chunk-action")))
@@ -457,7 +452,6 @@ public partial class SimulationViewer
             RequestRemoveChunk(chunk);
 
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("remove-chunk-tooltip"));
 
         ImGui.Spacing();
         ImGui.BeginDisabled(inspecting);

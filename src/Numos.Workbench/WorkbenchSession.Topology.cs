@@ -79,7 +79,7 @@ public sealed partial class WorkbenchSession
                 var world = RequireWorld();
                 ThrowIfInspecting();
                 var portal = world.CreatePortal(first, second, flags, areaFraction);
-                Info("Created portal. It will activate on the next world tick.");
+                Info("Created portal. It activates on the next tick.");
                 return portal;
             });
     }
@@ -143,7 +143,7 @@ public sealed partial class WorkbenchSession
                 ThrowIfInspecting();
                 ExplicitLinkDefinition[] links = BuildDockLinks(dock);
                 var handle = world.CreateDock(links);
-                Info($"Created dock with {links.Length} links. It will activate on the next world tick.");
+                Info($"Created dock with {links.Length} links. It activates on the next tick.");
                 return handle;
             });
     }
@@ -160,7 +160,7 @@ public sealed partial class WorkbenchSession
                 var world = RequireWorld();
                 ThrowIfInspecting();
                 world.DestroyLinks(handle);
-                Info("Queued the connection for removal on the next world tick.");
+                Info("The connection will be removed on the next tick.");
             });
     }
 

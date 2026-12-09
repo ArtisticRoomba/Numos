@@ -44,14 +44,14 @@ public partial record struct GasPhaseChange
     [Quantity("temperature")]
     [NumosSerialize]
     [Range(0, double.MaxValue)]
-    [Description("Boiling temperature at the saturation reference pressure in AtmosConfig.")]
+    [Description("At the saturation reference pressure.")]
     public Kelvin BoilingPoint;
 
     /// <summary>
     ///     <see langword="true" /> if the condensation model includes this species.
     /// </summary>
     [NumosSerialize]
-    [Description("Whether this gas takes part in the condensation model.")]
+    [Description("Needs a boiling point and a vaporization enthalpy above 0.")]
     public bool CondensationEnabled;
 
     /// <summary>
@@ -64,6 +64,6 @@ public partial record struct GasPhaseChange
     [Quantity("molarEnergy")]
     [NumosSerialize]
     [Range(0, double.MaxValue)]
-    [Description("Molar enthalpy of vaporization that the condensation model uses.")]
+    [Description("Sets how the boiling point shifts with pressure and how much heat condensing releases.")]
     public JoulePerMole MolarEnthalpyOfVaporization;
 }

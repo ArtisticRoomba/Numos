@@ -134,8 +134,6 @@ public partial class SimulationViewer
                 Raylib.ClearWindowState(ConfigFlags.VSyncHint);
         }
 
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("vsync-tooltip"));
-
         ImGui.Checkbox(Locale.GetString("use-event-based-rendering"), ref _eventBasedRenderingEnabled);
         ImGuiExtensions.QuestionTooltip(Locale.GetString("event-based-rendering-tooltip"));
     }
@@ -162,11 +160,9 @@ public partial class SimulationViewer
             ImGui.EndCombo();
         }
 
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("language-tooltip"));
         ImGui.Spacing();
 
         ImGui.Checkbox(Locale.GetString("show-fps-overlay"), ref _showPerformanceOverlay);
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("show-fps-overlay-tooltip"));
 
         ImGui.Spacing();
         ImGui.Checkbox(Locale.GetString("show-viewport-branding"), ref _showViewportBranding);
@@ -205,8 +201,6 @@ public partial class SimulationViewer
 
         if (ImGui.Button(Locale.GetString("layout-reset-menu")))
             RequestLayoutReset();
-
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("layout-reset-tooltip"));
     }
 
     private static (int Width, int Height)[] GetTargetResolutions()

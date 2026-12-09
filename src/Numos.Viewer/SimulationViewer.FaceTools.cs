@@ -111,6 +111,7 @@ public partial class SimulationViewer
                     changed = true;
                 }
 
+                ImGuiExtensions.ItemTooltip(GetBlockedFacesModeTooltip(mode));
                 if (selected)
                     ImGui.SetItemDefaultFocus();
             }
@@ -129,6 +130,16 @@ public partial class SimulationViewer
             BlockedFacesEditMode.Block => Locale.GetString("faces-mode-block"),
             BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock"),
             _ => Locale.GetString("faces-mode-set")
+        };
+    }
+
+    private static string GetBlockedFacesModeTooltip(BlockedFacesEditMode mode)
+    {
+        return mode switch
+        {
+            BlockedFacesEditMode.Block => Locale.GetString("faces-mode-block-tooltip"),
+            BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock-tooltip"),
+            _ => Locale.GetString("faces-mode-set-tooltip")
         };
     }
 

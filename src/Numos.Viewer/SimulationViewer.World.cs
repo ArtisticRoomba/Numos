@@ -438,9 +438,7 @@ public partial class SimulationViewer
 
         string name = GetSimulationName(id);
         ImGuiExtensions.TextWrappedUnformatted(
-            Locale.GetString("simulation-remove-confirmation", ("name", name), ("chunk-count", simulation.ChunkHandles.Count)) +
-            " " +
-            Locale.GetString("simulation-remove-immediate-warning"));
+            Locale.GetString("simulation-remove-confirmation", ("name", name), ("chunk-count", simulation.ChunkHandles.Count)));
 
         ImGui.Spacing();
         ImGui.BeginDisabled(IsEditingBlocked);

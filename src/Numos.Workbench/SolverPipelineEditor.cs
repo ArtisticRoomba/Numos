@@ -213,7 +213,7 @@ public static class SolverPipelineEditor
         {
             warnings.Add(
                 $"{producer} runs every {first.Interval} ticks and {consumer.Name} every {consumer.Interval}. " +
-                "The two stages hand data over within a tick, so give them one interval.");
+                "They pass data to each other, so give them the same interval.");
         }
     }
 
@@ -228,9 +228,9 @@ public static class SolverPipelineEditor
     public static string Describe(string name)
     {
         if (!AtmosSolverCatalog.TryGet(name, out var descriptor))
-            return "A stage registered by the host.";
+            return "Added by the host.";
 
-        return descriptor.Description ?? "A catalog solver from a loaded assembly.";
+        return descriptor.Description ?? "From a loaded assembly.";
     }
 
     private static IReadOnlyList<AtmosWorldSolverLayoutEntry>? Swap(

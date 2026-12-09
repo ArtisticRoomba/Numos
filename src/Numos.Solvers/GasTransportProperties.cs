@@ -57,7 +57,7 @@ public partial record struct GasTransportProperties
     [Quantity("diffusivity")]
     [NumosSerialize]
     [Range(0, double.MaxValue)]
-    [Description("Effective diffusivity of this gas at the reference temperature and pressure in AtmosConfig. 0 turns diffusion off for this gas.")]
+    [Description("Effective diffusivity at the global temperature and the saturation reference pressure. 0 turns diffusion off.")]
     public SquareMetrePerSecond DiffusionCoefficient;
 
     /// <summary>
@@ -69,6 +69,6 @@ public partial record struct GasTransportProperties
     /// </remarks>
     [Quantity("wattsPerMeterKelvin")]
     [NumosSerialize]
-    [Description("Thermal conductivity of this gas at 300 K. The reaction stage uses it for the flame speed. 0 uses the default conductivity of the gas reaction settings.")]
+    [Description("At 300 K. Used for the flame speed. 0 uses the gas reactions default.")]
     public WattsPerMeterKelvin ThermalConductivity;
 }

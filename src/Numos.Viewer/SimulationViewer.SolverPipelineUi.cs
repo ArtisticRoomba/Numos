@@ -179,7 +179,6 @@ public partial class SimulationViewer
         ImGui.Spacing();
         ImGui.AlignTextToFramePadding();
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("catalog-solvers"));
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("catalog-solvers-help"));
         ImGui.SameLine();
         RenderLoadSolversButton();
 
@@ -265,7 +264,6 @@ public partial class SimulationViewer
 
         ImGui.Separator();
         ImGui.TextUnformatted(Locale.GetString("solver-state"));
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("solver-state-help"));
         DrawFeedback(draft.Feedback);
         if (!draft.IsLoaded)
         {
@@ -382,7 +380,7 @@ public partial class SimulationViewer
             RunSolverEdit(session =>
                 SolverPipelineEditor.Add(session.GetSolverSteps(), stage, session.LayoutName) is { } layout
                     ? session.SetSolverLayout(layout)
-                    : new SolverEditResult(false, $"The pipeline already holds {stage}.", WorkbenchLogLevel.Warn));
+                    : new SolverEditResult(false, $"{stage} is already in use.", WorkbenchLogLevel.Warn));
         }
 
         ImGui.EndDisabled();
@@ -409,14 +407,17 @@ public partial class SimulationViewer
                     ? result
                     : new SolverEditResult(false, $"No transport preset is named {layout}.", WorkbenchLogLevel.Warn));
             }
+
+            if (Locale.TryGetString(ConfigLabels.GetLayoutKey(layout) + "-tooltip", out string? tooltip))
+                ImGuiExtensions.ItemTooltip(tooltip!);
         }
 
         SameLineOrWrap(Locale.GetString("common-reset-to-defaults"), style);
         if (ImGui.Button(Locale.GetString("common-reset-to-defaults")))
             RunSolverEdit(static session => session.ResetSolvers());
 
+        ImGuiExtensions.ItemTooltip(Locale.GetString("solver-reset-tooltip"));
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("transport-presets-help"));
     }
 
     /// <summary>

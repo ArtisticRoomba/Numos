@@ -427,7 +427,6 @@ public partial class SimulationViewer
         if (ImGui.MenuItem(Locale.GetString("unsleep"), null, false, canEdit))
             UnsleepProjectChunk(handle);
 
-        ImGuiExtensions.ItemTooltip(Locale.GetString("unsleep-tooltip"));
         if (ImGui.MenuItem(Locale.GetString("remove-chunk-menu"), null, false, canEdit))
             RequestRemoveChunk(handle);
     }

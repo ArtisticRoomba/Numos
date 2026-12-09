@@ -37,7 +37,7 @@ namespace Numos.Solvers;
     NumosStages.VacuumCleanup,
     RunsPerSecond = NumosStages.GasRunsPerSecond,
     Configurations = [GasTransportConfig.ConfigurationKey],
-    Description = "Empties voxels below the vacuum threshold when every air neighbor is below it too.")]
+    Description = "Empties voxels below the vacuum threshold when every air neighbour is below it too.")]
 internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
 {
     // These arrays are scratch data for one simulation at a time. The solver keeps them between runs, so a run with no

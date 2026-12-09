@@ -4,18 +4,18 @@ viewer-description = An external viewer for Numos, an engine-agnostic, pseudo-re
 
 about = About
 authors = Authors
-thanks-to = Thanks To
+thanks-to = Thanks to
 copyright = Copyright
 copyright-notice = © 2026 Numos contributors
 license = License
-build-provenance = Build provenance
+build-provenance = Build info
 viewer = Viewer
 commit = Commit
 configuration = Configuration
 framework = Framework
 sdk = SDK
 repository = Repository
-copy-hash = Copy hash
+copy-hash = Copy Hash
 
 original-author-of-coresim = Original author of CoreSim
 coresim-maintainer-viewer-author = CoreSim maintainer, Viewer author

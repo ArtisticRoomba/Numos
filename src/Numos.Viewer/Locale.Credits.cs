@@ -5,7 +5,7 @@ using Linguini.Syntax.Parser;
 namespace Numos.Viewer;
 
 /// <summary>
-///     One person on the Thanks To tab of the About window.
+///     One person on the Thanks to tab of the About window.
 /// </summary>
 /// <param name="Name">The name shown for the person.</param>
 /// <param name="Role">The role in the active culture, or in English when the culture has no translation.</param>
@@ -14,12 +14,12 @@ internal readonly record struct LocaleCredit(string Name, string Role);
 internal static partial class Locale
 {
     /// <summary>
-    ///     The file in <see cref="LocaleDirectory" /> that lists the people on the Thanks To tab.
+    ///     The file in <see cref="LocaleDirectory" /> that lists the people on the Thanks to tab.
     /// </summary>
     private const string CreditsFileName = "credits.ftl";
 
     /// <summary>
-    ///     Gets the people on the Thanks To tab, in display order, with roles for the active culture.
+    ///     Gets the people on the Thanks to tab, in display order, with roles for the active culture.
     /// </summary>
     /// <exception cref="InvalidOperationException"><see cref="SetCulture" /> has not been called.</exception>
     public static IReadOnlyList<LocaleCredit> ThanksCredits => GetState().Thanks;

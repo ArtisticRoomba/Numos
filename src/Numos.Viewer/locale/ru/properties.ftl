@@ -33,7 +33,6 @@ properties-operation-sequence = Номер операции
 properties-yes = Да
 properties-no = Нет
 properties-switch-branch = Перейти на ветвь
-properties-switch-branch-tooltip = Переводит таймлайн на эту ветвь. После перехода мир показывает состояние ветви.
 properties-seek-checkpoint = Перейти к контрольной точке
 properties-seek-checkpoint-tooltip = Переводит таймлайн к этой контрольной точке. Мир доступен только для чтения, пока таймлайн не вернётся к последнему тику.
 properties-stepped-to = Шаг до тика

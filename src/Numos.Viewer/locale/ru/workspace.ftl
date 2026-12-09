@@ -22,7 +22,6 @@ toolbar-busy-load-replay = Загрузка повтора
 toolbar-busy-branch = Смена ветви
 toolbar-busy-other = Выполняется
 layout-reset-menu = Сбросить макет...
-layout-reset-tooltip = Возвращает каждую панель на её место по умолчанию.
 layout-reset-title = Сброс макета
 layout-reset-confirmation = Каждая панель вернётся на своё место по умолчанию, а закрытые панели откроются снова. Текущая расстановка будет потеряна.
 layout-reset-confirm = Сбросить макет

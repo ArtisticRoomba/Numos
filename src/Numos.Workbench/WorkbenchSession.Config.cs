@@ -261,8 +261,8 @@ public sealed partial class WorkbenchSession
                 if (snapshot.Gases.Any(gas => gas.GasId >= gasId))
                 {
                     throw new InvalidOperationException(
-                        $"Could not remove {name}: it, or a later gas ID, has already been used by a chunk. " +
-                        "Remove the affected chunks first so gas IDs remain stable.");
+                        $"Could not remove {name}: a chunk holds it or a gas added after it. " +
+                        "Remove those chunks first.");
                 }
             }
 

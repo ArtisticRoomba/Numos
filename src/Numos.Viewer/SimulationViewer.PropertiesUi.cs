@@ -268,7 +268,6 @@ public partial class SimulationViewer
             RequestRemoveSimulation(id);
 
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("remove-simulation-tooltip"));
     }
 
     /// <summary>
@@ -546,7 +545,6 @@ public partial class SimulationViewer
             SelectTimelineBranch(branchId);
 
         ImGui.EndDisabled();
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("properties-switch-branch-tooltip"));
     }
 
     /// <summary>

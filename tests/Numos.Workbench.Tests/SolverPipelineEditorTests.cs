@@ -238,8 +238,8 @@ public sealed class SolverPipelineEditorTests
             Assert.That(SolverPipelineEditor.IsCatalogStage(catalog), Is.True);
             Assert.That(SolverPipelineEditor.IsCatalogStage(host), Is.False);
             Assert.That(SolverPipelineEditor.IsCatalogStage(Step(NumosStages.EulerFlow)), Is.True);
-            Assert.That(SolverPipelineEditor.Describe(catalog.Name), Does.Contain("catalog"));
-            Assert.That(SolverPipelineEditor.Describe(host.Name), Is.EqualTo("A stage registered by the host."));
+            Assert.That(SolverPipelineEditor.Describe(catalog.Name), Is.EqualTo("From a loaded assembly."));
+            Assert.That(SolverPipelineEditor.Describe(host.Name), Is.EqualTo("Added by the host."));
         });
     }
 }

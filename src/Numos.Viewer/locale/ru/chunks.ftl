@@ -15,7 +15,6 @@ move-camera = Двигать Камеру
 seal-with-walls = Окружить Стенами
 seal-with-walls-tooltip = Заменить внешние края симулируемого чанка внешними стенами.
 unsleep = Разбудить
-unsleep-tooltip = Разбудить чанк, чтобы он учавствовал в последующих тиках симуляции.
 remove-chunk-menu = Удалить...
 awake = Бодрствование
 sleeping = Спит
@@ -25,7 +24,6 @@ move-camera-chunk-action = Двигать Камеру##chunk-action
 unsleep-chunk-action = Разбудить##chunk-action
 seal-with-walls-chunk-action = Окружить Стенами##chunk-action
 remove-chunk-action = Удалить Чанк...##chunk-action
-remove-chunk-tooltip = Удалить чанк, его газ, и любые порталы или порты, которые с ним связаны.
 classification-chunk-fill = Классификация##chunk-fill
 fill-selected-chunk = Заполнить Выбранный Чанк
 

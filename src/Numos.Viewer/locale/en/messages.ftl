@@ -5,7 +5,7 @@ draw-data-build-failed = Could not build the draw data
 source-runtime = Runtime
 exception-message = { $context }: { $message }
 
-open-messages-logs = Open Messages / Logs.
+open-messages-logs = See Messages for details.
 
 error-count =
     { $count ->
@@ -22,7 +22,7 @@ filter-messages = Filter messages...
 auto-scroll = Auto-scroll
 copy = Copy
 clear = Clear
-messages-count-summary = { $shown } shown / { $total } total
+messages-count-summary = { $shown } of { $total }
 
 time = Time
 tick = Tick

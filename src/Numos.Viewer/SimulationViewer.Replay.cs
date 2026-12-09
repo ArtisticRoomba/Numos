@@ -111,7 +111,6 @@ public partial class SimulationViewer
         }
 
         ImGui.Checkbox(Locale.GetString("timeline-keep-playhead-centered"), ref _keepTimelinePlayheadCentered);
-        ImGuiExtensions.QuestionTooltip(Locale.GetString("timeline-keep-playhead-centered-tooltip"));
 
         if (_keepTimelinePlayheadCentered)
             CenterTimelinePlayhead(timeline);
@@ -129,11 +128,6 @@ public partial class SimulationViewer
 
         if (ImGui.Checkbox(Locale.GetString("timeline-simulate-while-scrubbing"), ref _simulateWhileScrubbing))
             _document.PendingScrubTick = null;
-
-        ImGuiExtensions.QuestionTooltip(
-            _simulateWhileScrubbing
-                ? Locale.GetString("timeline-simulate-while-scrubbing-tooltip-active")
-                : Locale.GetString("timeline-simulate-while-scrubbing-tooltip-inactive"));
 
         ImGui.SameLine();
         ImGui.Checkbox(Locale.GetString("timeline-show-branch-history"), ref _showBranchHistory);

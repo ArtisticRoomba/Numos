@@ -12,7 +12,6 @@ gas-name-column = Имя
 gas-cv-column = Cv (J/(mol·K))
 remove = Удалить
 gas-removal-tooltip = Удаление разрешено пока ID существующего газа, присутствующего внутри чанка, не будет сдвинуто.
-enabled = включено
 disabled = выключено
 use-selected-cell = Использовать выбранную клетку
 injection-voxel-x = Воксель X##inject

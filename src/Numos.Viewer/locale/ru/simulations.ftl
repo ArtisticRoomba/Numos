@@ -1,5 +1,4 @@
 remove-simulation-button = Удалить Симуляцию
-remove-simulation-tooltip = Удаляет выбранную симуляцию, её чанки, и все ссылки соединённые с ней.
 chunk-width-label = Ширина чанка
 chunk-height-label = Высота чанка
 chunk-depth-label = Глубина чанка
@@ -9,6 +8,5 @@ simulation-create-failed-feedback = Не удалось создать симу�
 add-simulation-tooltip = Создаёт другую симуляцию в этом мире используя общую атмосферную конфигурацию.
 simulation-no-longer-exists = Выбранная симуляция больше не существует.
 simulation-remove-confirmation = Удалить { $name }, её { $chunk-count } чанков, и все ссылки соединённые с ней?
-simulation-remove-immediate-warning = Это изменит мир в памяти немедленно.
 simulation-removed-feedback = Удалено { $name }.
 simulation-remove-failed-feedback = Не удалось удалить { $name }: { $message }

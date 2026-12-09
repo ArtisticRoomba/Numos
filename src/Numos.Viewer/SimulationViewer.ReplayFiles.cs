@@ -152,7 +152,6 @@ public partial class SimulationViewer
         using var modal = ImGuiExtensions.BeginPopupModal(popupId, ref open);
         if (!modal.IsVisible) return;
 
-        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("replay-file-open-description"));
         ImGui.SetNextItemWidth(460f);
         ImGui.InputText(Locale.GetString("replay-file-path-label"), ref _replayOpenPath, 4096);
         ImGui.SameLine();
@@ -202,7 +201,6 @@ public partial class SimulationViewer
         else
         {
             _replaySaveRange = 0;
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("replay-file-save-live-branch-description"));
         }
 
         if (timeline.Branches.Count > 1)

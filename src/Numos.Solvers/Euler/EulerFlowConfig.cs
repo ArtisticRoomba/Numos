@@ -108,7 +108,7 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     ///     </para>
     /// </remarks>
     [NumosSerialize]
-    [Description("Cap on CFL substeps per second of gas time; 0 means no cap. When it engages a call advances less gas time.")]
+    [Description("Cap on CFL substeps per second of gas time. 0 means no cap.")]
     [Range(0, double.MaxValue)]
     public int MaxSubstepsPerSecond { get; init; } = 1280;
 
@@ -131,7 +131,7 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("seconds")]
-    [Description("Time between velocity-floor, diffusion, cleanup, and sleep passes. 0 settles on every call.")]
+    [Description("Time between settle passes (velocity floor, diffusion, cleanup, sleep). 0 settles on every run.")]
     [Range(0, double.MaxValue)]
     public Second SettlePeriod { get; init; } = 0.05f;
 
@@ -263,7 +263,7 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
-    [Description("Largest factor by which calm regions slow sound to take fewer substeps. 1 disables it; the solver clamps to 16.")]
+    [Description("Largest factor by which calm regions slow sound to take fewer substeps. 1 disables it, and values above 16 act as 16.")]
     [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public Scalar MaxSoundSpeedReduction { get; init; } = 1f;
 

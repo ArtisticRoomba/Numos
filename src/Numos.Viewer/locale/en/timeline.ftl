@@ -4,13 +4,10 @@ timeline-transport = Transport
 timeline-selected-tick = Selected tick
 timeline-visible-window = Visible window
 timeline-keep-playhead-centered = Keep playhead centered
-timeline-keep-playhead-centered-tooltip = Moves the visible tick range as the selected timeline position changes.
 timeline-first-visible-tick = First visible tick
 timeline-simulate-while-scrubbing = Simulate while scrubbing
-timeline-simulate-while-scrubbing-tooltip-active = The simulation updates whenever the scrubber crosses a tick.
-timeline-simulate-while-scrubbing-tooltip-inactive = The simulation updates when the scrubber is released.
 timeline-show-branch-history = Show branch history
-timeline-show-branch-history-tooltip = Shows every session branch as an aligned history lane. Operation and checkpoint detail remains on the selected branch.
+timeline-show-branch-history-tooltip = Operations and checkpoints show only on the selected branch.
 timeline-branch = BRANCH
 timeline-fork-tick = Fork tick { $tick }
 timeline-start = START
@@ -22,15 +19,15 @@ timeline-live-recording = Live recording
 timeline-selected-branch = Selected branch
 timeline-head-tick = Head tick { $tick }
 timeline-branch-from-tick = Branch from Tick
-timeline-branch-from-tick-tooltip = Preserves this branch and starts a new branch before operations recorded at the selected tick.
+timeline-branch-from-tick-tooltip = Starts a new branch at the selected tick, before that tick's operations. This branch is kept.
 timeline-continue-branch = Continue Branch
-timeline-continue-branch-tooltip = Resumes live recording at the selected branch head.
+timeline-continue-branch-tooltip = Resumes recording from the end of this branch.
 timeline-tick = Tick { $tick }
-timeline-through-operation = Through operation #{ $sequence }
+timeline-through-operation = After operation #{ $sequence }
 timeline-start-button = Start
 timeline-back-button = Back
 timeline-step-milliseconds = ms per step
-timeline-step-description = Back and Forward move this much simulated time, rounded to whole ticks. Now { $ticks }.
+timeline-step-description = How far Back and Forward step, rounded to whole ticks (now { $ticks }).
 timeline-play-button = Play
 timeline-forward-button = Forward
 timeline-return-to-head-button = Return to Head
@@ -43,16 +40,20 @@ timeline-replay-does-not-match-reference-hash = Replay does not match the refere
 timeline-unverified = Unverified
 timeline-no-reference-hash-available = No reference hash is available.
 timeline-verification = VERIFICATION
-timeline-done-in-tick = Done in tick { $tick } ({ $count })
-timeline-no-external-operations-recorded = No external operations were recorded in this tick.
+timeline-done-in-tick = Recorded at tick { $tick } ({ $count })
+timeline-no-external-operations-recorded = No operations were recorded in this tick.
 timeline-selected-operation = Selected operation
 timeline-operation = OPERATION
-timeline-done-in-tick-label = DONE IN TICK
+timeline-done-in-tick-label = RECORDED AT
 timeline-order = ORDER
 timeline-inspect-after-operation = Inspect After Operation
 timeline-recorded-mixture-empty = The recorded mixture is empty.
 timeline-recorded-amount = Recorded amount { $amount } mol
-timeline-set-solver-layout = SetSolverLayout ({ $count } stages)
+timeline-set-solver-layout =
+    SetSolverLayout ({ $count ->
+        [one] { $count } stage
+       *[other] { $count } stages
+    })
 timeline-initial-solver-stages = Initial solver stages
 timeline-requested-solver-layout = Requested solver layout
 timeline-error-create-branch = Could not create the replay branch
@@ -70,23 +71,23 @@ replay-configuration-column-setting = Setting
 replay-configuration-column-value = Value
 replay-configuration-column-unit = Unit
 replay-gas-registry = Gas registry
-replay-no-gases-registered = No gases are registered.
+replay-no-gases-registered = No gases.
 replay-gas-column-id = ID
 replay-gas-column-name = Name
 replay-gas-column-heat-capacity = Cv (J/(mol·K))
 replay-gas-column-liquid-id = Liquid ID
-replay-no-gas-components = No gas holds a component.
+replay-no-gas-components = No gas components.
 replay-solver-configurations = Solver configurations
 replay-solver-configuration = Solver configuration
 replay-timeline-axis-title = SIMULATION TIME / TICK
-replay-restorable-tick-range-tooltip = Ticks { $startTick } through { $endTick } have recorded states that can be restored.
+replay-restorable-tick-range-tooltip = Restorable: ticks { $startTick } to { $endTick }
 replay-single-operation-tooltip = { $code }
-    Done in tick { $tick }
+    Recorded at tick { $tick }
     Order 1
 replay-multiple-operations-tooltip = { $count } operations in tick { $tick }
 replay-checkpoint-tooltip = Checkpoint at tick { $tick }, after operation #{ $operationSequence }
     Reference hash { $digest }
-replay-divergent-checkpoint-tooltip = Divergent: the replayed state does not match this reference hash.
+replay-divergent-checkpoint-tooltip = The replayed state doesn't match this checkpoint's hash.
 replay-session-branches-title = SESSION BRANCHES
 replay-branch-history-tooltip = { $name }
     Fork tick { $forkTick }

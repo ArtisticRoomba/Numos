@@ -1,6 +1,6 @@
-tick-rate-description = Ticks per second of simulated time. The rate is set when the project is created.
-tick-rate-error = The tick rate must be a multiple of 20 from 20 to 100000.
-reset-configuration-success = Reset every AtmosConfig setting to the library defaults.
+tick-rate-description = Fixed when the project is created.
+tick-rate-error = Use a multiple of 20, from 20 to 100000.
+reset-configuration-success = Reset the atmosphere settings to their defaults.
 reset-configuration-failure = Could not reset the settings: { $reason }
 config-field-set-feedback = {$field} set to {$value}.
 config-field-apply-error = Could not apply {$field}: {$error}
@@ -12,21 +12,20 @@ config-range-below = below { $value }
 config-range-between = { $low } and { $high }
 config-range-finite = a finite number
 config-field-range-error = { $field } must be { $range }.
-config-field-parse-error = { $field }: '{ $text }' is not a valid number.
+config-field-parse-error = { $field }: '{ $text }' isn't a number.
 config-item-count =
     { $count ->
         [one] { $count } item
        *[other] { $count } items
     }
 config-section-reset = Reset
-config-section-reset-tooltip = Removes this configuration from the project, so the stages that read it use their defaults.
 config-section-reset-feedback = Reset { $section } to its defaults.
 config-section-no-members = No configuration type is registered under { $key }.
 
 # Configuration sections and members. The key rule is ConfigLabels.GetMemberKey in Ui/ConfigLabels.cs: config-,
 # the configuration key with / turned to _ and each other character a message id cannot hold turned to -, then -
 # and the member name in kebab case.
-config-atmos = AtmosConfig
+config-atmos = Atmosphere settings
 config-atmos-gas-registry = Gas registry
 config-atmos-global-temperature = Global temperature
 config-atmos-default-temperature-fallback = Default temperature fallback

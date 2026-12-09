@@ -641,7 +641,6 @@ public partial class SimulationViewer
                 ResetSolverConfiguration(key, title);
 
             ImGui.EndDisabled();
-            ImGuiExtensions.ItemTooltip(Locale.GetString("config-section-reset-tooltip"));
         }
 
         if (configuration.Members.Count == 0)

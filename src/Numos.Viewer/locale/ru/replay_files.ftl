@@ -5,7 +5,6 @@ replay-file-invalid-extension-error = Выберите .numos файл повт�
 replay-file-open-dialog-error = Не удалось открыть файловый диалог операционной системы.
 replay-file-save-dialog-select-error = Файловый диалог операционной системы не смог выбрать локацию сохранения.
 
-replay-file-open-description = Открыть .numos повтор. Numos верифицирует его перед заменой существующего проекта.
 replay-file-path-label = Путь
 replay-file-load-discard-branches-warning = Успешная загрузка выбросит все { $branchCount } ветвей в памяти.
 replay-file-load-close-project-warning = Успешная загрузка закроет текущий открытый проект в памяти.
@@ -14,7 +13,6 @@ replay-file-load-replace-button = Загрузить и Заменить
 
 replay-file-save-full-branch-option = Сохранить выбранную ветвь полностью
 replay-file-save-branch-until-here-option = Сохранить выбранную ветвь до сюда
-replay-file-save-live-branch-description = Выбранная живая ветвь будет сохранена через свою текущую основу.
 replay-file-save-selected-branch-warning = Только '{ $branchName }' будет сохранена. Остальные сессии ветвей останутся в оперативной памяти.
 replay-file-overwrite-warning = Существующий файл будет заменён.
 replay-file-overwrite-button = Перезаписать

@@ -55,10 +55,8 @@ public partial class SimulationViewer
             RequestLoadSolvers();
 
         ImGui.EndDisabled();
-        ImGuiExtensions.ItemTooltip(
-            _solverLoader.IsSupported
-                ? Locale.GetString("load-solvers-help")
-                : Locale.GetString("load-solvers-unavailable"));
+        if (!_solverLoader.IsSupported)
+            ImGuiExtensions.ItemTooltip(Locale.GetString("load-solvers-unavailable"));
     }
 
     private void RequestLoadSolvers()

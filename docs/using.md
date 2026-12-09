@@ -2550,7 +2550,7 @@ The "Add stage" combo lists every catalog stage that the pipeline lacks. It inse
 project started with puts it, or else where the default layout or the first other registered layout that lists it puts
 it, and otherwise last. The "Euler" and "Legacy" buttons swap the stages that move gas and keep the rest.
 
-"Reset to defaults" restores the layout that the project started with, or for a loaded replay, the Numos layout of the
+"Reset to Defaults" restores the layout that the project started with, or for a loaded replay, the Numos layout of the
 transport model it runs. Every click is one recorded operation, so the timeline replays it at the same tick. Selecting a
 stage in the table or the tree shows its settings, such as the Euler flow settings.
 

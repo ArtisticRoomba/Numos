@@ -204,7 +204,7 @@ public sealed class VoxelFaceToolsTests
         {
             Assert.That(result, Is.EqualTo(new VoxelFaceEditResult(0, 1)));
             Assert.That(feedback.IsError, Is.True);
-            Assert.That(feedback.Message, Does.Contain("Solid and void voxels hold no face data"));
+            Assert.That(feedback.Message, Is.EqualTo("Nothing changed: the voxel is solid or void."));
             // The session never saw the solid voxel, so it logged nothing. The viewer logs the feedback instead.
             Assert.That(session.Log.UnseenErrorCount, Is.EqualTo(errorsBefore));
         });
@@ -220,8 +220,8 @@ public sealed class VoxelFaceToolsTests
         Assert.That(session.GetVoxelFaceState(cell).Permeability, Is.EqualTo(VoxelPermeability.Open));
     }
 
-    [TestCase(1, "Solid and void voxels hold no face data, so the voxel was not changed.")]
-    [TestCase(3, "Solid and void voxels hold no face data, so none of the 3 voxels were changed.")]
+    [TestCase(1, "Nothing changed: the voxel is solid or void.")]
+    [TestCase(3, "Nothing changed: all 3 voxels are solid or void.")]
     public void Describe_OnlySolidOrVoidSaysNothingChanged(int skipped, string expected)
     {
         // The one-voxel branch once read "the voxel was changed".
@@ -243,7 +243,7 @@ public sealed class VoxelFaceToolsTests
         {
             Assert.That(feedback.IsError, Is.False);
             Assert.That(feedback.Message, Does.StartWith("Set permeability to 0.5 for 3 voxels."));
-            Assert.That(feedback.Message, Does.Contain("Skipped 1 solid or void voxel,"));
+            Assert.That(feedback.Message, Does.Contain("Skipped 1 solid or void voxel."));
         });
     }
 
