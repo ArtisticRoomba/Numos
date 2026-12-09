@@ -766,8 +766,8 @@ public sealed class SimulationFrameBuilder
     /// <param name="axis">The slice axis. It is the same as <see cref="SimulationSliceDrawData.Axis" />.</param>
     /// <param name="faces">A combination of voxel faces, such as <see cref="VoxelDrawData.BlockedFaces" />.</param>
     /// <returns>
-    ///     The cell edges of the in-plane faces, plus <see cref="SliceCellSides.AlongAxis" /> when
-    ///     <paramref name="faces" /> has one or the two faces on the slice axis.
+    ///     The cell edges of the in-plane faces, plus <see cref="SliceCellSides.OutOfPage" /> and
+    ///     <see cref="SliceCellSides.IntoPage" /> for the faces on the slice axis.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="axis" /> is not one of the <see cref="SliceAxis" /> values.
@@ -777,11 +777,11 @@ public sealed class SimulationFrameBuilder
     ///     A Z slice has U = x and V = y.
     /// </remarks>
     /// <example>
-    ///     A blocked +X face is the right-hand edge of its cell in a Z slice, and it points to the viewer in an X
+    ///     A blocked +X face is the right-hand edge of its cell in a Z slice, and it points away from the viewer in an X
     ///     slice:
     ///     <code>
     ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.Z, VoxelFaces.PosX); // SliceCellSides.PositiveU
-    ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.X, VoxelFaces.PosX); // SliceCellSides.AlongAxis
+    ///     SimulationFrameBuilder.ProjectFacesOntoSlice(SliceAxis.X, VoxelFaces.PosX); // SliceCellSides.IntoPage
     ///     </code>
     /// </example>
     public static SliceCellSides ProjectFacesOntoSlice(SliceAxis axis, VoxelFaces faces)
@@ -794,7 +794,7 @@ public sealed class SimulationFrameBuilder
             _ => throw new ArgumentOutOfRangeException(nameof(axis))
         };
 
-        var alongAxis = VoxelFaces.All & ~(negativeU | positiveU | negativeV | positiveV);
+        (VoxelFaces outOfPage, VoxelFaces intoPage) = GetSliceAxisFaces(axis);
         var sides = SliceCellSides.None;
         if ((faces & negativeU) != 0)
             sides |= SliceCellSides.NegativeU;
@@ -808,10 +808,37 @@ public sealed class SimulationFrameBuilder
         if ((faces & positiveV) != 0)
             sides |= SliceCellSides.PositiveV;
 
-        if ((faces & alongAxis) != 0)
-            sides |= SliceCellSides.AlongAxis;
+        if ((faces & outOfPage) != 0)
+            sides |= SliceCellSides.OutOfPage;
+
+        if ((faces & intoPage) != 0)
+            sides |= SliceCellSides.IntoPage;
 
         return sides;
+    }
+
+    /// <summary>
+    ///     Gets the two faces on the axis of a slice cut along <paramref name="axis" />, split by the direction they
+    ///     point in the view.
+    /// </summary>
+    /// <param name="axis">The slice axis. It is the same as <see cref="SimulationSliceDrawData.Axis" />.</param>
+    /// <returns>The face that points toward the viewer and the face that points away from the viewer.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="axis" /> is not one of the <see cref="SliceAxis" /> values.
+    /// </exception>
+    /// <remarks>
+    ///     The slice shows U to the right and V up, so the viewer looks along -(U × V). A Z slice has +Z toward the
+    ///     viewer, an X slice -X, and a Y slice -Y.
+    /// </remarks>
+    public static (VoxelFaces OutOfPage, VoxelFaces IntoPage) GetSliceAxisFaces(SliceAxis axis)
+    {
+        return axis switch
+        {
+            SliceAxis.X => (VoxelFaces.NegX, VoxelFaces.PosX),
+            SliceAxis.Y => (VoxelFaces.NegY, VoxelFaces.PosY),
+            SliceAxis.Z => (VoxelFaces.PosZ, VoxelFaces.NegZ),
+            _ => throw new ArgumentOutOfRangeException(nameof(axis))
+        };
     }
 
     /// <summary>

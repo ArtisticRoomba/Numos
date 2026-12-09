@@ -160,7 +160,8 @@ public readonly record struct VoxelDrawData(
 /// <remarks>
 ///     U and V are the horizontal and vertical coordinates of the slice, and V increases from bottom to top. Four of
 ///     the six faces of a voxel are edges of its slice cell. The other two are on the slice axis, one in the direction
-///     of the viewer and one in the opposite direction. The two faces give <see cref="AlongAxis" />.
+///     of the viewer and one in the opposite direction. They give <see cref="OutOfPage" /> and <see cref="IntoPage" />, and
+///     <see cref="SimulationFrameBuilder.GetSliceAxisFaces" /> says which face is which.
 /// </remarks>
 [Flags]
 public enum SliceCellSides : byte
@@ -186,9 +187,13 @@ public enum SliceCellSides : byte
     /// </summary>
     PositiveV = 1 << 3,
     /// <summary>
-    ///     One of the two faces on the slice axis. The slice shows it as a full face, not as an edge.
+    ///     The face on the slice axis that points toward the viewer.
     /// </summary>
-    AlongAxis = 1 << 4
+    OutOfPage = 1 << 4,
+    /// <summary>
+    ///     The face on the slice axis that points away from the viewer.
+    /// </summary>
+    IntoPage = 1 << 5
 }
 
 /// <summary>

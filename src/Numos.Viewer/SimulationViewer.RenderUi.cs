@@ -493,6 +493,126 @@ public partial class SimulationViewer
 
         ImGui.Spacing();
         RenderVisualizationLegend();
+        RenderBlockedFacesLegend();
+    }
+
+    /// <summary>
+    ///     A neutral mid voxel colour for the blocked faces swatches, so the light marks show as they do over most
+    ///     visualization colours.
+    /// </summary>
+    private static readonly Vector4 BlockedFaceSwatchCellColor = new(0.4f, 0.42f, 0.45f, 1f);
+
+    /// <summary>
+    ///     Draws the blocked faces section of the Legend pane: the 3D and 2D overlay toggles and a swatch for each mark
+    ///     the enabled overlays draw.
+    /// </summary>
+    private void RenderBlockedFacesLegend()
+    {
+        ImGui.SeparatorText(Locale.GetString("blocked-faces-overlay"));
+        ImGui.Checkbox(Locale.GetString("three-dimensional") + "##legend-blocked-faces-3d", ref _show3DBlockedFaces);
+        ImGui.SameLine();
+        ImGui.Checkbox(Locale.GetString("two-dimensional") + "##legend-blocked-faces-2d", ref _show2DBlockedFaces);
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("blocked-faces-legend-tooltip"));
+
+        float size = ImGui.GetFrameHeight();
+        uint cellColor = ImGui.ColorConvertFloat4ToU32(BlockedFaceSwatchCellColor);
+        uint markColor = ImGui.ColorConvertFloat4ToU32(new Vector4(
+            BlockedFacePaneBuilder.Color.R,
+            BlockedFacePaneBuilder.Color.G,
+            BlockedFacePaneBuilder.Color.B,
+            BlockedFacePaneBuilder.Color.A));
+
+        if (_show3DBlockedFaces)
+        {
+            var origin = BeginBlockedFaceSwatch(size);
+            var draw = ImGui.GetWindowDrawList();
+            uint outline = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ControlOutline);
+            uint topColor = ImGui.ColorConvertFloat4ToU32(BlockedFaceSwatchCellColor * new Vector4(1.25f, 1.25f, 1.25f, 1f));
+            Vector2 Point(float x, float y) => origin + new Vector2(x, y) * size;
+
+            // An isometric cube: the top and right faces in voxel shades, the left face blocked.
+            draw.AddQuadFilled(Point(0.13f, 0.33f), Point(0.5f, 0.13f), Point(0.87f, 0.33f), Point(0.5f, 0.53f), topColor);
+            draw.AddQuadFilled(Point(0.5f, 0.53f), Point(0.87f, 0.33f), Point(0.87f, 0.73f), Point(0.5f, 0.93f), cellColor);
+            draw.AddQuadFilled(Point(0.13f, 0.33f), Point(0.5f, 0.53f), Point(0.5f, 0.93f), Point(0.13f, 0.73f), markColor);
+            draw.AddQuad(Point(0.13f, 0.33f), Point(0.5f, 0.53f), Point(0.5f, 0.93f), Point(0.13f, 0.73f), outline);
+            draw.AddQuad(Point(0.5f, 0.53f), Point(0.87f, 0.33f), Point(0.87f, 0.73f), Point(0.5f, 0.93f), outline);
+            draw.AddQuad(Point(0.13f, 0.33f), Point(0.5f, 0.13f), Point(0.87f, 0.33f), Point(0.5f, 0.53f), outline);
+            EndBlockedFaceSwatch(Locale.GetString("blocked-faces-legend-face"));
+        }
+
+        if (!_show2DBlockedFaces)
+            return;
+
+        var (outOfPage, intoPage) = SimulationFrameBuilder.GetSliceAxisFaces(_currentSliceAxis);
+
+        var edgeOrigin = BeginBlockedFaceSwatch(size, cellColor);
+        ImGui.GetWindowDrawList().AddRectFilled(edgeOrigin, edgeOrigin + new Vector2(size * 0.2f, size), markColor);
+        EndBlockedFaceSwatch(Locale.GetString("blocked-faces-legend-face"));
+
+        DrawSliceAxisMarkSwatch(size, cellColor, markColor, outOfPage: true, intoPage: false);
+        EndBlockedFaceSwatch(Locale.GetString(
+            "blocked-faces-legend-out-of-page",
+            ("face", VoxelFaceLabels.Format(outOfPage))));
+
+        DrawSliceAxisMarkSwatch(size, cellColor, markColor, outOfPage: false, intoPage: true);
+        EndBlockedFaceSwatch(Locale.GetString(
+            "blocked-faces-legend-into-page",
+            ("face", VoxelFaceLabels.Format(intoPage))));
+
+        DrawSliceAxisMarkSwatch(size, cellColor, markColor, outOfPage: true, intoPage: true);
+        EndBlockedFaceSwatch(Locale.GetString(
+            "blocked-faces-legend-both",
+            ("outOfPage", VoxelFaceLabels.Format(outOfPage)),
+            ("intoPage", VoxelFaceLabels.Format(intoPage))));
+    }
+
+    /// <summary>
+    ///     Draws a cell swatch with the slice renderer's mark for the faces on the slice axis: a ring with a centre dot
+    ///     for the face out of the page, a ring with a cross for the face into the page, and a filled disc for both.
+    /// </summary>
+    private static void DrawSliceAxisMarkSwatch(float size, uint cellColor, uint markColor, bool outOfPage, bool intoPage)
+    {
+        float lineThickness = MathF.Max(1f, size * 0.08f);
+        float ringRadius = size * 0.3f;
+        var centre = BeginBlockedFaceSwatch(size, cellColor) + new Vector2(size * 0.5f);
+        var draw = ImGui.GetWindowDrawList();
+        if (outOfPage && intoPage)
+        {
+            draw.AddCircleFilled(centre, ringRadius, markColor);
+            return;
+        }
+
+        draw.AddCircle(centre, ringRadius - lineThickness * 0.5f, markColor, 0, lineThickness);
+        if (intoPage)
+        {
+            float arm = (ringRadius - lineThickness) * MathF.Sqrt(0.5f);
+            draw.AddLine(centre + new Vector2(-arm, -arm), centre + new Vector2(arm, arm), markColor, lineThickness);
+            draw.AddLine(centre + new Vector2(-arm, arm), centre + new Vector2(arm, -arm), markColor, lineThickness);
+        }
+
+        if (outOfPage)
+            draw.AddCircleFilled(centre, MathF.Max(1f, size * 0.08f), markColor);
+    }
+
+    /// <summary>
+    ///     Reserves a square swatch on a new row, fills it with <paramref name="fill" /> when given, and returns its
+    ///     top-left corner for the caller to draw on.
+    /// </summary>
+    private static Vector2 BeginBlockedFaceSwatch(float size, uint? fill = null)
+    {
+        var origin = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(new Vector2(size));
+        if (fill is { } color)
+            ImGui.GetWindowDrawList().AddRectFilled(origin, origin + new Vector2(size), color);
+
+        return origin;
+    }
+
+    private static void EndBlockedFaceSwatch(string label)
+    {
+        ImGui.SameLine();
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(label);
     }
 
     private void RenderRenderingStyleTable()

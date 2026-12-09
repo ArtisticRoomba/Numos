@@ -264,7 +264,7 @@ public partial class SimulationViewer : IDisposable
 
             _sliceViewport = new SimulationViewport(
                 TextureFilter.Point,
-                new Color(0.04f, 0.04f, 0.05f, 1f));
+                SimulationRenderer.ToRaylibColor(ViewerTheme.ViewportBackground));
 
             _sliceRenderer = new SliceRenderer();
 

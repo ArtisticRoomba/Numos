@@ -55,9 +55,24 @@ public sealed class SliceRenderer : IDisposable
     private const byte TransparentAlpha = 89;
     private const float ArrowThickness = 0.06f;
     private const float BlockedEdgeThickness = 0.12f;
-    private const float AlongAxisInset = 0.25f;
-    private const float AlongAxisLineThickness = 0.05f;
+    private const float SliceAxisMarkRadius = 0.3f;
+    private const float SliceAxisMarkDotRadius = 0.08f;
+    private const float SliceAxisMarkMinLineThickness = 0.05f;
+    private const float SliceAxisMarkMaxLineThickness = 0.08f;
+    // Below this many screen pixels per cell the dot and the cross look the same, so the marks are skipped.
+    private const float MinSliceAxisMarkZoom = 8f;
+    private const int SliceAxisMarkSegments = 32;
     private readonly static Color CellBorder = new(0f, 0f, 0f, 0.5f);
+
+    /// <summary>
+    ///     Relative luminance of the drawn cell above which a blocked-face mark turns dark. At about 0.18 the light and
+    ///     the dark mark have the same contrast ratio against the cell.
+    /// </summary>
+    internal const float LightCellLuminance = 0.18f;
+
+    internal readonly static Color LightMark = SimulationRenderer.ToRaylibColor(BlockedFacePaneBuilder.Color);
+    internal readonly static Color DarkMark = SimulationRenderer.ToRaylibColor(ViewerTheme.RecessedSurface);
+    private readonly static float[] LinearChannel = CreateLinearChannelTable();
 
     private bool _disposed;
     private bool _hasTexture;
@@ -108,7 +123,7 @@ public sealed class SliceRenderer : IDisposable
                 DrawVoxelOutlines(slice, camera.Zoom, view);
 
             if (style.ShowBlockedFaces)
-                DrawBlockedFaces(slice, camera.Zoom, view);
+                DrawBlockedFaces(slice, camera.Zoom, view, style.TransparentVoxels ? TransparentAlpha / 255f : 1f);
 
             if (style.ShowVelocityArrows)
                 DrawVelocityArrows(slice, style.VelocityArrowScale, view);
@@ -325,18 +340,23 @@ public sealed class SliceRenderer : IDisposable
     /// <summary>
     ///     Draws the blocked faces of each cell in view, filtered or not, so a wall shows adjacent to air that the
     ///     filter does not show. When you zoom out, the edges stay at least 2 px thick, but not more than half a cell.
+    ///     Each cell gets the mark colour that contrasts with the colour drawn under it, and <c>opacity</c> is the
+    ///     opacity the cell texture is drawn with.
     /// </summary>
     private static void DrawBlockedFaces(
         SimulationSliceDrawData slice,
         float zoom,
-        (int U, int V, int Columns, int Rows) view)
+        (int U, int V, int Columns, int Rows) view,
+        float opacity)
     {
         if ((long)view.Columns * view.Rows > MaxBlockedFaceCells)
             return;
 
-        var color = SimulationRenderer.ToRaylibColor(BlockedFacePaneBuilder.Color);
+        ReadOnlySpan<byte> pixels = slice.Pixels;
+        var background = SimulationRenderer.ToRaylibColor(ViewerTheme.ViewportBackground);
         float thickness = Math.Clamp(2f / zoom, BlockedEdgeThickness, 0.5f);
-        float lineThickness = Math.Clamp(1f / zoom, AlongAxisLineThickness, AlongAxisInset);
+        float lineThickness = Math.Clamp(1f / zoom, SliceAxisMarkMinLineThickness, SliceAxisMarkMaxLineThickness);
+        bool drawSliceAxisMarks = zoom >= MinSliceAxisMarkZoom;
         for (int v = view.V; v < view.V + view.Rows; v++)
         {
             for (int u = view.U; u < view.U + view.Columns; u++)
@@ -345,6 +365,12 @@ public sealed class SliceRenderer : IDisposable
                     continue;
 
                 var sides = SimulationFrameBuilder.ProjectFacesOntoSlice(slice.Axis, cell.Voxel.BlockedFaces);
+                if (!drawSliceAxisMarks)
+                    sides &= ~(SliceCellSides.OutOfPage | SliceCellSides.IntoPage);
+
+                int pixel = 4 * (u + slice.Width * v);
+                var drawn = new Color(pixels[pixel], pixels[pixel + 1], pixels[pixel + 2], pixels[pixel + 3]);
+                var color = GetBlockedFaceMarkColor(drawn, opacity, background);
                 DrawBlockedSides(GetCellRectangle(slice, u, v), sides, thickness, lineThickness, color);
             }
         }
@@ -370,19 +396,78 @@ public sealed class SliceRenderer : IDisposable
         if ((sides & SliceCellSides.NegativeV) != 0)
             Raylib.DrawRectangleRec(new Rectangle(cell.X, cell.Y + cell.Height - thickness, cell.Width, thickness), color);
 
-        // A face on the slice axis points to or away from the viewer, so it has no edge to draw. The inset square shows
-        // that one of the two faces is blocked, and the tooltip shows which face.
-        if ((sides & SliceCellSides.AlongAxis) != 0)
+        // A face on the slice axis has no edge to draw. A circle with a dot marks the face toward the viewer, a circle
+        // with a cross the face away from the viewer, and a filled circle both.
+        const SliceCellSides sliceAxisSides = SliceCellSides.OutOfPage | SliceCellSides.IntoPage;
+        if ((sides & sliceAxisSides) == 0)
+            return;
+
+        var centre = new Vector2(cell.X + cell.Width * 0.5f, cell.Y + cell.Height * 0.5f);
+        if ((sides & sliceAxisSides) == sliceAxisSides)
         {
-            Raylib.DrawRectangleLinesEx(
-                new Rectangle(
-                    cell.X + AlongAxisInset,
-                    cell.Y + AlongAxisInset,
-                    cell.Width - AlongAxisInset * 2f,
-                    cell.Height - AlongAxisInset * 2f),
-                lineThickness,
-                color);
+            Raylib.DrawCircleV(centre, SliceAxisMarkRadius, color);
+            return;
         }
+
+        Raylib.DrawRing(
+            centre,
+            SliceAxisMarkRadius - lineThickness,
+            SliceAxisMarkRadius,
+            0f,
+            360f,
+            SliceAxisMarkSegments,
+            color);
+
+        if ((sides & SliceCellSides.IntoPage) != 0)
+        {
+            float arm = (SliceAxisMarkRadius - lineThickness) * MathF.Sqrt(0.5f);
+            Raylib.DrawLineEx(centre + new Vector2(-arm, -arm), centre + new Vector2(arm, arm), lineThickness, color);
+            Raylib.DrawLineEx(centre + new Vector2(-arm, arm), centre + new Vector2(arm, -arm), lineThickness, color);
+        }
+
+        if ((sides & SliceCellSides.OutOfPage) != 0)
+            Raylib.DrawCircleV(centre, SliceAxisMarkDotRadius, color);
+    }
+
+    /// <summary>
+    ///     Picks <see cref="DarkMark" /> or <see cref="LightMark" /> for a blocked-face mark, whichever contrasts with
+    ///     the colour on screen under it.
+    /// </summary>
+    /// <param name="cell">The cell colour in the slice texture. Alpha 0 is a transparent cell.</param>
+    /// <param name="opacity">The opacity the texture is drawn with, from 0 to 1.</param>
+    /// <param name="background">The colour behind the texture.</param>
+    internal static Color GetBlockedFaceMarkColor(Color cell, float opacity, Color background)
+    {
+        // The framebuffer blends the sRGB bytes, so blend them here too before taking the luminance.
+        float alpha = cell.A / 255f * opacity;
+        var onScreen = new Color(
+            Blend(cell.R, background.R, alpha),
+            Blend(cell.G, background.G, alpha),
+            Blend(cell.B, background.B, alpha),
+            (byte)255);
+        return GetLuminance(onScreen) > LightCellLuminance ? DarkMark : LightMark;
+    }
+
+    private static byte Blend(byte over, byte under, float alpha)
+    {
+        return (byte)MathF.Round(alpha * over + (1f - alpha) * under);
+    }
+
+    private static float GetLuminance(Color color)
+    {
+        return 0.2126f * LinearChannel[color.R] + 0.7152f * LinearChannel[color.G] + 0.0722f * LinearChannel[color.B];
+    }
+
+    private static float[] CreateLinearChannelTable()
+    {
+        float[] table = new float[256];
+        for (int i = 0; i < table.Length; i++)
+        {
+            float c = i / 255f;
+            table[i] = c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+
+        return table;
     }
 
     private static int FirstAligned(int first, int step, int offset)

@@ -17,6 +17,11 @@ internal static class ViewerTheme
     public readonly static Vector4 Selection = new(40f / 255f, 90f / 255f, 130f / 255f, 1f);
 
     /// <summary>
+    ///     Clear colour of the 3D and slice viewports, which shows through transparent cells.
+    /// </summary>
+    public readonly static Vector4 ViewportBackground = new(0.04f, 0.04f, 0.05f, 1f);
+
+    /// <summary>
     ///     Brighter selection blue for viewport overlays that never carry text, such as the drag rectangle.
     /// </summary>
     public readonly static Vector4 SelectionHighlight = new(0.16f, 0.43f, 0.62f, 1f);

@@ -160,14 +160,56 @@ public sealed class FaceDataFrameTests
     }
 
     [TestCase(SliceAxis.Z, VoxelFaces.PosX, SliceCellSides.PositiveU)]
-    [TestCase(SliceAxis.Z, VoxelFaces.NegY | VoxelFaces.PosZ, SliceCellSides.NegativeV | SliceCellSides.AlongAxis)]
-    [TestCase(SliceAxis.X, VoxelFaces.PosX, SliceCellSides.AlongAxis)]
+    [TestCase(SliceAxis.Z, VoxelFaces.NegY | VoxelFaces.PosZ, SliceCellSides.NegativeV | SliceCellSides.OutOfPage)]
+    [TestCase(SliceAxis.Z, VoxelFaces.PosZ, SliceCellSides.OutOfPage)]
+    [TestCase(SliceAxis.Z, VoxelFaces.NegZ, SliceCellSides.IntoPage)]
+    [TestCase(SliceAxis.Z, VoxelFaces.NegZ | VoxelFaces.PosZ, SliceCellSides.OutOfPage | SliceCellSides.IntoPage)]
+    [TestCase(SliceAxis.X, VoxelFaces.NegX, SliceCellSides.OutOfPage)]
+    [TestCase(SliceAxis.X, VoxelFaces.PosX, SliceCellSides.IntoPage)]
+    [TestCase(SliceAxis.X, VoxelFaces.NegX | VoxelFaces.PosX, SliceCellSides.OutOfPage | SliceCellSides.IntoPage)]
+    [TestCase(SliceAxis.Y, VoxelFaces.NegY, SliceCellSides.OutOfPage)]
+    [TestCase(SliceAxis.Y, VoxelFaces.PosY, SliceCellSides.IntoPage)]
+    [TestCase(SliceAxis.Y, VoxelFaces.NegY | VoxelFaces.PosY, SliceCellSides.OutOfPage | SliceCellSides.IntoPage)]
     [TestCase(SliceAxis.X, VoxelFaces.NegZ | VoxelFaces.PosY, SliceCellSides.NegativeU | SliceCellSides.PositiveV)]
     [TestCase(SliceAxis.Y, VoxelFaces.PosZ | VoxelFaces.NegX, SliceCellSides.PositiveV | SliceCellSides.NegativeU)]
     [TestCase(SliceAxis.Y, VoxelFaces.None, SliceCellSides.None)]
     public void ProjectFacesOntoSlice_MatchesTheSliceAxes(SliceAxis axis, VoxelFaces faces, SliceCellSides expected)
     {
         Assert.That(SimulationFrameBuilder.ProjectFacesOntoSlice(axis, faces), Is.EqualTo(expected));
+    }
+
+    [TestCase(SliceAxis.X, VoxelFaces.NegX, VoxelFaces.PosX)]
+    [TestCase(SliceAxis.Y, VoxelFaces.NegY, VoxelFaces.PosY)]
+    [TestCase(SliceAxis.Z, VoxelFaces.PosZ, VoxelFaces.NegZ)]
+    public void GetSliceAxisFaces_PointsOutOfThePageAlongUCrossV(SliceAxis axis, VoxelFaces outOfPage, VoxelFaces intoPage)
+    {
+        Assert.That(SimulationFrameBuilder.GetSliceAxisFaces(axis), Is.EqualTo((outOfPage, intoPage)));
+    }
+
+    [Test]
+    public void GetSliceAxisFaces_MatchesTheCrossProductOfTheSliceAxes()
+    {
+        // Screen right is +U and screen up is +V, so the face toward the viewer points along U x V.
+        foreach (var axis in new[] { SliceAxis.X, SliceAxis.Y, SliceAxis.Z })
+        {
+            var origin = SimulationFrameBuilder.MapSliceToLocal(axis, 0, 0, 0);
+            var stepU = SimulationFrameBuilder.MapSliceToLocal(axis, 0, 1, 0);
+            var stepV = SimulationFrameBuilder.MapSliceToLocal(axis, 0, 0, 1);
+            (int x, int y, int z) u = (stepU.x - origin.x, stepU.y - origin.y, stepU.z - origin.z);
+            (int x, int y, int z) v = (stepV.x - origin.x, stepV.y - origin.y, stepV.z - origin.z);
+            (int x, int y, int z) normal = (u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
+            var expected = normal switch
+            {
+                (1, 0, 0) => VoxelFaces.PosX,
+                (-1, 0, 0) => VoxelFaces.NegX,
+                (0, 1, 0) => VoxelFaces.PosY,
+                (0, -1, 0) => VoxelFaces.NegY,
+                (0, 0, 1) => VoxelFaces.PosZ,
+                _ => VoxelFaces.NegZ
+            };
+
+            Assert.That(SimulationFrameBuilder.GetSliceAxisFaces(axis).OutOfPage, Is.EqualTo(expected), axis.ToString());
+        }
     }
 
     [Test]

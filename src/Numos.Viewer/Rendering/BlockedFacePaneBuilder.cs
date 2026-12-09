@@ -34,8 +34,8 @@ internal static class BlockedFacePaneBuilder
 
     /// <summary>
     ///     The color of the slabs. It is a light neutral color that shows on all visualization colors, and it is
-    ///     different from the selection color and the error colors. The slice view draws blocked edges in the same
-    ///     color.
+    ///     different from the selection color and the error colors. The slice view draws blocked-face marks in this
+    ///     color on dark cells and in a dark color on light cells.
     /// </summary>
     public static readonly ColorRgba Color = new(0.93f, 0.94f, 0.96f);
 

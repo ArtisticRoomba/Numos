@@ -56,7 +56,7 @@ public partial class SimulationViewer
             {
                 surface.Viewport = new SimulationViewport(
                     TextureFilter.Bilinear,
-                    new Color(0.04f, 0.04f, 0.05f, 1f));
+                    SimulationRenderer.ToRaylibColor(ViewerTheme.ViewportBackground));
             }
 
             _document.Surfaces.Add(surface);
