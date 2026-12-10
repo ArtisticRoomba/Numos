@@ -1575,6 +1575,31 @@ single layer is both its top and bottom Z face, so it conducts through both when
 Thermal transfer can heat a sleeping neighbor without waking it. The heat advances the neighbor's `SleepStamp`
 instead, and the transport stage decides whether it wakes (§9).
 
+### 7.4 Temperature differences that flow leaves behind
+
+The sweeps of `euler-flow` conserve energy but do not mix gas of different temperatures. Gas that a wave compresses
+heats up and gas that expands cools, as in an adiabatic process. Pressure evens out within seconds, but the temperature
+difference stays. Only species diffusion (§5.8) and the conduction of §7.2 can remove it, and the two stop when the
+chunk sleeps. For example, a closed 16 × 16 chunk of air starts at 293.15 K. Five additions of gas into one corner
+increase its pressure to four times the initial value. Then that corner is at 171 K, and the far corner is at 455 K. The
+hot end is above the 436 K of an isentropic compression because the waves are shocks. The mole-weighted mean temperature
+stays at 293 K.
+
+Two things keep the difference in place:
+
+- While the chunk stays awake, the difference in the example falls with a time constant of about 47 minutes of
+  simulated time, mostly because of species diffusion (§5.8). At the default `ThermalConductance`, conduction alone
+  needs many hours of simulated time to make the temperatures in a chunk equal. A 1 m³ air voxel at room pressure has
+  a heat capacity of approximately 860 J/K. The default conductance is 0.05 J/K per face for each tenth of a second.
+- Conduction inside a chunk runs only while the chunk is awake (§7.1), and species diffusion also stops when the
+  chunk sleeps. The chunk sleeps `SleepDelay` after its pressure and motion settle (§9). A temperature difference
+  does not wake it, so from then on the difference does not change.
+
+The legacy model carries heat with each transfer of gas, so its temperatures end even. To make the temperatures more
+equal with `euler-flow`, a host raises `ThermalConductance`. It also keeps the chunk awake long enough for conduction to
+act, for example with a longer `SleepDelay`. A higher conductance alone is not sufficient. At 100 times the default
+conductance and the default `SleepDelay`, the chunk in the example sleeps with most of the difference still there.
+
 ---
 
 ## 8. Condensation
@@ -2901,6 +2926,9 @@ The host owns wire serialization of individual snapshots, transport, quantizatio
   pressure step it causes inside the chunk passes the transport stage's threshold: `WakePressureDelta` under Euler
   (§5.6), `SleepEpsilon` under legacy (§9). Heat that reaches every voxel of a sleeping chunk alike opens no step, so
   it stays there until something else wakes the chunk.
+- Euler flow leaves temperature differences. Compression heats gas and expansion cools it. Only species diffusion and
+  conduction make the temperatures equal again, and both stop when a chunk sleeps (§7.4). At the default
+  `ThermalConductance`, conduction takes hours.
 - Legacy boundary flow has no shared limiter. Inside a chunk, the conductance limiter (§6.2) bounds a voxel's total
   outflow. Across chunk faces, the stage caps each face at the source's inventory on its own, after the intra-chunk
   outflow. An edge or corner voxel can therefore request more than it holds when `BulkFlowCoefficient` approaches
