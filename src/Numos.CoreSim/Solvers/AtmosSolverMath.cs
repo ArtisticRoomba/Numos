@@ -28,7 +28,25 @@ internal static class AtmosSolverMath
     }
 
     /// <summary>
-    ///     Returns a voxel's ideal-gas pressure from its current gas amounts.
+    ///     Returns the ideal-gas coefficient <c>R/V</c> of one grid voxel: its entry in
+    ///     <see cref="AtmosChunk.PressurePerMoleKelvin" /> while the chunk has occupied volume, and
+    ///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" /> otherwise.
+    /// </summary>
+    /// <remarks>
+    ///     A mixture pool page never has occupied volume, so for a pool cell this returns the configured coefficient,
+    ///     not the coefficient of the cell's own volume. Pool callers pass their own coefficient instead.
+    /// </remarks>
+    internal static PascalPerMoleKelvin GetVoxelPressurePerMoleKelvin(
+        AtmosConfigSnapshot config, AtmosChunk chunk, int localVoxelIndex)
+    {
+        return chunk.HasOccupiedVolume
+            ? chunk.PressurePerMoleKelvin![localVoxelIndex]
+            : config.PressurePerMoleKelvin;
+    }
+
+    /// <summary>
+    ///     Returns a grid voxel's ideal-gas pressure from its current gas amounts, with the coefficient of
+    ///     <see cref="GetVoxelPressurePerMoleKelvin" />.
     /// </summary>
     /// <remarks>
     ///     Not a pure function. It updates <see cref="AtmosChunk.IsVacuum" />.
@@ -38,7 +56,8 @@ internal static class AtmosSolverMath
         AtmosConfigSnapshot config, AtmosChunk chunk,
         ushort localVoxelIndex)
     {
-        return CalculatePressureAtVoxel(config, config.PressurePerMoleKelvin, chunk, localVoxelIndex);
+        return CalculatePressureAtVoxel(
+            config, GetVoxelPressurePerMoleKelvin(config, chunk, localVoxelIndex), chunk, localVoxelIndex);
     }
 
     /// <summary>
@@ -81,7 +100,9 @@ internal static class AtmosSolverMath
         }
 
         chunk.IsVacuum[localVoxelIndex] = false;
-        return CalculatePressure(config, totalMoles, chunk.Temperature[localVoxelIndex]);
+        return CalculatePressure(
+            config, totalMoles, chunk.Temperature[localVoxelIndex],
+            GetVoxelPressurePerMoleKelvin(config, chunk, localVoxelIndex));
     }
 
     /// <summary>

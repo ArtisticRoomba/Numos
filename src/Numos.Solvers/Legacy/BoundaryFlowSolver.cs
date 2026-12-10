@@ -192,6 +192,10 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         ReadOnlySpan<int> sourceRooms = sourceView.Classification;
         ReadOnlySpan<Pascal> sourcePressures = sourceView.Pressure;
         ReadOnlySpan<Kelvin> sourceTemperatures = sourceView.Temperature;
+        bool sourceOccupied = sourceView.HasOccupiedVolume;
+        ReadOnlySpan<CubicMetre> sourceGasVolumes = sourceOccupied ? sourceView.GasVolume : default;
+        ReadOnlySpan<PascalPerMoleKelvin> sourcePressurePerMoleKelvin =
+            sourceOccupied ? sourceView.PressurePerMoleKelvin : default;
         ReadOnlySpan<Int3> offsets = FaceDirections.Offsets;
         Int3 dimensions = source.Dimensions;
         int gasCount = sourceView.ColumnCount;
@@ -234,6 +238,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
             Kelvin sourceTemperature = 0f;
             Pascal sourcePressure = 0f;
             PerSquareMetre environmentFactor = 0f;
+            Scalar sourceShare = 1f;
+            Scalar volumeRatio = 1f;
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 Int3 targetPosition = localPosition + offsets[direction];
@@ -282,6 +288,12 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                         sourcePressure = sourcePressures[sourceIndex];
                         environmentFactor = SpeciesDiffusionKernel.EnvironmentFactor(
                             config, sourcePressure, sourceTemperature, inputs.VoxelEdge);
+                        if (sourceOccupied)
+                        {
+                            CubicMetre gasVolume = sourceGasVolumes[sourceIndex];
+                            sourceShare = MathF.Min(1f, gasVolume / config.VoxelVolume);
+                            volumeRatio = config.VoxelVolume / gasVolume;
+                        }
                     }
                 }
 
@@ -291,15 +303,29 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
                 bool isVoid = neighborRoom == VoxelClassification.RoomVoid;
                 Pascal neighborPressure = isVoid ? 0f : neighborView.Pressure[neighborIndex];
+                PascalPerMoleKelvin pressurePerMoleKelvin = config.PressurePerMoleKelvin;
+                bool occupiedFace = sourceOccupied || neighborView.HasOccupiedVolume;
+                Scalar openFraction = 1f;
+                if (occupiedFace)
+                {
+                    pressurePerMoleKelvin = FacePressurePerMoleKelvin(
+                        config, sourcePressurePerMoleKelvin, sourceIndex, neighborView, neighborIndex, isVoid);
+                    openFraction = isVoid || !neighborView.HasOccupiedVolume
+                        ? sourceShare
+                        : MathF.Min(
+                            sourceShare,
+                            MathF.Min(1f, neighborView.GasVolume[neighborIndex] / config.VoxelVolume));
+                }
+
                 Mole advectedMoles = TransportPhysics.BulkFlowMoles(
                     config.BulkFlowCoefficient,
                     sourcePressure - neighborPressure,
                     sourceTemperature,
-                    config.PressurePerMoleKelvin);
+                    pressurePerMoleKelvin);
 
                 var edge = new BoundaryEdge(
                     sourceIndex, neighbor, neighborIndex, direction, isVoid, totalMoles, advectedMoles,
-                    environmentFactor, faceFactor);
+                    environmentFactor, faceFactor, occupiedFace, volumeRatio, openFraction);
 
                 RequestSpecies(
                     in edge, sourceMoles, gasIds, diffusivities, grahamFactors, inputs.DeltaTime, requests);
@@ -317,13 +343,58 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     }
 
     /// <summary>
+    ///     Returns the <c>R/V</c> of a face across the chunk boundary when either side has occupied volume.
+    /// </summary>
+    /// <param name="config">The configuration table of the run.</param>
+    /// <param name="sourcePressurePerMoleKelvin">
+    ///     The source chunk's <c>R/V</c> per voxel, or empty for the configured one.
+    /// </param>
+    /// <param name="sourceIndex">The source voxel index.</param>
+    /// <param name="neighborView">The neighbor chunk.</param>
+    /// <param name="neighborIndex">The neighbor voxel index.</param>
+    /// <param name="isVoid"><see langword="true" /> if the neighbor voxel is void.</param>
+    /// <remarks>
+    ///     An air face takes <c>R/V_f</c> with the face volume <c>V_f = min(V_a, V_b, V)</c>, as inside a chunk: the
+    ///     largest of the two voxels' <c>R/V</c> and the configured one. Void has no gas volume, so a face into void
+    ///     takes the source's own <c>R/V</c>.
+    /// </remarks>
+    private static PascalPerMoleKelvin FacePressurePerMoleKelvin(
+        TransportConfig config,
+        ReadOnlySpan<PascalPerMoleKelvin> sourcePressurePerMoleKelvin,
+        ushort sourceIndex,
+        scoped in AtmosSolverChunk neighborView,
+        ushort neighborIndex,
+        bool isVoid)
+    {
+        PascalPerMoleKelvin own = sourcePressurePerMoleKelvin.IsEmpty
+            ? config.PressurePerMoleKelvin
+            : sourcePressurePerMoleKelvin[sourceIndex];
+
+        if (isVoid)
+            return own;
+
+        PascalPerMoleKelvin neighbor = neighborView.HasOccupiedVolume
+            ? neighborView.PressurePerMoleKelvin[neighborIndex]
+            : config.PressurePerMoleKelvin;
+
+        return MathF.Max(MathF.Max(own, neighbor), config.PressurePerMoleKelvin);
+    }
+
+    /// <summary>
     ///     Computes the moles of each gas that bulk flow and diffusion request to move across one boundary edge.
     /// </summary>
     /// <remarks>
-    ///     The math is the math that <c>advection</c> applies in a chunk, for one edge. This method only reads the
-    ///     neighbor.
-    ///     Its writes wait for <see cref="AtmosTransferBatch.Apply" />. A partly open face scales both amounts before
-    ///     the suppression test, so the test examines the quantity that goes across the face.
+    ///     <para>
+    ///         The math is the math that <c>advection</c> applies in a chunk, for one edge. This method only reads the
+    ///         neighbor. Its writes wait for <see cref="AtmosTransferBatch.Apply" />.
+    ///     </para>
+    ///     <para>
+    ///         A partly open face scales the bulk amount by the gas's <c>k_eff</c>. On a face with occupied volume on
+    ///         either side, the diffused amount is capped first, then multiplied by <c>V / V_i</c> of the source and by
+    ///         <see cref="SpeciesDiffusionKernel.FaceScale" />, the order of the in-chunk kernel. On any other face it
+    ///         takes the same <c>k_eff</c> as the bulk amount. The suppression test reads the scaled quantity, the one
+    ///         that goes across the face.
+    ///     </para>
     /// </remarks>
     private static void RequestSpecies(
         scoped in BoundaryEdge edge, ReadOnlySpan<Mole> sourceMoles, ReadOnlySpan<int> gasIds,
@@ -337,7 +408,16 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
             Mole molesDiffused =
                 TransportPhysics.DiffusedMoles(diffusivities[gas], edge.EnvironmentFactor, moles, deltaTime);
 
-            if (edge.FaceFactor < 1f)
+            if (edge.OccupiedVolume)
+            {
+                if (edge.FaceFactor < 1f)
+                    molesAdvected *= TransportPhysics.EffectiveFaceFactor(edge.FaceFactor, grahamFactors[gas]);
+
+                Scalar faceScale =
+                    SpeciesDiffusionKernel.FaceScale(edge.FaceFactor, grahamFactors[gas], edge.OpenFraction);
+                molesDiffused = molesDiffused * edge.VolumeRatio * faceScale;
+            }
+            else if (edge.FaceFactor < 1f)
             {
                 Scalar gasFactor = TransportPhysics.EffectiveFaceFactor(edge.FaceFactor, grahamFactors[gas]);
                 molesAdvected *= gasFactor;
@@ -423,9 +503,18 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     ///     One source voxel and the neighbor voxel it flows into, with the inputs that each gas of the edge shares.
     /// </summary>
     /// <remarks>
-    ///     <c>FaceFactor</c> is the factor from
-    ///     <see cref="AtmosSolverChunk.GetFaceFactor(int, int, AtmosSolverChunk, int)" />, and 1 when neither chunk
-    ///     has restricted faces.
+    ///     <para>
+    ///         <c>FaceFactor</c> is the factor from
+    ///         <see cref="AtmosSolverChunk.GetFaceFactor(int, int, AtmosSolverChunk, int)" />, and 1 when neither
+    ///         chunk has restricted faces.
+    ///     </para>
+    ///     <para>
+    ///         <c>OccupiedVolume</c> is <see langword="true" /> when either chunk has
+    ///         <see cref="AtmosSolverChunk.HasOccupiedVolume" />. <c>VolumeRatio</c> is then <c>V / V_i</c> of the
+    ///         source, or 1 when only the neighbor's chunk has occupied volume. <c>OpenFraction</c> is
+    ///         <c>o = min(s_source, s_neighbor)</c> with <c>s = min(1, V_i / V)</c>, or <c>s_source</c> into void. Both
+    ///         are 1 when <c>OccupiedVolume</c> is <see langword="false" />.
+    ///     </para>
     /// </remarks>
     private readonly record struct BoundaryEdge(
         ushort SourceIndex,
@@ -436,7 +525,10 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         Mole TotalMoles,
         Mole AdvectedMoles,
         PerSquareMetre EnvironmentFactor,
-        Scalar FaceFactor);
+        Scalar FaceFactor,
+        bool OccupiedVolume,
+        Scalar VolumeRatio,
+        Scalar OpenFraction);
 
     /// <summary>
     ///     The inputs of one run that the compute pass reads.

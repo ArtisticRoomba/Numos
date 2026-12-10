@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Magnitudo;
@@ -48,6 +49,7 @@ public partial class AtmosConfig
         VoxelVolume = source.VoxelVolume;
         SaturationReferencePressure = source.SaturationReferencePressure;
         ReferenceMolarMass = source.ReferenceMolarMass;
+        MinimumGasVolumeFraction = source.MinimumGasVolumeFraction;
         RandomSeed = source.RandomSeed;
     }
 
@@ -156,6 +158,21 @@ public partial class AtmosConfig
     public KilogramPerMole ReferenceMolarMass { get; set; } = AtmosConfigDefaults.ReferenceMolarMass;
 
     /// <summary>
+    ///     Smallest gas volume that an occupied-volume write can leave in a voxel, as a fraction of
+    ///     <see cref="VoxelVolume" />.
+    /// </summary>
+    /// <remarks>
+    ///     The floor keeps the pressure of a nearly full voxel finite. <see cref="CreateSnapshot" /> replaces a
+    ///     non-finite or nonpositive value with <see cref="AtmosConfigDefaults.MinimumGasVolumeFraction" /> and a value
+    ///     above 1 with 1.
+    /// </remarks>
+    [Quantity("dimensionless")]
+    [NumosSerialize]
+    [Description("Smallest share of a voxel's volume that occupied volume leaves to gas.")]
+    [Range(0, 1, MinimumIsExclusive = true)]
+    public Scalar MinimumGasVolumeFraction { get; set; } = AtmosConfigDefaults.MinimumGasVolumeFraction;
+
+    /// <summary>
     ///     Ideal-gas pressure coefficient <c>R/V</c> for one voxel, in pascals per mole-kelvin (Pa/(mol·K)).
     /// </summary>
     public PascalPerMoleKelvin PressurePerMoleKelvin =>
@@ -193,6 +210,48 @@ public partial class AtmosConfig
         return FloatMath.IsFinitePositive(VoxelVolume)
             ? VoxelVolume
             : AtmosConfigDefaults.VoxelVolume;
+    }
+
+    /// <summary>
+    ///     Gets the volume that gas fills in one voxel of a chunk snapshot, in cubic metres (m³).
+    /// </summary>
+    /// <param name="snapshot">
+    ///     The chunk snapshot. Without <see cref="AtmosChunkSnapshotFields.OccupiedVolume" />, every air voxel reads as
+    ///     a voxel whose gas fills it. Without <see cref="AtmosChunkSnapshotFields.VoxelClassification" />, every voxel
+    ///     reads as air.
+    /// </param>
+    /// <param name="localIndex">The voxel index inside the chunk.</param>
+    /// <returns>
+    ///     The voxel volume less the host's and the stages' occupied volume, and no less than the voxel volume times
+    ///     <see cref="MinimumGasVolumeFraction" />. The configuration values go through the rules of
+    ///     <see cref="CreateSnapshot" /> first, so the result has the bits of the simulation's own gas volume.
+    /// </returns>
+    /// <remarks>
+    ///     A solid voxel reads 0, because it has no room for gas. A void voxel has no occupied volume, so it reads the
+    ///     voxel volume.
+    /// </remarks>
+    /// <exception cref="IndexOutOfRangeException">
+    ///     The snapshot has the voxel classification or the occupied volumes, and <paramref name="localIndex" /> is not
+    ///     in the chunk.
+    /// </exception>
+    /// <seealso cref="AtmosConfigSnapshot.GetGasVolume(CubicMetre, CubicMetre, in AtmosChunkSnapshot, int)" />
+    [return: Quantity("volume")]
+    public CubicMetre GetGasVolume(in AtmosChunkSnapshot snapshot, int localIndex)
+    {
+        return AtmosConfigSnapshot.GetGasVolume(GetVoxelVolume(), GetMinimumGasVolume(), in snapshot, localIndex);
+    }
+
+    /// <summary>
+    ///     Gets the smallest gas volume of a voxel, in cubic metres (m³).
+    /// </summary>
+    /// <returns>
+    ///     <see cref="GetVoxelVolume" /> times <see cref="MinimumGasVolumeFraction" />. The fraction goes through the
+    ///     rules of <see cref="CreateSnapshot" /> first.
+    /// </returns>
+    [return: Quantity("volume")]
+    public CubicMetre GetMinimumGasVolume()
+    {
+        return GetVoxelVolume() * AtmosConfigSnapshot.ValidateMinimumGasVolumeFraction(MinimumGasVolumeFraction);
     }
 
     /// <summary>

@@ -2,6 +2,8 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
+using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 using Numos.Solvers;
 
@@ -19,6 +21,9 @@ public sealed class HostWriteDerivedStateTests
     private const int Oxygen = 1;
     private const int Carbon = 2;
     private const int Size = 4;
+
+    private static readonly GasVolumeMode[] GasVolumeModes =
+        [GasVolumeMode.Compress, GasVolumeMode.Displace, GasVolumeMode.Delete];
 
     // Voxel 0 of the second chunk stays empty.
     private const ushort Empty = 0;
@@ -76,6 +81,13 @@ public sealed class HostWriteDerivedStateTests
             ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).TransferTo(tank, 0.21f));
             ForEachVoxel(c, v => tank.TransferTo(s.GetVoxelGasMixture(c, v), 0.43f));
             tank.Remove(1.7f).Dispose();
+        });
+        yield return Case("SetVoxelGasVolume, each mode", static (s, c) => ForEachVoxel(
+            c, v => s.SetVoxelGasVolume(c, v, 0.3f + 0.01f * v, GasVolumeModes[v % 3])));
+        yield return Case("ChangeVoxelGasVolume, then ResetVoxelGasVolume", static (s, c) =>
+        {
+            ForEachVoxel(c, v => s.ChangeVoxelGasVolume(c, v, -0.55f + 0.002f * v, GasVolumeModes[v % 3]));
+            ForEachVoxel(c, v => s.ResetVoxelGasVolume(c, v, GasVolumeModes[(v + 1) % 3]));
         });
         yield return Case("SetAtmosConfig, heat capacity", static (s, _) =>
         {
@@ -148,6 +160,45 @@ public sealed class HostWriteDerivedStateTests
         simulation.RestoreCheckpoint(checkpoint);
 
         AssertCachesMatchRefresh(simulation, "restored");
+    }
+
+    // The saved world and the target world have different voxel volumes and floors, so a restore that kept the
+    // target's gas volume inputs would compute other pressures and fail the hash.
+    [Test]
+    public void RestoreWithOccupiedVolume_IntoAWorldWithAnotherConfig_GivesTheSavedPressures()
+    {
+        using var simulation = CreatePopulated(out var chunk);
+        ForEachVoxel(chunk, v => simulation.SetVoxelGasVolume(chunk, v, 0.15f + 0.01f * v, GasVolumeModes[v % 3]));
+        var saved = simulation.World.CaptureCheckpoint();
+        var sink = new StateBinarySink();
+        NumosState.Write(ref sink, saved);
+        var reader = new StateReader(sink.WrittenSpan);
+        var decoded = NumosState.Read<AtmosWorldCheckpoint>(ref reader, saved.Config.GasRegistry);
+
+        using var other = CreatePopulated(out _);
+        var config = CreateConfig();
+        config.VoxelVolume = 3.7f;
+        config.MinimumGasVolumeFraction = 0.5f;
+        other.World.SetAtmosConfig(config);
+        other.World.RestoreCheckpoint(decoded);
+        var restored = other.World.Simulations[0];
+
+        var expected = new List<(float GasVolume, float Pressure)>();
+        var actual = new List<(float GasVolume, float Pressure)>();
+        ForEachVoxel(chunk, v =>
+        {
+            var before = simulation.GetVoxelSnapshot(chunk, v);
+            var after = restored.GetVoxelSnapshot(chunk, v);
+            expected.Add((before.GasVolume, before.Pressure));
+            actual.Add((after.GasVolume, after.Pressure));
+        });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(actual, Is.EqualTo(expected));
+            Assert.That(other.World.ComputeStateHash(), Is.EqualTo(saved.ComputeStateHash()));
+        });
+        AssertCachesMatchRefresh(restored, "restored");
     }
 
     private static TestCaseData Case(string name, Action<AtmosSimulation, AtmosChunkHandle> write)

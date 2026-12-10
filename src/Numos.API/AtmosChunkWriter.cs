@@ -30,6 +30,8 @@ namespace Numos.API;
 ///         The writer is a handle. All copies use one state, so a <c>struct</c> parallel action can capture it. Workers
 ///         can commit disjoint ranges of one writer at the same time. Two calls must not include the same voxel at the
 ///         same time. Other code must not write the gas or temperature of the chunk while the writer is open.
+///         <see cref="ChangeGasVolume" /> is the exception: no other call on the writer can run at the same time as
+///         it, because it can change the gas volume of every voxel that the other calls read.
 ///     </para>
 ///     <para>
 ///         The commit loop examines each value that it stores with one compare, adjacent to a load that the loop does.
@@ -118,7 +120,8 @@ public readonly struct AtmosChunkWriter
     ///         <item>
     ///             The commit sets the vacuum flag to false, and the pressure becomes <c>Σn · T · R/V</c>, as
     ///             <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> calculates it. On a
-    ///             mixture page, <c>R/V</c> uses the volume of the cell.
+    ///             mixture page, <c>R/V</c> uses the volume of the cell. On a grid chunk, it is the voxel's entry of
+    ///             <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, which an occupied volume makes larger.
     ///         </item>
     ///     </list>
     ///     <para>
@@ -315,7 +318,8 @@ public readonly struct AtmosChunkWriter
     ///             If <c>Σn &gt; 0</c>, <c>C</c> goes to the heat capacity cache, and the temperature becomes
     ///             <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <c>ΔE′</c>, fallback). A voxel
     ///             with <c>C ≤ 0</c> keeps <c>T</c>. The commit sets the vacuum flag to false, and the pressure becomes
-    ///             <c>Σn · T · R/V</c>.
+    ///             <c>Σn · T · R/V</c>. On a grid chunk, <c>R/V</c> is the voxel's entry of
+    ///             <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, as in <see cref="Apply" />.
     ///         </item>
     ///     </list>
     ///     <para>
@@ -417,7 +421,8 @@ public readonly struct AtmosChunkWriter
     ///         </item>
     ///         <item>
     ///             <c>C</c> goes to the heat capacity cache, the vacuum flag changes to false, and the pressure becomes
-    ///             <c>Σn · T · R/V</c>.
+    ///             <c>Σn · T · R/V</c>. On a grid chunk, <c>R/V</c> is the voxel's entry of
+    ///             <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, as in <see cref="Apply" />.
     ///         </item>
     ///     </list>
     ///     <para>
@@ -489,8 +494,9 @@ public readonly struct AtmosChunkWriter
     ///         fallback) with <c>T</c> the validated previous temperature.
     ///     </para>
     ///     <para>
-    ///         The pressure then becomes <c>Σn · T · R/V</c>, with <c>Σn</c> the sum of all columns in column order. A
-    ///         voxel with a mole sum of zero or less becomes vacuum, as in <see cref="Apply" />.
+    ///         The pressure then becomes <c>Σn · T · R/V</c>, with <c>Σn</c> the sum of all columns in column order. On
+    ///         a grid chunk, <c>R/V</c> is the voxel's entry of <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />.
+    ///         A voxel with a mole sum of zero or less becomes vacuum, as in <see cref="Apply" />.
     ///     </para>
     ///     <para>
     ///         This call does not wake a sleeping chunk, so <see cref="Complete" /> after only this call lets the chunk
@@ -552,6 +558,80 @@ public readonly struct AtmosChunkWriter
             throw new ArgumentOutOfRangeException(nameof(voxel), voxel, "The voxel is outside the chunk.");
 
         commit.ClearToVacuum(voxel);
+    }
+
+    /// <summary>
+    ///     Changes the gas volume of one air voxel by a signed amount, through the volume that stages occupy, and
+    ///     compresses or expands the voxel's gas.
+    /// </summary>
+    /// <param name="voxel">The flat voxel index, in [0, <see cref="AtmosSolverChunk.VoxelCount" />).</param>
+    /// <param name="gasVolumeChange">
+    ///     The change in cubic metres (m³). A positive change gives the gas more room. A negative change takes room
+    ///     for something that the stage owns, such as liquid.
+    /// </param>
+    /// <returns>
+    ///     The change of the voxel's gas volume that the call applied, in m³. A shrink stops where the voxel keeps
+    ///     <see cref="AtmosConfigSnapshot.VoxelVolume" /> times
+    ///     <see cref="AtmosConfigSnapshot.MinimumGasVolumeFraction" /> for its gas, so the result can be smaller than
+    ///     the request.
+    /// </returns>
+    /// <remarks>
+    ///     <para>
+    ///         The change is always <see cref="GasVolumeMode.Compress" />. The voxel keeps its moles, the temperature
+    ///         follows the ideal-gas adiabat <c>T' = T · (V_old / V_new)^(N·R / C)</c>, and the pressure uses the new
+    ///         entry of <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />. A vacuum voxel only stores the volume.
+    ///         Gas that does not fit leaves later, through flow or through the stage's own transfer batch, which
+    ///         commits at <see cref="AtmosTransferBatch.Apply" /> after you complete the writer.
+    ///     </para>
+    ///     <para>
+    ///         The stage's share is apart from the host's. <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />
+    ///         leaves it, and a classification edit to solid or void sets it back to 0. A change counts the voxel
+    ///         one time in <see cref="AtmosCommitDiagnostics.VoxelsWritten" />, and <see cref="Complete" /> wakes a
+    ///         sleeping chunk. The checkpoint holds the stage's share.
+    ///     </para>
+    ///     <para>
+    ///         Do not call it while another call on this writer runs on a different thread. The call can turn
+    ///         <see cref="AtmosSolverChunk.HasOccupiedVolume" /> on or off, allocate the chunk's gas volume arrays,
+    ///         and switch the coefficient array that the later calls of the writer read. A range call at the same time
+    ///         can then store a pressure from the wrong gas volume. Numos does not detect this, also in checked mode.
+    ///     </para>
+    ///     <para>
+    ///         Read <see cref="AtmosSolverChunk.GasVolume" /> and <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />
+    ///         again after the call. A span from before a call that turns the gate on is a shared array of the
+    ///         configured values, and the call does not change it. After the call returns, a stage on any thread can
+    ///         read the new values, as it reads the gas after a commit. A stage that reads neighbour chunks changes gas
+    ///         volumes in a phase before or after its reads, as it does for gas commits.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="voxel" /> is not in the chunk, or <paramref name="gasVolumeChange" /> or the occupied volume
+    ///     that it gives is not finite.
+    /// </exception>
+    /// <exception cref="ArgumentException"><paramref name="voxel" /> is solid or void.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The writer is completed or default, its tick is closed, or a gas channel was added to the chunk after the
+    ///     writer opened.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
+    [return: Quantity("volume")]
+    public float ChangeGasVolume(ushort voxel, [Quantity("volume")] float gasVolumeChange)
+    {
+        if (!float.IsFinite(gasVolumeChange))
+            throw new ArgumentOutOfRangeException(nameof(gasVolumeChange), gasVolumeChange, "The change must be finite.");
+
+        ChunkCommit commit = OpenVoxel(voxel, out _);
+        AtmosChunk chunk = commit.Chunk;
+        float stageVolume = chunk.StageOccupiedVolume[voxel] - gasVolumeChange;
+        if (!float.IsFinite(stageVolume) ||
+            !float.IsFinite(commit.Config.VoxelVolume - chunk.HostOccupiedVolume[voxel] - stageVolume))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(gasVolumeChange), "The stage occupied volume and the gas volume that it gives must be finite.");
+        }
+
+        float before = chunk.GetGasVolume(voxel);
+        commit.ChangeVolume(voxel, OccupiedVolumeField.Stage, stageVolume, GasVolumeMode.Compress);
+        return chunk.GetGasVolume(voxel) - before;
     }
 
     /// <summary>

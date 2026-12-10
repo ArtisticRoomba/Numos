@@ -14,8 +14,8 @@ internal readonly record struct GasMixtureCellTotals(
 ///     Mixture math for one voxel of a chunk, shared by the kernel's voxel mixtures and the standalone mixture pool.
 /// </summary>
 /// <remarks>
-///     Every pressure comes from the caller's <c>R / V</c> coefficient. A grid voxel gives the configured
-///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />. A pool cell gives the coefficient of its own volume.
+///     Every pressure comes from the caller's <c>R / V</c> coefficient. A grid voxel gives
+///     <see cref="AtmosSolverMath.GetVoxelPressurePerMoleKelvin" />. A pool cell gives the coefficient of its own volume.
 ///     The methods take no locks and do not wake chunks. Callers own both.
 /// </remarks>
 internal static class GasMixtureCells

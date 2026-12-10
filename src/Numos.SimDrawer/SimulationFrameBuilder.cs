@@ -97,8 +97,9 @@ public sealed class SimulationFrameBuilder
     /// <returns>
     ///     Voxel classification, and each of temperature, pressure, gases, blocked faces and permeability that the
     ///     visualization declares in <see cref="IVisualizationMethod.RequiredData" /> or that
-    ///     <paramref name="additionalData" /> adds. Density and density gradient use the gases. Velocity uses the gases
-    ///     and the solver arrays, because it is the stored momentum divided by the gas mass.
+    ///     <paramref name="additionalData" /> adds. Density and density gradient use the gases and the occupied volumes.
+    ///     Gas volume uses the occupied volumes. Velocity uses the gases and the solver arrays, because it is the stored
+    ///     momentum divided by the gas mass.
     /// </returns>
     /// <exception cref="KeyNotFoundException">
     ///     No visualization is registered under <paramref name="visualizationId" />.
@@ -117,6 +118,9 @@ public sealed class SimulationFrameBuilder
 
         if ((requirements & (VisualizationDataRequirements.Gases | FlowFieldRequirements)) != 0)
             fields |= AtmosChunkSnapshotFields.Gases;
+
+        if ((requirements & (VisualizationDataRequirements.GasVolume | FlowFieldRequirements)) != 0)
+            fields |= AtmosChunkSnapshotFields.OccupiedVolume;
 
         if ((requirements & VisualizationDataRequirements.Velocity) != 0)
             fields |= VelocityFieldSet.RequiredFields;
@@ -225,6 +229,7 @@ public sealed class SimulationFrameBuilder
         var range = GetVisualizationRange(
             snapshotList,
             visualization,
+            _config,
             resolution,
             automaticRangeOffset,
             rangeOverride,
@@ -333,7 +338,8 @@ public sealed class SimulationFrameBuilder
                         visualizationMappingRevision,
                         range,
                         flowFields,
-                        velocityFields));
+                        velocityFields,
+                        _config));
             }
             catch (AggregateException exception) when (exception.InnerExceptions.Count > 0)
             {
@@ -353,7 +359,8 @@ public sealed class SimulationFrameBuilder
                     visualizationMappingRevision,
                     range,
                     flowFields,
-                    velocityFields);
+                    velocityFields,
+                    _config);
             }
         }
 
@@ -364,6 +371,7 @@ public sealed class SimulationFrameBuilder
     private static VisualizationRange GetVisualizationRange(
         IEnumerable<AtmosChunkSnapshot> snapshots,
         IVisualizationMethod visualization,
+        AtmosConfig config,
         int resolution,
         float automaticRangeOffset,
         VisualizationRange? rangeOverride,
@@ -439,6 +447,8 @@ public sealed class SimulationFrameBuilder
             if ((requirements & VisualizationDataRequirements.Pressure) != 0)
                 FiniteRange.Include(snapshot.TotalPressure, ref minimum, ref maximum);
 
+            if ((requirements & VisualizationDataRequirements.GasVolume) != 0)
+                IncludeGasVolumeRange(snapshot, config, ref minimum, ref maximum);
         }
 
         if (!float.IsFinite(minimum) || !float.IsFinite(maximum))
@@ -882,6 +892,30 @@ public sealed class SimulationFrameBuilder
         };
     }
 
+    private static void IncludeGasVolumeRange(
+        in AtmosChunkSnapshot snapshot,
+        AtmosConfig config,
+        ref float minimum,
+        ref float maximum)
+    {
+        if (snapshot.VoxelRoomMap == null)
+            return;
+
+        CubicMetre voxelVolume = config.GetVoxelVolume();
+        CubicMetre minimumGasVolume = config.GetMinimumGasVolume();
+        for (int index = 0; index < snapshot.VoxelRoomMap.Length; index++)
+        {
+            int room = snapshot.VoxelRoomMap[index];
+            if (room != VoxelClassification.RoomVoid && room != VoxelClassification.RoomSolid)
+            {
+                FiniteRange.Include(
+                    AtmosConfigSnapshot.GetGasVolume(voxelVolume, minimumGasVolume, in snapshot, index),
+                    ref minimum,
+                    ref maximum);
+            }
+        }
+    }
+
     private static ChunkDrawData BuildChunk(
         AtmosChunkSnapshot snapshot,
         ChunkIdentity identity,
@@ -890,9 +924,13 @@ public sealed class SimulationFrameBuilder
         ulong visualizationMappingRevision,
         VisualizationRange range,
         FlowFieldSet? flowFields,
-        VelocityFieldSet? velocityFields)
+        VelocityFieldSet? velocityFields,
+        AtmosConfig config)
     {
         int voxelCount = ValidateSnapshot(snapshot, visualization.RequiredData | faceData);
+        bool includeGasVolume = (visualization.RequiredData & VisualizationDataRequirements.GasVolume) != 0;
+        CubicMetre voxelVolume = config.GetVoxelVolume();
+        CubicMetre minimumGasVolume = config.GetMinimumGasVolume();
         bool includeBlockedFaces = (faceData & VisualizationDataRequirements.BlockedFaces) != 0;
         bool includePermeability = (faceData & VisualizationDataRequirements.Permeability) != 0;
         if (voxelCount == 0)
@@ -984,6 +1022,9 @@ public sealed class SimulationFrameBuilder
                 : VoxelFaces.None;
 
             float permeability = includePermeability ? snapshot.Permeability[index] : float.NaN;
+            float gasVolume = includeGasVolume && canContainAir
+                ? AtmosConfigSnapshot.GetGasVolume(voxelVolume, minimumGasVolume, in snapshot, index)
+                : float.NaN;
 
             var sample = new VoxelSample(
                 localIndex,
@@ -1001,7 +1042,8 @@ public sealed class SimulationFrameBuilder
                 Density = densities != null ? densities[index] : float.NaN,
                 DensityGradient = gradients != null ? gradients[index] : float.NaN,
                 BlockedFaces = blockedFaces,
-                Permeability = permeability
+                Permeability = permeability,
+                GasVolume = gasVolume
             };
 
             var color = default(ColorRgba);
@@ -1276,6 +1318,10 @@ public sealed class SimulationFrameBuilder
         if ((requirements & VisualizationDataRequirements.Permeability) != 0 &&
             snapshot.Permeability?.Length != voxelCount)
             throw new ArgumentException("The frame requires a complete permeability field.", nameof(snapshot));
+
+        if ((requirements & VisualizationDataRequirements.GasVolume) != 0 &&
+            (snapshot.HostOccupiedVolume?.Length != voxelCount || snapshot.StageOccupiedVolume?.Length != voxelCount))
+            throw new ArgumentException("The visualization requires complete occupied volume fields.", nameof(snapshot));
 
         if (snapshot.Gases == null)
             throw new ArgumentException("Snapshot gas channels are not initialized.", nameof(snapshot));

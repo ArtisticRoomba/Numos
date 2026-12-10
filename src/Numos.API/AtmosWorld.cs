@@ -2410,12 +2410,12 @@ public sealed partial class AtmosWorld : IDisposable
 
     /// <summary>
     ///     Applies a configuration change as <see cref="ApplyConfig" /> does. When the new configuration has a
-    ///     different pressure law or heat capacity, this method builds the caches of each grid and each pooled mixture
-    ///     again from it.
+    ///     different voxel volume, minimum gas volume, pressure law or heat capacity, this method builds the gas
+    ///     volumes and caches of each grid and the caches of each pooled mixture again from it.
     /// </summary>
     /// <remarks>
-    ///     A checkpoint restore calls <see cref="ApplyConfig" />, not this method, because the checkpoint has its own
-    ///     caches.
+    ///     A checkpoint restore calls <see cref="ApplyConfig" />, not this method. The checkpoint has its own caches,
+    ///     and each kernel builds the gas volumes of the restored chunks when it installs them.
     /// </remarks>
     private void ApplyConfigChange(AtmosConfigSnapshot snapshot)
     {

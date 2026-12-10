@@ -28,6 +28,35 @@ public sealed class AtmosConfigTests
                 Is.EqualTo(AtmosConfigDefaults.SaturationReferencePressure));
 
             Assert.That(config.ReferenceMolarMass, Is.EqualTo(AtmosConfigDefaults.ReferenceMolarMass));
+            Assert.That(config.MinimumGasVolumeFraction, Is.EqualTo(AtmosConfigDefaults.MinimumGasVolumeFraction));
+            Assert.That(AtmosConfigDefaults.MinimumGasVolumeFraction, Is.EqualTo(0.1f));
+        });
+    }
+
+    [TestCase(0f, 0.1f)]
+    [TestCase(-0.5f, 0.1f)]
+    [TestCase(float.NaN, 0.1f)]
+    [TestCase(float.PositiveInfinity, 0.1f)]
+    [TestCase(1.5f, 1f)]
+    [TestCase(1f, 1f)]
+    [TestCase(0.25f, 0.25f)]
+    public void Snapshot_NormalizesTheMinimumGasVolumeFraction(float value, float expected)
+    {
+        var snapshot = new AtmosConfig { MinimumGasVolumeFraction = value }.CreateSnapshot();
+
+        Assert.That(snapshot.MinimumGasVolumeFraction, Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void DerivedStateRule_ChangesWithTheMinimumGasVolumeFraction()
+    {
+        var baseline = new AtmosConfig().CreateSnapshot();
+        var changed = new AtmosConfig { MinimumGasVolumeFraction = 0.2f }.CreateSnapshot();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(baseline.HasSameDerivedStateRule(new AtmosConfig().CreateSnapshot()), Is.True);
+            Assert.That(baseline.HasSameDerivedStateRule(changed), Is.False);
         });
     }
 

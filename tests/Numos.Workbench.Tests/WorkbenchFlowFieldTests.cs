@@ -344,4 +344,29 @@ public sealed class WorkbenchFlowFieldTests
             Assert.That(velocity.RangeMaximum, Is.GreaterThan(0f));
         });
     }
+
+    [Test]
+    public void RenderSlice_DensityAndGasVolumeRangesUseTheGasVolume()
+    {
+        using var session = CreateRow();
+        for (int x = 0; x < 8; x++)
+            SetMoles(session, x, 1f);
+
+        var occupied = session.GetCell(Int3.Zero, 2, 0, 0);
+        session.SetVoxelGasVolume(occupied, 0.25f, GasVolumeMode.Compress);
+
+        float[] fieldDensity = session.ReadBox(Row, ["density"])[0];
+        var density = session.RenderSlice(SliceAxis.Z, 0, BuiltInVisualizationIds.Density);
+        var gasVolume = session.RenderSlice(SliceAxis.Z, 0, BuiltInVisualizationIds.GasVolume);
+
+        // The range spans the squeezed voxel, so the color range and the drawn density agree.
+        Assert.Multiple(() =>
+        {
+            Assert.That(fieldDensity[2], Is.EqualTo(MolarMass / 0.25f));
+            Assert.That(density.RangeMinimum, Is.EqualTo(MolarMass));
+            Assert.That(density.RangeMaximum, Is.EqualTo(fieldDensity[2]));
+            Assert.That(gasVolume.RangeMinimum, Is.EqualTo(0.25f));
+            Assert.That(gasVolume.RangeMaximum, Is.EqualTo(1f));
+        });
+    }
 }

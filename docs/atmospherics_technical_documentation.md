@@ -363,10 +363,10 @@ geometry rebuilds.
 
 | Stage | Blocked face (`k = 0`) | Partly open face (`0 < k < 1`) |
 |---|---|---|
-| `euler-flow`, bulk flux | A wall on each side. A blocked face toward void is a wall, not a sink. | Split by area into an open part and a wall part (§5.3). The mixture crosses as one fluid with factor `k`. |
-| `euler-flow`, species diffusion | No exchange. | Each gas scales by its `k_eff` (§5.8). |
-| `advection`, bulk flow and diffusion | No transfer. | Each gas scales by its `k_eff`. The limiter uses `k_eff(k, f_max)` (§6.2). |
-| `boundary-flow` | The face is skipped. | Each gas's bulk and diffusion amounts scale by its `k_eff` (§6.5). |
+| `euler-flow`, bulk flux | A wall on each side. A blocked face toward void is a wall, not a sink. | Split by area into an open part and a wall part (§5.3). The mixture crosses as one fluid through the open area `k·o·A`, where `o` is the open fraction of occupied voxels (§5.3). |
+| `euler-flow`, species diffusion | No exchange. | Each gas scales by `k_eff·o`, with `o` the open fraction of occupied voxels (§5.8). |
+| `advection`, bulk flow and diffusion | No transfer. | Bulk flow scales each gas by its `k_eff` and converts with the face volume `o·V` (§6.1). Diffusion scales by `k_eff·o` (§5.8). The limiter uses `k_eff(k, f_max)` (§6.2). |
+| `boundary-flow` | The face is skipped. | Bulk flow scales each gas by its `k_eff` and converts with the face volume `o·V` (§6.1). Diffusion scales by `k_eff·o` (§6.5). |
 | `explicit-gas-transport` | Masks do not apply to a link. | The request scales by the face factor of the endpoints' `φ` (§11.1). |
 | `thermodynamics`, `thermal-boundary` | No conduction. | Full conduction. |
 | `explicit-thermal-transport` | Masks do not apply to a link. | Full conduction. |
@@ -457,6 +457,7 @@ configuration. `AtmosChunkConstants` holds the default chunk dimensions and init
 | `VoxelVolume`                              | 1       | Physical volume represented by each voxel (m³). Its cube root is the voxel edge length `Δx` used by diffusion and by the Euler stage's face area and substep length. Invalid values normalize to 1 m³.                                                                                                              |
 | `SaturationReferencePressure`              | 101325  | Pressure (Pa) at which per-gas data such as each `GasPhaseChange.BoilingPoint` applies, and the reference pressure in the diffusion environment factor. Invalid values normalize to one standard atmosphere. |
 | `ReferenceMolarMass`                       | 0.02897 | Molar mass (kg/mol) assumed for gases whose `MolarMass` is unset. Defaults to dry air. Non-finite or nonpositive values normalize to it.                                                                                                                 |
+| `MinimumGasVolumeFraction`                 | 0.1     | Smallest gas volume that an occupied-volume write can leave in a voxel, as a fraction of `VoxelVolume`. Non-finite or nonpositive values normalize to 0.1, and values above 1 normalize to 1. |
 | `RandomSeed`                               | 0       | Seed of `AtmosWorldSolverContext.Random`, an unsigned 64-bit integer. Every value is valid. The built-in solvers draw no random numbers, so only custom stages see it.                                                                                   |
 
 **Gas transport settings.** The stages that move gas (`euler-flow`, `advection`, `boundary-flow`,
@@ -541,7 +542,13 @@ structure-of-arrays layout:
   four calls allocate a pooled mixture even on a voxel mixture. A solver callback cannot allocate, so they throw during
   a tick. Use `TransferTo` or `TransferRatioTo` from a solver.
 - `AtmosSimulation.GetVoxelGasMixture(...)` returns an `IGasMixture` capability over one live voxel. It exposes no
-  spans, gas-channel arrays, or references into pooled solver memory.
+  spans, gas-channel arrays, or references into pooled solver memory. Its `Volume` is the voxel's gas volume, which is
+  less than `VoxelVolume` when part of the voxel is occupied (section 3.8). A `Clone` gets the same volume.
+- A solid voxel holds no gas, so its mixture reads `Volume` 0 and pressure 0, also in `GetSnapshot`. A void voxel reads
+  `VoxelVolume`. This matches SS14, where a blocked tile has no air and space has the full cell volume. Writes to
+  either throw `InvalidOperationException`, and so does a transfer that moves gas into one. `Remove`, `RemoveRatio`,
+  `RemoveVolume`, and the transfers out of either move nothing. A pooled mixture needs a positive volume, so the empty
+  mixture that `Clone` or a removal returns for a solid voxel has the full `VoxelVolume`.
 - Every mixture belongs to one `AtmosWorld`. Transfers require both endpoints to be in the same world, so one applied
   configuration snapshot defines the gas IDs and molar heat capacities. A canister can transfer into a voxel of any
   simulation in its world, and a voxel can transfer into a voxel of another simulation.
@@ -616,6 +623,178 @@ using GasMixture sample = voxel.RemoveRatio(0.1f);
 The API follows the useful container semantics of
 [SS14's `GasMixture`](https://github.com/space-wizards/space-station-14/blob/master/Content.Shared/Atmos/GasMixture.cs).
 It replaces the globally sized per-mixture gas array with sparse container storage and locked SoA voxel access.
+
+### 3.8 Occupied volume
+
+Part of a voxel can hold something that is not gas, such as furniture, a tank that the host moves through a room, or
+liquid. The gas in that voxel has less room. Numos stores the volume that each voxel loses as occupied volume, and the
+commit loops compute the voxel's pressure from the volume that is left.
+
+#### Two fields, one gas volume
+
+Each chunk has two engine fields in m³, indexed like `VoxelRoomMap`:
+
+- `HostOccupiedVolume` holds what the host takes. Only host calls write it, and they throw inside a tick.
+- `StageOccupiedVolume` holds what stages take, such as liquid.
+
+Two fields keep the two writers apart. A host reset sets the host field to 0 and leaves what a stage took. With `V` the
+configured `VoxelVolume`, the voxel's gas volume is:
+
+```
+V_i = max(V − host − stage, V · MinimumGasVolumeFraction)
+```
+
+Only air voxels carry occupied volume. A classification change to solid or void resets both fields to 0, and the
+fields store +0 for -0 so that equal states hash the same. Checkpoints carry both fields. Each chunk keeps a cache of
+`V_i` and `R / V_i`, and a voxel without occupied volume gets the bits of the configured `PressurePerMoleKelvin`.
+
+The cache holds `VoxelVolume` for a solid or void voxel, so its `R / V_i` stays finite, and stages do not read those
+entries. Host reads follow the classification instead: `GetVoxelGasVolume`, `AtmosVoxelSnapshot.GasVolume`,
+`AtmosConfig.GetGasVolume`, and a voxel mixture's `Volume` read 0 for a solid voxel, which has no room for gas, and
+`VoxelVolume` for a void voxel.
+
+#### The floor
+
+`MinimumGasVolumeFraction` (0.1 by default) sets the smallest gas volume a write can leave. A write that asks for more
+stops at the floor and returns what it applied. A configuration change can raise the floor above a voxel's stored
+gas volume. The fields then keep their values and the cache reads the floor. A later write can give that voxel room
+back, but it never takes more. There is no lower limit on an occupied volume, so a negative value grows the voxel past
+`V`. The values only have to stay finite.
+
+#### What a change does with the gas
+
+The host names one of three modes (`GasVolumeMode`) for each change. "Shrink" means less room for the gas:
+
+| Mode       | Shrink                                                                        | Growth                                                 |
+|------------|-------------------------------------------------------------------------------|--------------------------------------------------------|
+| `Compress` | Keeps the moles and heats the gas adiabatically.                              | Cools the gas adiabatically.                           |
+| `Displace` | Keeps `p` and `T` and pushes the gas that no longer fits into the neighbours. | Keeps `p` and `T` and pulls the missing gas from them. |
+| `Delete`   | Keeps `p` and `T` and deletes the gas that no longer fits.                    | Keeps the moles and `T`.                               |
+
+Use `Compress` for a piston or a pressure pulse, `Displace` for furniture that appears or goes away, and `Delete` for
+map loads. To move an object to the next voxel, use the move call (see "A move hands the gas to the voxel the object
+leaves" below). A stage writes its field through `AtmosChunkWriter.ChangeGasVolume`, which always uses `Compress`. A writer
+changes one chunk, so it cannot push gas into the neighbours as `Displace` does. The gas leaves afterwards, through
+flow or through the stage's own transfer batch. Numos does not record stage writes, because replay runs the stage
+again. Under each mode, the voxel then stores its pressure from its moles, its temperature and the new `R / V_i`. A
+growth under `Delete` lowers the pressure, and flow fills the voxel again. A vacuum voxel only stores the field.
+
+`Compress` treats the change as reversible and adiabatic. For a voxel with `N` total moles and total heat capacity `C`
+in J/K:
+
+```
+T' = T · (V_old / V_new)^(N·R / C)
+```
+
+`N·R / C` is `γ − 1` of the mixture, so this is the ideal-gas isentrope `T·V^(γ−1) = const`. Numos computes it in double
+precision. Halving the gas volume of air at 300 K (`γ = 1.4`) gives `300 · 2^0.4 ≈ 395.85 K`, and the pressure rises by
+`2^1.4 ≈ 2.639`. Giving the volume back returns the first temperature and pressure to within float rounding.
+
+`Delete` and `Displace` remove `n_g · (1 − V_new / V_old)` of each gas at constant temperature. The pressure
+`(n · V_new / V_old) · T · R / V_new` is then the pressure before the change.
+
+#### Displace pushes to the first ring and pulls from it
+
+`Displace` moves the removed gas with the machinery of a classification edit (§3.3.1). The shrinking voxel is the only
+source. It gives its removed share and stays air, and it is never a receiver. Receivers, face-factor weights, the share
+of a void receiver and the deposit are the ones that a displacing classification edit uses. Numos gathers the share from
+the state before the change, removes it from the voxel, and then deposits it.
+
+A voxel with no receiver keeps the gas and compresses it, as `Compress` does. A displacing classification edit deletes
+the gas in that case. Here the voxel stays air, so the gas has somewhere to be. A void receiver discards its share, as
+it does for a classification edit.
+
+A growth under `Displace` is the mirror of the push. The voxel pulls the gas that keeps its pressure from the
+receivers that a push from it would use, with the same face-factor weights. If the voxel only refilled through flow,
+the gas that flows in would compress the gas already in the voxel. A 0.3·V table that goes away from air at 293 K would
+then leave its voxel about 30 K warmer. Gas that the pull moves keeps the temperature of its
+supplier, so a ring at the voxel's temperature leaves every temperature as it was.
+
+With `n` the voxel's total moles, the voxel wants `n · (V_new / V_old − 1)` moles. Each supplier `j`, with weight `w_j`
+and `n_j` moles, gives the fraction `min(want · w_j / (Σw · n_j), 1/4)` of each of its gases:
+
+- A void or vacuum neighbour gives nothing, and `Σw` counts only the suppliers.
+- A neighbour whose pressure is below the voxel's gives nothing, so gas never flows uphill. A voxel that a `Compress`
+  shrink left above its ring keeps its moles when it grows. A margin of 1e-5 of the voxel's pressure keeps a ring at
+  the same pressure from dropping out by float rounding.
+- The 1/4 cap keeps each supplier at 3/4 of its gas or more. A large growth beside a small ring then leaves a dip in
+  the voxel and does not empty the ring.
+
+A supplier keeps its temperature bits and loses pressure. Flow then refills the supplier, and that refill compresses
+the supplier's gas in the same way. The pull thus spreads the dip over the ring and does not remove it. The voxel gets
+the pulled gas through the deposit of a push, so it mixes at constant volume. Moles and energy are conserved to float
+rounding. Only the voxel and its suppliers change. When the cap cuts a share, the voxel ends below its pressure, and flow fills the rest. With no supplier, the
+voxel keeps its moles and `T`, as `Delete` does. Replay runs the same rule again from the state it reached.
+
+For an object that appears or goes away, `Displace` is the whole model: the shrink pushes and the growth pulls. An
+object that moves needs both at once, and two calls cannot give that. A reset of the left voxel followed by a shrink of
+the entered voxel leaves dips in the ring. Flow refills them by compression. A 0.6·V tank that moves this way at 2 m/s
+through a closed tube of air at 300 K swings its temperatures from 272 K to 319 K.
+
+#### A move hands the gas to the voxel the object leaves
+
+A real object that moves through air pushes the air ahead of it around itself into the space that it just left. At
+walking speed the pressure changes by a few Pa and the temperature by about 0.002 K, and the gas volume of the room
+does not change. `AtmosSimulation.MoveVoxelOccupiedVolume(from, to, volume)` models that in one step. The gas that no
+longer fits in `to` goes straight into `from`, which gains exactly that room.
+
+The call moves `v' = min(volume, max(host_from, 0), room_to)`, where `room_to` is the room in `to` above the floor. It
+returns `v'`. A move of a voxel to itself, or one with `v' = 0`, changes nothing and records nothing. Any other move
+does three things:
+
+1. `to` shrinks by `v'` as `Delete` shrinks it. It keeps `p` and `T` and gives `n_g · (1 − V_new / V_old)` of each gas.
+2. `from` grows by `v'` as `Delete` grows it, and then receives that gas through the deposit of a push. The gas mixes
+   at constant volume, so `from` ends at the heat-capacity-weighted mean temperature.
+3. The host field of `from` loses `v'`, and that of `to` gains it, through the same clamp and store as the other calls.
+
+Moles and energy are conserved to float rounding. When both voxels hold the same gas at the same `p` and `T`, both keep
+them: `T` keeps its bits, and `p` moves by a few ulps. A vacuum `to` gives nothing, so `from` only gains room. A vacuum
+`from` takes the gas at the temperature of `to`. When stages hold `from` at the floor, its gas volume grows by less
+than `v'`, and its pressure rises by the difference. Only the two voxels change. The call wakes both chunks and the
+sleeping neighbour chunk across each chunk edge that a voxel is on.
+
+Use two adjacent voxels, because the move carries the gas with no flow between. Each voxel keeps
+`MinimumGasVolumeFraction` of its volume for gas, so an object larger than that room takes several voxels. The host
+moves each of them with its own call. A 1.5 m³ tank in two 1 m³ voxels that crosses a room at 2 m/s with Euler flow
+between the moves changes no temperature by more than 3.1e-5 K and no pressure by more than 0.008 Pa. Those are one
+float step of each.
+
+#### Reactions
+
+The `gas-reactions` stage reacts an occupied voxel as a mixture cell of volume `V_i`. The concentrations `n_g / V_i`,
+the moles that react in a pass (`rate · Δt · V_i`) and the thermal diffusivity use `V_i`. So does the ignited fraction
+`sourceVolume / V_i` of `IgniteVoxel`, which treats the source volume as a volume of gas. The same spark thus ignites a
+larger fraction of an occupied voxel.
+
+The flame front measures its travel against the edge of the whole voxel, `cbrt(V)`. The model takes the occupied
+volume as evenly spread through the voxel, so the gas has the cross-section `(V_i / V)·A` over the full edge `Δx`. A
+front of depth `d` then burns `d / Δx` of the gas. An occupied voxel and a full voxel with the same concentrations and
+the same ignited fraction therefore burn at the same pace. A mixture cell has no voxel around it, so its front crosses
+`cbrt` of the cell volume, and a cell of volume `V_i` burns faster than an occupied voxel of the same `V_i`.
+
+#### Cost
+
+A world without occupied volume runs the scalar code of each commit loop and stage and gives the same bits as before.
+A chunk with occupied volume costs more in two ways:
+
+- The Euler stage scales each face that touches a voxel below `V` by its open fraction and adds a pressure term for
+  each side (§5.3). The vector face kernel does this lane by lane, so it adds a few operations per face.
+- The static skip (§5.6) compares concentrations, so it skips a furnished room at rest like an empty one. Each
+  change wakes the chunk. A change that sets the gas moving makes the stage sweep the chunk at full cost until the
+  motion settles.
+
+A chunk with occupied volume takes the same substeps as a chunk without it (§5.5).
+
+#### Momentum
+
+Euler momentum (`EulerMomentum`) is content, so the engine cannot see it. It holds the total momentum of the voxel's gas
+and clears only when the voxel becomes vacuum. A `Delete` or `Displace` shrink removes gas and leaves the momentum, so
+the voxel's velocity rises by `V_old / V_new`. Every engine write that removes part of a voxel's gas does the same, such
+as `IGasMixture.RemoveRatio` on a voxel. A receiver gets gas at rest and keeps its momentum, so its velocity drops. A
+`Displace` growth works the same way in reverse. Each supplier keeps its momentum, so its velocity rises by at most 4/3.
+The growing voxel gets the pulled gas at rest, so its velocity drops. A move does both: `to` keeps its momentum as a
+shrink does, and `from` gets the gas at rest.
+`Compress` keeps the moles and the momentum, so the velocity does not change.
 
 ---
 
@@ -825,7 +1004,7 @@ C = Σ n_k · Cv_k              heat capacity, J/K
 u = P / m                     velocity, m/s
 K = ½ (Px·u + Py·v + Pz·w)    kinetic energy, J
 E = C·T + K                   total energy, J (double)
-p = N R T / V                 pressure, Pa
+p = N R T / V_i               pressure, Pa
 γ = (C + N R) / C             adiabatic index of the mixture
 c = sqrt(γ N R T / m)         sound speed, m/s
 ```
@@ -834,6 +1013,11 @@ The closure is the ideal gas with constant per-species `Cv`, so internal energy 
 makes `γ = Cp/Cv = (C + NR)/C` for the whole mixture. Air (`Cv = 5R/2`) therefore gives 1.4 and 343 m/s at 293 K. The
 sound speed is formed as `γ·NRT/m` rather than `γ·p/ρ` because `1/m` is already computed for the velocities and the
 volume drops out.
+
+`V_i` is the voxel's gas volume (§3.8). The density `ρ = m / V_i`, the energy density `E / V_i` and the pressure use
+it, and the pressure takes the voxel's `R / V_i` entry, so it matches the pressure that the commit stores. A face of
+an occupied voxel lets gas through only on its open part (§5.3). A chunk without occupied volume uses the configured
+`V` and `R / V` and does not read the per-voxel values.
 
 `E` is a `double`. A cubic metre of room air holds about 250 kJ of thermal energy and about 60 J of kinetic energy at
 10 m/s. A `float` subtraction `E − K` would throw away the low bits of the thermal part every substep. Species,
@@ -899,17 +1083,43 @@ F_upper = k·F_open + (1 − k)·F_wall(upper)
 The wall flux carries no mass, species, tangential momentum, or energy, so those cross only through the open part and
 stay conserved. Only the normal momentum differs between the two sides, because each cell pushes on the wall with its
 own pressure. A thin wall with `k = 0` holds a pressure difference indefinitely, and `k = 1` takes the open-face path
-exactly. A face into void with `k < 1` is split the same way, with the vacuum state on the open part.
+exactly. A face into void with `k < 1` is split the same way, with the vacuum state on the open part. These are the
+faces between voxels without occupied volume. The next paragraph gives the general rule.
 
 The code adds the normal momentum of each side as `F_wall·A + (F_open − F_wall)·k·A`. Gas at rest has
 `F_open = F_wall = p`, so the second term is exactly zero and the face gives the bits of an open face, `p·A`. The two
 products of `k·F_open + (1 − k)·F_wall` round on their own and can miss `p·A` by an ulp. That would give resting gas
 momentum, and a uniform chunk with a partly open face would never become static.
 
-The vector kernel assumes that two air cells share one flux. A chunk with restricted faces, or one beside such a chunk,
-therefore solves its faces one at a time. Its species and cell passes keep their vector kernels. At a chunk face both
-chunks read the same `k` and solve the same open flux, so what crosses still matches bit for bit. A face into an
-inactive neighbour is a wall whatever its factor.
+**Faces of occupied voxels.** A voxel with gas volume `V_i < V` (§3.8) has the open fraction `s_i = min(1, V_i / V)`.
+You can think of it as furniture spread evenly through the voxel, so the gas fills `s_i·A` of each face. A void
+neighbour counts as `s = 1`. With the face factor `k`, the face flux `O`, and the wall flux `W_i` of side `i`:
+
+```
+o     = min(s_a, s_b)                                  open fraction of the face
+A_o   = (k·o)·A                                        open area
+A_w,i = ((1 − k)·s_i)·A                                wall area of side i
+R_i   = p_i·A + (W_i − p_i)·A_w,i + (O − p_i)·A_o      normal momentum rate of side i
+R_i   = p_i·A + (W_i − p_i)·(s_i·A)                    wall face
+```
+
+Mass, species, tangential momentum, and energy cross only through `A_o`, so both sides get the same rate and stay
+conserved. At `k = 1` the wall term drops out. Each side also pushes with its own pressure on the rest of the face.
+That is the `p·dA` term of a duct that narrows: it moves no mass. A wall face is a face into a solid voxel, a blocked
+face, the grid edge, or a face into an inactive neighbour.
+
+The code adds `R_i` from left to right. Gas at rest has `O = W_i = p_i` bitwise, so both differences are zero and
+`R_i` has the bits of `p_i·A`. A face with `o = 1` (for a wall face, `s_i = 1`) takes the path of a chunk without
+occupied volume. A voxel that is partly occupied therefore changes only its own faces.
+
+The vector kernel has no wall part. A chunk with restricted faces, or one beside such a chunk, therefore solves its
+faces one at a time. A chunk with a voxel below `V` and no restricted faces has `k = 1` on every face. There the
+vector kernel scales the open flux by `o` and adds `R_i` for each side, lane by lane. It does the same operations in
+the same order as the scalar path, so it gives the same bits. A boundary row of a Y or Z sweep takes the vector kernel
+when it and the facing row of the neighbour are all air. A chunk without occupied volume beside an occupied one solves
+that row one face at a time. The species and cell passes keep their vector kernels. At a chunk face both chunks read
+the same `k` and `o` and solve the same open flux, so what crosses still matches bit for bit. A face into an inactive
+neighbour is a wall whatever its factor.
 
 **Void and trace cells.** A `RoomVoid` neighbour, and any cell with no mass or fewer than `MinimumTrackedMoles`
 moles, is presented to the flux as the vacuum state (all zeros). The Riemann problem against vacuum is the expansion
@@ -960,6 +1170,12 @@ into substeps sized from the fastest signal in any active chunk:
 λ  = max over active cells of (max(|u|, |v|, |w|) + c)
 Δt = min(CourantNumber · Δx / λ, remaining)
 ```
+
+Occupied volume needs no factor in the step. A voxel with the open fraction `s_i` (§5.3) has a velocity area of at
+most `s_i·A` on each face, so a wave changes its velocity no faster than that of a full voxel. Its open rate
+`k·o·A / (s_i·V)` is at most `A / V`, because `k ≤ 1` and `o ≤ s_i`, so it also drains no faster. Between two walls
+the wall rates of a voxel at any `s_i` add up to `2·CourantNumber = 1` per substep, as they do for a full voxel.
+`AtmosFlowDiagnostics.MaxCourantNumber` reports `λ·Δt / Δx`.
 
 `λ` is recomputed from the refreshed primitives every substep, and `remaining` is accumulated in `double`. The last
 substep is whatever is left, however small, so the call lands on exactly its time step. Stretching the previous
@@ -1054,20 +1270,44 @@ both chunks fell asleep (§9). The heat did not cause that step. A step frozen i
 the first heat. A chunk heated evenly stays asleep.
 
 **Static chunks.** A resting room would otherwise pay the full substep cost every tick until its sleep timer runs
-out. The stage skips an awake chunk when sweeping it could not change one bit of it. The skip changes no bit of any
-chunk and no diagnostic, so it needs no configuration field.
+out. The stage skips an awake chunk when a sweep could change it by no more than float noise. "Float noise" here is the
+relative tolerance `τ = 1e-6` (`EulerStaticChunk.RelativeTolerance`). It is a constant, not a configuration field.
 
-A chunk is static when all of these hold, tested on the live fields at tick start:
+A chunk is static when all of these hold, tested on the live fields at tick start. The first air voxel is the
+reference `r`:
 
-1. Every air voxel has exactly zero momentum.
-2. Every air voxel has bit-identical `TotalPressure`, `Temperature`, and moles of every gas.
-3. No voxel is a trace cell, and no open face leads into void.
-4. Across every open face into a registered neighbour chunk, asleep or awake, the neighbour cell has the same bits.
-   A gas the neighbour has no channel for counts as zero moles.
+1. Every air voxel has exactly zero momentum. `-0` counts as rest and NaN as motion.
+2. Every air voxel has `|p_i − p_r| ≤ τ·p_r` and `|T_i − T_r| ≤ τ·T_r`. A NaN or an infinity fails.
+3. For each gas, a reference holding `+0` moles needs `+0` in every voxel. Otherwise every voxel has
+   `|n_i/V_i − c_r| ≤ τ·c_r`, with `c_r = n_r/V_r` and `V` the voxel's gas volume. The concentration, not the mole
+   count, is compared, so a furnished voxel with less gas volume and proportionally fewer moles passes.
+4. The reference voxel is a finite gas cell, no air voxel is trace, and no open face leads into void. The trace test is
+   the rule of the gather: no mass, or fewer than `MinimumTrackedMoles` moles. The trace limit is a mole count, so a
+   voxel with a small gas volume can be trace where the reference is not. Conditions 2 and 3 already reject a NaN or
+   an infinity, so the other voxels need no primitive conversion.
+5. Across every open face into a registered neighbour chunk, asleep or awake, the neighbour cell meets conditions 2
+   and 3 against this chunk's reference, with its own gas volume. A gas the neighbour has no channel for counts as
+   `+0`, and a neighbour gas this chunk has no channel for must be `+0` in every face cell. A face cell of an occupied
+   neighbour must also not be trace.
 
-No pressure threshold takes part. The HLLC flux of two equal resting states is the interior flux of a resting gas,
-and the wall flux is the same. The sweeps therefore give such a chunk its own bits back. Static is not enough, because a
-source nearby can still reach the chunk.
+A chunk whose cells share the same bits passes trivially. Its sweep gives it its own bits back, because the HLLC flux
+of two equal resting states is the interior flux of a resting gas, and the wall flux is the same. For a chunk that
+only passes within `τ`, the skip and the sweep differ by about `τ`. A sweep of such a chunk moves at most about `0.7τ`
+of a cell's mass and gives speeds of at most about `5·10⁻⁴ m/s`. That is below `VelocityFloor`, so the next settle pass
+zeroes them. Rooms whose fields carry a few float steps of noise, and furnished rooms (§3.8), are therefore skipped too.
+The tests (§5.10) bound the gap between the two at a few `τ`.
+
+The tolerance has three consequences that a configuration can expose:
+
+- Each chunk has its own reference, so a line of static chunks can hold a gradient of up to about `2τ` per chunk. Over
+  20 chunks at 101 kPa that is about 4 Pa. It is below `WakePressureDelta` (50 Pa) and far inside the steps that
+  sleep already freezes in (§9).
+- With `WakePressureDelta` below about `2τ·p` (0.2 Pa at 101 kPa), including 0, a swept chunk would wake a sleeping
+  neighbour over float noise across their face. A skipped chunk does not.
+- With `VelocityFloor` and `SleepSpeed` both 0, a swept noisy chunk would keep its tiny speeds and stay awake. A skipped
+  one sleeps.
+
+Static is not enough, because a source nearby can still reach the chunk.
 
 *Reach.* A first-order split sweep moves information at most one cell per substep along each axis. The species
 diffusion of a settle pass adds one more cell. A call runs at most `N` substeps (the per-call cap), so a disturbance
@@ -1098,27 +1338,44 @@ no box and activates every static chunk that open faces connect to a source.
 A skipped chunk can be next to an active one only behind a sealed face. That face is a wall for the sweep whether
 the neighbour is swept or not. The sweep, the pre-pass, the diffusion boundary pass, and the sleep score read a
 neighbour only across an open face. They compute the same bits either way. A skipped chunk stays awake. At the end of
-the stage its sleep timer advances with a score of zero. That is the score that the sleep metric gives a static chunk:
-equal pressures on every open face and no motion.
+the stage its sleep timer advances with the score `100·(p_max − p_min)/p_max`, in percent, over its air voxels and the
+neighbour cells across its open chunk faces. That is the unit of the swept score (§9), and it is not less than the
+score of any face that a sweep would compare. A chunk with the same bits everywhere scores 0. A noisy chunk scores at
+most about `2·10⁻⁴` percent, far below the default `SleepEpsilon` of 3.5%, so it sleeps on the same schedule.
 
-Its sound speed still counts toward the shared `Δt`, computed once from one cell with the same arithmetic as the
-gather. `vacuum-cleanup` still visits it, because that stage walks chunks and not workspaces. When every chunk is
-skipped the stage reports default `AtmosFlowDiagnostics`.
+Its signal speed still counts toward the shared `Δt`. The stage computes the speed of the reference voxel only, with
+the same arithmetic as the gather. When every air voxel has the bits of the reference in pressure, temperature, moles,
+and gas volume, each voxel has that speed, and the substeps match those of a sweep. Otherwise the chunk reports the
+reference speed times `1 + 8τ` (`EulerStaticChunk.SignalSpeedMargin`), which bounds the speed of each voxel:
+
+```
+c = sqrt(γ·R·T / M̄)
+```
+
+Within the tolerances each mole fraction is within about `2τ`, so `M̄` and `γ` are within about `2τ`, and `T` is
+within `τ`. The square root halves the sum, so `c` is within about `2.5τ` plus a few float rounding steps. The fastest
+voxel that the tests can build (more of a light gas, less of a heavy one, and a higher temperature) is about `0.94τ`
+above its reference. A near-uniform skipped chunk can therefore make `Δt` up to `8τ` shorter than a sweep would. That
+changes the substep count only when the count is at a boundary. `vacuum-cleanup` still visits a skipped chunk, because
+that stage walks chunks and not workspaces. When every chunk is skipped the stage reports default
+`AtmosFlowDiagnostics`.
 
 The test is one read-only pass per chunk with an early exit, run in parallel. A grid of 128 resting chunks costs
 about 0.4 ms per tick at 16 workers. A source near the grid adds one walk over its box.
 
-Inside the chunk, the uniform-state part of conditions 1 to 3 reads only the chunk's gas, temperature, pressure, and
-room map. The stage stores the chunk version (generation and revision) at which it last passed and skips it while the
-version holds. The cache is exact only while every write to those fields advances the revision. Supported mutations do,
-and so do the chunk writer and the transfer batch, which are the only way a stage writes those fields. A stage that
-writes nothing to a chunk leaves its revision alone, so a resting chunk keeps its cached test across the other stages.
+Inside the chunk, conditions 1 to 4 read only the chunk's gas, temperature, pressure, room map, and gas volumes, and
+the configuration for the signal speed. The stage stores the chunk version (generation and revision) at which they
+last passed, with the signal speed and the pressure range of the chunk. It skips the scan while the version holds.
+The cache is exact only while every write to those fields advances the revision. Supported mutations do, and so do the
+chunk writer and the transfer batch, which are the only way a stage writes those fields. A stage that writes nothing to
+a chunk leaves its revision alone, so a resting chunk keeps its cached test across the other stages.
 
 Momentum is a public chunk field, and a custom stage can write it in place without `MarkChanged`. The momentum check
 therefore runs on every call for a chunk with momentum storage. Creating that storage advances the revision, so a chunk
-that had none when its test passed still has none. The face checks (condition 4 and void across a chunk face) and the
-sound speed also run on every call, because a neighbour or the configuration can change without touching the chunk. A
-failed test is not stored, and restores and configuration changes clear the cache.
+that had none when its test passed still has none. The face checks (condition 5 and void across a chunk face) and the
+pressure range across the faces also run on every call, because a neighbour can change without touching the chunk. A
+failed test is not stored. Restores clear the cache, and so do configuration changes, because the stored signal speed
+depends on the molar masses and the voxel volume.
 
 ### 5.7 Trace cells, repairs, and the write-back
 
@@ -1173,6 +1430,24 @@ This is Fick's law on the grid. The flow through a face is `D_g * (A / d) * c * 
 the neighbour distance is `Δx`, and the concentration is `n_g / Δx³`, which leaves `n_g / Δx²`. A room therefore
 mixes at the same physical rate whatever the voxel size.
 
+A voxel with occupied volume (§3.8) holds its gas in `V_i`, so its concentration is `n_g / V_i`. Gas also crosses only
+the open part `o·A` of each face, with the open fraction `o = min(s_i, s_j)` and `s = min(1, V_i / V)` of §5.3. A face
+into void takes `o = s_i`. The share of such a voxel is capped first and then scaled to its gas volume:
+
+```
+q_g = min(D_g * f_env * n_g * DeltaTime, n_g / 7) * (V / V_i)
+```
+
+Under the cap, `q_g·k_eff·o` is Fick's flux `D_g·f_T·(o·A / Δx)·(n_g / V_i)·Δt` through the open area, where `f_T` is
+`f_env` without the `1/Δx²`. Each voxel of a face uses its own `V_i`, inside a chunk and across a chunk face. `o ≤ s_i`
+gives `(V / V_i)·o ≤ 1`, and `k_eff ≤ 1`, so the six faces still take at most `6·n_g/7`.
+
+The cap comes before the volume scale so that two voxels at equal temperature with the same concentrations exchange
+nothing at any pressure. In thin gas both shares hit the cap, and each voxel sends `(c·V / 7)·o`. A cap after the
+scale would hold the smaller voxel at `n_g / 7` and let gas drift into it. Unequal temperatures still exchange through
+`f_env`, as they do between full voxels. A chunk without occupied volume computes `q_g` without the factor and with
+`o = 1`.
+
 `D_g` is the gas's `DiffusionCoefficient` (or `GasTransportConfig.DefaultDiffusionCoefficient` for unregistered
 IDs), in m²/s. The `T^(3/2)/P` scaling is the kinetic-theory dependence of gas diffusivity: faster in hot, thin gas,
 slower in cold, dense gas. At the reference temperature and pressure with 1 m³ voxels, `f_env = 1 m⁻²`. The default
@@ -1185,8 +1460,9 @@ below `MinimumTrackedMoles`, and the source keeps that share. Transfers into voi
 source temperature. Diffusion carries no momentum (a swap of species at equal pressure has no bulk velocity), so the
 momentum arrays are untouched.
 
-Across a partly open face each share is multiplied by the gas's `k_eff` (§3.4) before the deposit test. The voxel's
-own debit is the sum of the shares it sends, so the two sides of each face still agree on the amount.
+Each share across a face is multiplied by one face scale `k_eff·o` before the deposit test. `k_eff` is the gas's
+factor for a partly open face (§3.4), and 1 for an open face. The voxel's own debit is the sum of the scaled shares it
+sends, so the two sides of each face agree on the amount.
 
 Inside a chunk this is the legacy `SpeciesDiffusionKernel`, run on the chunk fields and not on the Euler buffers. A
 chunk at rest therefore diffuses bit for bit what `advection` would diffuse.
@@ -1256,6 +1532,14 @@ something changes:
   without the static-chunk skip, at every worker count. Grids of flat and cubic chunks, sealed rooms, and sealed rooms
   with a door give the same bits too, at 20 Hz and 960 Hz. The tests skip exactly the chunks outside the per-axis box
   or behind sealed faces. Gas next to void is never static. Two gases at equal pressure keep mixing across a face.
+- Static tolerance (`EulerStaticToleranceTests`): a shift of 0.5 τ in a concentration, the pressure, or the
+  temperature of one voxel passes, and a shift beyond τ fails. Pressure is `c·R·T`, so the pressure and temperature
+  cases fail at 4/3 τ with the other two quantities at 2/3 τ. `10⁻³⁰` mol of a gas the reference lacks fails. So does
+  a half-volume voxel below the trace limit. An occupied neighbour within τ passes, and one 2 τ off fails. The skipped
+  chunk reports the largest signal speed of its voxels, and the stored pass matches a rescan. A grid with up to three
+  float steps of noise per voxel takes the same substeps with and without the skip and stays within 1.4 τ (asserted
+  at 4 τ). A noisy chunk sleeps on the default schedule and stays awake under a threshold below its score. A restore
+  mid-run follows the uninterrupted run bit for bit. A furnished room and a dragged tank are skipped.
 - Cost: room air needs about 35 substeps per 50 ms of gas time. One dense awake 16³ chunk of it costs about 19 ms per
   50 ms single-threaded. That is why skipping static chunks (§5.6), sleep (§9), and the parallel schedule (§10.2) are
   not optional with this model. `benchmarks/README.md` has the cases.
@@ -1355,6 +1639,21 @@ shrinks an isolated pair's difference by 25% per step.
 Bulk flow only runs from high to low pressure. Each voxel computes its own outflows, and its inflows arrive as the
 outflows of its higher-pressure neighbors.
 
+**Voxels with occupied volume (§3.8).** Moving `n` moles at `T_i` closes the difference by
+`n · R · T_i · (1/V_i + 1/V_j)`. Gas crosses only the open part `o·A` of the face, with the open fraction
+`o = min(s_i, s_j)` and `s = min(1, V_i / V)` of §5.3. The face therefore converts with the face volume
+
+```
+V_f = o · VoxelVolume = min(V_i, V_j, VoxelVolume)
+```
+
+in place of `VoxelVolume`. One step closes the pair's difference by `k · V_f · (1/V_i + 1/V_j)`. That is the rate of
+the Euler model through the open area `o·A`: `2k` for two voxels of the same `s`, and `1.1k` for `s = 0.1` beside a
+full voxel. `V_f ≤ min(V_i, V_j)` keeps it at most `2k ≤ 1`, so the pair does not overshoot. The conductance takes no
+separate factor `o`, because `V_f` already carries it. A face into void uses the source's own `V_i`. Numos computes
+`R / V_f` as the largest of the two voxels' `R / V` entries and the configured `PressurePerMoleKelvin`. A face between
+two chunks without occupied volume reads the configured `PressurePerMoleKelvin`, so those chunks keep their bits.
+
 ### 6.2 Keeping a voxel with many neighbors stable
 
 The pair model is unsafe once a voxel has several neighbors. A voxel surrounded by six empty neighbors would request
@@ -1365,12 +1664,15 @@ conductance limiter, the same idea as the thermal limiter in §7.2.
 For each voxel and edge:
 
 ```
-C_i  = n_i / P_i = VoxelVolume / (R * T_i)                 // capacitance, mol/Pa
-g_ij = n_ij / |P_i - P_j| = k * VoxelVolume / (R * T_up)   // edge conductance, mol/Pa; T_up is the higher-pressure side
+C_i  = n_i / P_i = V_i / (R * T_i)                         // capacitance, mol/Pa
+g_ij = n_ij / |P_i - P_j| = k * V_f / (R * T_up)           // edge conductance, mol/Pa; T_up is the higher-pressure side
 G_i  = k * C_i + sum over air neighbors (g_ij + g_ji) + sum over void neighbors g_ij
 s_ij = min(1, C_i / G_i, C_j / G_j)                         // C_j / G_j is taken as 1 for a void neighbor
 n'_ij = s_ij * n_ij
 ```
+
+`V_f` is the face volume of §6.1: `VoxelVolume` between voxels without occupied volume, and the source's `V_i` into
+void. The edge conductance and the bulk amount use the same `V_f`.
 
 `n'_ij` is stored as a fraction of `n_i` and applied to every species in proportion to its mole fraction. Bulk flow
 changes a voxel's amount of gas but not its composition.
@@ -1483,15 +1785,18 @@ For each boundary voxel, the compute step looks at every face that leaves the ch
 2. Map the out-of-bounds coordinate into the neighbor's local space: `nX = (targetX + neighborWidth) % neighborWidth`.
 3. Skip the face if the target voxel is solid (or the source is solid or void), or if a mask blocks the face.
 4. If the source pressure exceeds the target's (void counts as 0 Pa), request bulk flow
-   `k * (P_source − P_target)` as in §6.1, converted to moles at the source temperature. Boundary flow does **not**
-   apply the conductance limiter from §6.2.
+   `k * (P_source − P_target)` as in §6.1, converted to moles at the source temperature with the face's `V_f`. The
+   source reads the target's gas volume from the neighbor chunk. Boundary flow does **not** apply the conductance
+   limiter from §6.2.
 5. For each source species, combine bulk flow with the same diffusion amount the voxel uses inside its chunk (§5.8):
    ```
    molesAdvected = n_bulk * (sourceMoles / totalMoles)
    molesDiffused = min(D_g * f_env * sourceMoles * DeltaTime, sourceMoles / 7)
    molesMoved    = min(sourceMoles, molesAdvected + molesDiffused)
    ```
-   Across a partly open face both amounts are first multiplied by the gas's `k_eff` (§3.4).
+   Across a partly open face both amounts are first multiplied by the gas's `k_eff` (§3.4). When either chunk has
+   occupied volume, the diffusion amount is capped first and then multiplied by the source's `V / V_i` and by
+   `k_eff·o`, in the order of §5.8. A face into void takes `o = s_source`.
    Diffusion is evaluated even when bulk flow is zero or points the other way. The neighbor's own boundary event sends
    its share back, so the net diffusive exchange is the difference, as it is inside a chunk. A deposit that would
    leave the target below `MinimumTrackedMoles` is dropped.
@@ -1637,7 +1942,7 @@ gas's condensation changes the temperature the next gas sees.
 - `x`: the candidate condensed amount
 - `Cv`: the condensing species' effective molar heat capacity
 - `C_other`: the heat capacity of every other gas
-- `K = R / VoxelVolume`
+- `K = R / V`, with `V` the cell's gas volume: `V_i` for a voxel (§3.8), or the volume of a mixture cell
 
 ```
 ΔU       = max(0, ΔH_vap - R * T0)              // per-mole internal-energy release, see §8.2
@@ -1653,6 +1958,10 @@ if x_eq - x <= 0.1 mol: x = x_eq                  // finish the tail at once ins
 
 `f` is the fraction that `r` default runs condense toward a fixed `x_eq`. With a fixed `x_eq`, the vapor left after
 one second then does not depend on the interval.
+
+A voxel with occupied volume holds its vapor in `V_i`, so it saturates at `V_i / VoxelVolume` of the moles that a full
+voxel holds at the same temperature. It condenses as a mixture cell of volume `V_i` does, bit for bit. A chunk without
+occupied volume uses the configured `PressurePerMoleKelvin` for `K`.
 
 The solve works on the remaining vapor amount in logarithmic mole space. A bounded Newton iteration (at most 24 steps)
 with a bisection fallback keeps the solution inside `[0, n0]`. It uses double-precision intermediates and avoids an
@@ -1756,9 +2065,10 @@ The threshold is the sleep threshold. A lower one would wake a chunk that the st
 conductance the face layer passes 3.5% about 2 s after the first heat, and the chunk wakes (`LegacyHeatWakeTests`).
 
 An awake chunk with no gas still advances its timer on every run of the transport stage, so an emptied chunk falls
-asleep on schedule. A skipped Euler chunk does the same with a score of zero. The criterion is relative, so scaling
-every pressure in a chunk by the same factor does not change its sleep decision. Only pressure counts. A temperature
-gradient alone does not wake a chunk or keep it active (§14).
+asleep on schedule. A skipped Euler chunk does the same with the pressure spread of its static test (§5.6), which is
+0 for a chunk with the same bits everywhere. The criterion is relative, so scaling every pressure in a chunk by the same
+factor does not change its sleep decision. Only pressure counts. A temperature gradient alone does not wake a chunk or
+keep it active (§14).
 
 These events wake a sleeping chunk:
 
@@ -1960,22 +2270,26 @@ where `T_hi` is the temperature of the higher-pressure cell and `V_h` is the har
 Moving `Δn` changes the pressure difference by `Δn · R · T · (1 / V₁ + 1 / V₂)`. At `coeff = 0.5` the difference
 therefore drops to zero in one step. When both volumes are equal the formula gives `coeff · ΔP · V / (R · T)`.
 
-A link between two grid voxels keeps that single-volume expression. `2 / (2 / V)` does not round back to `V` in every
-case, and grid-only worlds must stay bit-identical. Diffusion for a mixture cell keeps the configured voxel spacing,
-and its rate scales by `V_voxel / V_cell`. Without the scale, two cells of unequal volume settle on equal moles and
-not on equal concentration.
+A grid voxel uses its gas volume `V_i` (§3.8). Numos computes `R / V_h` as the mean of the two `R / V`
+(`TransportPhysics.FacePressurePerMoleKelvin`). For two equal volumes the mean returns `R / V` exactly, so a link
+between two full voxels keeps the bits of the single-volume expression. Diffusion keeps the configured voxel spacing,
+and the rate of a mixture cell, or a voxel whose `V_i` is not `VoxelVolume`, scales by `VoxelVolume / V`. Without the
+scale, two cells of unequal volume settle on equal moles and not on equal concentration.
 
 The per-edge cap of one seventh needs care on such a link. A grid voxel caps its outflow on its own. A canister much
 smaller than the voxel would then hit the cap while the voxel's inflow to it stays uncapped. The canister would settle
 above room pressure: a 1 L canister on a 1 m³ voxel ends at about three times the room pressure. So a link with a
-mixture endpoint computes both uncapped diffusion fractions `d₁` and `d₂` and scales both by one factor:
+mixture endpoint, or a voxel whose `V_i` is not `VoxelVolume`, computes both uncapped diffusion fractions `d₁` and `d₂`
+and scales both by one factor:
 
 `λ = min(1, (1/7) / max(d₁, d₂))`.
 
 The ratio of the two flows survives the cap, so the net flow is zero exactly at equal concentration. Each scaled
 fraction is at most one seventh, so one tick closes at most two sevenths of the concentration difference. The pair
 therefore relaxes without overshoot. The shared availability limiter still keeps every amount nonnegative and conserves
-moles. A link between two grid voxels keeps the separate cap per side. Thermal conductance has no volume term.
+moles. A link between two full voxels keeps the separate cap per side. A full voxel decides this from its own
+`V_i`, so a voxel with occupied volume elsewhere in its chunk does not change its links. Thermal conductance has no
+volume term.
 
 The solver reads its configuration from a snapshot the world captures when a tick runs a stage. A world with no
 simulation therefore still moves gas between linked mixtures. Releasing a mixture destroys every link set that
@@ -2905,6 +3219,10 @@ The host owns wire serialization of individual snapshots, transport, quantizatio
   scaling (§5.11) gives each connected group its own step count, but it does not change the step of one group.
 - Acoustic scaling changes the transient. Within a slowed group, real velocity is α times lower and a vent's near-field
   pressure grows with α (§5.11). The default of 1 is exact. A static chunk beside a slowed group still bounds its step.
+- The static skip is exact only for a chunk whose cells share the same bits. A chunk that matches its reference to
+  within `τ = 1e-6` is skipped too, and its state then differs from a swept one by about `τ`. With `WakePressureDelta`
+  near 0, or with `VelocityFloor` and `SleepSpeed` both 0, it also wakes and sleeps differently from a swept chunk
+  (§5.6).
 - Species contacts carry a mixing pressure. A contact between gases that differ in both `Cv` and temperature
   develops the constant-volume mixing pressure of §5.9 over the cells the contact smears across. It is physical, but it
   happens at the numerical mixing rate rather than the molecular one.

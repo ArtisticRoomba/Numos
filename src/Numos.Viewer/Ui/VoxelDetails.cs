@@ -27,7 +27,8 @@ internal static class VoxelDetails
         AtmosChunkSnapshotFields.Gases |
         AtmosChunkSnapshotFields.SolverArrays |
         AtmosChunkSnapshotFields.BlockedFaces |
-        AtmosChunkSnapshotFields.Permeability;
+        AtmosChunkSnapshotFields.Permeability |
+        AtmosChunkSnapshotFields.OccupiedVolume;
 
     // A snapshot is a value, so this class keeps the velocity of its chunk in a cache, with the solver array list of
     // the snapshot as the key. All copies of the snapshot have the same list. Snapshots without solver arrays can have
@@ -84,6 +85,7 @@ internal static class VoxelDetails
             chunk.VoxelRoomMap[localIndex],
             chunk.BlockedFaces is { Length: > 0 } faces ? faces[localIndex] : VoxelFaces.None,
             chunk.Permeability is { Length: > 0 } permeability ? permeability[localIndex] : VoxelPermeability.Open,
+            config.GetGasVolume(in chunk, localIndex),
             chunk.TotalPressure[localIndex],
             chunk.Temperature[localIndex],
             gases);

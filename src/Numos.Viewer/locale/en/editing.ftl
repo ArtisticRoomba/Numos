@@ -94,6 +94,22 @@ permeability-preset-cracked-window = Cracked window ({ $value })
 set-permeability-menu = Set Permeability to { $value }
 set-permeability-button = Set Permeability
 set-permeability-action = Set permeability to { $value } for
+gas-volume-draft-label = Gas volume (m³)
+gas-volume-draft-tooltip = A voxel holds { $voxel }. Its gas keeps at least { $minimum }.
+gas-volume-mode-compress = Compress
+gas-volume-mode-displace = Displace
+gas-volume-mode-delete = Delete
+gas-volume-mode-compress-tooltip = Keeps the gas, so less room heats it and raises the pressure
+gas-volume-mode-displace-tooltip = Pushes the gas that no longer fits into the neighbouring voxels, and pulls gas back from them when the voxel gets room again
+gas-volume-mode-delete-tooltip = Removes the gas that no longer fits
+set-gas-volume-button = Set Gas Volume
+change-gas-volume-button = Change Gas Volume
+change-gas-volume-tooltip = Adds the value to the gas volume of each selected voxel. A negative value takes room from the gas.
+reset-gas-volume-button = Reset Gas Volume
+reset-gas-volume-tooltip = Gives back the room that gas volume edits took, not the room that stages take
+set-gas-volume-action = Set gas volume to { $volume } ({ $mode }) for
+change-gas-volume-action = Changed gas volume by { $volume } ({ $mode }) on
+reset-gas-volume-action = Reset gas volume ({ $mode }) on
 face-edit-solid-or-void-skipped =
     Skipped { $skipped } solid or void voxel{ $skipped ->
         [one] {""}

@@ -26,6 +26,11 @@ public readonly record struct VoxelGasSnapshot(
 /// <param name="Permeability">
 ///     The voxel's permeability, in (0, 1]. Always <see cref="VoxelPermeability.Open" /> for a solid or void voxel.
 /// </param>
+/// <param name="GasVolume">
+///     The volume that the gas of the voxel fills, in cubic metres (m³): the voxel volume less the host and stage
+///     occupied volumes, and no less than the voxel volume times <see cref="AtmosConfig.MinimumGasVolumeFraction" />.
+///     0 for a solid voxel, and the voxel volume for a void voxel.
+/// </param>
 /// <param name="Pressure">Pressure in pascals (Pa).</param>
 /// <param name="Temperature">Temperature in kelvins (K).</param>
 /// <param name="Gases">Gas-channel values at the voxel.</param>
@@ -36,6 +41,7 @@ public readonly record struct AtmosVoxelSnapshot(
     int RoomId,
     VoxelFaces BlockedFaces,
     float Permeability,
+    [property: Quantity("volume")] CubicMetre GasVolume,
     [property: Quantity("pressure")] Pascal Pressure,
     [property: Quantity("temperature")] Kelvin Temperature,
     VoxelGasSnapshot[] Gases);

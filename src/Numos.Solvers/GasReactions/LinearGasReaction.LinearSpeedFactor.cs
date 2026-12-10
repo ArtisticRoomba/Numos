@@ -17,7 +17,7 @@ public readonly partial record struct LinearGasReaction
     /// <param name="HighStrict">Whether the factor is zero above <paramref name="HighMolarityBound" /> instead of extrapolated.</param>
     /// <remarks>
     ///     The built-in reaction solver evaluates this against the voxel's concentration of <paramref name="Gas" />
-    ///     in mol/m³ (moles divided by <see cref="AtmosConfig.VoxelVolume" />), and skips the reaction for that voxel
+    ///     in mol/m³ (moles divided by the voxel's gas volume), and skips the reaction for that voxel
     ///     when the factor is zero, negative, or not a normal float.
     /// </remarks>
     public readonly partial record struct LinearSpeedFactor(

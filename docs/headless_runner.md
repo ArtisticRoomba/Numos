@@ -251,6 +251,10 @@ Each entry has `sequence`, `timestamp`, `level`, `tick` (absent before a project
 | `setVoxelClassification` | `position`, local `voxel`, `classification`, optional `displacement` | Sets one voxel. |
 | `setVoxelBlockedFaces` | `position`, local `voxel`, `blockedFaces` | Sets the faces an air voxel blocks. |
 | `setVoxelPermeability` | `position`, local `voxel`, `permeability` | Sets the permeability of an air voxel. |
+| `changeGasVolume` | `position`, local `voxel`, `gasVolumeChangeM3`, `mode` | Changes the gas volume of an air voxel by a signed amount. |
+| `setGasVolume` | `position`, local `voxel`, `gasVolumeM3`, `mode` | Sets the gas volume of an air voxel. |
+| `resetGasVolume` | `position`, local `voxel`, `mode` | Clears the host occupied volume of an air voxel. The volume that stages occupy stays. |
+| `moveOccupiedVolume` | `from` and `to`, each with `position` and local `voxel`, and `volumeM3` | Moves occupied volume from one air voxel to another, with the gas that no longer fits. |
 | `setVoxelTemperature` | `position`, local `voxel`, `temperatureK` | Sets the stored temperature. |
 | `setChunkField` | `position`, `key`, local `voxel` or element `index`, `value` | Writes one element or a run of elements of a registered rollback chunk field. |
 | `injectGas` | `position`, local `voxel`, `gasId`, `moles`, `temperatureK`, optional `vent` | Adds gas to an air voxel. |
@@ -282,6 +286,30 @@ or void resets its mask and permeability, so send them again when it turns back 
 
 ```json
 {"protocolVersion":3,"id":"wall","op":"setVoxelBlockedFaces","position":{"x":0,"y":0,"z":0},"voxel":{"x":3,"y":0,"z":0},"blockedFaces":["PosX"]}
+```
+
+The three gas volume operations move the part of an air voxel that the host occupies, so the gas fills less or more
+of it. `mode` is required and says what a shrink does with the gas: `"compress"` keeps it and heats it, `"displace"`
+pushes what no longer fits into the voxels around it, and `"delete"` removes it. A growth under `"displace"` pulls
+gas back from the voxels around it. A volume never drops below
+`MinimumGasVolumeFraction` of `VoxelVolume`. `result.gasVolumeM3` is the gas volume after the call, and
+`changeGasVolume` also returns `result.gasVolumeChangeM3`, the change it applied after that floor. The operations fail
+with `voxelNotAir` on a solid or void voxel, `missingProperty` without `mode`, and `invalidValue` on another `mode`.
+Making a voxel solid or void sets its occupied volume back to 0. The model is in
+[using.md](using.md#take-room-from-the-gas-with-occupied-volume).
+
+```json
+{"protocolVersion":3,"id":"piston","op":"setGasVolume","position":{"x":0,"y":0,"z":0},"voxel":{"x":0,"y":0,"z":0},"gasVolumeM3":0.5,"mode":"compress"}
+```
+
+`moveOccupiedVolume` moves an object that displaces gas from the voxel `from` into the voxel `to`. The gas that no
+longer fits in `to` goes into `from`, which gains the same room. `from` and `to` are in the request's simulation and
+should be adjacent. `volumeM3` must be 0 or more. The call moves no more than the host occupies in `from`, and no more
+than `to` can give before the floor. `result.volumeM3` is the volume that it moved. The operation takes no `mode` and
+fails with `voxelNotAir` when either voxel is solid or void.
+
+```json
+{"protocolVersion":3,"id":"move","op":"moveOccupiedVolume","from":{"position":{"x":0,"y":0,"z":0},"voxel":{"x":3,"y":0,"z":0}},"to":{"position":{"x":0,"y":0,"z":0},"voxel":{"x":4,"y":0,"z":0}},"volumeM3":0.6}
 ```
 
 `setChunkField` finds the field by its key. The element type must be a number type or `bool`. `voxel` gives the first
@@ -333,17 +361,19 @@ empty voxels ignore it, and `result.region.velocityVoxels` counts the voxels tha
 edit lowers the velocity of a voxel, because the new gas starts at rest. The runner rejects a missing component with
 `missingProperty` and a non-finite one with `invalidRequest`.
 
-A partial pressure converts to moles with the ideal-gas law, `n = pV / (RT)`. `V` is the configured voxel volume and `T`
-is the gas temperature. A gas added at the same temperature as the voxel keeps that temperature. Use `clearGas` when you
+A partial pressure converts to moles with the ideal-gas law, `n = pV / (RT)`. `V` is the gas volume of each voxel and
+`T` is the gas temperature. A gas added at the same temperature as the voxel keeps that temperature. Use `clearGas` when you
 want the pressure you asked for and not the sum with the gas already there.
 
 The result reports `voxelsEdited`, `voxelsSkipped` (inside the box but outside every chunk), `chunksTouched`,
-`chunksCreated`, and `molesPerVoxel` for each gas. A solid voxel counts as edited but ignores gas.
+`chunksCreated`, and `molesPerVoxel` for each gas. For a partial pressure, `molesPerVoxel` is the amount for a voxel
+with the full `VoxelVolume`. A solid voxel counts as edited but ignores gas.
 `solidOrVoidVoxelsSkipped` counts the solid and void voxels that `blockedFaces` and `permeability` left alone, after
 the classification step. An invalid mask or permeability fails with `invalidValue` before anything changes.
 
 `sampleVoxels` reads detached snapshots and never changes the simulation. `result.samples.values[i][j]` is field `j` at
-point `i`. A point outside every chunk is NaN. A solid voxel is NaN for every field except `classification`.
+point `i`. A point outside every chunk is NaN. A solid voxel is NaN for every field except `classification` and
+`gasVolume`.
 
 The built-in fields are:
 
@@ -356,7 +386,8 @@ The built-in fields are:
 | `classification` | | The voxel classification. |
 | `blockedFaces` | | The voxel's own face mask as an integer, from 0 to 63. |
 | `permeability` | | The voxel's permeability, in (0, 1]. |
-| `density` | kg/m3 | Mass density, the sum of moles times molar mass over the voxel volume. |
+| `gasVolume` | m3 | The volume that the voxel's gas fills: `VoxelVolume` less the occupied volume. 0 in a solid voxel and `VoxelVolume` in a void voxel. |
+| `density` | kg/m3 | Mass density, the sum of moles times molar mass over the gas volume. |
 | `velocityX`, `velocityY`, `velocityZ` | m/s | One component of the bulk velocity. |
 | `speed` | m/s | The magnitude of the bulk velocity. |
 | `densityGradient` | kg/m4 | The magnitude of the density gradient. |
@@ -427,10 +458,11 @@ multiple of `every`. Sampling copies only the fields it needs from the chunks th
 contain commas or quotes. A voxel outside every chunk reads as NaN.
 
 `renderSlice` colors every voxel of a slice with a SimDrawer visualization, so the picture matches the viewer. The
-`visualization` is a visualization id such as `pressure` (the default), `temperature`, `voxel-classification`, or
-`permeability`. `temperature` uses a blackbody ramp from black through dark red, orange and yellow to white.
-`permeability` colors air voxels from dark gray to pale blue-gray on a fixed 0 to 1 range. `scale` is the pixel size of
-one voxel. `levels` is the number of color steps (default 256).
+`visualization` is a visualization id such as `pressure` (the default), `temperature`, `voxel-classification`,
+`permeability`, or `gas-volume`. `temperature` uses a blackbody ramp from black through dark red, orange and yellow to
+white. `permeability` colors air voxels from dark gray to pale blue-gray on a fixed 0 to 1 range. `gas-volume` colors
+the volume that the gas of each air voxel fills, in m³. `scale` is the pixel size of one voxel. `levels` is the number
+of color steps (default 256).
 
 `renderSlice` draws a voxel whose value is NaN or infinite in the error color, #F28B82. With a fixed `range`, a value
 outside it gets the color of the nearer end. A visualization leaves out the voxels of a chunk that has no data for a
@@ -516,7 +548,8 @@ default.
 `getConfig`, `listGases`, and the observation report the configuration in the same shape. `config.members` holds the
 scalar `AtmosConfig` members, and `config.solverConfig` the scalar members of each entry the configuration holds. A key
 without an entry is absent. Each gas lists its `components` by key. `RandomSeed` is the seed of
-`AtmosWorldSolverContext.Random` and takes any unsigned 64-bit integer.
+`AtmosWorldSolverContext.Random` and takes any unsigned 64-bit integer. `MinimumGasVolumeFraction` takes a value in
+(0, 1].
 
 `describeConfig` returns `configMembers`, `solverConfigs`, and `gasComponentTypes`. Each solver configuration has
 `key`, `present`, and `members`, which show the registered default while `present` is `false`. Each gas component type
@@ -710,10 +743,11 @@ it. Set `onlyGasBearingVoxels` to keep occupied voxels only. A chunk `position` 
 `maxIssueLocations` caps the coordinate samples on invalid-value diagnostics (default 32, maximum 1024).
 
 Each voxel has a stable local index, local coordinates, a classification, gas-capable and gas-bearing flags, raw
-pressure and temperature, total moles, estimated sensible energy, per-gas moles, and `permeability`. `blockedFaces`
+pressure and temperature, total moles, estimated sensible energy, per-gas moles, `permeability`, and `gasVolumeM3`. `blockedFaces`
 lists the names of the faces that its own mask blocks. `faceFactors` holds the fraction of an open face that each face
 lets through, in the order `NegX`, `PosX`, `NegY`, `PosY`, `NegZ`, `PosZ`. A face factor counts both voxels of the
-face. It is 0 toward a solid voxel, across a blocked face, and toward a chunk that does not exist.
+face. It is 0 toward a solid voxel, across a blocked face, and toward a chunk that does not exist. `gasVolumeM3` is 0
+in a solid voxel and `VoxelVolume` in a void voxel.
 
 Each voxel also reports the derived velocity vector (`velocityMps`) and its magnitude (`speedMps`). Numos derives
 velocity from the voxel's momentum and gas mass at observation time. A voxel with no gas reports zero.
@@ -753,6 +787,20 @@ script samples pressure before and after 0.5 s.
 at 1 atmosphere on the Euler model, joined through a one-voxel door in a solid wall. It closes and opens the door ten
 times with `"displacement":"displace"`, ticking 0.05 s after each opening, then ten times with the default delete. The
 `totalMoles` samples stay level through the first ten and fall by about half through the second.
+
+[`examples/headless/piston.jsonl`](../examples/headless/piston.jsonl) holds air at 300 K in a single closed voxel. It
+squeezes the gas into half the voxel with `"compress"`, holds it for 0.5 s, and gives the volume back. The gas reaches
+395.85 K and 2.64 times the pressure, which is the isentrope of air, and returns to 300 K and 101325 Pa.
+
+[`examples/headless/pulse.jsonl`](../examples/headless/pulse.jsonl) squeezes one voxel of a 64-voxel air tube to half
+its volume for one `euler-flow` run, then resets it. The pressure samples every 4 voxels show the wave leave the voxel
+and travel down the tube.
+
+[`examples/headless/moving-tank.jsonl`](../examples/headless/moving-tank.jsonl) moves a tank that fills 0.6 m³ of a
+voxel along a closed air row at 2 m/s, one voxel per 0.5 s. The script places the tank before the air fill, so the
+row starts at 300 K and 101325 Pa. It then moves the tank with `moveOccupiedVolume` and samples the row after each move
+and each 0.5 s of flow. Every sample stays at 300 K and within 0.02 Pa of 101325 Pa, and the `totalMoles` samples sum
+to the same total.
 
 [`examples/headless/shock-tube-1d.jsonl`](../examples/headless/shock-tube-1d.jsonl) builds a 2000-voxel tube with solid
 walls. The left half starts at 2 atmospheres and the right half at 1 atmosphere. The script uses one `editRegion` call

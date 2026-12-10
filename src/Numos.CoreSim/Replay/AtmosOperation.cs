@@ -93,7 +93,17 @@ public enum AtmosOperationCode : ushort
     /// <summary>
     ///     Classify a set of voxels across chunks in one operation.
     /// </summary>
-    SetVoxelSetClassification = 21
+    SetVoxelSetClassification = 21,
+
+    /// <summary>
+    ///     Store the host occupied volume of one air voxel and apply a gas volume mode to its gas.
+    /// </summary>
+    SetVoxelOccupiedVolume = 22,
+
+    /// <summary>
+    ///     Move host occupied volume from one air voxel to another, with the gas that no longer fits.
+    /// </summary>
+    MoveVoxelOccupiedVolume = 23
 }
 
 /// <summary>

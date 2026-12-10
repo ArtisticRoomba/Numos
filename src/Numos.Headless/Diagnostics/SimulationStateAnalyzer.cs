@@ -287,6 +287,7 @@ public static class SimulationStateAnalyzer
             snapshot.VoxelRoomMap[localIndex],
             VoxelFaceNames.Format(snapshot.BlockedFaces[localIndex]),
             snapshot.Permeability[localIndex],
+            simulation.GetVoxelGasVolume(handle, checked((ushort)localIndex)),
             faceFactors,
             voxel.IsGasCapable,
             voxel.IsGasBearing,

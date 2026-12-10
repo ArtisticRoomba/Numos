@@ -63,6 +63,18 @@ public struct AtmosChunkSnapshot
     /// </summary>
     public float[] Permeability;
     /// <summary>
+    ///     Gets the volume of each voxel that the host takes from the gas, in cubic metres (m³), or an empty array when
+    ///     the caller did not select <see cref="AtmosChunkSnapshotFields.OccupiedVolume" />.
+    /// </summary>
+    [ElementQuantity("volume")]
+    public CubicMetre[] HostOccupiedVolume;
+    /// <summary>
+    ///     Gets the volume of each voxel that stages take from the gas, in cubic metres (m³), or an empty array when the
+    ///     caller did not select <see cref="AtmosChunkSnapshotFields.OccupiedVolume" />.
+    /// </summary>
+    [ElementQuantity("volume")]
+    public CubicMetre[] StageOccupiedVolume;
+    /// <summary>
     ///     Gets the number of active air voxels.
     /// </summary>
     public int ActiveAirCount;
@@ -136,6 +148,9 @@ public struct AtmosChunkSnapshot
 
             if (Permeability is { Length: > 0 })
                 available |= AtmosChunkSnapshotFields.Permeability;
+
+            if (HostOccupiedVolume is { Length: > 0 } && StageOccupiedVolume is { Length: > 0 })
+                available |= AtmosChunkSnapshotFields.OccupiedVolume;
         }
 
         return (available & fields) == fields;

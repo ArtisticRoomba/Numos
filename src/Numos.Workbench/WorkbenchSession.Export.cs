@@ -577,6 +577,7 @@ public sealed partial class WorkbenchSession
         bool useTemperature = (requirements & VisualizationDataRequirements.Temperature) != 0;
         bool usePressure = (requirements & VisualizationDataRequirements.Pressure) != 0;
         bool useDensity = (requirements & VisualizationDataRequirements.Density) != 0;
+        bool useGasVolume = (requirements & VisualizationDataRequirements.GasVolume) != 0;
         float minimum = float.PositiveInfinity;
         float maximum = float.NegativeInfinity;
         foreach (var snapshot in snapshots)
@@ -606,9 +607,12 @@ public sealed partial class WorkbenchSession
 
                 if (useDensity && snapshot.Gases != null)
                 {
-                    float density = FlowFieldMath.GetDensity(snapshot.Gases, index, config);
+                    float density = FlowFieldMath.GetDensity(in snapshot, index, config);
                     FiniteRange.Include(density, ref minimum, ref maximum);
                 }
+
+                if (useGasVolume)
+                    FiniteRange.Include(config.GetGasVolume(in snapshot, index), ref minimum, ref maximum);
             }
         }
 

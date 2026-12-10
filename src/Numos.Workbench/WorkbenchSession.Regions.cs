@@ -19,7 +19,7 @@ namespace Numos.Workbench;
 /// <param name="Moles">Moles added to each voxel.</param>
 /// <param name="PartialPressurePa">
 ///     The partial pressure in pascals that the gas has in each voxel. The session converts it to moles with the ideal-gas
-///     law `n = pV / (RT)`, using the configured voxel volume and the gas temperature.
+///     law `n = pV / (RT)`, using the gas volume of each voxel and the gas temperature.
 /// </param>
 public readonly record struct RegionGas(int GasId, float? Moles = null, float? PartialPressurePa = null);
 
@@ -76,7 +76,11 @@ public sealed record RegionEdit(
 /// <param name="VoxelsSkipped">Voxels inside the box but outside every chunk.</param>
 /// <param name="ChunksTouched">Chunks that hold edited voxels.</param>
 /// <param name="ChunksCreated">Chunks the edit created.</param>
-/// <param name="MolesPerVoxel">The moles added to each voxel for each entry of <see cref="RegionEdit.Gases" />.</param>
+/// <param name="MolesPerVoxel">
+///     The moles added to each voxel for each entry of <see cref="RegionEdit.Gases" />. For a partial pressure this is
+///     the amount for the full <see cref="AtmosConfig.VoxelVolume" />, and a voxel with occupied volume gets the amount
+///     for its gas volume.
+/// </param>
 /// <param name="VelocityVoxels">The voxels that received momentum from <see cref="RegionEdit.Velocity" />.</param>
 /// <param name="SolidOrVoidVoxelsSkipped">
 ///     Solid and void voxels that <see cref="RegionEdit.BlockedFaces" /> or <see cref="RegionEdit.Permeability" /> did
@@ -172,6 +176,11 @@ public sealed partial class WorkbenchSession
     ///         call adds one operation to the replay for the whole region. The session writes one summary line to the log.
     ///     </para>
     ///     <para>
+    ///         A partial pressure gives each air voxel `n = pV_i / (RT)` with its own gas volume `V_i`. The box call
+    ///         adds the moles for the full <see cref="AtmosConfig.VoxelVolume" />, and the session then corrects each
+    ///         voxel with occupied volume through its <see cref="IGasMixture" />. Each correction adds a replay operation.
+    ///     </para>
+    ///     <para>
     ///         A velocity sets the momentum of each air voxel to its gas mass times the velocity. The mass is
     ///         <c>sum(n_k M_k)</c> over the gases in the voxel after the other changes. Solid and void voxels and
     ///         voxels without gas ignore the velocity. The session wakes each chunk that gets momentum. Then it records
@@ -261,6 +270,7 @@ public sealed partial class WorkbenchSession
                 };
 
                 var applied = target.EditVoxelBox(box.Min, box.Max, boxEdit);
+                FillOccupiedVoxels(target, box, plan);
                 long edited = applied.VoxelsEdited;
                 long skipped = applied.VoxelsSkipped;
                 long velocityVoxels = plan.Velocity is { } velocity ? NumosToolDefaults.ApplyVelocity(target, box, velocity) : 0;
@@ -281,7 +291,7 @@ public sealed partial class WorkbenchSession
     }
 
     private readonly record struct RegionGasPlan(
-        (int GasId, float Moles)[] Gases,
+        (int GasId, float Moles, float? PartialPressurePa)[] Gases,
         float GasTemperature,
         Vector3? Velocity);
 
@@ -292,7 +302,7 @@ public sealed partial class WorkbenchSession
 
         float gasTemperature = edit.GasTemperatureK ?? edit.TemperatureK ?? config.DefaultTemperatureFallback;
         var gases = edit.Gases ?? [];
-        var planned = new (int GasId, float Moles)[gases.Count];
+        var planned = new (int GasId, float Moles, float? PartialPressurePa)[gases.Count];
         for (int index = 0; index < planned.Length; index++)
         {
             var gas = gases[index];
@@ -318,7 +328,7 @@ public sealed partial class WorkbenchSession
                 moles = PartialPressureToMoles(gas.PartialPressurePa!.Value, gasTemperature);
             }
 
-            planned[index] = (gas.GasId, moles);
+            planned[index] = (gas.GasId, moles, gas.PartialPressurePa);
         }
 
         if (planned.Length > 0 && (!float.IsFinite(gasTemperature) || gasTemperature < 0f))
@@ -337,6 +347,72 @@ public sealed partial class WorkbenchSession
             throw new ArgumentException("permeability must be a normal number above 0 and at most 1.");
 
         return new RegionGasPlan(planned, gasTemperature, edit.Velocity);
+    }
+
+    // The box edit adds the moles of the full voxel volume to every voxel. This tops up or trims each partial-pressure
+    // gas in the air voxels of the box whose gas volume differs, so they reach the requested partial pressure too. A
+    // trim keeps the voxel's temperature, so a voxel that held gas at another temperature ends slightly off it.
+    private static void FillOccupiedVoxels(AtmosSimulation target, VoxelBox box, RegionGasPlan plan)
+    {
+        if (!plan.Gases.Any(static gas => gas.PartialPressurePa > 0f))
+            return;
+
+        const AtmosChunkSnapshotFields fields = AtmosChunkSnapshotFields.OccupiedVolume |
+                                                AtmosChunkSnapshotFields.VoxelClassification;
+
+        float voxelVolume = target.Config.VoxelVolume;
+        Int3 dimensions = target.ChunkDimensions;
+        foreach (AtmosChunkHandle handle in target.GetChunkHandles())
+        {
+            var origin = new Int3(
+                handle.Position.X * dimensions.X,
+                handle.Position.Y * dimensions.Y,
+                handle.Position.Z * dimensions.Z);
+            var low = new Int3(
+                Math.Max(box.Min.X - origin.X, 0),
+                Math.Max(box.Min.Y - origin.Y, 0),
+                Math.Max(box.Min.Z - origin.Z, 0));
+            var high = new Int3(
+                Math.Min(box.Max.X - origin.X, dimensions.X - 1),
+                Math.Min(box.Max.Y - origin.Y, dimensions.Y - 1),
+                Math.Min(box.Max.Z - origin.Z, dimensions.Z - 1));
+
+            if (low.X > high.X || low.Y > high.Y || low.Z > high.Z)
+                continue;
+
+            if (!target.TryGetChunkSnapshot(handle, default, fields, out AtmosChunkSnapshot snapshot))
+                continue;
+
+            for (int z = low.Z; z <= high.Z; z++)
+            for (int y = low.Y; y <= high.Y; y++)
+            for (int x = low.X; x <= high.X; x++)
+            {
+                int index = x + dimensions.X * (y + dimensions.Y * z);
+                int room = snapshot.VoxelRoomMap[index];
+                if (room == VoxelClassification.RoomSolid ||
+                    room == VoxelClassification.RoomVoid ||
+                    snapshot.HostOccupiedVolume[index] == 0f && snapshot.StageOccupiedVolume[index] == 0f)
+                    continue;
+
+                float gasVolume = target.GetVoxelGasVolume(handle, (ushort)index);
+                if (gasVolume == voxelVolume)
+                    continue;
+
+                IGasMixture mixture = target.GetVoxelGasMixture(handle, (ushort)index);
+                foreach (var gas in plan.Gases)
+                {
+                    if (gas.PartialPressurePa is not { } pressure || !(pressure > 0f))
+                        continue;
+
+                    float moles = pressure / (AtmosPhysicalConstants.MolarGasConstant / gasVolume * plan.GasTemperature);
+                    float delta = moles - gas.Moles;
+                    if (delta > 0f)
+                        mixture.AddGas(gas.GasId, delta, plan.GasTemperature);
+                    else if (delta < 0f)
+                        mixture.AdjustMoles(gas.GasId, delta);
+                }
+            }
+        }
     }
 
     private static string DescribeRegionEdit(VoxelBox box, RegionEdit edit, RegionEditResult result)

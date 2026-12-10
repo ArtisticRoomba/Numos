@@ -185,6 +185,22 @@ internal sealed partial class HeadlessOperations
             ["simulation", "position", "voxel", "permeability"],
             static (o, r) => o.SetVoxelPermeability(r));
         AddProject(
+            "changeGasVolume",
+            ["simulation", "position", "voxel", "gasVolumeChangeM3", "mode"],
+            static (o, r) => o.ChangeGasVolume(r));
+        AddProject(
+            "setGasVolume",
+            ["simulation", "position", "voxel", "gasVolumeM3", "mode"],
+            static (o, r) => o.SetGasVolume(r));
+        AddProject(
+            "resetGasVolume",
+            ["simulation", "position", "voxel", "mode"],
+            static (o, r) => o.ResetGasVolume(r));
+        AddProject(
+            "moveOccupiedVolume",
+            ["simulation", "from", "to", "volumeM3"],
+            static (o, r) => o.MoveOccupiedVolume(r));
+        AddProject(
             "setVoxelTemperature",
             ["simulation", "position", "voxel", "temperatureK"],
             static (o, r) => o.SetVoxelTemperature(r));
@@ -601,6 +617,72 @@ internal sealed partial class HeadlessOperations
         return new CommandExecution();
     }
 
+    private CommandExecution ChangeGasVolume(HeadlessRequest request)
+    {
+        var cell = Cell(request);
+        float change = Require(request.GasVolumeChangeM3, "gasVolumeChangeM3");
+        var mode = ParseGasVolumeMode(request.Mode);
+        var simulation = ResolveSimulation(request.Simulation);
+        RequireAirVoxel(cell, simulation);
+        float applied = _session.ChangeVoxelGasVolume(cell, change, mode, simulation);
+        return Result(new CommandResult
+        {
+            GasVolumeChangeM3 = applied,
+            GasVolumeM3 = _session.GetVoxelGasVolume(cell, simulation)
+        });
+    }
+
+    private CommandExecution SetGasVolume(HeadlessRequest request)
+    {
+        var cell = Cell(request);
+        float gasVolume = Require(request.GasVolumeM3, "gasVolumeM3");
+        var mode = ParseGasVolumeMode(request.Mode);
+        var simulation = ResolveSimulation(request.Simulation);
+        RequireAirVoxel(cell, simulation);
+        return Result(new CommandResult { GasVolumeM3 = _session.SetVoxelGasVolume(cell, gasVolume, mode, simulation) });
+    }
+
+    private CommandExecution ResetGasVolume(HeadlessRequest request)
+    {
+        var cell = Cell(request);
+        var mode = ParseGasVolumeMode(request.Mode);
+        var simulation = ResolveSimulation(request.Simulation);
+        RequireAirVoxel(cell, simulation);
+        return Result(new CommandResult { GasVolumeM3 = _session.ResetVoxelGasVolume(cell, mode, simulation) });
+    }
+
+    private CommandExecution MoveOccupiedVolume(HeadlessRequest request)
+    {
+        var simulation = ResolveSimulation(request.Simulation);
+        var from = Cell(Require(request.From, "from"), "from", simulation);
+        var to = Cell(Require(request.To, "to"), "to", simulation);
+        float volume = Require(request.VolumeM3, "volumeM3");
+        RequireAirVoxel(from, simulation);
+        RequireAirVoxel(to, simulation);
+        return Result(new CommandResult { VolumeM3 = _session.MoveVoxelOccupiedVolume(from, to, volume, simulation) });
+    }
+
+    private VoxelCell Cell(VoxelReference reference, string property, AtmosSimulationId? simulation)
+    {
+        var position = Require(reference.Position, property + ".position");
+        var voxel = Require(reference.Voxel, property + ".voxel");
+        return _session.GetCell(position.ToInt3(), voxel.X, voxel.Y, voxel.Z, simulation);
+    }
+
+    private static GasVolumeMode ParseGasVolumeMode(string? mode)
+    {
+        return mode switch
+        {
+            null => throw Missing("mode"),
+            "compress" => GasVolumeMode.Compress,
+            "displace" => GasVolumeMode.Displace,
+            "delete" => GasVolumeMode.Delete,
+            _ => throw new HeadlessRequestException(
+                "invalidValue",
+                $"mode must be \"compress\", \"displace\" or \"delete\", not \"{mode}\".")
+        };
+    }
+
     private void RequireAirVoxel(VoxelCell cell, AtmosSimulationId? simulation)
     {
         var classification = new VoxelClassification(_session.GetVoxelFaceData(cell, simulation).Classification);
@@ -609,7 +691,7 @@ internal sealed partial class HeadlessOperations
             throw new HeadlessRequestException(
                 "voxelNotAir",
                 $"Voxel {cell.LocalIndex} of chunk {cell.ChunkPosition} is {(classification.IsSolid ? "solid" : "void")}. " +
-                "Only air voxels hold blocked faces and permeability.");
+                "Only air voxels hold blocked faces, permeability and occupied volume.");
         }
     }
 

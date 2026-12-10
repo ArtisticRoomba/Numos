@@ -58,6 +58,7 @@ diagnostic-slowed-chunks = Slowed chunks
 blocked-faces = Blocked faces
 blocked-faces-none = none
 permeability = Permeability
+gas-volume = Gas volume
 permeability-open = { $value } (open)
 face-factors = Face factors
 face-factors-pending = loading...

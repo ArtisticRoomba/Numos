@@ -20,10 +20,16 @@ internal interface IReactionCells
     ///     Opens the live view of the chunk or page.
     /// </summary>
     /// <param name="cellVolumes">
-    ///     The volume of each cell, indexed by voxel, for a mixture page. Empty for a grid chunk, whose voxels have the
-    ///     configured voxel volume.
+    ///     The gas volume of each cell, indexed by voxel, for a mixture page or a grid chunk with occupied volume.
+    ///     Empty for any other grid chunk, whose voxels have the configured voxel volume.
     /// </param>
     CellStorage Open(out ReadOnlySpan<float> cellVolumes);
+
+    /// <summary>
+    ///     Gets whether the cells are a mixture page. The flame front in a page cell crosses the cell's own volume.
+    ///     In a grid chunk it crosses the whole configured voxel, even when the voxel has occupied volume.
+    /// </summary>
+    bool IsMixturePage { get; }
 
     /// <summary>
     ///     Opens the writer that commits the pass, and makes the channels of the listed gases in list order.
@@ -64,9 +70,11 @@ internal readonly struct GridReactionCells : IReactionCells
 
     public CellStorage Open(out ReadOnlySpan<float> cellVolumes)
     {
-        cellVolumes = default;
+        cellVolumes = _chunk.HasOccupiedVolume ? _chunk.GasVolume : default;
         return new CellStorage(_chunk);
     }
+
+    public bool IsMixturePage => false;
 
     public AtmosChunkWriter BeginWrite(ReadOnlySpan<int> gasIdsNeedingChannels)
     {
@@ -106,6 +114,8 @@ internal readonly struct PageReactionCells : IReactionCells
         cellVolumes = _page.CellVolumes;
         return new CellStorage(_page);
     }
+
+    public bool IsMixturePage => true;
 
     public AtmosChunkWriter BeginWrite(ReadOnlySpan<int> gasIdsNeedingChannels)
     {
@@ -152,8 +162,9 @@ internal readonly struct PageReactionCells : IReactionCells
     Description = "Per-voxel gas reactions from the reaction configuration.")]
 internal sealed partial class ReactionSolver : IAtmosWorldSolver
 {
-    // Radius factor of a sphere measured against its volume fraction of the voxel:
-    // fraction = (4/3 * pi) * (r / edge)^3, so cbrt(fraction) = (4/3 * pi)^(1/3) * r / edge.
+    // Radius factor of a sphere measured against the fraction of the gas that it holds. The model takes the
+    // obstruction in a voxel as evenly spread, so that fraction is also the sphere's volume fraction of the whole
+    // voxel: fraction = (4/3 * pi) * (r / edge)^3, so cbrt(fraction) = (4/3 * pi)^(1/3) * r / edge.
     private static readonly Scalar SphereRadiusFactor = MathF.Cbrt(4f * MathF.PI / 3f);
 
     // A flame smaller than this is treated as burnt out.
@@ -281,7 +292,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     /// <param name="ignitedVolumeTemp">Temperature of the burning fraction, updated in place.</param>
     /// <param name="sourceTemperature">Temperature of the source.</param>
     /// <param name="sourceVolume">Volume the source ignites.</param>
-    /// <param name="voxelVolume">Volume of the whole voxel.</param>
+    /// <param name="voxelVolume">The gas volume of the cell, in cubic metres.</param>
     internal static void ApplyIgnitionSource(
         ref Scalar ignitionPercent, ref Kelvin ignitedVolumeTemp,
         Kelvin sourceTemperature, CubicMetre sourceVolume, CubicMetre voxelVolume)
@@ -305,7 +316,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///     a negative one makes it recede.
     /// </summary>
     /// <param name="ignitionPercent">Burning fraction of the voxel before the step, in (0..1].</param>
-    /// <param name="frontAdvance">Signed distance the front travels this tick, in voxel edge lengths.</param>
+    /// <param name="frontAdvance">
+    ///     Signed distance the front travels this tick, in edge lengths of the whole voxel (of the cell for a mixture
+    ///     page), not of the voxel's gas volume.
+    /// </param>
     /// <returns>The burning fraction after the step, between 0 and 1.</returns>
     /// <remarks>
     ///     A small flame kernel is a sphere, whose surface (and so growth rate) is tiny at first. Once the
@@ -812,6 +826,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             ref ignitionPercent,
             ref ignitedVolumeTemp,
             tables.VoxelVolume,
+            tables.VoxelVolume,
             reactionFeedback,
             mixtureLength,
             tables,
@@ -825,17 +840,20 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///     <paramref name="heat" /> receives the heat that the reactions release, <c>Σ EnergyBalance · speed</c>, in
     ///     joules, or zero when nothing reacts. <paramref name="currentTemperature" /> is the temperature that the
     ///     flame state uses. The write-back calculates the stored temperature from the heat.
+    ///     <paramref name="volume" /> is the gas volume, which sets the concentrations and the moles that react.
+    ///     <paramref name="frontVolume" /> sets only the length that the flame front crosses.
     /// </remarks>
     private static void ProcessMixtureCore(
         Second deltaTime, Span<Mole> mixtureVector, ref Kelvin currentTemperature, ref Scalar ignitionPercent,
-        ref Kelvin ignitedVolumeTemp, CubicMetre volume,
+        ref Kelvin ignitedVolumeTemp, CubicMetre volume, CubicMetre frontVolume,
         Mole[]? reactionFeedback, int mixtureLength, ReactionTables tables, out Joule heat)
     {
         heat = 0f;
         var reactions = tables.Reactions;
         GasReactionData[] gasData = tables.GasData;
 
-        // GetVoxelVolume always returns a finite positive volume, so only the timestep needs checking.
+        // The voxel volume, a cell volume and a gas volume are always finite and positive, so only the timestep needs
+        // checking.
         if (!float.IsFinite(deltaTime))
             return;
 
@@ -897,10 +915,14 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             flameSpeed = ComputeFlameSpeed(tables, depletionRate, thermalDiffusivity);
             sustained = flameSpeed >= tables.MinimumFlameSpeed;
 
-            // Signed front advance in voxel edge lengths: the flame grows at the flame speed while it is
+            // Signed front advance in edge lengths: the flame grows at the flame speed while it is
             // sustained, and recedes by how far the speed falls short of the minimum otherwise.
+            // The edge is cbrt(frontVolume), the whole voxel for a grid voxel. When the obstruction is evenly
+            // spread, the gas has the cross-section (volume / frontVolume) * A over the full edge, so a front of
+            // depth d burns d / edge of the gas. The edge of the gas volume alone, cbrt(volume), would move the front too fast in an
+            // occupied voxel.
             MetrePerSecond frontSpeed = sustained ? flameSpeed : flameSpeed - tables.MinimumFlameSpeed;
-            Scalar frontAdvance = frontSpeed * deltaTime / MathF.Cbrt(volume);
+            Scalar frontAdvance = frontSpeed * deltaTime / MathF.Cbrt(frontVolume);
             grownIgnitionPercent = GrowIgnition(ignitionPercent, frontAdvance);
             burningFraction = (ignitionPercent + grownIgnitionPercent) / 2f;
         }
@@ -1308,6 +1330,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             {
                 ushort voxelIndex = activeAir[activeIndex];
                 CubicMetre volume = ownVolumes ? cellVolumes[voxelIndex] : chunkVolume;
+                CubicMetre frontVolume = cells.IsMixturePage ? volume : chunkVolume;
                 Kelvin temp = temperatures[voxelIndex];
                 Mole[]? reactionFeedback =
                     reactionCount == null ? null : ArrayPool<Mole>.Shared.Rent(tables.Reactions.Count);
@@ -1373,6 +1396,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     ref ignitionPercent,
                     ref ignitedVolumeTemp,
                     volume,
+                    frontVolume,
                     reactionFeedback,
                     mixtureLength,
                     tables,

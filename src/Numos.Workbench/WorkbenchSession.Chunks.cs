@@ -353,6 +353,246 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
+    ///     Changes the gas volume of one air voxel by a signed amount through
+    ///     <see cref="AtmosSimulation.ChangeVoxelGasVolume(AtmosChunkHandle, ushort, float, GasVolumeMode)" />.
+    /// </summary>
+    /// <param name="cell">The voxel.</param>
+    /// <param name="gasVolumeChange">The change, in m³. A negative change takes room from the gas.</param>
+    /// <param name="mode">What the change does with the voxel's gas.</param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
+    /// <returns>The change that Numos applied, in m³, after the floor.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="mode" /> is not defined, or the change or the gas volume that it gives is not finite.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public float ChangeVoxelGasVolume(
+        VoxelCell cell, float gasVolumeChange, GasVolumeMode mode, AtmosSimulationId? simulation = null)
+    {
+        float applied = 0f;
+        EditVoxels(
+            [cell],
+            simulation,
+            string.Create(CultureInfo.InvariantCulture, $"Changed gas volume by {gasVolumeChange:G6} m³ ({mode}) for"),
+            (target, voxel) => applied = target.ChangeVoxelGasVolume(
+                new AtmosChunkHandle(voxel.ChunkPosition),
+                voxel.LocalIndex,
+                gasVolumeChange,
+                mode));
+
+        return applied;
+    }
+
+    /// <summary>
+    ///     Changes the gas volume of each distinct voxel in <paramref name="cells" /> by the same signed amount.
+    /// </summary>
+    /// <returns>The number of distinct voxels edited.</returns>
+    /// <remarks>
+    ///     The edit stops at the first failure. Voxels edited before it keep the new volume. The floor can apply less
+    ///     than <paramref name="gasVolumeChange" /> to a voxel; read the result with <see cref="GetVoxelGasVolume" />.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="mode" /> is not defined, or the change or the gas volume that it gives is not finite.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public int ChangeVoxelGasVolume(
+        IEnumerable<VoxelCell> cells,
+        float gasVolumeChange,
+        GasVolumeMode mode,
+        AtmosSimulationId? simulation = null)
+    {
+        return EditVoxels(
+            cells,
+            simulation,
+            string.Create(CultureInfo.InvariantCulture, $"Changed gas volume by {gasVolumeChange:G6} m³ ({mode}) for"),
+            (target, cell) => target.ChangeVoxelGasVolume(
+                new AtmosChunkHandle(cell.ChunkPosition),
+                cell.LocalIndex,
+                gasVolumeChange,
+                mode));
+    }
+
+    /// <summary>
+    ///     Sets the gas volume of one air voxel through
+    ///     <see cref="AtmosSimulation.SetVoxelGasVolume(AtmosChunkHandle, ushort, float, GasVolumeMode)" />.
+    /// </summary>
+    /// <param name="cell">The voxel.</param>
+    /// <param name="gasVolume">The gas volume, in m³.</param>
+    /// <param name="mode">What the change does with the voxel's gas.</param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
+    /// <returns>The voxel's gas volume after the call, in m³.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="mode" /> is not defined, or <paramref name="gasVolume" /> is not finite.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public float SetVoxelGasVolume(
+        VoxelCell cell, float gasVolume, GasVolumeMode mode, AtmosSimulationId? simulation = null)
+    {
+        float reached = 0f;
+        EditVoxels(
+            [cell],
+            simulation,
+            string.Create(CultureInfo.InvariantCulture, $"Set gas volume {gasVolume:G6} m³ ({mode}) for"),
+            (target, voxel) => reached = target.SetVoxelGasVolume(
+                new AtmosChunkHandle(voxel.ChunkPosition),
+                voxel.LocalIndex,
+                gasVolume,
+                mode));
+
+        return reached;
+    }
+
+    /// <summary>
+    ///     Sets the gas volume of each distinct voxel in <paramref name="cells" />.
+    /// </summary>
+    /// <returns>The number of distinct voxels edited.</returns>
+    /// <remarks>
+    ///     The edit stops at the first failure. Voxels edited before it keep the new volume.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     <paramref name="mode" /> is not defined, or <paramref name="gasVolume" /> is not finite.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public int SetVoxelGasVolume(
+        IEnumerable<VoxelCell> cells,
+        float gasVolume,
+        GasVolumeMode mode,
+        AtmosSimulationId? simulation = null)
+    {
+        return EditVoxels(
+            cells,
+            simulation,
+            string.Create(CultureInfo.InvariantCulture, $"Set gas volume {gasVolume:G6} m³ ({mode}) for"),
+            (target, cell) => target.SetVoxelGasVolume(
+                new AtmosChunkHandle(cell.ChunkPosition),
+                cell.LocalIndex,
+                gasVolume,
+                mode));
+    }
+
+    /// <summary>
+    ///     Moves host occupied volume from one air voxel to another through
+    ///     <see cref="AtmosSimulation.MoveVoxelOccupiedVolume(AtmosChunkHandle, ushort, AtmosChunkHandle, ushort, float)" />.
+    /// </summary>
+    /// <param name="from">The voxel that the object leaves.</param>
+    /// <param name="to">The voxel that the object enters.</param>
+    /// <param name="volume">The volume to move, in m³. It must be 0 or more.</param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
+    /// <returns>The volume that Numos moved, in m³, after the clamps.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="volume" /> is negative or not finite.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public float MoveVoxelOccupiedVolume(
+        VoxelCell from, VoxelCell to, float volume, AtmosSimulationId? simulation = null)
+    {
+        return Guard(
+            "Could not move occupied volume",
+            () =>
+            {
+                ThrowIfInspecting();
+                float moved = RequireSimulation(simulation).MoveVoxelOccupiedVolume(
+                    new AtmosChunkHandle(from.ChunkPosition),
+                    from.LocalIndex,
+                    new AtmosChunkHandle(to.ChunkPosition),
+                    to.LocalIndex,
+                    volume);
+
+                string source = $"voxel {from.LocalIndex} of chunk {FormatChunk(from.ChunkPosition)}";
+                string target = $"voxel {to.LocalIndex} of chunk {FormatChunk(to.ChunkPosition)}";
+                Info(
+                    from == to
+                        ? $"Moved no occupied volume, because {source} is both the source and the target."
+                        : string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Moved {moved:G6} m³ of occupied volume from {source} to {target}."));
+
+                return moved;
+            });
+    }
+
+    /// <summary>
+    ///     Frees the volume that the host occupies in one air voxel through
+    ///     <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />.
+    /// </summary>
+    /// <param name="cell">The voxel.</param>
+    /// <param name="mode">What the change does with the voxel's gas.</param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
+    /// <returns>
+    ///     The voxel's gas volume after the call, in m³. It is less than the voxel volume while stages occupy part of
+    ///     the voxel.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode" /> is not defined.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public float ResetVoxelGasVolume(VoxelCell cell, GasVolumeMode mode, AtmosSimulationId? simulation = null)
+    {
+        float reached = 0f;
+        EditVoxels(
+            [cell],
+            simulation,
+            $"Reset gas volume ({mode}) for",
+            (target, voxel) => reached = target.ResetVoxelGasVolume(
+                new AtmosChunkHandle(voxel.ChunkPosition),
+                voxel.LocalIndex,
+                mode));
+
+        return reached;
+    }
+
+    /// <summary>
+    ///     Frees the volume that the host occupies in each distinct voxel in <paramref name="cells" />.
+    /// </summary>
+    /// <returns>The number of distinct voxels edited.</returns>
+    /// <remarks>
+    ///     The edit stops at the first failure. Voxels edited before it keep the new volume.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode" /> is not defined.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     A voxel is solid or void, edits are blocked, no project is open, or the project has no active simulation.
+    /// </exception>
+    public int ResetVoxelGasVolume(
+        IEnumerable<VoxelCell> cells,
+        GasVolumeMode mode,
+        AtmosSimulationId? simulation = null)
+    {
+        return EditVoxels(
+            cells,
+            simulation,
+            $"Reset gas volume ({mode}) for",
+            (target, cell) => target.ResetVoxelGasVolume(
+                new AtmosChunkHandle(cell.ChunkPosition),
+                cell.LocalIndex,
+                mode));
+    }
+
+    /// <summary>
+    ///     Reads the volume that the gas of one voxel fills.
+    /// </summary>
+    /// <param name="cell">The voxel.</param>
+    /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
+    /// <returns>The gas volume in m³: 0 for a solid voxel, and the voxel volume for a void voxel.</returns>
+    /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The local index is outside the chunk.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     No project is open, or the project has no active simulation.
+    /// </exception>
+    public float GetVoxelGasVolume(VoxelCell cell, AtmosSimulationId? simulation = null)
+    {
+        return RequireSimulation(simulation).GetVoxelGasVolume(
+            new AtmosChunkHandle(cell.ChunkPosition),
+            cell.LocalIndex);
+    }
+
+    /// <summary>
     ///     Reads the classification, blocked faces and permeability of one voxel.
     /// </summary>
     /// <remarks>

@@ -460,6 +460,41 @@ internal sealed class EulerChunkWorkspace
     public Scalar[] FaceFactors = [];
 
     /// <summary>
+    ///     The gas volume of each voxel of the chunk, in m³, copied from <see cref="AtmosSolverChunk.GasVolume" /> by
+    ///     <see cref="Prepare" />. It is <see langword="null" /> when the chunk has no
+    ///     <see cref="AtmosSolverChunk.HasOccupiedVolume" />, and every voxel then has the configured voxel volume.
+    /// </summary>
+    /// <remarks>
+    ///     The primitive state reads it, so a halo cell that a neighbour reads from this workspace's buffers carries
+    ///     its own gas volume. The face area stays the configured one. <see cref="GasVolumeScales" /> gives the part
+    ///     of each face that gas can cross.
+    /// </remarks>
+    public CubicMetre[]? GasVolumes;
+
+    /// <summary>
+    ///     <c>R / V_i</c> of each voxel, copied from <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />. It is
+    ///     <see langword="null" /> exactly when <see cref="GasVolumes" /> is.
+    /// </summary>
+    public PascalPerMoleKelvin[]? PressurePerMoleKelvin;
+
+    /// <summary>
+    ///     The open fraction <c>s_i = min(1, V_i / V)</c> of each voxel, filled by <see cref="Prepare" /> from
+    ///     <see cref="GasVolumes" />. It is <see langword="null" /> unless some voxel has <c>s_i &lt; 1</c>.
+    /// </summary>
+    /// <remarks>
+    ///     The sweep scales the faces of a voxel by it, and the sweep of a neighbour reads it for the shared faces. A
+    ///     solid or void voxel holds <c>V</c> and has 1. The array has <see cref="EulerChunkState.CellPadding" />
+    ///     entries past the voxels, because the vector face kernel loads lanes past the end of a run.
+    /// </remarks>
+    public Scalar[]? GasVolumeScales;
+
+    // The copies behind GasVolumes, PressurePerMoleKelvin, and GasVolumeScales. A pooled workspace keeps them for the
+    // next occupied chunk.
+    private CubicMetre[] _gasVolumes = [];
+    private PascalPerMoleKelvin[] _pressurePerMoleKelvin = [];
+    private Scalar[] _gasVolumeScales = [];
+
+    /// <summary>
     ///     One flag for each direction. A sweep sets the flag when the neighbour in that direction must become active.
     /// </summary>
     public bool[] WakeRequests = new bool[FaceDirections.Count];
@@ -561,9 +596,48 @@ internal sealed class EulerChunkWorkspace
         }
 
         AtmosSolverChunk view = chunk.Solver;
+        PrepareGasVolumes(in view, config);
         int columnCount = view.ColumnCount;
         for (int gas = 0; gas < columnCount; gas++)
             AddGas(view.GetColumnGasId(gas), config);
+    }
+
+    // Two copies of 4 bytes per voxel for each call on an occupied chunk. A sweep reads the arrays many times, and a
+    // span from the view cannot live in the workspace.
+    private void PrepareGasVolumes(scoped in AtmosSolverChunk view, TransportConfig config)
+    {
+        if (!view.HasOccupiedVolume)
+        {
+            GasVolumes = null;
+            PressurePerMoleKelvin = null;
+            GasVolumeScales = null;
+            return;
+        }
+
+        int voxelCount = Chunk.VoxelCount;
+        if (_gasVolumes.Length < voxelCount)
+        {
+            _gasVolumes = new CubicMetre[voxelCount];
+            _pressurePerMoleKelvin = new PascalPerMoleKelvin[voxelCount];
+            _gasVolumeScales = new Scalar[voxelCount + EulerChunkState.CellPadding];
+        }
+
+        ReadOnlySpan<CubicMetre> gasVolumes = view.GasVolume[..voxelCount];
+        gasVolumes.CopyTo(_gasVolumes);
+        view.PressurePerMoleKelvin[..voxelCount].CopyTo(_pressurePerMoleKelvin);
+        GasVolumes = _gasVolumes;
+        PressurePerMoleKelvin = _pressurePerMoleKelvin;
+
+        // A chunk whose occupied volume is only negative has every s_i at 1, so its faces keep the vector path.
+        bool partial = false;
+        for (int voxel = 0; voxel < voxelCount; voxel++)
+        {
+            Scalar scale = MathF.Min(1f, gasVolumes[voxel] / config.VoxelVolume);
+            _gasVolumeScales[voxel] = scale;
+            partial |= scale < 1f;
+        }
+
+        GasVolumeScales = partial ? _gasVolumeScales : null;
     }
 
     /// <summary>
@@ -921,10 +995,18 @@ internal sealed class EulerChunkWorkspace
                 momentumX, momentumY, momentumZ);
 
             buffer.Energy[voxelIndex] = energy;
+            CubicMetre volume = config.VoxelVolume;
+            PascalPerMoleKelvin pressurePerMoleKelvin = config.PressurePerMoleKelvin;
+            if (GasVolumes != null)
+            {
+                volume = GasVolumes[voxelIndex];
+                pressurePerMoleKelvin = PressurePerMoleKelvin![voxelIndex];
+            }
+
             EulerCellKind kind = EulerMixture.ToPrimitive(
                 mass, totalMoles, heatCapacity,
                 momentumX, momentumY, momentumZ,
-                energy, config.VoxelVolume, config.PressurePerMoleKelvin,
+                energy, volume, pressurePerMoleKelvin,
                 out EulerCellState primitive);
 
             buffer.SetCell(voxelIndex, in primitive);
@@ -1042,10 +1124,20 @@ internal sealed class EulerChunkWorkspace
             Vector<Joule64> energyLow = Vector.ConditionalSelect(traceLow, internalLow, internalLow + kineticLow);
             Vector<Joule64> energyHigh = Vector.ConditionalSelect(traceHigh, internalHigh, internalHigh + kineticHigh);
 
-            EulerCellKernel.ToPrimitive(
-                mass, inverseMass, totalMoles, heatLow, heatHigh, momentumX, momentumY, momentumZ,
-                energyLow, energyHigh, config.VoxelVolume, config.PressurePerMoleKelvin,
-                out EulerPrimitiveLanes primitive);
+            EulerPrimitiveLanes primitive;
+            if (GasVolumes == null)
+            {
+                EulerCellKernel.ToPrimitive(
+                    mass, inverseMass, totalMoles, heatLow, heatHigh, momentumX, momentumY, momentumZ,
+                    energyLow, energyHigh, config.VoxelVolume, config.PressurePerMoleKelvin, out primitive);
+            }
+            else
+            {
+                EulerCellKernel.ToPrimitive(
+                    mass, inverseMass, totalMoles, heatLow, heatHigh, momentumX, momentumY, momentumZ,
+                    energyLow, energyHigh, new Vector<float>(GasVolumes, voxel),
+                    new Vector<float>(PressurePerMoleKelvin!, voxel), out primitive);
+            }
 
             Vector<int> gas = Vector.AndNot(primitive.Gas, trace);
             Vector<int> nonFinite = Vector.AndNot(primitive.NonFinite, trace);
@@ -1169,25 +1261,14 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Calculates the signal speed that <see cref="Gather" /> gives a voxel with no momentum, without a workspace.
+    ///     Writes the channels of <paramref name="chunk" /> into <paramref name="order" /> in gas id order, the order
+    ///     in which <see cref="TryGetRestSignalSpeed" /> sums them.
     /// </summary>
-    /// <param name="chunk">The chunk that holds the voxel.</param>
-    /// <param name="voxelIndex">An air voxel with zero momentum.</param>
-    /// <param name="config">The tick's configuration snapshot.</param>
-    /// <param name="signalSpeed">The speed, or zero when the voxel is not a finite gas cell.</param>
-    /// <returns><see langword="false" /> when the gather makes the voxel a trace or non-finite cell.</returns>
-    /// <remarks>
-    ///     The sums go in gas id order and use zero for a negative entry, as <see cref="SumMixtureRows" /> does. A
-    ///     gather has more zero rows for the gases of neighbours. A zero row adds nothing to a sum, so the result has
-    ///     the same bits.
-    /// </remarks>
-    internal static bool TryGetRestSignalSpeed(
-        scoped in AtmosSolverChunk chunk, ushort voxelIndex, TransportConfig config, out MetrePerSecond signalSpeed)
+    /// <param name="chunk">The chunk whose channels to sort.</param>
+    /// <param name="order">One entry for each channel of <paramref name="chunk" />.</param>
+    internal static void GetGasOrder(scoped in AtmosSolverChunk chunk, Span<int> order)
     {
-        signalSpeed = 0f;
-        int count = chunk.ColumnCount;
-        Span<int> order = count <= 64 ? stackalloc int[count] : new int[count];
-        for (int channel = 0; channel < count; channel++)
+        for (int channel = 0; channel < order.Length; channel++)
         {
             int position = channel;
             int gasId = chunk.GetColumnGasId(channel);
@@ -1199,7 +1280,28 @@ internal sealed class EulerChunkWorkspace
 
             order[position] = channel;
         }
+    }
 
+    /// <summary>
+    ///     Calculates the signal speed that <see cref="Gather" /> gives a voxel with no momentum, without a workspace.
+    /// </summary>
+    /// <param name="chunk">The chunk that holds the voxel.</param>
+    /// <param name="voxelIndex">An air voxel with zero momentum.</param>
+    /// <param name="config">The tick's configuration snapshot.</param>
+    /// <param name="order">The channels of <paramref name="chunk" /> from <see cref="GetGasOrder" />.</param>
+    /// <param name="signalSpeed">The speed, or zero when the voxel is not a finite gas cell.</param>
+    /// <returns><see langword="false" /> when the gather makes the voxel a trace or non-finite cell.</returns>
+    /// <remarks>
+    ///     The sums go in gas id order and use zero for a negative entry, as <see cref="SumMixtureRows" /> does. A
+    ///     gather has more zero rows for the gases of neighbours. A zero row adds nothing to a sum, so the result has
+    ///     the same bits.
+    /// </remarks>
+    internal static bool TryGetRestSignalSpeed(
+        scoped in AtmosSolverChunk chunk, ushort voxelIndex, TransportConfig config, ReadOnlySpan<int> order,
+        out MetrePerSecond signalSpeed)
+    {
+        signalSpeed = 0f;
+        int count = order.Length;
         Kilogram mass = 0f;
         Mole totalMoles = 0f;
         JoulePerKelvin64 heatCapacity = 0d;
@@ -1219,8 +1321,16 @@ internal sealed class EulerChunkWorkspace
 
         Kelvin temperature = config.GetValidatedTemp(chunk.Temperature[voxelIndex]);
         Joule64 energy = EulerMixture.TotalEnergy(heatCapacity, temperature, mass, 0f, 0f, 0f);
+        CubicMetre volume = config.VoxelVolume;
+        PascalPerMoleKelvin pressurePerMoleKelvin = config.PressurePerMoleKelvin;
+        if (chunk.HasOccupiedVolume)
+        {
+            volume = chunk.GasVolume[voxelIndex];
+            pressurePerMoleKelvin = chunk.PressurePerMoleKelvin[voxelIndex];
+        }
+
         EulerCellKind kind = EulerMixture.ToPrimitive(
-            mass, totalMoles, heatCapacity, 0f, 0f, 0f, energy, config.VoxelVolume, config.PressurePerMoleKelvin,
+            mass, totalMoles, heatCapacity, 0f, 0f, 0f, energy, volume, pressurePerMoleKelvin,
             out EulerCellState cell);
 
         if (kind != EulerCellKind.Gas)

@@ -16,7 +16,8 @@ internal readonly struct EulerCellRun
 {
     public EulerCellRun(
         int axis, Second timeStep, MetrePerSecond maxVelocity, CubicMetre volume,
-        PascalPerMoleKelvin pressurePerMoleKelvin,
+        PascalPerMoleKelvin pressurePerMoleKelvin, CubicMetre[]? gasVolumes,
+        PascalPerMoleKelvin[]? voxelPressurePerMoleKelvin,
         KilogramMetrePerSecond[] readNormal, KilogramMetrePerSecond[] readTangential1,
         KilogramMetrePerSecond[] readTangential2, Joule64[] readEnergy,
         KilogramMetrePerSecond[] writeNormal, KilogramMetrePerSecond[] writeTangential1,
@@ -30,6 +31,8 @@ internal readonly struct EulerCellRun
         MaxVelocity = maxVelocity;
         Volume = volume;
         PressurePerMoleKelvin = pressurePerMoleKelvin;
+        GasVolumes = gasVolumes;
+        VoxelPressurePerMoleKelvin = voxelPressurePerMoleKelvin;
         ReadNormal = readNormal;
         ReadTangential1 = readTangential1;
         ReadTangential2 = readTangential2;
@@ -60,6 +63,17 @@ internal readonly struct EulerCellRun
     public readonly PascalPerMoleKelvin PressurePerMoleKelvin;
 
     /// <summary>
+    ///     The gas volume of each voxel, from <see cref="EulerChunkWorkspace.GasVolumes" />, or
+    ///     <see langword="null" /> when every voxel has <see cref="Volume" />.
+    /// </summary>
+    public readonly CubicMetre[]? GasVolumes;
+
+    /// <summary>
+    ///     <c>R / V_i</c> of each voxel, set exactly when <see cref="GasVolumes" /> is.
+    /// </summary>
+    public readonly PascalPerMoleKelvin[]? VoxelPressurePerMoleKelvin;
+
+    /// <summary>
     ///     Read-buffer momentum along the sweep axis and along the two axes after it in cyclic order.
     /// </summary>
     public readonly KilogramMetrePerSecond[] ReadNormal;
@@ -88,9 +102,10 @@ internal readonly struct EulerCellRun
     ///     The normal momentum rate of each face, as the upper cell of the face gets it.
     /// </summary>
     /// <remarks>
-    ///     It is the same array as <see cref="FaceNormal" /> unless the chunk has
-    ///     <see cref="EulerChunkWorkspace.RestrictedFaces" />. In that chunk, a face that is not fully open gives each
-    ///     side its own wall pressure, so the two sides of one face get different rates.
+    ///     It is the same array as <see cref="FaceNormal" /> unless
+    ///     <see cref="EulerSweep.RunPencils(EulerChunkWorkspace, int, int, int, Second, SquareMetre, TransportConfig)" />
+    ///     gives the chunk a policy other than <see cref="Transport.OpenFaces" />. In that chunk, a face that is not
+    ///     fully open gives each side its own wall and cell pressure, so the two sides of one face get different rates.
     /// </remarks>
     public readonly Newton[] FaceNormalUpper;
 
@@ -104,7 +119,7 @@ internal readonly struct EulerCellRun
 }
 
 /// <summary>
-///     The primitive state of one vector of cells, from <see cref="EulerCellKernel.ToPrimitive" />. Each lane holds
+///     The primitive state of one vector of cells, from the vector <c>EulerCellKernel.ToPrimitive</c>. Each lane holds
 ///     what <see cref="EulerMixture.ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond,
 ///     KilogramMetrePerSecond, KilogramMetrePerSecond, Joule64, CubicMetre, PascalPerMoleKelvin,
 ///     out EulerCellState)" /> computes for that cell before it checks the result.
@@ -292,9 +307,20 @@ internal static class EulerCellKernel
             momentumY = Vector.ConditionalSelect(clamp, momentumY * scale, momentumY);
             momentumZ = Vector.ConditionalSelect(clamp, momentumZ * scale, momentumZ);
 
-            ToPrimitive(
-                mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow, energyHigh,
-                run.Volume, run.PressurePerMoleKelvin, out EulerPrimitiveLanes primitive);
+            EulerPrimitiveLanes primitive;
+            if (run.GasVolumes == null)
+            {
+                ToPrimitive(
+                    mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow,
+                    energyHigh, run.Volume, run.PressurePerMoleKelvin, out primitive);
+            }
+            else
+            {
+                ToPrimitive(
+                    mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow,
+                    energyHigh, new Vector<float>(run.GasVolumes, voxel),
+                    new Vector<float>(run.VoxelPressurePerMoleKelvin!, voxel), out primitive);
+            }
 
             Vector<int> gas = Vector.AndNot(primitive.Gas, trace);
             Vector<int> notFinite = Vector.AndNot(primitive.NonFinite, trace);
@@ -343,7 +369,7 @@ internal static class EulerCellKernel
     /// <param name="momentumZ">Momentum along Z.</param>
     /// <param name="energyLow">Total energy of the lower half of the lanes.</param>
     /// <param name="energyHigh">Total energy of the upper half of the lanes.</param>
-    /// <param name="volume">Voxel volume.</param>
+    /// <param name="volume">The gas volume of every lane.</param>
     /// <param name="pressurePerMoleKelvin"><c>R / V</c>, as for the scalar conversion.</param>
     /// <param name="lanes">The unmasked primitive state and the kind of each lane.</param>
     /// <remarks>
@@ -357,6 +383,41 @@ internal static class EulerCellKernel
         Vector<KilogramMetrePerSecond> momentumX, Vector<KilogramMetrePerSecond> momentumY,
         Vector<KilogramMetrePerSecond> momentumZ, Vector<Joule64> energyLow, Vector<Joule64> energyHigh,
         CubicMetre volume, PascalPerMoleKelvin pressurePerMoleKelvin, out EulerPrimitiveLanes lanes)
+    {
+        Vector<CubicMetre64> volumeDouble = new Vector<double>(volume);
+        ToPrimitive(
+            mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow, energyHigh,
+            new Vector<float>(volume), volumeDouble, volumeDouble, new Vector<float>(pressurePerMoleKelvin),
+            out lanes);
+    }
+
+    /// <summary>
+    ///     The form of the vector conversion with a gas volume and an <c>R / V_i</c> for each lane.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ToPrimitive(
+        Vector<Kilogram> mass, Vector<PerKilogram> inverseMass, Vector<Mole> moles,
+        Vector<JoulePerKelvin64> heatLow, Vector<JoulePerKelvin64> heatHigh,
+        Vector<KilogramMetrePerSecond> momentumX, Vector<KilogramMetrePerSecond> momentumY,
+        Vector<KilogramMetrePerSecond> momentumZ, Vector<Joule64> energyLow, Vector<Joule64> energyHigh,
+        Vector<CubicMetre> volume, Vector<PascalPerMoleKelvin> pressurePerMoleKelvin, out EulerPrimitiveLanes lanes)
+    {
+        Vector.Widen(volume, out Vector<CubicMetre64> volumeLow, out Vector<CubicMetre64> volumeHigh);
+        ToPrimitive(
+            mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow, energyHigh,
+            volume, volumeLow, volumeHigh, pressurePerMoleKelvin, out lanes);
+    }
+
+    // The energy density divides by the volume in double. A float widens to double exactly, so a broadcast double
+    // and a widened float lane give the same bits.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ToPrimitive(
+        Vector<Kilogram> mass, Vector<PerKilogram> inverseMass, Vector<Mole> moles,
+        Vector<JoulePerKelvin64> heatLow, Vector<JoulePerKelvin64> heatHigh,
+        Vector<KilogramMetrePerSecond> momentumX, Vector<KilogramMetrePerSecond> momentumY,
+        Vector<KilogramMetrePerSecond> momentumZ, Vector<Joule64> energyLow, Vector<Joule64> energyHigh,
+        Vector<CubicMetre> volume, Vector<CubicMetre64> volumeLow, Vector<CubicMetre64> volumeHigh,
+        Vector<PascalPerMoleKelvin> pressurePerMoleKelvin, out EulerPrimitiveLanes lanes)
     {
         Vector<float> zero = Vector<float>.Zero;
         Vector<int> empty = Vector.LessThanOrEqual(mass, zero) | Vector.LessThanOrEqual(moles, zero) |
@@ -383,13 +444,12 @@ internal static class EulerCellKernel
         Vector<Joule64> internalHigh = Vector.Max(Vector<double>.Zero, energyHigh - kineticHigh);
         Vector<Kelvin> temperature = Vector.Narrow(internalLow / heatLow, internalHigh / heatHigh);
 
-        Vector<Pascal> pressure = moles * temperature * new Vector<float>(pressurePerMoleKelvin);
+        Vector<Pascal> pressure = moles * temperature * pressurePerMoleKelvin;
         Vector<JoulePerKelvin> molarGasTerm = moles * new Vector<float>(AtmosPhysicalConstants.MolarGasConstant);
         Vector.Widen(molarGasTerm, out Vector<JoulePerKelvin64> gasLow, out Vector<JoulePerKelvin64> gasHigh);
         Vector<Scalar> gamma = Vector.Narrow((heatLow + gasLow) / heatLow, (heatHigh + gasHigh) / heatHigh);
         Vector<MetrePerSecond> soundSpeed = Vector.SquareRoot(gamma * molarGasTerm * temperature * inverseMass);
-        Vector<CubicMetre64> volumeDouble = new Vector<double>(volume);
-        Vector<JoulePerCubicMetre> energyDensity = Vector.Narrow(energyLow / volumeDouble, energyHigh / volumeDouble);
+        Vector<JoulePerCubicMetre> energyDensity = Vector.Narrow(energyLow / volumeLow, energyHigh / volumeHigh);
 
         Vector<float> infinity = new Vector<float>(float.PositiveInfinity);
         Vector<int> finite = Vector.LessThan(Vector.Abs(temperature), infinity) &
@@ -398,7 +458,7 @@ internal static class EulerCellKernel
                              Vector.LessThan(Vector.Abs(energyDensity), infinity) &
                              Vector.LessThan(Vector.Abs(inverseMass), infinity);
 
-        lanes.Density = mass / new Vector<float>(volume);
+        lanes.Density = mass / volume;
         lanes.VelocityX = velocityX;
         lanes.VelocityY = velocityY;
         lanes.VelocityZ = velocityZ;
@@ -518,10 +578,18 @@ internal static class EulerCellKernel
                 momentumZ *= scale;
             }
 
+            CubicMetre volume = run.Volume;
+            PascalPerMoleKelvin pressurePerMoleKelvin = run.PressurePerMoleKelvin;
+            if (run.GasVolumes != null)
+            {
+                volume = run.GasVolumes[voxelIndex];
+                pressurePerMoleKelvin = run.VoxelPressurePerMoleKelvin![voxelIndex];
+            }
+
             EulerCellKind kind = EulerMixture.ToPrimitive(
                 mass, totalMoles, heatCapacity,
                 momentumX, momentumY, momentumZ,
-                energy, run.Volume, run.PressurePerMoleKelvin,
+                energy, volume, pressurePerMoleKelvin,
                 out EulerCellState cellState);
 
             write.SetCell(voxelIndex, in cellState);

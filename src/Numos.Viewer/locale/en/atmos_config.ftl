@@ -33,6 +33,7 @@ config-atmos-default-molar-heat-capacity-at-constant-volume = Default molar Cv
 config-atmos-voxel-volume = Voxel volume
 config-atmos-saturation-reference-pressure = Saturation reference pressure
 config-atmos-reference-molar-mass = Reference molar mass
+config-atmos-minimum-gas-volume-fraction = Minimum gas volume fraction
 config-atmos-random-seed = Random seed
 
 config-numos_gas-transport = Gas transport

@@ -257,6 +257,30 @@ internal class AtmosChunk
     public FlatArray<float> Permeability;
 
     /// <summary>
+    ///     The volume of each voxel that the host takes from the gas, in cubic metres (m³), indexed like
+    ///     <see cref="VoxelRoomMap" />. The default is 0.
+    /// </summary>
+    /// <remarks>
+    ///     A solid or void voxel always holds 0, because the classification setters reset it. You must write the value
+    ///     through <see cref="SetHostOccupiedVolume" />, or <see cref="OccupiedVoxelCount" /> becomes incorrect.
+    /// </remarks>
+    [ElementQuantity("volume")]
+    [NumosSerialize("HostOccupiedVolume")]
+    public FlatArray<CubicMetre> HostOccupiedVolume;
+
+    /// <summary>
+    ///     The volume of each voxel that stages take from the gas, in cubic metres (m³), indexed like
+    ///     <see cref="VoxelRoomMap" />. The default is 0.
+    /// </summary>
+    /// <remarks>
+    ///     A solid or void voxel always holds 0, because the classification setters reset it. You must write the value
+    ///     through <see cref="SetStageOccupiedVolume" />, or <see cref="OccupiedVoxelCount" /> becomes incorrect.
+    /// </remarks>
+    [ElementQuantity("volume")]
+    [NumosSerialize("StageOccupiedVolume")]
+    public FlatArray<CubicMetre> StageOccupiedVolume;
+
+    /// <summary>
     ///     The number of voxels with one or more blocked faces or a permeability less than
     ///     <see cref="VoxelPermeability.Open" />. A voxel with the two counts one time.
     /// </summary>
@@ -268,6 +292,50 @@ internal class AtmosChunk
     /// </remarks>
     [NumosIgnore]
     public int RestrictedVoxelCount;
+
+    /// <summary>
+    ///     The number of voxels with a non-zero <see cref="HostOccupiedVolume" /> or <see cref="StageOccupiedVolume" />.
+    ///     A voxel with the two counts one time.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="SetHostOccupiedVolume" />, <see cref="SetStageOccupiedVolume" />, the classification setters,
+    ///     <see cref="Initialize" /> and a checkpoint restore keep it correct. A reader checks
+    ///     <see cref="HasOccupiedVolume" /> before it reads the occupied volumes, so it does not do that work for a chunk
+    ///     whose voxels all hold the full voxel volume of gas.
+    /// </remarks>
+    [NumosIgnore]
+    public int OccupiedVoxelCount;
+
+    /// <summary>
+    ///     The volume of each voxel that gas fills, in cubic metres (m³), indexed like <see cref="VoxelRoomMap" />:
+    ///     <c>max(V − host − stage, floor)</c>, with the voxel volume <c>V</c> and the floor that
+    ///     <see cref="SetGasVolumeInputs" /> gives.
+    /// </summary>
+    /// <remarks>
+    ///     The values are current only while <see cref="HasOccupiedVolume" /> is <see langword="true" />. The chunk
+    ///     allocates the array the first time that turns on and keeps it after that.
+    /// </remarks>
+    [NumosIgnore]
+    public CubicMetre[]? GasVolumes;
+
+    /// <summary>
+    ///     The ideal-gas pressure coefficient <c>R/V_i</c> of each voxel, in Pa/(mol·K), from <see cref="GasVolumes" />.
+    /// </summary>
+    /// <remarks>
+    ///     Like <see cref="GasVolumes" />, the values are current only while <see cref="HasOccupiedVolume" /> is
+    ///     <see langword="true" />. A voxel without occupied volume holds the bits of
+    ///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />.
+    /// </remarks>
+    [NumosIgnore]
+    public PascalPerMoleKelvin[]? PressurePerMoleKelvin;
+
+    // The kernel sets the two inputs from its configuration. A pool page keeps the defaults and never has occupied
+    // volume.
+    [NumosIgnore]
+    private CubicMetre _voxelVolume = AtmosConfigDefaults.VoxelVolume;
+    [NumosIgnore]
+    private CubicMetre _minimumGasVolume =
+        AtmosConfigDefaults.VoxelVolume * AtmosConfigDefaults.MinimumGasVolumeFraction;
 
     /// <summary>
     ///     The number of voxels along the x-axis.
@@ -322,6 +390,11 @@ internal class AtmosChunk
     ///     Gets <see langword="true" /> if one or more voxels of the chunk have a face that is not fully open.
     /// </summary>
     public bool HasRestrictedFaces => RestrictedVoxelCount > 0;
+
+    /// <summary>
+    ///     Gets <see langword="true" /> if one or more voxels of the chunk have a non-zero occupied volume.
+    /// </summary>
+    public bool HasOccupiedVolume => OccupiedVoxelCount > 0;
 
     /// <summary>
     ///     Identity and revision used by conditional snapshot consumers.
@@ -416,6 +489,9 @@ internal class AtmosChunk
             Permeability = Permeability.Reshape(dimensions);
         }
 
+        EnsureInitialized(ref HostOccupiedVolume, dimensions);
+        EnsureInitialized(ref StageOccupiedVolume, dimensions);
+
         if (ActiveAirIndices == null || ActiveAirIndices.Length != VoxelCount)
             ActiveAirIndices = new ushort[VoxelCount];
 
@@ -468,6 +544,9 @@ internal class AtmosChunk
         BlockedFaces.Clear();
         Permeability.Fill(VoxelPermeability.Open);
         RestrictedVoxelCount = 0;
+        HostOccupiedVolume.Clear();
+        StageOccupiedVolume.Clear();
+        OccupiedVoxelCount = 0;
         AirTopologyVersion++;
         Array.Clear(ActiveAirIndices, 0, ActiveAirIndices.Length);
         TotalPressure.Clear();
@@ -1006,6 +1085,8 @@ internal class AtmosChunk
             SetVoxelToVacuum(idx);
             SetBlockedFaces(idx, VoxelFaces.None);
             SetPermeability(idx, VoxelPermeability.Open);
+            SetHostOccupiedVolume(idx, 0f);
+            SetStageOccupiedVolume(idx, 0f);
         }
 
         VoxelRoomMap[idx] = classification.RoomId;
@@ -1036,6 +1117,9 @@ internal class AtmosChunk
             BlockedFaces.Clear();
             Permeability.Fill(VoxelPermeability.Open);
             RestrictedVoxelCount = 0;
+            HostOccupiedVolume.Clear();
+            StageOccupiedVolume.Clear();
+            OccupiedVoxelCount = 0;
         }
 
         VoxelRoomMap.Fill(classification.RoomId);
@@ -1120,6 +1204,206 @@ internal class AtmosChunk
         }
 
         RestrictedVoxelCount = count;
+    }
+
+    /// <summary>
+    ///     Stores the host occupied volume of one voxel and keeps <see cref="OccupiedVoxelCount" />.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    /// <param name="volume">A finite volume, in m³. A solid or void voxel only accepts 0.</param>
+    /// <returns><see langword="true" /> when the stored value changed.</returns>
+    /// <remarks>
+    ///     The caller validates the value and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
+    /// </remarks>
+    internal bool SetHostOccupiedVolume(ushort idx, CubicMetre volume)
+    {
+        return SetOccupiedVolume(HostOccupiedVolume, idx, volume);
+    }
+
+    /// <summary>
+    ///     Stores the stage occupied volume of one voxel and keeps <see cref="OccupiedVoxelCount" />.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    /// <param name="volume">A finite volume, in m³. A solid or void voxel only accepts 0.</param>
+    /// <returns><see langword="true" /> when the stored value changed.</returns>
+    /// <remarks>
+    ///     The caller validates the value and the classification, calls <see cref="MarkChanged" />, and wakes chunks.
+    /// </remarks>
+    internal bool SetStageOccupiedVolume(ushort idx, CubicMetre volume)
+    {
+        return SetOccupiedVolume(StageOccupiedVolume, idx, volume);
+    }
+
+    private bool SetOccupiedVolume(FlatArray<CubicMetre> target, ushort idx, CubicMetre volume)
+    {
+        Debug.Assert(float.IsFinite(volume));
+        Debug.Assert(volume == 0f || VoxelClassification.IsAirRoom(VoxelRoomMap[idx]));
+        // The field stores +0 for -0, so two states that differ only in the sign of a zero hash the same.
+        if (volume == 0f)
+            volume = 0f;
+
+        if (BitConverter.SingleToInt32Bits(target[idx]) == BitConverter.SingleToInt32Bits(volume))
+            return false;
+
+        bool wasOccupied = IsOccupied(idx);
+        target[idx] = volume;
+        bool isOccupied = IsOccupied(idx);
+        int count = OccupiedVoxelCount;
+        if (isOccupied && !wasOccupied)
+            count++;
+        else if (wasOccupied && !isOccupied)
+            count--;
+
+        // The arrays are current before the gate turns on, so a reader that sees the gate reads current entries.
+        if (count == 0)
+        {
+            // A writer that holds PressurePerMoleKelvin reads this entry until it reads the gate again.
+            if (GasVolumes != null)
+                StoreGasVolume(idx);
+        }
+        else if (!HasOccupiedVolume)
+        {
+            RebuildGasVolumes();
+        }
+        else
+        {
+            StoreGasVolume(idx);
+        }
+
+        OccupiedVoxelCount = count;
+        return true;
+    }
+
+    /// <summary>
+    ///     Limits an occupied volume of one voxel so that the voxel keeps the minimum gas volume.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    /// <param name="field">The field that gets the volume. The other field keeps its value.</param>
+    /// <param name="volume">A finite volume, in m³.</param>
+    /// <returns>
+    ///     <paramref name="volume" />, or the largest volume that leaves the minimum gas volume. When the voxel is under
+    ///     the minimum already, after a configuration change, the field's current value is the limit. -0 gives +0.
+    /// </returns>
+    /// <remarks>
+    ///     There is no lower limit. A negative volume gives the gas more than the voxel volume.
+    /// </remarks>
+    internal CubicMetre ClampOccupiedVolume(ushort idx, OccupiedVolumeField field, CubicMetre volume)
+    {
+        bool host = field == OccupiedVolumeField.Host;
+        CubicMetre current = host ? HostOccupiedVolume[idx] : StageOccupiedVolume[idx];
+        CubicMetre other = host ? StageOccupiedVolume[idx] : HostOccupiedVolume[idx];
+        CubicMetre largest = MathF.Max(_voxelVolume - other - _minimumGasVolume, current);
+        CubicMetre clamped = MathF.Min(volume, largest);
+        return clamped == 0f ? 0f : clamped;
+    }
+
+    /// <summary>
+    ///     Gets the gas volume that one voxel would have with a different value in one occupied volume field, with the
+    ///     arithmetic of <see cref="GasVolumes" />.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    /// <param name="field">The field that gets <paramref name="volume" />. The other field keeps its value.</param>
+    /// <param name="volume">The occupied volume, in m³.</param>
+    internal CubicMetre PreviewGasVolume(ushort idx, OccupiedVolumeField field, CubicMetre volume)
+    {
+        return field == OccupiedVolumeField.Host
+            ? ComputeGasVolume(volume, StageOccupiedVolume[idx])
+            : ComputeGasVolume(HostOccupiedVolume[idx], volume);
+    }
+
+    /// <summary>
+    ///     Sets the configuration inputs of <see cref="GasVolumes" /> and <see cref="PressurePerMoleKelvin" />.
+    /// </summary>
+    /// <param name="voxelVolume">The voxel volume of the configuration, in m³.</param>
+    /// <param name="minimumGasVolume">The smallest gas volume of a voxel, in m³, no more than the voxel volume.</param>
+    internal void SetGasVolumeInputs(CubicMetre voxelVolume, CubicMetre minimumGasVolume)
+    {
+        Debug.Assert(FloatMath.IsFinitePositive(minimumGasVolume) && minimumGasVolume <= voxelVolume);
+        if (BitConverter.SingleToInt32Bits(voxelVolume) == BitConverter.SingleToInt32Bits(_voxelVolume) &&
+            BitConverter.SingleToInt32Bits(minimumGasVolume) == BitConverter.SingleToInt32Bits(_minimumGasVolume))
+        {
+            return;
+        }
+
+        _voxelVolume = voxelVolume;
+        _minimumGasVolume = minimumGasVolume;
+        if (HasOccupiedVolume)
+            RebuildGasVolumes();
+    }
+
+    /// <summary>
+    ///     Gets the volume that gas fills in one voxel, in m³. This is the voxel volume while
+    ///     <see cref="HasOccupiedVolume" /> is <see langword="false" />.
+    /// </summary>
+    /// <param name="idx">The flat voxel index.</param>
+    internal CubicMetre GetGasVolume(int idx)
+    {
+        return HasOccupiedVolume ? GasVolumes![idx] : _voxelVolume;
+    }
+
+    [MemberNotNull(nameof(GasVolumes), nameof(PressurePerMoleKelvin))]
+    private void RebuildGasVolumes()
+    {
+        if (GasVolumes == null || GasVolumes.Length != VoxelCount)
+        {
+            GasVolumes = new CubicMetre[VoxelCount];
+            PressurePerMoleKelvin = new PascalPerMoleKelvin[VoxelCount];
+        }
+
+        Debug.Assert(PressurePerMoleKelvin != null);
+        for (int index = 0; index < VoxelCount; index++)
+            StoreGasVolume(index);
+    }
+
+    // R/V_i divides the same way as AtmosConfigSnapshot.PressurePerMoleKelvin, so a voxel without occupied volume gets
+    // the bits of the configuration's coefficient.
+    private void StoreGasVolume(int idx)
+    {
+        CubicMetre gasVolume = ComputeGasVolume(HostOccupiedVolume[idx], StageOccupiedVolume[idx]);
+        GasVolumes![idx] = gasVolume;
+        PressurePerMoleKelvin![idx] = AtmosPhysicalConstants.MolarGasConstant / gasVolume;
+    }
+
+    private CubicMetre ComputeGasVolume(CubicMetre host, CubicMetre stage)
+    {
+        return AtmosConfigSnapshot.ComputeGasVolume(_voxelVolume, _minimumGasVolume, host, stage);
+    }
+
+    /// <summary>
+    ///     Recounts <see cref="OccupiedVoxelCount" /> from the stored occupied volumes and rebuilds the gas volumes
+    ///     from them.
+    /// </summary>
+    internal void RebuildOccupiedVoxelCount()
+    {
+        // Most chunks have no occupied volume, so the count starts at the first voxel whose bits are not +0. That
+        // voxel can still hold -0, so the loop compares values.
+        ReadOnlySpan<float> host = HostOccupiedVolume.AsSpan();
+        ReadOnlySpan<float> stage = StageOccupiedVolume.AsSpan();
+        int firstHost = MemoryMarshal.Cast<float, int>(host).IndexOfAnyExcept(0);
+        int firstStage = MemoryMarshal.Cast<float, int>(stage).IndexOfAnyExcept(0);
+
+        int start = firstHost < 0 ? firstStage
+            : firstStage < 0 ? firstHost
+            : Math.Min(firstHost, firstStage);
+
+        int count = 0;
+        if (start >= 0)
+        {
+            for (int index = start; index < host.Length; index++)
+            {
+                if (host[index] != 0f || stage[index] != 0f)
+                    count++;
+            }
+        }
+
+        OccupiedVoxelCount = count;
+        if (HasOccupiedVolume)
+            RebuildGasVolumes();
+    }
+
+    private bool IsOccupied(int idx)
+    {
+        return HostOccupiedVolume[idx] != 0f || StageOccupiedVolume[idx] != 0f;
     }
 
     private bool IsRestricted(int idx)
@@ -1222,6 +1506,12 @@ internal class AtmosChunk
                 : [],
             Permeability = fields.HasFlag(AtmosChunkSnapshotFields.Permeability)
                 ? Permeability.ToArray()
+                : [],
+            HostOccupiedVolume = fields.HasFlag(AtmosChunkSnapshotFields.OccupiedVolume)
+                ? HostOccupiedVolume.ToArray()
+                : [],
+            StageOccupiedVolume = fields.HasFlag(AtmosChunkSnapshotFields.OccupiedVolume)
+                ? StageOccupiedVolume.ToArray()
                 : [],
             SolverArrays = fields.HasFlag(AtmosChunkSnapshotFields.SolverArrays)
                 ? SolverArrays
@@ -1341,4 +1631,20 @@ internal class AtmosChunk
                 $"No chunk dimension may exceed {AtmosChunkConstants.MaximumVoxelCount}.");
         }
     }
+}
+
+/// <summary>
+///     Names one of the two occupied volume fields of a voxel.
+/// </summary>
+internal enum OccupiedVolumeField : byte
+{
+    /// <summary>
+    ///     <see cref="AtmosChunk.HostOccupiedVolume" />, which only host calls write, between ticks.
+    /// </summary>
+    Host,
+
+    /// <summary>
+    ///     <see cref="AtmosChunk.StageOccupiedVolume" />, which stages write.
+    /// </summary>
+    Stage
 }

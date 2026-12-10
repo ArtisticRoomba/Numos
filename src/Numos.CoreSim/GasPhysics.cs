@@ -1,6 +1,7 @@
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using Magnitudo;
+using Numos.CoreSim.Datatypes.Primitives;
 
 namespace Numos.CoreSim;
 
@@ -138,5 +139,53 @@ public static class GasPhysics
             return temperature;
 
         return result > 0f ? result : fallbackTemperature;
+    }
+
+    /// <summary>
+    ///     Gets the temperature of gas that changes its volume adiabatically: <c>T · (V_old / V_new)^(N·R/C)</c>, in
+    ///     double.
+    /// </summary>
+    /// <remarks>
+    ///     <c>N·R/C</c> is <c>γ − 1</c> of the mixture, because <c>C_p = C_v + R</c> for each ideal gas. Air at half the
+    ///     volume goes from 300 K to about 396 K. A voxel without moles or heat capacity, and a result that is not
+    ///     finite and positive, keep <paramref name="temperature" />.
+    /// </remarks>
+    [return: Quantity("temperature")]
+    internal static Kelvin TemperatureAfterVolumeChange(
+        [Quantity("temperature")] Kelvin temperature,
+        [Quantity("amount")] Mole totalMoles,
+        [Quantity("heatCapacity")] JoulePerKelvin heatCapacity,
+        [Quantity("volume")] CubicMetre oldVolume,
+        [Quantity("volume")] CubicMetre newVolume)
+    {
+        if (!(totalMoles > 0f) || !(heatCapacity > 0f))
+            return temperature;
+
+        Scalar64 exponent = (double)totalMoles * AtmosPhysicalConstants.MolarGasConstant / heatCapacity;
+        Scalar64 volumeRatio = (double)oldVolume / newVolume;
+        Kelvin result = (Kelvin)(temperature * Math.Pow(volumeRatio, exponent));
+        return result > 0f && float.IsFinite(result) ? result : temperature;
+    }
+
+    /// <summary>
+    ///     Gets the amount of one gas that no longer fits when a voxel shrinks at constant pressure and temperature:
+    ///     <c>n · (1 − V_new / V_old)</c>, in double, rounded to float.
+    /// </summary>
+    /// <returns>The amount, in moles. It is 0 for a growth and for a channel without gas.</returns>
+    /// <remarks>
+    ///     A <see cref="GasVolumeMode.Displace" /> change pools this amount for the receivers and removes the same amount
+    ///     from the voxel, so the two agree bit for bit.
+    /// </remarks>
+    [return: Quantity("amount")]
+    internal static Mole MolesLeavingVolume(
+        [Quantity("amount")] Mole moles,
+        [Quantity("volume")] CubicMetre oldVolume,
+        [Quantity("volume")] CubicMetre newVolume)
+    {
+        if (!(moles > 0f) || !(newVolume < oldVolume))
+            return 0f;
+
+        Scalar64 leavingFraction = 1d - (double)newVolume / oldVolume;
+        return (Mole)(moles * leavingFraction);
     }
 }

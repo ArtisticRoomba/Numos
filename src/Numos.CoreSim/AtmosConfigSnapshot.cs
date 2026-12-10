@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Magnitudo;
+using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -22,6 +24,10 @@ public sealed class AtmosConfigSnapshot
 
     // This dictionary holds one boxed GasComponentColumn<T> for each component key that a gas holds.
     private readonly Dictionary<string, object> _gasComponentColumns;
+
+    // Stage workers read this in parallel. Each publish replaces the arrays with longer ones, so a span that a worker
+    // already holds stays valid and correct.
+    private UniformGasVolumes? _uniformGasVolumes;
 
     internal AtmosConfigSnapshot(AtmosConfig source)
     {
@@ -51,6 +57,7 @@ public sealed class AtmosConfigSnapshot
             ReferenceMolarMass = FloatMath.IsFinitePositive(source.ReferenceMolarMass)
                 ? source.ReferenceMolarMass
                 : AtmosConfigDefaults.ReferenceMolarMass,
+            MinimumGasVolumeFraction = ValidateMinimumGasVolumeFraction(source.MinimumGasVolumeFraction),
             // Every seed is valid.
             RandomSeed = source.RandomSeed,
         };
@@ -76,6 +83,7 @@ public sealed class AtmosConfigSnapshot
         Fields = fields;
         GasRegistry = new GasRegistrySnapshot(gasRegistry);
         PressurePerMoleKelvin = AtmosPhysicalConstants.MolarGasConstant / VoxelVolume;
+        MinimumGasVolume = VoxelVolume * MinimumGasVolumeFraction;
         _molarHeatCapacitiesAtConstantVolume = new JoulePerMoleKelvin[GasRegistry.Count];
         for (int gasId = 0; gasId < _molarHeatCapacitiesAtConstantVolume.Length; gasId++)
             _molarHeatCapacitiesAtConstantVolume[gasId] = GasRegistry[gasId].MolarHeatCapacityAtConstantVolume;
@@ -135,12 +143,64 @@ public sealed class AtmosConfigSnapshot
     /// <inheritdoc cref="AtmosConfig.ReferenceMolarMass" />
     [Quantity("molarMass")]
     public KilogramPerMole ReferenceMolarMass => Fields.ReferenceMolarMass;
+    /// <inheritdoc cref="AtmosConfig.MinimumGasVolumeFraction" />
+    [Quantity("dimensionless")]
+    public Scalar MinimumGasVolumeFraction => Fields.MinimumGasVolumeFraction;
     /// <inheritdoc cref="AtmosConfig.RandomSeed" />
     public ulong RandomSeed => Fields.RandomSeed;
 
     /// <inheritdoc cref="AtmosConfig.PressurePerMoleKelvin" />
     [Quantity("pressurePerMoleKelvin")]
     public PascalPerMoleKelvin PressurePerMoleKelvin { get; }
+
+    /// <summary>
+    ///     Gets the smallest volume that gas fills in a voxel, in m³: <see cref="VoxelVolume" /> times
+    ///     <see cref="MinimumGasVolumeFraction" />.
+    /// </summary>
+    [Quantity("volume")]
+    internal CubicMetre MinimumGasVolume { get; }
+
+    /// <summary>
+    ///     Gets <paramref name="voxelCount" /> copies of <see cref="VoxelVolume" />: the gas volumes of a chunk without
+    ///     occupied volume.
+    /// </summary>
+    /// <param name="voxelCount">The number of voxels in the chunk.</param>
+    internal ReadOnlySpan<CubicMetre> GetUniformGasVolumes(int voxelCount)
+    {
+        return GetUniformGasVolumeArrays(voxelCount).GasVolumes.AsSpan(0, voxelCount);
+    }
+
+    /// <summary>
+    ///     Gets <paramref name="voxelCount" /> copies of <see cref="PressurePerMoleKelvin" />: the pressure coefficients
+    ///     of a chunk without occupied volume.
+    /// </summary>
+    /// <param name="voxelCount">The number of voxels in the chunk.</param>
+    internal ReadOnlySpan<PascalPerMoleKelvin> GetUniformPressurePerMoleKelvin(int voxelCount)
+    {
+        return GetUniformGasVolumeArrays(voxelCount).PressurePerMoleKelvin.AsSpan(0, voxelCount);
+    }
+
+    private UniformGasVolumes GetUniformGasVolumeArrays(int voxelCount)
+    {
+        while (true)
+        {
+            UniformGasVolumes? current = Volatile.Read(ref _uniformGasVolumes);
+            if (current != null && current.GasVolumes.Length >= voxelCount)
+                return current;
+
+            // The snapshot keeps the longest arrays, so simulations with different chunk sizes share them.
+            int length = Math.Max(voxelCount, current?.GasVolumes.Length ?? 0);
+            var gasVolumes = new CubicMetre[length];
+            var pressurePerMoleKelvin = new PascalPerMoleKelvin[length];
+            Array.Fill(gasVolumes, VoxelVolume);
+            Array.Fill(pressurePerMoleKelvin, PressurePerMoleKelvin);
+            var built = new UniformGasVolumes(gasVolumes, pressurePerMoleKelvin);
+            if (Interlocked.CompareExchange(ref _uniformGasVolumes, built, current) == current)
+                return built;
+        }
+    }
+
+    private sealed record UniformGasVolumes(CubicMetre[] GasVolumes, PascalPerMoleKelvin[] PressurePerMoleKelvin);
 
     /// <summary>
     ///     Gets the molar heat capacity at constant volume of each registered gas, in joules per mole-kelvin
@@ -171,8 +231,16 @@ public sealed class AtmosConfigSnapshot
     /// </param>
     /// <returns>The pressure, in pascals (Pa).</returns>
     /// <remarks>
-    ///     Numos calculates each voxel pressure with this product, in the order <c>moles · T · R/V</c>. A custom stage
-    ///     that writes a pressure cache through this method thus agrees bit for bit with the Numos pressure cache.
+    ///     <para>
+    ///         Numos calculates the pressure of each voxel without occupied volume with this product, in the order
+    ///         <c>moles · T · R/V</c>. A custom stage that writes the pressure cache of such a voxel through this method
+    ///         thus agrees bit for bit with the Numos pressure cache.
+    ///     </para>
+    ///     <para>
+    ///         A voxel with occupied volume uses the <c>R/V_i</c> of its gas volume. For that voxel, call
+    ///         <see cref="CalculatePressure(Mole, Kelvin, PascalPerMoleKelvin)" /> with the voxel's entry of
+    ///         <c>AtmosSolverChunk.PressurePerMoleKelvin</c>, or else the pressure does not match the Numos cache.
+    ///     </para>
     /// </remarks>
     [return: Quantity("pressure")]
     public Pascal CalculatePressure([Quantity("amount")] Mole moles, [Quantity("temperature")] Kelvin temperature)
@@ -226,6 +294,69 @@ public sealed class AtmosConfigSnapshot
     public CubicMetre GetVoxelVolume()
     {
         return VoxelVolume;
+    }
+
+    /// <inheritdoc cref="AtmosConfig.GetGasVolume" />
+    [return: Quantity("volume")]
+    public CubicMetre GetGasVolume(in AtmosChunkSnapshot snapshot, int localIndex)
+    {
+        return GetGasVolume(VoxelVolume, MinimumGasVolume, in snapshot, localIndex);
+    }
+
+    internal static Scalar ValidateMinimumGasVolumeFraction(Scalar fraction)
+    {
+        return FloatMath.IsFinitePositive(fraction)
+            ? MathF.Min(fraction, 1f)
+            : AtmosConfigDefaults.MinimumGasVolumeFraction;
+    }
+
+    /// <summary>
+    ///     Gets the volume that gas fills in one voxel of a chunk snapshot, in cubic metres (m³), from configuration
+    ///     values that you have read once for many voxels.
+    /// </summary>
+    /// <param name="voxelVolume">
+    ///     The voxel volume, in m³, from <see cref="GetVoxelVolume" /> or <see cref="AtmosConfig.GetVoxelVolume" />.
+    /// </param>
+    /// <param name="minimumGasVolume">
+    ///     The smallest gas volume, in m³, from <see cref="AtmosConfig.GetMinimumGasVolume" /> of the same
+    ///     configuration.
+    /// </param>
+    /// <param name="snapshot">The chunk snapshot, read as <see cref="AtmosConfig.GetGasVolume" /> reads it.</param>
+    /// <param name="localIndex">The voxel index inside the chunk.</param>
+    /// <returns>
+    ///     The result of <see cref="AtmosConfig.GetGasVolume" />, with the same bits when the two values come from the
+    ///     getters above. The method does not check them, so other values give other bits.
+    /// </returns>
+    /// <exception cref="IndexOutOfRangeException">
+    ///     The snapshot has the voxel classification or the occupied volumes, and <paramref name="localIndex" /> is not
+    ///     in the chunk.
+    /// </exception>
+    [return: Quantity("volume")]
+    public static CubicMetre GetGasVolume(
+        [Quantity("volume")] CubicMetre voxelVolume, [Quantity("volume")] CubicMetre minimumGasVolume,
+        in AtmosChunkSnapshot snapshot, int localIndex)
+    {
+        if (snapshot.VoxelRoomMap is { Length: > 0 } rooms && rooms[localIndex] == VoxelClassification.RoomSolid)
+            return 0f;
+
+        if (snapshot.HostOccupiedVolume is not { Length: > 0 } || snapshot.StageOccupiedVolume is not { Length: > 0 })
+            return voxelVolume;
+
+        return ComputeGasVolume(
+            voxelVolume,
+            minimumGasVolume,
+            snapshot.HostOccupiedVolume[localIndex],
+            snapshot.StageOccupiedVolume[localIndex]);
+    }
+
+    /// <summary>
+    ///     Computes the gas volume of a voxel, in m³. The chunk's cache and every snapshot reader call this, so they get
+    ///     the same bits.
+    /// </summary>
+    internal static CubicMetre ComputeGasVolume(
+        CubicMetre voxelVolume, CubicMetre minimumGasVolume, CubicMetre hostOccupied, CubicMetre stageOccupied)
+    {
+        return MathF.Max(voxelVolume - hostOccupied - stageOccupied, minimumGasVolume);
     }
 
     /// <inheritdoc cref="AtmosConfig.GetMolarHeatCapacityAtConstantVolume" />
@@ -381,17 +512,19 @@ public sealed class AtmosConfigSnapshot
 
     /// <summary>
     ///     Returns <see langword="true" /> if this configuration and <paramref name="other" /> give a voxel the same
-    ///     bits of pressure and heat capacity from the same moles and temperature.
+    ///     gas volume, and the same bits of pressure and heat capacity from the same moles and temperature.
     /// </summary>
     /// <remarks>
-    ///     The two must have the same bits for <see cref="PressurePerMoleKelvin" />,
-    ///     <see cref="DefaultTemperatureFallback" />, and the molar heat capacity of each gas ID that one of the two
-    ///     registries holds.
+    ///     The two must have the same bits for <see cref="VoxelVolume" />, <see cref="PressurePerMoleKelvin" />,
+    ///     <see cref="DefaultTemperatureFallback" />, <see cref="MinimumGasVolume" />, and the molar heat capacity of
+    ///     each gas ID that one of the two registries holds.
     /// </remarks>
     internal bool HasSameDerivedStateRule(AtmosConfigSnapshot other)
     {
-        if (!SameBits(PressurePerMoleKelvin, other.PressurePerMoleKelvin) ||
-            !SameBits(DefaultTemperatureFallback, other.DefaultTemperatureFallback))
+        if (!SameBits(VoxelVolume, other.VoxelVolume) ||
+            !SameBits(PressurePerMoleKelvin, other.PressurePerMoleKelvin) ||
+            !SameBits(DefaultTemperatureFallback, other.DefaultTemperatureFallback) ||
+            !SameBits(MinimumGasVolume, other.MinimumGasVolume))
         {
             return false;
         }

@@ -109,8 +109,12 @@ public static class TransportPhysics
     /// <param name="validatedUpstreamTemperature">
     ///     The upstream temperature, in kelvins (K), after <see cref="AtmosConfigSnapshot.GetValidatedTemp" />.
     /// </param>
-    /// <param name="pressurePerMoleKelvin">The upstream cell's <c>R/V</c>, in pascals per
-    ///     mole-kelvin (Pa/(mol·K)).</param>
+    /// <param name="pressurePerMoleKelvin">
+    ///     The face's <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)). The legacy stages take <c>R/V_f</c> on a
+    ///     face between two voxels, with the face volume <c>V_f = min(V_a, V_b, V)</c>. An explicit link takes
+    ///     <see cref="FacePressurePerMoleKelvin" /> of its two gas volumes. Into void, it is the upstream cell's own
+    ///     <c>R/V</c>.
+    /// </param>
     /// <returns>The moles that move, in moles (mol). The value is zero or more.</returns>
     /// <remarks>
     ///     The method limits the coefficient to 0.5, so a transfer moves the moles of half the pressure difference
@@ -134,6 +138,33 @@ public static class TransportPhysics
 
         PascalPerMole denominator = pressurePerMoleKelvin * validatedUpstreamTemperature;
         return transfer / denominator;
+    }
+
+    /// <summary>
+    ///     Returns the <c>R/V</c> that <see cref="BulkFlowMoles" /> takes for an explicit link between two cells: the
+    ///     mean of the two cells' <c>R/V</c>.
+    /// </summary>
+    /// <param name="first">The first cell's <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)).</param>
+    /// <param name="second">The second cell's <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)).</param>
+    /// <returns>The face's <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)).</returns>
+    /// <remarks>
+    ///     <para>
+    ///         Moving <c>Δn</c> moles at temperature <c>T</c> from cell 1 to cell 2 closes their pressure difference by
+    ///         <c>Δn · R · T · (1/V1 + 1/V2)</c>. That is <c>Δn · T</c> times twice the mean of the two <c>R/V</c>,
+    ///         so a coefficient of 0.5 in <see cref="BulkFlowMoles" /> equalizes the pair in one step. The mean of the
+    ///         two <c>R/V</c> is <c>R/V_h</c>, with <c>V_h</c> the harmonic mean of the two volumes.
+    ///     </para>
+    ///     <para>
+    ///         Two cells with the same <c>R/V</c> get that value back with no rounding error. The result is the same
+    ///         bits in both argument orders.
+    ///     </para>
+    /// </remarks>
+    [return: Quantity("pressurePerMoleKelvin")]
+    public static PascalPerMoleKelvin FacePressurePerMoleKelvin(
+        [Quantity("pressurePerMoleKelvin")] PascalPerMoleKelvin first,
+        [Quantity("pressurePerMoleKelvin")] PascalPerMoleKelvin second)
+    {
+        return (first + second) * 0.5f;
     }
 
     /// <summary>

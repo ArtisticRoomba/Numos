@@ -211,6 +211,36 @@ public sealed class VoxelFaceToolsTests
     }
 
     [Test]
+    public void GasVolumeEdits_SkipSolidVoxelsAndEditTheAir()
+    {
+        using var session = CreateSession();
+        var solid = session.GetCell(Int3.Zero, 0, 0, 0);
+        var first = session.GetCell(Int3.Zero, 1, 0, 0);
+        var second = session.GetCell(Int3.Zero, 2, 0, 0);
+        session.SetVoxelClassification(solid, VoxelClassification.RoomSolid);
+        VoxelCell[] cells = [solid, first, second, first];
+
+        // The session stops at the first solid voxel, so without the air filter the edit would change nothing.
+        var set = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Set, 0.5f, GasVolumeMode.Delete, null);
+        float afterSet = session.GetVoxelGasVolume(first);
+        var change = VoxelGasVolumeEdits.Apply(
+            session, cells, GasVolumeEditKind.Change, -0.25f, GasVolumeMode.Compress, null);
+        float afterChange = session.GetVoxelGasVolume(second);
+        var reset = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Reset, 0f, GasVolumeMode.Displace, null);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(set, Is.EqualTo(new VoxelFaceEditResult(2, 1)));
+            Assert.That(afterSet, Is.EqualTo(0.5f));
+            Assert.That(change, Is.EqualTo(new VoxelFaceEditResult(2, 1)));
+            Assert.That(afterChange, Is.EqualTo(0.25f));
+            Assert.That(reset, Is.EqualTo(new VoxelFaceEditResult(2, 1)));
+            Assert.That(session.GetVoxelGasVolume(first), Is.EqualTo(1f));
+            Assert.That(session.GetVoxelGasVolume(solid), Is.Zero);
+        });
+    }
+
+    [Test]
     public void SetPermeability_InvalidValueThrowsTheSessionError()
     {
         using var session = CreateSession();

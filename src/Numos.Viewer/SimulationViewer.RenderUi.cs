@@ -1686,6 +1686,7 @@ public partial class SimulationViewer
                                 ("amount", QuantityFormat.Amount(summary.TotalMoles)))
                             : QuantityFormat.Amount(summary.TotalMoles));
 
+                    ImGuiExtensions.DefinitionRow(Locale.GetString("gas-volume"), QuantityFormat.Volume(details.GasVolume));
                     ImGuiExtensions.DefinitionRow(Locale.GetString("primary-gas"), FormatGas(summary.PrimaryGasId));
                     ImGuiExtensions.DefinitionRow(Locale.GetString("room"), FormatRoomId(details.RoomId));
                     DrawVoxelFaceRows(details, compactNet: !wrapped);

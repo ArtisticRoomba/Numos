@@ -271,7 +271,7 @@ public static class NumosToolDefaults
     ///     The method ignores a solid or void voxel, and a voxel with a pressure or a gas mass that is not positive. It
     ///     also ignores a voxel when a momentum component is not finite. The mass is the density
     ///     <c>sum(n_k M_k) / V</c> of the finite positive quantities, times <c>V</c>, so it rounds like
-    ///     <see cref="FlowFieldMath.GetDensity" />.
+    ///     <see cref="FlowFieldMath.GetDensity(GasSnapshot[], int, AtmosConfig)" />.
     /// </remarks>
     internal static long ApplyVelocity(AtmosSimulation target, VoxelBox box, Vector3 velocity)
     {

@@ -35,7 +35,7 @@ internal static class HostGasInjection
             config.GetMolarHeatCapacityAtConstantVolume(gasId),
             currentHeatCapacity,
             config.GetValidatedTemp(chunk.Temperature[localVoxelIndex]),
-            config.PressurePerMoleKelvin);
+            AtmosSolverMath.GetVoxelPressurePerMoleKelvin(config, chunk, localVoxelIndex));
 
         DerivedStateRefresh.RefreshVoxel(chunk, config, localVoxelIndex);
     }

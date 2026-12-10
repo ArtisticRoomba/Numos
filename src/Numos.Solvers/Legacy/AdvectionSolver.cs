@@ -318,6 +318,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <param name="config">The configuration table of the run.</param>
     /// <param name="pressures">The chunk's pressure cache.</param>
     /// <param name="temperatures">The chunk's temperatures.</param>
+    /// <param name="pressurePerMoleKelvin">The chunk's <c>R/V</c> per voxel, or empty for the configured one.</param>
     /// <param name="voxelIndex">The source-side voxel index.</param>
     /// <param name="neighborIndex">The neighbor voxel index, ignored for pressure when the neighbor is void.</param>
     /// <param name="isVoid">
@@ -328,6 +329,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         TransportConfig config,
         ReadOnlySpan<Pascal> pressures,
         ReadOnlySpan<Kelvin> temperatures,
+        ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin,
         int voxelIndex,
         int neighborIndex,
         bool isVoid)
@@ -342,9 +344,49 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         Pascal absolutePressureDelta = MathF.Abs(pressureDelta);
         Kelvin upstreamTemperature = config.GetValidatedTemp(temperatures[upstreamIndex]);
         Mole advectedMoles = TransportPhysics.BulkFlowMoles(
-            config.BulkFlowCoefficient, absolutePressureDelta, upstreamTemperature, config.PressurePerMoleKelvin);
+            config.BulkFlowCoefficient,
+            absolutePressureDelta,
+            upstreamTemperature,
+            FacePressurePerMoleKelvin(config, pressurePerMoleKelvin, voxelIndex, neighborIndex, isVoid));
 
         return advectedMoles > 0f ? advectedMoles / absolutePressureDelta : 0f;
+    }
+
+    /// <summary>
+    ///     Returns the <c>R/V</c> of the face between a voxel and an in-chunk neighbor, for
+    ///     <see cref="TransportPhysics.BulkFlowMoles" />.
+    /// </summary>
+    /// <param name="config">The configuration table of the run.</param>
+    /// <param name="pressurePerMoleKelvin">The chunk's <c>R/V</c> per voxel, or empty for the configured one.</param>
+    /// <param name="voxelIndex">The voxel index.</param>
+    /// <param name="neighborIndex">The neighbor voxel index, ignored when the neighbor is void.</param>
+    /// <param name="isVoid"><see langword="true" /> if the neighbor is void.</param>
+    /// <remarks>
+    ///     <para>
+    ///         An air face takes <c>R/V_f</c> with the face volume <c>V_f = o·V = min(V_a, V_b, V)</c>: the largest of
+    ///         the two voxels' <c>R/V</c> and the configured one. One step then closes the pair's difference by
+    ///         <c>k·V_f·(1/V_a + 1/V_b)</c>, the rate of an open area <c>o·A</c>, and <c>V_f ≤ min(V_a, V_b)</c>
+    ///         keeps it at most <c>2k</c>. Two voxels of gas volume <c>V</c> or more get the configured <c>R/V</c>.
+    ///     </para>
+    ///     <para>
+    ///         Void has no gas volume, so a face into void takes the voxel's own <c>R/V</c>.
+    ///     </para>
+    /// </remarks>
+    private static PascalPerMoleKelvin FacePressurePerMoleKelvin(
+        TransportConfig config,
+        ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin,
+        int voxelIndex,
+        int neighborIndex,
+        bool isVoid)
+    {
+        if (pressurePerMoleKelvin.IsEmpty)
+            return config.PressurePerMoleKelvin;
+
+        PascalPerMoleKelvin own = pressurePerMoleKelvin[voxelIndex];
+        if (isVoid)
+            return own;
+
+        return MathF.Max(MathF.Max(own, pressurePerMoleKelvin[neighborIndex]), config.PressurePerMoleKelvin);
     }
 
     /// <summary>
@@ -374,6 +416,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         ReadOnlySpan<Pascal> pressures = view.Pressure;
         ReadOnlySpan<Kelvin> temperatures = view.Temperature;
+        ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin =
+            view.HasOccupiedVolume ? view.PressurePerMoleKelvin : default;
         MolePerPascal[] edgeConductance = workspace.EdgeConductance;
         MolePerPascal[] capacitance = workspace.Capacitance;
         ushort[] neighborIndices = workspace.Diffusion.NeighborIndices;
@@ -406,6 +450,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                     config,
                     pressures,
                     temperatures,
+                    pressurePerMoleKelvin,
                     voxelIndex,
                     neighborIndices[neighborBase + direction],
                     neighborKind == AtmosVoxelNeighborKind.Void);
@@ -440,6 +485,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         ReadOnlySpan<Pascal> pressures = view.Pressure;
         ReadOnlySpan<Kelvin> temperatures = view.Temperature;
+        ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin =
+            view.HasOccupiedVolume ? view.PressurePerMoleKelvin : default;
         MolePerPascal[] edgeConductance = workspace.EdgeConductance;
         MolePerPascal[] incidentConductance = workspace.IncidentConductance;
         MolePerPascal[] capacitance = workspace.Capacitance;
@@ -459,7 +506,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                     config.BulkFlowCoefficient,
                     pressures[voxelIndex],
                     upstreamTemperature,
-                    config.PressurePerMoleKelvin);
+                    pressurePerMoleKelvin.IsEmpty ? config.PressurePerMoleKelvin : pressurePerMoleKelvin[voxelIndex]);
 
                 incident = advectedMoles / pressures[voxelIndex];
             }
@@ -501,6 +548,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         ReadOnlySpan<Pascal> pressures = view.Pressure;
         ReadOnlySpan<Kelvin> temperatures = view.Temperature;
+        ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin =
+            view.HasOccupiedVolume ? view.PressurePerMoleKelvin : default;
         Scalar[] bulkMoleFractions = workspace.BulkMoleFractions;
         Scalar[] maximumRelativePressureDeltas = workspace.MaximumRelativePressureDeltas;
         bool[] boundaryEligible = workspace.BoundaryEligible;
@@ -549,7 +598,15 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 
                 Kelvin sourceTemperature = config.GetValidatedTemp(temperatures[voxelIndex]);
                 Mole advectedMoles = TransportPhysics.BulkFlowMoles(
-                    config.BulkFlowCoefficient, pressureDelta, sourceTemperature, config.PressurePerMoleKelvin);
+                    config.BulkFlowCoefficient,
+                    pressureDelta,
+                    sourceTemperature,
+                    FacePressurePerMoleKelvin(
+                        config,
+                        pressurePerMoleKelvin,
+                        voxelIndex,
+                        neighborIndex,
+                        neighborKind == AtmosVoxelNeighborKind.Void));
 
                 if (advectedMoles <= 0f)
                     continue;

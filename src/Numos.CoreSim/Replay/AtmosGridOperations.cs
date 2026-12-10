@@ -173,6 +173,65 @@ public sealed record SetVoxelPermeabilityOperation(Int3 Position, ushort LocalVo
 }
 
 /// <summary>
+///     Stores the host occupied volume of one air voxel and applies <paramref name="Mode" /> to its gas.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The three host gas volume calls record this operation with the host occupied volume that they request,
+///         before the floor clamp. Replay clamps the value again, so it stores the value of the live call. A call that
+///         leaves the stored value unchanged records nothing.
+///     </para>
+///     <para>
+///         A change wakes the chunk and each sleeping neighbour chunk across a chunk edge that the voxel is on. Replay
+///         throws <see cref="InvalidOperationException" /> when the voxel is solid or void, and
+///         <see cref="ArgumentOutOfRangeException" /> when the volume or the gas volume that it gives is not finite.
+///     </para>
+/// </remarks>
+/// <param name="Position">Target chunk-grid address.</param>
+/// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
+/// <param name="HostOccupiedVolume">The requested host occupied volume, in m³, before the floor clamp.</param>
+/// <param name="Mode">What the change does with the voxel's gas.</param>
+public sealed record SetVoxelOccupiedVolumeOperation(
+    Int3 Position, ushort LocalVoxelIndex, CubicMetre HostOccupiedVolume, GasVolumeMode Mode)
+    : AtmosOperation
+{
+    /// <inheritdoc />
+    public override AtmosOperationCode Code => AtmosOperationCode.SetVoxelOccupiedVolume;
+
+    internal override void Apply(AtmosKernel kernel) => kernel.Apply(this);
+}
+
+/// <summary>
+///     Moves host occupied volume from the voxel at <paramref name="FromVoxel" /> to the voxel at
+///     <paramref name="ToVoxel" />. The gas that no longer fits in the second voxel goes into the first.
+/// </summary>
+/// <remarks>
+///     <para>
+///         The move call records this operation with the volume that it requests, before the clamps. Replay clamps the
+///         volume again to the host occupied volume of the first voxel and to the room above the floor in the second.
+///         A move that applies 0 records nothing.
+///     </para>
+///     <para>
+///         A move wakes both chunks and each sleeping neighbour chunk across a chunk edge that a voxel is on. Replay
+///         throws <see cref="InvalidOperationException" /> when a voxel is solid or void, and
+///         <see cref="ArgumentOutOfRangeException" /> when the volume is negative or not finite.
+///     </para>
+/// </remarks>
+/// <param name="FromPosition">The chunk-grid address of the voxel that the object leaves.</param>
+/// <param name="FromVoxel">The canonical flat local index of the voxel that the object leaves.</param>
+/// <param name="ToPosition">The chunk-grid address of the voxel that the object enters.</param>
+/// <param name="ToVoxel">The canonical flat local index of the voxel that the object enters.</param>
+/// <param name="Volume">The requested volume, in m³, before the clamps.</param>
+public sealed record MoveVoxelOccupiedVolumeOperation(
+    Int3 FromPosition, ushort FromVoxel, Int3 ToPosition, ushort ToVoxel, CubicMetre Volume) : AtmosOperation
+{
+    /// <inheritdoc />
+    public override AtmosOperationCode Code => AtmosOperationCode.MoveVoxelOccupiedVolume;
+
+    internal override void Apply(AtmosKernel kernel) => kernel.Apply(this);
+}
+
+/// <summary>
 ///     Stores raw voxel temperature and refreshes its pressure cache.
 /// </summary>
 /// <param name="Position">Target chunk-grid address.</param>

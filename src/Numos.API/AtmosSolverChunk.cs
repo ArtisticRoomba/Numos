@@ -300,6 +300,71 @@ public readonly struct AtmosSolverChunk
     public bool HasRestrictedFaces => Chunk.HasRestrictedFaces;
 
     /// <summary>
+    ///     Gets the volume that gas fills in each voxel, in cubic metres (m³).
+    /// </summary>
+    /// <remarks>
+    ///     Each entry is the voxel volume less the volume that the host and stages occupy, and no less than
+    ///     <see cref="AtmosConfigSnapshot.VoxelVolume" /> times <see cref="AtmosConfigSnapshot.MinimumGasVolumeFraction" />.
+    ///     A solid or void voxel holds the voxel volume, so its <see cref="PressurePerMoleKelvin" /> entry stays finite.
+    ///     Stages do not read the entries of solid or void voxels.
+    ///     <see cref="AtmosSimulation.GetVoxelGasVolume(AtmosChunkHandle, ushort)" /> reads 0 for a solid voxel. Read
+    ///     <see cref="HasOccupiedVolume" /> first: when it is <see langword="false" />, each entry is
+    ///     <see cref="AtmosConfigSnapshot.VoxelVolume" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("volume")]
+    public ReadOnlySpan<float> GasVolume
+    {
+        get
+        {
+            AtmosChunk chunk = Chunk;
+            return chunk.HasOccupiedVolume
+                ? chunk.GasVolumes!
+                : OpenScope.Config.GetUniformGasVolumes(chunk.VoxelCount);
+        }
+    }
+
+    /// <summary>
+    ///     Gets the ideal-gas pressure coefficient <c>R/V_i</c> of each voxel, in pascals per mole-kelvin
+    ///     (Pa/(mol·K)), from <see cref="GasVolume" />.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Pass a voxel's entry to <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> to get
+    ///         the pressure that Numos stores for the voxel. An entry of a voxel without occupied volume has the bits of
+    ///         <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />. A solid or void voxel has that value too, and
+    ///         stages do not read it.
+    ///     </para>
+    ///     <para>
+    ///         Read <see cref="HasOccupiedVolume" /> first: when it is <see langword="false" />, each entry is
+    ///         <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    [ElementQuantity("pressurePerMoleKelvin")]
+    public ReadOnlySpan<float> PressurePerMoleKelvin
+    {
+        get
+        {
+            AtmosChunk chunk = Chunk;
+            return chunk.HasOccupiedVolume
+                ? chunk.PressurePerMoleKelvin!
+                : OpenScope.Config.GetUniformPressurePerMoleKelvin(chunk.VoxelCount);
+        }
+    }
+
+    /// <summary>
+    ///     Gets <see langword="true" /> if the host or a stage occupies part of a voxel of the chunk.
+    /// </summary>
+    /// <remarks>
+    ///     When it is <see langword="false" />, each voxel of the chunk has the voxel volume of gas, so a stage can use
+    ///     <see cref="AtmosConfigSnapshot.VoxelVolume" /> and <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />
+    ///     and skip <see cref="GasVolume" /> and <see cref="PressurePerMoleKelvin" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
+    public bool HasOccupiedVolume => Chunk.HasOccupiedVolume;
+
+    /// <summary>
     ///     Gets the internal chunk after it makes sure that the view is valid.
     /// </summary>
     internal AtmosChunk Chunk

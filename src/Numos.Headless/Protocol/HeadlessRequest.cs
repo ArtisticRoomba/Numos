@@ -64,6 +64,36 @@ internal sealed class HeadlessRequest
     public float? Permeability { get; init; }
 
     /// <summary>
+    ///     The gas volume in m³ that `setGasVolume` sets.
+    /// </summary>
+    public float? GasVolumeM3 { get; init; }
+
+    /// <summary>
+    ///     The signed change in m³ that `changeGasVolume` applies. A negative change takes room from the gas.
+    /// </summary>
+    public float? GasVolumeChangeM3 { get; init; }
+
+    /// <summary>
+    ///     The voxel that `moveOccupiedVolume` moves occupied volume from.
+    /// </summary>
+    public VoxelReference? From { get; init; }
+
+    /// <summary>
+    ///     The voxel that `moveOccupiedVolume` moves occupied volume to.
+    /// </summary>
+    public VoxelReference? To { get; init; }
+
+    /// <summary>
+    ///     The volume in m³ that `moveOccupiedVolume` moves, 0 or more.
+    /// </summary>
+    public float? VolumeM3 { get; init; }
+
+    /// <summary>
+    ///     What a gas volume change does with the voxel's gas: <c>"compress"</c>, <c>"displace"</c> or <c>"delete"</c>.
+    /// </summary>
+    public string? Mode { get; init; }
+
+    /// <summary>
     ///     What occurs to the gas of air voxels that change to solid, for `setVoxelClassification`, `fillChunk`,
     ///     `sealChunk` and `editRegion`: <c>"delete"</c> (the default) or <c>"displace"</c>.
     /// </summary>
@@ -296,6 +326,15 @@ internal sealed class RegionGasRequest
     public int? GasId { get; init; }
     public float? Moles { get; init; }
     public float? PartialPressurePa { get; init; }
+}
+
+/// <summary>
+///     One voxel of the request's simulation, by chunk position and local voxel coordinates.
+/// </summary>
+internal sealed class VoxelReference
+{
+    public Coordinate? Position { get; init; }
+    public Coordinate? Voxel { get; init; }
 }
 
 /// <summary>

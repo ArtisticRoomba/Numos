@@ -135,6 +135,7 @@ public sealed partial class ConfigDraftTests
         AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.VoxelVolume), "3.5");
         AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.RandomSeed), "17");
         AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.SaturationReferencePressure), "90000");
+        AtmosConfigEditor.SetAtmosConfigMember(config, nameof(AtmosConfig.MinimumGasVolumeFraction), "0.3");
 
         AtmosConfig copy = ConfigDraft.Clone(config);
 

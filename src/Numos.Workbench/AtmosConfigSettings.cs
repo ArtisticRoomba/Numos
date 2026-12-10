@@ -18,6 +18,7 @@ public static class AtmosConfigSettings
         destination.VoxelVolume = source.VoxelVolume;
         destination.SaturationReferencePressure = source.SaturationReferencePressure;
         destination.ReferenceMolarMass = source.ReferenceMolarMass;
+        destination.MinimumGasVolumeFraction = source.MinimumGasVolumeFraction;
         destination.RandomSeed = source.RandomSeed;
     }
 

@@ -281,13 +281,12 @@ public sealed class EulerStaticChunkTests
         for (int x = 0; x <= lastAir; x++)
             world.Simulation.AddGasToVoxel(chunk, x, 0, 0, SimTestHelpers.EulerAirGasName, moles, Temperature);
 
-        AtmosChunkVersion passedAt = default;
-        bool hadMomentum = false;
+        EulerStaticChunk.InteriorPass interior = default;
         bool Static()
         {
             bool result = false;
             world.Run(context => result = EulerStaticChunk.IsStatic(
-                EulerTestWorld.Chunk(context, default), context, ref passedAt, ref hadMomentum, out _));
+                EulerTestWorld.Chunk(context, default), context, ref interior, out _, out _));
             return result;
         }
 

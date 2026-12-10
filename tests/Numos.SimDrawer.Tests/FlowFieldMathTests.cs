@@ -39,6 +39,56 @@ public sealed class FlowFieldMathTests
     }
 
     [Test]
+    public void ComputeDensity_DividesAnOccupiedVoxelByItsGasVolume()
+    {
+        var config = CreateConfig(1f, 0.028f);
+        GasSnapshot[] gases = [new() { GasId = 0, Moles = [1f, 1f, 1f] }];
+        var snapshot = new AtmosChunkSnapshot
+        {
+            Dimensions = new Int3(3, 1, 1),
+            GridPosition = new Int3(0, 0, 0),
+            VoxelRoomMap = [1, 1, 1],
+            Gases = gases,
+            HostOccupiedVolume = [0.5f, 0.95f, 0f],
+            StageOccupiedVolume = [0f, 0f, 0f]
+        };
+
+        float[] density = new float[3];
+        FlowFieldMath.ComputeDensity(in snapshot, config, density);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(density[0], Is.EqualTo(0.028f / 0.5f));
+            Assert.That(density[1], Is.EqualTo(0.028f / 0.1f), "the gas volume stops at the 10% floor");
+            Assert.That(
+                BitConverter.SingleToInt32Bits(density[2]),
+                Is.EqualTo(BitConverter.SingleToInt32Bits(FlowFieldMath.GetDensity(gases, 2, config))),
+                "a voxel without occupied volume keeps the voxel-volume density");
+            Assert.That((float)FlowFieldMath.GetDensity(in snapshot, 0, config), Is.EqualTo(density[0]));
+            Assert.That((float)FlowFieldMath.GetDensity(in snapshot, 1, config), Is.EqualTo(density[1]));
+        });
+    }
+
+    [Test]
+    public void GetDensity_WithoutOccupiedVolumeUsesTheVoxelVolume()
+    {
+        var config = CreateConfig(2f, 0.028f);
+        GasSnapshot[] gases = [new() { GasId = 0, Moles = [3f] }];
+        var snapshot = new AtmosChunkSnapshot
+        {
+            Dimensions = new Int3(1, 1, 1),
+            VoxelRoomMap = [1],
+            Gases = gases,
+            HostOccupiedVolume = [],
+            StageOccupiedVolume = []
+        };
+
+        Assert.That(
+            BitConverter.SingleToInt32Bits(FlowFieldMath.GetDensity(in snapshot, 0, config)),
+            Is.EqualTo(BitConverter.SingleToInt32Bits(FlowFieldMath.GetDensity(gases, 0, config))));
+    }
+
+    [Test]
     public void ComputeDensity_IsNaNInSolidAndVoidVoxels()
     {
         var config = CreateConfig(1f, 0.028f);

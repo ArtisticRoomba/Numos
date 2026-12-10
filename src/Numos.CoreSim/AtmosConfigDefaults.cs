@@ -49,6 +49,12 @@ public static class AtmosConfigDefaults
     public const KilogramPerMole ReferenceMolarMass = 0.02897f;
 
     /// <summary>
+    ///     Default for <see cref="AtmosConfig.MinimumGasVolumeFraction" />, a fraction of the voxel volume.
+    /// </summary>
+    [Quantity("dimensionless")]
+    public const Scalar MinimumGasVolumeFraction = 0.1f;
+
+    /// <summary>
     ///     Default for <see cref="AtmosConfig.RandomSeed" />.
     /// </summary>
     public const ulong RandomSeed = 0;

@@ -174,7 +174,7 @@ grid's data:
 | Solver state          | World      | Captures every class solver's `[NumosSerialize]` members and the schema fingerprint of its type, keyed by solver name in pipeline order. Delegates and solvers without marked members have no entry. |
 | Membership, topology  | World      | Captures simulation registry generations, link-set slots in every lifecycle state, and the applied topology version.                                                                                 |
 | Gas mixtures          | World      | Captures the mixture pool's pages, cell volumes, slot generations, and allocation flags.                                                                                                             |
-| Chunk storage         | Simulation | Captures position, dimensions, awake state, sleep stamp, classifications, blocked faces, permeabilities, temperatures, valid gas channels, and per-voxel moles.                                      |
+| Chunk storage         | Simulation | Captures position, dimensions, awake state, sleep stamp, classifications, blocked faces, permeabilities, host and stage occupied volumes, temperatures, valid gas channels, and per-voxel moles. |
 | Continuation caches   | Simulation | Captures pressure, heat capacity, and the valid active-air prefix exactly. Disabled stages and sleeping chunks can leave meaningful cached state behind.                                             |
 | Solver arrays         | Simulation | Captures `ChunkField<T>` storage registered with `rollback: true`: keys, exact element types, lengths, and values. Transient and private fields are excluded.                                        |
 | Simulation components | Simulation | Captures every `[SimulationComponent]` instance as its key, `[NumosSerialize]` members, and schema fingerprint, in ordinal key order.                                                                |
@@ -264,6 +264,11 @@ of translating them. The version history is:
 - The same versions add the per-voxel `Permeability` (one float per voxel, 1 by default) to every chunk, so every
   chunk hash moved. A chunk fails to load and to restore in the same way when a value is not a normal float in
   (0, 1]. It also fails when a solid or void voxel holds a value other than 1.
+- The same versions add the per-voxel `HostOccupiedVolume` and `StageOccupiedVolume` (one float each per voxel, in
+  m³, 0 by default) to every chunk, so every chunk hash moved. A chunk fails to load and to restore in the same way
+  when a value is not finite. It also fails when a solid or void voxel holds a value other than 0.
+- The same versions add `MinimumGasVolumeFraction` (one float) to the configuration, after `ReferenceMolarMass`, so
+  every configuration payload and world hash moved.
 - The same versions add the blocked-face mask (one byte) and the permeability (one float) to the
   `EditVoxelBoxOperation` (opcode 14) payload, after the classification. Format 20 was never released, so Numos does not
   read a format 20 recording written before this payload change.
@@ -271,6 +276,8 @@ of translating them. The version history is:
   `SetChunkBoundaryClassificationOperation` (opcode 5), and `SetVoxelClassificationOperation` (opcode 6). The
   `EditVoxelBoxOperation` payload gains the same byte after the classification, only when the classification part is
   selected. A format 20 recording written before this change does not load either.
+- The same versions add `SetVoxelOccupiedVolumeOperation` (opcode 22).
+- The same versions add `MoveVoxelOccupiedVolumeOperation` (opcode 23).
 
 `AtmosWorldCheckpoint.SchemaFingerprint`, next to `CurrentFormatVersion`, pins one combined fingerprint over every
 generated state type in `Numos.CoreSim` and `Numos.API` (see "Schema fingerprints flag state saved with another
@@ -1042,6 +1049,24 @@ does not change. The generated codec writes the permeability as a float. The rea
 invalid value throws `ArgumentOutOfRangeException`, as the live call does. The live call checks the value and the
 classification before it records, so a recording made through the API never holds an invalid value. The reset rule is
 the same as for the mask: a classification edit that makes a voxel solid or void sets its permeability back to 1.
+
+### Change the gas volume of a voxel
+
+`AtmosSimulation.ChangeVoxelGasVolume`, `SetVoxelGasVolume`, and `ResetVoxelGasVolume` record one
+`SetVoxelOccupiedVolumeOperation` (opcode 22). Its payload is the chunk position, the voxel index, the host occupied
+volume that the call requested as a float, and the `GasVolumeMode` as one byte. The reader rejects an unknown mode with
+`InvalidDataException`. The three calls differ only in how they compute the request, so one opcode covers them.
+
+The request is the value before the floor clamp. Replay clamps it again and reruns the mode, so a `Displace` gathers
+its receivers from the replayed state, as a displacing classification edit does. A call that leaves the stored value
+unchanged records nothing. The calls throw inside a tick, so the host field holds only recorded writes.
+
+### Move occupied volume between two voxels
+
+`AtmosSimulation.MoveVoxelOccupiedVolume` records one `MoveVoxelOccupiedVolumeOperation` (opcode 23). Its payload is
+the chunk position and voxel index of the voxel that the object leaves, the same pair for the voxel that it enters, and
+the requested volume as a float. Replay clamps the volume again to the host occupied volume of the first voxel and to
+the room above the floor in the second, so it moves what the live call moved. A move that applies 0 records nothing.
 
 ### Vent gas into a voxel
 

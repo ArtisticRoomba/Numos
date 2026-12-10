@@ -9,9 +9,16 @@ namespace Numos.CoreSim;
 ///     Immutable snapshot of one voxel mixture, detached from the kernel's storage arrays.
 /// </summary>
 /// <remarks>
-///     <paramref name="TotalMoles" /> and <paramref name="Pressure" /> are the values that the mixture's own total and
-///     pressure members report. They sum the channels in page order. A sum over <paramref name="Gases" />, which is in
-///     gas-ID order, can round differently.
+///     <para>
+///         <paramref name="TotalMoles" /> and <paramref name="Pressure" /> are the values that the mixture's own total
+///         and pressure members report. They sum the channels in page order. A sum over <paramref name="Gases" />,
+///         which is in gas-ID order, can round differently.
+///     </para>
+///     <para>
+///         <paramref name="Volume" /> is the volume that a detached copy of the mixture gets. For a solid voxel it is
+///         the voxel volume, because a pool mixture needs a positive volume.
+///         <see cref="AtmosKernel.GetVoxelMixtureVolume" /> reads 0 for that voxel.
+///     </para>
 /// </remarks>
 internal readonly record struct VoxelGasMixtureState(
     CubicMetre Volume,
@@ -78,7 +85,8 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Gets the configured volume of a generation-current voxel.
+    ///     Gets the gas volume of a generation-current voxel: the configured voxel volume less any occupied volume,
+    ///     no smaller than the configured floor. A solid voxel reads 0 and a void voxel the voxel volume.
     /// </summary>
     internal CubicMetre GetVoxelMixtureVolume(
         Int3 position,
@@ -87,8 +95,8 @@ internal sealed partial class AtmosKernel
     {
         lock (StateGate)
         {
-            GetMixtureChunk(position, generation, localVoxelIndex);
-            return _config.GetVoxelVolume();
+            var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
+            return GetHostGasVolume(chunk, localVoxelIndex);
         }
     }
 
@@ -123,7 +131,7 @@ internal sealed partial class AtmosKernel
                 _config,
                 totalMoles,
                 chunk.Temperature[localVoxelIndex],
-                _config.PressurePerMoleKelvin);
+                AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex));
         }
     }
 
@@ -186,7 +194,7 @@ internal sealed partial class AtmosKernel
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
             Mole totalMoles = GasMixtureCells.GetTotalMoles(chunk, localVoxelIndex);
             return new VoxelGasMixtureState(
-                _config.GetVoxelVolume(),
+                chunk.GetGasVolume(localVoxelIndex),
                 chunk.Temperature[localVoxelIndex],
                 GasMixtureCells.CaptureGases(chunk, localVoxelIndex),
                 totalMoles,
@@ -194,7 +202,7 @@ internal sealed partial class AtmosKernel
                     _config,
                     totalMoles,
                     chunk.Temperature[localVoxelIndex],
-                    _config.PressurePerMoleKelvin));
+                    AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex)));
         }
     }
 
@@ -239,7 +247,7 @@ internal sealed partial class AtmosKernel
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
             GasMixtureCells.SetMoles(
                 _config,
-                _config.PressurePerMoleKelvin,
+                AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex),
                 chunk,
                 localVoxelIndex,
                 gasId,
@@ -267,7 +275,7 @@ internal sealed partial class AtmosKernel
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
             GasMixtureCells.AdjustMoles(
                 _config,
-                _config.PressurePerMoleKelvin,
+                AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex),
                 chunk,
                 localVoxelIndex,
                 gasId,
@@ -297,7 +305,7 @@ internal sealed partial class AtmosKernel
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
             GasMixtureCells.AddGas(
                 _config,
-                _config.PressurePerMoleKelvin,
+                AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex),
                 chunk,
                 localVoxelIndex,
                 gasId,
@@ -368,7 +376,7 @@ internal sealed partial class AtmosKernel
 
             GasMixtureCells.Replace(
                 _config,
-                _config.PressurePerMoleKelvin,
+                AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex),
                 chunk,
                 localVoxelIndex,
                 temperature,

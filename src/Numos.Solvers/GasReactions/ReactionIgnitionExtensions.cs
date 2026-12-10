@@ -21,7 +21,7 @@ public static class ReactionIgnitionExtensions
     /// <param name="y">The zero-based local y-coordinate.</param>
     /// <param name="z">The zero-based local z-coordinate.</param>
     /// <param name="temperature">The temperature of the source, in kelvins. Nonnegative and finite.</param>
-    /// <param name="volume">The volume that the source ignites, in cubic metres. Positive and finite.</param>
+    /// <param name="volume">The volume of gas that the source ignites, in cubic metres. Positive and finite.</param>
     /// <remarks>
     ///     The remarks of <see cref="IgniteVoxel(AtmosSimulation, AtmosChunkHandle, ushort, float, float)" /> apply.
     /// </remarks>
@@ -59,12 +59,19 @@ public static class ReactionIgnitionExtensions
     /// <param name="chunk">The target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based flat index.</param>
     /// <param name="temperature">The temperature of the source, in kelvins. Nonnegative and finite.</param>
-    /// <param name="volume">The volume that the source ignites, in cubic metres. Positive and finite.</param>
+    /// <param name="volume">The volume of gas that the source ignites, in cubic metres. Positive and finite.</param>
     /// <remarks>
     ///     <para>
     ///         You can think of a source as a spark: a very small volume at a high temperature. It starts a flame even
     ///         when the gas around it is far below its ignition temperature, if the mixture can burn at the source
     ///         temperature. A source stays for one pass, so a torch or a welder calls this method before each pass.
+    ///     </para>
+    ///     <para>
+    ///         The source sets the burning fraction of the voxel to <paramref name="volume" /> divided by the voxel's
+    ///         gas volume, with a maximum of 1. The method treats <paramref name="volume" /> as a volume of gas, not
+    ///         a volume of the voxel, so furniture that occupies part of the voxel makes the same spark ignite a
+    ///         larger fraction. The flame front then grows across the whole voxel edge, because the model takes the
+    ///         furniture as evenly spread through the voxel.
     ///     </para>
     ///     <para>
     ///         When a voxel gets two or more sources before a pass, it keeps the highest temperature and the largest

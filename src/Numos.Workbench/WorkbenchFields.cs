@@ -218,12 +218,13 @@ public sealed class WorkbenchField
 ///     <para>
 ///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`,
 ///         `blockedFaces` (the face mask as a number), `permeability`, and a parametric `moles:&lt;gasId&gt;` (mol) for
-///         each gas. All fields other than `classification` read as NaN in solid voxels and missing chunks.
+///         each gas. All fields other than `classification` and `gasVolume` read as NaN in solid voxels and missing
+///         chunks.
 ///         `classification` has no value only for a missing chunk.
 ///     </para>
 ///     <para>
-///         <see cref="RegisterFlowFields" /> adds `density` (kg/m³), `densityGradient` (kg/m⁴), `schlieren`
-///         (dimensionless), and the velocity fields `velocityX`, `velocityY`, `velocityZ`, and `speed` (m/s). The
+///         <see cref="RegisterFlowFields" /> adds `gasVolume` (m³), `density` (kg/m³), `densityGradient` (kg/m⁴),
+///         `schlieren` (dimensionless), and the velocity fields `velocityX`, `velocityY`, `velocityZ`, and `speed` (m/s). The
 ///         `schlieren:&lt;k&gt;` family sets the steepness.
 ///     </para>
 ///     <para>
@@ -316,7 +317,12 @@ public sealed class WorkbenchFieldRegistry
     public const string DensityName = "density";
 
     /// <summary>
-    ///     Adds the density, density gradient, schlieren, and velocity fields.
+    ///     The name of the gas volume field.
+    /// </summary>
+    public const string GasVolumeName = "gasVolume";
+
+    /// <summary>
+    ///     Adds the gas volume, density, density gradient, schlieren, and velocity fields.
     /// </summary>
     /// <param name="configProvider">
     ///     Returns the configuration that a field reads when it calculates a value. The density uses later
@@ -324,9 +330,13 @@ public sealed class WorkbenchFieldRegistry
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         `density` is <c>sum(n_k M_k) / V</c> in kg/m³ and is NaN in solid and void voxels. `densityGradient` is
-    ///         the magnitude of its gradient in kg/m⁴, which <see cref="FlowFieldMath" /> calculates. `schlieren` is
-    ///         <c>exp(-k |grad rho| / g_ref)</c> with <c>k = 15</c>, and `schlieren:&lt;k&gt;` sets <c>k</c>.
+    ///         `gasVolume` is the volume <c>V_i</c> that the gas of a voxel fills, in m³: the voxel volume less the
+    ///         host and stage occupied volumes, and no less than the floor that
+    ///         <see cref="AtmosConfig.MinimumGasVolumeFraction" /> sets. It is 0 in solid voxels and the voxel volume
+    ///         in void voxels. `density` is <c>sum(n_k M_k) / V_i</c> in kg/m³, and NaN in solid and void voxels.
+    ///         `densityGradient` is the magnitude of its gradient in kg/m⁴, which <see cref="FlowFieldMath" />
+    ///         calculates. `schlieren` is <c>exp(-k |grad rho| / g_ref)</c> with <c>k = 15</c>, and
+    ///         `schlieren:&lt;k&gt;` sets <c>k</c>.
     ///     </para>
     ///     <para>
     ///         The reference <c>g_ref</c> is <see cref="WorkbenchFieldOptions.SchlierenReference" />, or the largest
@@ -373,12 +383,19 @@ public sealed class WorkbenchFieldRegistry
             }));
 
         Register(new WorkbenchField(
+            GasVolumeName,
+            "m3",
+            AtmosChunkSnapshotFields.OccupiedVolume,
+            (in snapshot, index) => configProvider().GetGasVolume(in snapshot, index),
+            valueInSolid: true));
+
+        Register(new WorkbenchField(
             DensityName,
             "kg/m3",
-            AtmosChunkSnapshotFields.Gases,
+            AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.OccupiedVolume,
             (in snapshot, index) => snapshot.VoxelRoomMap[index] == VoxelClassification.RoomVoid
                 ? float.NaN
-                : FlowFieldMath.GetDensity(snapshot.Gases, index, configProvider())));
+                : FlowFieldMath.GetDensity(in snapshot, index, configProvider())));
 
         Register(new WorkbenchField(
             "densityGradient",

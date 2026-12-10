@@ -63,17 +63,19 @@ namespace Numos.Solvers.Euler;
 ///     <para>
 ///         An awake chunk can also stay without a workspace when a sweep cannot change it.
 ///         <see cref="EulerStaticChunk" /> has the test, and <see cref="ActivateWithinReach" /> has the distance rule.
-///         Such a chunk stays awake, so its sleep timer moves forward at the end of a settle pass. Its signal speed is
-///         also part of the shared time step, so the substeps are the same as when each chunk gets a sweep. This
-///         procedure changes no bit of a chunk. If no chunk gets a sweep in a tick, <see cref="LastDiagnostics" />
-///         keeps its default value.
+///         Such a chunk stays awake, so its sleep timer moves forward at the end of a settle pass, with the pressure
+///         spread from the static test as its score. Its signal speed is also part of the shared time step. That speed
+///         is not less than the speed of each of its voxels, and it is the speed of a sweep when all voxels have the
+///         same bits (see <see cref="EulerStaticChunk.SignalSpeedMargin" />). A skipped chunk keeps its
+///         bits, and a sweep would change it by about <see cref="EulerStaticChunk.RelativeTolerance" /> or less. If no
+///         chunk gets a sweep in a tick, <see cref="LastDiagnostics" /> keeps its default value.
 ///     </para>
 ///     <para>
 ///         Between ticks, the stage keeps only its chunk components (<see cref="EulerMomentum" />,
 ///         <see cref="EulerAcoustic" />), the sleep timers, and <see cref="EulerFlowCounters" />. The stage builds the
 ///         buffers again from the chunk fields on each tick. The static-test passes that it keeps are a cache with the
-///         chunk version as key, so they change no result. Section 5 of docs/atmospherics_technical_documentation.md
-///         has the derivation.
+///         chunk version as key, which the stage clears when the configuration changes, so they change no result.
+///         Section 5 of docs/atmospherics_technical_documentation.md has the derivation.
 ///     </para>
 /// </remarks>
 internal sealed class EulerFlowSolver
@@ -85,8 +87,8 @@ internal sealed class EulerFlowSolver
 
     /// <summary>
     ///     Whether static chunks out of reach of every source skip the sweeps (see <see cref="EulerStaticChunk" />).
-    ///     Tests clear it to compare against the all-swept result. The skip changes no bit, so it is not a
-    ///     configuration field.
+    ///     Tests clear it to compare against the all-swept result. The skip differs from a sweep by about
+    ///     <see cref="EulerStaticChunk.RelativeTolerance" /> or less, so it is not a configuration field.
     /// </summary>
     internal static bool SkipStaticChunks = true;
 
@@ -170,24 +172,24 @@ internal sealed class EulerFlowSolver
     private int _visitGeneration;
     private int[] _visitMarks = [];
     private MetrePerSecond[] _staticSpeed = [];
+
+    /// <summary>
+    ///     The sleep score of each static chunk in this call, by chunk index, in percent (see
+    ///     <see cref="EulerStaticChunk.IsStatic" />).
+    /// </summary>
+    private Scalar[] _staticSpread = [];
     private bool[] _static = [];
 
     /// <summary>
-    ///     The chunk version at which each chunk's interior last passed the static test, by dense id, kept across
-    ///     calls (see <see cref="EulerStaticChunk.IsStatic" />). Only passes are stored.
+    ///     The last interior pass of each chunk's static test, by dense id, kept across calls (see
+    ///     <see cref="EulerStaticChunk.IsStatic" />). Only passes are stored.
     /// </summary>
     /// <remarks>
     ///     A recycled dense id carries the old chunk's version, whose generation no new chunk shares, so a stale
-    ///     slot never matches. Restore and config changes clear it anyway. The static test runs in parallel, and
-    ///     each chunk writes only its own slot.
+    ///     slot never matches. Restores clear it. A pass holds a signal speed from the config, so config changes must
+    ///     clear it too. The static test runs in parallel, and each chunk writes only its own slot.
     /// </remarks>
-    private AtmosChunkVersion[] _interiorPassedAt = [];
-
-    /// <summary>
-    ///     For each dense id, <see langword="true" /> if the chunk had momentum storage at the last pass of its
-    ///     interior test. It uses the same slots as <see cref="_interiorPassedAt" />.
-    /// </summary>
-    private bool[] _interiorHadMomentum = [];
+    private EulerStaticChunk.InteriorPass[] _interiorPasses = [];
     private EulerChunkWorkspace?[] _workspaceByDenseId = [];
 
     /// <summary>
@@ -293,13 +295,15 @@ internal sealed class EulerFlowSolver
             {
                 _static = new bool[Math.Max(context.Chunks.Length, _static.Length * 2)];
                 _staticSpeed = new MetrePerSecond[_static.Length];
+                _staticSpread = new Scalar[_static.Length];
             }
 
             if (SkipStaticChunks)
             {
                 EnsureInteriorSlots(context.Chunks);
                 AtmosParallel.Run(
-                    context.Chunks.Length, new StaticAction(context, _static, _staticSpeed, _interiorPassedAt, _interiorHadMomentum));
+                    context.Chunks.Length,
+                    new StaticAction(context, _static, _staticSpeed, _staticSpread, _interiorPasses));
             }
             else
                 Array.Clear(_static, 0, context.Chunks.Length);
@@ -340,11 +344,13 @@ internal sealed class EulerFlowSolver
             _lastCallRan = _activeCount != 0;
             LastDiagnostics = _lastCallRan ? Advance(context, settings, substepCap, pass) : default;
 
-            // An awake chunk without a workspace has no gas to move, but its sleep timer must move forward.
-            // Chunks with a workspace moved their timers forward in the pass. As with each sleep decision, the update
-            // waits for a settle pass and includes all of the period. A change of the timer increases the revision. The
-            // first write, which makes the timer storage, also increases it. The static test does not read the timer,
-            // so a pass with the version from immediately before the update gets the new version.
+            // An awake chunk without a workspace is static or has no gas, but its sleep timer must move forward. A
+            // static chunk scores the pressure spread from its static test, which is not less than the score a sweep
+            // gives any of its faces. Chunks with a workspace moved their timers forward in the pass. As with each
+            // sleep decision, the update waits for a settle pass and includes all of the period. A change of the timer
+            // increases the revision. The first write, which makes the timer storage, also increases it. The static
+            // test does not read the timer, so a pass with the version from immediately before the update gets the new
+            // version.
             if (settle)
             {
                 for (int chunkIndex = 0; chunkIndex < context.Chunks.Length; chunkIndex++)
@@ -354,9 +360,10 @@ internal sealed class EulerFlowSolver
                         continue;
 
                     AtmosChunkVersion before = chunk.Version;
-                    SleepPolicy.UpdateSleepState(chunk, config, 0f, elapsedTicks, context.SleepDelayTicks);
-                    if (chunk.DenseId < _interiorPassedAt.Length && _interiorPassedAt[chunk.DenseId] == before)
-                        _interiorPassedAt[chunk.DenseId] = chunk.Version;
+                    Scalar score = _static[chunkIndex] ? _staticSpread[chunkIndex] : 0f;
+                    SleepPolicy.UpdateSleepState(chunk, config, score, elapsedTicks, context.SleepDelayTicks);
+                    if (chunk.DenseId < _interiorPasses.Length && _interiorPasses[chunk.DenseId].Version == before)
+                        _interiorPasses[chunk.DenseId].Version = chunk.Version;
                 }
             }
 
@@ -412,11 +419,11 @@ internal sealed class EulerFlowSolver
     /// </summary>
     internal void ForgetStaticPasses()
     {
-        Array.Clear(_interiorPassedAt);
+        Array.Clear(_interiorPasses);
     }
 
     /// <summary>
-    ///     Grows <see cref="_interiorPassedAt" /> to cover every dense id in <paramref name="chunks" />. Tick thread
+    ///     Grows <see cref="_interiorPasses" /> to cover every dense id in <paramref name="chunks" />. Tick thread
     ///     only, before the parallel static test.
     /// </summary>
     private void EnsureInteriorSlots(TransportChunk[] chunks)
@@ -425,11 +432,10 @@ internal sealed class EulerFlowSolver
         foreach (TransportChunk chunk in chunks)
             maximum = Math.Max(maximum, chunk.DenseId);
 
-        if (maximum >= _interiorPassedAt.Length)
+        if (maximum >= _interiorPasses.Length)
         {
-            int length = Math.Max(maximum + 1, Math.Max(4, _interiorPassedAt.Length * 2));
-            Array.Resize(ref _interiorPassedAt, length);
-            Array.Resize(ref _interiorHadMomentum, length);
+            int length = Math.Max(maximum + 1, Math.Max(4, _interiorPasses.Length * 2));
+            Array.Resize(ref _interiorPasses, length);
         }
     }
 
@@ -1935,19 +1941,21 @@ internal sealed class EulerFlowSolver
     private readonly record struct VoxelTile(int WorkspaceIndex, int FirstActive, int EndActive);
 
     private readonly struct StaticAction(
-        EulerStageContext context, bool[] result, MetrePerSecond[] speed,
-        AtmosChunkVersion[] interiorPassedAt, bool[] interiorHadMomentum) : IAtmosParallelAction
+        EulerStageContext context, bool[] result, MetrePerSecond[] speed, Scalar[] spread,
+        EulerStaticChunk.InteriorPass[] interiorPasses) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
             TransportChunk chunk = context.Chunks[index];
             MetrePerSecond signalSpeed = 0f;
+            Scalar pressureSpread = 0f;
             result[index] = chunk.IsAwake && chunk.ActiveGasCount > 0 &&
                             EulerStaticChunk.IsStatic(
-                                chunk, context, ref interiorPassedAt[chunk.DenseId],
-                                ref interiorHadMomentum[chunk.DenseId], out signalSpeed);
+                                chunk, context, ref interiorPasses[chunk.DenseId], out signalSpeed,
+                                out pressureSpread);
 
             speed[index] = signalSpeed;
+            spread[index] = pressureSpread;
         }
     }
 

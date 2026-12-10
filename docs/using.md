@@ -285,6 +285,67 @@ Numos has no `FixVacuum`. A solid voxel that turns back into air starts as vacuu
 it. With `Displace` the gas that the door pushed out is still in the room, so the room keeps it across the cycle.
 SS14 instead creates gas from nothing when the door opens.
 
+## Take room from the gas with occupied volume
+
+A crate, a tank, or a piston can fill part of a voxel without making it solid. The gas then has less room, so its
+pressure goes up or some of it has to leave. Five calls read and change the volume that gas fills in an air voxel:
+
+```csharp
+// A crate fills 40% of a voxel. The gas that no longer fits moves into the voxels around it.
+float applied = simulation.ChangeVoxelGasVolume(chunk, 3, 4, 0, -0.4f * voxelVolume, GasVolumeMode.Displace);
+
+// A piston squeezes the gas into half the voxel.
+float reached = simulation.SetVoxelGasVolume(chunk, 5, 4, 0, 0.5f * voxelVolume, GasVolumeMode.Compress);
+
+// The crate moves one voxel along x. The gas in the way goes into the voxel that it left.
+float moved = simulation.MoveVoxelOccupiedVolume(chunk, 3, 4, 0, chunk, 4, 4, 0, 0.4f * voxelVolume);
+
+// The crate leaves. The voxel gets back the room that the crate took and pulls gas from the voxels around it.
+simulation.ResetVoxelGasVolume(chunk, 4, 4, 0, GasVolumeMode.Displace);
+
+float gasVolume = simulation.GetVoxelGasVolume(chunk, 4, 4, 0);
+```
+
+Each call takes a `GasVolumeMode`, which says what happens to the gas when the voxel shrinks or grows:
+
+- `Compress` keeps the gas, so a shrink heats it and a growth cools it. Use it for a pressure pulse or a piston.
+- `Displace` pushes the gas that no longer fits into the first ring of voxels around it. A growth pulls gas back
+  from that ring, so the voxel keeps its pressure and temperature. Use it for furniture that appears or goes away in
+  play.
+- `Delete` removes the gas that no longer fits. A growth keeps the gas, so the pressure falls and flow fills the voxel.
+  Use it for map loads, so that loading a map does not push gas around.
+
+A voxel always keeps `MinimumGasVolumeFraction` of `VoxelVolume` (0.1 by default) for its gas. A shrink stops there,
+so `ChangeVoxelGasVolume` returns the change that it applied and the other two return the gas volume they reached.
+
+`GetVoxelGasVolume` reads 0 for a solid voxel, which has no room for gas, and `VoxelVolume` for a void voxel.
+`AtmosVoxelSnapshot.GasVolume`, `AtmosConfig.GetGasVolume` on a chunk snapshot, and the `Volume` and `GetSnapshot` of
+the voxel's `IGasMixture` read the same. The mixture of a solid voxel has pressure 0. Its writes throw, and `Remove`,
+`RemoveRatio`, `RemoveVolume`, and the transfers out of it move nothing. A pooled mixture needs a positive volume, so
+the empty mixture that `Clone` or a removal returns for a solid voxel has the full `VoxelVolume`.
+
+A `Displace` growth never takes more than a quarter of a neighbour's gas, and it takes nothing from a neighbour at a
+lower pressure. A voxel that the ring cannot fill stays below the pressure of the room until flow fills it.
+
+To move an object, call `MoveVoxelOccupiedVolume` each time it crosses into the next voxel. The gas that no longer fits
+in the voxel it enters goes into the voxel it leaves, which gains the same room, so both keep their pressure and
+temperature in still air. The call takes no mode, because a move always displaces. It moves no more than the host
+occupies in the voxel the object leaves, and no more than the entered voxel can give before the floor. Use adjacent
+voxels, because the move carries the gas with no flow between. An object larger than one voxel's room needs several
+voxels, and each of them moves with its own call. A reset followed by a `Displace` shrink cannot stand in for a move.
+The reset leaves dips around the old voxel, and flow refills them by compression. A tank that moves this way at
+2 m/s through a closed tube of air at 300 K takes it from 272 K to 319 K.
+
+The calls throw `InvalidOperationException` inside a tick and on a solid or void voxel. They throw
+`ArgumentOutOfRangeException` on a volume that is not finite, and the move also on a negative volume. A classification edit to solid or void sets the occupied
+volume back to 0. Each call that changes the voxel records one replay operation and wakes the chunk. The
+[technical documentation](atmospherics_technical_documentation.md#38-occupied-volume) gives the temperature and
+pressure rules of each mode.
+
+Each change wakes the chunk. Euler flow compares concentrations when it looks for chunks at rest, so it skips a
+furnished room at rest as it skips an empty one. A change that sets the gas moving costs full sweeps until the motion
+settles. The cost section of the technical documentation lists the costs.
+
 ## Connect cells with portals and docks
 
 Ordinary neighbors stay implicit Cartesian neighbors. A sparse explicit link connects cells that chunk coordinates
@@ -1070,6 +1131,13 @@ cannot leak into the result.
 stage and empties voxels this way. It covers every awake chunk and every sleeping chunk whose `SleepStamp` changed
 since it last covered the chunk (see "Sleep and wake from a stage").
 
+`ChangeGasVolume(voxel, change)` takes room from the gas, or gives it back, for something the stage owns, such as
+liquid. It always uses `Compress`, so the gas keeps its moles and heats up. Gas that must leave goes later, through flow
+or through the stage's own transfer batch after `Complete()`. The stage's share is apart from the host's (see "Take
+room from the gas with occupied volume"), so `ResetVoxelGasVolume` leaves it. Do not run any other call of the same
+writer at the same time as `ChangeGasVolume`. The call can switch the chunk between the configured coefficient and the
+per-voxel one, so read `GasVolume` and `PressurePerMoleKelvin` again after it.
+
 A mixture page from `context.GasMixtures` has the same writer, from `page.BeginWrite(gasIds)`. Its active-air list
 holds the allocated cells, and each cell's pressure comes from the cell's own volume. A page writer supports the range
 `Apply` and `React` only. A page has no `ColumnOf`, so find a column with `GetColumnGasId`, or key `React` by gas ID. A
@@ -1292,6 +1360,9 @@ the same results calls it:
 - `LimitThermalConductance`, `ConductionStepScale`, and `ConductedHeat` are the three steps of the bounded conduction
   that the thermal stages use (see the [technical documentation](atmospherics_technical_documentation.md#7-heat)).
 - `BulkFlowMoles` and `DiffusedMoles` give the moles that bulk flow and species diffusion move in one step.
+  `FacePressurePerMoleKelvin` gives the `R/V` that `BulkFlowMoles` takes for an explicit link between two cells of
+  unequal gas volume. A face between two voxels takes `R/V_f` instead, with the face volume `V_f = min(V_a, V_b, V)`
+  (§6.1 of the technical documentation).
 
 This estimates the temperature that `Apply` stores for one voxel:
 

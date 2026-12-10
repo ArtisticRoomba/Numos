@@ -27,7 +27,7 @@ namespace Numos.Solvers.GasReactions;
 public partial struct ReactionIgnition
 {
     /// <summary>
-    ///     The fraction of the voxel in the flame, from 0 to 1. A value of zero shows that there is no flame.
+    ///     The fraction of the voxel's gas in the flame, from 0 to 1. A value of zero shows that there is no flame.
     /// </summary>
     [NumosSerialize] public Scalar Percent;
 
@@ -43,8 +43,8 @@ public partial struct ReactionIgnition
     [NumosSerialize] public Kelvin SourceTemperature;
 
     /// <summary>
-    ///     The volume that the ignition source for the next pass ignites, in cubic metres. The pass clamps it to the
-    ///     voxel volume.
+    ///     The volume of gas that the ignition source for the next pass ignites, in cubic metres. The pass divides it
+    ///     by the voxel's gas volume to get the burning fraction, with a maximum of 1.
     /// </summary>
     [NumosSerialize] public CubicMetre SourceVolume;
 }

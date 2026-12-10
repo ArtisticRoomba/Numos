@@ -28,11 +28,11 @@ internal enum BlockedFacesEditMode
 }
 
 /// <summary>
-///     What a face edit of a voxel set did.
+///     What a face or gas volume edit of a voxel set did.
 /// </summary>
-/// <param name="Edited">Air voxels that got the new face data.</param>
+/// <param name="Edited">Air voxels that the edit changed.</param>
 /// <param name="SolidOrVoidSkipped">
-///     The solid and void voxels that the edit did not change, because they have no face data.
+///     The solid and void voxels that the edit did not change, because they have no face data and no gas volume.
 /// </param>
 internal readonly record struct VoxelFaceEditResult(int Edited, int SolidOrVoidSkipped);
 

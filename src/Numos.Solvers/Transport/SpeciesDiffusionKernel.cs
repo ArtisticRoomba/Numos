@@ -14,8 +14,8 @@ namespace Numos.Solvers.Transport;
 ///     <para>
 ///         The solver that owns the workspace fills <see cref="NeighborIndices" />, <see cref="NeighborKinds" />,
 ///         and <see cref="NeighborCounts" /> before the kernel runs. When it sets <see cref="RestrictedFaces" />,
-///         it also fills <see cref="FaceFactors" />. The delta buffers are only accumulators for the destination
-///         voxels.
+///         it also fills <see cref="FaceFactors" />. <see cref="SpeciesDiffusionKernel.PrepareDiffusion" /> fills
+///         <see cref="OpenFractions" />. The delta buffers are only accumulators for the destination voxels.
 ///     </para>
 ///     <para>
 ///         A buffer that a voxel reads only for its own values is active-indexed. Each buffer that a gather reads
@@ -67,6 +67,24 @@ internal struct DiffusionWorkspace
     public bool RestrictedFaces;
 
     /// <summary>
+    ///     The open fraction <c>o</c> of each slot, in the layout of <see cref="NeighborKinds" />, with
+    ///     <c>s = min(1, V_i / V)</c> of each voxel. An air slot holds <c>min(s_i, s_j)</c>, and a void slot holds
+    ///     <c>s_i</c>.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="SpeciesDiffusionKernel.PrepareDiffusion" /> fills the air and void slots of its tile when
+    ///     <see cref="OccupiedVolume" /> is true, and the gather reads it only then.
+    /// </remarks>
+    public Scalar[] OpenFractions;
+
+    /// <summary>
+    ///     <see langword="true" /> if the chunk has <see cref="AtmosSolverChunk.HasOccupiedVolume" />. Then each
+    ///     transfer is capped before its scale to the gas volume, and each face scales by its
+    ///     <see cref="OpenFractions" /> entry.
+    /// </summary>
+    public bool OccupiedVolume;
+
+    /// <summary>
     ///     Rents the scratch storage that is necessary to diffuse one chunk.
     /// </summary>
     /// <param name="chunk">The chunk that will own this workspace for the tick.</param>
@@ -74,6 +92,10 @@ internal struct DiffusionWorkspace
     ///     <see langword="true" /> to rent <see cref="FaceFactors" /> and set <see cref="RestrictedFaces" />. Give
     ///     <see cref="AtmosSolverChunk.HasRestrictedFaces" /> when the solver fills the factors.
     /// </param>
+    /// <remarks>
+    ///     The method sets <see cref="OccupiedVolume" /> from the chunk, and rents <see cref="OpenFractions" /> when
+    ///     it is true.
+    /// </remarks>
     public void Initialize(TransportChunk chunk, bool restrictedFaces = false)
     {
         this = default;
@@ -100,6 +122,12 @@ internal struct DiffusionWorkspace
                 FaceFactors = ArrayPool<Scalar>.Shared.Rent(Math.Max(1, slotCount));
                 RestrictedFaces = true;
             }
+
+            if (view.HasOccupiedVolume)
+            {
+                OpenFractions = ArrayPool<Scalar>.Shared.Rent(Math.Max(1, slotCount));
+                OccupiedVolume = true;
+            }
         }
         catch
         {
@@ -122,6 +150,7 @@ internal struct DiffusionWorkspace
         PooledBuffer.Return(NeighborIndices);
         PooledBuffer.Return(NeighborKinds);
         PooledBuffer.Return(FaceFactors);
+        PooledBuffer.Return(OpenFractions);
         this = default;
     }
 
@@ -131,7 +160,8 @@ internal struct DiffusionWorkspace
     /// <param name="chunk">The chunk that will own this workspace for the tick.</param>
     /// <param name="restrictedFaces">
     ///     <see langword="true" /> to make <see cref="FaceFactors" /> large enough and set
-    ///     <see cref="RestrictedFaces" />, as for <see cref="Initialize" />.
+    ///     <see cref="RestrictedFaces" />, as for <see cref="Initialize" />. The method sets
+    ///     <see cref="OccupiedVolume" /> from the chunk, as <see cref="Initialize" /> does.
     /// </param>
     /// <remarks>
     ///     <para>
@@ -166,6 +196,10 @@ internal struct DiffusionWorkspace
         RestrictedFaces = restrictedFaces;
         if (restrictedFaces)
             Grow(ref FaceFactors, Math.Max(1, slotCount));
+
+        OccupiedVolume = view.HasOccupiedVolume;
+        if (OccupiedVolume)
+            Grow(ref OpenFractions, Math.Max(1, slotCount));
     }
 
     /// <summary>
@@ -229,6 +263,14 @@ internal static class SpeciesDiffusionKernel
     ///         The environment factor scales with temperature, inverse pressure, and the inverse square of the voxel
     ///         edge length.
     ///     </para>
+    ///     <para>
+    ///         With <see cref="DiffusionWorkspace.OccupiedVolume" />, the method also fills
+    ///         <see cref="DiffusionWorkspace.OpenFractions" /> for the tile. It then stores
+    ///         <c>min(D·f·n·Δt, n/7)·(V/V_i)</c>, so the cap of <see cref="TransportPhysics.DiffusedMoles" /> applies
+    ///         before the scale to the gas volume. The gather multiplies each face by its open fraction
+    ///         <c>o ≤ s_i</c>, and <c>(V/V_i)·o ≤ 1</c>, so the six faces take at most <c>6n/7</c>. Fick's flux
+    ///         through the open area <c>o·A</c> at the concentration <c>n/V_i</c> has the same product.
+    ///     </para>
     /// </remarks>
     internal static void PrepareDiffusion(
         ref DiffusionWorkspace workspace,
@@ -236,6 +278,20 @@ internal static class SpeciesDiffusionKernel
         int length,
         TransportConfig config,
         Second deltaTime)
+    {
+        if (workspace.OccupiedVolume)
+            PrepareDiffusion<OccupiedFaces>(ref workspace, start, length, config, deltaTime);
+        else
+            PrepareDiffusion<OpenFaces>(ref workspace, start, length, config, deltaTime);
+    }
+
+    private static void PrepareDiffusion<TFaces>(
+        ref DiffusionWorkspace workspace,
+        int start,
+        int length,
+        TransportConfig config,
+        Second deltaTime)
+        where TFaces : struct, IFaceScaling
     {
         AtmosSolverChunk chunk = workspace.Chunk.Solver;
         int gasCount = chunk.ColumnCount;
@@ -247,6 +303,10 @@ internal static class SpeciesDiffusionKernel
         int voxelCount = workspace.Chunk.VoxelCount;
         int[] neighborCounts = workspace.NeighborCounts;
         Metre dx = GetVoxelEdge(config.VoxelVolume);
+        ReadOnlySpan<CubicMetre> gasVolumes = TFaces.IsOccupied ? chunk.GasVolume : default;
+        if (TFaces.IsOccupied)
+            FillOpenFractions(ref workspace, start, length, gasVolumes, config.VoxelVolume);
+
         SquareMetrePerSecond[]? rentedCoefficients = null;
         Span<SquareMetrePerSecond> diffusionCoefficients = gasCount <= StackGasLimit
             ? stackalloc SquareMetrePerSecond[StackGasLimit]
@@ -257,6 +317,7 @@ internal static class SpeciesDiffusionKernel
 
         Span<ushort> eligible = stackalloc ushort[VoxelBlock];
         Span<PerSquareMetre> environmentFactors = stackalloc PerSquareMetre[VoxelBlock];
+        Span<Scalar> volumeRatios = TFaces.IsOccupied ? stackalloc Scalar[VoxelBlock] : default;
         int end = start + length;
         for (int blockStart = start; blockStart < end; blockStart += VoxelBlock)
         {
@@ -276,6 +337,9 @@ internal static class SpeciesDiffusionKernel
                 }
 
                 Kelvin temperature = config.GetValidatedTemp(temperatures[voxelIndex]);
+                if (TFaces.IsOccupied)
+                    volumeRatios[count] = config.VoxelVolume / gasVolumes[voxelIndex];
+
                 environmentFactors[count] = EnvironmentFactor(config, pressure, temperature, dx);
                 eligible[count++] = voxelIndex;
             }
@@ -287,9 +351,18 @@ internal static class SpeciesDiffusionKernel
             {
                 ReadOnlySpan<Mole> moles = ColumnReads.Moles(workspace.Chunk, gas);
                 ColumnReads.Gather(moles, blockAir, voxelMoles.AsSpan(gas * voxelCount, voxelCount));
-                StoreTransfers(
-                    moles, eligible[..count], environmentFactors[..count], transfers, gasCount, gas,
-                    diffusionCoefficients[gas], deltaTime);
+                if (TFaces.IsOccupied)
+                {
+                    StoreOccupiedTransfers(
+                        moles, eligible[..count], environmentFactors[..count], volumeRatios[..count], transfers,
+                        gasCount, gas, diffusionCoefficients[gas], deltaTime);
+                }
+                else
+                {
+                    StoreTransfers(
+                        moles, eligible[..count], environmentFactors[..count], transfers, gasCount, gas,
+                        diffusionCoefficients[gas], deltaTime);
+                }
             }
         }
 
@@ -315,6 +388,68 @@ internal static class SpeciesDiffusionKernel
             transfers[voxelIndex * gasCount + gas] = sourceMoles <= 0f
                 ? 0f
                 : TransportPhysics.DiffusedMoles(diffusionCoefficient, environmentFactors[index], sourceMoles, deltaTime);
+        }
+    }
+
+    /// <summary>
+    ///     Does <see cref="StoreTransfers" /> in a chunk with occupied volume.
+    /// </summary>
+    /// <remarks>
+    ///     <c>volumeRatios</c> holds <c>V / V_i</c> of each eligible voxel, which multiplies the capped amount. The
+    ///     loop stays out of line for the same reason as <see cref="StoreTransfers" />.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void StoreOccupiedTransfers(
+        ReadOnlySpan<Mole> moles, ReadOnlySpan<ushort> eligible, ReadOnlySpan<PerSquareMetre> environmentFactors,
+        ReadOnlySpan<Scalar> volumeRatios, Mole[] transfers, int gasCount, int gas,
+        SquareMetrePerSecond diffusionCoefficient, Second deltaTime)
+    {
+        for (int index = 0; index < eligible.Length; index++)
+        {
+            ushort voxelIndex = eligible[index];
+            Mole sourceMoles = moles[voxelIndex];
+            transfers[voxelIndex * gasCount + gas] = sourceMoles <= 0f
+                ? 0f
+                : TransportPhysics.DiffusedMoles(
+                    diffusionCoefficient, environmentFactors[index], sourceMoles, deltaTime) * volumeRatios[index];
+        }
+    }
+
+    /// <summary>
+    ///     Fills <see cref="DiffusionWorkspace.OpenFractions" /> for the air and void slots of one tile.
+    /// </summary>
+    /// <param name="workspace">The workspace with the resolved neighbors of the tile.</param>
+    /// <param name="start">The first active-air index of the tile.</param>
+    /// <param name="length">The number of active-air indices in the tile.</param>
+    /// <param name="gasVolumes">The gas volume of each voxel of the chunk.</param>
+    /// <param name="voxelVolume">The configured voxel volume <c>V</c>.</param>
+    private static void FillOpenFractions(
+        ref DiffusionWorkspace workspace, int start, int length, ReadOnlySpan<CubicMetre> gasVolumes,
+        CubicMetre voxelVolume)
+    {
+        ReadOnlySpan<ushort> activeAir = workspace.Chunk.Solver.ActiveAirIndices;
+        AtmosVoxelNeighborKind[] neighborKinds = workspace.NeighborKinds;
+        ushort[] neighborIndices = workspace.NeighborIndices;
+        Scalar[] openFractions = workspace.OpenFractions;
+        int end = start + length;
+        for (int activeIndex = start; activeIndex < end; activeIndex++)
+        {
+            int slotBase = activeIndex * FaceDirections.Count;
+            Scalar own = MathF.Min(1f, gasVolumes[activeAir[activeIndex]] / voxelVolume);
+            for (int direction = 0; direction < FaceDirections.Count; direction++)
+            {
+                int slot = slotBase + direction;
+                AtmosVoxelNeighborKind kind = neighborKinds[slot];
+                if (kind == AtmosVoxelNeighborKind.Air)
+                {
+                    Scalar neighbor = MathF.Min(1f, gasVolumes[neighborIndices[slot]] / voxelVolume);
+                    openFractions[slot] = MathF.Min(own, neighbor);
+                }
+                else if (kind == AtmosVoxelNeighborKind.Void)
+                {
+                    openFractions[slot] = own;
+                }
+            }
         }
     }
 
@@ -401,12 +536,15 @@ internal static class SpeciesDiffusionKernel
     ///         A change to this order changes the rounding, and thus the deterministic replay state.
     ///     </para>
     ///     <para>
-    ///         With <see cref="DiffusionWorkspace.RestrictedFaces" />, each deposit across a face is the source's
-    ///         transfer times <see cref="TransportPhysics.EffectiveFaceFactor" /> of the face and the gas. The self
-    ///         debit is the transfer times the sum of those factors for the air and void faces of the voxel. The two
-    ///         sides of a face read the same face factor, so the deposit and the related term of the debit agree. Where
-    ///         each factor is 1, the sum is equal to the neighbor count, so the result is the same as in an open chunk,
-    ///         bit for bit.
+    ///         With <see cref="DiffusionWorkspace.RestrictedFaces" /> or
+    ///         <see cref="DiffusionWorkspace.OccupiedVolume" />, each deposit across a face is the source's transfer
+    ///         times the face scale <c>k_eff·o</c>. <c>k_eff</c> is <see cref="TransportPhysics.EffectiveFaceFactor" />
+    ///         of the face and the gas, with <c>k = 1</c> outside <see cref="DiffusionWorkspace.RestrictedFaces" />.
+    ///         <c>o</c> is the slot's <see cref="DiffusionWorkspace.OpenFractions" /> entry, or 1 outside
+    ///         <see cref="DiffusionWorkspace.OccupiedVolume" />. The self debit is the transfer times the sum of those
+    ///         scales for the air and void faces of the voxel. The two sides of a face read the same <c>k</c> and
+    ///         <c>o</c>, so the deposit and the related term of the debit agree. Where each scale is 1, the sum is
+    ///         equal to the neighbor count, so the result is the same as in an open chunk, bit for bit.
     ///     </para>
     /// </remarks>
     internal static void GatherDiffusionDeltas(
@@ -415,7 +553,11 @@ internal static class SpeciesDiffusionKernel
         int length,
         TransportConfig config)
     {
-        if (workspace.RestrictedFaces)
+        if (workspace.OccupiedVolume && workspace.RestrictedFaces)
+            GatherDiffusionDeltas<OccupiedRestrictedFaces>(ref workspace, start, length, config);
+        else if (workspace.OccupiedVolume)
+            GatherDiffusionDeltas<OccupiedFaces>(ref workspace, start, length, config);
+        else if (workspace.RestrictedFaces)
             GatherDiffusionDeltas<RestrictedFaces>(ref workspace, start, length, config);
         else
             GatherDiffusionDeltas<OpenFaces>(ref workspace, start, length, config);
@@ -448,6 +590,21 @@ internal static class SpeciesDiffusionKernel
         Span<Scalar> outgoingFactors = stackalloc Scalar[FaceDirections.Count];
         Span<Scalar> debitFactors = stackalloc Scalar[FaceDirections.Count];
         int debitCount = 0;
+
+        // OccupiedFaces keeps the open fraction o of each face in the face factor spans, because its face scale is o
+        // alone. OccupiedRestrictedFaces needs k and o, so it keeps o in these spans.
+        // The tests spell out both policy members. The JIT did not fold a local bool of them, so the open copy kept
+        // the tests and cost 2% more per tick on the flow-dense benchmark.
+        Scalar[] openFractions = workspace.OpenFractions;
+        Span<Scalar> sourceOpenFractions = TFaces.IsRestricted && TFaces.IsOccupied
+            ? stackalloc Scalar[ascendingSlots.Length]
+            : default;
+        Span<Scalar> outgoingOpenFractions = TFaces.IsRestricted && TFaces.IsOccupied
+            ? stackalloc Scalar[FaceDirections.Count]
+            : default;
+        Span<Scalar> debitOpenFractions = TFaces.IsRestricted && TFaces.IsOccupied
+            ? stackalloc Scalar[FaceDirections.Count]
+            : default;
         JoulePerMoleKelvin[]? rented = null;
         Span<JoulePerMoleKelvin> heatCapacities = gasCount <= StackGasLimit
             ? stackalloc JoulePerMoleKelvin[StackGasLimit]
@@ -497,22 +654,47 @@ internal static class SpeciesDiffusionKernel
                     : (Kelvin64)config.GetValidatedTemp(temperatures[sourceIndex]) - destinationTemperature;
 
                 Scalar faceFactor = TFaces.IsRestricted && !isSelf ? faceFactors[slotBase + direction] : 1f;
+                if (TFaces.IsOccupied && !isSelf)
+                {
+                    if (TFaces.IsRestricted)
+                        sourceOpenFractions[sourceCount] = openFractions[slotBase + direction];
+                    else
+                        faceFactor = openFractions[slotBase + direction];
+                }
+
                 sources[sourceCount++] = new DiffusionSource(sourceIndex, temperatureDifference, isSelf, faceFactor);
             }
 
             if (TFaces.IsRestricted)
                 debitCount = 0;
 
+            // OccupiedFaces sums the self debit's scales here, because they do not depend on the gas. The sum runs in
+            // slot order, as DebitOccupiedRestricted does for each gas.
+            Scalar debitScale = 0f;
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 AtmosVoxelNeighborKind kind = neighborKinds[slotBase + direction];
                 if (TFaces.IsRestricted && kind != AtmosVoxelNeighborKind.Blocked)
+                {
+                    if (TFaces.IsOccupied)
+                        debitOpenFractions[debitCount] = openFractions[slotBase + direction];
+
                     debitFactors[debitCount++] = faceFactors[slotBase + direction];
+                }
+                else if (TFaces.IsOccupied && kind != AtmosVoxelNeighborKind.Blocked)
+                {
+                    debitScale += openFractions[slotBase + direction];
+                }
 
                 if (kind == AtmosVoxelNeighborKind.Air)
                 {
+                    if (TFaces.IsRestricted && TFaces.IsOccupied)
+                        outgoingOpenFractions[outgoingCount] = openFractions[slotBase + direction];
+
                     if (TFaces.IsRestricted)
                         outgoingFactors[outgoingCount] = faceFactors[slotBase + direction];
+                    else if (TFaces.IsOccupied)
+                        outgoingFactors[outgoingCount] = openFractions[slotBase + direction];
 
                     outgoingNeighbors[outgoingCount++] = neighborIndices[slotBase + direction];
                 }
@@ -543,10 +725,19 @@ internal static class SpeciesDiffusionKernel
 
                     if (!source.IsSelf)
                     {
-                        if (TFaces.IsRestricted)
+                        if (TFaces.IsRestricted && TFaces.IsOccupied)
+                        {
+                            molesDiffused *=
+                                FaceScale(source.FaceFactor, grahamFactors[gas], sourceOpenFractions[index]);
+                        }
+                        else if (TFaces.IsRestricted)
                         {
                             molesDiffused *=
                                 TransportPhysics.EffectiveFaceFactor(source.FaceFactor, grahamFactors[gas]);
+                        }
+                        else if (TFaces.IsOccupied)
+                        {
+                            molesDiffused *= source.FaceFactor;
                         }
 
                         if (IsSuppressed(molesDiffused, destinationMoles))
@@ -557,12 +748,32 @@ internal static class SpeciesDiffusionKernel
                         continue;
                     }
 
+                    if (TFaces.IsRestricted && TFaces.IsOccupied)
+                    {
+                        moleDelta = DebitOccupiedRestricted(
+                            moleDelta, molesDiffused, grahamFactors[gas], debitFactors[..debitCount],
+                            debitOpenFractions[..debitCount], outgoingNeighbors[..outgoingCount],
+                            outgoingFactors[..outgoingCount], outgoingOpenFractions[..outgoingCount], voxelMoles,
+                            columnBase);
+
+                        continue;
+                    }
+
                     if (TFaces.IsRestricted)
                     {
                         moleDelta = DebitRestricted(
                             moleDelta, molesDiffused, grahamFactors[gas], debitFactors[..debitCount],
                             outgoingNeighbors[..outgoingCount], outgoingFactors[..outgoingCount], voxelMoles,
                             columnBase);
+
+                        continue;
+                    }
+
+                    if (TFaces.IsOccupied)
+                    {
+                        moleDelta = DebitOccupied(
+                            moleDelta, molesDiffused, debitScale, outgoingNeighbors[..outgoingCount],
+                            outgoingFactors[..outgoingCount], voxelMoles, columnBase);
 
                         continue;
                     }
@@ -644,6 +855,96 @@ internal static class SpeciesDiffusionKernel
     }
 
     /// <summary>
+    ///     Does <see cref="DebitRestricted" /> in a chunk with occupied volume and no restricted faces, where each face
+    ///     scales by its open fraction alone.
+    /// </summary>
+    /// <param name="moleDelta">The voxel's mole delta for the gas so far.</param>
+    /// <param name="molesDiffused">The voxel's transfer of the gas to one open face.</param>
+    /// <param name="debitScale">The sum of the open fractions of the air and void faces, in slot order.</param>
+    /// <param name="outgoingNeighbors">The air neighbors, in slot order.</param>
+    /// <param name="outgoingFractions">
+    ///     The open fraction to each entry of <paramref name="outgoingNeighbors" />.
+    /// </param>
+    /// <param name="voxelMoles">The workspace's <see cref="DiffusionWorkspace.VoxelMoles" />.</param>
+    /// <param name="columnBase">The gas's first entry in <paramref name="voxelMoles" />.</param>
+    /// <returns>The updated mole delta.</returns>
+    /// <remarks>
+    ///     <see cref="FaceScale" /> with <c>k = 1</c> is the open fraction, bit for bit. Thus, the method gives the
+    ///     bits of <see cref="DebitOccupiedRestricted" /> with each face factor at 1.
+    /// </remarks>
+    private static Mole DebitOccupied(
+        Mole moleDelta, Mole molesDiffused, Scalar debitScale, ReadOnlySpan<ushort> outgoingNeighbors,
+        ReadOnlySpan<Scalar> outgoingFractions, Mole[] voxelMoles, int columnBase)
+    {
+        moleDelta -= molesDiffused * debitScale;
+        for (int outgoing = 0; outgoing < outgoingNeighbors.Length; outgoing++)
+        {
+            Mole deposit = molesDiffused * outgoingFractions[outgoing];
+            if (IsSuppressed(deposit, voxelMoles[columnBase + outgoingNeighbors[outgoing]]))
+                moleDelta += deposit;
+        }
+
+        return moleDelta;
+    }
+
+    /// <summary>
+    ///     Does <see cref="DebitRestricted" /> in a chunk with occupied volume and restricted faces, where each face
+    ///     scales by <see cref="FaceScale" />.
+    /// </summary>
+    /// <param name="moleDelta">The voxel's mole delta for the gas so far.</param>
+    /// <param name="molesDiffused">The voxel's transfer of the gas to one open face.</param>
+    /// <param name="grahamFactor">The gas's <see cref="TransportPhysics.GrahamFactor" />.</param>
+    /// <param name="debitFactors">The face factor of each air or void face, in slot order.</param>
+    /// <param name="debitOpenFractions">The open fraction of each entry of <paramref name="debitFactors" />.</param>
+    /// <param name="outgoingNeighbors">The air neighbors, in slot order.</param>
+    /// <param name="outgoingFactors">
+    ///     The face factor to each entry of <paramref name="outgoingNeighbors" />.
+    /// </param>
+    /// <param name="outgoingOpenFractions">
+    ///     The open fraction to each entry of <paramref name="outgoingNeighbors" />.
+    /// </param>
+    /// <param name="voxelMoles">The workspace's <see cref="DiffusionWorkspace.VoxelMoles" />.</param>
+    /// <param name="columnBase">The gas's first entry in <paramref name="voxelMoles" />.</param>
+    /// <returns>The updated mole delta.</returns>
+    private static Mole DebitOccupiedRestricted(
+        Mole moleDelta, Mole molesDiffused, [Quantity("dimensionless")] Scalar grahamFactor,
+        ReadOnlySpan<Scalar> debitFactors, ReadOnlySpan<Scalar> debitOpenFractions,
+        ReadOnlySpan<ushort> outgoingNeighbors, ReadOnlySpan<Scalar> outgoingFactors,
+        ReadOnlySpan<Scalar> outgoingOpenFractions, Mole[] voxelMoles, int columnBase)
+    {
+        Scalar debitScale = 0f;
+        for (int face = 0; face < debitFactors.Length; face++)
+            debitScale += FaceScale(debitFactors[face], grahamFactor, debitOpenFractions[face]);
+
+        moleDelta -= molesDiffused * debitScale;
+        for (int outgoing = 0; outgoing < outgoingNeighbors.Length; outgoing++)
+        {
+            Scalar scale = FaceScale(outgoingFactors[outgoing], grahamFactor, outgoingOpenFractions[outgoing]);
+            Mole deposit = molesDiffused * scale;
+            if (IsSuppressed(deposit, voxelMoles[columnBase + outgoingNeighbors[outgoing]]))
+                moleDelta += deposit;
+        }
+
+        return moleDelta;
+    }
+
+    /// <summary>
+    ///     Returns the scale <c>k_eff·o</c> of one gas's transfer across a face.
+    /// </summary>
+    /// <param name="faceFactor">The face factor <c>k</c>.</param>
+    /// <param name="grahamFactor">The gas's <see cref="TransportPhysics.GrahamFactor" />.</param>
+    /// <param name="openFraction">The face's open fraction <c>o</c>.</param>
+    /// <remarks>
+    ///     <c>k = 1</c> gives <c>k_eff = 1</c>, and <c>o = 1</c> gives <c>k_eff</c>, both with no rounding error.
+    ///     Every deposit, refund, and debit term of a face takes this one float, so they agree bit for bit.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Scalar FaceScale(Scalar faceFactor, Scalar grahamFactor, Scalar openFraction)
+    {
+        return TransportPhysics.EffectiveFaceFactor(faceFactor, grahamFactor) * openFraction;
+    }
+
+    /// <summary>
     ///     Commits the mole and energy deltas that the gather collected for the destination voxels in one tile through
     ///     <see cref="DiffusionWorkspace.Writer" />.
     /// </summary>
@@ -692,9 +993,13 @@ internal static class SpeciesDiffusionKernel
     ///     <see langword="true" /> if the source is the destination, which gets a debit and not a deposit.
     /// </param>
     /// <param name="FaceFactor">
-    ///     The factor of the face between the source and the destination. It is 1 for the destination and in an open
-    ///     chunk.
+    ///     The factor of the face between the source and the destination. The <see cref="OccupiedFaces" /> gather
+    ///     stores the open fraction of the face here. It is 1 for the destination and in an open chunk.
     /// </param>
+    /// <remarks>
+    ///     The <see cref="OccupiedRestrictedFaces" /> gather keeps the open fraction of each source in a parallel
+    ///     span. Thus, the struct that the other copies read in the inner loop has no field that they do not use.
+    /// </remarks>
     private readonly record struct DiffusionSource(
         ushort Voxel,
         Kelvin64 TemperatureDifference,

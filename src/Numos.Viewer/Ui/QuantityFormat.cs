@@ -62,6 +62,11 @@ internal static class QuantityFormat
         return Format(moles, "mol", 3);
     }
 
+    public static string Volume(double cubicMetres)
+    {
+        return Format(cubicMetres, "m³", 3);
+    }
+
     public static string Speed(double metresPerSecond)
     {
         return Format(metresPerSecond, "m/s");

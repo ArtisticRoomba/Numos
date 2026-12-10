@@ -165,6 +165,11 @@ public static class BuiltInVisualizationIds
     ///     Gets the permeability visualization ID.
     /// </summary>
     public const string Permeability = "permeability";
+
+    /// <summary>
+    ///     Gets the gas volume visualization ID.
+    /// </summary>
+    public const string GasVolume = "gas-volume";
 }
 
 /// <summary>
@@ -282,6 +287,12 @@ public readonly record struct VoxelSample(
     ///     <see cref="VisualizationDataRequirements.Permeability" />.
     /// </summary>
     public float Permeability { get; init; } = float.NaN;
+
+    /// <summary>
+    ///     Gets the volume that the voxel's gas fills, in cubic metres (m³). The value is NaN for a solid or void voxel,
+    ///     and when the visualization does not require <see cref="VisualizationDataRequirements.GasVolume" />.
+    /// </summary>
+    public float GasVolume { get; init; } = float.NaN;
 }
 
 /// <summary>
@@ -328,8 +339,12 @@ public enum VisualizationDataRequirements
     /// </summary>
     Permeability = 1 << 7,
     /// <summary>
-    ///     Requires all gas-state fields. It does not include <see cref="BlockedFaces" /> and
-    ///     <see cref="Permeability" />, which a visualization or an overlay must add by name.
+    ///     Requires each voxel's gas volume, which the builder derives from the occupied volumes.
+    /// </summary>
+    GasVolume = 1 << 8,
+    /// <summary>
+    ///     Requires all gas-state fields. It does not include <see cref="BlockedFaces" />, <see cref="Permeability" />
+    ///     and <see cref="GasVolume" />, which a visualization or an overlay must add by name.
     /// </summary>
     All = Temperature | Pressure | Gases | Velocity | Density | DensityGradient
 }
@@ -340,7 +355,7 @@ public enum VisualizationDataRequirements
 public enum VisualizationRangeSource
 {
     /// <summary>
-    ///     Spans the finite temperature, pressure, speed, and density values the visualization requires.
+    ///     Spans the finite temperature, pressure, speed, density, and gas volume values the visualization requires.
     /// </summary>
     Default,
     /// <summary>
@@ -566,11 +581,12 @@ public sealed class VisualizationRegistry
     /// <summary>
     ///     Creates a registry containing the built-in visualizations, in the order temperature, pressure, gas
     ///     composition, active air, voxel classification, speed, density, velocity x, velocity y, velocity z,
-    ///     schlieren, permeability.
+    ///     schlieren, permeability, gas volume.
     /// </summary>
     /// <param name="config">
-    ///     Simulation configuration. The gas-composition visualization reads its gas registry, and the density and
-    ///     schlieren mappings depend on its molar masses and voxel volume.
+    ///     Simulation configuration. The gas-composition visualization reads its gas registry. The density and
+    ///     schlieren mappings depend on its molar masses, voxel volume and minimum gas volume fraction, and the gas
+    ///     volume mapping on the last two.
     /// </param>
     /// <returns>The configured registry.</returns>
     public static VisualizationRegistry CreateDefault(AtmosConfig config)
@@ -637,6 +653,15 @@ public sealed class VisualizationRegistry
             static (in VoxelSample sample) => sample.Permeability,
             VisualizationRangeSource.UnitInterval,
             new VisualizationRange(0f, 1f)));
+
+        registry.Register(new GradientVisualization(
+            BuiltInVisualizationIds.GasVolume,
+            "Gas volume",
+            "m³",
+            VisualizationDataRequirements.GasVolume,
+            [new ColorRgba(0.3f, 0.05f, 0.35f), new ColorRgba(0.85f, 0.35f, 0.3f), new ColorRgba(0.95f, 0.9f, 0.75f)],
+            static (in VoxelSample sample) => sample.GasVolume,
+            mappingRevision: () => GasVolumeMappingRevision(config)));
 
         return registry;
     }
@@ -734,13 +759,21 @@ public sealed class VisualizationRegistry
         };
     }
 
-    private static ulong DensityMappingRevision(AtmosConfig config)
+    private static ulong GasVolumeMappingRevision(AtmosConfig config)
     {
         const ulong offsetBasis = 14695981039346656037UL;
         const ulong prime = 1099511628211UL;
         ulong hash = offsetBasis;
         hash ^= BitConverter.SingleToUInt32Bits(config.GetVoxelVolume());
         hash *= prime;
+        hash ^= BitConverter.SingleToUInt32Bits(config.MinimumGasVolumeFraction);
+        return hash * prime;
+    }
+
+    private static ulong DensityMappingRevision(AtmosConfig config)
+    {
+        const ulong prime = 1099511628211UL;
+        ulong hash = GasVolumeMappingRevision(config);
         for (int gasId = 0; gasId < config.GasRegistry.Count; gasId++)
         {
             hash ^= BitConverter.SingleToUInt32Bits(config.GetMolarMass(gasId));

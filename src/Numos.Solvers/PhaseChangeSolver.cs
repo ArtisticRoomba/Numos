@@ -15,8 +15,8 @@ internal interface IPhaseChangeCells
     ///     Opens the live view of the chunk or page.
     /// </summary>
     /// <param name="cellVolumes">
-    ///     The volume of each cell, at its voxel index, for a mixture page. For a grid chunk the span is empty, because
-    ///     its voxels have the configured voxel volume.
+    ///     The gas volume of each cell, at its voxel index, for a mixture page or a grid chunk with occupied volume.
+    ///     For any other grid chunk the span is empty, because its voxels have the configured voxel volume.
     /// </param>
     CellStorage Open(out ReadOnlySpan<float> cellVolumes);
 
@@ -26,8 +26,8 @@ internal interface IPhaseChangeCells
     AtmosChunkWriter BeginWrite();
 
     /// <summary>
-    ///     Gets <see langword="true" /> if <see cref="Open" /> returns a volume for each cell. Each implementation
-    ///     returns a constant, so the JIT removes the branches of the other storage type.
+    ///     Gets <see langword="true" /> if <see cref="Open" /> returns a volume for each cell. A page returns a
+    ///     constant, so the JIT removes the grid-only branches.
     /// </summary>
     bool HasCellVolumes { get; }
 }
@@ -47,7 +47,7 @@ internal readonly struct GridPhaseChangeCells : IPhaseChangeCells
 
     public CellStorage Open(out ReadOnlySpan<float> cellVolumes)
     {
-        cellVolumes = default;
+        cellVolumes = _chunk.HasOccupiedVolume ? _chunk.GasVolume : default;
         return new CellStorage(_chunk);
     }
 
@@ -56,7 +56,7 @@ internal readonly struct GridPhaseChangeCells : IPhaseChangeCells
         return _chunk.BeginWrite([]);
     }
 
-    public bool HasCellVolumes => false;
+    public bool HasCellVolumes => _chunk.HasOccupiedVolume;
 }
 
 /// <summary>
@@ -776,8 +776,8 @@ internal static class PhaseChangeSolver
                 int permutedIndex = (int)((long)activeIndex * stride % activeAirCount);
                 ushort voxelIndex = activeAir[permutedIndex];
 
-                // A page cell calculates the log of its own R / V at its first gas that is more than the minimum
-                // moles. Thus, a cell with no such gas does not calculate the log. NaN shows that the cell did
+                // A cell with its own volume calculates the log of its own R / V at its first gas that is more than
+                // the minimum moles. Thus, a cell with no such gas does not calculate the log. NaN shows that the cell did
                 // not calculate the log at this time.
                 Scalar64 logReferenceMoleKelvins = ownVolumes ? double.NaN : gridLogReferenceMoleKelvins;
 

@@ -54,6 +54,21 @@ internal sealed class CommandResult
     public LinkSetInfo[]? LinkSets { get; init; }
     public LinkSetHandleInfo? LinkSet { get; init; }
     public string? Moved { get; init; }
+
+    /// <summary>
+    ///     The voxel's gas volume in m³ after `changeGasVolume`, `setGasVolume` or `resetGasVolume`.
+    /// </summary>
+    public float? GasVolumeM3 { get; init; }
+
+    /// <summary>
+    ///     The change in m³ that `changeGasVolume` applied, after the floor.
+    /// </summary>
+    public float? GasVolumeChangeM3 { get; init; }
+
+    /// <summary>
+    ///     The volume in m³ that `moveOccupiedVolume` moved, after the clamps.
+    /// </summary>
+    public float? VolumeM3 { get; init; }
     public TimelineInfo? Timeline { get; init; }
     public BranchInfo[]? Branches { get; init; }
     public BranchInfo? Branch { get; init; }

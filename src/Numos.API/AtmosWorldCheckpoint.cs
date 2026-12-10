@@ -40,7 +40,7 @@ public sealed partial class AtmosWorldCheckpoint
     ///     state types of solver assemblies are not part of this value.
     ///     Whoever updates it decides whether the change also moves <see cref="CurrentFormatVersion" />.
     /// </remarks>
-    internal const ulong SchemaFingerprint = 0x97E6FAB277E9BBA9UL;
+    internal const ulong SchemaFingerprint = 0x67D7DD38B7464C8DUL;
 
     // Immutable once captured or read, so the digest is computed once. See AtmosSimulationCheckpoint.
     [NumosIgnore]

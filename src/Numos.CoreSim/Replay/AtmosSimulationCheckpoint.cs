@@ -215,12 +215,13 @@ public sealed partial class AtmosChunkCheckpoint
 
     /// <exception cref="ArgumentException">
     ///     A blocked-face mask sets a reserved bit, a permeability does not pass
-    ///     <see cref="VoxelPermeability.IsValid" />, or a solid or void voxel has a mask or a permeability of less than
-    ///     1. The restore then fails before the chunk gets to a grid.
+    ///     <see cref="VoxelPermeability.IsValid" />, an occupied volume is not finite, or a solid or void voxel has a
+    ///     mask, a permeability of less than 1 or an occupied volume other than 0. The restore then fails before the
+    ///     chunk gets to a grid.
     /// </exception>
     partial void OnRestored(AtmosChunk live)
     {
-        if (FindFaceDataError() is { } error)
+        if ((FindFaceDataError() ?? FindOccupiedVolumeError()) is { } error)
             throw new ArgumentException(error, nameof(live));
 
         // Vacuum flags are derived from the pressures rather than stored.
@@ -230,6 +231,7 @@ public sealed partial class AtmosChunkCheckpoint
             isVacuum[index] = pressures[index] <= 0f;
 
         live.RebuildRestrictedVoxelCount();
+        live.RebuildOccupiedVoxelCount();
         live.MarkChanged();
     }
 
@@ -267,6 +269,32 @@ public sealed partial class AtmosChunkCheckpoint
         return null;
     }
 
+    // A restore keeps the rule that the classification setters keep: only air voxels hold an occupied volume. Each scan
+    // skips runs of +0 bits, so a chunk without occupied volume costs one vector scan per field.
+    private string? FindOccupiedVolumeError()
+    {
+        ReadOnlySpan<int> classifications = SpanOf(Classifications);
+        return FindOccupiedVolumeError(SpanOf(HostOccupiedVolume), classifications, "host") ??
+               FindOccupiedVolumeError(SpanOf(StageOccupiedVolume), classifications, "stage");
+    }
+
+    private static string? FindOccupiedVolumeError(
+        ReadOnlySpan<float> volumes, ReadOnlySpan<int> classifications, string owner)
+    {
+        ReadOnlySpan<int> bits = MemoryMarshal.Cast<float, int>(volumes);
+        for (int index = NextExcept(bits, 0, 0); index >= 0; index = NextExcept(bits, 0, index + 1))
+        {
+            float volume = volumes[index];
+            if (!float.IsFinite(volume))
+                return $"The {owner} occupied volume of voxel {index} is not finite.";
+
+            if (volume != 0f && !VoxelClassification.IsAirRoom(classifications[index]))
+                return $"Voxel {index} is solid or void but has a {owner} occupied volume.";
+        }
+
+        return null;
+    }
+
     private static int NextExcept<T>(ReadOnlySpan<T> values, T skipped, int start) where T : unmanaged, IEquatable<T>
     {
         int offset = values[start..].IndexOfAnyExcept(skipped);
@@ -283,9 +311,10 @@ public sealed partial class AtmosChunkCheckpoint
     ///     Examines a chunk that the reader decoded from bytes, because the reader accepts all data as it is.
     /// </summary>
     /// <exception cref="InvalidDataException">
-    ///     A length does not agree with the dimensions, the dimensions are not valid, or the face data is not valid: a
-    ///     mask sets a reserved bit, a permeability fails <see cref="VoxelPermeability.IsValid" />, or a solid or void
-    ///     voxel has face data.
+    ///     A length does not agree with the dimensions, the dimensions are not valid, or the face data or occupied
+    ///     volumes are not valid: a mask sets a reserved bit, a permeability fails
+    ///     <see cref="VoxelPermeability.IsValid" />, an occupied volume is not finite, or a solid or void voxel has face
+    ///     data or an occupied volume.
     /// </exception>
     partial void OnDecoded()
     {
@@ -297,7 +326,7 @@ public sealed partial class AtmosChunkCheckpoint
             throw new InvalidDataException("Chunk dimensions hold more voxels than a chunk can address.");
 
         CheckFlatArrayLengths(voxels);
-        if (FindFaceDataError() is { } error)
+        if ((FindFaceDataError() ?? FindOccupiedVolumeError()) is { } error)
             throw new InvalidDataException(error);
 
         // Only the active prefix is captured, so this member is bounded by the voxel count and not equal to it.

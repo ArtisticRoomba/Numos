@@ -901,7 +901,7 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Sends a face edit for the active simulation and shows its result. If the session throws an exception, the
+    ///     Sends a face or gas volume edit for the active simulation and shows its result. If the session throws an exception, the
     ///     method shows the session's message. If the edit touched only solid or void voxels, it shows an error.
     /// </summary>
     /// <param name="addresses">The voxels. The method copies the cells before it puts the command in the queue.</param>

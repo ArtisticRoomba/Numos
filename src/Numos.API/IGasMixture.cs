@@ -37,8 +37,16 @@ namespace Numos.API;
 ///     <para>
 ///         A voxel mixture is bound to the chunk generation it was created from. After that chunk is unregistered,
 ///         members throw <see cref="KeyNotFoundException" />. After a new chunk is registered at the same position,
-///         they throw <see cref="InvalidOperationException" />. Mutations of solid or void voxels also throw
-///         <see cref="InvalidOperationException" />.
+///         they throw <see cref="InvalidOperationException" />.
+///     </para>
+///     <para>
+///         A solid or void voxel holds no gas. Setting <see cref="Temperature" />, <see cref="SetMoles(int, float)" />,
+///         <see cref="AdjustMoles(int, float)" />, <see cref="AddGas(int, float, float)" /> and <see cref="Clear" />
+///         throw <see cref="InvalidOperationException" /> on such a voxel, and so does a transfer that moves gas into
+///         one. <see cref="Remove" />, <see cref="RemoveRatio" />, <see cref="RemoveVolume" />,
+///         <see cref="TransferTo" /> and <see cref="TransferRatioTo" /> out of one move nothing: the removals return an
+///         empty mixture and the transfers return 0. The empty mixture that a removal or <see cref="Clone" /> returns
+///         for a solid voxel has the voxel volume, because a pooled mixture needs a positive volume.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -53,7 +61,8 @@ public interface IGasMixture
     ///     The represented volume, in cubic metres (m³).
     /// </summary>
     /// <remarks>
-    ///     For a voxel this is the world's configured voxel volume.
+    ///     For a voxel this is its gas volume: the world's configured voxel volume unless something occupies part of
+    ///     the voxel. A solid voxel reads 0, and a void voxel reads the voxel volume.
     /// </remarks>
     float Volume { get; }
 
@@ -269,7 +278,8 @@ public interface IGasMixture
     /// </summary>
     /// <returns>
     ///     A new pooled <see cref="GasMixture" /> with this mixture's volume, stored temperature, and gas amounts. Cloning
-    ///     a voxel gives a container sized to the voxel volume. The caller disposes it.
+    ///     a voxel gives a container sized to the voxel's gas volume, or to the voxel volume for a solid voxel. The
+    ///     caller disposes it.
     /// </returns>
     /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>

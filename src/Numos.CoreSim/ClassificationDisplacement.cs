@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Solvers;
 using Numos.Maths;
@@ -6,8 +7,10 @@ namespace Numos.CoreSim;
 
 /// <summary>
 ///     Moves the gas of the air voxels that a classification edit changes to solid into the first ring of voxels around
-///     them, for <see cref="GasDisplacement.Displace" />. The kernel owns one instance and uses its buffers again for
-///     each edit.
+///     them, for <see cref="GasDisplacement.Displace" />. For <see cref="GasVolumeMode.Displace" />, it also moves the gas
+///     that no longer fits in a voxel whose gas volume shrinks, and pulls gas from the same ring into a voxel whose gas
+///     volume grows. A move of occupied volume gives the gas that no longer fits to one receiver, the voxel that the
+///     object leaves. The kernel owns one instance and uses its buffers again for each edit.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -36,6 +39,15 @@ internal sealed class ClassificationDisplacement
     private const int MaxRetainedEntries = 4096;
     private const int MaxRetainedMarks = 64;
 
+    // A supplier gives at most a quarter of its gas, so it keeps at least 3/4 of its pressure. A large growth beside a
+    // small ring then leaves a dip in the growing voxel and does not empty the ring.
+    private const double MaxPullFraction = 0.25d;
+
+    // A neighbour supplies gas when its pressure is not below this fraction of the growing voxel's pressure. The margin
+    // covers the float rounding of a shrink and its reset, so a ring at the voxel's pressure does not drop out by a few
+    // ulps.
+    private const float PullPressureMargin = 1f - 1e-5f;
+
     private readonly ChunkCommit _commit = new();
 
     // The index is AtmosChunk.DenseId. A voxel is in the current edit when its stamp is the same as _generation. Its
@@ -56,6 +68,8 @@ internal sealed class ClassificationDisplacement
     private int _contactCount;
     private Receiver[] _receivers = [];
     private int _receiverCount;
+    private Supplier[] _suppliers = [];
+    private int _supplierCount;
 
     private int _gasCount;
     private Mole64[] _poolMoles = [];
@@ -109,10 +123,42 @@ internal sealed class ClassificationDisplacement
             return;
         }
 
+        AppendSource(new Source(chunk, index, 0f, 0f));
+    }
+
+    /// <summary>
+    ///     Adds an air voxel that shrinks its gas volume as the only source of the edit. The source gives the gas that no
+    ///     longer fits, <see cref="GasPhysics.MolesLeavingVolume" /> of each gas, and stays air. It cannot become a
+    ///     receiver.
+    /// </summary>
+    /// <param name="chunk">A registered chunk.</param>
+    /// <param name="index">The flat index of an air voxel.</param>
+    /// <param name="oldGasVolume">The voxel's gas volume before the change, in m³.</param>
+    /// <param name="newGasVolume">The voxel's gas volume after the change, in m³, less than <paramref name="oldGasVolume" />.</param>
+    /// <remarks>
+    ///     The kernel removes the same amounts from the source with <see cref="ChunkCommit.ChangeVolume" /> between
+    ///     <see cref="Gather" /> and <see cref="Deposit" />.
+    /// </remarks>
+    internal void AddShrinkingVoxel(AtmosChunk chunk, ushort index, CubicMetre oldGasVolume, CubicMetre newGasVolume)
+    {
+        Debug.Assert(_sourceCount == 0 && VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[index]));
+        Debug.Assert(newGasVolume < oldGasVolume);
+        int[] stamps = GetMarks(chunk, out _);
+        stamps[index] = _generation;
+        AppendSource(new Source(chunk, index, oldGasVolume, newGasVolume));
+    }
+
+    /// <summary>
+    ///     Gets <see langword="true" /> if <see cref="Gather" /> found one or more receivers, void receivers included.
+    /// </summary>
+    internal bool HasReceivers => _receiverCount > 0;
+
+    private void AppendSource(Source source)
+    {
         if (_sourceCount == _sources.Length)
             Array.Resize(ref _sources, Math.Max(16, _sources.Length * 2));
 
-        _sources[_sourceCount++] = new Source(chunk, index);
+        _sources[_sourceCount++] = source;
     }
 
     /// <summary>
@@ -125,10 +171,148 @@ internal sealed class ClassificationDisplacement
     /// <param name="config">The applied configuration.</param>
     internal void Gather(IReadOnlyDictionary<Int3, AtmosChunk> chunks, AtmosConfigSnapshot config)
     {
-        int sourceCount = _sourceCount;
-        if (sourceCount == 0)
+        if (_sourceCount == 0)
             return;
 
+        Span<Source> sources = ConnectSources(chunks);
+        PoolSources(sources, config);
+        MergeContacts();
+    }
+
+    /// <summary>
+    ///     Finds the gas that an air voxel whose gas volume grows pulls from its first ring, from the state before the
+    ///     change. The voxel is the only receiver of the edit, and <see cref="Deposit" /> moves the gas.
+    /// </summary>
+    /// <param name="chunk">A registered chunk.</param>
+    /// <param name="index">The flat index of an air voxel that is not vacuum.</param>
+    /// <param name="oldGasVolume">The voxel's gas volume before the change, in m³.</param>
+    /// <param name="newGasVolume">The voxel's gas volume after the change, in m³, more than <paramref name="oldGasVolume" />.</param>
+    /// <param name="chunks">The registered chunks of the simulation.</param>
+    /// <param name="config">The applied configuration.</param>
+    /// <remarks>
+    ///     <para>
+    ///         The suppliers are the air receivers that a push from the voxel uses, with the same face-factor weights
+    ///         <c>w_j</c>. A vacuum neighbour gives nothing. A neighbour below the voxel's pressure also gives nothing,
+    ///         so gas never flows uphill into a voxel that a <see cref="GasVolumeMode.Compress" /> change left above
+    ///         its ring.
+    ///     </para>
+    ///     <para>
+    ///         The voxel wants <c>n · (V_new / V_old − 1)</c> total moles, the gas that keeps its pressure at its own
+    ///         temperature. Supplier <c>j</c> gives the fraction <c>min(want · w_j / (Σw · n_j), 1/4)</c> of each of
+    ///         its gases, at its own temperature. The cap cuts the share of a supplier and does not move the rest to
+    ///         another supplier, so the voxel then ends below its pressure.
+    ///     </para>
+    /// </remarks>
+    internal void GatherPull(
+        AtmosChunk chunk, ushort index, CubicMetre oldGasVolume, CubicMetre newGasVolume,
+        IReadOnlyDictionary<Int3, AtmosChunk> chunks, AtmosConfigSnapshot config)
+    {
+        Debug.Assert(_sourceCount == 0 && VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[index]));
+        Debug.Assert(newGasVolume > oldGasVolume);
+        int[] stamps = GetMarks(chunk, out _);
+        stamps[index] = _generation;
+        AppendSource(new Source(chunk, index, 0f, 0f));
+        ConnectSources(chunks);
+
+        int gasCount = config.GasRegistry.Count;
+        _gasCount = gasCount;
+        EnsureCleared(ref _poolMoles, gasCount);
+        EnsureCleared(ref _poolEnergy, 1);
+        EnsureCleared(ref _poolHeatCapacity, 1);
+        EnsureCleared(ref _totalWeight, 1);
+        MergeContacts();
+
+        Pascal lowestPressure = chunk.TotalPressure[index] * PullPressureMargin;
+        EnsureLength(ref _suppliers, _receiverCount);
+        double totalWeight = 0d;
+        int supplierCount = 0;
+        for (int receiver = 0; receiver < _receiverCount; receiver++)
+        {
+            Receiver entry = _receivers[receiver];
+            AtmosChunk neighbor = entry.Chunk;
+            if (!VoxelClassification.IsAirRoom(neighbor.VoxelRoomMap[entry.Index]) || neighbor.IsVacuum[entry.Index] ||
+                !(neighbor.TotalPressure[entry.Index] >= lowestPressure))
+            {
+                continue;
+            }
+
+            _suppliers[supplierCount++] = new Supplier(neighbor, entry.Index, entry.Weight);
+            totalWeight += entry.Weight;
+        }
+
+        Array.Clear(_receivers, 0, _receiverCount);
+        _receiverCount = 0;
+        _supplierCount = supplierCount;
+        Mole64 wanted = SumMoles(chunk, index, gasCount) * ((double)newGasVolume / oldGasVolume - 1d);
+        for (int supplier = 0; supplier < supplierCount; supplier++)
+        {
+            ref Supplier entry = ref _suppliers[supplier];
+            AtmosChunk neighbor = entry.Chunk;
+            Mole64 moles = SumMoles(neighbor, entry.Index, gasCount);
+            entry.Fraction = moles > 0d ? Math.Min(wanted * entry.Weight / (totalWeight * moles), MaxPullFraction) : 0d;
+            Kelvin storedTemperature = neighbor.Temperature[entry.Index];
+            Kelvin temperature = FloatMath.IsFinitePositive(storedTemperature)
+                ? storedTemperature
+                : config.DefaultTemperatureFallback;
+
+            for (int channel = 0; channel < neighbor.ActiveGasCount; channel++)
+            {
+                GasChannel gas = neighbor.ActiveGases[channel];
+                Mole given = PulledMoles(gas, entry.Index, entry.Fraction, gasCount);
+                if (!(given > 0f))
+                    continue;
+
+                JoulePerKelvin64 heatCapacity = (double)given * config.GetMolarHeatCapacityAtConstantVolume(gas.GasId);
+                _poolMoles[gas.GasId] += given;
+                _poolHeatCapacity[0] += heatCapacity;
+                _poolEnergy[0] += heatCapacity * temperature;
+            }
+        }
+
+        // An empty pool drops the suppliers too, so the deposit opens no commit on their chunks and leaves their
+        // revisions as they are.
+        if (!(_poolHeatCapacity[0] > 0d))
+        {
+            Array.Clear(_suppliers, 0, supplierCount);
+            _supplierCount = 0;
+            return;
+        }
+
+        EnsureLength(ref _receivers, 1);
+        _receivers[0] = new Receiver(chunk, index, 0, 1d);
+        _receiverCount = 1;
+        _totalWeight[0] = 1d;
+    }
+
+    /// <summary>
+    ///     Pools the gas that the shrinking source of <see cref="AddShrinkingVoxel" /> gives, from the state before the
+    ///     change, and makes one air voxel its only receiver. <see cref="Deposit" /> gives the receiver all of it.
+    /// </summary>
+    /// <param name="chunk">A registered chunk.</param>
+    /// <param name="index">The flat index of an air voxel that is not the source.</param>
+    /// <param name="config">The applied configuration.</param>
+    internal void GatherInto(AtmosChunk chunk, ushort index, AtmosConfigSnapshot config)
+    {
+        Debug.Assert(_sourceCount == 1 && _sources[0].IsShrinking);
+        Debug.Assert(VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[index]));
+        EnsureLength(ref _region, 1);
+        _region[0] = 0;
+        _regionCount = 1;
+        PoolSources(_sources.AsSpan(0, 1), config);
+        if (!(_poolHeatCapacity[0] > 0d))
+            return;
+
+        EnsureLength(ref _receivers, 1);
+        _receivers[0] = new Receiver(chunk, index, 0, 1d);
+        _receiverCount = 1;
+        _totalWeight[0] = 1d;
+    }
+
+    // Sorts the sources, joins the sources that share an open face into regions, and lists each open face from a source
+    // to a voxel outside the edit as a contact.
+    private Span<Source> ConnectSources(IReadOnlyDictionary<Int3, AtmosChunk> chunks)
+    {
+        int sourceCount = _sourceCount;
         Span<Source> sources = _sources.AsSpan(0, sourceCount);
         sources.Sort(static (left, right) => CompareVoxels(left.Chunk, left.Index, right.Chunk, right.Index));
         EnsureLength(ref _parent, sourceCount);
@@ -188,8 +372,7 @@ internal sealed class ClassificationDisplacement
         for (int source = 0; source < sourceCount; source++)
             _region[source] = _region[Find(source)];
 
-        PoolSources(sources, config);
-        MergeContacts();
+        return sources;
     }
 
     /// <summary>
@@ -200,10 +383,23 @@ internal sealed class ClassificationDisplacement
     ///     Each receiver chunk gets one commit, in canonical chunk order, with the arithmetic of
     ///     <see cref="ChunkCommit.ApplyVoxel" />. A chunk that receives gas wakes, or resets its clear-on-wake fields
     ///     when it is awake, and increases its revision. The deposit discards the share of a void receiver, and a
-    ///     region without receivers keeps no gas.
+    ///     region without receivers keeps no gas. After <see cref="GatherPull" />, the suppliers first give their gas
+    ///     in the same way with zero energy, so each keeps its temperature bits.
     /// </remarks>
     internal void Deposit(AtmosConfigSnapshot config)
     {
+        int supplier = 0;
+        while (supplier < _supplierCount)
+        {
+            AtmosChunk chunk = _suppliers[supplier].Chunk;
+            int end = supplier + 1;
+            while (end < _supplierCount && ReferenceEquals(_suppliers[end].Chunk, chunk))
+                end++;
+
+            TakeFromChunk(chunk, supplier, end, config);
+            supplier = end;
+        }
+
         int receiver = 0;
         while (receiver < _receiverCount)
         {
@@ -242,7 +438,9 @@ internal sealed class ClassificationDisplacement
             for (int channel = 0; channel < chunk.ActiveGasCount; channel++)
             {
                 GasChannel gas = chunk.ActiveGases[channel];
-                Mole moles = gas.Moles[entry.Index];
+                Mole moles = entry.IsShrinking
+                    ? GasPhysics.MolesLeavingVolume(gas.Moles[entry.Index], entry.OldGasVolume, entry.NewGasVolume)
+                    : gas.Moles[entry.Index];
                 // A channel of a gas that the registry does not hold has no pool slot, so this loop deletes its gas.
                 // DepositToChunk also gives such a channel no gas.
                 if (!(moles > 0f) || gas.GasId >= gasCount)
@@ -380,6 +578,63 @@ internal sealed class ClassificationDisplacement
         chunk.MarkChanged();
     }
 
+    private void TakeFromChunk(AtmosChunk chunk, int first, int end, AtmosConfigSnapshot config)
+    {
+        ChunkCommit commit = _commit;
+        if (Interlocked.CompareExchange(ref chunk.OpenWriter, commit, null) != null)
+            throw new InvalidOperationException("A writer is open on a chunk that gives gas to a growing voxel.");
+
+        try
+        {
+            commit.Open(chunk, null, config, StageName, isChecked: false);
+            commit.CaptureColumns();
+            int columns = commit.ColumnCount;
+            EnsureLength(ref _deltas, columns);
+            Span<Mole> deltas = _deltas.AsSpan(0, columns);
+            for (int supplier = first; supplier < end; supplier++)
+            {
+                ref readonly Supplier entry = ref _suppliers[supplier];
+                for (int column = 0; column < columns; column++)
+                {
+                    Mole given = PulledMoles(chunk.ActiveGases[column], entry.Index, entry.Fraction, _gasCount);
+                    deltas[column] = given > 0f ? -given : 0f;
+                }
+
+                commit.ApplyVoxel(entry.Index, deltas, 0d, out _);
+            }
+        }
+        finally
+        {
+            commit.Close();
+            Volatile.Write(ref chunk.OpenWriter, null);
+        }
+
+        chunk.KeepAwake();
+        chunk.MarkChanged();
+    }
+
+    // GatherPull pools these amounts and TakeFromChunk removes them, so the two agree bit for bit. A gas that the
+    // registry does not hold has no pool slot, so it gives nothing.
+    private static Mole PulledMoles(GasChannel gas, ushort index, double fraction, int gasCount)
+    {
+        Mole moles = gas.Moles[index];
+        return moles > 0f && gas.GasId < gasCount ? (Mole)(moles * fraction) : 0f;
+    }
+
+    private static Mole64 SumMoles(AtmosChunk chunk, ushort index, int gasCount)
+    {
+        Mole64 sum = 0d;
+        for (int channel = 0; channel < chunk.ActiveGasCount; channel++)
+        {
+            GasChannel gas = chunk.ActiveGases[channel];
+            Mole moles = gas.Moles[index];
+            if (moles > 0f && gas.GasId < gasCount)
+                sum += moles;
+        }
+
+        return sum;
+    }
+
     private int Find(int source)
     {
         int root = source;
@@ -453,9 +708,11 @@ internal sealed class ClassificationDisplacement
         Array.Clear(_sources, 0, _sourceCount);
         Array.Clear(_contacts, 0, _contactCount);
         Array.Clear(_receivers, 0, _receiverCount);
+        Array.Clear(_suppliers, 0, _supplierCount);
         _sourceCount = 0;
         _contactCount = 0;
         _receiverCount = 0;
+        _supplierCount = 0;
         _regionCount = 0;
 
         Trim(ref _sources);
@@ -463,6 +720,7 @@ internal sealed class ClassificationDisplacement
         Trim(ref _region);
         Trim(ref _contacts);
         Trim(ref _receivers);
+        Trim(ref _suppliers);
         Trim(ref _poolMoles);
         Trim(ref _poolEnergy);
         Trim(ref _poolHeatCapacity);
@@ -523,7 +781,12 @@ internal sealed class ClassificationDisplacement
             Array.Clear(array, 0, length);
     }
 
-    private readonly record struct Source(AtmosChunk Chunk, ushort Index);
+    // A shrinking source gives part of its gas. Every other source gives all of it and has two zero volumes.
+    private readonly record struct Source(
+        AtmosChunk Chunk, ushort Index, CubicMetre OldGasVolume, CubicMetre NewGasVolume)
+    {
+        public bool IsShrinking => OldGasVolume > 0f;
+    }
 
     private record struct Contact(AtmosChunk Chunk, ushort Index, int Slot, int SourceSlot, float Factor)
     {
@@ -531,4 +794,9 @@ internal sealed class ClassificationDisplacement
     }
 
     private record struct Receiver(AtmosChunk Chunk, ushort Index, int Region, double Weight);
+
+    private record struct Supplier(AtmosChunk Chunk, ushort Index, double Weight)
+    {
+        public double Fraction;
+    }
 }

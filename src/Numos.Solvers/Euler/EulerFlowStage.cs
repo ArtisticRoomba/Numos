@@ -45,8 +45,8 @@ internal sealed partial class EulerFlowStage : IAtmosWorldSolver
         IReadOnlyList<AtmosSimulation> simulations = context.Simulations;
         if (!ReferenceEquals(previous, config))
         {
-            // The static passes read no configuration. If the stage discards them, the cost is one more scan, and no
-            // static pass then stays after a configuration change.
+            // A stored static pass holds a signal speed from the molar masses and the voxel volume of the old
+            // configuration, so the stage discards them all. The cost is one more scan of each awake chunk.
             foreach (EulerFlowSolver solver in _solvers.Values)
                 solver.ForgetStaticPasses();
         }

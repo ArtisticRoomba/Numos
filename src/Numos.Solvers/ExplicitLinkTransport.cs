@@ -394,12 +394,18 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             ReadOnlySpan<int> rooms = chunk.Classification;
             bool restricted = chunk.HasRestrictedFaces;
             ReadOnlySpan<float> permeability = chunk.Permeability;
+            bool occupied = chunk.HasOccupiedVolume;
+            ReadOnlySpan<CubicMetre> gasVolumes = occupied ? chunk.GasVolume : default;
+            ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin = occupied ? chunk.PressurePerMoleKelvin : default;
             for (int cellIndex = first; cellIndex >= 0; cellIndex = nextChunkCell[cellIndex])
             {
                 ref Endpoint endpoint = ref cells[cellIndex];
                 endpoint.Temperature = config.GetValidatedTemp(temperatures[endpoint.Voxel]);
                 endpoint.CanTransport = TransportChunk.IsAirRoom(rooms[endpoint.Voxel]);
                 endpoint.Permeability = restricted ? permeability[endpoint.Voxel] : VoxelPermeability.Open;
+                endpoint.GasVolume = occupied ? gasVolumes[endpoint.Voxel] : config.VoxelVolume;
+                endpoint.PressurePerMoleKelvin =
+                    occupied ? pressurePerMoleKelvin[endpoint.Voxel] : config.PressurePerMoleKelvin;
             }
         }
 
@@ -470,14 +476,15 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             Kelvin firstTemperature = first.Temperature;
             Kelvin secondTemperature = second.Temperature;
             Pascal firstPressure = VoxelPressure.Calculate(
-                config, firstTotal, firstTemperature, PressureCoefficient(config, first));
+                config, firstTotal, firstTemperature, first.PressurePerMoleKelvin);
 
             Pascal secondPressure = VoxelPressure.Calculate(
-                config, secondTotal, secondTemperature, PressureCoefficient(config, second));
+                config, secondTotal, secondTemperature, second.PressurePerMoleKelvin);
 
             Pascal pressureDelta = firstPressure - secondPressure;
-            PascalPerMoleKelvin bulkCoefficient = BulkPressureCoefficient(config, first, second);
-            bool mixtureLink = first.CellVolume > 0f || second.CellVolume > 0f;
+            PascalPerMoleKelvin bulkCoefficient = TransportPhysics.FacePressurePerMoleKelvin(
+                first.PressurePerMoleKelvin, second.PressurePerMoleKelvin);
+            bool mixtureLink = HasOwnVolume(config, first) || HasOwnVolume(config, second);
             Scalar firstVolumeScale = DiffusionVolumeScale(config, first);
             Scalar secondVolumeScale = DiffusionVolumeScale(config, second);
 
@@ -745,47 +752,33 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
+    ///     Returns <see langword="true" /> if the endpoint is a mixture cell, or a grid voxel whose gas volume is not
+    ///     the configured voxel volume.
+    /// </summary>
+    /// <remarks>
+    ///     A link with such an endpoint scales its diffusion by <see cref="DiffusionVolumeScale" /> and caps both
+    ///     directions with <see cref="SharedDiffusionLimiter" />. A voxel at the full voxel volume links as it does
+    ///     in a chunk without occupied volume, so the other voxels of its chunk do not change its result.
+    /// </remarks>
+    private static bool HasOwnVolume(TransportConfig config, in Endpoint endpoint)
+    {
+        return endpoint.IsGasMixture || endpoint.GasVolume != config.VoxelVolume;
+    }
+
+    /// <summary>
     ///     Returns the factor that converts the voxel-based diffusion rate into the rate of a cell with a
     ///     different volume.
     /// </summary>
     /// <remarks>
     ///     The diffusion rate is from Fick's law on a voxel, where the source concentration is its moles divided by the
-    ///     voxel volume. A cell of volume <c>V</c> holds the same moles at <c>V_voxel / V</c> times the
+    ///     voxel volume. A cell of gas volume <c>V</c> holds the same moles at <c>V_voxel / V</c> times the
     ///     concentration, so its rate scales by that ratio. Without this factor, two cells of unequal volume become
-    ///     stable at equal moles, not at equal concentration. For a grid voxel, the method returns one.
+    ///     stable at equal moles, not at equal concentration. For an endpoint without its own volume (see
+    ///     <see cref="HasOwnVolume" />), the method returns one.
     /// </remarks>
     private static Scalar DiffusionVolumeScale(TransportConfig config, in Endpoint endpoint)
     {
-        return endpoint.CellVolume > 0f ? config.VoxelVolume / endpoint.CellVolume : 1f;
-    }
-
-    /// <summary>
-    ///     Returns the endpoint's own <c>R / V</c>.
-    /// </summary>
-    private static PascalPerMoleKelvin PressureCoefficient(TransportConfig config, in Endpoint endpoint)
-    {
-        return endpoint.CellVolume > 0f
-            ? AtmosPhysicalConstants.MolarGasConstant / endpoint.CellVolume
-            : config.PressurePerMoleKelvin;
-    }
-
-    /// <summary>
-    ///     Returns the <c>R / V_h</c> that converts a pressure difference into a bulk mole count.
-    /// </summary>
-    /// <remarks>
-    ///     <c>V_h = 2 / (1 / V1 + 1 / V2)</c> is the harmonic mean of the volumes, so <c>R / V_h</c> is the mean of the
-    ///     two <c>R / V</c>. For a link between grid voxels, the method returns the configured coefficient with no
-    ///     change.
-    /// </remarks>
-    private static PascalPerMoleKelvin BulkPressureCoefficient(
-        TransportConfig config,
-        in Endpoint first,
-        in Endpoint second)
-    {
-        if (first.CellVolume <= 0f && second.CellVolume <= 0f)
-            return config.PressurePerMoleKelvin;
-
-        return (PressureCoefficient(config, first) + PressureCoefficient(config, second)) * 0.5f;
+        return HasOwnVolume(config, endpoint) ? config.VoxelVolume / endpoint.GasVolume : 1f;
     }
 
     private static Mole SumMoles(Mole[] available, int offset, int gasCount)
@@ -806,10 +799,8 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     ///     One cell on a link: a grid voxel, or a standalone mixture cell in a pool page.
     /// </summary>
     /// <remarks>
-    ///     <see cref="CellVolume" /> is the mixture cell's own volume and zero for a grid voxel, which has the
-    ///     configured voxel volume. The physics uses that volume to find the cell type, because the pool keeps the
-    ///     volume of an allocated cell positive.
-    ///     <see cref="CaptureCells" /> fills the other fields at the start of the pass.
+    ///     The mixture constructor sets <see cref="GasVolume" /> and <see cref="PressurePerMoleKelvin" />.
+    ///     <see cref="CaptureCells" /> sets them for a grid voxel, and fills the other fields at the start of the pass.
     /// </remarks>
     private struct Endpoint
     {
@@ -830,12 +821,11 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             _page = page;
             _isGasMixture = true;
             Voxel = cell;
-            CellVolume = cellVolume;
+            GasVolume = cellVolume;
+            PressurePerMoleKelvin = AtmosPhysicalConstants.MolarGasConstant / cellVolume;
         }
 
         internal ushort Voxel { get; }
-
-        internal CubicMetre CellVolume { get; }
 
         internal readonly AtmosSolverChunk Chunk => _chunk;
 
@@ -848,6 +838,18 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         ///     The validated temperature.
         /// </summary>
         internal Kelvin Temperature;
+
+        /// <summary>
+        ///     The volume that the gas fills: the mixture cell's volume, or the voxel's
+        ///     <see cref="AtmosSolverChunk.GasVolume" />.
+        /// </summary>
+        internal CubicMetre GasVolume;
+
+        /// <summary>
+        ///     The <c>R / V</c> of <see cref="GasVolume" />. A grid voxel without occupied volume holds the configured
+        ///     coefficient.
+        /// </summary>
+        internal PascalPerMoleKelvin PressurePerMoleKelvin;
 
         /// <summary>
         ///     The heat capacity, added in channel order with

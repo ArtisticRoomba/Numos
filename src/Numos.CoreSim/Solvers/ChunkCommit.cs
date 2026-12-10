@@ -1,8 +1,10 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;
@@ -54,6 +56,13 @@ internal sealed class ChunkCommit
     private int _cleared;
     private CommitCounts _totals;
     private Mole[]? _zeroRow;
+
+    /// <summary>
+    ///     The <see cref="AtmosChunk.PressurePerMoleKelvin" /> array of a grid chunk with occupied volume, or
+    ///     <see langword="null" />. <see cref="Open" /> reads the gate one time. Thus a writer on a chunk without
+    ///     occupied volume keeps the configured <c>R/V</c> in a register.
+    /// </summary>
+    private PascalPerMoleKelvin[]? _voxelPressurePerMoleKelvin;
 
     /// <summary>
     ///     The chunk of the open writer.
@@ -112,7 +121,6 @@ internal sealed class ChunkCommit
 
     /// <summary>
     ///     The volume of each cell when the writer is on a mixture page, or <see langword="null" /> on a grid chunk.
-    ///     All voxels of a grid chunk have the configured voxel volume.
     /// </summary>
     internal CubicMetre[]? CellVolumes { get; private set; }
 
@@ -142,6 +150,7 @@ internal sealed class ChunkCommit
         IsChecked = isChecked;
         OpenedAsleep = cellVolumes == null && !chunk.IsAwake;
         OpenedWithSleepRequest = cellVolumes == null && chunk.IsAwake && Volatile.Read(ref chunk.PendingSleep) != 0;
+        _voxelPressurePerMoleKelvin = cellVolumes == null && chunk.HasOccupiedVolume ? chunk.PressurePerMoleKelvin : null;
         _bitsChanged = 0;
         _cleared = 0;
         _totals = default;
@@ -173,6 +182,7 @@ internal sealed class ChunkCommit
     {
         Interlocked.Increment(ref _generation);
         CellVolumes = null;
+        _voxelPressurePerMoleKelvin = null;
         _totals.VoxelsWritten += _cleared;
         _totals.VoxelsVacuumed += _cleared;
         return _totals;
@@ -206,7 +216,8 @@ internal sealed class ChunkCommit
 ///         Each call builds its heat capacity table.
     ///     </para>
     ///     <para>
-    ///         On a mixture page, <c>R/V</c> is <c>R / V</c> of each cell's own volume.
+    ///         On a mixture page, <c>R/V</c> is <c>R / V</c> of each cell's own volume. On a grid chunk with occupied
+    ///         volume, it is the voxel's entry in <see cref="AtmosChunk.PressurePerMoleKelvin" />.
     ///     </para>
     /// </remarks>
     internal void Apply(
@@ -214,10 +225,23 @@ internal sealed class ChunkCommit
         out CommitCounts counts)
     {
         CubicMetre[]? cellVolumes = CellVolumes;
+        PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
         if (cellVolumes != null)
         {
             ApplyCore<CellPressureCoefficient, ChangesUntracked>(
                 firstActive, endActive, deltas, stride, energy, new CellPressureCoefficient(cellVolumes), out counts);
+        }
+        else if (voxelCoefficients != null && TracksBits)
+        {
+            ApplyCore<VoxelPressureCoefficient, ChangesTracked>(
+                firstActive, endActive, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
+        }
+        else if (voxelCoefficients != null)
+        {
+            ApplyCore<VoxelPressureCoefficient, ChangesUntracked>(
+                firstActive, endActive, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
         }
         else if (TracksBits)
         {
@@ -234,8 +258,8 @@ internal sealed class ChunkCommit
     }
 
     /// <summary>
-    ///     The loop of <see cref="Apply" />, specialized on how a voxel gets its <c>R/V</c>, so a grid chunk keeps one
-    ///     coefficient in a register, and on whether it tracks <see cref="BitsChanged" />.
+    ///     The loop of <see cref="Apply" />, specialized on how a voxel gets its <c>R/V</c>, so a grid chunk without
+    ///     occupied volume keeps one coefficient in a register, and on whether it tracks <see cref="BitsChanged" />.
     /// </summary>
     private void ApplyCore<TCoefficient, TTracking>(
         int firstActive, int endActive, ReadOnlySpan<Mole> deltas, int stride, ReadOnlySpan<Joule64> energy,
@@ -374,14 +398,33 @@ internal sealed class ChunkCommit
     /// </remarks>
     internal void ApplyVoxel(ushort voxelIndex, ReadOnlySpan<Mole> deltas, Joule64 energyDelta, out CommitCounts counts)
     {
-        if (TracksBits)
-            ApplyVoxelCore<ChangesTracked>(voxelIndex, deltas, energyDelta, out counts);
+        PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
+        if (voxelCoefficients != null && TracksBits)
+        {
+            ApplyVoxelCore<VoxelPressureCoefficient, ChangesTracked>(
+                voxelIndex, deltas, energyDelta, new VoxelPressureCoefficient(voxelCoefficients), out counts);
+        }
+        else if (voxelCoefficients != null)
+        {
+            ApplyVoxelCore<VoxelPressureCoefficient, ChangesUntracked>(
+                voxelIndex, deltas, energyDelta, new VoxelPressureCoefficient(voxelCoefficients), out counts);
+        }
+        else if (TracksBits)
+        {
+            ApplyVoxelCore<GridPressureCoefficient, ChangesTracked>(
+                voxelIndex, deltas, energyDelta, new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+        }
         else
-            ApplyVoxelCore<ChangesUntracked>(voxelIndex, deltas, energyDelta, out counts);
+        {
+            ApplyVoxelCore<GridPressureCoefficient, ChangesUntracked>(
+                voxelIndex, deltas, energyDelta, new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+        }
     }
 
-    private void ApplyVoxelCore<TTracking>(
-        ushort voxelIndex, ReadOnlySpan<Mole> deltas, Joule64 energyDelta, out CommitCounts counts)
+    private void ApplyVoxelCore<TCoefficient, TTracking>(
+        ushort voxelIndex, ReadOnlySpan<Mole> deltas, Joule64 energyDelta, TCoefficient pressureCoefficient,
+        out CommitCounts counts)
+        where TCoefficient : struct, IPressureCoefficient
         where TTracking : struct, IChangeTracking
     {
         counts = default;
@@ -459,7 +502,7 @@ internal sealed class ChunkCommit
         }
 
         chunk.IsVacuum[voxelIndex] = false;
-        Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, gasLaw.PressurePerMoleKelvin);
+        Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, pressureCoefficient.At(voxelIndex));
         if (!float.IsFinite(pressure))
             ReportPressure(voxelIndex, pressure);
 
@@ -522,11 +565,24 @@ internal sealed class ChunkCommit
             CheckDeltasWithoutChannel(firstActive, endActive, deltas, stride);
 
         CubicMetre[]? cellVolumes = CellVolumes;
+        PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
         if (cellVolumes != null)
         {
             ReactCore<CellPressureCoefficient, ChangesUntracked>(
                 firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
                 new CellPressureCoefficient(cellVolumes), out counts);
+        }
+        else if (voxelCoefficients != null && TracksBits)
+        {
+            ReactCore<VoxelPressureCoefficient, ChangesTracked>(
+                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
+                new VoxelPressureCoefficient(voxelCoefficients), out counts);
+        }
+        else if (voxelCoefficients != null)
+        {
+            ReactCore<VoxelPressureCoefficient, ChangesUntracked>(
+                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
+                new VoxelPressureCoefficient(voxelCoefficients), out counts);
         }
         else if (TracksBits)
         {
@@ -890,19 +946,18 @@ internal sealed class ChunkCommit
             columnRows[..gasCount], heatCapacities[..gasCount], internalEnergy, chunk.Temperature.AsSpan(),
             chunk.TotalHeatCapacity.AsSpan(), chunk.TotalPressure.AsSpan(), chunk.IsVacuum.AsSpan());
 
-        bool vector = VectorizeSetState;
-        for (int activeIndex = firstActive; activeIndex < endActive;)
+        PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
+        if (voxelCoefficients != null)
         {
-            int firstVoxel = activeAir[activeIndex];
-            int length = full ? endActive - activeIndex : ContiguousRunLength(activeAir, activeIndex, endActive);
-            int done = vector && length >= Vector<float>.Count
-                ? SetStateRun(in targets, firstVoxel, length, ref counts)
-                : 0;
-
-            for (int cell = done; cell < length; cell++)
-                SetStateVoxel(in targets, (ushort)(firstVoxel + cell), ref counts);
-
-            activeIndex += length;
+            SetStateRange(
+                in targets, activeAir, firstActive, endActive, full, new VoxelPressureCoefficient(voxelCoefficients),
+                ref counts);
+        }
+        else
+        {
+            SetStateRange(
+                in targets, activeAir, firstActive, endActive, full,
+                new GridPressureCoefficient(gasLaw.PressurePerMoleKelvin), ref counts);
         }
 
         // The method returns rented tables only on the normal path. If an exception occurs, the garbage collector
@@ -991,11 +1046,34 @@ internal sealed class ChunkCommit
         return length;
     }
 
+    private void SetStateRange<TCoefficient>(
+        scoped in StateTargets targets, ReadOnlySpan<ushort> activeAir, int firstActive, int endActive, bool full,
+        TCoefficient pressureCoefficient, ref CommitCounts counts)
+        where TCoefficient : struct, IVectorPressureCoefficient
+    {
+        bool vector = VectorizeSetState;
+        for (int activeIndex = firstActive; activeIndex < endActive;)
+        {
+            int firstVoxel = activeAir[activeIndex];
+            int length = full ? endActive - activeIndex : ContiguousRunLength(activeAir, activeIndex, endActive);
+            int done = vector && length >= Vector<float>.Count
+                ? SetStateRun(in targets, firstVoxel, length, pressureCoefficient, ref counts)
+                : 0;
+
+            for (int cell = done; cell < length; cell++)
+                SetStateVoxel(in targets, (ushort)(firstVoxel + cell), pressureCoefficient, ref counts);
+
+            activeIndex += length;
+        }
+    }
+
     /// <summary>
     ///     Does the scalar <see cref="SetState" /> of one voxel, for the voxels that <see cref="SetStateRun" /> does
     ///     not do.
     /// </summary>
-    private void SetStateVoxel(scoped in StateTargets targets, ushort voxelIndex, ref CommitCounts counts)
+    private void SetStateVoxel<TCoefficient>(
+        scoped in StateTargets targets, ushort voxelIndex, TCoefficient pressureCoefficient, ref CommitCounts counts)
+        where TCoefficient : struct, IPressureCoefficient
     {
         ReadOnlySpan<Mole[]> rows = targets.Rows;
         ReadOnlySpan<JoulePerMoleKelvin> molarHeatCapacities = targets.MolarHeatCapacities;
@@ -1040,7 +1118,7 @@ internal sealed class ChunkCommit
         targets.Temperature[voxelIndex] = temperature;
         targets.HeatCapacity[voxelIndex] = heatCapacity;
         targets.IsVacuum[voxelIndex] = false;
-        Pascal pressure = Config.CalculatePressure(totalMoles, temperature, Config.PressurePerMoleKelvin);
+        Pascal pressure = Config.CalculatePressure(totalMoles, temperature, pressureCoefficient.At(voxelIndex));
         if (!float.IsFinite(pressure))
             ReportPressure(voxelIndex, pressure);
 
@@ -1054,6 +1132,7 @@ internal sealed class ChunkCommit
     /// <param name="targets">The rows, the energy, and the chunk storage.</param>
     /// <param name="firstVoxel">The first voxel. The voxels are contiguous in voxel memory and all active air.</param>
     /// <param name="count">The number of voxels.</param>
+    /// <param name="pressureCoefficient">The <c>R/V</c> of the voxels.</param>
     /// <param name="counts">The counts of the range call.</param>
     /// <returns>
     ///     The number of voxels that the method did, a multiple of the vector width that is not more than
@@ -1065,7 +1144,10 @@ internal sealed class ChunkCommit
     ///     <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> without its second validation.
     ///     That validation gives the same value.
     /// </remarks>
-    private int SetStateRun(scoped in StateTargets targets, int firstVoxel, int count, ref CommitCounts counts)
+    private int SetStateRun<TCoefficient>(
+        scoped in StateTargets targets, int firstVoxel, int count, TCoefficient pressureCoefficient,
+        ref CommitCounts counts)
+        where TCoefficient : struct, IVectorPressureCoefficient
     {
         ReadOnlySpan<Mole[]> rows = targets.Rows;
         ReadOnlySpan<JoulePerMoleKelvin> molarHeatCapacities = targets.MolarHeatCapacities;
@@ -1082,7 +1164,9 @@ internal sealed class ChunkCommit
         Vector<double> infinityDouble = new Vector<double>(double.PositiveInfinity);
         Vector<uint> firstBadBits = new Vector<uint>(0x7F800000u);
         Vector<Kelvin> fallbackTemperature = new Vector<float>(Config.DefaultTemperatureFallback);
-        Vector<PascalPerMoleKelvin> pressurePerMoleKelvin = new Vector<float>(Config.PressurePerMoleKelvin);
+        Vector<PascalPerMoleKelvin> uniformPressurePerMoleKelvin = TCoefficient.IsUniform
+            ? new Vector<float>(pressureCoefficient.At((ushort)firstVoxel))
+            : default;
         int done = 0;
         for (; done + width <= count; done += width)
         {
@@ -1127,7 +1211,7 @@ internal sealed class ChunkCommit
                 !Vector.EqualsAll(usableLow & usableHigh, Vector<long>.AllBitsSet))
             {
                 for (int lane = 0; lane < width; lane++)
-                    SetStateVoxel(in targets, (ushort)(voxel + lane), ref counts);
+                    SetStateVoxel(in targets, (ushort)(voxel + lane), pressureCoefficient, ref counts);
 
                 continue;
             }
@@ -1138,6 +1222,9 @@ internal sealed class ChunkCommit
             Vector<int> validTemperature = Vector.GreaterThan(temperature, zero) & Vector.LessThan(temperature, infinity);
             temperature = Vector.ConditionalSelect(validTemperature, temperature, fallbackTemperature);
 
+            Vector<PascalPerMoleKelvin> pressurePerMoleKelvin = TCoefficient.IsUniform
+                ? uniformPressurePerMoleKelvin
+                : pressureCoefficient.LoadVector(voxel);
             Vector<Pascal> pressure = totalMoles * temperature * pressurePerMoleKelvin;
             if (isChecked && !Vector.LessThanAll(pressure, infinity))
                 ReportPressures(voxel, pressure);
@@ -1341,6 +1428,25 @@ internal sealed class ChunkCommit
     internal void ApplyHeat(
         int firstActive, int endActive, ReadOnlySpan<Joule64> heatByVoxel, out CommitCounts counts)
     {
+        PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
+        if (voxelCoefficients != null)
+        {
+            ApplyHeatCore(
+                firstActive, endActive, heatByVoxel, new VoxelPressureCoefficient(voxelCoefficients), out counts);
+        }
+        else
+        {
+            ApplyHeatCore(
+                firstActive, endActive, heatByVoxel, new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
+        }
+    }
+
+    private void ApplyHeatCore<TCoefficient>(
+        int firstActive, int endActive, ReadOnlySpan<Joule64> heatByVoxel, TCoefficient pressureCoefficient,
+        out CommitCounts counts)
+        where TCoefficient : struct, IPressureCoefficient
+    {
         counts = default;
         AtmosChunk chunk = Chunk;
         AtmosConfigSnapshot gasLaw = Config;
@@ -1350,7 +1456,6 @@ internal sealed class ChunkCommit
         Span<bool> isVacuum = chunk.IsVacuum.AsSpan();
         Span<Pascal> pressures = chunk.TotalPressure.AsSpan();
         int gasCount = ColumnCount;
-        PascalPerMoleKelvin pressurePerMoleKelvin = gasLaw.PressurePerMoleKelvin;
         Kelvin fallbackTemperature = gasLaw.DefaultTemperatureFallback;
         Span<ushort> block = stackalloc ushort[PressureBlockSize];
         Span<Mole> blockMoles = stackalloc Mole[PressureBlockSize];
@@ -1408,7 +1513,8 @@ internal sealed class ChunkCommit
                 }
 
                 isVacuum[voxelIndex] = false;
-                Pascal pressure = gasLaw.CalculatePressure(totals[i], temperatures[voxelIndex], pressurePerMoleKelvin);
+                Pascal pressure = gasLaw.CalculatePressure(
+                    totals[i], temperatures[voxelIndex], pressureCoefficient.At(voxelIndex));
                 if (!float.IsFinite(pressure))
                     ReportPressure(voxelIndex, pressure);
 
@@ -1436,6 +1542,122 @@ internal sealed class ChunkCommit
     {
         Chunk.SetVoxelToVacuum(voxelIndex);
         Interlocked.Increment(ref _cleared);
+    }
+
+    /// <summary>
+    ///     Stores one occupied volume of an air voxel, then applies the gas rule of <paramref name="mode" /> to the
+    ///     voxel's gas.
+    /// </summary>
+    /// <param name="voxelIndex">The flat index of an air voxel, in a grid chunk.</param>
+    /// <param name="field">The occupied volume field to store.</param>
+    /// <param name="occupiedVolume">A finite volume, in m³, before <see cref="AtmosChunk.ClampOccupiedVolume" />.</param>
+    /// <param name="mode"><see cref="GasVolumeMode.Compress" /> or <see cref="GasVolumeMode.Delete" />.</param>
+    /// <returns>The stored occupied volume.</returns>
+    /// <remarks>
+    ///     <para>
+    ///         Let <c>V_old</c> and <c>V_new</c> be the voxel's gas volume before and after the store. Compress keeps the
+    ///         moles and stores <see cref="GasPhysics.TemperatureAfterVolumeChange" />. Delete with <c>V_new &lt;
+    ///         V_old</c> removes <see cref="GasPhysics.MolesLeavingVolume" /> of each channel with the arithmetic of
+    ///         <see cref="ApplyVoxel" /> and zero energy, so the temperature keeps its bits. Delete with a growth keeps the
+    ///         moles and the temperature. Each mode then stores <c>P = Σn · T · R/V_new</c>. A vacuum voxel only stores
+    ///         the field.
+    ///     </para>
+    ///     <para>
+    ///         The writer reads the chunk's gate again after the store, so the later calls of the writer use the
+    ///         per-voxel coefficient exactly while the chunk has occupied volume. A changed field sets
+    ///         <see cref="BitsChanged" />, so the close of the writer wakes a sleeping chunk. It also counts the voxel
+    ///         one time in <see cref="CommitCounts.VoxelsWritten" />, so the close advances the chunk's revision.
+    ///     </para>
+    ///     <para>
+    ///         Another call on the same commit must not run at the same time. The store can allocate the chunk's gas
+    ///         volume arrays and switches the coefficient array that the range loops read.
+    ///     </para>
+    /// </remarks>
+    internal CubicMetre ChangeVolume(
+        ushort voxelIndex, OccupiedVolumeField field, CubicMetre occupiedVolume, GasVolumeMode mode)
+    {
+        Debug.Assert(CellVolumes == null);
+        Debug.Assert(mode is GasVolumeMode.Compress or GasVolumeMode.Delete);
+        AtmosChunk chunk = Chunk;
+        CubicMetre applied = chunk.ClampOccupiedVolume(voxelIndex, field, occupiedVolume);
+        CubicMetre oldGasVolume = chunk.GetGasVolume(voxelIndex);
+        bool changed = field == OccupiedVolumeField.Host
+            ? chunk.SetHostOccupiedVolume(voxelIndex, applied)
+            : chunk.SetStageOccupiedVolume(voxelIndex, applied);
+        if (!changed)
+            return applied;
+
+        _voxelPressurePerMoleKelvin = chunk.HasOccupiedVolume ? chunk.PressurePerMoleKelvin : null;
+        NoteBitsChanged(1);
+        CubicMetre newGasVolume = chunk.GetGasVolume(voxelIndex);
+        if (!chunk.IsVacuum[voxelIndex] &&
+            BitConverter.SingleToInt32Bits(oldGasVolume) != BitConverter.SingleToInt32Bits(newGasVolume))
+        {
+            // ApplyVoxel counts the voxel itself.
+            if (mode == GasVolumeMode.Delete && newGasVolume < oldGasVolume &&
+                RemoveLeavingMoles(voxelIndex, oldGasVolume, newGasVolume))
+            {
+                return applied;
+            }
+
+            StoreVolumeChange(voxelIndex, mode == GasVolumeMode.Compress, oldGasVolume, newGasVolume);
+        }
+
+        Interlocked.Increment(ref _totals.VoxelsWritten);
+        return applied;
+    }
+
+    // Returns false when no channel loses a representable amount. ApplyVoxel then ignores the voxel, so the caller
+    // stores the pressure for the new volume.
+    private bool RemoveLeavingMoles(ushort voxelIndex, CubicMetre oldGasVolume, CubicMetre newGasVolume)
+    {
+        int columns = ColumnCount;
+        Span<Mole> deltas = columns <= StackGasLimit ? stackalloc Mole[columns] : new Mole[columns];
+        GasChannel[] channels = Chunk.ActiveGases;
+        bool any = false;
+        for (int column = 0; column < columns; column++)
+        {
+            Mole leaving = GasPhysics.MolesLeavingVolume(channels[column].Moles[voxelIndex], oldGasVolume, newGasVolume);
+            deltas[column] = -leaving;
+            any |= leaving != 0f;
+        }
+
+        if (!any)
+            return false;
+
+        ApplyVoxel(voxelIndex, deltas, 0d, out _);
+        return true;
+    }
+
+    private void StoreVolumeChange(ushort voxelIndex, bool compress, CubicMetre oldGasVolume, CubicMetre newGasVolume)
+    {
+        AtmosChunk chunk = Chunk;
+        AtmosConfigSnapshot gasLaw = Config;
+        GasChannel[] channels = chunk.ActiveGases;
+        Mole totalMoles = 0f;
+        for (int column = 0; column < chunk.ActiveGasCount; column++)
+            totalMoles += channels[column].Moles[voxelIndex];
+
+        if (!(totalMoles > 0f))
+            return;
+
+        Kelvin storedTemperature = chunk.Temperature[voxelIndex];
+        Kelvin temperature = FloatMath.IsFinitePositive(storedTemperature)
+            ? storedTemperature
+            : gasLaw.DefaultTemperatureFallback;
+        if (compress)
+        {
+            temperature = GasPhysics.TemperatureAfterVolumeChange(
+                temperature, totalMoles, chunk.TotalHeatCapacity[voxelIndex], oldGasVolume, newGasVolume);
+        }
+
+        chunk.Temperature[voxelIndex] = temperature;
+        PascalPerMoleKelvin coefficient = _voxelPressurePerMoleKelvin?[voxelIndex] ?? gasLaw.PressurePerMoleKelvin;
+        Pascal pressure = gasLaw.CalculatePressure(totalMoles, temperature, coefficient);
+        if (!float.IsFinite(pressure))
+            ReportPressure(voxelIndex, pressure);
+
+        chunk.TotalPressure[voxelIndex] = pressure;
     }
 
     /// <summary>
@@ -1511,10 +1733,23 @@ internal sealed class ChunkCommit
         where TRows : struct, ITransferRows
     {
         CubicMetre[]? cellVolumes = CellVolumes;
+        PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
         if (cellVolumes != null)
         {
             CommitTransfersCore<CellPressureCoefficient, ChangesUntracked, TRows>(
                 rows, voxels, movesGas, deltas, stride, energy, new CellPressureCoefficient(cellVolumes), out counts);
+        }
+        else if (voxelCoefficients != null && TracksBits)
+        {
+            CommitTransfersCore<VoxelPressureCoefficient, ChangesTracked, TRows>(
+                rows, voxels, movesGas, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
+        }
+        else if (voxelCoefficients != null)
+        {
+            CommitTransfersCore<VoxelPressureCoefficient, ChangesUntracked, TRows>(
+                rows, voxels, movesGas, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
         }
         else if (TracksBits)
         {
@@ -1992,14 +2227,61 @@ internal interface IPressureCoefficient
 }
 
 /// <summary>
-///     The configured <c>R/V</c> of a grid voxel, the same for all voxels.
+///     The configured <c>R/V</c> of a grid voxel in a chunk without occupied volume, the same for all voxels.
 /// </summary>
-internal readonly struct GridPressureCoefficient(PascalPerMoleKelvin pressurePerMoleKelvin) : IPressureCoefficient
+internal readonly struct GridPressureCoefficient(PascalPerMoleKelvin pressurePerMoleKelvin) : IVectorPressureCoefficient
 {
+    public static bool IsUniform => true;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public PascalPerMoleKelvin At(ushort voxelIndex)
     {
         return pressurePerMoleKelvin;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Vector<PascalPerMoleKelvin> LoadVector(int firstVoxel)
+    {
+        return new Vector<float>(pressurePerMoleKelvin);
+    }
+}
+
+/// <summary>
+///     Gives the <c>R/V</c> of a run of voxels that are contiguous in voxel memory, for the vector loop of
+///     <see cref="ChunkCommit.SetState" />.
+/// </summary>
+internal interface IVectorPressureCoefficient : IPressureCoefficient
+{
+    /// <summary>
+    ///     <see langword="true" /> if all voxels have the same <c>R/V</c>, so the loop broadcasts it one time.
+    /// </summary>
+    static abstract bool IsUniform { get; }
+
+    /// <summary>
+    ///     Loads the <c>R/V</c> of the voxels from <paramref name="firstVoxel" />, one lane per voxel.
+    /// </summary>
+    Vector<PascalPerMoleKelvin> LoadVector(int firstVoxel);
+}
+
+/// <summary>
+///     The <c>R/V_i</c> of each grid voxel, from the gas volume of the voxel in
+///     <see cref="AtmosChunk.PressurePerMoleKelvin" />.
+/// </summary>
+internal readonly struct VoxelPressureCoefficient(PascalPerMoleKelvin[] pressurePerMoleKelvin)
+    : IVectorPressureCoefficient
+{
+    public static bool IsUniform => false;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public PascalPerMoleKelvin At(ushort voxelIndex)
+    {
+        return pressurePerMoleKelvin[voxelIndex];
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Vector<PascalPerMoleKelvin> LoadVector(int firstVoxel)
+    {
+        return new Vector<float>(pressurePerMoleKelvin, firstVoxel);
     }
 }
 

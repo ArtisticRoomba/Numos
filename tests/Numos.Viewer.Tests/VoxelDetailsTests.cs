@@ -117,6 +117,48 @@ public sealed class VoxelDetailsTests
     }
 
     [Test]
+    public void TryRead_ReadsTheFlooredGasVolume()
+    {
+        // The details once subtracted the occupied volumes without the floor, so a nearly full voxel read 0.05 m³
+        // where the simulation uses 0.1 m³.
+        var snapshot = CreateSnapshot(VoxelDetails.RequiredFields) with
+        {
+            HostOccupiedVolume = [0.25f, 0.9f],
+            StageOccupiedVolume = [0f, 0.05f]
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(VoxelDetails.RequiredFields & AtmosChunkSnapshotFields.OccupiedVolume, Is.Not.Zero);
+            Assert.That(VoxelDetails.TryRead(snapshot, 0, CapturedConfig, out var open, out _), Is.True);
+            Assert.That(open.GasVolume, Is.EqualTo(0.75f));
+            Assert.That(VoxelDetails.TryRead(snapshot, 1, CapturedConfig, out var full, out _), Is.True);
+            Assert.That(
+                full.GasVolume,
+                Is.EqualTo(CapturedConfig.VoxelVolume * CapturedConfig.MinimumGasVolumeFraction));
+        });
+    }
+
+    [Test]
+    public void TryRead_ReadsNoGasVolumeInSolid_AndTheVoxelVolumeInVoid()
+    {
+        var snapshot = CreateSnapshot(VoxelDetails.RequiredFields) with
+        {
+            VoxelRoomMap = [VoxelClassification.RoomSolid, VoxelClassification.RoomVoid],
+            HostOccupiedVolume = [0f, 0f],
+            StageOccupiedVolume = [0f, 0f]
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(VoxelDetails.TryRead(snapshot, 0, CapturedConfig, out var solid, out _), Is.True);
+            Assert.That(solid.GasVolume, Is.Zero);
+            Assert.That(VoxelDetails.TryRead(snapshot, 1, CapturedConfig, out var space, out _), Is.True);
+            Assert.That(space.GasVolume, Is.EqualTo(CapturedConfig.VoxelVolume));
+        });
+    }
+
+    [Test]
     public void TryRead_FailsWhenAFieldIsMissing()
     {
         var snapshot = CreateSnapshot(VoxelDetails.RequiredFields & ~AtmosChunkSnapshotFields.SolverArrays);

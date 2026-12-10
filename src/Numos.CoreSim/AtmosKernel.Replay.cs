@@ -157,7 +157,7 @@ internal sealed partial class AtmosKernel
     /// <param name="tickCount">The world's completed-tick count once the restore finishes.</param>
     /// <remarks>
     ///     The kernel takes ownership of the prepared chunks. Call <see cref="SetAtmosConfig" /> first, because the
-    ///     swap captures the configuration for the next tick.
+    ///     swap captures the configuration for the next tick and gives each chunk its gas volume inputs.
     /// </remarks>
     internal void InstallPreparedCheckpoint(PreparedCheckpoint prepared, long tickCount)
     {
@@ -179,7 +179,10 @@ internal sealed partial class AtmosKernel
             TickCount = tickCount;
             _chunkCollectionRevision++;
             foreach (var chunk in replacement.Values)
+            {
                 chunk.LifecycleClock = LifecycleClock;
+                SetGasVolumeInputs(chunk, _config);
+            }
 
             LifecycleClock.Advance();
             foreach (var chunk in previous.Values)
@@ -285,6 +288,16 @@ internal sealed partial class AtmosKernel
     internal void Apply(SetVoxelPermeabilityOperation op)
     {
         SetVoxelPermeability(op.Position, op.LocalVoxelIndex, op.Permeability);
+    }
+
+    internal void Apply(SetVoxelOccupiedVolumeOperation op)
+    {
+        SetVoxelHostOccupiedVolume(op.Position, op.LocalVoxelIndex, op.HostOccupiedVolume, op.Mode);
+    }
+
+    internal void Apply(MoveVoxelOccupiedVolumeOperation op)
+    {
+        MoveVoxelOccupiedVolume(op.FromPosition, op.FromVoxel, op.ToPosition, op.ToVoxel, op.Volume);
     }
 
     internal void Apply(SetVoxelTemperatureOperation op)

@@ -131,11 +131,13 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Builds the pressure and heat capacity caches and the vacuum flags again for each chunk that has a gas
-    ///     channel, from the applied configuration. It marks each of these chunks changed.
+    ///     Gives each chunk the gas volume inputs of the applied configuration. Then builds the pressure and heat
+    ///     capacity caches and the vacuum flags again for each chunk that has a gas channel, and marks each of these
+    ///     chunks changed.
     /// </summary>
     /// <remarks>
-    ///     The world calls this after a configuration change that changes the pressure law or a heat capacity, and
+    ///     The world calls this after a configuration change that changes a gas volume input, the pressure law or a
+    ///     heat capacity, and
     ///     after a grid-only checkpoint restore. The caches then hold the bits that the applied configuration gives.
     ///     The chunks keep their sleep state. The world calls it when no stage runs: between ticks, or after the last
     ///     stage of the tick that queued the change. The call does not change <see cref="CurrentTickConfig" /> and its
@@ -148,6 +150,7 @@ internal sealed partial class AtmosKernel
             AtmosConfigSnapshot config = _config;
             foreach (var chunk in OrderedChunks())
             {
+                SetGasVolumeInputs(chunk, config);
                 if (chunk.ActiveGasCount == 0)
                     continue;
 
@@ -178,6 +181,11 @@ internal sealed partial class AtmosKernel
         return Volatile.Read(ref _config);
     }
 
+    private static void SetGasVolumeInputs(AtmosChunk chunk, AtmosConfigSnapshot config)
+    {
+        chunk.SetGasVolumeInputs(config.VoxelVolume, config.MinimumGasVolume);
+    }
+
     /// <summary>
     ///     Registers an initialized chunk at its grid position.
     /// </summary>
@@ -198,6 +206,7 @@ internal sealed partial class AtmosKernel
 
             chunk.DenseId = _freeChunkDenseIds.Count > 0 ? _freeChunkDenseIds.Pop() : _nextChunkDenseId++;
             chunk.LifecycleClock = LifecycleClock;
+            SetGasVolumeInputs(chunk, _config);
             WakeSleepingNeighbors(chunk.GridPosition);
             _chunkCollectionRevision++;
             LifecycleClock.Advance();
@@ -313,6 +322,8 @@ internal sealed partial class AtmosKernel
                 chunk.ActiveGases[gas].Moles[localVoxelIndex]);
         }
 
+        CubicMetre gasVolume = GetHostGasVolume(chunk, localVoxelIndex);
+
         return new AtmosVoxelSnapshot(
             chunk.Version,
             position,
@@ -320,6 +331,7 @@ internal sealed partial class AtmosKernel
             chunk.VoxelRoomMap[localVoxelIndex],
             chunk.BlockedFaces[localVoxelIndex],
             chunk.Permeability[localVoxelIndex],
+            gasVolume,
             chunk.TotalPressure[localVoxelIndex],
             chunk.Temperature[localVoxelIndex],
             gases);

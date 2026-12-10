@@ -150,7 +150,8 @@ public sealed class HeadlessProtocolTests
     [
         "addSimulation", "removeSimulation", "selectSimulation", "listSimulations", "addChunk", "removeChunk",
         "sealChunk", "wakeChunk", "sleepChunk", "fillChunk", "setVoxelClassification", "setVoxelBlockedFaces",
-        "setVoxelPermeability", "setVoxelTemperature",
+        "setVoxelPermeability", "changeGasVolume", "setGasVolume", "resetGasVolume", "moveOccupiedVolume",
+        "setVoxelTemperature",
         "setChunkField", "injectGas", "clearVoxelGas", "editRegion", "sampleVoxels", "exportField", "renderSlice",
         "addGas", "removeGas", "updateGas", "listGases", "updateConfig", "getConfig", "describeConfig", "resetSolverConfig",
         "listSolvers", "setSolverEnabled", "setSolverInterval", "resetSolvers", "setSolverLayout",
@@ -506,6 +507,31 @@ public sealed class HeadlessProtocolTests
         {
             Assert.That(Seed(run.Result("before")), Is.Zero);
             Assert.That(Seed(run.Result("after")), Is.EqualTo(ulong.MaxValue));
+        });
+    }
+
+    [Test]
+    public async Task UpdateConfig_SetsAndBoundsTheMinimumGasVolumeFraction()
+    {
+        var run = await RunAsync(
+            CreateProject("create", 2, 1, 1),
+            Request("before", "getConfig"),
+            Request("update", "updateConfig", "\"config\":{\"MinimumGasVolumeFraction\":0.25}"),
+            Request("zero", "updateConfig", "\"config\":{\"MinimumGasVolumeFraction\":0}"),
+            Request("aboveOne", "updateConfig", "\"config\":{\"MinimumGasVolumeFraction\":1.5}"),
+            Request("after", "getConfig"));
+
+        static float Fraction(JsonElement result)
+        {
+            return result.GetProperty("config").GetProperty("members").GetProperty("MinimumGasVolumeFraction").GetSingle();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Fraction(run.Result("before")), Is.EqualTo(0.1f));
+            Assert.That(run.ErrorCode("zero"), Is.EqualTo("invalidValue"));
+            Assert.That(run.ErrorCode("aboveOne"), Is.EqualTo("invalidValue"));
+            Assert.That(Fraction(run.Result("after")), Is.EqualTo(0.25f));
         });
     }
 

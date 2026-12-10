@@ -486,9 +486,10 @@ public sealed partial class AtmosWorld
         foreach ((int gasId, float moles) in state.Moles)
             gases[index++] = new GasMixtureGas(gasId, moles);
 
-        // The totals the mixture's own members report, so a snapshot agrees with them.
+        // The totals and the volume that the mixture's own members report, so a snapshot agrees with them. The captured
+        // state of a solid voxel holds the voxel volume for detached copies, but the voxel's volume reads 0.
         return new GasMixtureSnapshot(
-            state.Volume,
+            GetMixtureVolume(mixture),
             state.Temperature,
             state.CapturedPressure,
             state.CapturedTotalMoles,

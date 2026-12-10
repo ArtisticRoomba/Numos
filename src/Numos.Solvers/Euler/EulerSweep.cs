@@ -84,10 +84,15 @@ internal struct EulerSweepCounters
 ///         two neighbour rows ready for all of the bundle. It does not find them again for each cell.
 ///     </para>
 ///     <para>
-///         A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> calculates each face one at a time, in
-///         <see cref="SolveRestrictedFace" />, because a face that is not fully open gives its two cells different
-///         normal momentum rates. The species and cell passes keep their vector kernels. The cell update reads the
-///         upper cell's rate from <see cref="EulerCellRun.FaceNormalUpper" />.
+///         A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> or
+///         <see cref="EulerChunkWorkspace.GasVolumeScales" /> gets a policy other than <see cref="OpenFaces" /> in
+///         <see cref="RunPencils(EulerChunkWorkspace, int, int, int, Second, SquareMetre, TransportConfig)" />. It
+///         calculates its faces in <see cref="SolveScaledFace" />, one at a time, because a face that is not fully
+///         open gives its two cells different normal momentum rates. An occupied chunk without restricted faces is
+///         the exception. Its faces have no wall part, so <see cref="SolveRun{TFaces}" /> scales the open flux and
+///         adds each side's pressure lane by lane, with the bits of <see cref="SolveScaledFace" />. The species and
+///         cell passes keep their vector kernels. The cell update reads the upper cell's rate from
+///         <see cref="EulerCellRun.FaceNormalUpper" />.
 ///     </para>
 ///     <para>
 ///         The two chunks calculate a face shared with an active neighbouring chunk from the same inputs. Each side
@@ -145,11 +150,46 @@ internal static class EulerSweep
         EulerChunkWorkspace workspace, int axis, int firstPencil, int pencilCount,
         Second timeStep, SquareMetre faceArea, TransportConfig config)
     {
+        bool occupied = workspace.GasVolumeScales != null;
+        if (workspace.RestrictedFaces)
+        {
+            if (occupied)
+            {
+                RunPencils<OccupiedRestrictedFaces>(
+                    workspace, axis, firstPencil, pencilCount, timeStep, faceArea, config);
+            }
+            else
+            {
+                RunPencils<RestrictedFaces>(workspace, axis, firstPencil, pencilCount, timeStep, faceArea, config);
+            }
+        }
+        else if (occupied)
+        {
+            RunPencils<OccupiedFaces>(workspace, axis, firstPencil, pencilCount, timeStep, faceArea, config);
+        }
+        else
+        {
+            RunPencils<OpenFaces>(workspace, axis, firstPencil, pencilCount, timeStep, faceArea, config);
+        }
+    }
+
+    /// <typeparam name="TFaces">
+    ///     The chunk's policy: <see cref="IFaceScaling.IsRestricted" /> for
+    ///     <see cref="EulerChunkWorkspace.RestrictedFaces" /> and <see cref="IFaceScaling.IsOccupied" /> for
+    ///     <see cref="EulerChunkWorkspace.GasVolumeScales" />. The <see cref="OpenFaces" /> copy of the sweep does no
+    ///     per-face test for either.
+    /// </typeparam>
+    /// <inheritdoc cref="RunPencils(EulerChunkWorkspace, int, int, int, Second, SquareMetre, TransportConfig)" />
+    private static void RunPencils<TFaces>(
+        EulerChunkWorkspace workspace, int axis, int firstPencil, int pencilCount,
+        Second timeStep, SquareMetre faceArea, TransportConfig config)
+        where TFaces : struct, IFaceScaling
+    {
         BundleScratch scratch = t_scratch ??= new BundleScratch();
         for (int pencil = firstPencil; pencil < firstPencil + pencilCount; pencil++)
         {
             workspace.PencilCounters[pencil] = default;
-            workspace.PencilSignalSpeed[pencil] = SweepBundle(
+            workspace.PencilSignalSpeed[pencil] = SweepBundle<TFaces>(
                 workspace, axis, pencil, timeStep, faceArea, config,
                 scratch, ref workspace.PencilCounters[pencil]);
         }
@@ -167,9 +207,11 @@ internal static class EulerSweep
     ///     cells and <c>line · (marchCount + 1) + march</c> for faces. Only the first and last face of a line can
     ///     name a neighbour chunk. The other faces name one of their own two cells.
     /// </remarks>
-    private static MetrePerSecond SweepBundle(
+    /// <inheritdoc cref="RunPencils{TFaces}" path="/typeparam" />
+    private static MetrePerSecond SweepBundle<TFaces>(
         EulerChunkWorkspace workspace, int axis, int bundle, Second timeStep, SquareMetre faceArea,
         TransportConfig config, BundleScratch scratch, ref EulerSweepCounters counters)
+        where TFaces : struct, IFaceScaling
     {
         TransportChunk chunk = workspace.Chunk;
         int width = chunk.Width;
@@ -230,10 +272,9 @@ internal static class EulerSweep
 
         // The vector kernel calculates the internal faces that have their two cells in one stretch of air, and the loop
         // sets a flag for each of them. A stretch shorter than a vector runs through the spill buffer. The code
-        // calculates all other faces one at a time. The vector kernel uses the open flux for all air-to-air faces, so a
-        // chunk with restricted faces calculates each face one at a time.
-        bool restricted = workspace.RestrictedFaces;
-        bool vectorFaces = !restricted && HllcFluxVector.Enabled && !settings.AllMachCorrection;
+        // calculates all other faces one at a time. A chunk with restricted faces calculates each face one at a time,
+        // because the vector kernel has no wall part.
+        bool vectorFaces = !TFaces.IsRestricted && HllcFluxVector.Enabled && !settings.AllMachCorrection;
         bool[] vectorFace = scratch.VectorFace;
         Array.Clear(vectorFace, 0, faceCount);
         if (vectorFaces)
@@ -247,9 +288,9 @@ internal static class EulerSweep
                 {
                     int lower = firstLower + spans.Start;
                     int face = firstFace + spans.Start;
-                    SolveRun(
+                    SolveRun<TFaces>(
                         scratch, read, axis, alongMarch, lower, read, lower + marchStride, spans.Length, face,
-                        faceArea);
+                        faceArea, workspace.GasVolumeScales, workspace.GasVolumeScales);
 
                     Array.Fill(vectorFace, true, face, spans.Length);
                 }
@@ -257,59 +298,22 @@ internal static class EulerSweep
         }
 
         // The faces on the chunk boundary of a Y or Z bundle are one contiguous row each, so a row whose cells and
-        // neighbour cells are all open air goes through the vector kernel too.
+        // neighbour cells are all full open air goes through the vector kernel too.
         int lowerNeighborFirst = 0;
         int upperNeighborFirst = 0;
         int upperSelfFirst = baseIndex + (marchCount - 1) * marchStride;
         bool lowerEdgeDone = vectorFaces && !alongMarch &&
-                             SolveEdgeRow(
+                             SolveEdgeRow<TFaces>(
                                  workspace, read, scratch, axis, baseIndex, lineCount, 0, faceArea,
                                  out lowerNeighborFirst);
         bool upperEdgeDone = vectorFaces && !alongMarch &&
-                             SolveEdgeRow(
+                             SolveEdgeRow<TFaces>(
                                  workspace, read, scratch, axis, upperSelfFirst, lineCount,
                                  marchCount, faceArea, out upperNeighborFirst);
 
-        if (restricted)
-        {
-            for (int march = 0; march <= marchCount; march++)
-            {
-                int lowerRow = march > 0 ? baseIndex + (march - 1) * marchStride : -1;
-                int upperRow = march < marchCount ? baseIndex + march * marchStride : -1;
-                for (int line = 0; line < lineCount; line++)
-                {
-                    SolveRestrictedFace(
-                        workspace, read, axis,
-                        lowerRow < 0 ? -1 : lowerRow + line * lineStride,
-                        upperRow < 0 ? -1 : upperRow + line * lineStride,
-                        faceArea, settings, scratch,
-                        alongMarch ? line * runFaceStride + march : march * lineCount + line);
-                }
-            }
-        }
-        else
-        {
-            for (int march = 0; march <= marchCount; march++)
-            {
-                if ((march == 0 && lowerEdgeDone) || (march == marchCount && upperEdgeDone))
-                    continue;
-
-                int lowerRow = march > 0 ? baseIndex + (march - 1) * marchStride : -1;
-                int upperRow = march < marchCount ? baseIndex + march * marchStride : -1;
-                for (int line = 0; line < lineCount; line++)
-                {
-                    int face = alongMarch ? line * runFaceStride + march : march * lineCount + line;
-                    if (vectorFace[face])
-                        continue;
-
-                    SolveFace(
-                        workspace, read, axis,
-                        lowerRow < 0 ? -1 : lowerRow + line * lineStride,
-                        upperRow < 0 ? -1 : upperRow + line * lineStride,
-                        faceArea, settings, scratch, face);
-                }
-            }
-        }
+        SolveScalarFaces<TFaces>(
+            workspace, read, scratch, axis, faceArea, settings, baseIndex, marchStride, marchCount, lineStride,
+            lineCount, alongMarch, runFaceStride, lowerEdgeDone, upperEdgeDone);
 
         // The faces that can name a neighbour chunk are the first and last face of every line. They go to the
         // scalar fix-up list, as does any interior face whose upwind cell is not one of its own two cells.
@@ -440,7 +444,7 @@ internal static class EulerSweep
             }
         }
 
-        EulerCellRun cellRun = CreateCellRun(workspace, axis, timeStep, config, scratch);
+        EulerCellRun cellRun = CreateCellRun<TFaces>(workspace, axis, timeStep, config, scratch);
         MetrePerSecond maxSignalSpeed = 0f;
         for (int run = 0; run < runCount; run++)
         {
@@ -474,6 +478,51 @@ internal static class EulerSweep
         }
 
         return maxSignalSpeed;
+    }
+
+    /// <summary>
+    ///     Calculates each face of the bundle that the vector kernel and the edge rows did not calculate, one at a
+    ///     time: <see cref="SolveFace" /> with <see cref="OpenFaces" />, or <see cref="SolveScaledFace" /> with a
+    ///     scaling policy.
+    /// </summary>
+    /// <remarks>
+    ///     The loop is not in <see cref="SweepBundle" />, because the JIT spills registers around each face call in a
+    ///     method with that many live values. On the station scene of the perf harness, that costs about 0.7% of the
+    ///     instructions per tick.
+    /// </remarks>
+    private static void SolveScalarFaces<TFaces>(
+        EulerChunkWorkspace workspace, EulerChunkState read, BundleScratch scratch, int axis, SquareMetre faceArea,
+        EulerFlowConfig settings, int baseIndex, int marchStride, int marchCount, int lineStride, int lineCount,
+        bool alongMarch, int runFaceStride, bool lowerEdgeDone, bool upperEdgeDone)
+        where TFaces : struct, IFaceScaling
+    {
+        bool[] vectorFace = scratch.VectorFace;
+        for (int march = 0; march <= marchCount; march++)
+        {
+            if ((march == 0 && lowerEdgeDone) || (march == marchCount && upperEdgeDone))
+                continue;
+
+            int lowerRow = march > 0 ? baseIndex + (march - 1) * marchStride : -1;
+            int upperRow = march < marchCount ? baseIndex + march * marchStride : -1;
+            for (int line = 0; line < lineCount; line++)
+            {
+                int face = alongMarch ? line * runFaceStride + march : march * lineCount + line;
+                if (vectorFace[face])
+                    continue;
+
+                int lowerIndex = lowerRow < 0 ? -1 : lowerRow + line * lineStride;
+                int upperIndex = upperRow < 0 ? -1 : upperRow + line * lineStride;
+                if (TFaces.IsRestricted || TFaces.IsOccupied)
+                {
+                    SolveScaledFace<TFaces>(
+                        workspace, read, axis, lowerIndex, upperIndex, faceArea, settings, scratch, face);
+                }
+                else
+                {
+                    SolveFace(workspace, read, axis, lowerIndex, upperIndex, faceArea, settings, scratch, face);
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -594,7 +643,7 @@ internal static class EulerSweep
 
     /// <summary>
     ///     Finds the type of the face between a lower-coordinate cell and the next cell along the axis and calculates
-    ///     its flux, in a chunk without <see cref="EulerChunkWorkspace.RestrictedFaces" />.
+    ///     its flux, in the <see cref="OpenFaces" /> copy of the sweep.
     /// </summary>
     /// <param name="workspace">The chunk's workspace, for the face masks and neighbour slots.</param>
     /// <param name="read">The buffer the sweep reads cell states from.</param>
@@ -606,9 +655,9 @@ internal static class EulerSweep
     /// <param name="scratch">The worker's scratch, which receives the face's rates and upwind cell.</param>
     /// <param name="face">The index of the face in the scratch face arrays.</param>
     /// <remarks>
-    ///     Without restricted faces, all air-to-air faces in the chunk are open, so two air cells use one flux. A face
-    ///     with one air cell is one-sided and goes to <see cref="SolveOneSided{TFaces}" />. A face with no air cell
-    ///     gets no flux.
+    ///     Without scaled faces, all air-to-air faces in the chunk are fully open, so two air cells use one flux. A
+    ///     face with one air cell is one-sided and goes to <see cref="SolveOneSided{TFaces}" />, which also scales a
+    ///     face into an occupied neighbour. A face with no air cell gets no flux.
     /// </remarks>
     private static void SolveFace(
         EulerChunkWorkspace workspace, EulerChunkState read, int axis,
@@ -646,89 +695,78 @@ internal static class EulerSweep
 
     /// <summary>
     ///     Finds the type of the face between a lower-coordinate cell and the next cell along the axis and calculates
-    ///     its flux, in a chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" />. The method writes the normal
-    ///     momentum rate of the two sides: <see cref="BundleScratch.FaceNormal" /> for the lower cell and
+    ///     its flux, in a copy of the sweep with a policy other than <see cref="OpenFaces" />. The method writes the
+    ///     normal momentum rate of the two sides: <see cref="BundleScratch.FaceNormal" /> for the lower cell and
     ///     <see cref="BundleScratch.FaceNormalUpper" /> for the upper cell.
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The method divides a face with factor <c>k</c> by area. The part <c>k·A</c> is open and gets the
-    ///         two-sided flux. The part <c>(1 − k)·A</c> is a wall. Each side gets the wall flux of its own cell on
-    ///         that part, as against a solid voxel. The wall flux moves no mass, species, tangential momentum, or
-    ///         energy. Thus, these go across only through the open part, and the two cells get the same rate. Only the
-    ///         normal momentum is different, because each side pushes on the wall with its own pressure.
-    ///         <see cref="SplitNormalMomentum" /> adds the two parts for each side.
+    ///         A face with factor <c>k</c> between cells with open fractions <c>s_a</c> and <c>s_b</c> has the open
+    ///         area <c>A_o = (k·o)·A</c>, with <c>o = min(s_a, s_b)</c>. The open area gets the two-sided flux. Mass,
+    ///         species, tangential momentum, and energy go across only through it, so the two cells get the same rate.
+    ///         Each side <c>i</c> also pushes with the wall flux of its own cell on <c>A_w,i = ((1 − k)·s_i)·A</c>, as
+    ///         against a solid voxel, and with its own pressure on the rest of the face.
+    ///         <see cref="SideNormalMomentum" /> adds the parts for each side.
     ///     </para>
     ///     <para>
-    ///         <c>k = 1</c> uses the same path as <see cref="SolveFace" />, so a face that the restriction does not
-    ///         change gives the bits of an open chunk. <c>k = 0</c> is a wall on each side, and the method calculates
-    ///         no open flux. For a one-sided face, the method writes the same rate to the two arrays.
+    ///         <c>k = 1</c> and <c>o = 1</c> use the same path as <see cref="SolveFace" />, so a face that neither the
+    ///         restriction nor the occupied volume changes gives the bits of an open chunk. <c>k = 0</c> is a wall on
+    ///         each side, and the method calculates no open flux. For a one-sided face, the method writes the same rate
+    ///         to the two arrays.
     ///     </para>
     /// </remarks>
     /// <inheritdoc cref="SolveFace" path="/param" />
-    private static void SolveRestrictedFace(
+    /// <inheritdoc cref="SolveOneSided{TFaces}" path="/typeparam" />
+    private static void SolveScaledFace<TFaces>(
         EulerChunkWorkspace workspace, EulerChunkState read, int axis,
         int lowerIndex, int upperIndex, SquareMetre faceArea, EulerFlowConfig settings,
         BundleScratch scratch, int face)
+        where TFaces : struct, IFaceScaling
     {
         bool lowerAir = lowerIndex >= 0 && workspace.AirMap[lowerIndex];
         bool upperAir = upperIndex >= 0 && workspace.AirMap[upperIndex];
         if (lowerAir && upperAir)
         {
-            Scalar faceFactor = workspace.FaceFactors[lowerIndex * FaceDirections.Count + 2 * axis + 1];
+            Scalar faceFactor = FaceFactor<TFaces>(workspace, lowerIndex, 2 * axis + 1);
+            Scalar lowerScale = CellScale<TFaces>(workspace, lowerIndex);
+            Scalar upperScale = CellScale<TFaces>(workspace, upperIndex);
             EulerFaceState left = EulerFaceState.FromCell(read, lowerIndex, axis);
             EulerFaceState right = EulerFaceState.FromCell(read, upperIndex, axis);
-            if (faceFactor == 1f)
-            {
-                HllcFlux.Solve(in left, in right, settings.AllMachCorrection, out EulerFaceFlux flux);
-                Store(
-                    in flux, EulerUpwindSide.Self, flux.UpwindIsLeft ? lowerIndex : upperIndex, faceArea, scratch,
-                    face);
-
-                scratch.FaceNormalUpper[face] = scratch.FaceNormal[face];
-                return;
-            }
-
-            HllcFlux.SolveWall(in left, wallIsOnRight: true, out EulerFaceFlux lowerWall);
-            HllcFlux.SolveWall(in right, wallIsOnRight: false, out EulerFaceFlux upperWall);
             if (faceFactor > 0f)
             {
                 HllcFlux.Solve(in left, in right, settings.AllMachCorrection, out EulerFaceFlux flux);
-                SquareMetre openArea = faceFactor * faceArea;
+                Scalar openFraction = MathF.Min(lowerScale, upperScale);
+                SquareMetre openArea = faceFactor * openFraction * faceArea;
                 Store(
                     in flux, EulerUpwindSide.Self, flux.UpwindIsLeft ? lowerIndex : upperIndex, openArea, scratch,
                     face);
 
-                scratch.FaceNormal[face] =
-                    SplitNormalMomentum(flux.NormalMomentum, lowerWall.NormalMomentum, faceArea, openArea);
-                scratch.FaceNormalUpper[face] =
-                    SplitNormalMomentum(flux.NormalMomentum, upperWall.NormalMomentum, faceArea, openArea);
+                scratch.FaceNormal[face] = SideNormalMomentum(
+                    flux.NormalMomentum, in left, true, faceFactor, lowerScale, openFraction, faceArea, openArea);
+                scratch.FaceNormalUpper[face] = SideNormalMomentum(
+                    flux.NormalMomentum, in right, false, faceFactor, upperScale, openFraction, faceArea, openArea);
             }
             else
             {
+                HllcFlux.SolveWall(in left, wallIsOnRight: true, out EulerFaceFlux lowerWall);
+                HllcFlux.SolveWall(in right, wallIsOnRight: false, out EulerFaceFlux upperWall);
                 StoreNone(scratch, face);
                 scratch.FaceUpwind[face].UpwindIndex = lowerIndex;
-                scratch.FaceNormal[face] = lowerWall.NormalMomentum * faceArea;
-                scratch.FaceNormalUpper[face] = upperWall.NormalMomentum * faceArea;
+                scratch.FaceNormal[face] =
+                    WallNormalMomentum(lowerWall.NormalMomentum, left.Pressure, lowerScale, faceArea);
+                scratch.FaceNormalUpper[face] =
+                    WallNormalMomentum(upperWall.NormalMomentum, right.Pressure, upperScale, faceArea);
             }
 
             return;
         }
 
         if (lowerAir)
-        {
-            SolveOneSided<RestrictedFaces>(
-                workspace, read, axis, lowerIndex, 2 * axis + 1, faceArea, settings, scratch, face);
-        }
+            SolveOneSided<TFaces>(workspace, read, axis, lowerIndex, 2 * axis + 1, faceArea, settings, scratch, face);
         else if (upperAir)
-        {
-            SolveOneSided<RestrictedFaces>(
-                workspace, read, axis, upperIndex, 2 * axis, faceArea, settings, scratch, face);
-        }
+            SolveOneSided<TFaces>(workspace, read, axis, upperIndex, 2 * axis, faceArea, settings, scratch, face);
         else
-        {
             StoreNone(scratch, face);
-        }
 
         scratch.FaceNormalUpper[face] = scratch.FaceNormal[face];
     }
@@ -737,6 +775,11 @@ internal static class EulerSweep
     ///     Calculates the flux of the face of an air cell when the other side is not an air cell of this chunk: an air
     ///     cell of the neighbouring chunk, a void, or a wall.
     /// </summary>
+    /// <typeparam name="TFaces">
+    ///     The chunk's policy. A policy with <see cref="IFaceScaling.IsRestricted" /> reads the face factor <c>k</c>
+    ///     of the face. A policy with <see cref="IFaceScaling.IsOccupied" /> reads the open fraction <c>s_i</c> of the
+    ///     cell from <see cref="EulerChunkWorkspace.GasVolumeScales" />. Other policies use 1 for each.
+    /// </typeparam>
     /// <param name="workspace">The chunk's workspace.</param>
     /// <param name="read">This chunk's read buffer.</param>
     /// <param name="axis">The sweep axis.</param>
@@ -764,11 +807,12 @@ internal static class EulerSweep
     ///         gas.
     ///     </para>
     ///     <para>
-    ///         With <see cref="RestrictedFaces" />, if a face into an active neighbour or a void has a factor <c>k &lt;
-    ///         1</c>, the method divides it by area as in <see cref="SolveRestrictedFace" />. The sweep of the
-    ///         neighbour reads the same <c>k</c> and calculates the same open flux, so the mass, species, and energy
-    ///         that go across the chunk face agree bit for bit. A face into a neighbour that is not active is a wall
-    ///         for all factors.
+    ///         A face into an active neighbour or a void divides by area as in <see cref="SolveScaledFace" />. The open
+    ///         fraction takes the neighbour cell's <see cref="EulerChunkWorkspace.GasVolumeScales" />, and a void
+    ///         counts as 1. With <see cref="OpenFaces" />, <c>k = 1</c>. The sweep of the neighbour reads the same
+    ///         <c>k</c> and <c>o</c> and calculates the same open flux, so the mass, species, and energy that go across
+    ///         the chunk face agree bit for bit. Every other face is a wall for all factors, with the rate of
+    ///         <see cref="WallNormalMomentum" />.
     ///     </para>
     /// </remarks>
     private static void SolveOneSided<TFaces>(
@@ -801,11 +845,18 @@ internal static class EulerSweep
                     upwindIndex = neighborIndex;
                 }
 
-                if (TFaces.IsRestricted)
+                Scalar[]? neighborScales = neighbor.GasVolumeScales;
+                if (TFaces.IsRestricted || TFaces.IsOccupied || neighborScales != null)
                 {
-                    StorePorous(
+                    Scalar cellScale = CellScale<TFaces>(workspace, cellIndex);
+                    Scalar openFraction = neighborScales == null
+                        ? cellScale
+                        : MathF.Min(cellScale, neighborScales[neighborIndex]);
+
+                    StoreScaled(
                         in flux, upwindSide, upwindIndex, in cell, cellIsLeft,
-                        workspace.FaceFactors[cellIndex * FaceDirections.Count + direction], faceArea, scratch, face);
+                        FaceFactor<TFaces>(workspace, cellIndex, direction), cellScale, openFraction, faceArea,
+                        scratch, face);
                 }
                 else
                 {
@@ -830,11 +881,13 @@ internal static class EulerSweep
             else
                 HllcFlux.Solve(default, in cell, settings.AllMachCorrection, out flux);
 
-            if (TFaces.IsRestricted)
+            if (TFaces.IsRestricted || TFaces.IsOccupied)
             {
-                StorePorous(
+                Scalar cellScale = CellScale<TFaces>(workspace, cellIndex);
+                StoreScaled(
                     in flux, EulerUpwindSide.Self, cellIndex, in cell, cellIsLeft,
-                    workspace.FaceFactors[cellIndex * FaceDirections.Count + direction], faceArea, scratch, face);
+                    FaceFactor<TFaces>(workspace, cellIndex, direction), cellScale, cellScale, faceArea, scratch,
+                    face);
 
                 return;
             }
@@ -844,7 +897,28 @@ internal static class EulerSweep
             HllcFlux.SolveWall(in cell, cellIsLeft, out flux);
         }
 
+        // The wall flux moves only normal momentum, so the other rates are 0 at any area.
         Store(in flux, EulerUpwindSide.Self, cellIndex, faceArea, scratch, face);
+        if (TFaces.IsOccupied)
+        {
+            Scalar cellScale = workspace.GasVolumeScales![cellIndex];
+            if (cellScale != 1f)
+                scratch.FaceNormal[face] = WallNormalMomentum(flux.NormalMomentum, cell.Pressure, cellScale, faceArea);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Scalar FaceFactor<TFaces>(EulerChunkWorkspace workspace, int cellIndex, int direction)
+        where TFaces : struct, IFaceScaling
+    {
+        return TFaces.IsRestricted ? workspace.FaceFactors[cellIndex * FaceDirections.Count + direction] : 1f;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Scalar CellScale<TFaces>(EulerChunkWorkspace workspace, int cellIndex)
+        where TFaces : struct, IFaceScaling
+    {
+        return TFaces.IsOccupied ? workspace.GasVolumeScales![cellIndex] : 1f;
     }
 
     /// <summary>
@@ -870,6 +944,11 @@ internal static class EulerSweep
     ///     Calculates the row of faces between a chunk-boundary row of a Y or Z bundle and the facing row of the active
     ///     neighbour chunk with <see cref="HllcFluxVector" />, if all faces of the row are open air-to-air faces.
     /// </summary>
+    /// <typeparam name="TFaces">
+    ///     <see cref="OccupiedFaces" /> for a chunk with <see cref="EulerChunkWorkspace.GasVolumeScales" />, or
+    ///     <see cref="OpenFaces" />, which takes the row only when the neighbour has no
+    ///     <see cref="EulerChunkWorkspace.GasVolumeScales" />.
+    /// </typeparam>
     /// <param name="workspace">The chunk's workspace.</param>
     /// <param name="read">This chunk's read buffer.</param>
     /// <param name="scratch">The worker's scratch.</param>
@@ -881,26 +960,29 @@ internal static class EulerSweep
     /// <param name="neighborFirst">The voxel index of the first facing cell in the neighbour's read buffer.</param>
     /// <returns>
     ///     <see langword="true" /> if the method calculated the row. If it returns <see langword="false" />,
-    ///     <see cref="SolveFace" /> calculates each face of the row and also sets the wake requests of faces into a
-    ///     neighbour that is not active.
+    ///     <see cref="SolveFace" /> or <see cref="SolveScaledFace" /> calculates each face of the row and also sets the
+    ///     wake requests of faces into a neighbour that is not active.
     /// </returns>
     /// <remarks>
     ///     The row uses the path of <see cref="SolveOneSided{TFaces}" /> for an active neighbour. The lower-coordinate
     ///     cell is on the left, the cell of the neighbour is from its read buffer, and the upwind cell on the side of
     ///     the neighbour has a side and an index. The neighbour has a workspace, so this row cannot set a wake request.
-    ///     A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> does not call this method, because a face of
-    ///     the row can have a factor less than 1.
+    ///     A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> does not call this method, because a face
+    ///     of the row can have a wall part.
+    ///     <see cref="SolveOneSided{TFaces}" /> writes this chunk's normal momentum rate to both arrays. The row writes
+    ///     the neighbour's rate to the array of the neighbour's side instead, which no cell of this chunk reads.
     /// </remarks>
-    private static bool SolveEdgeRow(
+    private static bool SolveEdgeRow<TFaces>(
         EulerChunkWorkspace workspace, EulerChunkState read, BundleScratch scratch, int axis, int selfFirst,
         int count, int march, SquareMetre faceArea, out int neighborFirst)
+        where TFaces : struct, IFaceScaling
     {
         neighborFirst = 0;
         TransportChunk chunk = workspace.Chunk;
         bool lowerBoundary = march == 0;
         int direction = lowerBoundary ? 2 * axis : 2 * axis + 1;
         EulerChunkWorkspace? neighbor = workspace.NeighborWorkspaces[direction];
-        if (neighbor == null)
+        if (neighbor == null || (!TFaces.IsOccupied && neighbor.GasVolumeScales != null))
             return false;
 
         neighborFirst = EulerFaceTopology.NeighborIndexAcrossFace(chunk, (ushort)selfFirst, direction);
@@ -919,15 +1001,15 @@ internal static class EulerSweep
         int firstFace = march * count;
         if (lowerBoundary)
         {
-            SolveRun(
+            SolveRun<TFaces>(
                 scratch, neighborRead, axis, false, neighborFirst, read, selfFirst, count, firstFace,
-                faceArea);
+                faceArea, neighbor.GasVolumeScales, workspace.GasVolumeScales);
         }
         else
         {
-            SolveRun(
+            SolveRun<TFaces>(
                 scratch, read, axis, false, selfFirst, neighborRead, neighborFirst, count, firstFace,
-                faceArea);
+                faceArea, workspace.GasVolumeScales, neighbor.GasVolumeScales);
         }
 
         // The species pass finds the upwind cell of an edge face through its side and index.
@@ -948,9 +1030,16 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Solves a run of interior faces whose cells are all air with <see cref="HllcFluxVector" /> and stores the
-    ///     rates exactly as <see cref="Store" /> does, into the bundle's per-field face arrays.
+    ///     Solves a run of faces between air cells with <see cref="HllcFluxVector" /> and stores the rates with the
+    ///     bits of <see cref="Store" />, or of <see cref="SolveScaledFace" /> and <see cref="StoreScaled" /> for an
+    ///     occupied chunk, into the bundle's per-field face arrays.
     /// </summary>
+    /// <typeparam name="TFaces">
+    ///     <see cref="OccupiedFaces" /> for a chunk with <see cref="EulerChunkWorkspace.GasVolumeScales" />, or
+    ///     <see cref="OpenFaces" />. With <see cref="OccupiedFaces" />, each lane scales its open flux by
+    ///     <c>o = min(s_a, s_b)</c> and writes the upper cell's normal momentum rate to
+    ///     <see cref="BundleScratch.FaceNormalUpper" />, as <see cref="SideNormalMomentum" /> does for <c>k = 1</c>.
+    /// </typeparam>
     /// <param name="scratch">The worker's scratch, holding the staging arrays and the face arrays.</param>
     /// <param name="cells">The read buffer that holds the lower cells.</param>
     /// <param name="axis">The sweep axis.</param>
@@ -964,6 +1053,11 @@ internal static class EulerSweep
     /// <param name="count">Number of faces. Face <c>i</c> has its lower cell at <c>firstLower + i</c>.</param>
     /// <param name="firstFace">Index of the first face in the scratch face arrays.</param>
     /// <param name="faceArea">Area of one voxel face.</param>
+    /// <param name="lowerScales">
+    ///     The <see cref="EulerChunkWorkspace.GasVolumeScales" /> of the chunk that holds the lower cells, or
+    ///     <see langword="null" /> when all of them are 1. Read only with <see cref="OccupiedFaces" />.
+    /// </param>
+    /// <param name="upperScales">The same for the chunk that holds the upper cells.</param>
     /// <remarks>
     ///     <para>
     ///         The vector loads read the cell field arrays directly, so each load is contiguous. Lanes past
@@ -975,9 +1069,11 @@ internal static class EulerSweep
     ///         <paramref name="count" /> goes through a spill buffer, so no lane writes a face of another run.
     ///     </para>
     /// </remarks>
-    private static void SolveRun(
+    private static void SolveRun<TFaces>(
         BundleScratch scratch, EulerChunkState cells, int axis, bool alongMarch, int firstLower,
-        EulerChunkState upperCells, int upperFirst, int count, int firstFace, SquareMetre faceArea)
+        EulerChunkState upperCells, int upperFirst, int count, int firstFace, SquareMetre faceArea,
+        Scalar[]? lowerScales, Scalar[]? upperScales)
+        where TFaces : struct, IFaceScaling
     {
         var lowerFields = new CellLanes(cells, axis);
         var upperFields = new CellLanes(upperCells, axis);
@@ -987,6 +1083,7 @@ internal static class EulerSweep
 
         PerSecond[] speciesRate = scratch.FaceSpeciesRate;
         Newton[] normalRate = scratch.FaceNormal;
+        Newton[] normalUpper = TFaces.IsOccupied ? scratch.FaceNormalUpper : normalRate;
         Newton[] tangential1Rate = scratch.FaceTangential1;
         Newton[] tangential2Rate = scratch.FaceTangential2;
         Watt[] energyRate = scratch.FaceEnergy;
@@ -1001,11 +1098,31 @@ internal static class EulerSweep
             HllcLanes left = lowerFields.Load(firstLower + first);
             HllcLanes right = upperFields.Load(upperOffset + first);
             HllcLaneFlux flux = HllcFluxVector.Solve(in left, in right);
-            Vector<PerSecond> species = flux.SpeciesWeight * area;
+            Vector<SquareMetre> openArea = area;
             Vector<Newton> normal = flux.NormalMomentum * area;
-            Vector<Newton> tangential1 = flux.Tangential1Momentum * area;
-            Vector<Newton> tangential2 = flux.Tangential2Momentum * area;
-            Vector<Watt> energy = flux.Energy * area;
+            Vector<Newton> upperNormal = normal;
+            if (TFaces.IsOccupied)
+            {
+                Vector<Scalar> openFraction = OpenFraction(
+                    lowerScales, firstLower + first, upperScales, upperOffset + first);
+
+                // A vector with o = 1 in every lane already has the rates of the open path. In a room with a few
+                // occupied voxels most vectors are like that, and the test saves about 0.3% per tick on the moving
+                // tank scene of the perf harness.
+                if (!Vector.EqualsAll(openFraction, Vector<Scalar>.One))
+                {
+                    openArea = openFraction * area;
+                    normal = SideNormalMomentumLanes(
+                        flux.NormalMomentum, left.Pressure, openFraction, area, openArea);
+                    upperNormal = SideNormalMomentumLanes(
+                        flux.NormalMomentum, right.Pressure, openFraction, area, openArea);
+                }
+            }
+
+            Vector<PerSecond> species = flux.SpeciesWeight * openArea;
+            Vector<Newton> tangential1 = flux.Tangential1Momentum * openArea;
+            Vector<Newton> tangential2 = flux.Tangential2Momentum * openArea;
+            Vector<Watt> energy = flux.Energy * openArea;
             Vector<int> upwindIsUpper = ~flux.UpwindIsLeft;
 
             int face = firstFace + first;
@@ -1013,6 +1130,9 @@ internal static class EulerSweep
             {
                 species.CopyTo(speciesRate, face);
                 normal.CopyTo(normalRate, face);
+                if (TFaces.IsOccupied)
+                    upperNormal.CopyTo(normalUpper, face);
+
                 tangential1.CopyTo(tangential1Rate, face);
                 tangential2.CopyTo(tangential2Rate, face);
                 energy.CopyTo(energyRate, face);
@@ -1020,7 +1140,7 @@ internal static class EulerSweep
                 continue;
             }
 
-            // One spill buffer carries five quantities in turn, so it stays a plain float span and each store
+            // One spill buffer carries each float quantity in turn, so it stays a plain float span and each store
             // into it drops the unit. The typed copy out of it restores the unit.
 #pragma warning disable QNT002
             int lanes = count - first;
@@ -1028,6 +1148,12 @@ internal static class EulerSweep
             spill[..lanes].CopyTo(speciesRate.AsSpan(face));
             normal.CopyTo(spill);
             spill[..lanes].CopyTo(normalRate.AsSpan(face));
+            if (TFaces.IsOccupied)
+            {
+                upperNormal.CopyTo(spill);
+                spill[..lanes].CopyTo(normalUpper.AsSpan(face));
+            }
+
             tangential1.CopyTo(spill);
             spill[..lanes].CopyTo(tangential1Rate.AsSpan(face));
             tangential2.CopyTo(spill);
@@ -1102,26 +1228,116 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Stores a one-sided face with factor <paramref name="faceFactor" />: the open flux on <c>k·A</c> and the wall
-    ///     flux of <paramref name="cell" /> on <c>(1 − k)·A</c>.
+    ///     Stores a one-sided face with factor <paramref name="faceFactor" /> and open fraction
+    ///     <paramref name="openFraction" />: the open flux on <c>A_o = (k·o)·A</c> and the normal momentum rate of
+    ///     <paramref name="cell" /> from <see cref="SideNormalMomentum" />.
     /// </summary>
     /// <remarks>
-    ///     For <c>k = 1</c>, the method stores only the open flux, with the bits of <see cref="Store" />.
+    ///     For <c>k = 1</c> and <c>o = 1</c>, the method stores only the open flux, with the bits of <see cref="Store" />.
     /// </remarks>
-    private static void StorePorous(
+    private static void StoreScaled(
         in EulerFaceFlux open, EulerUpwindSide upwindSide, int upwindIndex, in EulerFaceState cell, bool cellIsLeft,
-        Scalar faceFactor, SquareMetre faceArea, BundleScratch scratch, int face)
+        Scalar faceFactor, Scalar cellScale, Scalar openFraction, SquareMetre faceArea, BundleScratch scratch,
+        int face)
     {
-        if (faceFactor == 1f)
-        {
-            Store(in open, upwindSide, upwindIndex, faceArea, scratch, face);
-            return;
-        }
-
-        SquareMetre openArea = faceFactor * faceArea;
+        SquareMetre openArea = faceFactor * openFraction * faceArea;
         Store(in open, upwindSide, upwindIndex, openArea, scratch, face);
+        if (faceFactor != 1f || openFraction != 1f)
+        {
+            scratch.FaceNormal[face] = SideNormalMomentum(
+                open.NormalMomentum, in cell, cellIsLeft, faceFactor, cellScale, openFraction, faceArea, openArea);
+        }
+    }
+
+    /// <summary>
+    ///     Gets the normal momentum rate of one side of a face with an open part, in newtons.
+    /// </summary>
+    /// <param name="open">The normal momentum flux <c>O</c> of the open part, in pascals.</param>
+    /// <param name="cell">The side's own cell, which gives <c>p_i</c> and the wall flux <c>W_i</c>.</param>
+    /// <param name="cellIsLeft"><see langword="true" /> if the cell is on the lower-coordinate side.</param>
+    /// <param name="faceFactor">The face factor <c>k</c>, in (0, 1].</param>
+    /// <param name="cellScale">The open fraction <c>s_i</c> of the cell, in (0, 1].</param>
+    /// <param name="openFraction">The open fraction <c>o = min(s_a, s_b)</c> of the face.</param>
+    /// <param name="faceArea">The area <c>A</c> of the full face.</param>
+    /// <param name="openArea">The open area <c>A_o = (k·o)·A</c>, as the caller gives it to <see cref="Store" />.</param>
+    /// <remarks>
+    ///     <para>
+    ///         For <c>o &lt; 1</c> the rate is <c>p_i·A + (W_i − p_i)·A_w,i + (O − p_i)·A_o</c>, added left to right,
+    ///         with <c>A_w,i = ((1 − k)·s_i)·A</c>. At <c>k = 1</c> the method leaves out the wall term and does not
+    ///         solve the wall flux. The cell pushes with its own pressure on the rest of the face. That is the
+    ///         <c>p·dA</c> term of a duct that narrows, so it moves no mass. Gas at rest has <c>O = W_i = p_i</c>
+    ///         bitwise, so the two differences are 0 and the rate has the bits of <c>p_i·A</c>.
+    ///     </para>
+    ///     <para>
+    ///         For <c>o = 1</c> the rate is <see cref="SplitNormalMomentum" />, or <c>O·A</c> at <c>k = 1</c>. These are
+    ///         the bits of a chunk without occupied volume. The sweeps of the two chunks at a chunk face call this
+    ///         method with the same <c>k</c> and <c>o</c>, so a two-chunk run gives the bits of one chunk.
+    ///     </para>
+    /// </remarks>
+    internal static Newton SideNormalMomentum(
+        Pascal open, in EulerFaceState cell, bool cellIsLeft, Scalar faceFactor, Scalar cellScale,
+        Scalar openFraction, SquareMetre faceArea, SquareMetre openArea)
+    {
+        Pascal pressure = cell.Pressure;
+        if (faceFactor == 1f)
+            return openFraction == 1f ? open * faceArea : pressure * faceArea + (open - pressure) * openArea;
+
         HllcFlux.SolveWall(in cell, cellIsLeft, out EulerFaceFlux wall);
-        scratch.FaceNormal[face] = SplitNormalMomentum(open.NormalMomentum, wall.NormalMomentum, faceArea, openArea);
+        if (openFraction == 1f)
+            return SplitNormalMomentum(open, wall.NormalMomentum, faceArea, openArea);
+
+        SquareMetre wallArea = (1f - faceFactor) * cellScale * faceArea;
+        return pressure * faceArea + (wall.NormalMomentum - pressure) * wallArea + (open - pressure) * openArea;
+    }
+
+    /// <summary>
+    ///     Gets the <c>k = 1</c> rate of <see cref="SideNormalMomentum" /> for each lane, with the same operations in
+    ///     the same order, so a lane has the bits of the scalar face.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector<Newton> SideNormalMomentumLanes(
+        Vector<Pascal> open, Vector<Pascal> pressure, Vector<Scalar> openFraction, Vector<SquareMetre> faceArea,
+        Vector<SquareMetre> openArea)
+    {
+        return Vector.ConditionalSelect(
+            Vector.Equals(openFraction, Vector<Scalar>.One),
+            open * faceArea,
+            pressure * faceArea + (open - pressure) * openArea);
+    }
+
+    /// <summary>
+    ///     Loads <c>o = min(s_a, s_b)</c> for the lanes of <see cref="SolveRun{TFaces}" />. A side with
+    ///     <see langword="null" /> scales has <c>s = 1</c>, so <c>o</c> is the other side's <c>s</c>, as in
+    ///     <see cref="SolveOneSided{TFaces}" />.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector<Scalar> OpenFraction(Scalar[]? lowerScales, int lower, Scalar[]? upperScales, int upper)
+    {
+        if (lowerScales == null)
+            return new Vector<Scalar>(upperScales!, upper);
+
+        if (upperScales == null)
+            return new Vector<Scalar>(lowerScales, lower);
+
+        return Vector.Min(new Vector<Scalar>(lowerScales, lower), new Vector<Scalar>(upperScales, upper));
+    }
+
+    /// <summary>
+    ///     Gets the normal momentum rate of a cell against a wall face, in newtons: a solid voxel, the grid edge, a
+    ///     blocked face, or a neighbour without a workspace.
+    /// </summary>
+    /// <param name="wall">The wall flux <c>W_i</c> of the cell, in pascals.</param>
+    /// <param name="pressure">The cell's pressure <c>p_i</c>.</param>
+    /// <param name="cellScale">The open fraction <c>s_i</c> of the cell, in (0, 1].</param>
+    /// <param name="faceArea">The area <c>A</c> of the full face.</param>
+    /// <remarks>
+    ///     For <c>s_i &lt; 1</c> the rate is <c>p_i·A + (W_i − p_i)·(s_i·A)</c>. The wall flux acts on the gas
+    ///     cross-section of the cell, and the rest of the face carries the cell's pressure. Gas at rest has
+    ///     <c>W_i = p_i</c>, so the rate has the bits of <c>p_i·A</c>. For <c>s_i = 1</c> the rate is <c>W_i·A</c>.
+    /// </remarks>
+    internal static Newton WallNormalMomentum(Pascal wall, Pascal pressure, Scalar cellScale, SquareMetre faceArea)
+    {
+        return cellScale == 1f ? wall * faceArea : pressure * faceArea + (wall - pressure) * (cellScale * faceArea);
     }
 
     /// <summary>
@@ -1165,18 +1381,21 @@ internal static class EulerSweep
     ///     branch on the axis to read them. The tangential pair follows
     ///     <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s cyclic order: <c>(axis + 1) mod 3</c> and <c>(axis + 2) mod 3</c>.
     /// </remarks>
-    private static EulerCellRun CreateCellRun(
+    private static EulerCellRun CreateCellRun<TFaces>(
         EulerChunkWorkspace workspace, int axis, Second timeStep, TransportConfig config,
         BundleScratch scratch)
+        where TFaces : struct, IFaceScaling
     {
         EulerChunkState read = workspace.Read;
         EulerChunkState write = workspace.Write;
         return new EulerCellRun(
             axis, timeStep, config.EulerFlow.MaxVelocity, config.VoxelVolume, config.PressurePerMoleKelvin,
+            workspace.GasVolumes, workspace.PressurePerMoleKelvin,
             Momentum(read, axis), Momentum(read, (axis + 1) % 3), Momentum(read, (axis + 2) % 3), read.Energy,
             Momentum(write, axis), Momentum(write, (axis + 1) % 3), Momentum(write, (axis + 2) % 3), write.Energy,
             write.Mass, write.TotalMoles, write.HeatCapacity, write,
-            scratch.FaceNormal, workspace.RestrictedFaces ? scratch.FaceNormalUpper : scratch.FaceNormal,
+            scratch.FaceNormal,
+            TFaces.IsRestricted || TFaces.IsOccupied ? scratch.FaceNormalUpper : scratch.FaceNormal,
             scratch.FaceTangential1, scratch.FaceTangential2, scratch.FaceEnergy,
             scratch.Mass, scratch.TotalMoles, scratch.HeatCapacity, scratch.NonFiniteSpecies);
     }
@@ -1263,8 +1482,8 @@ internal static class EulerSweep
         public Newton[] FaceNormal = [];
 
         /// <summary>
-        ///     The normal momentum rate of each face, as the upper cell of the face gets it. Only a chunk with
-        ///     <see cref="EulerChunkWorkspace.RestrictedFaces" /> writes it.
+        ///     The normal momentum rate of each face, as the upper cell of the face gets it. Only
+        ///     <see cref="SolveScaledFace" /> writes it.
         /// </summary>
         public Newton[] FaceNormalUpper = [];
         public Newton[] FaceTangential1 = [];

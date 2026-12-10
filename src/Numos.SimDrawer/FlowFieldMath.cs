@@ -60,13 +60,33 @@ public static class FlowFieldMath
     }
 
     /// <summary>
+    /// Computes the mass density of one voxel of a snapshot, with the volume that its gas fills.
+    /// </summary>
+    /// <param name="snapshot">A snapshot that holds the gas channels.</param>
+    /// <param name="localIndex">The voxel index inside the chunk.</param>
+    /// <param name="config">The configuration that supplies the molar masses and the voxel volume.</param>
+    /// <returns>
+    /// The density <c>sum(n_k * M_k) / V_i</c>, with the gas volume <c>V_i</c> from
+    /// <see cref="AtmosConfig.GetGasVolume" />. A snapshot without
+    /// <see cref="AtmosChunkSnapshotFields.OccupiedVolume" /> uses the voxel volume, as
+    /// <see cref="GetDensity(GasSnapshot[], int, AtmosConfig)" /> does. A solid voxel has gas volume 0 and no gas, so
+    /// it gets NaN.
+    /// </returns>
+    public static KilogramPerCubicMetre GetDensity(in AtmosChunkSnapshot snapshot, int localIndex, AtmosConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return GetDensity(snapshot.Gases, localIndex, config, config.GetGasVolume(in snapshot, localIndex));
+    }
+
+    /// <summary>
     /// Computes the mass density of every voxel of a chunk.
     /// </summary>
     /// <param name="snapshot">A snapshot that holds the voxel classification and the gas channels.</param>
     /// <param name="config">The configuration that supplies the molar masses and the voxel volume.</param>
     /// <param name="destination">Receives one value per voxel. It must hold at least that many entries.</param>
     /// <remarks>
-    /// A solid or void voxel gets NaN. A snapshot without gas channels gives NaN everywhere.
+    /// Each voxel divides by its gas volume, as <see cref="GetDensity(in AtmosChunkSnapshot, int, AtmosConfig)" />
+    /// does. A solid or void voxel gets NaN. A snapshot without gas channels gives NaN everywhere.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="destination" /> is too short.</exception>
     public static void ComputeDensity(
@@ -86,7 +106,6 @@ public static class FlowFieldMath
             return;
         }
 
-        CubicMetre volume = config.GetVoxelVolume();
         Span<KilogramPerMole> molarMasses = gases.Length <= MolarMassStackLimit
             ? stackalloc KilogramPerMole[MolarMassStackLimit]
             : new KilogramPerMole[gases.Length];
@@ -94,12 +113,16 @@ public static class FlowFieldMath
         for (int gas = 0; gas < gases.Length; gas++)
             molarMasses[gas] = config.GetMolarMass(gases[gas].GasId);
 
+        CubicMetre voxelVolume = config.GetVoxelVolume();
+        CubicMetre minimumGasVolume = config.GetMinimumGasVolume();
         for (int index = 0; index < voxelCount; index++)
         {
             int room = snapshot.VoxelRoomMap[index];
             destination[index] = room == VoxelClassification.RoomSolid || room == VoxelClassification.RoomVoid
                 ? float.NaN
-                : GetDensity(gases, index, molarMasses, volume);
+                : GetDensity(
+                    gases, index, molarMasses,
+                    AtmosConfigSnapshot.GetGasVolume(voxelVolume, minimumGasVolume, in snapshot, index));
         }
     }
 

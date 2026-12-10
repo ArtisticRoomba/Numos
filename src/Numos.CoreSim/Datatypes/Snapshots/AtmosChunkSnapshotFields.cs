@@ -43,8 +43,12 @@ public enum AtmosChunkSnapshotFields
     /// </summary>
     Permeability = 1 << 7,
     /// <summary>
+    ///     Selects the host and stage occupied volumes of each voxel.
+    /// </summary>
+    OccupiedVolume = 1 << 8,
+    /// <summary>
     ///     Selects every detached field.
     /// </summary>
     All = Pressure | Temperature | Gases | VoxelClassification | TotalHeatCapacity | SolverArrays | BlockedFaces |
-          Permeability
+          Permeability | OccupiedVolume
 }

@@ -100,7 +100,9 @@ internal static class EulerMixture
     /// <param name="momentumY">Momentum along Y.</param>
     /// <param name="momentumZ">Momentum along Z.</param>
     /// <param name="totalEnergy">The internal energy plus the kinetic energy.</param>
-    /// <param name="volume">The voxel volume.</param>
+    /// <param name="volume">
+    ///     The gas volume of the voxel, which occupied volume makes smaller than the voxel volume.
+    /// </param>
     /// <param name="pressurePerMoleKelvin">
     ///     <c>R / V</c>, so the pressure is the same expression as
     ///     <see cref="VoxelPressure.Calculate(TransportConfig, Mole, Kelvin)" /> and agrees bitwise with each pressure

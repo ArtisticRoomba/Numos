@@ -428,6 +428,20 @@ internal static partial class AtmosReplayCodec
         return displacement;
     }
 
+    private static void WriteGasVolumeMode(BinaryWriter writer, GasVolumeMode value)
+    {
+        writer.Write((byte)value);
+    }
+
+    private static GasVolumeMode ReadGasVolumeMode(BinaryReader reader)
+    {
+        var mode = (GasVolumeMode)reader.ReadByte();
+        if (mode is not (GasVolumeMode.Compress or GasVolumeMode.Displace or GasVolumeMode.Delete))
+            throw new InvalidDataException($"A gas volume operation has unknown mode {(byte)mode}.");
+
+        return mode;
+    }
+
     private static void WriteVoxelFaces(BinaryWriter writer, VoxelFaces value)
     {
         writer.Write((byte)value);
