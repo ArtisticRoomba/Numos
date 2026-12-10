@@ -122,7 +122,8 @@ public sealed partial class WorkbenchSession
     /// </returns>
     /// <remarks>
     ///     The removal also discards members that tools cannot edit, such as a list of reactions.
-    ///     <see cref="ResetConfiguration" /> keeps those.
+    ///     <see cref="ResetConfiguration" /> and <see cref="AtmosConfigEditor.ResetSolverConfigurationMembers" /> keep
+    ///     those.
     /// </remarks>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new configuration.</exception>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
@@ -322,28 +323,6 @@ public sealed partial class WorkbenchSession
     private static void ResetSolverConfigurations(List<IAtmosSolverConfiguration> entries)
     {
         for (int index = entries.Count - 1; index >= 0; index--)
-        {
-            var entry = entries[index];
-            if (!ConfigurationTypes.TryGetMembers(entry.Key, out var members))
-                continue;
-
-            if (members.All(member => member.WithValue is not null))
-            {
-                entries.RemoveAt(index);
-                continue;
-            }
-
-            if (!ConfigurationTypes.TryCreateDefault(entry.Key, out var defaults))
-                continue;
-
-            object reset = entry;
-            foreach (var member in members)
-            {
-                if (member.WithValue is { } withValue)
-                    reset = withValue(reset, member.GetValue(defaults));
-            }
-
-            entries[index] = (IAtmosSolverConfiguration)reset;
-        }
+            AtmosConfigEditor.ResetEntry(entries, index);
     }
 }

@@ -977,7 +977,7 @@ public partial class SimulationViewer
 
     private void ResetSolverConfiguration(string key, string title)
     {
-        if (_document.ConfigDraft.Value is not { } config || !AtmosConfigEditor.ResetSolverConfiguration(config, key))
+        if (_document.ConfigDraft.Value is not { } config || !AtmosConfigEditor.ResetSolverConfigurationMembers(config, key))
             return;
 
         string prefix = key + "/";

@@ -216,6 +216,65 @@ public sealed partial class WorkbenchConfigValueTests
         });
     }
 
+    /// <summary>
+    ///     A section reset keeps the list that tools cannot edit. Removing the entry instead dropped the reaction list
+    ///     of gas-reactions, so hydrogen stopped burning after a reset in the viewer.
+    /// </summary>
+    [Test]
+    public void ResetSolverConfigurationMembers_KeepsListsAndResetsScalars()
+    {
+        var config = new AtmosConfig();
+        config.SolverConfigurations.Add(new FireConfig { Spread = 0.5f, Fuels = [1, 2] });
+
+        bool reset = AtmosConfigEditor.ResetSolverConfigurationMembers(config, FireKey);
+
+        var fire = config.SolverConfigurations.OfType<FireConfig>().Single();
+        Assert.Multiple(() =>
+        {
+            Assert.That(reset, Is.True);
+            Assert.That(fire.Spread, Is.EqualTo(0.25f));
+            Assert.That(fire.Fuels, Is.EqualTo(new[] { 1, 2 }));
+            Assert.That(AtmosConfigEditor.DiffersFromDefault(config, FireKey), Is.False);
+        });
+    }
+
+    [Test]
+    public void ResetSolverConfigurationMembers_RemovesAFullyEditableEntry()
+    {
+        var config = new AtmosConfig();
+        config.SolverConfigurations.Add(new WindConfig { Speed = 3f });
+
+        bool reset = AtmosConfigEditor.ResetSolverConfigurationMembers(config, WindKey);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reset, Is.True);
+            Assert.That(config.SolverConfigurations.Any(entry => entry.Key == WindKey), Is.False);
+            Assert.That(AtmosConfigEditor.DiffersFromDefault(config, WindKey), Is.False);
+        });
+    }
+
+    [Test]
+    public void ResetSolverConfigurationMembers_ChangesNothingWithoutAnEntryOrAtTheDefaults()
+    {
+        var config = new AtmosConfig();
+        var fire = new FireConfig { Fuels = [3] };
+        config.SolverConfigurations.Add(fire);
+
+        bool missing = AtmosConfigEditor.ResetSolverConfigurationMembers(config, WindKey);
+        bool atDefaults = AtmosConfigEditor.ResetSolverConfigurationMembers(config, FireKey);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(missing, Is.False);
+            Assert.That(atDefaults, Is.False);
+            Assert.That(config.SolverConfigurations, Has.Count.EqualTo(1));
+            Assert.That(config.SolverConfigurations[0], Is.SameAs(fire));
+            Assert.That(AtmosConfigEditor.DiffersFromDefault(config, WindKey), Is.False);
+            Assert.That(AtmosConfigEditor.DiffersFromDefault(config, FireKey), Is.False);
+        });
+    }
+
     [Test]
     public void GasComponents_AddSetAndRemoveByKey()
     {

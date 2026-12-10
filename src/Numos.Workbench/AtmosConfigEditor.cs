@@ -165,6 +165,7 @@ public static class AtmosConfigEditor
     /// <returns><see langword="true" /> when the configuration held an entry.</returns>
     /// <remarks>
     ///     The removal also discards members that tools cannot edit, such as a list of reactions.
+    ///     <see cref="ResetSolverConfigurationMembers" /> keeps those.
     /// </remarks>
     public static bool ResetSolverConfiguration(AtmosConfig config, string key)
     {
@@ -172,6 +173,120 @@ public static class AtmosConfigEditor
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         return config.SolverConfigurations.RemoveAll(entry => entry.Key == key) > 0;
     }
+
+    /// <summary>
+    ///     Resets the members that tools can edit in the solver configuration entry with a key, and keeps the members
+    ///     that tools cannot edit, such as a list of reactions.
+    /// </summary>
+    /// <param name="config">The configuration to change.</param>
+    /// <param name="key">The solver configuration key.</param>
+    /// <returns>
+    ///     <see langword="true" /> when the configuration changed. The method returns <see langword="false" /> and
+    ///     changes nothing when the configuration holds no entry with <paramref name="key" />, or when the editable
+    ///     members already hold their default values.
+    /// </returns>
+    /// <remarks>
+    ///     <para>
+    ///         The method removes the entry if tools can edit all its members, so the stages that read it use their
+    ///         defaults. Otherwise it replaces the entry with a copy whose editable members hold the values of the
+    ///         registered default. It also removes an entry whose key has no registered type or no default value.
+    ///     </para>
+    ///     <para>
+    ///         After the call, <see cref="DiffersFromDefault" /> is <see langword="false" /> for
+    ///         <paramref name="key" />.
+    ///     </para>
+    /// </remarks>
+    public static bool ResetSolverConfigurationMembers(AtmosConfig config, string key)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var entries = config.SolverConfigurations;
+        int index = entries.FindIndex(entry => entry.Key == key);
+        if (index < 0)
+            return false;
+
+        switch (ResetEntry(entries, index))
+        {
+            case EntryReset.Unregistered:
+                entries.RemoveAt(index);
+                return true;
+            case EntryReset.Unchanged:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    /// <summary>
+    ///     Removes the entry at <paramref name="index" /> if tools can edit all its members. Otherwise replaces it
+    ///     with a copy whose editable members hold the registered default values.
+    /// </summary>
+    /// <remarks>
+    ///     An entry whose key has no registered members, or no default when a member is read-only, stays as it is.
+    /// </remarks>
+    internal static EntryReset ResetEntry(List<IAtmosSolverConfiguration> entries, int index)
+    {
+        var entry = entries[index];
+        if (!ConfigurationTypes.TryGetMembers(entry.Key, out var members))
+            return EntryReset.Unregistered;
+
+        if (members.All(IsToolWritable))
+        {
+            entries.RemoveAt(index);
+            return EntryReset.Removed;
+        }
+
+        if (!ConfigurationTypes.TryCreateDefault(entry.Key, out var defaults))
+            return EntryReset.Unregistered;
+
+        object reset = entry;
+        bool changed = false;
+        foreach (var member in members)
+        {
+            object? value = member.GetValue(defaults);
+            if (member.WithValue is { } withValue && !Equals(member.GetValue(entry), value))
+            {
+                reset = withValue(reset, value);
+                changed = true;
+            }
+        }
+
+        if (!changed)
+            return EntryReset.Unchanged;
+
+        entries[index] = (IAtmosSolverConfiguration)reset;
+        return EntryReset.Reset;
+    }
+
+    /// <summary>
+    ///     Gets the outcome of <see cref="ResetEntry" />.
+    /// </summary>
+    internal enum EntryReset
+    {
+        /// <summary>
+        ///     The key has no registered members or default, and the entry stays.
+        /// </summary>
+        Unregistered,
+
+        /// <summary>
+        ///     Tools can edit every member, so the entry is gone.
+        /// </summary>
+        Removed,
+
+        /// <summary>
+        ///     The entry is a copy with the editable members at their defaults.
+        /// </summary>
+        Reset,
+
+        /// <summary>
+        ///     The editable members already held their defaults, and the entry stays.
+        /// </summary>
+        Unchanged,
+    }
+
+    // The generator gives a member of a type built from data a copy function and never a writer, so CanWrite is
+    // false on every member of a generated solver configuration.
+    private static bool IsToolWritable(AtmosStateMember member) => member.CanWrite || member.WithValue is not null;
 
     /// <summary>
     ///     Gets <see langword="true" /> if a configuration holds an entry for a solver configuration key that a tool
@@ -197,7 +312,7 @@ public static class AtmosConfigEditor
 
         foreach (var member in members)
         {
-            if ((member.CanWrite || member.WithValue is not null) &&
+            if (IsToolWritable(member) &&
                 !Equals(member.GetValue(present), member.GetValue(defaults)))
                 return true;
         }
