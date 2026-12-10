@@ -41,6 +41,15 @@ public partial class SimulationViewer : IDisposable
     private readonly HashSet<VoxelAddress> _paintedCells = [];
     private readonly HashSet<VoxelAddress> _selectedCells = [];
     private readonly HashSet<Int3> _liveChunkPositions = [];
+    private readonly NormalRanges _normalRanges = new();
+    private readonly VoxelRates _voxelRates = new();
+
+    /// <summary>
+    ///     The tick pattern offset of each rate tape, by <see cref="NormalRangeQuantity" />. A tape keeps its offset
+    ///     when its speed changes, so the ticks do not jump.
+    /// </summary>
+    private readonly float[] _rateTapePhases = new float[3];
+
     private readonly UiTextDump? _uiTextDump = UiTextDump.FromEnvironment();
 
     /// <summary>
@@ -120,6 +129,7 @@ public partial class SimulationViewer : IDisposable
     private bool _showSliceViewport = true;
 
     private bool _showViewportBranding = true;
+    private bool _animateRateBars = true;
 
     /// <summary>
     ///     The frame entry of the simulation being presented. <see cref="RenderSimulationViewports" /> points it at
@@ -1174,7 +1184,7 @@ public partial class SimulationViewer : IDisposable
 
     private SliceRenderOptions GetSliceRenderOptions()
     {
-        return new SliceRenderOptions(_highlights);
+        return new SliceRenderOptions(_highlights, _drawData?.InvalidCellCount > 0);
     }
 
     private Render3DStyleOptions Get3DRenderStyleOptions()

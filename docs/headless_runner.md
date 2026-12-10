@@ -428,14 +428,21 @@ contain commas or quotes. A voxel outside every chunk reads as NaN.
 
 `renderSlice` colors every voxel of a slice with a SimDrawer visualization, so the picture matches the viewer. The
 `visualization` is a visualization id such as `pressure` (the default), `temperature`, `voxel-classification`, or
-`permeability`. `permeability` colors air voxels on a fixed 0 to 1 range.
-`scale` is the pixel size of one voxel. `levels` is the number of color steps (default 256).
+`permeability`. `temperature` uses a blackbody ramp from black through dark red, orange and yellow to white.
+`permeability` colors air voxels from dark gray to pale blue-gray on a fixed 0 to 1 range. `scale` is the pixel size of
+one voxel. `levels` is the number of color steps (default 256).
+
+`renderSlice` draws a voxel whose value is NaN or infinite in the error color, #F28B82. With a fixed `range`, a value
+outside it gets the color of the nearer end. A visualization leaves out the voxels of a chunk that has no data for a
+field it needs, such as velocity.
 
 The flow visualizations are `density`, `velocity-x`, `velocity-y`, `velocity-z`, and `schlieren`. `density` uses a
-sequential color ramp. The velocity components use a blue, white, and red ramp, and the automatic range is symmetric
-around 0. `schlieren` is grayscale, with white for no gradient and black for the steepest gradient. Its range maximum
-is `g_ref`, and its automatic range is 0 to the largest gradient in the slice. Pass `schlierenReference` or `range` to
-fix it, which keeps one scale across frames.
+sequential color ramp. The velocity components use a brown, white, and teal ramp, and the automatic range is symmetric
+around 0. For these maps, the builder adds one to an even `levels`, so 0 gets white on a symmetric range.
+
+`schlieren` is grayscale, with white for no gradient and black for the steepest gradient. Its range maximum is `g_ref`,
+and its automatic range is 0 to the largest gradient in the slice. Pass `schlierenReference` or `range` to fix it, which
+keeps one scale across frames. Schlieren always starts at 0 and does not use the `min` of `range`.
 
 By default, the color range spans the finite values of the air voxels in the slice. Solid and void voxels do not count.
 Pass `range` as `{min, max}` to fix it. The response reports the range used. The image has `u` left to right and `v`

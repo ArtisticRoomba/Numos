@@ -564,7 +564,7 @@ public partial class SimulationViewer
                 ImGui.TableSetColumnIndex(0);
                 ImGuiExtensions.TextRightAligned(gasId.ToString(CultureInfo.InvariantCulture));
 
-                // Same mapping as the gas makeup bar, so a colour means the same gas in every panel.
+                // ColorForGasId also colours the viewport, Legend and makeup bar, so each gas has one colour.
                 ImGui.TableSetColumnIndex(1);
                 ImGuiExtensions.ColorSwatch(GetGasColor(gasId), swatchSize);
 

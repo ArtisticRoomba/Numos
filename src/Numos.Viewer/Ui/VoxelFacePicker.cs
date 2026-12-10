@@ -300,7 +300,7 @@ internal static class VoxelFacePicker
 
     /// <summary>
     ///     Draws what Paint Faces would do to a voxel: a small net of the mask now, an arrow, a small net of the mask
-    ///     after, and a text line with both masks. The faces that change have a caution outline in the second net.
+    ///     after, and a text line with both masks. The faces that change have a dashed focus outline in the second net.
     /// </summary>
     /// <param name="now">The voxel's own mask.</param>
     /// <param name="draft">The tool's faces.</param>
@@ -699,7 +699,7 @@ internal static class VoxelFacePicker
     /// <summary>
     ///     Draws a small net with no labels. A cell in <paramref name="full" /> has the pane colour. A cell in
     ///     <paramref name="half" /> only has it in its lower-right half. A cell in <paramref name="changed" /> gets a
-    ///     caution outline, and a cell in <paramref name="outlined" /> a pane-colour outline. With
+    ///     dashed focus outline, and a cell in <paramref name="outlined" /> a pane-colour outline. With
     ///     <paramref name="borders" />, the other cells that are not full get a control outline.
     /// </summary>
     private static void DrawSmallNet(
@@ -716,7 +716,7 @@ internal static class VoxelFacePicker
         uint pane = ImGui.ColorConvertFloat4ToU32(Pane);
         uint open = ImGui.GetColorU32(ImGuiCol.FrameBg);
         uint outline = ImGui.ColorConvertFloat4ToU32(ViewerTheme.ControlOutline);
-        uint caution = ImGui.ColorConvertFloat4ToU32(ViewerTheme.Caution);
+        uint focus = ImGui.ColorConvertFloat4ToU32(ViewerTheme.Focus);
         foreach (var (face, _, column, row) in Net)
         {
             var min = origin + new Vector2(column, row) * (cell + gap);
@@ -727,7 +727,7 @@ internal static class VoxelFacePicker
                 draw.AddTriangleFilled(new Vector2(max.X, min.Y), max, new Vector2(min.X, max.Y), pane);
 
             if ((changed & face) != 0)
-                draw.AddRect(min, max, caution);
+                DrawDashedRect(draw, min, max, focus, 2f, 2f);
             else if ((outlined & face) != 0)
                 draw.AddRect(min, max, pane);
             else if (borders && !filled)

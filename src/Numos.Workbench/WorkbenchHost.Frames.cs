@@ -11,6 +11,7 @@ namespace Numos.Workbench;
 public sealed partial class WorkbenchHost
 {
     private const double RealtimeWindowSeconds = 0.5;
+    private const double GasTotalIntervalSeconds = 0.5;
 
     private string? _busyLabel;
     private double? _busyProgress;
@@ -26,7 +27,8 @@ public sealed partial class WorkbenchHost
             return;
 
         var fields = (AtmosChunkSnapshotFields)Volatile.Read(ref _requestedFields);
-        Interlocked.Exchange(ref _frame, BuildFrame(fields));
+        bool gasTotals = Volatile.Read(ref _requestedGasTotals);
+        Interlocked.Exchange(ref _frame, BuildFrame(fields, gasTotals));
     }
 
     private void BeginBusy(string label)
@@ -92,7 +94,7 @@ public sealed partial class WorkbenchHost
         _windowTick = world.TickCount;
     }
 
-    private WorkbenchFrame BuildFrame(AtmosChunkSnapshotFields fields)
+    private WorkbenchFrame BuildFrame(AtmosChunkSnapshotFields fields, bool gasTotals)
     {
         var session = _session;
         var world = session.World;
@@ -172,7 +174,7 @@ public sealed partial class WorkbenchHost
             TickRate = world.TickRate,
             RealtimeFactor = _running ? _realtimeFactor : 0d,
             ActiveSimulationId = session.ActiveSimulationId,
-            SimulationCollectionRevision = BuildSimulations(world, fields),
+            SimulationCollectionRevision = BuildSimulations(world, fields, gasTotals),
             LinkSetRevision = cache.LinkSetRevision,
             TopologyVersion = world.TopologyVersion,
             ActiveLinkCount = world.ActiveLinkCount,
@@ -203,7 +205,7 @@ public sealed partial class WorkbenchHost
     /// <summary>
     ///     Refreshes <see cref="FrameCache.SimulationFrames" /> and returns the simulation collection revision.
     /// </summary>
-    private long BuildSimulations(AtmosWorld world, AtmosChunkSnapshotFields fields)
+    private long BuildSimulations(AtmosWorld world, AtmosChunkSnapshotFields fields, bool gasTotals)
     {
         var cache = _cache;
         if (world.TryGetSimulations(cache.SimulationRevision, out long revision, out AtmosSimulation[] simulations))
@@ -213,6 +215,24 @@ public sealed partial class WorkbenchHost
             var live = simulations.Select(static simulation => simulation.Id).ToHashSet();
             foreach (var stale in cache.Simulations.Keys.Where(id => !live.Contains(id)).ToArray())
                 cache.Simulations.Remove(stale);
+
+            foreach (var stale in cache.GasTotals.Keys.Where(id => !live.Contains(id)).ToArray())
+                cache.GasTotals.Remove(stale);
+        }
+
+        bool gasTotalsDue = false;
+        if (!gasTotals)
+        {
+            cache.GasTotals.Clear();
+            cache.GasTotalTimestamp = null;
+        }
+        else
+        {
+            long now = _clock();
+            gasTotalsDue = cache.GasTotalTimestamp is not { } last ||
+                           now - last >= (long)(GasTotalIntervalSeconds * Stopwatch.Frequency);
+            if (gasTotalsDue)
+                cache.GasTotalTimestamp = now;
         }
 
         var previous = cache.SimulationFrames;
@@ -220,7 +240,10 @@ public sealed partial class WorkbenchHost
         bool reused = previous.Count == frames.Length;
         for (int index = 0; index < frames.Length; index++)
         {
-            frames[index] = BuildSimulation(cache.SimulationObjects[index], fields);
+            var simulation = cache.SimulationObjects[index];
+            // A simulation with no total yet sums at once, so a new one does not wait for the interval.
+            bool sumGas = gasTotals && (gasTotalsDue || !cache.GasTotals.ContainsKey(simulation.Id));
+            frames[index] = BuildSimulation(simulation, fields, gasTotals, sumGas);
             reused = reused && ReferenceEquals(frames[index], previous[index]);
         }
 
@@ -230,7 +253,11 @@ public sealed partial class WorkbenchHost
         return revision;
     }
 
-    private WorkbenchSimulationFrame BuildSimulation(AtmosSimulation simulation, AtmosChunkSnapshotFields fields)
+    private WorkbenchSimulationFrame BuildSimulation(
+        AtmosSimulation simulation,
+        AtmosChunkSnapshotFields fields,
+        bool gasTotals,
+        bool sumGas)
     {
         if (!_cache.Simulations.TryGetValue(simulation.Id, out var cache) ||
             !ReferenceEquals(cache.Simulation, simulation))
@@ -249,6 +276,9 @@ public sealed partial class WorkbenchHost
             cache.ChunkRevision = chunkRevision;
             cache.Handles = handles;
         }
+
+        if (sumGas)
+            fields |= AtmosChunkSnapshotFields.Gases;
 
         var map = cache.Snapshots;
         var requests = new AtmosChunkSnapshotRequest[cache.Handles.Length];
@@ -282,6 +312,21 @@ public sealed partial class WorkbenchHost
         if (cache.Frame?.StageDiagnostics is { } previous && previous.SequenceEqual(diagnostics))
             diagnostics = previous;
 
+        WorkbenchGasTotal? gasTotal = null;
+        if (gasTotals)
+        {
+            if (!_cache.GasTotals.TryGetValue(simulation.Id, out var totals))
+            {
+                totals = new GasTotalCache();
+                _cache.GasTotals[simulation.Id] = totals;
+            }
+
+            if (sumGas)
+                totals.Total = SumGas(totals, map, batch.TickCount);
+
+            gasTotal = totals.Total;
+        }
+
         var frame = new WorkbenchSimulationFrame
         {
             Id = simulation.Id,
@@ -291,7 +336,8 @@ public sealed partial class WorkbenchHost
             ChunkHandles = cache.Handles,
             Snapshots = map,
             SnapshotTickCount = batch.TickCount,
-            StageDiagnostics = diagnostics
+            StageDiagnostics = diagnostics,
+            GasTotal = gasTotal
         };
 
         if (cache.Frame != null && cache.Frame.Equals(frame))
@@ -299,6 +345,52 @@ public sealed partial class WorkbenchHost
 
         cache.Frame = frame;
         return frame;
+    }
+
+    /// <summary>
+    ///     Sums the gas in every chunk of <paramref name="map" />, which must hold gas fields. Only a chunk whose
+    ///     version moved since the last sum is summed again.
+    /// </summary>
+    private static WorkbenchGasTotal SumGas(
+        GasTotalCache totals,
+        ImmutableDictionary<Int3, AtmosChunkSnapshot> map,
+        long tickCount)
+    {
+        var chunks = totals.Chunks;
+        if (chunks.Count > 0)
+        {
+            foreach (var stale in chunks.Keys.Where(position => !map.ContainsKey(position)).ToArray())
+                chunks.Remove(stale);
+        }
+
+        double moles = 0d;
+        foreach ((Int3 position, AtmosChunkSnapshot snapshot) in map)
+        {
+            if (!chunks.TryGetValue(position, out var chunk) || chunk.Version != snapshot.Version)
+            {
+                chunk = (snapshot.Version, SumChunkMoles(snapshot));
+                chunks[position] = chunk;
+            }
+
+            moles += chunk.Moles;
+        }
+
+        return new WorkbenchGasTotal(moles, tickCount);
+    }
+
+    internal static double SumChunkMoles(AtmosChunkSnapshot snapshot)
+    {
+        double total = 0d;
+        foreach (var gas in snapshot.Gases)
+        {
+            foreach (float moles in gas.Moles)
+            {
+                if (GasAmounts.IsValidGasAmount(moles))
+                    total += moles;
+            }
+        }
+
+        return total;
     }
 
     private WorkbenchTimelineFrame BuildTimeline()
@@ -373,6 +465,20 @@ public sealed partial class WorkbenchHost
         public WorkbenchTimelineFrame? Timeline { get; set; }
 
         /// <summary>
+        ///     The gas totals by simulation. Empty while no request asks for totals.
+        /// </summary>
+        /// <remarks>
+        ///     <see cref="ResetWorldState" /> drops the totals, so the first frame after a timeline move sums the
+        ///     restored state at once instead of publishing the total of the state it left.
+        /// </remarks>
+        public Dictionary<AtmosSimulationId, GasTotalCache> GasTotals { get; } = [];
+
+        /// <summary>
+        ///     The clock reading when the last interval started, or <see langword="null" /> before the first sum.
+        /// </summary>
+        public long? GasTotalTimestamp { get; set; }
+
+        /// <summary>
         ///     Forgets the simulations, chunks, link sets, and checkpoints, which a timeline move can replace.
         /// </summary>
         public void ResetWorldState()
@@ -383,6 +489,9 @@ public sealed partial class WorkbenchHost
             Simulations.Clear();
             Checkpoints = [];
             BranchKey = null;
+            // A restored chunk can reuse a version with different gas in it, so its cached sum cannot be trusted.
+            GasTotals.Clear();
+            GasTotalTimestamp = null;
         }
     }
 
@@ -394,5 +503,11 @@ public sealed partial class WorkbenchHost
         public ImmutableDictionary<Int3, AtmosChunkSnapshot> Snapshots { get; set; } =
             ImmutableDictionary<Int3, AtmosChunkSnapshot>.Empty;
         public WorkbenchSimulationFrame? Frame { get; set; }
+    }
+
+    private sealed class GasTotalCache
+    {
+        public WorkbenchGasTotal? Total { get; set; }
+        public Dictionary<Int3, (AtmosChunkVersion Version, double Moles)> Chunks { get; } = [];
     }
 }

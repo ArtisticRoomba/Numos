@@ -381,6 +381,29 @@ public enum VisualizationCellDomain
 }
 
 /// <summary>
+///     Describes how a mapped voxel value relates to the visualization range.
+/// </summary>
+public enum VisualizationValueState : byte
+{
+    /// <summary>
+    ///     The value lies in the range, or the visualization does not report a state.
+    /// </summary>
+    Normal,
+    /// <summary>
+    ///     The value is NaN or infinite. The voxel has the <see cref="VisualizationRegistry.InvalidColor" />.
+    /// </summary>
+    Invalid,
+    /// <summary>
+    ///     The value is above the range maximum. The voxel has the color of the maximum.
+    /// </summary>
+    AboveRange,
+    /// <summary>
+    ///     The value is below the range minimum. The voxel has the color of the minimum.
+    /// </summary>
+    BelowRange
+}
+
+/// <summary>
 ///     Extensible policy that maps simulation values to visibility and color.
 /// </summary>
 public interface IVisualizationMethod
@@ -404,6 +427,11 @@ public interface IVisualizationMethod
     ///     Expensive source fields that must be summarized while mapping every voxel.
     ///     Defaults to all fields, so a custom visualization that does not override this always gets what it reads.
     /// </summary>
+    /// <remarks>
+    ///     When a chunk has no velocity, density, density gradient or permeability for a field named here, the builder
+    ///     hides the voxels of the chunk and sets <see cref="ChunkDrawData.HasMissingData" />. With the default
+    ///     <see cref="VisualizationDataRequirements.All" /> the builder hides nothing, and a missing field reads NaN.
+    /// </remarks>
     VisualizationDataRequirements RequiredData => VisualizationDataRequirements.All;
 
     /// <summary>
@@ -429,6 +457,23 @@ public interface IVisualizationMethod
     ///     mutable state.
     /// </remarks>
     bool TryGetColor(in VoxelSample sample, out ColorRgba color);
+
+    /// <summary>
+    ///     Attempts to map a voxel sample to a display color, and reports how the value relates to the range.
+    /// </summary>
+    /// <param name="sample">Source voxel sample.</param>
+    /// <param name="color">Mapped color.</param>
+    /// <param name="state">The state of the mapped value.</param>
+    /// <returns>Whether the voxel should be visible.</returns>
+    /// <remarks>
+    ///     The default calls <see cref="TryGetColor(in VoxelSample, out ColorRgba)" /> and reports
+    ///     <see cref="VisualizationValueState.Normal" />. The builder calls this overload, from several threads.
+    /// </remarks>
+    bool TryGetColor(in VoxelSample sample, out ColorRgba color, out VisualizationValueState state)
+    {
+        state = VisualizationValueState.Normal;
+        return TryGetColor(in sample, out color);
+    }
 
     /// <summary>
     ///     Creates a legend for the active gas IDs.
@@ -461,6 +506,12 @@ public sealed class VisualizationRegistry
 
     private readonly List<IVisualizationMethod> _methods = [];
     private readonly ReadOnlyCollection<IVisualizationMethod> _readOnlyMethods;
+
+    /// <summary>
+    ///     Gets the color of a voxel whose value is NaN or infinite (<see cref="VisualizationValueState.Invalid" />),
+    ///     #F28B82.
+    /// </summary>
+    public static ColorRgba InvalidColor { get; } = Hex(0xF28B82);
 
     /// <summary>
     ///     Creates an empty visualization registry.
@@ -527,37 +578,37 @@ public sealed class VisualizationRegistry
         ArgumentNullException.ThrowIfNull(config);
 
         var registry = new VisualizationRegistry();
-        registry.Register(new ThreeStopVisualization(
+        registry.Register(new GradientVisualization(
             BuiltInVisualizationIds.Temperature,
             "Temperature",
             "K",
             VisualizationDataRequirements.Temperature,
-            (new ColorRgba(0f, 0f, 1f), new ColorRgba(1f, 1f, 0f), new ColorRgba(1f, 0f, 0f)),
+            [Hex(0x000000), Hex(0x5C0B0B), Hex(0xC2410C), Hex(0xF2B43A), Hex(0xFFFFFF)],
             static (in VoxelSample sample) => sample.Temperature));
 
         registry.Register(new PressureVisualization());
         registry.Register(new GasCompositionVisualization(config));
         registry.Register(new ActiveOnlyVisualization());
         registry.Register(new VoxelClassificationVisualization());
-        registry.Register(new ThreeStopVisualization(
+        registry.Register(new GradientVisualization(
             BuiltInVisualizationIds.Speed,
             "Speed",
             "m/s",
             VisualizationDataRequirements.Velocity,
-            (new ColorRgba(0.05f, 0.05f, 0.12f), new ColorRgba(0.2f, 0.6f, 1f), new ColorRgba(1f, 1f, 1f)),
+            [new ColorRgba(0.05f, 0.05f, 0.12f), new ColorRgba(0.2f, 0.6f, 1f), new ColorRgba(1f, 1f, 1f)],
             static (in VoxelSample sample) => sample.Speed));
 
-        registry.Register(new ThreeStopVisualization(
+        registry.Register(new GradientVisualization(
             BuiltInVisualizationIds.Density,
             "Density",
             "kg/m³",
             VisualizationDataRequirements.Density,
-            (new ColorRgba(0.05f, 0.03f, 0.25f), new ColorRgba(0.1f, 0.65f, 0.55f), new ColorRgba(1f, 0.95f, 0.45f)),
+            [new ColorRgba(0.05f, 0.03f, 0.25f), new ColorRgba(0.1f, 0.65f, 0.55f), new ColorRgba(1f, 0.95f, 0.45f)],
             static (in VoxelSample sample) => sample.Density,
             mappingRevision: () => DensityMappingRevision(config)));
 
-        // The automatic range is symmetric, but a manual range can be lopsided. Zero maps to the middle color only
-        // when the range is symmetric.
+        // The automatic range is symmetric and the builder rounds an even level count up to an odd one, so zero
+        // gets the white middle stop. A manual range can be lopsided, and then zero lands off the middle.
         registry.Register(CreateVelocityComponent(
             BuiltInVisualizationIds.VelocityX,
             "Velocity X",
@@ -577,12 +628,12 @@ public sealed class VisualizationRegistry
             static (in VoxelSample sample) => sample.VelocityZ));
 
         registry.Register(new SchlierenVisualization(config));
-        registry.Register(new ThreeStopVisualization(
+        registry.Register(new GradientVisualization(
             BuiltInVisualizationIds.Permeability,
             "Permeability",
             "",
             VisualizationDataRequirements.Permeability,
-            (new ColorRgba(0.45f, 0.08f, 0.1f), new ColorRgba(0.95f, 0.6f, 0.2f), new ColorRgba(0.85f, 0.9f, 0.95f)),
+            [Hex(0x2A2F36), Hex(0x6E7F91), Hex(0xD9E6F2)],
             static (in VoxelSample sample) => sample.Permeability,
             VisualizationRangeSource.UnitInterval,
             new VisualizationRange(0f, 1f)));
@@ -590,11 +641,9 @@ public sealed class VisualizationRegistry
         return registry;
     }
 
+    // The value must be finite.
     private static float Normalize(float value, VisualizationRange range)
     {
-        if (!float.IsFinite(value))
-            return value > 0f ? 1f : 0f;
-
         if (range.Maximum <= range.Minimum)
             return 0.5f;
 
@@ -605,27 +654,46 @@ public sealed class VisualizationRegistry
             : MathF.Round(normalized * (resolution - 1)) / (resolution - 1);
     }
 
-    private static ColorRgba ThreeStopColor(
-        float normalized,
-        in (ColorRgba Low, ColorRgba Middle, ColorRgba High) colors)
+    // The stops sit at even steps from 0 to 1, and each step lerps its two stops in sRGB.
+    private static ColorRgba GradientColor(float normalized, ColorRgba[] stops)
     {
-        return normalized < 0.5f
-            ? ColorRgba.Lerp(colors.Low, colors.Middle, normalized * 2f)
-            : ColorRgba.Lerp(colors.Middle, colors.High, (normalized - 0.5f) * 2f);
+        if (float.IsNaN(normalized))
+            return InvalidColor;
+
+        int last = stops.Length - 1;
+        float scaled = Math.Clamp(normalized, 0f, 1f) * last;
+        int lower = Math.Min((int)scaled, last - 1);
+        return ColorRgba.Lerp(stops[lower], stops[lower + 1], scaled - lower);
     }
 
-    private static ThreeStopVisualization CreateVelocityComponent(
+    private static VisualizationValueState GetValueState(float value, VisualizationRange range)
+    {
+        if (!float.IsFinite(value))
+            return VisualizationValueState.Invalid;
+
+        if (value > range.Maximum)
+            return VisualizationValueState.AboveRange;
+
+        return value < range.Minimum ? VisualizationValueState.BelowRange : VisualizationValueState.Normal;
+    }
+
+    private static ColorRgba Hex(uint rgb)
+    {
+        return new ColorRgba(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f);
+    }
+
+    private static GradientVisualization CreateVelocityComponent(
         string id,
         string displayName,
         VisualizationRangeSource rangeSource,
         SampleSelector select)
     {
-        return new ThreeStopVisualization(
+        return new GradientVisualization(
             id,
             displayName,
             "m/s",
             VisualizationDataRequirements.Velocity,
-            (new ColorRgba(0.1f, 0.25f, 0.85f), new ColorRgba(0.96f, 0.96f, 0.96f), new ColorRgba(0.85f, 0.15f, 0.1f)),
+            [Hex(0x8C510A), Hex(0xF5F5F5), Hex(0x01665E)],
             select,
             rangeSource,
             new VisualizationRange(-1f, 1f));
@@ -635,35 +703,34 @@ public sealed class VisualizationRegistry
     ///     Gets the display color for a gas ID.
     /// </summary>
     /// <remarks>
-    ///     The hue is a hash of <paramref name="gasId" /> alone, so an ID gets the same color regardless of which other
-    ///     gases are registered. Nothing prevents two IDs from landing on similar hues.
+    ///     IDs 0 to 5 take the six palette entries in order. IDs 6 to 11 take the same entries at 65 % brightness, and
+    ///     IDs 12 to 17 mix them 35 % toward white. The pattern repeats every 18 IDs, so IDs 0 to 17 all get different
+    ///     colors and ID <c>n</c> matches <c>n + 18</c>. A negative ID takes the color of the ID 18 above it.
     /// </remarks>
     /// <param name="gasId">Gas registry ID.</param>
     /// <returns>The assigned color.</returns>
     public static ColorRgba ColorForGasId(int gasId)
     {
-        uint hash = unchecked((uint)gasId) * 2654435761u;
-        float hue = (hash & 0xFFFF) / 65535f;
-        return HsvToRgb(hue, 0.72f, 0.9f);
+        int slot = ((gasId % 18) + 18) % 18;
+        uint rgb = GasPalette[slot % 6];
+        int tier = slot / 6;
+        return new ColorRgba(
+            GasChannel(rgb >> 16, tier) / 255f,
+            GasChannel(rgb >> 8, tier) / 255f,
+            GasChannel(rgb, tier) / 255f);
     }
 
-    private static ColorRgba HsvToRgb(float hue, float saturation, float value)
-    {
-        float scaled = hue * 6f;
-        int sector = (int)MathF.Floor(scaled) % 6;
-        float fraction = scaled - MathF.Floor(scaled);
-        float p = value * (1f - saturation);
-        float q = value * (1f - fraction * saturation);
-        float t = value * (1f - (1f - fraction) * saturation);
+    private static readonly uint[] GasPalette = [0x3DABE6, 0x7C8CF0, 0x5FC4B0, 0xC26ED1, 0xE07FC4, 0xA3C858];
 
-        return sector switch
+    // Integer math with round-half-up, so 0xE6 * 0.65 = 149.5 lands on 150 rather than on float noise.
+    private static uint GasChannel(uint shifted, int tier)
+    {
+        uint value = shifted & 0xFF;
+        return tier switch
         {
-            0 => new ColorRgba(value, t, p),
-            1 => new ColorRgba(q, value, p),
-            2 => new ColorRgba(p, value, t),
-            3 => new ColorRgba(p, q, value),
-            4 => new ColorRgba(t, p, value),
-            _ => new ColorRgba(value, p, q)
+            0 => value,
+            1 => (value * 65 + 50) / 100,
+            _ => (value * 100 + (255 - value) * 35 + 50) / 100
         };
     }
 
@@ -684,22 +751,23 @@ public sealed class VisualizationRegistry
         return hash * prime;
     }
 
-    private static VisualizationLegend CreateThreeStopLegend(
+    private static VisualizationLegend CreateGradientLegend(
         string title,
         string units,
         VisualizationRange range,
-        (ColorRgba Low, ColorRgba Middle, ColorRgba High) colors)
+        ColorRgba[] stops)
     {
-        float midpoint = range.Minimum + (range.Maximum - range.Minimum) * 0.5f;
-        return new VisualizationLegend(
-            title,
-            units,
-            VisualizationLegendKind.Gradient,
-            [
-                new VisualizationLegendEntry($"{range.Minimum:G6} {units}", colors.Low, range.Minimum),
-                new VisualizationLegendEntry($"{midpoint:G6} {units}", colors.Middle, midpoint),
-                new VisualizationLegendEntry($"{range.Maximum:G6} {units}", colors.High, range.Maximum)
-            ]);
+        int last = stops.Length - 1;
+        var entries = new VisualizationLegendEntry[stops.Length];
+        for (int index = 0; index <= last; index++)
+        {
+            float value = index == last
+                ? range.Maximum
+                : range.Minimum + (range.Maximum - range.Minimum) * index / last;
+            entries[index] = new VisualizationLegendEntry($"{value:G6} {units}", stops[index], value);
+        }
+
+        return new VisualizationLegend(title, units, VisualizationLegendKind.Gradient, entries);
     }
 
     /// <summary>
@@ -708,17 +776,18 @@ public sealed class VisualizationRegistry
     private delegate float SampleSelector(in VoxelSample sample);
 
     /// <summary>
-    ///     Colors one scalar value of a voxel sample with a three-stop gradient.
+    ///     Colors one scalar value of a voxel sample with a gradient of two or more evenly spaced stops. The legend has
+    ///     one entry per stop.
     /// </summary>
     /// <remarks>
     ///     The selector takes the sample by reference, so reading a value copies no sample.
     /// </remarks>
-    private sealed class ThreeStopVisualization(
+    private sealed class GradientVisualization(
         string id,
         string displayName,
         string units,
         VisualizationDataRequirements requiredData,
-        (ColorRgba Low, ColorRgba Middle, ColorRgba High) colors,
+        ColorRgba[] colors,
         SampleSelector select,
         VisualizationRangeSource rangeSource = VisualizationRangeSource.Default,
         VisualizationRange? legendRange = null,
@@ -736,7 +805,16 @@ public sealed class VisualizationRegistry
 
         public bool TryGetColor(in VoxelSample sample, out ColorRgba color)
         {
-            color = ThreeStopColor(Normalize(select(in sample), sample.Range), in colors);
+            return TryGetColor(in sample, out color, out _);
+        }
+
+        public bool TryGetColor(in VoxelSample sample, out ColorRgba color, out VisualizationValueState state)
+        {
+            float value = select(in sample);
+            state = GetValueState(value, sample.Range);
+            color = state == VisualizationValueState.Invalid
+                ? InvalidColor
+                : GradientColor(Normalize(value, sample.Range), colors);
             return true;
         }
 
@@ -747,7 +825,7 @@ public sealed class VisualizationRegistry
 
         public VisualizationLegend CreateLegend(IReadOnlyCollection<int> activeGasIds, VisualizationRange range)
         {
-            return CreateThreeStopLegend(displayName, units, range, colors);
+            return CreateGradientLegend(displayName, units, range, colors);
         }
     }
 
@@ -766,12 +844,31 @@ public sealed class VisualizationRegistry
 
         public bool TryGetColor(in VoxelSample sample, out ColorRgba color)
         {
-            // The range maximum is the gradient that maps to the darkest value.
+            return TryGetColor(in sample, out color, out _);
+        }
+
+        public bool TryGetColor(in VoxelSample sample, out ColorRgba color, out VisualizationValueState state)
+        {
+            // The legend starts at 0 whatever the range minimum is, so the states use the same span.
+            var range = sample.Range with { Minimum = 0f };
+            float gradient = sample.DensityGradient;
+            state = GetValueState(gradient, range);
+            if (state == VisualizationValueState.Invalid)
+            {
+                color = InvalidColor;
+                return true;
+            }
+
+            // The range maximum is the gradient that maps to the darkest value. A clipped gradient gets the color of
+            // the nearer end.
 #pragma warning disable QNT003
-            float brightness = FlowFieldMath.Schlieren(sample.DensityGradient, sample.Range.Maximum, steepness);
+            float brightness = FlowFieldMath.Schlieren(
+                Math.Clamp(gradient, 0f, Math.Max(range.Maximum, 0f)),
+                range.Maximum,
+                steepness);
 #pragma warning restore QNT003
             color = new ColorRgba(brightness, brightness, brightness);
-            return float.IsFinite(brightness);
+            return true;
         }
 
         public VisualizationLegend CreateLegend(IReadOnlyCollection<int> activeGasIds)
@@ -785,11 +882,11 @@ public sealed class VisualizationRegistry
             float middle = FlowFieldMath.Schlieren(range.Maximum * 0.5f, range.Maximum, steepness);
             float dark = FlowFieldMath.Schlieren(range.Maximum, range.Maximum, steepness);
 #pragma warning restore QNT003
-            return CreateThreeStopLegend(
+            return CreateGradientLegend(
                 "Density gradient",
                 "kg/m⁴",
                 range with { Minimum = 0f },
-                (new ColorRgba(1f, 1f, 1f), new ColorRgba(middle, middle, middle), new ColorRgba(dark, dark, dark)));
+                [new ColorRgba(1f, 1f, 1f), new ColorRgba(middle, middle, middle), new ColorRgba(dark, dark, dark)]);
         }
     }
 
@@ -872,6 +969,18 @@ public sealed class VisualizationRegistry
 
         public bool TryGetColor(in VoxelSample sample, out ColorRgba color)
         {
+            return TryGetColor(in sample, out color, out _);
+        }
+
+        public bool TryGetColor(in VoxelSample sample, out ColorRgba color, out VisualizationValueState state)
+        {
+            state = GetValueState(sample.Pressure, sample.Range);
+            if (state == VisualizationValueState.Invalid)
+            {
+                color = InvalidColor;
+                return true;
+            }
+
             float normalized = Normalize(sample.Pressure, sample.Range);
             color = new ColorRgba(normalized, normalized, normalized);
             return true;

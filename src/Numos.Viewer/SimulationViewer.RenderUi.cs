@@ -19,6 +19,17 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     private const float NumericInputWidth = 100f;
+
+    /// <summary>
+    ///     Sizes the value of a readout row with a range bar: a pressure with four integer digits and its unit.
+    /// </summary>
+    private const string RangeReadoutValueTemplate = "0000.00 kPa";
+
+    /// <summary>
+    ///     The longest wall time one frame scrolls a rate tape by, in seconds.
+    /// </summary>
+    private const float MaximumRateTapeStep = 0.1f;
+
     private const float AboutTabContentWidth = 520f;
     private const float AboutTabContentHeight = 390f;
 
@@ -1130,7 +1141,12 @@ public partial class SimulationViewer
 
         if (legend.Kind == VisualizationLegendKind.Gradient && legend.Entries.Count > 0)
         {
-            RenderGradientLegend(legend, units, scale);
+            RenderGradientLegend(
+                legend,
+                units,
+                scale,
+                _drawData.BelowRangeCellCount > 0,
+                _drawData.AboveRangeCellCount > 0);
 
             using (var readout = ImGuiExtensions.BeginWrappedDefinitionTable("legend-readout"))
             {
@@ -1145,24 +1161,37 @@ public partial class SimulationViewer
                     ImGuiExtensions.DefinitionRow(
                         Locale.GetString("maximum-label"),
                         QuantityFormat.Format(range.Maximum * scale, units));
+
+                    string? clipped = FormatClippedCells(_drawData.AboveRangeCellCount, _drawData.BelowRangeCellCount);
+                    if (clipped != null)
+                        ImGuiExtensions.DefinitionRow(Locale.GetString("legend-clipped-label"), clipped);
                 }
             }
 
+            RenderLegendValueStates(_drawData);
             RenderLegendBoundsControls(legend.Range, scale);
 
             ImGui.Checkbox(
                 Locale.GetString("custom-resolution-checkbox") + "##legend-resolution-enabled",
                 ref _legendResolutionEnabled);
 
+            // A diverging map rounds an even level count up, so both texts show the count the map uses, and the
+            // slider keeps the value the user set.
+            int levels = legend.Range.Resolution;
             ImGui.SameLine();
             if (_legendResolutionEnabled)
             {
                 ImGui.SetNextItemWidth(-1f);
-                ImGui.SliderInt("##legend-resolution", ref _legendResolution, 1, 256, "%d levels");
+                ImGui.SliderInt(
+                    "##legend-resolution",
+                    ref _legendResolution,
+                    1,
+                    256,
+                    string.Create(CultureInfo.InvariantCulture, $"{levels} levels"));
             }
             else
             {
-                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("default-resolution-levels", ("count", DefaultLegendResolution)));
+                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("default-resolution-levels", ("count", levels)));
             }
 
             return;
@@ -1176,6 +1205,93 @@ public partial class SimulationViewer
             ImGui.SameLine();
             ImGui.TextUnformatted(entry.Label);
         }
+
+        RenderLegendValueStates(_drawData);
+    }
+
+    private void RenderLegendValueStates(SimulationDrawData frame)
+    {
+        if (frame.InvalidCellCount > 0)
+        {
+            float swatchSize = ImGui.GetTextLineHeight();
+            var swatchMinimum = ImGui.GetCursorScreenPos();
+            var invalid = VisualizationRegistry.InvalidColor;
+            ImGuiExtensions.ColorSwatch(new Vector4(invalid.R, invalid.G, invalid.B, invalid.A), swatchSize);
+            float inset = MathF.Round(swatchSize * 0.2f);
+            uint crossColor = ImGui.ColorConvertFloat4ToU32(ViewerTheme.RecessedSurface);
+            var drawList = ImGui.GetWindowDrawList();
+            drawList.AddLine(
+                swatchMinimum + new Vector2(inset, inset),
+                swatchMinimum + new Vector2(swatchSize - inset, swatchSize - inset),
+                crossColor,
+                1.2f);
+            drawList.AddLine(
+                swatchMinimum + new Vector2(swatchSize - inset, inset),
+                swatchMinimum + new Vector2(inset, swatchSize - inset),
+                crossColor,
+                1.2f);
+
+            ImGui.SameLine();
+            ImGuiExtensions.StateIcon(ValueState.Error);
+            ImGui.SameLine();
+            ImGui.TextUnformatted(FormatInvalidCells(frame.InvalidCellCount));
+        }
+
+        if (frame.HasMissingData)
+        {
+            // A swapped registry can lack the frame's visualization until the next frame is built.
+            var required = _document.FrameBuilder?.Visualizations.Methods
+                               .FirstOrDefault(method => string.Equals(
+                                   method.Id,
+                                   frame.Visualization.Id,
+                                   StringComparison.OrdinalIgnoreCase))
+                               ?.RequiredData ??
+                           VisualizationDataRequirements.None;
+            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.SecondaryText);
+            ImGuiExtensions.TextWrappedUnformatted(GetMissingDataMessage(required));
+            ImGui.PopStyleColor();
+        }
+    }
+
+    /// <summary>
+    ///     Returns the Clipped row's value, or <see langword="null" /> when no cell lies outside the range.
+    /// </summary>
+    internal static string? FormatClippedCells(int above, int below)
+    {
+        if (above <= 0 && below <= 0)
+            return null;
+
+        return Locale.GetString("legend-clipped-cells", ("above", above), ("below", below));
+    }
+
+    internal static string FormatInvalidCells(int count)
+    {
+        return Locale.GetString("legend-invalid-cells", ("count", count));
+    }
+
+    /// <summary>
+    ///     Returns the message for chunks that lack a field the map reads. The frame does not say which field is
+    ///     missing, so the message names one only when <paramref name="required" /> holds a single field a chunk can
+    ///     lack.
+    /// </summary>
+    internal static string GetMissingDataMessage(VisualizationDataRequirements required)
+    {
+        const VisualizationDataRequirements density =
+            VisualizationDataRequirements.Density | VisualizationDataRequirements.DensityGradient;
+        bool velocity = (required & VisualizationDataRequirements.Velocity) != 0;
+        bool permeability = (required & VisualizationDataRequirements.Permeability) != 0;
+        bool hasDensity = (required & density) != 0;
+        string field = (velocity, hasDensity, permeability) switch
+        {
+            (true, false, false) => "velocity",
+            (false, true, false) => (required & VisualizationDataRequirements.DensityGradient) != 0
+                ? "density-gradient"
+                : "density",
+            (false, false, true) => "permeability",
+            _ => "other",
+        };
+
+        return Locale.GetString("legend-missing-data", ("field", field));
     }
 
     private string FormatLegendRangeMode(string units, float scale)
@@ -1243,13 +1359,21 @@ public partial class SimulationViewer
         }
     }
 
-    private static void RenderGradientLegend(VisualizationLegend legend, string units, float scale)
+    private static void RenderGradientLegend(
+        VisualizationLegend legend,
+        string units,
+        float scale,
+        bool clippedBelow,
+        bool clippedAbove)
     {
         const int segmentCount = 256;
         const float barHeight = 18f;
         const float labelHeight = 18f;
-        float width = Math.Max(ImGui.GetContentRegionAvail().X, 160f);
-        var topLeft = ImGui.GetCursorScreenPos();
+        const float capWidth = 8f;
+        float leftCap = clippedBelow ? capWidth : 0f;
+        float rightCap = clippedAbove ? capWidth : 0f;
+        float width = Math.Max(ImGui.GetContentRegionAvail().X - leftCap - rightCap, 160f);
+        var topLeft = ImGui.GetCursorScreenPos() + new Vector2(leftCap, 0f);
         var bottomRight = topLeft + new Vector2(width, barHeight);
         var drawList = ImGui.GetWindowDrawList();
         for (int segment = 0; segment < segmentCount; segment++)
@@ -1264,7 +1388,30 @@ public partial class SimulationViewer
         }
 
         drawList.AddRect(topLeft, bottomRight, ImGui.ColorConvertFloat4ToU32(ViewerTheme.StructuralLine));
-        ImGui.Dummy(new Vector2(width, barHeight + labelHeight));
+
+        // A cap points out of the end whose colour the clipped cells take.
+        uint capOutline = ImGui.ColorConvertFloat4ToU32(ViewerTheme.PrimaryText);
+        if (clippedBelow)
+        {
+            var color = InterpolateLegendColor(legend, QuantizeLegendPosition(0f, legend.Range.Resolution));
+            var tip = new Vector2(topLeft.X - capWidth + 1f, topLeft.Y + barHeight * 0.5f);
+            var top = new Vector2(topLeft.X, topLeft.Y);
+            var bottom = new Vector2(topLeft.X, bottomRight.Y);
+            drawList.AddTriangleFilled(top, tip, bottom, ImGui.GetColorU32(new Vector4(color.R, color.G, color.B, color.A)));
+            drawList.AddTriangle(top, tip, bottom, capOutline);
+        }
+
+        if (clippedAbove)
+        {
+            var color = InterpolateLegendColor(legend, QuantizeLegendPosition(1f, legend.Range.Resolution));
+            var tip = new Vector2(bottomRight.X + capWidth - 1f, topLeft.Y + barHeight * 0.5f);
+            var top = new Vector2(bottomRight.X, topLeft.Y);
+            var bottom = new Vector2(bottomRight.X, bottomRight.Y);
+            drawList.AddTriangleFilled(top, bottom, tip, ImGui.GetColorU32(new Vector4(color.R, color.G, color.B, color.A)));
+            drawList.AddTriangle(top, bottom, tip, capOutline);
+        }
+
+        ImGui.Dummy(new Vector2(leftCap + width + rightCap, barHeight + labelHeight));
 
         // The end labels always draw; interior labels are dropped when they would collide with a neighbour, which
         // happens once units are appended on a narrow panel.
@@ -1485,6 +1632,13 @@ public partial class SimulationViewer
         Vector3 velocity = default;
         bool hasDetails = exists && TryGetVoxelDetails(address, out details, out velocity);
         var summary = hasDetails ? GasAmounts.GetGasSummary(details.Gases) : default;
+        double speed = Math.Sqrt(
+            (double)velocity.X * velocity.X +
+            (double)velocity.Y * velocity.Y +
+            (double)velocity.Z * velocity.Z);
+
+        if (hasDetails && wrapped && address == _selectedCell)
+            SampleRates(address, details, speed);
 
         using (var table = wrapped
                    ? ImGuiExtensions.BeginWrappedDefinitionTable("voxel-details")
@@ -1499,19 +1653,30 @@ public partial class SimulationViewer
 
                 if (hasDetails)
                 {
-                    ImGuiExtensions.DefinitionRow(Locale.GetString("temperature"), QuantityFormat.Temperature(details.Temperature));
-                    ImGuiExtensions.DefinitionRow(Locale.GetString("pressure"), QuantityFormat.Pressure(details.Pressure));
+                    DrawRangeReadoutRow(
+                        Locale.GetString("temperature"),
+                        QuantityFormat.Temperature(details.Temperature),
+                        details.Temperature,
+                        NormalRangeQuantity.Temperature,
+                        wrapped);
+
+                    DrawRangeReadoutRow(
+                        Locale.GetString("pressure"),
+                        QuantityFormat.Pressure(details.Pressure),
+                        details.Pressure,
+                        NormalRangeQuantity.Pressure,
+                        wrapped);
+
                     ImGuiExtensions.DefinitionRow(
                         Locale.GetString("velocity"),
                         QuantityFormat.Velocity(velocity.X, velocity.Y, velocity.Z));
 
-                    ImGuiExtensions.DefinitionRow(
+                    DrawRangeReadoutRow(
                         Locale.GetString("speed"),
-                        QuantityFormat.Speed(
-                            Math.Sqrt(
-                                (double)velocity.X * velocity.X +
-                                (double)velocity.Y * velocity.Y +
-                                (double)velocity.Z * velocity.Z)));
+                        QuantityFormat.Speed(speed),
+                        (float)speed,
+                        NormalRangeQuantity.Speed,
+                        wrapped);
 
                     ImGuiExtensions.DefinitionRow(
                         Locale.GetString("total-amount"),
@@ -1542,6 +1707,121 @@ public partial class SimulationViewer
     }
 
     /// <summary>
+    ///     Adds the primary selected voxel's values to <see cref="_voxelRates" />, once per snapshot tick.
+    /// </summary>
+    private void SampleRates(VoxelAddress address, in AtmosVoxelSnapshot details, double speed)
+    {
+        if (_simulation == null)
+            return;
+
+        _voxelRates.Track(new RateSubject(_frame.ProjectEpoch, _simulation.Id, address));
+        long tick = _simulation.SnapshotTickCount;
+        int tickRate = GetTickRate();
+        _voxelRates[NormalRangeQuantity.Temperature].Add(tick, tickRate, details.Temperature);
+        _voxelRates[NormalRangeQuantity.Pressure].Add(tick, tickRate, details.Pressure);
+        _voxelRates[NormalRangeQuantity.Speed].Add(tick, tickRate, speed);
+    }
+
+    /// <summary>
+    ///     Draws a definition row whose value cell holds the value, a range bar and a rate tape when the quantity's
+    ///     normal range is on, and the rate of change. The value takes at least the width of
+    ///     <see cref="RangeReadoutValueTemplate" />, so the bars of neighbouring rows line up. A narrow cell drops the
+    ///     rate first, then the tape, then the bar.
+    /// </summary>
+    /// <param name="label">The row label.</param>
+    /// <param name="text">The formatted value.</param>
+    /// <param name="value">The value in SI units, for the bar.</param>
+    /// <param name="quantity">The quantity whose normal range and rate the row shows.</param>
+    /// <param name="withBar">
+    ///     Whether the row may draw the bar, the tape and the rate. Only the docked Properties readout passes true,
+    ///     because a tooltip sizes itself to its content and would grow with them.
+    /// </param>
+    private void DrawRangeReadoutRow(
+        string label,
+        string text,
+        float value,
+        NormalRangeQuantity quantity,
+        bool withBar)
+    {
+        var range = _normalRanges[quantity];
+        double rate = _voxelRates[quantity].Rate;
+        string rateText = double.IsNaN(rate) ? string.Empty : RateTape.FormatRate(rate, quantity, range);
+        if (!withBar || (!range.Enabled && rateText.Length == 0))
+        {
+            ImGuiExtensions.DefinitionRow(label, text);
+            return;
+        }
+
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(0);
+        ImGuiExtensions.TextDisabledUnformatted(label);
+        ImGui.TableSetColumnIndex(1);
+
+        float valueWidth = Math.Max(ImGui.CalcTextSize(RangeReadoutValueTemplate).X, ImGui.CalcTextSize(text).X);
+        float rateWidth = rateText.Length > 0 ? ImGui.CalcTextSize(rateText).X : 0f;
+        float spacing = ImGui.GetStyle().ItemSpacing.X;
+        ReadOnlySpan<float> widths =
+        [
+            valueWidth,
+            range.Enabled ? RangeBar.Width : 0f,
+            range.Enabled ? RateTape.Width : 0f,
+            rateWidth,
+        ];
+
+        int shown = ReadoutRow.Fit(ImGui.GetContentRegionAvail().X, spacing, widths);
+
+        var start = ImGui.GetCursorScreenPos();
+        ImGui.TextUnformatted(text);
+        float lineHeight = ImGui.GetTextLineHeight();
+        float pieceTop = MathF.Round(start.Y + (lineHeight - RangeBar.Height) * 0.5f);
+        float x = start.X + valueWidth;
+        var drawList = ImGui.GetWindowDrawList();
+        for (int piece = 1; piece < shown; piece++)
+        {
+            if (widths[piece] <= 0f)
+                continue;
+
+            x = MathF.Round(x + spacing);
+            ImGui.SameLine();
+            ImGui.SetCursorScreenPos(new Vector2(x, start.Y));
+            if (piece == 3)
+            {
+                ImGuiExtensions.TextColoredUnformatted(ViewerTheme.SecondaryText, rateText);
+                break;
+            }
+
+            ImGui.Dummy(new Vector2(widths[piece], Math.Max(lineHeight, RangeBar.Height)));
+            var origin = new Vector2(x, pieceTop);
+            if (piece == 1)
+                RangeBar.Draw(drawList, origin, value, range);
+            else
+                DrawRateTape(drawList, origin, quantity, RateTape.Classify(rate, range));
+
+            x += widths[piece];
+        }
+    }
+
+    /// <summary>
+    ///     Draws the rate tape of one row and scrolls it while the world runs and <see cref="_animateRateBars" /> is on.
+    ///     A paused or inspected world keeps the tape still, so the viewer can stop drawing frames.
+    /// </summary>
+    private void DrawRateTape(ImDrawListPtr drawList, Vector2 origin, NormalRangeQuantity quantity, RateTapeMotion motion)
+    {
+        ref float phase = ref _rateTapePhases[(int)quantity];
+        bool running = _frame.RunState == WorkbenchRunState.Running && !IsInspecting;
+        if (_animateRateBars && running && motion.IsMoving)
+        {
+            // After an idle stretch the first frame's delta covers the whole wait, so the cap keeps the ticks from
+            // jumping.
+            float delta = Math.Min(ImGui.GetIO().DeltaTime, MaximumRateTapeStep);
+            phase = RateTape.AdvancePhase(phase, motion, delta);
+            RequestNextFrame();
+        }
+
+        RateTape.Draw(drawList, origin, motion, phase);
+    }
+
+    /// <summary>
     ///     Draws the voxel's own blocked faces and permeability as table rows.
     /// </summary>
     /// <remarks>
@@ -1552,17 +1832,9 @@ public partial class SimulationViewer
     /// <param name="compactNet">Whether to add a small net of the own mask after the blocked faces row.</param>
     private static void DrawVoxelFaceRows(in AtmosVoxelSnapshot details, bool compactNet)
     {
-        if (details.BlockedFaces == VoxelFaces.None)
-        {
-            ImGuiExtensions.DefinitionRow(Locale.GetString("blocked-faces"), Locale.GetString("blocked-faces-none"));
-        }
-        else
-        {
-            ImGuiExtensions.DefinitionRow(
-                Locale.GetString("blocked-faces"),
-                VoxelFaceLabels.Format(details.BlockedFaces, Locale.GetString("blocked-faces-none")),
-                ViewerTheme.Caution);
-        }
+        ImGuiExtensions.DefinitionRow(
+            Locale.GetString("blocked-faces"),
+            VoxelFaceLabels.Format(details.BlockedFaces, Locale.GetString("blocked-faces-none")));
 
         if (compactNet)
         {
@@ -1575,8 +1847,7 @@ public partial class SimulationViewer
         {
             ImGuiExtensions.DefinitionRow(
                 Locale.GetString("permeability"),
-                VoxelFaceLabels.FormatPermeability(details.Permeability),
-                ViewerTheme.Caution);
+                VoxelFaceLabels.FormatPermeability(details.Permeability));
         }
         else
         {
@@ -1699,12 +1970,7 @@ public partial class SimulationViewer
             ImGui.TextUnformatted(FormatGas(gas.GasId));
 
             ImGui.TableSetColumnIndex(2);
-            if (!valid)
-                ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Error);
-
-            ImGuiExtensions.TextRightAligned(QuantityFormat.Amount(gas.Moles));
-            if (!valid)
-                ImGui.PopStyleColor();
+            ImGuiExtensions.TextRightAligned(QuantityFormat.Amount(gas.Moles), valid ? ValueState.None : ValueState.Error);
 
             ImGui.TableSetColumnIndex(3);
             if (valid && totalMoles > 0f)
@@ -1716,7 +1982,8 @@ public partial class SimulationViewer
 
     private static Vector4 GetGasColor(int gasId)
     {
-        return ViewerTheme.GasPalette[Math.Abs(gasId) % ViewerTheme.GasPalette.Length];
+        var color = VisualizationRegistry.ColorForGasId(gasId);
+        return new Vector4(color.R, color.G, color.B, color.A);
     }
 
     private static string FormatRoomId(int roomId)
@@ -1845,6 +2112,11 @@ public partial class SimulationViewer
             ImGuiExtensions.DefinitionRow(
                 Locale.GetString("average-pressure-non-zero-voxels"),
                 QuantityFormat.Pressure(count == 0 ? 0d : sum / count));
+
+            // The cursor is still in the value cell of the average row, at the start of a new line.
+            float valueWidth = ImGui.GetContentRegionAvail().X;
+            if (_normalRanges.Pressure.Enabled && valueWidth >= RangeBar.Width)
+                DrawChunkPressureBar(count == 0 ? float.NaN : (float)(sum / count), maximum, _normalRanges.Pressure);
         }
         else
         {
@@ -1887,6 +2159,30 @@ public partial class SimulationViewer
     }
 
     /// <summary>
+    ///     Draws a table row whose value cell holds a pressure bar with the chunk's average and maximum ticks. The
+    ///     caller leaves the row out when the value column is narrower than <see cref="RangeBar.Width" />.
+    /// </summary>
+    /// <param name="average">The average pressure of the non-zero voxels in Pa, or NaN when there are none.</param>
+    /// <param name="maximum">The maximum pressure in Pa.</param>
+    /// <param name="range">The pressure normal range.</param>
+    private static void DrawChunkPressureBar(float average, float maximum, NormalRange range)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(1);
+        var origin = ImGui.GetCursorScreenPos();
+        origin = new Vector2(MathF.Round(origin.X), MathF.Round(origin.Y));
+        ImGui.Dummy(new Vector2(RangeBar.Width, RangeBar.Height + ImGui.GetTextLineHeight()));
+        RangeBar.DrawAverageAndMaximum(
+            ImGui.GetWindowDrawList(),
+            origin,
+            average,
+            maximum,
+            range,
+            Locale.GetString("range-bar-average"),
+            Locale.GetString("range-bar-maximum"));
+    }
+
+    /// <summary>
     ///     Draws the readout of <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. The readout does not show
     ///     while all values are zero, as before the first run of a stage that writes diagnostics.
     /// </summary>
@@ -1902,16 +2198,34 @@ public partial class SimulationViewer
         if (!ImGui.CollapsingHeader(Locale.GetString("flow"), ImGuiTreeNodeFlags.DefaultOpen))
             return;
 
-        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("StageDiagnostics##stage-diagnostics");
+        // The label column follows BeginWrappedDefinitionTable, with a leading column for the warning icon.
+        float labelWidth = Math.Min(ImGui.GetContentRegionAvail().X * 0.45f, ImGui.GetFontSize() * 12f);
+        using var table = ImGuiExtensions.BeginTable(
+            "StageDiagnostics##stage-diagnostics",
+            3,
+            ImGuiExtensions.ReadoutTableFlags);
         if (!table.IsVisible)
             return;
 
+        ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize(Icons.TriangleAlert).X);
+        ImGui.TableSetupColumn("Label", ImGuiTableColumnFlags.WidthFixed, Math.Max(labelWidth, 1f));
+        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
+
+        // Wrap position 0 wraps at the right edge of the current table cell.
+        ImGui.PushTextWrapPos(0f);
         foreach (var row in StageDiagnosticsReadout.Describe(diagnostics))
         {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
             if (row.IsWarning)
-                ImGuiExtensions.DefinitionRow(row.Label, row.Value, ViewerTheme.Caution);
-            else
-                ImGuiExtensions.DefinitionRow(row.Label, row.Value);
+                ImGuiExtensions.StateIcon(ValueState.Warning);
+
+            ImGui.TableSetColumnIndex(1);
+            ImGuiExtensions.TextDisabledUnformatted(row.Label);
+            ImGui.TableSetColumnIndex(2);
+            ImGui.TextUnformatted(row.Value);
         }
+
+        ImGui.PopTextWrapPos();
     }
 }

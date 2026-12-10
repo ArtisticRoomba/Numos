@@ -10,6 +10,8 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     private const float ToolbarGroupSpacing = 12f;
+    private const float BusyBarSpacing = 6f;
+    private readonly static Vector2 BusyBarSize = new(60f, 4f);
 
     /// <summary>
     ///     The number of icon buttons that <see cref="RenderToolbarRightGroup" /> draws. The group width uses it.
@@ -163,7 +165,8 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the STATE, TICK, and SPEED readouts. Each value gets a fixed width, so a longer state or tick does not
-    ///     shift the tool buttons. A busy host shows its job and progress as the state.
+    ///     shift the tool buttons. A busy host shows its job as the state, followed by a progress bar when the job
+    ///     reports progress.
     /// </summary>
     private void RenderToolbarReadouts(bool hasProject, bool inspecting)
     {
@@ -177,8 +180,8 @@ public partial class SimulationViewer
 
         foreach (string key in HostJobLabels.LocaleKeys)
         {
-            string busyText = FormatBusyState(Locale.GetString(key), 1d);
-            stateWidth = Math.Max(stateWidth, ImGui.CalcTextSize(busyText).X);
+            float busyWidth = ImGui.CalcTextSize(Locale.GetString(key)).X + BusyBarSpacing + BusyBarSize.X;
+            stateWidth = Math.Max(stateWidth, busyWidth);
         }
 
         ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("common-state-heading"));
@@ -187,7 +190,7 @@ public partial class SimulationViewer
         if (!hasProject)
             ImGuiExtensions.TextDisabledUnformatted(noValue);
         else if (IsBusy)
-            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, FormatBusyState(Locale.GetString(HostJobLabels.GetLocaleKey(_frame.BusyLabel)), _frame.BusyProgress));
+            RenderToolbarBusyState();
         else if (inspecting)
             ImGui.TextUnformatted(inspectingText);
         else if (IsPaused)
@@ -211,7 +214,9 @@ public partial class SimulationViewer
         float speedX = ImGui.GetCursorPosX();
         float speedWidth = ImGui.CalcTextSize(Locale.GetString("toolbar-realtime")).X +
                            ImGui.GetStyle().ItemSpacing.X +
-                           ImGui.CalcTextSize("000.00x").X;
+                           ImGui.CalcTextSize("000.00x").X +
+                           ImGui.GetStyle().ItemInnerSpacing.X +
+                           ImGui.CalcTextSize(Icons.TriangleAlert).X;
 
         if (_frame.RunState == WorkbenchRunState.Running)
         {
@@ -237,25 +242,63 @@ public partial class SimulationViewer
         double factor = _frame.RealtimeFactor;
         if (factor > 0d)
         {
-            string text = factor.ToString("0.00", CultureInfo.InvariantCulture) + "x";
-            if (factor < 1d)
-                ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, text);
-            else
-                ImGui.TextUnformatted(text);
+            ImGui.TextUnformatted(FormatRealtimeFactor(factor, out bool slow) + "x");
+            ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
+            if (slow)
+            {
+                ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+                ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Caution, Icons.TriangleAlert);
+            }
         }
         else
         {
             ImGuiExtensions.TextDisabledUnformatted(noValue);
+            ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
         }
-
-        ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
     }
 
-    private static string FormatBusyState(string label, double? progress)
+    /// <summary>
+    ///     Formats a realtime factor to two decimals.
+    /// </summary>
+    /// <param name="factor">The simulated seconds per wall-clock second.</param>
+    /// <param name="slow">
+    ///     Whether the printed value is below 1. A factor such as 0.999 prints as "1.00" and does not count as slow.
+    /// </param>
+    private static string FormatRealtimeFactor(double factor, out bool slow)
     {
-        return progress is { } fraction
-            ? $"{label} {(int)Math.Round(fraction * 100d)}%"
-            : label;
+        string text = factor.ToString("0.00", CultureInfo.InvariantCulture);
+        slow = double.Parse(text, CultureInfo.InvariantCulture) < 1d;
+        return text;
+    }
+
+    /// <summary>
+    ///     Draws the busy job's label and, when the job reports progress, a recessed bar filled to that fraction.
+    /// </summary>
+    private void RenderToolbarBusyState()
+    {
+        ImGui.TextUnformatted(Locale.GetString(HostJobLabels.GetLocaleKey(_frame.BusyLabel)));
+        if (_frame.BusyProgress is not { } progress)
+            return;
+
+        ImGui.SameLine(0f, BusyBarSpacing);
+        float lineHeight = ImGui.GetTextLineHeight();
+        var origin = ImGui.GetCursorScreenPos();
+        ImGui.Dummy(new Vector2(BusyBarSize.X, lineHeight));
+
+        var min = new Vector2(origin.X, MathF.Floor(origin.Y + (lineHeight - BusyBarSize.Y) * 0.5f));
+        var max = min + BusyBarSize;
+        float fill = Math.Clamp((float)progress, 0f, 1f);
+        var draw = ImGui.GetWindowDrawList();
+        draw.AddRectFilled(min, max, ImGui.ColorConvertFloat4ToU32(ViewerTheme.RecessedSurface));
+        if (fill > 0f)
+        {
+            draw.AddRectFilled(
+                min,
+                new Vector2(MathF.Round(min.X + BusyBarSize.X * fill), max.Y),
+                ImGui.ColorConvertFloat4ToU32(ViewerTheme.SecondaryText));
+        }
+
+        draw.AddRect(min, max, ImGui.ColorConvertFloat4ToU32(ViewerTheme.StructuralLine));
     }
 
     /// <summary>

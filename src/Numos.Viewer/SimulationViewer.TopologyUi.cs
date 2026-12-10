@@ -210,7 +210,7 @@ public partial class SimulationViewer
         var target = _document.PortalCapture.Target;
         if (target != PortalEndpoint.None)
         {
-            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Caution);
+            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Focus);
             ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(target))));
             ImGui.PopStyleColor();
         }
@@ -528,7 +528,7 @@ public partial class SimulationViewer
         }
 
         // The new portal form's endpoints, so a pick shows where it landed before the portal exists.
-        var draftColor = SimulationRenderer.ToRaylibColor(ViewerTheme.Caution);
+        var draftColor = SimulationRenderer.ToRaylibColor(ViewerTheme.Focus);
         DrawDraftEndpoint(_document.Topology.PortalFirst, draftColor);
         DrawDraftEndpoint(_document.Topology.PortalSecond, draftColor);
     }

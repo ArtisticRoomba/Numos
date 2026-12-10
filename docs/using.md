@@ -2490,11 +2490,13 @@ var result = simulation.EditVoxelBox(
 ## Using the viewer
 `Numos.Viewer` is the optional desktop presentation layer, built with raylib and ImGui. It depends on `Numos.API`,
 `Numos.SimDrawer`, and `Numos.Workbench`. Its package includes the fonts and the window icon the application needs. The
-visualization list covers temperature, pressure, gas composition, speed, density, the three velocity components, and
-numerical schlieren. `Numos.SimDrawer.FlowFieldMath` holds the density, gradient, and schlieren formulas, so the viewer
-and the headless exports agree. SimDrawer does not know the transport stages, so `SimulationFrameBuilder` takes a
-`ChunkVelocityReader` for the velocity. Without one, every voxel reads NaN velocity. The viewer and `Numos.Workbench`
-pass `NumosToolDefaults.TryGetVelocity`, which reads `EulerMomentum`.
+visualization list covers temperature, pressure, gas composition, active air, voxel classification, speed, density, the
+three velocity components, numerical schlieren, and permeability. `Numos.SimDrawer.FlowFieldMath` holds the density,
+gradient, and schlieren formulas, so the viewer and the headless exports agree. SimDrawer does not know the transport
+stages, so `SimulationFrameBuilder` takes a `ChunkVelocityReader` for the velocity. In a chunk the reader has no
+velocity for, or with no reader, a visualization whose `RequiredData` names `Velocity` hides the cells and the frame sets
+`HasMissingData`. The other visualizations still draw those cells, and their samples and cells carry NaN velocity. The
+viewer and `Numos.Workbench` pass `NumosToolDefaults.TryGetVelocity`, which reads `EulerMomentum`.
 
 `Numos.Workbench` is the UI-free session layer under the viewer. `WorkbenchSession` owns one project (world,
 configuration, replay timeline, and branches). It runs every project, chunk, voxel, topology, solver, timeline, and
@@ -2562,8 +2564,8 @@ On a project that runs the `euler-flow` stage, the active simulation's Propertie
 `NumosToolDefaults.GetStageDiagnostics` builds it from `GetLastFlowDiagnostics()` into
 `WorkbenchSimulationFrame.StageDiagnostics`. It shows the substeps, simulated time, whether the substep cap engaged, the
 largest Courant number and signal speed, and the clamp and negative-value counters. It also shows the sound speed
-reduction, the flow groups, and the slowed chunks. Anything that means the tick did not finish cleanly is drawn in the
-caution colour. The readout is hidden while every value is zero.
+reduction, the flow groups, and the slowed chunks. A diagnostic that shows that the tick did not finish correctly has a
+warning icon before its label. The readout is hidden while every value is zero.
 
 The Create Simulation dialog picks the initial layout from `AtmosSolverLayoutCatalog.Names`, with the catalog default
 selected. The Solvers node changes the stages later.
@@ -2594,6 +2596,12 @@ It holds the run state, detached chunk snapshots, link sets, solver steps, gases
 timeline. Each simulation's snapshot map is the previous map plus the chunks that changed since, so a front end that
 skips frames misses nothing. A section that did not change keeps the same object, and a front end compares references to
 skip its own rebuild.
+
+`RequestFrame(fields, gasTotals: true)` also fills `WorkbenchSimulationFrame.GasTotal`, the moles in each simulation
+with negative and non-finite amounts left out. The host sums the gas at most every 0.5 s of wall time. It copies gas
+fields only on the frames where it sums, and it sums again only the chunks whose version changed. `GasTotal.TickCount`
+says which tick the total holds for. A request without `gasTotals` drops the totals, and the host does no gas work until
+a request includes `gasTotals` again.
 
 ```csharp
 using Numos.CoreSim.Datatypes.Snapshots;

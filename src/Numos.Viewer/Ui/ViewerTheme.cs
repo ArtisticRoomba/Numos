@@ -39,18 +39,24 @@ internal static class ViewerTheme
     public readonly static Vector4 ControlOutline = new(0.46f, 0.49f, 0.53f, 1f);
 
     /// <summary>
+    ///     Marks where the user's attention or input goes: the keyboard navigation cursor, a pending pick and a
+    ///     previewed edit. Not a state colour, so it never means running, warning or failed.
+    /// </summary>
+    public readonly static Vector4 Focus = new(133f / 255f, 204f / 255f, 245f / 255f, 1f);
+
+    /// <summary>
     ///     Identity accent for the Numos mark. Not an interface state colour; keep it out of the ImGui style.
     /// </summary>
     public readonly static Vector4 BrandOrange = new(1f, 153f / 255f, 0f, 1f);
 
     /// <summary>
-    ///     Replay marker colours. These start out matching the state colours but are separate values on purpose:
-    ///     an operation is not a warning and a checkpoint is not a success, so retuning one role must not move the other.
+    ///     Replay marker colours. An operation is not a warning and a checkpoint is not a success, so neither uses
+    ///     <see cref="Caution" /> or <see cref="Running" />. A divergence is a failure and matches <see cref="Error" />.
     /// </summary>
-    public readonly static Vector4 ReplayOperation = new(0.90f, 0.66f, 0.24f, 1f);
+    public readonly static Vector4 ReplayOperation = new(169f / 255f, 155f / 255f, 224f / 255f, 1f);
 
     /// <inheritdoc cref="ReplayOperation" />
-    public readonly static Vector4 ReplayCheckpoint = new(0.34f, 0.72f, 0.43f, 1f);
+    public readonly static Vector4 ReplayCheckpoint = new(91f / 255f, 184f / 255f, 201f / 255f, 1f);
 
     /// <inheritdoc cref="ReplayOperation" />
     public readonly static Vector4 ReplayDivergence = new(242f / 255f, 139f / 255f, 130f / 255f, 1f);
@@ -60,6 +66,16 @@ internal static class ViewerTheme
     ///     near-white so it reads over every scalar map and never collides with a gas or topology colour.
     /// </summary>
     public readonly static Vector4 FlowArrow = new(0.97f, 0.95f, 0.86f, 1f);
+
+    /// <summary>
+    ///     Fill of the normal band on a range bar: the values the user considers normal for a quantity.
+    /// </summary>
+    public readonly static Vector4 NormalBand = new(46f / 255f, 74f / 255f, 96f / 255f, 1f);
+
+    /// <summary>
+    ///     Marks that trace a changing value, such as the moving ticks of a rate tape.
+    /// </summary>
+    public readonly static Vector4 Trace = new(200f / 255f, 208f / 255f, 216f / 255f, 1f);
 
     /// <summary>
     ///     World axis colours, shared by the navigation gizmo and the face picker stripes.
@@ -72,23 +88,14 @@ internal static class ViewerTheme
     /// <inheritdoc cref="AxisX" />
     public readonly static Vector4 AxisZ = new(0.3f, 0.55f, 1f, 1f);
 
-    public readonly static Vector4[] GasPalette =
-    [
-        new(0.24f, 0.67f, 0.90f, 1f),
-        new(0.91f, 0.63f, 0.22f, 1f),
-        new(0.42f, 0.76f, 0.45f, 1f),
-        new(0.76f, 0.43f, 0.82f, 1f),
-        new(0.88f, 0.40f, 0.42f, 1f),
-        new(0.28f, 0.75f, 0.70f, 1f)
-    ];
     public readonly static Vector4[] TopologyPalette =
     [
         new(0.74f, 0.48f, 0.92f, 1f),
         new(0.22f, 0.76f, 0.82f, 1f),
         new(0.93f, 0.45f, 0.72f, 1f),
         new(0.51f, 0.59f, 0.94f, 1f),
-        new(0.76f, 0.72f, 0.31f, 1f),
-        new(0.88f, 0.52f, 0.38f, 1f)
+        new(163f / 255f, 200f / 255f, 88f / 255f, 1f),
+        new(201f / 255f, 184f / 255f, 245f / 255f, 1f)
     ];
 
     /// <summary>The frame padding that <see cref="Apply" /> sets.</summary>
@@ -166,6 +173,6 @@ internal static class ViewerTheme
         colors[(int)ImGuiCol.TableBorderLight] = new Vector4(0.25f, 0.28f, 0.31f, 1f);
         colors[(int)ImGuiCol.TableRowBgAlt] = new Vector4(0.19f, 0.205f, 0.22f, 0.45f);
         colors[(int)ImGuiCol.TextSelectedBg] = Selection with { W = 0.65f };
-        colors[(int)ImGuiCol.NavCursor] = new Vector4(0.52f, 0.80f, 0.96f, 1f);
+        colors[(int)ImGuiCol.NavCursor] = Focus;
     }
 }

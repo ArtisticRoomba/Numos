@@ -261,7 +261,7 @@ public partial class SimulationViewer
         if (marker != null)
         {
             ImGui.SameLine();
-            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.Running);
+            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.SecondaryText);
             ImGui.TextUnformatted(marker);
             ImGui.PopStyleColor();
         }

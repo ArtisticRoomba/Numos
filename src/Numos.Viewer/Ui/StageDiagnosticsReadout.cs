@@ -8,7 +8,7 @@ namespace Numos.Viewer.Ui;
 /// </summary>
 /// <param name="Label">Row label.</param>
 /// <param name="Value">Formatted value.</param>
-/// <param name="IsWarning"><see langword="true" /> if the value must show in the caution color.</param>
+/// <param name="IsWarning"><see langword="true" /> if the value shows a warning icon.</param>
 internal readonly record struct StageDiagnosticsReadoutRow(string Label, string Value, bool IsWarning);
 
 /// <summary>

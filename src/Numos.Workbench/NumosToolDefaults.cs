@@ -141,23 +141,28 @@ public static class NumosToolDefaults
         AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
         return
         [
-            new("substepsLastTick", "Substeps", flow.Substeps, null, false),
-            new("simulatedSeconds", "Simulated time", (double)flow.SimulatedSeconds, "Second", false),
-            new("substepCapEngaged", "Substep cap engaged", flow.SubstepCapEngaged, null, flow.SubstepCapEngaged),
-            new("maxCourantNumber", "Max Courant number", (float)flow.MaxCourantNumber, null, flow.MaxCourantNumber > 1f),
-            new("maxSignalSpeedMps", "Max signal speed", (float)flow.MaxSignalSpeed, "MetrePerSecond", false),
+            Flow("substepsLastTick", "Substeps", flow.Substeps, null, false),
+            Flow("simulatedSeconds", "Simulated time", (double)flow.SimulatedSeconds, "Second", false),
+            Flow("substepCapEngaged", "Substep cap engaged", flow.SubstepCapEngaged, null, flow.SubstepCapEngaged),
+            Flow("maxCourantNumber", "Max Courant number", (float)flow.MaxCourantNumber, null, flow.MaxCourantNumber > 1f),
+            Flow("maxSignalSpeedMps", "Max signal speed", (float)flow.MaxSignalSpeed, "MetrePerSecond", false),
             Count("clampedVelocityCount", "Clamped velocities", flow.ClampedVelocityCount),
             Count("negativeInternalEnergyCount", "Negative energies", flow.NegativeInternalEnergyCount),
             Count("negativeMolesCount", "Negative moles", flow.NegativeMolesCount),
             Count("nonFiniteCellCount", "Non-finite cells", flow.NonFiniteCellCount),
-            new("soundSpeedReduction", "Sound speed reduction", (float)flow.SoundSpeedReduction, null, false),
-            new("flowGroups", "Flow groups", flow.FlowGroups, null, false),
-            new("slowedChunks", "Slowed chunks", flow.SlowedChunks, null, false)
+            Flow("soundSpeedReduction", "Sound speed reduction", (float)flow.SoundSpeedReduction, null, false),
+            Flow("flowGroups", "Flow groups", flow.FlowGroups, null, false),
+            Flow("slowedChunks", "Slowed chunks", flow.SlowedChunks, null, false)
         ];
+
+        static WorkbenchStageDiagnostic Flow(string key, string label, object value, string? unit, bool isWarning)
+        {
+            return new WorkbenchStageDiagnostic(NumosStages.EulerFlow, key, label, value, unit, isWarning);
+        }
 
         static WorkbenchStageDiagnostic Count(string key, string label, int value)
         {
-            return new WorkbenchStageDiagnostic(key, label, value, null, value > 0);
+            return Flow(key, label, value, null, value > 0);
         }
     }
 

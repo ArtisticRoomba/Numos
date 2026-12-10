@@ -10,6 +10,9 @@ velocity-arrows = Velocity arrows
 velocity-arrows-tooltip = At most { $max-arrows } arrows, so large scenes skip voxels. Zoom the 2D view in to see more.
 arrow-scale = Arrow scale
 velocity-arrow-scale-tooltip = Seconds of travel per arrow. At 0.05 s, 20 m/s draws a one-voxel arrow. Capped at { $max-length } voxels.
+normal-ranges = Normal ranges
+range-bar-average = avg
+range-bar-maximum = max
 
 no-chunks-available = No chunks available.
 axis-x-yz-plane = X (YZ plane)
@@ -35,6 +38,21 @@ offset-label = ± Offset
 automatic-bounds-offset-tooltip = Widens the automatic range by this much on each side.
 minimum-short-label = Min
 maximum-short-label = Max
+legend-clipped-label = Clipped
+legend-clipped-cells = {$above} above, {$below} below
+legend-invalid-cells =
+    { $count ->
+        [one] Invalid: { $count } cell
+       *[other] Invalid: { $count } cells
+    }
+legend-missing-data =
+    { $field ->
+        [velocity] Some chunks have no velocity data.
+        [density] Some chunks have no density data.
+        [density-gradient] Some chunks have no density gradient data.
+        [permeability] Some chunks have no permeability data.
+       *[other] Some chunks have no data for this map.
+    }
 all-chunks = All chunks
 focus-chunk-id = Focus##chunk-focus
 frame-view = Frame View

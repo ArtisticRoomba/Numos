@@ -13,12 +13,12 @@ public sealed class StageDiagnosticsReadoutTests
     {
         WorkbenchStageDiagnostic[] diagnostics =
         [
-            new("substepsLastTick", "Substeps", 3, null, false),
-            new("simulatedSeconds", "Simulated time", 0.05d, "Second", false),
-            new("substepCapEngaged", "Substep cap engaged", true, null, true),
-            new("maxCourantNumber", "Max Courant number", 0.45f, null, false),
-            new("maxSignalSpeedMps", "Max signal speed", 412.5f, "MetrePerSecond", false),
-            new("mod/widgets", "Widgets", 2, "Widget", true)
+            new("euler-flow", "substepsLastTick", "Substeps", 3, null, false),
+            new("euler-flow", "simulatedSeconds", "Simulated time", 0.05d, "Second", false),
+            new("euler-flow", "substepCapEngaged", "Substep cap engaged", true, null, true),
+            new("euler-flow", "maxCourantNumber", "Max Courant number", 0.45f, null, false),
+            new("euler-flow", "maxSignalSpeedMps", "Max signal speed", 412.5f, "MetrePerSecond", false),
+            new("euler-flow", "mod/widgets", "Widgets", 2, "Widget", true)
         ];
 
         var rows = StageDiagnosticsReadout.Describe(diagnostics);
@@ -43,17 +43,17 @@ public sealed class StageDiagnosticsReadoutTests
     {
         WorkbenchStageDiagnostic[] zero =
         [
-            new("a", "A", 0, null, false),
-            new("b", "B", 0f, null, false),
-            new("c", "C", 0d, null, false),
-            new("d", "D", false, null, false)
+            new("euler-flow", "a", "A", 0, null, false),
+            new("euler-flow", "b", "B", 0f, null, false),
+            new("euler-flow", "c", "C", 0d, null, false),
+            new("euler-flow", "d", "D", false, null, false)
         ];
 
         Assert.Multiple(() =>
         {
             Assert.That(StageDiagnosticsReadout.IsEmpty(zero), Is.True);
-            Assert.That(StageDiagnosticsReadout.IsEmpty([.. zero, new("e", "E", 1, null, true)]), Is.False);
-            Assert.That(StageDiagnosticsReadout.IsEmpty([.. zero, new("e", "E", true, null, true)]), Is.False);
+            Assert.That(StageDiagnosticsReadout.IsEmpty([.. zero, new("euler-flow", "e", "E", 1, null, true)]), Is.False);
+            Assert.That(StageDiagnosticsReadout.IsEmpty([.. zero, new("euler-flow", "e", "E", true, null, true)]), Is.False);
         });
     }
 

@@ -30,8 +30,11 @@ public sealed class SimulationFrameBuilder
     ///     Registry to draw from, or <see langword="null" /> for <see cref="VisualizationRegistry.CreateDefault" />.
     /// </param>
     /// <param name="velocityReader">
-    ///     Calculates the voxel velocities, or <see langword="null" /> when the host has no reader. Without a reader,
-    ///     each voxel has NaN velocity.
+    ///     Calculates the voxel velocities, or <see langword="null" /> when the host has no reader. In a chunk without
+    ///     velocity, a visualization whose <see cref="IVisualizationMethod.RequiredData" /> names
+    ///     <see cref="VisualizationDataRequirements.Velocity" /> hides the cells and the frame sets
+    ///     <see cref="SimulationDrawData.HasMissingData" />. Other visualizations still draw those cells, and their
+    ///     samples carry NaN velocity.
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="visualizations" /> has no registered methods.</exception>
     public SimulationFrameBuilder(
@@ -62,7 +65,8 @@ public sealed class SimulationFrameBuilder
     /// <remarks>
     ///     Chunks are independent, so a large frame maps them in parallel. The result does not depend on this value.
     ///     A visualization method that is not thread-safe needs a value of 1, because its
-    ///     <see cref="IVisualizationMethod.TryGetColor" /> then runs on several threads otherwise.
+    ///     <see cref="IVisualizationMethod.TryGetColor(in VoxelSample, out ColorRgba, out VisualizationValueState)" />
+    ///     then runs on several threads otherwise.
     /// </remarks>
     public int MaxDegreeOfParallelism
     {
@@ -142,7 +146,10 @@ public sealed class SimulationFrameBuilder
     /// <param name="previousFrame">Frame whose chunks may be reused or retained.</param>
     /// <param name="mappingScope">Chunk positions to map, or <see langword="null" /> to map every chunk.</param>
     /// <param name="forceRemap">Rebuilds every in-scope chunk even when its previous mapping is still valid.</param>
-    /// <param name="resolution">Color quantization steps for the range; values below 1 are treated as 1.</param>
+    /// <param name="resolution">
+    ///     Color quantization steps for the range; values below 1 are treated as 1. The symmetric velocity
+    ///     visualizations round an even count up by one, so zero gets the middle color.
+    /// </param>
     /// <param name="automaticRangeOffset">
     ///     Padding added to both ends of the automatic range. Negative or non-finite values are treated as zero.
     /// </param>
@@ -230,6 +237,9 @@ public sealed class SimulationFrameBuilder
         var seenPositions = new HashSet<Int3>();
         var activeGasIds = new HashSet<int>();
         var pending = new List<(AtmosChunkSnapshot Snapshot, ChunkIdentity Identity)>();
+        // A retained chunk keeps the colors and counts of its last mapping, which can use another range, so the frame
+        // counts only the chunks in the mapping scope.
+        var valueCounts = default(ChunkValueCounts);
 
         foreach (var snapshot in snapshotList)
         {
@@ -263,6 +273,7 @@ public sealed class SimulationFrameBuilder
                  NeighborsUnchanged(previousFrame!, snapshotsByPosition, snapshot.GridPosition)))
             {
                 chunks[snapshot.GridPosition] = previousChunk;
+                valueCounts = valueCounts.Add(previousChunk);
                 continue;
             }
 
@@ -271,6 +282,9 @@ public sealed class SimulationFrameBuilder
 
         BuildPendingChunks(
             pending, chunks, visualization, faceData, visualizationMappingRevision, range, flowFields, velocityFields);
+
+        foreach (var (snapshot, _) in pending)
+            valueCounts = valueCounts.Add(chunks[snapshot.GridPosition]);
 
         var legend = visualization.CreateLegend(activeGasIds, range);
         legend.Range = range;
@@ -287,7 +301,8 @@ public sealed class SimulationFrameBuilder
             descriptor,
             visualizationMappingRevision,
             sourceVersion,
-            Interlocked.Increment(ref _nextFrameVersion));
+            Interlocked.Increment(ref _nextFrameVersion),
+            valueCounts);
     }
 
     private void BuildPendingChunks(
@@ -358,6 +373,14 @@ public sealed class SimulationFrameBuilder
     {
         var requirements = visualization.RequiredData;
         int safeResolution = Math.Max(resolution, 1);
+
+        // A diverging map needs an odd level count, so that zero gets the middle stop.
+        if (visualization.RangeSource is VisualizationRangeSource.SymmetricVelocityX
+                or VisualizationRangeSource.SymmetricVelocityY
+                or VisualizationRangeSource.SymmetricVelocityZ &&
+            safeResolution % 2 == 0)
+            safeResolution++;
+
         if (rangeOverride is { } overrideRange)
         {
             if (!float.IsFinite(overrideRange.Minimum) ||
@@ -907,6 +930,28 @@ public sealed class SimulationFrameBuilder
         float[]? gradients = null;
         flowFields?.TryGetDensity(snapshot.GridPosition, out densities);
         flowFields?.TryGetGradient(snapshot.GridPosition, out gradients);
+
+        // A visualization that keeps the default of all fields may not read the missing one, so only named fields
+        // hide cells.
+        var missingData = VisualizationDataRequirements.None;
+        if (visualization.RequiredData != VisualizationDataRequirements.All)
+        {
+            if (!hasVelocity)
+                missingData |= VisualizationDataRequirements.Velocity;
+            if (densities == null)
+                missingData |= VisualizationDataRequirements.Density;
+            if (gradients == null)
+                missingData |= VisualizationDataRequirements.DensityGradient;
+            if (!includePermeability)
+                missingData |= VisualizationDataRequirements.Permeability;
+
+            missingData &= visualization.RequiredData;
+        }
+
+        int invalidCount = 0;
+        int aboveCount = 0;
+        int belowCount = 0;
+        bool hasMissingData = false;
         for (int index = 0; index < voxelCount; index++)
         {
             ushort localIndex = checked((ushort)index);
@@ -960,9 +1005,34 @@ public sealed class SimulationFrameBuilder
             };
 
             var color = default(ColorRgba);
-            bool visible = isInVisualizationDomain && visualization.TryGetColor(sample, out color);
+            var valueState = VisualizationValueState.Normal;
+            bool visible = false;
+            if (isInVisualizationDomain)
+            {
+                if (missingData != VisualizationDataRequirements.None)
+                    hasMissingData = true;
+                else
+                    visible = visualization.TryGetColor(sample, out color, out valueState);
+            }
+
             if (visible)
+            {
                 color = ToOpaqueFiniteColor(color);
+                switch (valueState)
+                {
+                    case VisualizationValueState.Invalid:
+                        invalidCount++;
+                        break;
+                    case VisualizationValueState.AboveRange:
+                        aboveCount++;
+                        break;
+                    case VisualizationValueState.BelowRange:
+                        belowCount++;
+                        break;
+                }
+            }
+            else
+                valueState = VisualizationValueState.Normal;
 
             cells[index] = new VoxelDrawData(
                 visible,
@@ -977,7 +1047,10 @@ public sealed class SimulationFrameBuilder
                 sample.RoomId,
                 visible ? color : default,
                 blockedFaces,
-                permeability);
+                permeability)
+            {
+                ValueState = valueState
+            };
 
             if (faceData != VisualizationDataRequirements.None)
             {
@@ -1008,7 +1081,8 @@ public sealed class SimulationFrameBuilder
             visibleCount,
             surfaceFaceCount,
             faceData,
-            faceData == VisualizationDataRequirements.None ? 0 : faceHash.Value);
+            faceData == VisualizationDataRequirements.None ? 0 : faceHash.Value,
+            new ChunkValueCounts(invalidCount, aboveCount, belowCount, hasMissingData));
     }
 
     private static int AddVisibleFaceMasks(

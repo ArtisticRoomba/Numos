@@ -24,4 +24,8 @@
         <ProjectReference Include="..\Numos.Serialization.FileSystem\Numos.Serialization.FileSystem.csproj" PrivateAssets="none"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="Numos.Workbench.Tests"/>
+    </ItemGroup>
+
 </Project>

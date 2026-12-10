@@ -10,8 +10,13 @@ namespace Numos.Viewer.Rendering;
 ///     Defines voxel overlays for a rendered slice.
 /// </summary>
 /// <param name="Highlights">Voxel highlights to draw when their addresses occur in this slice.</param>
+/// <param name="MarkInvalidCells">
+///     Whether to cross out cells whose value is <see cref="VisualizationValueState.Invalid" />. Pass
+///     <see langword="true" /> only when the frame has invalid cells, because the pass reads every cell in view.
+/// </param>
 public readonly record struct SliceRenderOptions(
-    IReadOnlyList<VoxelHighlight>? Highlights = null);
+    IReadOnlyList<VoxelHighlight>? Highlights = null,
+    bool MarkInvalidCells = false);
 
 /// <summary>
 ///     Draws a simulation slice with raylib's two-dimensional camera. The cells come from one texture.
@@ -46,9 +51,9 @@ public sealed class SliceRenderer : IDisposable
     public const int MaxOutlinedCells = 40_000;
 
     /// <summary>
-    ///     The maximum number of cells in view that the blocked-face pass reads in one frame. The pass reads each cell,
-    ///     not only the cells with faces, so the viewer does not do the pass for a zoomed-out plane of millions of
-    ///     cells.
+    ///     The maximum number of cells in view that the blocked-face and invalid-cell passes read in one frame. Each
+    ///     pass reads every cell, not only the cells it marks, so the viewer skips it for a zoomed-out plane of millions
+    ///     of cells.
     /// </summary>
     public const int MaxBlockedFaceCells = 250_000;
 
@@ -59,6 +64,9 @@ public sealed class SliceRenderer : IDisposable
     private const float SliceAxisMarkDotRadius = 0.08f;
     private const float SliceAxisMarkMinLineThickness = 0.05f;
     private const float SliceAxisMarkMaxLineThickness = 0.08f;
+    private const float InvalidCrossArm = 5f / 14f;
+    private const float InvalidCrossMinLineThickness = 0.1f;
+    private const float InvalidCrossMaxLineThickness = 0.2f;
     // Below this many screen pixels per cell the dot and the cross look the same, so the marks are skipped.
     private const float MinSliceAxisMarkZoom = 8f;
     private const int SliceAxisMarkSegments = 32;
@@ -115,6 +123,9 @@ public sealed class SliceRenderer : IDisposable
         {
             if (textureReady)
                 DrawTexture(slice, style);
+
+            if (options.MarkInvalidCells)
+                DrawInvalidCells(slice, camera.Zoom, view);
 
             if (style.ShowChunkOutlines)
                 DrawChunkOutlines(slice, camera.Zoom, view);
@@ -376,6 +387,29 @@ public sealed class SliceRenderer : IDisposable
         }
     }
 
+    private static void DrawInvalidCells(
+        SimulationSliceDrawData slice,
+        float zoom,
+        (int U, int V, int Columns, int Rows) view)
+    {
+        if ((long)view.Columns * view.Rows > MaxBlockedFaceCells)
+            return;
+
+        float lineThickness = Math.Clamp(1f / zoom, InvalidCrossMinLineThickness, InvalidCrossMaxLineThickness);
+        for (int v = view.V; v < view.V + view.Rows; v++)
+        {
+            for (int u = view.U; u < view.U + view.Columns; u++)
+            {
+                if (!slice.TryGetCell(u, v, out var cell) || cell.Voxel.ValueState != VisualizationValueState.Invalid)
+                    continue;
+
+                var rectangle = GetCellRectangle(slice, u, v);
+                var centre = new Vector2(rectangle.X + rectangle.Width * 0.5f, rectangle.Y + rectangle.Height * 0.5f);
+                DrawCross(centre, InvalidCrossArm, lineThickness, DarkMark);
+            }
+        }
+    }
+
     private static void DrawBlockedSides(
         Rectangle cell,
         SliceCellSides sides,
@@ -421,12 +455,17 @@ public sealed class SliceRenderer : IDisposable
         if ((sides & SliceCellSides.IntoPage) != 0)
         {
             float arm = (SliceAxisMarkRadius - lineThickness) * MathF.Sqrt(0.5f);
-            Raylib.DrawLineEx(centre + new Vector2(-arm, -arm), centre + new Vector2(arm, arm), lineThickness, color);
-            Raylib.DrawLineEx(centre + new Vector2(-arm, arm), centre + new Vector2(arm, -arm), lineThickness, color);
+            DrawCross(centre, arm, lineThickness, color);
         }
 
         if ((sides & SliceCellSides.OutOfPage) != 0)
             Raylib.DrawCircleV(centre, SliceAxisMarkDotRadius, color);
+    }
+
+    private static void DrawCross(Vector2 centre, float arm, float lineThickness, Color color)
+    {
+        Raylib.DrawLineEx(centre + new Vector2(-arm, -arm), centre + new Vector2(arm, arm), lineThickness, color);
+        Raylib.DrawLineEx(centre + new Vector2(-arm, arm), centre + new Vector2(arm, -arm), lineThickness, color);
     }
 
     /// <summary>

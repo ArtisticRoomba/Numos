@@ -165,6 +165,10 @@ public partial class SimulationViewer
         ImGui.Checkbox(Locale.GetString("show-fps-overlay"), ref _showPerformanceOverlay);
 
         ImGui.Spacing();
+        ImGui.Checkbox(Locale.GetString("animate-rate-bars"), ref _animateRateBars);
+        ImGuiExtensions.QuestionTooltip(Locale.GetString("animate-rate-bars-tooltip"));
+
+        ImGui.Spacing();
         ImGui.Checkbox(Locale.GetString("show-viewport-branding"), ref _showViewportBranding);
         ImGuiExtensions.QuestionTooltip(Locale.GetString("show-viewport-branding-tooltip"));
 

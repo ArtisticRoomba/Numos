@@ -3,6 +3,7 @@ namespace Numos.Workbench;
 /// <summary>
 ///     One value that a stage reported about its most recent run.
 /// </summary>
+/// <param name="Stage">The name of the stage that reported the value, such as <c>euler-flow</c>.</param>
 /// <param name="Key">
 ///     A stable camel-case name, such as <c>maxCourantNumber</c>. The headless runner writes it as the JSON property
 ///     name, and the Viewer builds its locale key from it.
@@ -18,4 +19,10 @@ namespace Numos.Workbench;
 /// <param name="IsWarning">
 ///     <see langword="true" /> if the value shows that the stage did not complete its run correctly.
 /// </param>
-public sealed record WorkbenchStageDiagnostic(string Key, string Label, object Value, string? Unit, bool IsWarning);
+public sealed record WorkbenchStageDiagnostic(
+    string Stage,
+    string Key,
+    string Label,
+    object Value,
+    string? Unit,
+    bool IsWarning);

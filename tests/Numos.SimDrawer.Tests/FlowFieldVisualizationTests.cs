@@ -93,6 +93,50 @@ public sealed class FlowFieldVisualizationTests
     }
 
     [Test]
+    public void Schlieren_FixedRangeCountsClippedCellsAndDrawsThemInTheDarkEndColor()
+    {
+        // Gradients are 0.056 (one-sided at the edge), 0.028 (central), 0 and 0, against a maximum of 0.04.
+        var builder = new SimulationFrameBuilder(CreateConfig());
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [1f, 3f, 3f, 3f]);
+
+        var frame = builder.BuildSimulation(
+            [snapshot],
+            BuiltInVisualizationIds.Schlieren,
+            1,
+            rangeOverride: new VisualizationRange(0f, 0.04f));
+
+        var chunk = frame.Chunks[new Int3(0, 0, 0)];
+        Assert.Multiple(() =>
+        {
+            Assert.That(chunk.GetCell(0).ValueState, Is.EqualTo(VisualizationValueState.AboveRange));
+            Assert.That(chunk.GetCell(0).Color, Is.EqualTo(frame.Visualization.Legend.Entries[^1].Color));
+            Assert.That(chunk.GetCell(1).ValueState, Is.EqualTo(VisualizationValueState.Normal));
+            Assert.That(chunk.GetCell(2).ValueState, Is.EqualTo(VisualizationValueState.Normal));
+            Assert.That(frame.AboveRangeCellCount, Is.EqualTo(1));
+            Assert.That(frame.BelowRangeCellCount, Is.Zero);
+            Assert.That(frame.InvalidCellCount, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void Schlieren_NonFiniteGradientIsInvalid()
+    {
+        var schlieren = VisualizationRegistry.CreateDefault(CreateConfig()).GetRequired(BuiltInVisualizationIds.Schlieren);
+
+        Assert.Multiple(() =>
+        {
+            foreach (float gradient in new[] { float.NaN, float.PositiveInfinity })
+            {
+                var sample = default(VoxelSample) with { DensityGradient = gradient, Range = new VisualizationRange(0f, 1f) };
+                bool visible = schlieren.TryGetColor(sample, out var color, out var state);
+                Assert.That(visible, Is.True);
+                Assert.That(state, Is.EqualTo(VisualizationValueState.Invalid));
+                Assert.That(color, Is.EqualTo(VisualizationRegistry.InvalidColor));
+            }
+        });
+    }
+
+    [Test]
     public void Schlieren_UniformFieldIsWhiteAndEveryValueStaysInUnitRange()
     {
         var builder = new SimulationFrameBuilder(CreateConfig());
@@ -198,9 +242,57 @@ public sealed class FlowFieldVisualizationTests
         {
             Assert.That(frame.Visualization.Range.Minimum, Is.EqualTo(-3f).Within(1e-5f));
             Assert.That(frame.Visualization.Range.Maximum, Is.EqualTo(3f).Within(1e-5f));
-            Assert.That(negative.B, Is.GreaterThan(negative.R), "negative is blue");
-            Assert.That(positive.R, Is.GreaterThan(positive.B), "positive is red");
+            Assert.That(negative.R, Is.GreaterThan(negative.B), "negative is brown");
+            Assert.That(positive.B, Is.GreaterThan(positive.R), "positive is teal");
+            Assert.That(zero.R, Is.EqualTo(zero.G).Within(0.02f), "zero is neutral");
             Assert.That(zero.R, Is.EqualTo(zero.B).Within(0.02f), "zero is neutral");
+        });
+    }
+
+    [Test]
+    public void VelocityX_RoundsAnEvenLevelCountUpOnBothRangePaths()
+    {
+        var builder = new SimulationFrameBuilder(CreateConfig(), velocityReader: VelocitySnapshots.Reader);
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [1f, 1f, 1f], velocityX: [-3f, 0f, 1f]);
+
+        var automatic = builder.BuildSimulation(
+            [snapshot], BuiltInVisualizationIds.VelocityX, 1, resolution: 32);
+        var fixedRange = builder.BuildSimulation(
+            [snapshot],
+            BuiltInVisualizationIds.VelocityX,
+            2,
+            resolution: 32,
+            rangeOverride: new VisualizationRange(-2f, 2f));
+
+        var zero = fixedRange.Chunks[new Int3(0, 0, 0)].GetCell(1).Color;
+        Assert.Multiple(() =>
+        {
+            Assert.That(automatic.Visualization.Range.Resolution, Is.EqualTo(33));
+            Assert.That(automatic.Visualization.Legend.Range.Resolution, Is.EqualTo(33));
+            Assert.That(fixedRange.Visualization.Range, Is.EqualTo(new VisualizationRange(-2f, 2f, 33)));
+            Assert.That(zero.R, Is.EqualTo(zero.B).Within(0.001f), "zero gets the middle stop");
+            Assert.That(zero.G, Is.EqualTo(zero.B).Within(0.001f), "zero gets the middle stop");
+        });
+    }
+
+    [Test]
+    public void Temperature_LegendHasOneEntryPerStop()
+    {
+        var builder = new SimulationFrameBuilder(CreateConfig());
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [1f, 1f]);
+        snapshot.Temperature[0] = 100f;
+        snapshot.Temperature[1] = 500f;
+
+        var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Temperature, 1, resolution: 32);
+
+        var entries = frame.Visualization.Legend.Entries;
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.Visualization.Range.Resolution, Is.EqualTo(32), "only diverging maps round up");
+            Assert.That(entries, Has.Count.EqualTo(5));
+            Assert.That(entries.Select(entry => entry.Value), Is.EqualTo(new float?[] { 100f, 200f, 300f, 400f, 500f }));
+            Assert.That(entries[0].Color, Is.EqualTo(new ColorRgba(0f, 0f, 0f)));
+            Assert.That(entries[^1].Color, Is.EqualTo(new ColorRgba(1f, 1f, 1f)));
         });
     }
 

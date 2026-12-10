@@ -75,6 +75,7 @@ public sealed partial class WorkbenchHost : IDisposable
     private static readonly TimeSpan MaximumFaultBackoff = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MinimumWait = TimeSpan.FromMilliseconds(1);
 
+    private readonly Func<long> _clock;
     private readonly ConcurrentQueue<HostCommand> _commands = new();
     private readonly ConcurrentQueue<Action> _completions = new();
     private readonly ManualResetEventSlim _completionReady = new(false);
@@ -94,6 +95,7 @@ public sealed partial class WorkbenchHost : IDisposable
     private PendingSeek? _pendingSeek;
     private long _projectEpoch;
     private int _requestedFields;
+    private bool _requestedGasTotals;
     private bool _running;
     private volatile bool _stopping;
 
@@ -108,11 +110,21 @@ public sealed partial class WorkbenchHost : IDisposable
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="session" /> is <see langword="null" />.</exception>
     public WorkbenchHost(WorkbenchSession session)
+        : this(session, Stopwatch.GetTimestamp)
+    {
+    }
+
+    /// <summary>
+    ///     Takes the <see cref="Stopwatch" /> timestamp source that the gas total interval reads, so a test can move
+    ///     time.
+    /// </summary>
+    internal WorkbenchHost(WorkbenchSession session, Func<long> clock)
     {
         ArgumentNullException.ThrowIfNull(session);
         _session = session;
+        _clock = clock;
         _knownWorld = session.World;
-        _frame = BuildFrame(AtmosChunkSnapshotFields.None);
+        _frame = BuildFrame(AtmosChunkSnapshotFields.None, false);
         // A dedicated thread, because the solver's parallel phases use the thread pool.
         _thread = new Thread(Loop) { Name = ThreadName, IsBackground = true };
         _thread.Start();
@@ -330,17 +342,23 @@ public sealed partial class WorkbenchHost : IDisposable
     ///     Asks the host to publish a new <see cref="Frame" />.
     /// </summary>
     /// <param name="fields">The chunk snapshot fields the front end draws.</param>
+    /// <param name="gasTotals">
+    ///     Whether to fill <see cref="WorkbenchSimulationFrame.GasTotal" />. The host sums gas only while requests ask
+    ///     for it, at most every 0.5 s of wall time, and copies gas fields only on the frames that sum.
+    /// </param>
     /// <remarks>
     ///     The host publishes at most one frame per request, after its current batch of ticks. A host nobody asks
-    ///     builds no frames, so a hidden or paused front end costs nothing. Call this once per UI frame.
+    ///     builds no frames, so a hidden or paused front end costs nothing. Call this once per UI frame. A request
+    ///     without <paramref name="gasTotals" /> drops the totals, and the next request with it sums at once.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The host has been disposed.</exception>
-    public void RequestFrame(AtmosChunkSnapshotFields fields)
+    public void RequestFrame(AtmosChunkSnapshotFields fields, bool gasTotals = false)
     {
         lock (_submitGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             Volatile.Write(ref _requestedFields, (int)fields);
+            Volatile.Write(ref _requestedGasTotals, gasTotals);
             Interlocked.Exchange(ref _frameRequested, 1);
             _wake.Set();
         }

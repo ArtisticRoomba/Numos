@@ -15,6 +15,8 @@ vsync = VSync
 use-event-based-rendering = Redraw only on input while paused
 event-based-rendering-tooltip = Experimental. Some redraws can be missed.
 show-fps-overlay = Show FPS overlay
+animate-rate-bars = Animate rate bars
+animate-rate-bars-tooltip = When this is off, the ticks stand still. The caret still shows which way the value moves.
 show-viewport-branding = Show viewport branding
 show-viewport-branding-tooltip = The Numos logo and name in each viewport.
     How it feels to LARP as an actual CFD tool.

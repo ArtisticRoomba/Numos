@@ -261,7 +261,26 @@ public sealed record WorkbenchSimulationFrame
     ///     The host keeps the same list instance while its values stay the same.
     /// </remarks>
     public required IReadOnlyList<WorkbenchStageDiagnostic> StageDiagnostics { get; init; }
+
+    /// <summary>
+    ///     The total gas in the simulation, or <see langword="null" /> when the frame was requested without gas totals.
+    /// </summary>
+    /// <remarks>
+    ///     The host sums it at most every 0.5 s of wall time, so it can lag <see cref="SnapshotTickCount" />.
+    ///     <see cref="WorkbenchGasTotal.TickCount" /> says which tick it holds for.
+    /// </remarks>
+    public required WorkbenchGasTotal? GasTotal { get; init; }
 }
+
+/// <summary>
+///     The total gas in one simulation, in a <see cref="WorkbenchSimulationFrame" />.
+/// </summary>
+/// <param name="Moles">
+///     The sum over every voxel and gas in every chunk, in moles. A negative or non-finite amount counts as zero, as
+///     <see cref="GasAmounts.IsValidGasAmount" /> decides.
+/// </param>
+/// <param name="TickCount">The tick count of the snapshots the host summed.</param>
+public readonly record struct WorkbenchGasTotal(double Moles, long TickCount);
 
 /// <summary>
 ///     The replay timeline in a <see cref="WorkbenchFrame" />.

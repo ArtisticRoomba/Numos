@@ -151,7 +151,14 @@ public readonly record struct VoxelDrawData(
     int RoomId,
     ColorRgba Color,
     VoxelFaces BlockedFaces = VoxelFaces.None,
-    float Permeability = float.NaN);
+    float Permeability = float.NaN)
+{
+    /// <summary>
+    ///     Gets how the mapped value relates to the visualization range. A voxel whose state is
+    ///     <see cref="VisualizationValueState.Invalid" /> has the <see cref="VisualizationRegistry.InvalidColor" />.
+    /// </summary>
+    public VisualizationValueState ValueState { get; init; }
+}
 
 /// <summary>
 ///     Sides of a slice cell. <see cref="SimulationFrameBuilder.ProjectFacesOntoSlice" /> puts the faces of a voxel on
@@ -289,7 +296,8 @@ public sealed class ChunkDrawData
         int visibleCellCount,
         int surfaceFaceCount,
         VisualizationDataRequirements faceData,
-        ulong faceDataVersion)
+        ulong faceDataVersion,
+        ChunkValueCounts valueCounts = default)
     {
         Identity = identity;
         Dimensions = dimensions;
@@ -303,6 +311,10 @@ public sealed class ChunkDrawData
         SurfaceFaceCount = surfaceFaceCount;
         FaceData = faceData;
         FaceDataVersion = faceDataVersion;
+        InvalidCellCount = valueCounts.Invalid;
+        AboveRangeCellCount = valueCounts.AboveRange;
+        BelowRangeCellCount = valueCounts.BelowRange;
+        HasMissingData = valueCounts.HasMissingData;
     }
 
     /// <summary>
@@ -375,6 +387,27 @@ public sealed class ChunkDrawData
     ///     of all cells. It changes when the face data changes, and is 0 when the chunk has no face data.
     /// </summary>
     public ulong FaceDataVersion { get; }
+
+    /// <summary>
+    ///     Gets the number of cells whose value is NaN or infinite (<see cref="VisualizationValueState.Invalid" />).
+    /// </summary>
+    public int InvalidCellCount { get; }
+
+    /// <summary>
+    ///     Gets the number of cells whose value is above the range (<see cref="VisualizationValueState.AboveRange" />).
+    /// </summary>
+    public int AboveRangeCellCount { get; }
+
+    /// <summary>
+    ///     Gets the number of cells whose value is below the range (<see cref="VisualizationValueState.BelowRange" />).
+    /// </summary>
+    public int BelowRangeCellCount { get; }
+
+    /// <summary>
+    ///     Gets whether the chunk has no data for a field that <see cref="IVisualizationMethod.RequiredData" /> names.
+    ///     The builder hides the cells of the visualization domain in such a chunk.
+    /// </summary>
+    public bool HasMissingData { get; }
 
     /// <summary>
     ///     Gets the cells in local-index order.
@@ -478,7 +511,8 @@ public sealed class SimulationDrawData
         VisualizationDescriptor visualization,
         ulong visualizationMappingRevision,
         long sourceVersion,
-        long frameVersion)
+        long frameVersion,
+        ChunkValueCounts valueCounts = default)
     {
         _chunks = new ReadOnlyDictionary<Int3, ChunkDrawData>(new Dictionary<Int3, ChunkDrawData>(chunks));
         Bounds = VoxelBounds.Enclosing(_chunks.Values);
@@ -486,6 +520,10 @@ public sealed class SimulationDrawData
         VisualizationMappingRevision = visualizationMappingRevision;
         SourceVersion = sourceVersion;
         FrameVersion = frameVersion;
+        InvalidCellCount = valueCounts.Invalid;
+        AboveRangeCellCount = valueCounts.AboveRange;
+        BelowRangeCellCount = valueCounts.BelowRange;
+        HasMissingData = valueCounts.HasMissingData;
     }
 
     /// <summary>
@@ -517,6 +555,30 @@ public sealed class SimulationDrawData
     ///     Increases with every frame its builder produces.
     /// </summary>
     public long FrameVersion { get; }
+
+    /// <summary>
+    ///     Gets the sum of <see cref="ChunkDrawData.InvalidCellCount" /> over the chunks in the mapping scope. A
+    ///     chunk retained from an earlier frame does not count.
+    /// </summary>
+    public int InvalidCellCount { get; }
+
+    /// <summary>
+    ///     Gets the sum of <see cref="ChunkDrawData.AboveRangeCellCount" /> over the chunks in the mapping scope. A
+    ///     chunk retained from an earlier frame does not count.
+    /// </summary>
+    public int AboveRangeCellCount { get; }
+
+    /// <summary>
+    ///     Gets the sum of <see cref="ChunkDrawData.BelowRangeCellCount" /> over the chunks in the mapping scope. A
+    ///     chunk retained from an earlier frame does not count.
+    /// </summary>
+    public int BelowRangeCellCount { get; }
+
+    /// <summary>
+    ///     Gets whether a chunk in the mapping scope has <see cref="ChunkDrawData.HasMissingData" />. A chunk retained
+    ///     from an earlier frame does not count.
+    /// </summary>
+    public bool HasMissingData { get; }
 
     /// <summary>
     ///     Returns whether a retained chunk was mapped by the visualization described by this frame.
@@ -927,5 +989,20 @@ public sealed class SimulationSliceDrawData
         float u = bounds.Left + normalizedX * (bounds.Right - bounds.Left);
         float v = bounds.Bottom + normalizedY * (bounds.Top - bounds.Bottom);
         return TryGetCell((int)MathF.Floor(u), (int)MathF.Floor(v), out cell);
+    }
+}
+
+/// <summary>
+///     Counts of the cells that are invalid or outside the range, and whether data was missing.
+/// </summary>
+internal readonly record struct ChunkValueCounts(int Invalid, int AboveRange, int BelowRange, bool HasMissingData)
+{
+    public ChunkValueCounts Add(ChunkDrawData chunk)
+    {
+        return new ChunkValueCounts(
+            Invalid + chunk.InvalidCellCount,
+            AboveRange + chunk.AboveRangeCellCount,
+            BelowRange + chunk.BelowRangeCellCount,
+            HasMissingData || chunk.HasMissingData);
     }
 }

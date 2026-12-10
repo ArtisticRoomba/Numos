@@ -10,6 +10,8 @@ namespace Numos.Viewer;
 
 public partial class SimulationViewer
 {
+    private readonly GasTotalBaselines _gasTotalBaselines = new();
+    private readonly List<WorldSimulationRow> _worldSimulationRows = [];
     private bool _showPropertiesPanel = true;
 
     /// <summary>
@@ -93,7 +95,7 @@ public partial class SimulationViewer
                 DrawProjectSummary();
                 break;
             case TreeNodeKind.World:
-                DrawWorldSummary();
+                DrawWorldOverview();
                 DrawSimulationFeedback();
                 RenderNewSimulationForm(inspecting, focus == PropertiesForm.NewSimulation);
                 break;
@@ -151,6 +153,7 @@ public partial class SimulationViewer
                 break;
             case TreeNodeKind.Visualization:
                 RenderRenderingStyleTable();
+                RenderNormalRangeControls();
                 break;
             case TreeNodeKind.Views3D:
                 RenderChunkFocusControls();
@@ -160,6 +163,135 @@ public partial class SimulationViewer
                 RenderSliceControls();
                 break;
         }
+    }
+
+    /// <summary>
+    ///     Draws one row per quantity to turn its normal range on and set its ends, in the unit the readouts print.
+    ///     An edit that puts the minimum at or above the maximum does not apply.
+    /// </summary>
+    /// <remarks>
+    ///     A pane too narrow for one line per quantity puts the fields on a second line under the checkbox label (see
+    ///     <see cref="NormalRangeLayout" />).
+    /// </remarks>
+    private void RenderNormalRangeControls()
+    {
+        ImGui.SeparatorText(Locale.GetString("normal-ranges"));
+        string pressure = Locale.GetString("pressure");
+        string temperature = Locale.GetString("temperature");
+        string speed = Locale.GetString("speed");
+        string to = Locale.GetString("to-label");
+
+        var style = ImGui.GetStyle();
+        float indent = ImGui.GetFrameHeight() + style.ItemInnerSpacing.X;
+        float labelWidth = indent + Math.Max(
+            ImGui.CalcTextSize(pressure).X,
+            Math.Max(ImGui.CalcTextSize(temperature).X, ImGui.CalcTextSize(speed).X));
+
+        float toWidth = ImGui.CalcTextSize(to).X;
+        float unitWidth = Math.Max(
+            ImGui.CalcTextSize(NormalRanges.DisplayUnit(NormalRangeQuantity.Pressure)).X,
+            Math.Max(
+                ImGui.CalcTextSize(NormalRanges.DisplayUnit(NormalRangeQuantity.Temperature)).X,
+                ImGui.CalcTextSize(NormalRanges.DisplayUnit(NormalRangeQuantity.Speed)).X));
+
+        float available = ImGui.GetContentRegionAvail().X;
+        float cellSpacing = style.CellPadding.X * 2f;
+        if (!NormalRangeLayout.FitsOneLine(available, cellSpacing, labelWidth, NumericInputWidth, toWidth, unitWidth))
+        {
+            float fieldWidth = NormalRangeLayout.StackedFieldWidth(
+                available,
+                style.ItemSpacing.X,
+                indent,
+                toWidth,
+                unitWidth,
+                ImGui.CalcTextSize("000.00").X + style.FramePadding.X * 2f);
+
+            // A pane narrower than the minimum field width clips the line instead of wrapping "to" and the unit.
+            ImGui.PushTextWrapPos(-1f);
+            RenderNormalRangeRow(NormalRangeQuantity.Pressure, pressure, to, fieldWidth, indent);
+            RenderNormalRangeRow(NormalRangeQuantity.Temperature, temperature, to, fieldWidth, indent);
+            RenderNormalRangeRow(NormalRangeQuantity.Speed, speed, to, fieldWidth, indent);
+            ImGui.PopTextWrapPos();
+            return;
+        }
+
+        using var table = ImGuiExtensions.BeginTable("normal-ranges", 5, ImGuiTableFlags.SizingFixedFit);
+        if (!table.IsVisible)
+            return;
+
+        ImGui.TableSetupColumn("Quantity", ImGuiTableColumnFlags.WidthFixed, labelWidth);
+        ImGui.TableSetupColumn("Minimum", ImGuiTableColumnFlags.WidthFixed, NumericInputWidth);
+        ImGui.TableSetupColumn("To", ImGuiTableColumnFlags.WidthFixed, toWidth);
+        ImGui.TableSetupColumn("Maximum", ImGuiTableColumnFlags.WidthFixed, NumericInputWidth);
+        ImGui.TableSetupColumn("Unit", ImGuiTableColumnFlags.WidthFixed, unitWidth);
+
+        RenderNormalRangeRow(NormalRangeQuantity.Pressure, pressure, to, NumericInputWidth, null);
+        RenderNormalRangeRow(NormalRangeQuantity.Temperature, temperature, to, NumericInputWidth, null);
+        RenderNormalRangeRow(NormalRangeQuantity.Speed, speed, to, NumericInputWidth, null);
+    }
+
+    /// <summary>
+    ///     Draws one quantity's checkbox and fields. A null <paramref name="stackedIndent" /> fills the cells of the
+    ///     one-line table. A value puts the fields on a second line at that indent.
+    /// </summary>
+    private void RenderNormalRangeRow(
+        NormalRangeQuantity quantity,
+        string label,
+        string to,
+        float fieldWidth,
+        float? stackedIndent)
+    {
+        ImGui.PushID((int)quantity);
+        var range = _normalRanges[quantity];
+        float scale = NormalRanges.DisplayScale(quantity);
+
+        if (stackedIndent == null)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+        }
+
+        bool enabled = range.Enabled;
+        if (ImGui.Checkbox(label + "##enabled", ref enabled))
+            _normalRanges.SetEnabled(quantity, enabled);
+
+        ImGui.BeginDisabled(!enabled);
+        if (stackedIndent is { } indent)
+            ImGui.Indent(indent);
+        else
+            ImGui.TableSetColumnIndex(1);
+
+        ImGui.SetNextItemWidth(fieldWidth);
+        float minimum = range.Minimum * scale;
+        if (ImGui.InputFloat("##minimum", ref minimum, 0f, 0f, "%.2f"))
+            _normalRanges.TrySetMinimum(quantity, minimum / scale);
+
+        NextNormalRangePiece(stackedIndent, 2);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(to);
+
+        NextNormalRangePiece(stackedIndent, 3);
+        ImGui.SetNextItemWidth(fieldWidth);
+        float maximum = range.Maximum * scale;
+        if (ImGui.InputFloat("##maximum", ref maximum, 0f, 0f, "%.2f"))
+            _normalRanges.TrySetMaximum(quantity, maximum / scale);
+
+        NextNormalRangePiece(stackedIndent, 4);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(NormalRanges.DisplayUnit(quantity));
+        if (stackedIndent is { } unindent)
+            ImGui.Unindent(unindent);
+
+        ImGui.EndDisabled();
+        ImGui.PopID();
+    }
+
+    private static void NextNormalRangePiece(float? stackedIndent, int column)
+    {
+        if (stackedIndent == null)
+            ImGui.TableSetColumnIndex(column);
+        else
+            ImGui.SameLine();
     }
 
     private void DrawProjectSummary()
@@ -204,22 +336,354 @@ public partial class SimulationViewer
             _document.SteppedToTick = null;
     }
 
-    private void DrawWorldSummary()
+    /// <summary>
+    ///     Draws the World overview: the run state, replay verification, one row per simulation, the stage warnings,
+    ///     and the topology rows.
+    /// </summary>
+    /// <remarks>
+    ///     Drawing it makes the next frame requests ask for gas totals. Until a simulation's first total arrives, its
+    ///     row shows a placeholder and the viewer keeps drawing, because a paused viewer waits for window events. A
+    ///     paused or inspecting viewer also keeps drawing until each total holds the shown tick, which the host's
+    ///     sum interval bounds to about half a second.
+    /// </remarks>
+    private void DrawWorldOverview()
     {
-        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("world-summary");
+        _worldOverviewDrawnFrame = ImGui.GetFrameCount();
+        _gasTotalBaselines.Sync(_frame.ProjectEpoch, _frame.Timeline?.SelectedBranchId ?? -1);
+
+        DrawWorldRunSection();
+        DrawWorldReplaySection();
+        DrawWorldSimulationsSection();
+        DrawWorldStageWarnings();
+
+        ImGui.SeparatorText(Locale.GetString("world-overview-topology"));
+        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("world-topology");
         if (!table.IsVisible)
             return;
 
+        ImGuiExtensions.DefinitionRow(Locale.GetString("properties-active-links"), FormatCount(_frame.ActiveLinkCount));
+        ImGuiExtensions.DefinitionRow(
+            Locale.GetString("properties-topology-version"),
+            _frame.TopologyVersion.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private void DrawWorldRunSection()
+    {
+        ImGui.SeparatorText(Locale.GetString("world-overview-run"));
+        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("world-run");
+        if (!table.IsVisible)
+            return;
+
+        string state = Locale.GetString("properties-state");
+        if (IsBusy)
+            ImGuiExtensions.DefinitionRow(state, Locale.GetString(HostJobLabels.GetLocaleKey(_frame.BusyLabel)));
+        else if (!IsInspecting && !IsPaused)
+            ImGuiExtensions.DefinitionRow(state, FormatRunState(), ViewerTheme.Running);
+        else
+            ImGuiExtensions.DefinitionRow(state, FormatRunState());
+
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(0);
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("properties-speed"));
+        ImGui.TableSetColumnIndex(1);
+        double factor = _frame.RealtimeFactor;
+        if (_frame.RunState == WorkbenchRunState.Running && factor > 0d)
+        {
+            ImGui.TextUnformatted(
+                Locale.GetString("properties-speed-value", ("factor", FormatRealtimeFactor(factor, out bool slow))));
+
+            ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
+            if (slow)
+            {
+                ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+                ImGuiExtensions.StateIcon(ValueState.Warning);
+            }
+        }
+        else
+        {
+            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("toolbar-no-value"));
+        }
+
+        ImGuiExtensions.DefinitionRow(
+            Locale.GetString("properties-sim-time"),
+            QuantityFormat.Format(_frame.SimulatedTime, "s"));
+
+        ImGuiExtensions.DefinitionRow(Locale.GetString("properties-tick"), FormatCount(_frame.TickCount));
         ImGuiExtensions.DefinitionRow(
             Locale.GetString("properties-tick-rate"),
             string.Create(CultureInfo.InvariantCulture, $"{GetTickRate()} Hz"));
 
         ImGuiExtensions.QuestionTooltip(Locale.GetString("tick-rate-description"));
-        ImGuiExtensions.DefinitionRow(Locale.GetString("properties-simulations"), FormatCount(_frame.Simulations.Count));
-        ImGuiExtensions.DefinitionRow(Locale.GetString("properties-active-links"), FormatCount(_frame.ActiveLinkCount));
-        ImGuiExtensions.DefinitionRow(
-            Locale.GetString("properties-topology-version"),
-            _frame.TopologyVersion.ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    ///     Draws whether the last seek matched its reference hash, and the tick that seek reached.
+    /// </summary>
+    private void DrawWorldReplaySection()
+    {
+        if (_frame.Timeline is not { } timeline)
+            return;
+
+        ImGui.SeparatorText(Locale.GetString("world-overview-replay"));
+        using var table = ImGuiExtensions.BeginWrappedDefinitionTable("world-replay");
+        if (!table.IsVisible)
+            return;
+
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(0);
+        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("properties-verification"));
+        ImGui.TableSetColumnIndex(1);
+        switch (timeline.IsVerified)
+        {
+            case true:
+                ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Running, Locale.GetString("timeline-verified"));
+                break;
+            case false:
+                ImGuiExtensions.StateIcon(ValueState.Error);
+                ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+                ImGui.TextUnformatted(Locale.GetString("timeline-divergent"));
+                break;
+            default:
+                ImGuiExtensions.TextColoredUnformatted(ViewerTheme.SecondaryText, Locale.GetString("timeline-unverified"));
+                break;
+        }
+
+        if (timeline.LastReplay is { } replay)
+        {
+            ImGui.SameLine();
+            ImGui.TextUnformatted(Locale.GetString("properties-at-tick", ("tick", FormatTick(replay.Target.Tick))));
+        }
+    }
+
+    /// <summary>
+    ///     Draws one row per simulation with its awake chunks, total gas, the change since its baseline, and its
+    ///     warning count. Clicking a row selects the simulation in the tree.
+    /// </summary>
+    /// <remarks>
+    ///     A narrow pane drops the Change column first, then Awake chunks. Name keeps the width of its longest name, up
+    ///     to <see cref="WorldSimulationColumns.MaxNameCharacters" />, so a pane too narrow for the kept columns clips
+    ///     the table on the right.
+    /// </remarks>
+    private void DrawWorldSimulationsSection()
+    {
+        ImGui.SeparatorText(Locale.GetString("world-overview-simulations"));
+        if (_frame.Simulations.Count == 0)
+            return;
+
+        string nameHeader = Locale.GetString("properties-name");
+        string awakeHeader = Locale.GetString("world-overview-awake-chunks");
+        string totalHeader = Locale.GetString("world-overview-total-gas");
+        string changeHeader = Locale.GetString("world-overview-change");
+        string warningsHeader = Locale.GetString("world-overview-warnings");
+
+        float nameWidth = ImGui.CalcTextSize(nameHeader).X;
+        float awakeWidth = ImGui.CalcTextSize(awakeHeader).X;
+        float totalWidth = ImGui.CalcTextSize(totalHeader).X;
+        float changeWidth = ImGui.CalcTextSize(changeHeader).X;
+        float warningsWidth = ImGui.CalcTextSize(warningsHeader).X;
+        float iconWidth = ImGui.CalcTextSize(Icons.TriangleAlert).X + ImGui.GetStyle().ItemInnerSpacing.X;
+
+        // The rows are formatted before the table, because the column set depends on their widths.
+        // A running world publishes frames on its own. A paused one needs more frames until the host sums the
+        // shown tick, or else the rows keep the total from before the pause.
+        bool settled = _frame.RunState == WorkbenchRunState.Paused || IsInspecting;
+        bool totalPending = false;
+        _worldSimulationRows.Clear();
+        foreach (var simulation in _frame.Simulations)
+        {
+            string awake = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{CountAwakeChunks(simulation)} / {simulation.ChunkHandles.Count}");
+
+            string total = "…";
+            string? change = null;
+            if (simulation.GasTotal is { } gasTotal)
+            {
+                total = QuantityFormat.Amount(gasTotal.Moles);
+                change = GasTotalBaselines.Describe(_gasTotalBaselines.Observe(simulation.Id, gasTotal), gasTotal);
+                changeWidth = Math.Max(changeWidth, ImGui.CalcTextSize(change).X);
+                totalPending |= settled && gasTotal.TickCount != simulation.SnapshotTickCount;
+            }
+            else
+            {
+                totalPending = true;
+            }
+
+            int warningCount = CountWarnings(simulation);
+            string? warnings = warningCount > 0 ? FormatCount(warningCount) : null;
+            if (warnings != null)
+                warningsWidth = Math.Max(warningsWidth, iconWidth + ImGui.CalcTextSize(warnings).X);
+
+            nameWidth = Math.Max(nameWidth, ImGui.CalcTextSize(simulation.Name).X);
+            awakeWidth = Math.Max(awakeWidth, ImGui.CalcTextSize(awake).X);
+            totalWidth = Math.Max(totalWidth, ImGui.CalcTextSize(total).X);
+            _worldSimulationRows.Add(new WorldSimulationRow(simulation, awake, total, change, warnings));
+        }
+
+        nameWidth = Math.Min(
+            nameWidth,
+            ImGui.CalcTextSize(new string('M', WorldSimulationColumns.MaxNameCharacters)).X);
+
+        float spacing = ImGui.GetStyle().CellPadding.X * 2f;
+        float available = ImGui.GetContentRegionAvail().X;
+        var (showAwake, showChange) = WorldSimulationColumns.Fit(
+            available,
+            spacing,
+            nameWidth,
+            awakeWidth,
+            totalWidth,
+            changeWidth,
+            warningsWidth);
+
+        int columns = 3 + (showAwake ? 1 : 0) + (showChange ? 1 : 0);
+        float tableWidth = nameWidth + (showAwake ? awakeWidth : 0f) + totalWidth + (showChange ? changeWidth : 0f) +
+            warningsWidth + (columns - 1) * spacing;
+
+        var outerSize = new Vector2(tableWidth > available ? tableWidth : 0f, 0f);
+        using (var table = ImGuiExtensions.BeginTable(
+                   "world-simulations",
+                   columns,
+                   ImGuiExtensions.ReadoutTableFlags,
+                   outerSize))
+        {
+            if (table.IsVisible)
+            {
+                ImGui.TableSetupColumn(nameHeader, ImGuiTableColumnFlags.WidthStretch);
+                if (showAwake)
+                    ImGui.TableSetupColumn(awakeHeader, ImGuiTableColumnFlags.WidthFixed, awakeWidth);
+
+                ImGui.TableSetupColumn(totalHeader, ImGuiTableColumnFlags.WidthFixed, totalWidth);
+                if (showChange)
+                    ImGui.TableSetupColumn(changeHeader, ImGuiTableColumnFlags.WidthFixed, changeWidth);
+
+                ImGui.TableSetupColumn(warningsHeader, ImGuiTableColumnFlags.WidthFixed, warningsWidth);
+                ImGui.TableHeadersRow();
+                foreach (var row in _worldSimulationRows)
+                    DrawWorldSimulationRow(row, showAwake, showChange);
+            }
+        }
+
+        if (totalPending)
+            RequestNextFrame();
+    }
+
+    private void DrawWorldSimulationRow(WorldSimulationRow row, bool showAwake, bool showChange)
+    {
+        var id = row.Simulation.Id;
+        ImGui.PushID(id.Index);
+        ImGui.PushID(unchecked((int)id.Generation));
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        bool active = id == _document.ActiveSimulationId;
+        if (ImGui.Selectable(row.Simulation.Name, active, ImGuiSelectableFlags.SpanAllColumns))
+            SelectTreeNode(TreeNodeId.ForSimulation(id));
+
+        if (showAwake)
+        {
+            ImGui.TableNextColumn();
+            ImGuiExtensions.TextRightAligned(row.AwakeChunks);
+        }
+
+        ImGui.TableNextColumn();
+        if (row.Change == null)
+            ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.SecondaryText);
+
+        ImGuiExtensions.TextRightAligned(row.TotalGas);
+        if (row.Change == null)
+            ImGui.PopStyleColor();
+
+        if (showChange)
+        {
+            ImGui.TableNextColumn();
+            if (row.Change != null)
+                ImGuiExtensions.TextRightAligned(row.Change);
+        }
+
+        ImGui.TableNextColumn();
+        if (row.Warnings != null)
+        {
+            ImGuiExtensions.StateIcon(ValueState.Warning);
+            ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+            ImGui.TextUnformatted(row.Warnings);
+        }
+
+        ImGui.PopID();
+        ImGui.PopID();
+    }
+
+    /// <summary>
+    ///     One formatted row of the World overview's simulation table.
+    /// </summary>
+    /// <param name="Simulation">The simulation the row shows.</param>
+    /// <param name="AwakeChunks">The awake and total chunk counts.</param>
+    /// <param name="TotalGas">The total gas, or a placeholder while it is pending.</param>
+    /// <param name="Change">The change since the baseline, or null while the total gas is pending.</param>
+    /// <param name="Warnings">The warning count, or null when the simulation has no warnings.</param>
+    private readonly record struct WorldSimulationRow(
+        WorkbenchSimulationFrame Simulation,
+        string AwakeChunks,
+        string TotalGas,
+        string? Change,
+        string? Warnings);
+
+    /// <summary>
+    ///     Draws every warning diagnostic of every simulation with its stage. It draws nothing when no stage warns.
+    /// </summary>
+    private void DrawWorldStageWarnings()
+    {
+        bool any = false;
+        foreach (var simulation in _frame.Simulations)
+            any |= CountWarnings(simulation) > 0;
+
+        if (!any)
+            return;
+
+        ImGui.SeparatorText(Locale.GetString("world-overview-stage-warnings"));
+        using var table = ImGuiExtensions.BeginTable("world-stage-warnings", 4, ImGuiExtensions.ReadoutTableFlags);
+        if (!table.IsVisible)
+            return;
+
+        ImGui.TableSetupColumn("Simulation");
+        ImGui.TableSetupColumn("Stage");
+        ImGui.TableSetupColumn("Label", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Value");
+        foreach (var simulation in _frame.Simulations)
+        {
+            if (CountWarnings(simulation) == 0)
+                continue;
+
+            var diagnostics = simulation.StageDiagnostics;
+            var rows = StageDiagnosticsReadout.Describe(diagnostics);
+            for (int index = 0; index < rows.Count; index++)
+            {
+                if (!rows[index].IsWarning)
+                    continue;
+
+                ImGui.TableNextRow();
+                ImGui.TableSetColumnIndex(0);
+                ImGuiExtensions.StateIcon(ValueState.Warning);
+                ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+                ImGui.TextUnformatted(simulation.Name);
+                ImGui.TableSetColumnIndex(1);
+                ImGui.TextUnformatted(diagnostics[index].Stage);
+                ImGui.TableSetColumnIndex(2);
+                ImGui.TextUnformatted(rows[index].Label);
+                ImGui.TableSetColumnIndex(3);
+                ImGuiExtensions.TextRightAligned(rows[index].Value);
+            }
+        }
+    }
+
+    private static int CountWarnings(WorkbenchSimulationFrame simulation)
+    {
+        int count = 0;
+        foreach (var diagnostic in simulation.StageDiagnostics)
+        {
+            if (diagnostic.IsWarning)
+                count++;
+        }
+
+        return count;
     }
 
     /// <summary>

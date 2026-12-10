@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ImGuiNET;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
@@ -16,6 +17,15 @@ public partial class SimulationViewer
     ///     on and off a voxel then does not make the host recapture every chunk each time.
     /// </summary>
     private readonly static TimeSpan VoxelDetailFieldHold = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    ///     How many UI frames the viewer keeps requesting gas totals after it last drew the World overview.
+    /// </summary>
+    /// <remarks>
+    ///     The hold counts UI frames, not wall time, so an idle viewer that wakes after a pause does not drop the
+    ///     totals and sum them again.
+    /// </remarks>
+    private const int GasTotalHoldFrames = 2;
 
     /// <summary>
     ///     Runs the session on its own thread. The viewer reaches the world only through its commands and frames.
@@ -42,6 +52,7 @@ public partial class SimulationViewer
     private int _outstandingCommands;
     private long _projectEpoch;
     private long _voxelDetailsWantedUntil;
+    private int? _worldOverviewDrawnFrame;
 
     /// <summary>
     ///     Whether the timeline shows history, which makes the world read-only.
@@ -104,7 +115,10 @@ public partial class SimulationViewer
         if (FrameChanges.HasVisibleChange(previous, frame))
             RequestNextFrame();
 
-        _host.RequestFrame(GetRequestedSnapshotFields());
+        _host.RequestFrame(
+            GetRequestedSnapshotFields(),
+            gasTotals: _worldOverviewDrawnFrame is { } drawn &&
+                       unchecked(ImGui.GetFrameCount() - drawn) <= GasTotalHoldFrames);
     }
 
     /// <summary>

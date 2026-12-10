@@ -11,6 +11,8 @@ internal static class ImGuiExtensions
 
     private const string ShortcutGap = "        ";
 
+    private const float StateIconGap = 4f;
+
     /// <summary>
     ///     Flags for compact readout tables: columns fit their content and rows are separated by light rules.
     /// </summary>
@@ -330,6 +332,44 @@ internal static class ImGuiExtensions
     }
 
     /// <summary>
+    ///     Draws <paramref name="text" /> against the right edge of the current table cell, with the icon of a warning
+    ///     or error before it. The text keeps its normal colour.
+    /// </summary>
+    /// <param name="text">The text to draw.</param>
+    /// <param name="state">State of the value.</param>
+    public static void TextRightAligned(string text, ValueState state)
+    {
+        if (state == ValueState.None)
+        {
+            TextRightAligned(text);
+            return;
+        }
+
+        float width = ImGui.CalcTextSize(StateIconGlyph(state)).X + StateIconGap + ImGui.CalcTextSize(text).X;
+        float offset = ImGui.GetContentRegionAvail().X - width;
+        if (offset > 0f)
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + offset);
+
+        StateIcon(state);
+        ImGui.SameLine(0f, StateIconGap);
+        ImGui.TextUnformatted(text);
+    }
+
+    /// <summary>
+    ///     Draws the icon of a warning or error in its colour. Do not call it with <see cref="ValueState.None" />.
+    /// </summary>
+    /// <param name="state">State of the value.</param>
+    public static void StateIcon(ValueState state)
+    {
+        TextColoredUnformatted(state == ValueState.Error ? ViewerTheme.Error : ViewerTheme.Caution, StateIconGlyph(state));
+    }
+
+    private static string StateIconGlyph(ValueState state)
+    {
+        return state == ValueState.Error ? Icons.CircleX : Icons.TriangleAlert;
+    }
+
+    /// <summary>
     ///     Draws a square colour swatch with a control outline, so dark colours stay visible against the panel face.
     /// </summary>
     /// <remarks>
@@ -426,4 +466,25 @@ internal static class ImGuiExtensions
                 ImGui.EndPopup();
         }
     }
+}
+
+/// <summary>
+///     State of a readout value. The value text stays in its normal colour, and a warning or error adds an icon.
+/// </summary>
+internal enum ValueState
+{
+    /// <summary>
+    ///     A normal value, with no icon.
+    /// </summary>
+    None,
+
+    /// <summary>
+    ///     A value to check, with <see cref="Icons.TriangleAlert" /> in <see cref="ViewerTheme.Caution" />.
+    /// </summary>
+    Warning,
+
+    /// <summary>
+    ///     A value that is not valid, with <see cref="Icons.CircleX" /> in <see cref="ViewerTheme.Error" />.
+    /// </summary>
+    Error,
 }
