@@ -10,8 +10,20 @@ namespace Numos.Viewer;
 
 public partial class SimulationViewer
 {
+    /// <summary>
+    ///     How long the viewer keeps drawing after the simulations of a paused world change under the World overview.
+    ///     The host waits 0.5 s between two gas sums, and this is longer, so the next sum gets to the screen.
+    /// </summary>
+    private readonly static TimeSpan GasTotalRefreshDuration = TimeSpan.FromSeconds(0.75);
+
     private readonly GasTotalBaselines _gasTotalBaselines = new();
     private readonly List<WorldSimulationRow> _worldSimulationRows = [];
+
+    /// <summary>
+    ///     The simulation list of the frame that <see cref="DrawWorldSimulationsSection" /> last drew. The host keeps
+    ///     the same list instance while no simulation changes.
+    /// </summary>
+    private IReadOnlyList<WorkbenchSimulationFrame>? _worldOverviewSimulations;
     private bool _showPropertiesPanel = true;
 
     /// <summary>
@@ -487,6 +499,16 @@ public partial class SimulationViewer
         // A running world publishes frames on its own. A paused one needs more frames until the host sums the
         // shown tick, or else the rows keep the total from before the pause.
         bool settled = _frame.RunState == WorkbenchRunState.Paused || IsInspecting;
+
+        // An edit to a paused world changes the gas and not the tick, so the tick test below does not see it. The host
+        // sums again when its interval ends, so the viewer keeps drawing until then.
+        if (settled && _worldOverviewSimulations != null &&
+            !ReferenceEquals(_worldOverviewSimulations, _frame.Simulations))
+        {
+            RequestRenderingFor(GasTotalRefreshDuration);
+        }
+
+        _worldOverviewSimulations = _frame.Simulations;
         bool totalPending = false;
         _worldSimulationRows.Clear();
         foreach (var simulation in _frame.Simulations)
