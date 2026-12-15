@@ -195,18 +195,14 @@ public sealed class SolverAssemblyLoader
     ///     Gets whether the runtime can run code from an assembly it loads at run time.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         NativeAOT has no JIT, so <see cref="RuntimeFeature.IsDynamicCodeSupported" /> is <see langword="false" />
-    ///         there. A trimmed build can lack members that a loaded assembly calls, so loading is off there too.
-    ///     </para>
-    ///     <para>
-    ///         The trimmer treats a <see cref="FeatureGuardAttribute" /> property for
-    ///         <see cref="RequiresUnreferencedCodeAttribute" /> as <see langword="false" /> in every trimmed build, with or
-    ///         without NativeAOT, and removes the code it guards. The analyzer cannot see that from the property body, so
-    ///         IL4000 is disabled for this one property.
-    ///     </para>
+    ///     NativeAOT has no JIT, so <see cref="RuntimeFeature.IsDynamicCodeSupported" /> is <see langword="false" />
+    ///     there. A trimmed build possibly does not have the members that a loaded assembly calls, so loading is also
+    ///     off there.
     /// </remarks>
-#pragma warning disable IL4000 // The trimmer substitutes false for a RequiresUnreferencedCode guard. See the remarks.
+    // In each trimmed build, with or without NativeAOT, the trimmer uses false as the value of a FeatureGuard property
+    // for RequiresUnreferencedCode, and removes the code that the property protects. The analyzer cannot see that from
+    // the property body, so this pragma disables IL4000 for this one property.
+#pragma warning disable IL4000
     [FeatureGuard(typeof(RequiresUnreferencedCodeAttribute))]
     [FeatureGuard(typeof(RequiresDynamicCodeAttribute))]
     private static bool IsDynamicLoadingAvailable => RuntimeFeature.IsDynamicCodeSupported;

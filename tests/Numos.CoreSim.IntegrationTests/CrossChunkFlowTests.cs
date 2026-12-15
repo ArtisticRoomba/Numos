@@ -717,8 +717,7 @@ public sealed class CrossChunkFlowTests
             simulation.GetChunkSnapshot(source),
             simulation.GetChunkSnapshot(target));
 
-        // Thermodynamics (conduction) only runs every AtmosSolverConstants.ThermodynamicsTickInterval
-        // ticks, so a single tick isn't enough to observe it.
+        // Thermodynamics (conduction) runs one time in 2 ticks at 20 Hz, so the test must tick two times.
         simulation.Tick();
         simulation.Tick();
 

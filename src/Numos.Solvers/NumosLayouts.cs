@@ -8,10 +8,9 @@ namespace Numos.Solvers;
 ///     Gets the two <c>Numos.Solvers</c> layouts, and converts a stage list between their transport models.
 /// </summary>
 /// <remarks>
-///     The <c>Numos.Solvers</c> module initializer registers the two layouts in
-///     <see cref="AtmosSolverLayoutCatalog" />. It makes <see cref="Euler" /> the default when the catalog has no
-///     default. You must call <c>NumosModule.EnsureRegistered()</c> before you make a world, to make sure that the
-///     initializer ran.
+///     <c>Numos.Solvers</c> registers the two layouts in <see cref="AtmosSolverLayoutCatalog" /> and makes
+///     <see cref="Euler" /> the default if the catalog has no default. You must call
+///     <c>NumosModule.EnsureRegistered()</c> before you make a world.
 /// </remarks>
 /// <example>
 ///     <code>
@@ -84,17 +83,22 @@ public static class NumosLayouts
     }
 
     /// <summary>
-    ///     Returns a layout that runs the given transport model. Each other stage stays at its position.
+    ///     Returns a layout that runs the given transport model and keeps the relative order of the other stages.
     /// </summary>
     /// <param name="layout">
     ///     The layout to convert, usually from <see cref="AtmosWorldSolverPipeline.Steps" />.
     /// </param>
     /// <param name="model">The transport model the result runs.</param>
-    /// <returns>A new layout. Stages that are not in the transport set keep their order and enabled flags.</returns>
+    /// <returns>
+    ///     A new layout. Stages that are not in the transport set keep their order and enabled flags.
+    ///     <see cref="AtmosWorldSolverPipeline.SetLayout" /> applies the layout.
+    /// </returns>
     /// <remarks>
     ///     <para>
-    ///         A conversion to <see cref="AtmosTransportModel.Legacy" /> replaces <c>euler-flow</c> with
-    ///         <c>advection</c> at the same position. It adds <c>boundary-flow</c> after
+    ///         A conversion to <see cref="AtmosTransportModel.Legacy" /> removes <c>euler-flow</c>. If the layout
+    ///         has <c>euler-flow</c> and no <c>advection</c>, it puts <c>advection</c> at the first removed stage's
+    ///         position. If the layout has no <c>euler-flow</c> or <c>advection</c>, the
+    ///         conversion puts <c>advection</c> first. If <c>boundary-flow</c> is absent, it adds that stage after
     ///         <c>explicit-gas-transport</c>. When the layout has no <c>explicit-gas-transport</c>,
     ///         <c>boundary-flow</c> goes after the later of <c>advection</c> and <c>vacuum-cleanup</c>. The new stages
     ///         get the enabled flag of the stage that they replace.
@@ -102,15 +106,8 @@ public static class NumosLayouts
     ///     <para>
     ///         A conversion to <see cref="AtmosTransportModel.Euler" /> replaces <c>advection</c> and
     ///         <c>boundary-flow</c> with one <c>euler-flow</c> at the position of the first of them. A transport stage
-    ///         that the target model has stays as it is. If a layout has no transport stage, the conversion adds the
-    ///         stages of the target model at the start.
-    ///     </para>
-    ///     <para>
-    ///         The two models run <c>vacuum-cleanup</c>, so a conversion keeps it at its position and does not add it.
-    ///     </para>
-    ///     <para>
-    ///         This method only builds a list. To apply it, give the result to
-    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />.
+    ///         that the target model has stays as it is. If the layout has no transport stage, the conversion puts
+    ///         <c>euler-flow</c> first.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="layout" /> is <see langword="null" />.</exception>
@@ -220,11 +217,10 @@ public static class NumosLayouts
     ///     catalog has no default.
     /// </summary>
     /// <remarks>
-    ///     If a module initializer throws, the program cannot use the assembly, so this method reads
-    ///     <see cref="AtmosSolverLayoutCatalog.Default" /> before it registers <see cref="Euler" />. It makes
-    ///     <see cref="Euler" /> the default if that read finds no default, so a default that a different caller
-    ///     registered before the read stays the default. The read does not hold the catalog lock. If a different thread
-    ///     sets a different default between the read and the registration, the registration throws.
+    ///     If a module initializer throws, the program cannot use the assembly. Thus, this method reads
+    ///     <see cref="AtmosSolverLayoutCatalog.Default" /> first and keeps a default that another caller registered.
+    ///     The read does not lock the catalog, so if a different caller sets a default between the read and the
+    ///     registration, the registration throws.
     /// </remarks>
     [ModuleInitializer]
     [SuppressMessage(

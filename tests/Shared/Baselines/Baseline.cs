@@ -24,10 +24,10 @@ internal static class Baseline
     ///     guard, as in <c>NUMOS_UPDATE_BASELINES=wire-format</c>; <c>=1</c> leaves it alone.
     /// </param>
     /// <remarks>
-    ///     A mismatch fails the test. A missing file, entry, or architecture value reports a warning locally and fails
-    ///     when <c>CI</c> is set. Either way the received file is written. Every update reports a warning, so a
-    ///     regenerate run never comes back silently green. Run the test's own self-consistency checks before this
-    ///     call: locally, on an architecture with no baseline, they are the only thing that can fail.
+    ///     A difference from the baseline causes a test failure. <see cref="BaselineEngine" /> gives the rules for a
+    ///     missing file, entry, or architecture value. Each update reports a warning, so a regenerate run never passes
+    ///     with no message. Run the self-consistency checks of the test before this call. On a local machine with an
+    ///     architecture that has no baseline, only these checks can find a failure.
     /// </remarks>
     public static void Verify(BaselineValues values, string? guard = null)
     {

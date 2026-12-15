@@ -9,7 +9,6 @@ namespace Numos.CoreSim.Benchmarks.Scaling;
 ///     Measures advection scaling while the runtime exposes different processor counts.
 /// </summary>
 [ParallelScalingConfig]
-//[EventPipeProfiler(EventPipeProfile.CpuSampling)]
 [BenchmarkCategory("Full", "ParallelScaling")]
 public class ParallelScalingBenchmarks : ScalingBenchmarkBase
 {
@@ -64,8 +63,7 @@ public class BoundaryParallelScalingBenchmarks : ScalingBenchmarkBase
     ///     Measures transient advection and boundary flow across 128 dense 8×8×8 chunks with 32 gases.
     /// </summary>
     /// <remarks>
-    ///     <c>boundary-flow</c> reads only events that <c>advection</c> wrote in the same tick, so the producer runs
-    ///     in the measurement. Subtract <see cref="ParallelScalingBenchmarks" /> to isolate the consumer.
+    ///     To isolate <c>boundary-flow</c>, subtract <see cref="ParallelScalingBenchmarks" />.
     /// </remarks>
     [Benchmark]
     public void Boundary_MultiChunkParallelWorkerScaling_Transient()
@@ -115,8 +113,8 @@ public class DenseChunkParallelScalingBenchmarks : ScalingBenchmarkBase
 ///     As advection does, the Euler stage sets its schedule from <see cref="ParallelPhase.WorkerCount" />. Thus the
 ///     <c>DOTNET_PROCESSOR_COUNT</c> jobs set the thread count and also the selection between full chunks and tiles.
 ///     This benchmark does not set <see cref="ParallelPhase.WorkerCountOverride" />. The stage runs in a world
-///     (<see cref="WorldEulerWorkload" />). Each chunk starts with the
-///     pressure and temperature checkerboard of the workload, so all of the grid is active.
+///     (<see cref="WorldEulerWorkload" />). Each chunk starts with the pressure and temperature checkerboard of the
+///     workload, so all of the grid is active.
 /// </remarks>
 [ParallelScalingConfig]
 [BenchmarkCategory("Full", "ParallelScaling", "EulerParallelScaling")]

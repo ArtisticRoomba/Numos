@@ -6,8 +6,8 @@ using Numos.CoreSim.State.Advanced;
 namespace Numos.API;
 
 /// <summary>
-///     Makes a class per-simulation state: one instance per <see cref="AtmosSimulation" />, checkpointed, hashed,
-///     saved, and recorded like the state of a class solver.
+///     Makes a class per-simulation state: one instance for each <see cref="AtmosSimulation" />, which checkpoints and
+///     saves keep.
 /// </summary>
 /// <param name="key">
 ///     The component key. Checkpoints, recordings, and <c>.numos</c> files store it, so it must stay stable across
@@ -25,11 +25,6 @@ namespace Numos.API;
 ///         existing instance and refills a <see cref="List{T}" />, <see cref="HashSet{T}" />, or
 ///         <see cref="Dictionary{TKey, TValue}" /> member in place. <c>[NumosScratch]</c> members are reset after a
 ///         restore. An unmarked mutable member is a build warning (<c>NUMOSSTATE016</c>).
-///     </para>
-///     <para>
-///         The generator implements <see cref="ISimulationComponentDefinition{TSelf}" /> on the class. The
-///         assembly's module initializer adds the class to <see cref="SimulationComponentCatalog" /> when the assembly
-///         loads.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -61,8 +56,7 @@ public sealed class SimulationComponentAttribute(string key) : Attribute
 /// <typeparam name="TSelf">The component class itself.</typeparam>
 /// <remarks>
 ///     The <c>Numos.API</c> source generator implements this interface on every class marked
-///     <see cref="SimulationComponentAttribute" />. Do not implement it by hand. Generic methods such as
-///     <see cref="AtmosSimulation.GetComponent{T}" /> use it to find the key and create an instance without reflection.
+///     <see cref="SimulationComponentAttribute" />. Do not implement it by hand.
 /// </remarks>
 [PublicAPI]
 public interface ISimulationComponentDefinition<TSelf> : INumosStateTarget
@@ -85,11 +79,9 @@ public interface ISimulationComponentDefinition<TSelf> : INumosStateTarget
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The catalog is process-wide. Every world and assembly in the process shares it. A restore or a replayed
-///         operation creates a component that the receiving simulation lacks from its entry here. An assembly with
-///         component classes registers them from its module initializer, which runs the first time code in the
-///         assembly runs. A host that loads a file before that can call the assembly's generated
-///         <c>NumosModule.EnsureRegistered()</c>.
+///         The catalog is process-wide. An assembly with component classes registers them from its module initializer,
+///         which runs the first time code in the assembly runs. A host that loads a file before that can call the
+///         assembly's generated <c>NumosModule.EnsureRegistered()</c>.
 ///     </para>
 ///     <para>
 ///         Every member is thread-safe. Entries are never removed.
@@ -159,9 +151,6 @@ public static class SimulationComponentCatalog
         return Volatile.Read(ref _byKey).ContainsKey(key);
     }
 
-    /// <summary>
-    ///     Creates a new instance of the class registered under <paramref name="key" />.
-    /// </summary>
     internal static bool TryCreate(string key, [NotNullWhen(true)] out INumosStateTarget? component)
     {
         if (!Volatile.Read(ref _byKey).TryGetValue(key, out Entry entry))
@@ -174,9 +163,6 @@ public static class SimulationComponentCatalog
         return true;
     }
 
-    /// <summary>
-    ///     Builds the message for a key that no loaded assembly registered.
-    /// </summary>
     internal static string DescribeUnknown(string key)
     {
         return $"Simulation component '{key}' isn't registered. Load the assembly that declares it with " +

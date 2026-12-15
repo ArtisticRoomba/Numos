@@ -24,13 +24,8 @@ namespace Numos.API;
 ///     <para>
 ///         Fields are process-wide. Every simulation, world, and assembly in the process shares one registry, so a
 ///         <see cref="Key" /> registered by one mod is the same field everywhere. Namespace keys (for example
-///         <c>my-mod/fire/exposure</c>). Store fields in <see langword="static readonly" /> members.
-///         Each new key takes a slot that Numos never reclaims, so do not register fields per tick or per simulation.
-///     </para>
-///     <para>
-///         Checkpoints and state hashes capture rollback fields by <see cref="Key" />. The key, element type,
-///         length, and the element type's memory layout are therefore a compatibility contract with saved
-///         checkpoints. Restore discards transient fields, and they start empty again.
+///         <c>my-mod/fire/exposure</c>). Store fields in <see langword="static readonly" /> members. Numos does not
+///         release a registration, so do not register fields for each tick or each simulation.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -96,33 +91,8 @@ public sealed class ChunkField<T>
     ///     Gets whether vacuuming a voxel or a chunk resets this field's values to default.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         Each of these events resets one voxel's element of a per-voxel field:
-    ///     </para>
-    ///     <list type="bullet">
-    ///         <item>
-    ///             <description>
-    ///                 The voxel becomes a vacuum, for example through <see cref="AtmosChunkWriter.ClearToVacuum" />.
-    ///             </description>
-    ///         </item>
-    ///         <item>
-    ///             <description>
-    ///                 A write through <see cref="VoxelGasMixture" /> or <see cref="GasMixture" /> leaves the voxel
-    ///                 or the mixture without gas. A temperature or volume write to an empty one counts.
-    ///             </description>
-    ///         </item>
-    ///         <item>
-    ///             <description>
-    ///                 A <see cref="AtmosSimulation.EditVoxelBox" /> edit with
-    ///                 <see cref="AtmosVoxelBoxEdit.ClearGas" /> covers the voxel, even when the same edit adds gas
-    ///                 back.
-    ///             </description>
-    ///         </item>
-    ///     </list>
-    ///     <para>
-    ///         A fixed-length field keeps its values on these events. When a whole chunk becomes a vacuum, the whole
-    ///         array resets, and also a fixed-length one.
-    ///     </para>
+    ///     <see cref="ChunkComponentAttribute.ClearOnVacuum" /> lists the events. A fixed-length field resets only
+    ///     when the whole chunk becomes a vacuum.
     /// </remarks>
     public bool ClearOnVacuum => Descriptor.ClearOnVacuum;
 
@@ -132,8 +102,8 @@ public sealed class ChunkField<T>
     ///     Registers a keyed field, or returns the existing one when the same definition is already registered.
     /// </summary>
     /// <param name="key">
-    ///     An ordinal key shared by every caller that means the same field. Rollback fields persist it in checkpoints,
-    ///     so it must stay stable across versions.
+    ///     An ordinal key that each caller uses for the same field. Checkpoints store rollback fields by key, so the
+    ///     key, element type, length, and the memory layout of the element type must stay stable across versions.
     /// </param>
     /// <param name="rollback">
     ///     <see langword="true" /> to capture the field in checkpoints and state hashes and restore it on rollback.
@@ -148,10 +118,8 @@ public sealed class ChunkField<T>
     ///     including through <see cref="AtmosSimulation.SleepChunk" />.
     /// </param>
     /// <param name="clearOnVacuum">
-    ///     <see langword="true" /> to reset values to default when a voxel or chunk becomes a vacuum. A voxel's
-    ///     element of a per-voxel field resets when the voxel becomes a vacuum, or when a mixture write leaves it
-    ///     without gas. It also resets when a box edit clears the voxel's gas. A fixed-length field ignores these
-    ///     single-voxel events. When a whole chunk becomes a vacuum, each array that opts in resets.
+    ///     <see langword="true" /> to reset values to default when a voxel or chunk becomes a vacuum.
+    ///     <see cref="ChunkComponentAttribute.ClearOnVacuum" /> lists the events.
     /// </param>
     /// <param name="clearOnWake">
     ///     <see langword="true" /> to reset the whole array to default values when the chunk wakes, and at a host wake
@@ -197,10 +165,10 @@ public sealed class ChunkField<T>
     ///     <typeparamref name="T" />. A key registered with another element type gives <see langword="false" />.
     /// </returns>
     /// <remarks>
-    ///     The call does not register a field. Use it in tools that address a field by its key, such as a script
-    ///     command. The module initializer registers each [ChunkComponent] field when its assembly loads, or
-    ///     when you call its <c>NumosModule.EnsureRegistered()</c>. A field from <see cref="Register" /> exists only
-    ///     after the code that calls Register runs.
+    ///     Use it in tools that find a field by its key, such as a script command. A
+    ///     <see cref="ChunkComponentAttribute" /> field exists after its assembly loads or its
+    ///     <c>NumosModule.EnsureRegistered()</c> runs. A field from <see cref="Register" /> exists after that call
+    ///     runs.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     public static bool TryGet(string key, [NotNullWhen(true)] out ChunkField<T>? field)
@@ -225,9 +193,6 @@ public sealed class ChunkField<T>
         return $"{Key}: {Descriptor.Describe()}";
     }
 
-    /// <summary>
-    ///     Wraps a chunk's array for this field: chunk-shaped when per-voxel, one-dimensional otherwise.
-    /// </summary>
     internal FlatArray<T> CreateView(T[] values, Int3 chunkDimensions)
     {
         return Length is null ? new FlatArray<T>(values, chunkDimensions) : new FlatArray<T>(values);

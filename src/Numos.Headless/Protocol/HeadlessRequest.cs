@@ -189,8 +189,8 @@ internal sealed class HeadlessRequest
     ///     null. `setChunkField` accepts one number or boolean, or an array of them.
     /// </summary>
     /// <remarks>
-    ///     This property is not nullable, so an explicit JSON null becomes a <see cref="JsonValueKind.Null" /> element
-    ///     and a missing property becomes <see cref="JsonValueKind.Undefined" />.
+    ///     An explicit JSON null is a <see cref="JsonValueKind.Null" /> element, and the state operations write null
+    ///     for it. A missing property is <see cref="JsonValueKind.Undefined" />, and the operations reject it.
     /// </remarks>
     public JsonElement Value { get; init; }
 

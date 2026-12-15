@@ -1,7 +1,7 @@
 # Versioning and releasing Numos
 
-Numos uses Semantic Versioning 2.0.0 for its NuGet packages. A major version can contain breaking changes. A minor
-version adds backwards-compatible capabilities. A patch version contains backwards-compatible fixes.
+Numos uses Semantic Versioning 2.0.0 for its NuGet packages. Until the public API stabilizes, every family stays in
+the `0.x` series. As SemVer allows for `0.x`, any release can contain breaking changes.
 
 ## Package families
 
@@ -114,15 +114,8 @@ long-lived `NUGET_API_KEY` repository secret.
 Package building and validation run in a job without OIDC permission. A separate job downloads only the reviewed
 artifacts. It requests a short-lived credential immediately before publishing.
 
-Before you push a public package, confirm four things:
-
-- The package family has a clear change summary.
-- Its API changes match the SemVer increment.
-- The generated artifacts come from a clean checkout.
-- The annotated tag points to the reviewed commit.
-
-Once a stable baseline exists, validate package and API compatibility against the previous release. That validation
-catches accidental breaking changes before publishing.
+Before you push the tag, write a change summary for the family and check that its API changes match the version
+increment.
 
 ## Viewer application releases
 

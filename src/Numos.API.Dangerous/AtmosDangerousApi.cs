@@ -11,18 +11,6 @@ namespace Numos.API.Dangerous;
 ///         The recorded host writes (<see cref="AtmosSimulation.SetChunkData{T}" /> and the related methods) accept
 ///         only rollback fields.
 ///     </para>
-///     <para>
-///         The recording does not include writes through the array. They break the replay guarantee unless they are
-///         deterministic work in a solver callback, which replay runs again, or a new host checkpoint follows them.
-///     </para>
-///     <para>
-///         We trust that you received the usual lecture from the local Atmospherics Maintainer:
-///         <list type="bullet">
-///             <item>Respect the privacy of Numos.</item>
-///             <item>Think before you write.</item>
-///             <item>With great power comes great opportunity to cause another 3-year hellbug.</item>
-///         </list>
-///     </para>
 /// </remarks>
 public readonly struct AtmosDangerousApi
 {
@@ -50,19 +38,18 @@ public readonly struct AtmosDangerousApi
     ///         deterministic solver callbacks.
     ///     </para>
     ///     <para>
-    ///         When this method makes the storage of a rollback field, it adds a zero-filled array to the next
-    ///         checkpoint and changes the state hash. Thus, a read through this method can change recorded state. Use
-    ///         <see cref="AtmosSimulation.TryGetChunkField{T}" /> to read and not make storage.
+    ///         When this method makes the storage of a rollback field, the state hash changes, so a read through this
+    ///         method can change recorded state. Use <see cref="AtmosSimulation.TryGetChunkField{T}" /> to read and not
+    ///         make storage.
     ///     </para>
     ///     <para>
     ///         The array stays live until the host unregisters the chunk or restores a checkpoint. After each of these,
     ///         call this method again.
     ///     </para>
     ///     <para>
-    ///         Each call for a rollback field increases the revision of the chunk
-    ///         (<see cref="Numos.CoreSim.Datatypes.Snapshots.AtmosChunkVersion" />), so the next conditional snapshot
-    ///         copies the chunk again. A write through an array that you keep after that snapshot does not change the
-    ///         revision, and snapshot consumers do not see the write. Call this method again for each batch of writes.
+    ///         Call this method again for each batch of writes. Each call for a rollback field increases the revision
+    ///         of the chunk. A write through an array that you kept from an earlier call does not change the revision,
+    ///         so snapshot consumers do not see that write.
     ///     </para>
     ///     <para>
     ///         While a world tick runs, only the thread of the tick can call this method. A different thread gets an

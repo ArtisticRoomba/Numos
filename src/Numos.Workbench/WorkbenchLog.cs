@@ -34,8 +34,8 @@ public sealed record WorkbenchLogEntry(
     long? Tick = null);
 
 /// <summary>
-///     Bounded, thread-safe log. It works like a server output shell: sessions write entries, and front ends
-///     render the history or stream new entries through <see cref="EntryWritten" />.
+///     A thread-safe log that keeps the 5000 most recent entries. Sessions write entries, and front ends read the
+///     history or subscribe to <see cref="EntryWritten" />.
 /// </summary>
 public sealed class WorkbenchLog
 {

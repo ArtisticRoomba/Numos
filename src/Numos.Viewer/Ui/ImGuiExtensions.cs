@@ -237,9 +237,9 @@ internal static class ImGuiExtensions
     ///     Begins a table with text wrapping turned off until the scope is disposed.
     /// </summary>
     /// <remarks>
-    ///     <see cref="BeginWindow(string, ref bool, Vector2, Vector2, ImGuiWindowFlags)" /> wraps text at the content edge, which inside a table is the cell edge. Auto-fit
-    ///     columns measure their wrapped content, so they would shrink to their widest word. A cell that should wrap can
-    ///     push its own wrap position.
+    ///     The window wraps text at the content edge, which inside a table is the cell edge. Auto-fit columns measure
+    ///     their wrapped content, so with wrapping on they become as narrow as their widest word. A cell that must wrap
+    ///     can push its own wrap position.
     /// </remarks>
     /// <param name="id">Table ID, unique within the current window.</param>
     /// <param name="columns">Number of columns.</param>
@@ -404,7 +404,8 @@ internal static class ImGuiExtensions
     }
 
     /// <summary>
-    ///     Shared treatment for a panel that is showing state it cannot edit, such as a replay inspection.
+    ///     Draws <paramref name="message" /> and a separator at the top of a panel that shows state it cannot edit,
+    ///     such as a replay inspection.
     /// </summary>
     public static void ReadOnlyNotice(string message)
     {

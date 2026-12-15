@@ -35,9 +35,8 @@ public sealed record LoadedReplay(
 ///     catalog solvers that <see cref="AtmosSolverCatalog" /> does not contain.
 /// </summary>
 /// <remarks>
-///     The session checks <see cref="AtmosWorldReplayArchive.RequiredSolvers" /> before it rebuilds the world, so the
-///     load fails with the full list instead of the first stage the restore cannot create. The session never loads an
-///     assembly to find a solver. The host loads the assembly that declares each one first.
+///     The session never loads an assembly to find a solver. Load the assembly that declares each one before you call
+///     <see cref="WorkbenchSession.LoadReplay" />.
 /// </remarks>
 public sealed class MissingSolversException : InvalidOperationException
 {
@@ -61,9 +60,8 @@ public sealed class MissingSolversException : InvalidOperationException
     public string Path { get; }
 
     /// <summary>
-    ///     Gets the required solver names that <see cref="AtmosSolverCatalog" /> does not contain, and the names of the
-    ///     host
-    ///     stages in the replay's initial checkpoint, in ordinal order.
+    ///     Gets the names of the necessary solvers that <see cref="AtmosSolverCatalog" /> does not contain, and the
+    ///     names of the host stages in the initial checkpoint of the replay, in ordinal order.
     /// </summary>
     public IReadOnlyList<string> MissingSolvers { get; }
 }

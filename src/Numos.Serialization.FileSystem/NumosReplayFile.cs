@@ -15,8 +15,7 @@ public static class NumosReplayFile
     /// <exception cref="ArgumentException"><paramref name="path" /> is empty or whitespace.</exception>
     /// <exception cref="IOException">The file cannot be read.</exception>
     /// <exception cref="InvalidDataException">
-    ///     The file is malformed, internally inconsistent, or holds unsupported content such as a single-simulation
-    ///     replay written by an earlier Numos version.
+    ///     The file has an incorrect format or parts that do not agree, or it holds unsupported content.
     /// </exception>
     /// <exception cref="NotSupportedException">
     ///     The replay contains host-defined state, such as a solver configuration whose key isn't registered in

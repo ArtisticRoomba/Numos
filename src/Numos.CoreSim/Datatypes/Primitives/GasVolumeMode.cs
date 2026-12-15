@@ -25,17 +25,17 @@ public enum GasVolumeMode : byte
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The voxel keeps its pressure and temperature. Each gas loses <c>n · (1 − V_new / V_old)</c>, and the
-    ///         receivers get that gas with the share rule of <see cref="GasDisplacement.Displace" />. A void receiver
-    ///         discards its share. When the voxel has no receiver, its gas stays and compresses as with
-    ///         <see cref="Compress" />.
+    ///         The voxel keeps its pressure and temperature. The receivers get the gas that the smaller gas volume
+    ///         cannot contain at that pressure, in proportion to the face factor, as with
+    ///         <see cref="GasDisplacement.Displace" />. A void receiver discards its share. When the voxel has no
+    ///         receiver, its gas stays and compresses as with <see cref="Compress" />.
     ///     </para>
     ///     <para>
-    ///         A growth pulls <c>n · (V_new / V_old − 1)</c> moles from the same ring, so the voxel keeps its pressure.
-    ///         Each neighbour gives its share at its own composition and temperature, and keeps its temperature. A
-    ///         neighbour gives at most a quarter of its gas. A void neighbour, a vacuum neighbour and a neighbour at a
-    ///         lower pressure than the voxel give nothing. When the ring cannot supply all of the gas, the voxel keeps
-    ///         the rest of its growth as a lower pressure, and the transport stages fill it.
+    ///         The target is the quantity of gas that keeps the pressure the same if the temperature stays the same.
+    ///         Only air neighbors with gas and at least <c>1 − 10⁻⁵</c> times the voxel's pressure before expansion
+    ///         can supply gas. Each supplier gives at most a quarter of its gas at its own composition and temperature.
+    ///         The suppliers keep their temperatures. The moles and temperature of the mixture set the pressure
+    ///         after expansion.
     ///     </para>
     ///     <para>
     ///         Only the host can use this mode.

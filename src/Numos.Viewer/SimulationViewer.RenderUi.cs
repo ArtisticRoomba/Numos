@@ -716,8 +716,7 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the reset button, the <see cref="AtmosConfig" /> members, and one section for each solver
-    ///     configuration key
-    ///     of the configuration draft.
+    ///     configuration key of the configuration draft.
     /// </summary>
     /// <param name="config">The draft to show.</param>
     /// <param name="inspecting">Whether editing is blocked.</param>
@@ -2185,7 +2184,7 @@ public partial class SimulationViewer
 
     /// <summary>
     ///     Draws the readout of <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. The readout does not show
-    ///     while all values are zero, as before the first run of a stage that writes diagnostics.
+    ///     while all values are zero, which is true before the first run of a stage that writes diagnostics.
     /// </summary>
     private void RenderStageDiagnostics()
     {

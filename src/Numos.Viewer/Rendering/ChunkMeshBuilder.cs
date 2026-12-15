@@ -21,8 +21,7 @@ public sealed record ChunkMeshData(float[] Positions, byte[] Colors, int VertexC
 ///         frame builder keeps them exposed.
 ///     </para>
 ///     <para>
-///         The mesh has no indices because a 16-bit index buffer holds 65,535 vertices. A chunk of 65,535 voxels
-///         can need over one million vertices, and raylib draws a non-indexed mesh with a 32-bit count.
+///         The mesh has no indices, because a chunk can have more vertices than the maximum value of a 16-bit index.
 ///     </para>
 ///     <para>
 ///         Triangles wind counter-clockwise as seen from outside, which matches raylib's cube. Vertex order is

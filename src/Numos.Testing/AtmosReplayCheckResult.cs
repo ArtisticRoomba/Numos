@@ -88,13 +88,13 @@ public sealed class AtmosReplayCheckResult
     public IReadOnlyList<AtmosReplayCheckFailure> Failures { get; }
 
     /// <summary>
-    ///     Gets one line per check that did not run. Each line starts with the check name and gives the reason.
+    ///     Gives the check name and cause if an option disables the save and load check or the second world check.
+    ///     If the format cannot encode the state, it gives the reason the save and load check skips the replay.
     /// </summary>
     public IReadOnlyList<string> Skipped { get; }
 
     /// <summary>
-    ///     Gets the archive of the run that <see cref="AtmosReplayCheckKind.RecordReplay" /> recorded, or
-    ///     <see langword="null" /> when that check did not run.
+    ///     Gets the archive that <see cref="AtmosReplayCheck.Run" /> records, even if a check finds a difference.
     /// </summary>
     /// <remarks>
     ///     The archive holds the start checkpoint, the recording with its hash trail, and both state hashes. Save it with

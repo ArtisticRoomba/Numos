@@ -9,7 +9,6 @@ namespace Numos.Headless;
 
 internal sealed partial class HeadlessOperations
 {
-    // This registry contains the solver configuration types and their members, by key.
     private static readonly SolverConfigurationTypes ConfigurationTypes = new();
 
     private CommandExecution UpdateConfig(HeadlessRequest request)

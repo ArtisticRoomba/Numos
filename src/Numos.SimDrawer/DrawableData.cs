@@ -7,6 +7,10 @@ namespace Numos.SimDrawer;
 /// <summary>
 ///     Axis normal used when cutting a two-dimensional simulation slice.
 /// </summary>
+/// <remarks>
+///     A slice has U as its horizontal axis and V as its vertical axis. An X slice has U along z and V along y. A Y
+///     slice has U along x and V along z. A Z slice has U along x and V along y.
+/// </remarks>
 public enum SliceAxis
 {
     /// <summary>
@@ -135,8 +139,8 @@ public enum VoxelFaceMask : byte
 ///     <see cref="VisualizationDataRequirements.Permeability" />.
 /// </param>
 /// <remarks>
-///     The builder writes the face data for each cell of a chunk, shown or not, so an overlay does not change with the
-///     color mapping of the visualization.
+///     The builder also sets <see cref="BlockedFaces" /> and <see cref="Permeability" /> for hidden cells, so an
+///     overlay does not change with the color mapping of the visualization.
 /// </remarks>
 public readonly record struct VoxelDrawData(
     bool IsVisible,
@@ -333,14 +337,13 @@ public sealed class ChunkDrawData
     public Int3 Dimensions { get; }
 
     /// <summary>
-    ///     Chunk snapshot revision the cells were mapped from. The builder reuses this chunk only while the snapshot
-    ///     revision is unchanged.
+    ///     Gets the revision of the chunk snapshot that the builder mapped the cells from.
     /// </summary>
     public long SourceRevision { get; }
 
     /// <summary>
-    ///     Visualization mapping that produced this chunk. The chunk stores it because a
-    ///     focused frame can retain older hidden chunk mappings until focus clears.
+    ///     Gets the ID of the visualization that mapped this chunk. A hidden chunk that the frame keeps can have a
+    ///     different ID from the visualization of the frame.
     /// </summary>
     public string VisualizationId { get; }
 
@@ -647,15 +650,10 @@ public readonly record struct SliceChunkRect(ChunkIdentity Chunk, int U, int V, 
 ///     Immutable plane through a frame, with a dense RGBA image and constant-time picking.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The plane spans the bounds of the chunks it was built from. Cell (0, 0) is the corner with the smallest
-///         global coordinates, and V grows upward. A cell that no chunk covers has no address and a transparent pixel.
-///     </para>
-///     <para>
-///         The slice stores two index arrays and a chunk table instead of one object per cell. A plane over a million
-///         cells therefore costs a few bytes per cell, and <see cref="TryGetCell" /> builds a
-///         <see cref="SliceCellDrawData" /> only when asked.
-///     </para>
+///     The plane has the same limits as the chunks that the builder made it from. Cell (0, 0) is the corner with the
+///     smallest global coordinates, and V increases upward. A cell outside all chunks has no address and a transparent
+///     pixel. The slice stores two index arrays and a chunk table, not one object for each cell, so
+///     <see cref="TryGetCell" /> makes a <see cref="SliceCellDrawData" /> only when you call it.
 /// </remarks>
 public sealed class SimulationSliceDrawData
 {
@@ -766,9 +764,8 @@ public sealed class SimulationSliceDrawData
     internal byte[] PixelArray => _pixels;
 
     /// <summary>
-    ///     Projects a world-space vector onto the slice plane in the same orientation the cells use: a cut across X
-    ///     shows (Z, Y), across Y shows (X, Z), and across Z shows (X, Y). The component along the slice normal is
-    ///     dropped.
+    ///     Projects a world-space vector onto the slice plane, with the U/V mapping of <see cref="SliceAxis" />. The
+    ///     method discards the component along the slice normal.
     /// </summary>
     /// <param name="axis">Axis the slice cuts across.</param>
     /// <param name="x">World x component.</param>

@@ -1,9 +1,8 @@
-using Numos.CoreSim;
-using Numos.CoreSim.State;
-using Numos.CoreSim.State.Advanced;
 using System.Collections.ObjectModel;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
+using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 
 namespace Numos.API;
 
@@ -15,8 +14,8 @@ public sealed class AtmosWorldReplayArchive
     // Scanning every chunk and operation is only needed when something asks, which is mostly saving and importing.
     // The catalogs only grow, so the solver and component parts of UnsupportedFeatures are checked again on every read.
     private IReadOnlyList<string>? _hostStateFeatures;
-    private IReadOnlyList<string>? _requiredSolvers;
     private IReadOnlyList<string>? _requiredSimulationComponents;
+    private IReadOnlyList<string>? _requiredSolvers;
 
     /// <summary>
     ///     Creates a detached world replay archive independent of any storage format.
@@ -93,8 +92,7 @@ public sealed class AtmosWorldReplayArchive
         _requiredSimulationComponents ??= FindRequiredSimulationComponents(InitialCheckpoint, Recording);
 
     /// <summary>
-    ///     Gets human-readable descriptions of host-defined state that the standard replay file cannot reconstruct.
-    ///     Empty when the archive is portable.
+    ///     Gets conditions the scan finds that prevent file encoding or replay by a standalone host.
     /// </summary>
     /// <remarks>
     ///     <para>
@@ -107,6 +105,14 @@ public sealed class AtmosWorldReplayArchive
     ///     <para>
     ///         A required simulation component (see <see cref="RequiredSimulationComponents" />) is listed when
     ///         <see cref="SimulationComponentCatalog" /> lacks it, because replay then has no class to create it from.
+    ///     </para>
+    ///     <para>
+    ///         The list also identifies solver configurations that do not implement <see cref="INumosState" />.
+    ///         The scan examines rollback fields in simulation chunks and recorded chunk-field writes. The file
+    ///         writer can encode fields of type <see cref="bool" />, <see cref="Half" />, <see cref="float" />,
+    ///         and <see cref="double" />. It can also encode signed and unsigned integers of 8, 16, 32, and 64 bits
+    ///         and enums with these integer types. The file writer can also reject rollback fields on
+    ///         mixture pages, which the scan does not examine.
     ///     </para>
     ///     <para>
     ///         Each read checks both catalogs again, so a solver or component whose assembly loads later stops being
@@ -122,30 +128,29 @@ public sealed class AtmosWorldReplayArchive
                 .Where(static solver => solver.Kind == AtmosWorldSolverKind.Host)
                 .Select(static solver => solver.Name)
                 .ToHashSet(StringComparer.Ordinal);
+
             var uncataloged = RequiredSolvers
                 .Where(name => hostStages.Contains(name) || !AtmosSolverCatalog.TryGet(name, out _))
                 .Select(name => hostStages.Contains(name)
                     ? $"host world solver '{name}' (registered with Register)"
                     : $"world solver '{name}' (not in the solver catalog)")
-                .Concat(RequiredSimulationComponents
-                    .Where(static key => !SimulationComponentCatalog.Contains(key))
-                    .Select(static key => $"simulation component '{key}' (not in the component catalog)"))
+                .Concat(
+                    RequiredSimulationComponents
+                        .Where(static key => !SimulationComponentCatalog.Contains(key))
+                        .Select(static key => $"simulation component '{key}' (not in the component catalog)"))
                 .ToArray();
 
             return uncataloged.Length == 0
                 ? _hostStateFeatures
-                : new ReadOnlyCollection<string>([..uncataloged, .._hostStateFeatures]);
+                : new ReadOnlyCollection<string>([.. uncataloged, .. _hostStateFeatures]);
         }
     }
 
     /// <summary>
-    ///     Throws when this archive depends on host-defined solver state.
+    ///     Throws if <see cref="UnsupportedFeatures" /> finds an obstacle to replay or file encoding.
     /// </summary>
     /// <exception cref="NotSupportedException">
-    ///     The archive has host stages, catalog solvers that are not in <see cref="AtmosSolverCatalog" />, or
-    ///     simulation components that are not in <see cref="SimulationComponentCatalog" />. Or it has solver
-    ///     configurations without <see cref="NumosSerializeAttribute" /> members, or rollback chunk fields or recorded
-    ///     chunk-field writes with an element type that is not a primitive or an enum.
+    ///     <see cref="UnsupportedFeatures" /> has an entry.
     /// </exception>
     public void EnsurePortable()
     {
@@ -153,13 +158,12 @@ public sealed class AtmosWorldReplayArchive
     }
 
     /// <summary>
-    ///     Throws when this archive holds state that the replay file format cannot encode. Host stages and missing
-    ///     catalog solvers do not cause an exception here, but they do in <see cref="EnsurePortable" />. The file
-    ///     records their names and saved state. The host that loads the file must supply these solvers.
+    ///     Throws when the scan finds state that the replay file format cannot encode. The scan for
+    ///     <see cref="EnsurePortable" /> also looks for host stages and missing catalog entries.
     /// </summary>
     /// <exception cref="NotSupportedException">
-    ///     The archive contains solver configurations without <see cref="NumosSerializeAttribute" /> members, or rollback
-    ///     chunk fields or recorded chunk-field writes whose element type isn't a primitive or an enum.
+    ///     The scan finds a solver configuration that does not implement <see cref="INumosState" /> or a field
+    ///     with an element type that the replay file format cannot encode. See <see cref="UnsupportedFeatures" />.
     /// </exception>
     internal void EnsureSerializable()
     {

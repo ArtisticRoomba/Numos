@@ -18,10 +18,9 @@ namespace Numos.Solvers.GasReactions;
 ///         stage derives from the configuration.
 ///     </para>
 ///     <para>
-///         When Numos captures the configuration, it changes incorrect values of the flame and conductivity properties.
-///         The remarks of each property give the values that Numos changes and the new value. The constructor sets the
-///         reaction lists, so to change a setting of an existing configuration, you make a copy with
-///         <see cref="GasReactionConfig(GasReactionConfig)" />.
+///         The constructor sets the reaction lists. Thus, to change a value of an existing configuration, you make a
+///         copy with <see cref="GasReactionConfig(GasReactionConfig)" />. Numos corrects out-of-range flame and
+///         conductivity values when it captures the configuration (refer to each property).
 ///     </para>
 /// </remarks>
 /// <example>
@@ -43,9 +42,8 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     /// </summary>
     public static GasReactionConfig Default { get; } = new();
 
-    // The constructor fills this array, indexed by reaction ID, one time, because the reaction definitions do not
-    // change after capture. A caller that reads the energy balance of a reaction in each iteration does not do the
-    // linear-or-standard branch or the IReadOnlyList indexer call.
+    // This array uses the reaction ID as its index, so a caller in a frequently run loop does not do the
+    // linear-or-standard branch.
     private readonly JoulePerMole[] _energyBalances;
 
     private readonly bool[] _requiresIgnition;
@@ -144,8 +142,7 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
     public MetrePerSecond MinimumFlameSpeed { get; init; } = 0.01f;
 
     /// <summary>
-    ///     <see langword="true" /> if a fully ignited voxel can start a flame kernel in its face neighbors. Heat
-    ///     transfer is the primary cause of fire spread between voxels, and the flame kernel transfer only adds to it.
+    ///     <see langword="true" /> if a fully ignited voxel can start a flame kernel in its face neighbors.
     /// </summary>
     /// <remarks>
     ///     A blocked face stops the flame kernel. A face with a permeability below 1 lets it through. The default is
@@ -226,8 +223,6 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
 
     internal bool GetReactionIsIgnition(int reactionId) => _requiresIgnition[reactionId];
 
-    // The constructor calculates the energy balances in advance, but it cannot do this for the rate constant. The value
-    // changes with the temperature of the caller, which is different for each voxel.
     internal ConcentrationPerSecond GetRateConstant(int reactionId, Kelvin temperature)
     {
         return reactionId < LinearReactions.Count

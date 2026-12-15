@@ -34,15 +34,14 @@ namespace Numos.API;
 ///         it, because it can change the gas volume of every voxel that the other calls read.
 ///     </para>
 ///     <para>
-///         The commit loop examines each value that it stores with one compare, adjacent to a load that the loop does.
-///         A bad value gets one specified repair, and the writer counts it. <see cref="Complete" /> returns the counts
+///         The writer repairs a bad value and counts the repair. <see cref="Complete" /> returns the counts
 ///         (<see cref="AtmosCommitRepairs" />). When <see cref="AtmosWorldSolverPipeline.CheckedCommits" /> is on, the
 ///         writer throws for a repair that is more than float rounding.
 ///     </para>
 ///     <para>
 ///         Each member, also on a copy, throws <see cref="InvalidOperationException" /> after <see cref="Complete" />,
 ///         after the end of the tick, and on <see langword="default" />(<see cref="AtmosChunkWriter" />). Numos does
-///         not record the writes. Replay runs the stage again, so the writes must be deterministic.
+///         not record the writes, so they must be deterministic.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -75,6 +74,8 @@ public readonly struct AtmosChunkWriter
     ///     Adds gas and energy to the voxels at active-air positions [<paramref name="firstActive" />,
     ///     <paramref name="endActive" />), then calculates their heat capacity, temperature, pressure, and vacuum flag
     ///     again.
+    ///     If all column mole changes and <paramref name="excessEnergy" /> are zero, the writer leaves the voxel's
+    ///     caches, vacuum flag, and <see cref="ChunkField{T}.ClearOnVacuum" /> fields unchanged.
     /// </summary>
     /// <param name="firstActive">The first active-air position of the range.</param>
     /// <param name="endActive">
@@ -93,40 +94,17 @@ public readonly struct AtmosChunkWriter
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The arithmetic for each voxel, in this order:
+    ///         A column stores 0 when its new value is negative or not finite. A voxel with a mole sum of 0 or less
+    ///         becomes vacuum. Its temperature does not change, and its <see cref="ChunkField{T}.ClearOnVacuum" />
+    ///         fields reset. Each other voxel gets the temperature
+    ///         <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <paramref name="excessEnergy" />,
+    ///         fallback), with <c>C = Σ n · Cv</c> of the new moles.
     ///     </para>
-    ///     <list type="number">
-    ///         <item>
-    ///             If all deltas and the energy of a voxel are zero, the loop does not change the voxel, and the voxel
-    ///             keeps all its bits.
-    ///         </item>
-    ///         <item>
-    ///             Each column, in column order, stores <c>n + Δn</c>, added in float. That is equal to
-    ///             <c>(float)((double)n + Δn)</c>. For a result that is negative or not finite, the column stores 0. A
-    ///             -0 stays -0. The loop calculates the sums <c>Σn</c> and <c>C = Σ n · Cv</c> in float, in column
-    ///             order.
-    ///         </item>
-    ///         <item>
-    ///             A voxel with <c>Σn ≤ 0</c> becomes vacuum: zero moles, pressure, and heat capacity, the vacuum flag
-    ///             set, and each <see cref="ChunkField{T}.ClearOnVacuum" /> field reset. Its temperature does not
-    ///             change.
-    ///         </item>
-    ///         <item>
-    ///             If <c>Σn &gt; 0</c>, <c>C</c> goes to the heat capacity cache, and the temperature becomes
-    ///             <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <paramref name="excessEnergy" />,
-    ///             fallback) with <c>T</c> the validated previous temperature. A voxel with <c>C ≤ 0</c> keeps
-    ///             <c>T</c>.
-    ///         </item>
-    ///         <item>
-    ///             The commit sets the vacuum flag to false, and the pressure becomes <c>Σn · T · R/V</c>, as
-    ///             <see cref="AtmosConfigSnapshot.CalculatePressure(float, float, float)" /> calculates it. On a
-    ///             mixture page, <c>R/V</c> uses the volume of the cell. On a grid chunk, it is the voxel's entry of
-    ///             <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, which an occupied volume makes larger.
-    ///         </item>
-    ///     </list>
     ///     <para>
-    ///         The calculation of the new temperature does not read a different voxel, so the order of voxels and of
-    ///         range calls does not change the result.
+    ///         The pressure becomes <c>Σn · T · R/V</c>. On a mixture page, <c>R/V</c> uses the volume of the cell. On
+    ///         a grid chunk, it is the voxel's entry of <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, which an
+    ///         occupied volume makes larger. A voxel reads no other voxel, so the order of voxels and of range calls
+    ///         does not change the result.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -255,8 +233,7 @@ public readonly struct AtmosChunkWriter
         int column = commit.Chunk.FindGasChannel(gasId);
         if (column < 0)
         {
-            throw new ArgumentException(
-                $"The chunk has no column for gas {gasId}. List the gas in BeginWrite.", nameof(gasId));
+            throw new ArgumentException($"The chunk has no column for gas {gasId}. List the gas in BeginWrite.", nameof(gasId));
         }
 
         Span<float> deltas = columns <= 64 ? stackalloc float[columns] : new float[columns];
@@ -269,6 +246,8 @@ public readonly struct AtmosChunkWriter
     ///     Applies the gas that a reaction uses and makes, and the heat that it releases, to the voxels at active-air
     ///     positions [<paramref name="firstActive" />, <paramref name="endActive" />). Then it calculates their heat
     ///     capacity, temperature, pressure, and vacuum flag again.
+    ///     If all column mole changes and <paramref name="reactionHeat" /> are zero, the writer leaves the voxel's
+    ///     caches, vacuum flag, and <see cref="ChunkField{T}.ClearOnVacuum" /> fields unchanged.
     /// </summary>
     /// <param name="firstActive">The first active-air position of the range.</param>
     /// <param name="endActive">
@@ -293,35 +272,9 @@ public readonly struct AtmosChunkWriter
     ///         <see cref="Apply" />.
     ///     </para>
     ///     <para>
-    ///         The arithmetic for each voxel, in this order:
+    ///         A changed column stores 0 when its new amount is less than 1e-10 mol. The vacuum, temperature, and
+    ///         pressure rules are then the same as in <see cref="Apply" />.
     ///     </para>
-    ///     <list type="number">
-    ///         <item>
-    ///             If all deltas and the heat of a voxel are zero, the loop does not change the voxel, and the voxel
-    ///             keeps all its bits.
-    ///         </item>
-    ///         <item>
-    ///             With <c>T</c> the validated previous temperature, each column with <c>Δn ≠ 0</c>, in column order,
-    ///             subtracts <c>Δn · Cv · T</c> from <c>Q</c> in double. That gives <c>ΔE′</c>, the energy relative to
-    ///             <c>T</c>. The column then stores <c>n + Δn</c> in float, or 0 when that is less than 1e-10 mol. A
-    ///             column with <c>Δn = 0</c> keeps its stored bits.
-    ///         </item>
-    ///         <item>
-    ///             Each column adds to <c>Σn</c> and to <c>C</c> with
-    ///             <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />, in column order.
-    ///         </item>
-    ///         <item>
-    ///             A voxel with <c>Σn ≤ 0</c> becomes vacuum, as in
-    ///             <see cref="Apply" />.
-    ///         </item>
-    ///         <item>
-    ///             If <c>Σn &gt; 0</c>, <c>C</c> goes to the heat capacity cache, and the temperature becomes
-    ///             <see cref="GasPhysics.TemperatureAfterHeat" />(<c>T</c>, <c>C</c>, <c>ΔE′</c>, fallback). A voxel
-    ///             with <c>C ≤ 0</c> keeps <c>T</c>. The commit sets the vacuum flag to false, and the pressure becomes
-    ///             <c>Σn · T · R/V</c>. On a grid chunk, <c>R/V</c> is the voxel's entry of
-    ///             <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, as in <see cref="Apply" />.
-    ///         </item>
-    ///     </list>
     ///     <para>
     ///         The 1e-10 mol limit removes the residue that rounding makes of a used gas. A positive residue counts as
     ///         <see cref="AtmosCommitRepairs.TinyMolesSnapped" />, and a negative one as
@@ -398,37 +351,16 @@ public readonly struct AtmosChunkWriter
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The arithmetic for each voxel, in this order:
+    ///         Each column stores its row value, or 0 when the value is negative or not finite. A voxel with no gas
+    ///         becomes vacuum, as in <see cref="Apply" />. Each other voxel gets <c>T = U / C</c>, with a negative
+    ///         <c>U</c> read as 0. The commit validates <c>T</c> as <see cref="AtmosConfigSnapshot.GetValidatedTemp" />
+    ///         does, so a <c>U</c> of 0 stores the fallback temperature. The pressure rule is the same as in
+    ///         <see cref="Apply" />.
     ///     </para>
-    ///     <list type="number">
-    ///         <item>
-    ///             Each column stores its row value. For a value that is negative or not finite, the column stores 0. A
-    ///             -0 stays -0.
-    ///         </item>
-    ///         <item>
-    ///             In column order, each value more than zero adds to <c>Σn</c> and to <c>C = Σ n · Cv</c> in float,
-    ///             and to <c>C64 = Σ n · Cv</c> in double.
-    ///         </item>
-    ///         <item>
-    ///             A voxel with <c>Σn ≤ 0</c> becomes vacuum, as in
-    ///             <see cref="Apply" />.
-    ///         </item>
-    ///         <item>
-    ///             If <c>Σn &gt; 0</c>, a negative <c>U</c> becomes 0. The temperature is <c>(float)(U / C64)</c> when
-    ///             <c>C64</c> is positive and the two values are finite. If not, the temperature is the stored
-    ///             temperature. The commit validates the result as <see cref="AtmosConfigSnapshot.GetValidatedTemp" />
-    ///             does, so a <c>U</c> of 0 stores the fallback temperature.
-    ///         </item>
-    ///         <item>
-    ///             <c>C</c> goes to the heat capacity cache, the vacuum flag changes to false, and the pressure becomes
-    ///             <c>Σn · T · R/V</c>. On a grid chunk, <c>R/V</c> is the voxel's entry of
-    ///             <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />, as in <see cref="Apply" />.
-    ///         </item>
-    ///     </list>
     ///     <para>
-    ///         The temperature divides <c>U</c> by <c>C64</c>, so a heat capacity that makes the float cache infinite
-    ///         gives a finite temperature. Each voxel of the range counts as written, so <see cref="Complete" /> after
-    ///         a range that is not empty increases the revision.
+    ///         The division uses a double heat capacity, so a heat capacity that makes the float cache infinite gives a
+    ///         finite temperature. Each voxel of the range counts as written, so <see cref="Complete" /> after a range
+    ///         that is not empty increases the revision.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -467,8 +399,7 @@ public readonly struct AtmosChunkWriter
         if (internalEnergy.Length < voxelCount)
             throw new ArgumentOutOfRangeException(nameof(internalEnergy), "The span is shorter than the chunk.");
 
-        commit.SetState(
-            firstActive, endActive, moles.Rows, moles.Key == GasKey.GasId, internalEnergy, out _);
+        commit.SetState(firstActive, endActive, moles.Rows, moles.Key == GasKey.GasId, internalEnergy, out _);
     }
 
     /// <summary>
@@ -494,15 +425,12 @@ public readonly struct AtmosChunkWriter
     ///         fallback) with <c>T</c> the validated previous temperature.
     ///     </para>
     ///     <para>
-    ///         The pressure then becomes <c>Σn · T · R/V</c>, with <c>Σn</c> the sum of all columns in column order. On
-    ///         a grid chunk, <c>R/V</c> is the voxel's entry of <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />.
-    ///         A voxel with a mole sum of zero or less becomes vacuum, as in <see cref="Apply" />.
+    ///         The pressure and vacuum rules are the same as in <see cref="Apply" />.
     ///     </para>
     ///     <para>
-    ///         This call does not wake a sleeping chunk, so <see cref="Complete" /> after only this call lets the chunk
-    ///         stay asleep, with correct caches and an increased revision. It also increases
-    ///         <see cref="AtmosSolverChunk.SleepStamp" />. If you add heat to a sleeping chunk and the chunk must run,
-    ///         your stage must wake it by its own test.
+    ///         This call lets a sleeping chunk continue to sleep. If this is the only call on the writer,
+    ///         <see cref="Complete" /> increases the revision only when the call writes a voxel.
+    ///         If the chunk must run after you add heat, your stage must wake it.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -587,20 +515,18 @@ public readonly struct AtmosChunkWriter
     ///         The stage's share is apart from the host's. <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />
     ///         leaves it, and a classification edit to solid or void sets it back to 0. A change counts the voxel
     ///         one time in <see cref="AtmosCommitDiagnostics.VoxelsWritten" />, and <see cref="Complete" /> wakes a
-    ///         sleeping chunk. The checkpoint holds the stage's share.
+    ///         sleeping chunk.
     ///     </para>
     ///     <para>
-    ///         Do not call it while another call on this writer runs on a different thread. The call can turn
-    ///         <see cref="AtmosSolverChunk.HasOccupiedVolume" /> on or off, allocate the chunk's gas volume arrays,
-    ///         and switch the coefficient array that the later calls of the writer read. A range call at the same time
-    ///         can then store a pressure from the wrong gas volume. Numos does not detect this, also in checked mode.
+    ///         Do not call it while another call on this writer runs on a different thread. The call can change
+    ///         <see cref="AtmosSolverChunk.HasOccupiedVolume" />, so a range call at the same time can store a pressure
+    ///         from an incorrect gas volume. Numos does not find this error, also in checked mode.
     ///     </para>
     ///     <para>
     ///         Read <see cref="AtmosSolverChunk.GasVolume" /> and <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />
-    ///         again after the call. A span from before a call that turns the gate on is a shared array of the
-    ///         configured values, and the call does not change it. After the call returns, a stage on any thread can
-    ///         read the new values, as it reads the gas after a commit. A stage that reads neighbour chunks changes gas
-    ///         volumes in a phase before or after its reads, as it does for gas commits.
+    ///         again after the call, because a span from before the call can hold the configured values. A stage that
+    ///         reads neighbor chunks changes gas volumes in a phase before or after its reads, as it does for gas
+    ///         commits.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -626,7 +552,8 @@ public readonly struct AtmosChunkWriter
             !float.IsFinite(commit.Config.VoxelVolume - chunk.HostOccupiedVolume[voxel] - stageVolume))
         {
             throw new ArgumentOutOfRangeException(
-                nameof(gasVolumeChange), "The stage occupied volume and the gas volume that it gives must be finite.");
+                nameof(gasVolumeChange),
+                "The stage occupied volume and the gas volume that it gives must be finite.");
         }
 
         float before = chunk.GetGasVolume(voxel);
@@ -635,8 +562,7 @@ public readonly struct AtmosChunkWriter
     }
 
     /// <summary>
-    ///     Closes the writer. When a call wrote a voxel, it also increases the revision of the chunk. When a gas commit
-    ///     changed a stored amount or temperature, it also wakes a sleeping chunk.
+    ///     Closes the writer and queues a wake if the change and the chunk state meet the wake conditions.
     /// </summary>
     /// <returns>
     ///     The totals of all calls since <see cref="AtmosSolverChunk.BeginWrite" />, with the repairs that each call
@@ -646,31 +572,25 @@ public readonly struct AtmosChunkWriter
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         The revision increases one time when <see cref="AtmosCommitDiagnostics.VoxelsWritten" /> is not zero. If
-    ///         a chunk was asleep when the writer opened, it wakes only when a <see cref="SetState" />,
-    ///         <see cref="React" />, <see cref="Apply" />, or <c>ApplyVoxel</c> call stored a mole amount or a
-    ///         temperature with different bits, or removed all gas from a voxel. <see cref="ApplyHeat" /> does not wake
-    ///         the chunk, or else two chunks with a temperature difference across their face wake each other on each
-    ///         run and do not go to sleep. <see cref="ClearToVacuum" /> also does not wake it.
+    ///         The revision increases one time when <see cref="AtmosCommitDiagnostics.VoxelsWritten" /> is not zero.
+    ///         If the chunk is asleep when the writer opens and when it closes, this call can queue a wake.
+    ///         <see cref="SetState" />, <see cref="React" />, <see cref="Apply" />, and <c>ApplyVoxel</c> can cause it.
+    ///         A change to mole or temperature bits, some repairs, or a vacuum result can cause a wake.
+    ///         If the occupied volume changes, <see cref="ChangeGasVolume" /> can cause a wake, even in a vacuum.
     ///     </para>
     ///     <para>
-    ///         If a chunk was asleep when the writer opened and is asleep after a write, its
-    ///         <see cref="AtmosSolverChunk.SleepStamp" /> increases one time. This does not occur if the writer only
-    ///         used <see cref="ClearToVacuum" />.
+    ///         <see cref="ApplyHeat" /> lets the chunk sleep, so a temperature difference across a face cannot cause
+    ///         heat-only writes to wake the chunks each time. <see cref="ClearToVacuum" /> also lets the chunk sleep.
     ///     </para>
     ///     <para>
-    ///         If a chunk was awake with a sleep request of the running stage
-    ///         (<see cref="AtmosSolverChunk.RequestSleep" />) when the writer opened, the same test keeps the chunk
-    ///         awake. Such a commit cancels the request. Thus, if a stage tells a chunk to sleep and then changes the
-    ///         chunk in a later pass, the chunk stays awake. The stage selects again on its next run.
+    ///         The same test cancels a sleep request (<see cref="AtmosSolverChunk.RequestSleep" />) that the current
+    ///         stage made before the writer opened.
     ///     </para>
     ///     <para>
-    ///         The wake waits in a queue on every thread, as <see cref="AtmosSolverChunk.QueueWake" /> does. The queue
-    ///         runs in chunk grid order when the stage returns or calls
-    ///         <see cref="AtmosWorldSolverContext.RunQueuedWakes" />. Until then the chunk reads as asleep. Call
-    ///         <see cref="AtmosSolverChunk.Wake" /> after this method when the stage must see the chunk awake at once.
-    ///         A wake resets the clear-on-wake fields of the chunk (<see cref="ChunkField{T}.ClearOnWake" />). A
-    ///         mixture page does not sleep, so its writer only increases the revision.
+    ///         The wake request waits in a queue, as <see cref="AtmosSolverChunk.QueueWake" /> does, until the stage
+    ///         returns or calls <see cref="AtmosWorldSolverContext.RunQueuedWakes" />. Until then, the chunk continues
+    ///         to sleep. Call <see cref="AtmosSolverChunk.Wake" /> after this method when the stage must see the chunk
+    ///         awake at once. A mixture page does not sleep, so its writer only increases the revision.
     ///     </para>
     ///     <para>
     ///         Call it one time, after the last range call returns on all workers. If a stage returns with an open
@@ -699,8 +619,11 @@ public readonly struct AtmosChunkWriter
             chunk.MarkChanged();
 
         _scope.WriterClosed(
-            chunk, in totals, wake && !chunk.IsAwake,
+            chunk,
+            in totals,
+            wake && !chunk.IsAwake,
             AtmosSolverTickScope.IsWrittenAsleep(openedAsleep, changed, in totals));
+
         return AtmosCommitDiagnostics.From(in totals);
     }
 
@@ -727,14 +650,12 @@ public readonly struct AtmosChunkWriter
         if (Interlocked.CompareExchange(ref chunk.OpenWriter, commit, null) != null)
         {
             pool.Return(commit);
-            throw new InvalidOperationException(
-                "A writer is already open on this chunk. Complete it before you open another.");
+            throw new InvalidOperationException("A writer is already open on this chunk. Complete it before you open another.");
         }
 
         scope.WriterOpened();
         AtmosWorldSolverPipeline solvers = scope.World.Solvers;
-        int generation = commit.Open(
-            chunk, cellVolumes, scope.Config, solvers.RunningStageName, solvers.CheckedCommits);
+        int generation = commit.Open(chunk, cellVolumes, scope.Config, solvers.RunningStageName, solvers.CheckedCommits);
 
         foreach (int gasId in gasIdsNeedingChannels)
             chunk.GetOrCreateGasChannel(gasId);
@@ -837,34 +758,12 @@ public enum GasKey
 /// </summary>
 /// <remarks>
 ///     <para>
-    ///         The layout only gives the shape of the caller's buffer. The writer reads the buffer where it is and does
-    ///         not copy it.
+///         The layout only gives the shape of the caller's buffer. The writer reads the buffer where it is and does
+///         not copy it.
 ///     </para>
 ///     <para>
-    ///         Each writer method accepts some layouts and throws <see cref="ArgumentException" /> for the other
-    ///         layouts:
-///     </para>
-///     <list type="table">
-///         <listheader>
-///             <term>Method</term>
-///             <description>Layouts that it accepts</description>
-///         </listheader>
-///         <item>
-///             <term><see cref="AtmosChunkWriter.Apply" /></term>
-///             <description><see cref="Interleaved" /> with <see cref="GasKey.Column" /></description>
-///         </item>
-///         <item>
-///             <term><see cref="AtmosChunkWriter.React" /></term>
-///             <description><see cref="Interleaved" /> with one of the two keys</description>
-///         </item>
-///         <item>
-///             <term><see cref="AtmosChunkWriter.SetState" /></term>
-///             <description><see cref="Columns" /> with one of the two keys</description>
-///         </item>
-///     </list>
-///     <para>
-    ///         The index of the energy span agrees with the layout. An <see cref="Interleaved" /> commit uses the
-    ///         active-air position as the index, and a <see cref="Columns" /> commit uses the voxel.
+///         The index of the energy span agrees with the layout. An <see cref="Interleaved" /> commit uses the
+///         active-air position as the index, and a <see cref="Columns" /> commit uses the voxel.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -956,22 +855,24 @@ public readonly ref struct GasRows
 /// <summary>
 ///     Counts the repairs that chunk writer commits made.
 /// </summary>
-/// <param name="NegativeMoles">Gas values with a negative <c>n + Δn</c>, which the writer stored as 0.</param>
+/// <param name="NegativeMoles">Negative mole quantities that the writer stored as 0.</param>
 /// <param name="NonFiniteMoles">
-///     Gas values with an <c>n + Δn</c> that was not finite, which the writer stored as 0.
+///     Mole quantities that were not finite and that the writer stored as 0.
 /// </param>
 /// <param name="TinyMolesSnapped">
 ///     Gas values that <see cref="AtmosChunkWriter.React" /> stored as 0 because <c>n + Δn</c> was positive and less
 ///     than 1e-10 mol.
 /// </param>
 /// <param name="EnergyClamped">
-///     Voxels with a new temperature at or less than 0 K, which the writer set to the configured fallback temperature.
+///     Voxels with an energy clamp. <see cref="AtmosChunkWriter.SetState" /> counts negative
+///     internal energy. Delta and heat writes count a calculated temperature at or less than 0 K.
 /// </param>
 /// <param name="NonFiniteEnergy">
 ///     Voxels with a new temperature that was not finite, which kept their previous temperature.
 /// </param>
 /// <param name="HeatDropped">
-///     Voxels sent heat they could not hold, because they were vacuum or had no heat capacity.
+///     Voxels that could not accept the specified heat. The voxel was a vacuum or its heat capacity failed
+///     the test for a finite value more than 0.
 /// </param>
 /// <remarks>
 ///     A count of rounding repairs is usual. A float sum that removes all gas from a voxel can be a small number of
@@ -979,22 +880,30 @@ public readonly ref struct GasRows
 ///     <see cref="AtmosWorldSolverPipeline.CheckedCommits" />).
 /// </remarks>
 public readonly record struct AtmosCommitRepairs(
-    int NegativeMoles, int NonFiniteMoles, int TinyMolesSnapped, int EnergyClamped, int NonFiniteEnergy,
+    int NegativeMoles,
+    int NonFiniteMoles,
+    int TinyMolesSnapped,
+    int EnergyClamped,
+    int NonFiniteEnergy,
     int HeatDropped)
 {
     internal static AtmosCommitRepairs From(in CommitCounts counts)
     {
         return new AtmosCommitRepairs(
-            counts.NegativeMoles, counts.NonFiniteMoles, counts.TinyMolesSnapped, counts.EnergyClamped,
-            counts.NonFiniteEnergy, counts.HeatDropped);
+            counts.NegativeMoles,
+            counts.NonFiniteMoles,
+            counts.TinyMolesSnapped,
+            counts.EnergyClamped,
+            counts.NonFiniteEnergy,
+            counts.HeatDropped);
     }
 }
 
 /// <summary>
 ///     Gives the totals of what one chunk writer, or all writers of one stage run, committed.
 /// </summary>
-/// <param name="VoxelsWritten">Voxels that a commit wrote, vacuumed voxels included.</param>
-/// <param name="VoxelsVacuumed">Voxels from which the commit removed all gas, which became vacuum.</param>
+/// <param name="VoxelsWritten">The number of voxel writes. Writes that set a voxel to vacuum count too.</param>
+/// <param name="VoxelsVacuumed">Writes that set a voxel to vacuum, even if it contains no gas.</param>
 /// <param name="Repairs">The repairs, by kind.</param>
 /// <param name="MolesCreated">The moles the negative-moles repairs added, in moles (mol).</param>
 /// <param name="MolesSnapped">
@@ -1012,13 +921,26 @@ public readonly record struct AtmosCommitRepairs(
 ///     scaled no debit. It is 1 for a chunk writer.
 /// </param>
 public readonly record struct AtmosCommitDiagnostics(
-    int VoxelsWritten, int VoxelsVacuumed, AtmosCommitRepairs Repairs, double MolesCreated, double MolesSnapped,
-    double EnergyCreated, int DebitsScaled, [property: Quantity("dimensionless64")] double SmallestScale)
+    int VoxelsWritten,
+    int VoxelsVacuumed,
+    AtmosCommitRepairs Repairs,
+    double MolesCreated,
+    double MolesSnapped,
+    double EnergyCreated,
+    int DebitsScaled,
+    [property: Quantity("dimensionless64")]
+    double SmallestScale)
 {
     internal static AtmosCommitDiagnostics From(in CommitCounts counts, int debitsScaled = 0, double smallestScale = 1d)
     {
         return new AtmosCommitDiagnostics(
-            counts.VoxelsWritten, counts.VoxelsVacuumed, AtmosCommitRepairs.From(in counts), counts.MolesCreated,
-            counts.MolesSnapped, counts.EnergyCreated, debitsScaled, smallestScale);
+            counts.VoxelsWritten,
+            counts.VoxelsVacuumed,
+            AtmosCommitRepairs.From(in counts),
+            counts.MolesCreated,
+            counts.MolesSnapped,
+            counts.EnergyCreated,
+            debitsScaled,
+            smallestScale);
     }
 }

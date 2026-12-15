@@ -11,13 +11,14 @@ namespace Numos.API;
 ///     <para>
 ///         The key instance is the identity: two keys with the same <see cref="Name" /> are still different slots.
 ///         Declare keys as <see langword="static readonly" /> fields and share the field between cooperating solvers.
-///         Every key consumes a slot that Numos never reclaims, so do not create keys per tick or per simulation.
+///         Numos does not release a key, so do not make keys for each tick or each simulation.
 ///     </para>
 ///     <para>
-///         Values are cached per simulation and read with <see cref="AtmosSimulation.GetSolverData{T}" />. Snapshots,
-///         checkpoints, recordings, and state hashes exclude them. Numos drops them on restore and whenever the
-///         configuration changes. The factory must therefore be a deterministic function of authoritative inputs such
-///         as <see cref="AtmosSimulation.Config" />. Evolving state that has to roll back belongs in a
+///         Numos caches values for each simulation, and you read them with
+///         <see cref="AtmosSimulation.GetSolverData{T}" />. Numos discards them on a restore and each time the
+///         configuration changes, and the next read builds them again. Thus, the factory must be a deterministic
+///         function of authoritative inputs such as <see cref="AtmosSimulation.Config" />. Put state that changes
+///         during the simulation and must go back to its checkpoint value on a restore in a
 ///         <see cref="ChunkField{T}" /> registered with <c>rollback: true</c>.
 ///     </para>
 ///     <para>

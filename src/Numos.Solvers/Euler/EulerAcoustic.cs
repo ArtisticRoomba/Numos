@@ -7,16 +7,10 @@ namespace Numos.Solvers.Euler;
 ///     Holds the acoustic scaling factor that the <c>euler-flow</c> stage last wrote a chunk's momentum with.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Stored momentum is always real momentum. The stage uses the factor to find how much of a scaled velocity to
-///         keep when the factor changes between calls (see <see cref="EulerFlowConfig.MaxSoundSpeedReduction" />). The
-///         factor does not change when the chunk wakes, sleeps, gets gas, or becomes a vacuum, because the momentum
-///         continues to hold the velocity that the stage keeps.
-///     </para>
-///     <para>
-///         <see cref="GetScale" /> and <see cref="SetScale" /> read and write the factor. A chunk without storage, or
-///         with a stored value less than 1 or NaN, has a factor of 1, so its momentum is real momentum.
-///     </para>
+///     Stored momentum is always the unscaled momentum. The stage uses the factor to find how much of a scaled velocity
+///     to keep when the factor changes between calls (refer to <see cref="EulerFlowConfig.MaxSoundSpeedReduction" />).
+///     The factor does not change when the chunk wakes, sleeps, gets gas, or becomes a vacuum. In these conditions, the
+///     momentum continues to agree with the velocity that the stage keeps.
 /// </remarks>
 [ChunkComponent("numos/euler-flow/acoustic")]
 public partial struct EulerAcoustic
@@ -53,8 +47,7 @@ public partial struct EulerAcoustic
     /// <remarks>
     ///     A factor of 1 on a chunk without storage makes no storage, because <see cref="GetScale" /> gives 1 for that
     ///     chunk. A different value makes the storage on the first write. If the stored value has different bits, the
-    ///     call writes it and calls <see cref="AtmosSolverChunk.MarkChanged" />. Numos does not record the write, so
-    ///     you must call it only from a deterministic stage.
+    ///     call writes it and calls <see cref="AtmosSolverChunk.MarkChanged" />.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is a default view, or its tick is completed.</exception>
     public static void SetScale(AtmosSolverChunk chunk, float scale)

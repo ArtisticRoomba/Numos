@@ -163,17 +163,19 @@ public sealed record WorkbenchFrame
     public required IReadOnlyList<WorkbenchSimulationFrame> Simulations { get; init; }
 
     /// <summary>
-    ///     Every current and pending link set. The host rereads them when <see cref="LinkSetRevision" /> changes.
+    ///     All current and pending link sets. The host reads them again when <see cref="LinkSetRevision" /> changes.
     /// </summary>
     public required IReadOnlyList<AtmosWorldLinkSetSnapshot> LinkSets { get; init; }
 
     /// <summary>
-    ///     The solver stages in execution order. The host rereads them when <see cref="DefinitionRevision" /> changes.
+    ///     The solver stages in execution order. The host reads them again when <see cref="DefinitionRevision" />
+    ///     changes.
     /// </summary>
     public required IReadOnlyList<AtmosWorldSolverStep> SolverSteps { get; init; }
 
     /// <summary>
-    ///     The registered gases, indexed by gas id. The host rebuilds the list when the world's configuration changes.
+    ///     The registered gases, indexed by gas id. The host makes the list again when the configuration of the world
+    ///     changes.
     /// </summary>
     public required IReadOnlyList<GasProperties> Gases { get; init; }
 

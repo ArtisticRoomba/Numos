@@ -24,7 +24,6 @@ public struct AtmosChunkSnapshot
     [ElementQuantity("pressure")]
     public Pascal[] TotalPressure;
 
-    // TODO check this
     /// <summary>
     ///     Gets detached per-voxel total heat capacity values, in joules per kelvin (J/K).
     /// </summary>
@@ -44,8 +43,8 @@ public struct AtmosChunkSnapshot
     ///     Gets detached solver arrays whose capture policy is enabled, ordered by ordinal key.
     /// </summary>
     /// <remarks>
-    ///     Empty when solver fields were not requested. Legacy hand-built snapshots may leave this null.
-    ///     Rollback uses <see cref="Replay.AtmosSimulationCheckpoint" /> rather than presentation snapshots.
+    ///     The list is empty when the capture does not include solver fields. A snapshot that you make manually can
+    ///     keep it <see langword="null" />.
     /// </remarks>
     public IReadOnlyList<AtmosSolverArraySnapshot> SolverArrays;
     /// <summary>
@@ -96,8 +95,9 @@ public struct AtmosChunkSnapshot
     public AtmosChunkSnapshotFields Fields;
 
     /// <summary>
-    ///     Distinguishes an explicit field selection (including <see cref="AtmosChunkSnapshotFields.None" />)
-    ///     from legacy hand-built snapshots whose available fields are inferred from their arrays.
+    ///     Gets <see langword="true" /> if <see cref="Fields" /> lists the selected fields, also when they are
+    ///     <see cref="AtmosChunkSnapshotFields.None" />. When it is <see langword="false" />, <see cref="HasFields" />
+    ///     finds the fields from the array lengths.
     /// </summary>
     public bool HasExplicitFields;
 
@@ -123,8 +123,8 @@ public struct AtmosChunkSnapshot
         if (fields == AtmosChunkSnapshotFields.None)
             return true;
 
-        // Snapshots initialized by older callers predate the explicit field marker. Infer their
-        // content from array lengths so hand-built presentation/test snapshots remain compatible.
+        // A snapshot built manually has no explicit field selection, so this method finds its fields from the array
+        // lengths.
         var available = Fields;
         if (!HasExplicitFields)
         {

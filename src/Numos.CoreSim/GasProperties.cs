@@ -8,9 +8,8 @@ namespace Numos.CoreSim;
 ///     Defines the physical properties of a gas.
 /// </summary>
 /// <remarks>
-///     Every field is state: it's compared, hashed, and saved with the configuration's gas registry. A field typed
-///     <see cref="GasProperties" /> on a different serializable type is a reference and saves only the name. Per-gas
-///     data that only a stage reads, such as a diffusion coefficient, goes in a gas component, not in this type (see
+///     Per-gas data that only a stage reads, such as a diffusion coefficient, goes in a gas component, not in this type
+///     (refer to
 ///     <see cref="GasComponentAttribute" />).
 /// </remarks>
 public partial record struct GasProperties
@@ -19,10 +18,10 @@ public partial record struct GasProperties
     ///     Reserved ID for a liquid produced by condensation.
     /// </summary>
     /// <remarks>
-    ///     Numos currently removes condensed vapor without producing liquid state or an event, so this field is
-    ///     not consumed by the built-in solver. A custom liquid integration may interpret it.
+    ///     The built-in phase change removes condensed vapor, but it does not make liquid or an event. No built-in
+    ///     stage reads this field. A custom liquid integration can use it.
     /// </remarks>
-    /// TODO FAR FUTURE fluid sim :godo:
+    // TODO Must condensation make the liquid with this ID when Numos has a fluid simulation?
     [NumosSerialize]
     public int LiquidId;
 
@@ -63,7 +62,7 @@ public partial record struct GasProperties
     ///     Unique name that identifies the gas in a <see cref="GasRegistry" /> and in reaction definitions.
     /// </summary>
     /// <remarks>
-    ///     Saved as a nullable string: the registry accepts an unnamed gas, which just can't be looked up by name.
+    ///     A gas can have no name, but then <see cref="GasRegistry.GasIdToIndex" /> cannot find it.
     /// </remarks>
     [NumosSerialize(Codec = typeof(StateCodecs.Nullable<string, StateCodecs.String>))]
     public string Name;

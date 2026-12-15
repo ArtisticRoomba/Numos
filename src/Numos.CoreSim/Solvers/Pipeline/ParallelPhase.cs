@@ -224,7 +224,7 @@ internal static class ParallelPhase
         /// <remarks>
         ///     Call it once <see cref="Done" /> reaches the item count. A helper inside the phase has no item left to
         ///     claim, so it leaves after one failed claim. A preempted helper can still delay the caller by a scheduler slice.
-        ///     The pool drops the object when it is full. Late helpers that still hold it see no running phase and exit.
+        ///     The pool discards the object when the pool is full.
         /// </remarks>
         internal Exception? Finish()
         {

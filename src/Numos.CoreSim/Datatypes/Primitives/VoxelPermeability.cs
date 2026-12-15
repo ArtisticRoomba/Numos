@@ -13,7 +13,8 @@ namespace Numos.CoreSim.Datatypes.Primitives;
 ///         plastic flap curtain and approximately <c>0.7</c> for a grille.
 ///     </para>
 ///     <para>
-///         A permeability is not zero. To seal a voxel, set its blocked faces to <see cref="VoxelFaces.All" />.
+///         Permeability is greater than zero. The mask <see cref="VoxelFaces.All" /> prevents gas flow
+///         across the six Cartesian faces.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -83,7 +84,9 @@ public static class VoxelPermeability
         if (!IsValid(value))
         {
             throw new ArgumentOutOfRangeException(
-                parameterName, value, "A permeability must be a normal float greater than 0 and at most 1.");
+                parameterName,
+                value,
+                "A permeability must be a normal float greater than 0 and at most 1.");
         }
     }
 }

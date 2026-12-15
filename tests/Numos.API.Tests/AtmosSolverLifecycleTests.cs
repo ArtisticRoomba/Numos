@@ -288,7 +288,7 @@ public sealed class AtmosSolverLifecycleTests
     }
 
     /// <summary>
-    ///     A wake now rebuilds the active-air list, so only the callback thread can ask for it. A worker that read the
+    ///     A wake rebuilds the active-air list, so only the callback thread can cause a wake. A worker that read the
     ///     chunk while another thread rebuilt the list would see a short list.
     /// </summary>
     [Test]

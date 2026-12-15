@@ -8,11 +8,6 @@ namespace Numos.CoreSim.State.Advanced;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Generated <see cref="INumosState{TSelf}.WriteState{TSink}" /> walkers drive a sink, and one walk serves
-///         every consumer. <see cref="StateHashSink" /> hashes it, and a binary sink writes it. Hash and bytes come from
-///         the same calls, so a field cannot reach one and miss the other.
-///     </para>
-///     <para>
 ///         The call shape is fixed. Each value is bracketed by <see cref="BeginObject" /> and <see cref="EndObject" />.
 ///         Inside it, each field is <see cref="BeginField" />, its payload, then <see cref="EndField" />, in ascending
 ///         id order. Collections write <see cref="WriteCount" /> followed by their elements. A nullable value
@@ -131,10 +126,9 @@ public interface IStateSink
     /// <param name="elements">The elements' bytes in native byte order.</param>
     /// <param name="elementSize">The size of one element in bytes. <paramref name="elements" /> is a whole number of them.</param>
     /// <remarks>
-    ///     This method is the bulk path for primitive arrays such as per-voxel chunk data. It gives the same bytes as a
-    ///     write of each element on its own, so it is only a speedup. Sinks swap the bytes of each element on a
-    ///     big-endian host. That is correct only for primitives and enums of primitives, and generated code gives no
-    ///     other types here. Callers that write a collection write its count first.
+    ///     <paramref name="elements" /> must contain primitives or enums of primitives, because sinks change the byte
+    ///     order of each element on a big-endian host. The bytes are the same as a write of each element by itself.
+    ///     Callers that write a collection write its count first.
     /// </remarks>
     void WriteElements(ReadOnlySpan<byte> elements, int elementSize);
 }
@@ -146,9 +140,7 @@ public interface IStateSink
 ///     <para>
 ///         The hash sees exactly the bytes <see cref="StateBinarySink" /> writes, minus the field and object lengths.
 ///         Thus it sees the same field ids, counts, and presence flags. Primitives are little-endian at their own
-///         width, floats are their raw bits, and strings are UTF-8 with a byte length. The lengths come from the
-///         content, so the hash loses no information without them. Also, the sink does not keep a field to find its
-///         length.
+///         width, floats are their raw bits, and strings are UTF-8 with a byte length.
 ///     </para>
 ///     <para>
 ///         The sink holds a reference to its current hash, so a copy of the sink writes into the same hash. A copy of

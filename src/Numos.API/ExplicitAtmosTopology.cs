@@ -23,10 +23,8 @@ public readonly partial record struct AtmosSimulationId(
     ///     <see cref="AtmosCellRef" />, and not for a simulation.
     /// </summary>
     /// <remarks>
-    ///     A mixture reference has index -1 and the generation of the mixture's pool slot, which is never zero. No
-    ///     registered simulation has a negative index, so <see cref="IsValid" /> is <see langword="false" /> here.
-    ///     The negative index also sorts every mixture reference before every grid, so the canonical order of
-    ///     explicit edges stays deterministic. Use <see cref="GasMixture.CellRef" /> to build a reference to a mixture.
+    ///     <see cref="IsValid" /> is <see langword="false" /> for a mixture reference. Get the reference from
+    ///     <see cref="GasMixture.CellRef" />, and do not build one by hand.
     /// </remarks>
     public bool IsGasMixturePool => Index == GasMixturePoolIndex && Generation != 0;
 
@@ -58,16 +56,13 @@ public readonly partial record struct AtmosSimulationId(
 /// <param name="LocalVoxelIndex">The flat local voxel index within the chunk.</param>
 /// <remarks>
 ///     <para>
-///         The value contains no object references and is suitable for deterministic ordering, snapshots, and replay
-///         data. It does not prove that the simulation, chunk, or voxel still exists. Mutation methods validate the
-///         complete address against the receiving world.
+///         The value contains no object references. It does not show that the simulation, chunk, or voxel exists.
+///         Mutation methods validate the complete address against the world that receives the call.
 ///     </para>
 ///     <para>
-///         A reference whose simulation has <see cref="AtmosSimulationId.IsGasMixturePool" /> set names a standalone
-///         <see cref="GasMixture" />. Get one from <see cref="GasMixture.CellRef" />. Its chunk position is only a
-///         page index. Its simulation generation is the generation of the mixture's pool slot. A reference kept after
-///         the mixture is disposed therefore never names a later mixture in the same slot. Links, solver views, and
-///         dangerous views reject it.
+///         A reference with <see cref="IsGasMixture" /> set identifies a standalone <see cref="GasMixture" />. Get one
+///         from <see cref="GasMixture.CellRef" />. A reference that you keep after you dispose the mixture does not
+///         identify a later mixture. Links, solver views, and dangerous views reject it.
 ///     </para>
 /// </remarks>
 public readonly partial record struct AtmosCellRef(
@@ -80,9 +75,6 @@ public readonly partial record struct AtmosCellRef(
     /// </summary>
     public bool IsGasMixture => Simulation.IsGasMixturePool;
 
-    /// <summary>
-    ///     Builds the reference to one allocation of a pool slot.
-    /// </summary>
     internal static AtmosCellRef ForGasMixtureSlot(int slot, uint generation)
     {
         return new AtmosCellRef(
@@ -92,8 +84,8 @@ public readonly partial record struct AtmosCellRef(
     }
 
     /// <summary>
-    ///     Maps a mixture reference back to its pool slot and generation, without checking that the slot holds that
-    ///     allocation.
+    ///     Gets the pool slot and generation of a mixture reference. The method does not examine if the slot contains
+    ///     that allocation.
     /// </summary>
     /// <param name="slot">The pool slot, or -1 when this is not a well-formed mixture reference.</param>
     /// <param name="generation">The slot generation that the reference was issued for.</param>
@@ -125,6 +117,9 @@ public readonly partial record struct AtmosCellRef(
     ///     A negative value when this address sorts first, zero when the addresses match, or a positive value when
     ///     <paramref name="other" /> sorts first.
     /// </returns>
+    /// <remarks>
+    ///     A mixture reference (<see cref="IsGasMixture" />) sorts before all grid cells.
+    /// </remarks>
     public int CompareTo(AtmosCellRef other)
     {
         int comparison = Simulation.CompareTo(other.Simulation);
@@ -140,14 +135,9 @@ public readonly partial record struct AtmosCellRef(
 ///     Selects the physical interactions allowed to cross an explicit atmosphere link.
 /// </summary>
 /// <remarks>
-///     <see cref="GasTransport" /> and <see cref="ThermalTransport" /> are the bits that the explicit-link
-///     transport stages read. Numos keeps the remaining bits of this <see langword="byte" />-backed flag set for hosts.
-///     A link can have a host-defined bit (for example <c>(ExplicitLinkFlags)(1 &lt;&lt; 2)</c>), so that a
-///     host-registered <see cref="AtmosExplicitLinkSelector" /> can select the link. The explicit-link transport stages
-///     ignore the bits that they do not know. A link can mix <see cref="GasTransport" /> and <see
-///     cref="ThermalTransport" /> with host-defined bits. A link can also use only host-defined bits, so that no Numos
-///     stage moves gas or heat through it. Numos includes such a link in checkpoints, recordings, and topology
-///     enumeration, as it does for all other links.
+///     Bits 2 to 7 are free for hosts, for example <c>(ExplicitLinkFlags)(1 &lt;&lt; 2)</c>. A host-registered
+///     <see cref="AtmosExplicitLinkSelector" /> can select links by them. The explicit-link transport stages ignore
+///     bits they do not know, so a link with only host bits moves no gas or heat.
 /// </remarks>
 [Flags]
 public enum ExplicitLinkFlags : byte
@@ -177,8 +167,7 @@ public enum ExplicitLinkFlags : byte
 ///     Records which world API created an explicit link set.
 /// </summary>
 /// <remarks>
-///     The kind supports inspection, replay, and tooling. Every kind uses the same sparse solver representation, so it
-///     does not change transport physics.
+///     The kind is there for inspection and tooling. It does not change transport physics.
 /// </remarks>
 public enum ExplicitLinkSetKind : byte
 {
@@ -256,8 +245,8 @@ public readonly record struct AtmosDockHandle(ExplicitLinkSetHandle Links);
 /// <param name="State">The set's position relative to the next world tick boundary.</param>
 /// <param name="Links">Canonical links owned by the set.</param>
 /// <remarks>
-///     The contained collection is immutable and safe for presentation code to retain. A later world
-///     mutation may make <paramref name="Handle" /> stale, so callers must still handle mutation failures.
+///     <paramref name="Links" /> is immutable and safe to keep. <paramref name="Handle" /> does not operate after the
+///     world removes the set.
 /// </remarks>
 public sealed record AtmosWorldLinkSetSnapshot(
     ExplicitLinkSetHandle Handle,

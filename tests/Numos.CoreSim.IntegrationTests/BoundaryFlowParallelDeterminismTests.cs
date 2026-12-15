@@ -11,15 +11,8 @@ public sealed class BoundaryFlowParallelDeterminismTests
     ///     Requires four runs of this scenario to produce one digest, then checks it against the baseline.
     /// </summary>
     /// <remarks>
-    ///     The x64 digest came from the fully sequential <c>BoundaryFlowSolver</c> that predates <c>PendingTransferBuffer</c>.
-    ///     The parallel solver reproduced it at both the default processor count and <c>DOTNET_PROCESSOR_COUNT=2</c>. Matching
-    ///     it shows parallel boundary flow is bit-identical to the sequential algorithm, not merely stable across repeated
-    ///     parallel runs. The value was re-captured as a grid-only
-    ///     <see cref="Numos.CoreSim.Replay.AtmosSimulationCheckpoint" /> digest once the sequential-era digest had passed on
-    ///     the same code. It was captured again for grid checkpoint formats 8, 9, and 10. Those formats hash state with
-    ///     the wire encoding, name fields by hashed member names, and generate the checkpoint from live members. Neither
-    ///     recapture changed the physics. The last one did: species diffusion started dividing by the voxel volume. That
-    ///     value held at 1, 2, and 32 workers.
+    ///     The baseline is a grid-only <see cref="Numos.CoreSim.Replay.AtmosSimulationCheckpoint" /> digest. It is the
+    ///     same at 1, 2, and 32 workers, so the worker count does not change the boundary-flow result.
     /// </remarks>
     [Test]
     public void BoundaryFlow_ParallelPhasesMatchGoldenHash()

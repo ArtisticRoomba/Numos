@@ -316,7 +316,8 @@ public partial class SimulationViewer
     {
         DockNextWindowInCentralNode();
         string title = $"{Locale.GetString("start-page-title")}###{WorkspacePanels.StartPageId}";
-        // Match the Raylib clear colour the empty screen used before the workspace existed.
+        // This is the same gray as the Raylib clear color, so you cannot see an edge between the start page and the
+        // window background.
         ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.1f, 0.1f, 0.1f, 1f));
         bool visible = ImGui.Begin(title, ImGuiWindowFlags.NoCollapse);
         if (visible)

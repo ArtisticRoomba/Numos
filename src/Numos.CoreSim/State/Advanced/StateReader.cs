@@ -82,7 +82,6 @@ public ref struct StateReader
     /// </summary>
     public readonly bool IsAtEnd => _position == _data.Length;
 
-    // Field and nested-object reads are bounded by the innermost open frame, not the whole payload.
     private readonly int Limit => _frames == 0 ? _data.Length : _ends[_frames - 1];
 
     /// <summary>

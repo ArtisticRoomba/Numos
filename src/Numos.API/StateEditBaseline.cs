@@ -55,8 +55,8 @@ internal static class StateEditBaseline
     }
 
     /// <summary>
-    ///     Takes the hashes of the members that are not host-editable as the baseline <see cref="CheckBulk" /> compares
-    ///     against. Only Debug builds of Numos call it.
+    ///     Keeps the hashes of the members that are not host-editable, as the baseline that <see cref="CheckBulk" />
+    ///     compares with.
     /// </summary>
     [Conditional("DEBUG")]
     public static void RefreshBulk(INumosStateTarget state, ref ulong[]? hashes)
@@ -69,8 +69,7 @@ internal static class StateEditBaseline
     }
 
     /// <summary>
-    ///     Throws when a member that is not host-editable changed since <see cref="RefreshBulk" />. Only Debug builds of
-    ///     Numos call it.
+    ///     Throws when a member that is not host-editable changed since <see cref="RefreshBulk" />.
     /// </summary>
     /// <param name="state">The state to check.</param>
     /// <param name="hashes">The baseline, or <see langword="null" /> when there is none yet.</param>

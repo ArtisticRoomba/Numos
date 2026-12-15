@@ -15,8 +15,7 @@ namespace Numos.CoreSim.State;
 ///         assembly did not run before a file loads, or that the generator cannot name (private nested types).
 ///     </para>
 ///     <para>
-///         A key with no registered type stops the load. If the load ignores a configuration, the solvers do different
-///         work, and the replay does not agree with the recording.
+///         A key with no registered type stops the load.
 ///     </para>
 /// </remarks>
 public sealed class SolverConfigurationTypes
@@ -50,9 +49,7 @@ public sealed class SolverConfigurationTypes
     /// </summary>
     /// <typeparam name="T">A solver configuration with <see cref="NumosSerializeAttribute" /> members.</typeparam>
     /// <remarks>
-    ///     Generated module initializers call this. Hosts rarely need to. A second type that claims a key already taken
-    ///     does not throw here, because that would fail the load of the whole assembly. Loading a configuration under
-    ///     that key does throw, until a registry picks one with <see cref="Register{T}" />.
+    ///     Generated module initializers call this method. A host does not usually call it.
     /// </remarks>
     public static void RegisterDefault<T>() where T : IAtmosSolverConfiguration, INumosState<T>
     {
@@ -68,10 +65,8 @@ public sealed class SolverConfigurationTypes
     ///     Makes the configuration's default value. Generated code gives <c>static () =&gt; new T()</c>.
     /// </param>
     /// <remarks>
-    ///     A generated module initializer calls this overload when it can write <c>new T()</c>. The type is not
-    ///     abstract, it has one reachable constructor with no arguments or with only optional parameters, and that
-    ///     constructor sets each required member. For all other types, it calls <see cref="RegisterDefault{T}()" />.
-    ///     The key rules are the same.
+    ///     Generated module initializers call this overload when <c>new T()</c> can make the type. For other types they
+    ///     call <see cref="RegisterDefault{T}()" />.
     /// </remarks>
     /// <exception cref="ArgumentNullException">
     ///     <paramref name="createDefault" /> is <see langword="null" />.
@@ -104,8 +99,8 @@ public sealed class SolverConfigurationTypes
     /// <typeparam name="T">A solver configuration with <see cref="NumosSerializeAttribute" /> members.</typeparam>
     /// <returns>This registry, for chaining.</returns>
     /// <remarks>
-    ///     Registering the same type again does nothing. When two assemblies register different types under one key,
-    ///     registering one of them here settles which this registry loads.
+    ///     Registering the same type again does nothing. When two assemblies register different types with one key, a
+    ///     load of a configuration with that key throws, until a registry selects one with this method.
     /// </remarks>
     /// <exception cref="ArgumentException">The key is already registered to a different type.</exception>
     public SolverConfigurationTypes Register<T>() where T : IAtmosSolverConfiguration, INumosState<T>

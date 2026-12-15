@@ -39,8 +39,7 @@ internal sealed class ClassificationDisplacement
     private const int MaxRetainedEntries = 4096;
     private const int MaxRetainedMarks = 64;
 
-    // A supplier gives at most a quarter of its gas, so it keeps at least 3/4 of its pressure. A large growth beside a
-    // small ring then leaves a dip in the growing voxel and does not empty the ring.
+    // The cap prevents the loss of all gas from a small ring of suppliers when the gas volume increases.
     private const double MaxPullFraction = 0.25d;
 
     // A neighbour supplies gas when its pressure is not below this fraction of the growing voxel's pressure. The margin
@@ -49,40 +48,45 @@ internal sealed class ClassificationDisplacement
     private const float PullPressureMargin = 1f - 1e-5f;
 
     private readonly ChunkCommit _commit = new();
+    private int _contactCount;
+
+    private Contact[] _contacts = [];
+    private Mole[] _deltas = [];
+
+    private int _gasCount;
+    private int _generation;
+    private int[] _markGenerations = [];
+    private int[] _parent = [];
+    private Joule64[] _poolEnergy = [];
+    private JoulePerKelvin64[] _poolHeatCapacity = [];
+    private Mole64[] _poolMoles = [];
+    private int _receiverCount;
+    private Receiver[] _receivers = [];
+    private int[] _region = [];
+    private int _regionCount;
+    private int _retainedMarks;
+    private int[]?[] _slots = [];
+    private int _sourceCount;
+
+    private Source[] _sources = [];
 
     // The index is AtmosChunk.DenseId. A voxel is in the current edit when its stamp is the same as _generation. Its
     // slot is then its position in _sources, or -1 when it is in the edit but is not air.
     private int[]?[] _stamps = [];
-    private int[]?[] _slots = [];
-    private int[] _markGenerations = [];
-    private int _retainedMarks;
-    private int _generation;
-
-    private Source[] _sources = [];
-    private int _sourceCount;
-    private int[] _parent = [];
-    private int[] _region = [];
-    private int _regionCount;
-
-    private Contact[] _contacts = [];
-    private int _contactCount;
-    private Receiver[] _receivers = [];
-    private int _receiverCount;
-    private Supplier[] _suppliers = [];
     private int _supplierCount;
-
-    private int _gasCount;
-    private Mole64[] _poolMoles = [];
-    private Joule64[] _poolEnergy = [];
-    private JoulePerKelvin64[] _poolHeatCapacity = [];
+    private Supplier[] _suppliers = [];
     private double[] _totalWeight = [];
-    private Mole[] _deltas = [];
 
     /// <summary>
     ///     The number of chunks that hold voxel marks, and the length of the source buffer. Tests read it to examine
     ///     the retention limits.
     /// </summary>
     internal (int MarkedChunks, int SourceCapacity) RetainedScratch => (_retainedMarks, _sources.Length);
+
+    /// <summary>
+    ///     Gets <see langword="true" /> if <see cref="Gather" /> found one or more receivers, void receivers included.
+    /// </summary>
+    internal bool HasReceivers => _receiverCount > 0;
 
     /// <summary>
     ///     Starts a new edit and discards the data of the last edit.
@@ -148,11 +152,6 @@ internal sealed class ClassificationDisplacement
         AppendSource(new Source(chunk, index, oldGasVolume, newGasVolume));
     }
 
-    /// <summary>
-    ///     Gets <see langword="true" /> if <see cref="Gather" /> found one or more receivers, void receivers included.
-    /// </summary>
-    internal bool HasReceivers => _receiverCount > 0;
-
     private void AppendSource(Source source)
     {
         if (_sourceCount == _sources.Length)
@@ -192,15 +191,14 @@ internal sealed class ClassificationDisplacement
     /// <remarks>
     ///     <para>
     ///         The suppliers are the air receivers that a push from the voxel uses, with the same face-factor weights
-    ///         <c>w_j</c>. A vacuum neighbour gives nothing. A neighbour below the voxel's pressure also gives nothing,
-    ///         so gas never flows uphill into a voxel that a <see cref="GasVolumeMode.Compress" /> change left above
-    ///         its ring.
+    ///         <c>w_j</c>. A vacuum neighbor supplies no gas. A supplier must have at least the voxel pressure times
+    ///         <see cref="PullPressureMargin" />.
     ///     </para>
     ///     <para>
-    ///         The voxel wants <c>n · (V_new / V_old − 1)</c> total moles, the gas that keeps its pressure at its own
-    ///         temperature. Supplier <c>j</c> gives the fraction <c>min(want · w_j / (Σw · n_j), 1/4)</c> of each of
-    ///         its gases, at its own temperature. The cap cuts the share of a supplier and does not move the rest to
-    ///         another supplier, so the voxel then ends below its pressure.
+    ///         The target is <c>n · (V_new / V_old − 1)</c> moles. This keeps the pressure the same if the temperature
+    ///         stays the same during expansion.
+    ///         Supplier <c>j</c> gives the fraction <c>min(want · w_j / (Σw · n_j), 1/4)</c> of each of its gases at
+    ///         its own temperature. The cap can decrease a supplier's share. The other suppliers keep their shares.
     ///     </para>
     /// </remarks>
     internal void GatherPull(
@@ -230,7 +228,8 @@ internal sealed class ClassificationDisplacement
         {
             Receiver entry = _receivers[receiver];
             AtmosChunk neighbor = entry.Chunk;
-            if (!VoxelClassification.IsAirRoom(neighbor.VoxelRoomMap[entry.Index]) || neighbor.IsVacuum[entry.Index] ||
+            if (!VoxelClassification.IsAirRoom(neighbor.VoxelRoomMap[entry.Index]) ||
+                neighbor.IsVacuum[entry.Index] ||
                 !(neighbor.TotalPressure[entry.Index] >= lowestPressure))
             {
                 continue;
@@ -334,7 +333,12 @@ internal sealed class ClassificationDisplacement
             for (int slot = 0; slot < 6; slot++)
             {
                 if (!AtmosKernel.TryGetFaceNeighbor(
-                        chunks, entry.Chunk, entry.Index, slot, out var neighborChunk, out ushort neighborIndex))
+                        chunks,
+                        entry.Chunk,
+                        entry.Index,
+                        slot,
+                        out var neighborChunk,
+                        out ushort neighborIndex))
                 {
                     continue;
                 }
@@ -441,6 +445,7 @@ internal sealed class ClassificationDisplacement
                 Mole moles = entry.IsShrinking
                     ? GasPhysics.MolesLeavingVolume(gas.Moles[entry.Index], entry.OldGasVolume, entry.NewGasVolume)
                     : gas.Moles[entry.Index];
+
                 // A channel of a gas that the registry does not hold has no pool slot, so this loop deletes its gas.
                 // DepositToChunk also gives such a channel no gas.
                 if (!(moles > 0f) || gas.GasId >= gasCount)
@@ -561,7 +566,8 @@ internal sealed class ClassificationDisplacement
                     int gasId = chunk.ActiveGases[column].GasId;
                     Mole delta = gasId < gasCount ? (Mole)(_poolMoles[poolBase + gasId] * share) : 0f;
                     deltas[column] = delta;
-                    energy += (double)delta * config.GetMolarHeatCapacityAtConstantVolume(gasId) *
+                    energy += (double)delta *
+                              config.GetMolarHeatCapacityAtConstantVolume(gasId) *
                               (inflowTemperature - oldTemperature);
                 }
 
@@ -783,7 +789,10 @@ internal sealed class ClassificationDisplacement
 
     // A shrinking source gives part of its gas. Every other source gives all of it and has two zero volumes.
     private readonly record struct Source(
-        AtmosChunk Chunk, ushort Index, CubicMetre OldGasVolume, CubicMetre NewGasVolume)
+        AtmosChunk Chunk,
+        ushort Index,
+        CubicMetre OldGasVolume,
+        CubicMetre NewGasVolume)
     {
         public bool IsShrinking => OldGasVolume > 0f;
     }

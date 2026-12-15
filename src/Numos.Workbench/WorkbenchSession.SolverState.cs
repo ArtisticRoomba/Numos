@@ -50,7 +50,7 @@ public sealed partial class WorkbenchSession
     /// <remarks>
     ///     Without <paramref name="before" /> and <paramref name="after" />, the world puts the stage at the position
     ///     that its layout gives, as <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" />
-    ///     describes. The world records the new stage, so a replay makes it at the same position.
+    ///     tells.
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     The stage is already registered, or both <paramref name="before" /> and <paramref name="after" /> are given.
@@ -83,8 +83,7 @@ public sealed partial class WorkbenchSession
     ///     in the catalog or the pipeline does not hold the stage.
     /// </returns>
     /// <remarks>
-    ///     The world records the removal. While the timeline records, the world cannot remove a stage that the host
-    ///     registered.
+    ///     While the timeline records, the world cannot remove a stage that the host registered.
     /// </remarks>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public SolverEditResult RemoveSolver(string name)
@@ -137,8 +136,7 @@ public sealed partial class WorkbenchSession
     /// <param name="value">The value as invariant text, or <see langword="null" /> for a nullable member.</param>
     /// <returns>The member after the write.</returns>
     /// <remarks>
-    ///     <see cref="WorkbenchStateValues.TryParse" /> describes the text each member type takes. The world records the
-    ///     write at the next tick, as it does for any other host edit to the solver.
+    ///     <see cref="WorkbenchStateValues.TryParse" /> gives the text format for each member type.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No stage holds a class solver named <paramref name="solver" />, or it has no such member.</exception>
     /// <exception cref="ArgumentException">
@@ -194,8 +192,7 @@ public sealed partial class WorkbenchSession
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <returns>The member after the write.</returns>
     /// <remarks>
-    ///     The call never creates a component. The world records the write at the next tick, as it does for any other
-    ///     host edit to the component.
+    ///     The call never creates a component.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">The simulation holds no component under <paramref name="key" />, or it has no such member.</exception>
     /// <exception cref="ArgumentException">

@@ -26,35 +26,28 @@ namespace Numos.API;
 ///         members, the supported collections, and gases, which the payload stores by name.
 ///     </para>
 ///     <para>
-///         A call between ticks runs <c>Apply{Name}</c> and records it as one
-///         <see cref="InvokeAtmosSolverCommandOperation" />. Numos does not record the host calls inside
-///         <c>Apply{Name}</c> on their own, because replay runs the command again. A call from a solver during a tick,
-///         during a replay, or with no recording live applies and records nothing. While a tick runs, another thread
-///         that calls a command gets an <see cref="InvalidOperationException" /> and does not wait.
+///         Between ticks, Numos records one operation for the command and none for the host calls in it.
+///         During a tick or replay, or without active recording, <c>Apply{Name}</c> runs without a new operation.
+///         While a tick runs, a different thread that calls a command gets an <see cref="InvalidOperationException" />
+///         and does not wait.
 ///     </para>
 ///     <para>
-///         When <c>Apply{Name}</c> throws, the host calls that it made before the throw keep their effect. Numos
-///         records the call as one <see cref="InvokeAtmosSolverCommandThrownOperation" /> with the exception type and
-///         a hash of the world state, and then throws the same exception again. Replay runs the command again, so
-///         those host calls occur again, and replay must get the same throw at the same point. A replayed command that
-///         returns where the recorded call threw, or throws where it returned, fails the replay with
-///         <see cref="AtmosReplayCommandDivergedException" />. So does a throw of another type, or a throw that leaves
-///         another world state. The recorded state and the arguments must be the only inputs to the result. If a
-///         step before <c>Apply{Name}</c> throws, for example a call on an unregistered solver, Numos records nothing.
-///         If Numos cannot hash the world state, it records the call without a hash, and replay then examines only
-///         the throw and its type. If a step after <c>Apply{Name}</c> fails, the host gets an
-///         <see cref="AggregateException" />. It holds the exception from <c>Apply{Name}</c> first, then each failure.
+///         When <c>Apply{Name}</c> throws, the host calls that it made before the throw keep their effect, and the
+///         generated method throws the exception again. If the replayed call throws, Numos compares the exception
+///         types. If the types agree and the recording contains a state digest, Numos also compares the digests.
+///         If the replayed call returns or a comparison finds a difference, replay throws
+///         <see cref="AtmosReplayCommandDivergedException" />.
+///         If a step after <c>Apply{Name}</c> throws, you get an
+///         <see cref="AggregateException" /> that contains the exception from <c>Apply{Name}</c> first.
 ///     </para>
 ///     <para>
-///         A command cannot tick, update, replay, restore, or dispose the world, change the solver layout, or start,
-///         stop, or continue recording.
+///         A command cannot tick, update, replay, restore, or dispose the world, or start, stop, or continue recording.
+///         Between ticks a command also cannot change the solver layout.
 ///     </para>
 ///     <para>
-///         The recording stores the stage name, the command id, and the arguments. The id hashes the wire name, which
-///         is the method name unless the attribute passes one. Keep the previous name in the attribute when you rename
-///         the method, so earlier recordings replay. Each argument is stored under the id of its parameter name.
-///         Replay passes <see langword="default" /> for a parameter that the recording lacks, and ignores a stored
-///         argument that no parameter names.
+///         When you change the name of the method, give the previous name to the attribute, so earlier recordings
+///         replay. Replay aligns arguments by parameter name. It gives <see langword="default" /> for a parameter that
+///         the recording does not contain, and ignores a stored argument that has no parameter with its name.
 ///     </para>
 /// </remarks>
 /// <example>

@@ -81,9 +81,8 @@ public readonly record struct AtmosEventInfo(long Tick, bool IsReplay);
 ///         next event Numos delivers.
 ///     </para>
 ///     <para>
-///         An emit of a type that no subscription would receive costs one dictionary lookup and allocates nothing.
-///         Numos drops it at the emit. A subscription therefore only receives events that a stage emitted after the
-///         subscription existed.
+///         When no subscription of a type exists, Numos discards each event of that type at the emit. A later
+///         subscription does not receive those events.
 ///     </para>
 /// </remarks>
 /// <example>

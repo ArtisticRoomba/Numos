@@ -10,9 +10,9 @@ namespace Numos.CoreSim.Benchmarks.Infrastructure;
 ///     stage disabled.
 /// </summary>
 /// <remarks>
-///     The stage runs in the solver catalog, so a benchmark can reach it only through a world tick. The world runs at
-///     20 Hz, where the stage runs on every tick over a 50 ms step. The chunks hold the same gas and temperatures as
-///     <see cref="WorldThermalWorkload" /> gives them. A tick adds a few microseconds of pipeline overhead.
+///     The world runs at 20 Hz, where the stage runs on each tick with a 50 ms step. The chunks hold the same gas and
+///     temperatures as <see cref="WorldThermalWorkload" /> gives them. That class tells why a benchmark can run a stage
+///     only through a world tick.
 /// </remarks>
 internal sealed class WorldEulerWorkload : IDisposable
 {

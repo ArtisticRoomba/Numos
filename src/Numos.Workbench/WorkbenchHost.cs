@@ -17,9 +17,8 @@ namespace Numos.Workbench;
 ///         <see cref="DrainCompletions" />.
 ///     </para>
 ///     <para>
-///         Commands run between ticks, in the order they were submitted. That is the rule replay recording needs:
-///         the world records an edit at the tick boundary where it applied, so a replay reproduces it. While the host
-///         runs, an edit lands on whatever tick the host has reached when it drains the queue.
+///         Commands run between ticks, in the order that the front end submitted them. While the host runs, an edit
+///         applies at the tick boundary where the host empties the queue.
 ///     </para>
 ///     <para>
 ///         A command closure must capture values copied at submit time and must not touch front-end state. It runs
@@ -564,7 +563,7 @@ public sealed partial class WorkbenchHost : IDisposable
                 break;
         }
 
-        // The viewer sampled checkpoints once per frame before the host existed. One sample per batch keeps that.
+        // The session samples the live state for checkpoints one time for each batch of ticks, not for each tick.
         if (ticked)
             _session.ObserveLiveState();
 

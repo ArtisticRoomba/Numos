@@ -10,16 +10,15 @@ namespace Numos.API;
 ///     Tells what a transfer batch does when the sum of the debits of one cell and gas is more than the cell holds.
 /// </summary>
 /// <remarks>
-///     The two values scale each debit of that cell and gas by <c>held / requested</c>, so the cell does not give more
-///     than it holds and the mass stays the same. <see cref="AtmosCommitDiagnostics.DebitsScaled" /> counts the scaled
-///     debits. The two values are different only in what checked mode
-///     (<see cref="AtmosWorldSolverPipeline.CheckedCommits" />) does.
+///     The two values scale the debits of that cell and gas, so the cell does not give more than it contains and the
+///     mass stays the same. <see cref="AtmosCommitDiagnostics.DebitsScaled" /> counts the scaled debits. The two values
+///     are different only in what checked mode (<see cref="AtmosWorldSolverPipeline.CheckedCommits" />) does.
 /// </remarks>
 public enum AtmosOverdraw
 {
     /// <summary>
     ///     The debits are amounts that the solver calculated from what the cell holds, so an overdraw is a bug. Checked
-    ///     mode throws when the scale is less than <c>1 − 2⁻¹⁹</c>, which is more than float rounding can cause.
+    ///     mode throws for an overdraw that is larger than float rounding can cause.
     /// </summary>
     Fail,
 
@@ -34,14 +33,8 @@ public enum AtmosOverdraw
 ///     One end of a transfer: an air voxel of a grid chunk, or an allocated cell of a mixture page.
 /// </summary>
 /// <remarks>
-///     <para>
-    ///         A cell is applicable only to the tick that made it. A transfer batch throws
-    ///         <see cref="ArgumentException" /> for a cell from a different tick or world, and for
-    ///         <see langword="default" />(<see cref="AtmosTransferCell" />).
-///     </para>
-///     <para>
-    ///         Two cells are equal when they identify the same voxel of the same chunk or page.
-///     </para>
+///     A cell is applicable only to the tick that made it. A transfer batch throws <see cref="ArgumentException" />
+///     for a cell from a different tick or world, and for <see langword="default" />(<see cref="AtmosTransferCell" />).
 /// </remarks>
 [PublicAPI]
 public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
@@ -80,9 +73,6 @@ public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
     /// </summary>
     /// <param name="page">The page.</param>
     /// <param name="cell">The cell index, in [0, <see cref="AtmosSolverGasMixturePage.CellCount" />).</param>
-    /// <remarks>
-    ///     The pressure a transfer stores for the cell uses the cell's own volume.
-    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell" /> is not in the page.</exception>
     /// <exception cref="ArgumentException"><paramref name="cell" /> holds no mixture.</exception>
     /// <exception cref="InvalidOperationException">The page view is default, or its tick is closed.</exception>
@@ -186,37 +176,23 @@ public readonly struct AtmosTransferCell : IEquatable<AtmosTransferCell>
 /// </summary>
 /// <remarks>
 ///     <para>
-    ///         Open a batch with <see cref="AtmosWorldSolverContext.BeginTransfers" />. Append the records. Then call
-    ///         <see cref="Apply" /> one time. A move record identifies the two cells, so the gas that one cell gives is
-    ///         the gas that a different cell gets. As a result, a move keeps the total mass. Numos adds the heat of the
-    ///         gas that moves, <c>n · Cv · (T_from − T_to)</c>, with <c>T_from</c> the validated temperature of the
-    ///         source cell. The batch reads it when a record removes gas from the cell. A commit must not change a cell
-    ///         with a debit before <see cref="Apply" />, so all records of the cell read the same value.
+///         Open a batch with <see cref="AtmosWorldSolverContext.BeginTransfers" />. Append the records. Then call
+///         <see cref="Apply" /> one time. If a stage returns with a batch that it did not apply, the pipeline throws. A
+///         move record identifies the two cells, so a move keeps the total mass. The gas moves with its heat at the
+///         temperature of the source cell.
 ///     </para>
 ///     <para>
-    ///         The result is the same for each order in which workers ran. <see cref="Apply" /> uses the direct records
-    ///         first, in append order. Then it uses each lane in storage order: grid chunks by simulation and then by
-    ///         chunk position (X, then Y, then Z), then mixture pages by index. In a lane, the order is append order.
+///         Append direct records with <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />,
+///         <see cref="Vent" />, and <see cref="Conduct" /> on the callback thread. For parallel work, open one
+///         <see cref="Lane(AtmosSolverChunk)" /> for each source chunk on the callback thread. Then let workers
+///         append to the lanes. A batch with a lane accepts no direct Move or <see cref="Vent" /> call, so all
+///         debits of a cell are in one lane. The result does not depend on which worker appended a record.
 ///     </para>
 ///     <para>
-    ///         Append direct records with <see cref="Move(AtmosTransferCell, AtmosTransferCell, int, float)" />,
-    ///         <see cref="Vent" />, and <see cref="Conduct" /> on the callback thread. For parallel work, open one
-    ///         <see cref="Lane(AtmosSolverChunk)" /> for each source chunk on the callback thread. Then let workers
-    ///         append to the lanes. A batch with a lane accepts no direct Move or <see cref="Vent" /> call, so all
-    ///         debits of a cell are in one lane.
-///     </para>
-///     <para>
-    ///         The batch reads the moles of each cell when <see cref="Apply" /> starts. Between
-    ///         <see cref="AtmosWorldSolverContext.BeginTransfers" /> and <see cref="Apply" />, do not commit to a cell
-    ///         with a debit in a record. If you do, the overdraw test reads amounts that are different from the amounts
-    ///         that the solver used to calculate the records.
-///     </para>
-///     <para>
-    ///         The batch is a handle. Each member, also on a copy, throws <see cref="InvalidOperationException" />
-    ///         after <see cref="Apply" />, after the end of the tick, and on
-    ///         <see langword="default" />(<see cref="AtmosTransferBatch" />). If a stage returns with a batch that it
-    ///         did not apply, the pipeline throws after the stage returns. Numos does not record the transfers. Replay
-    ///         runs the stage again, so the transfers must be deterministic.
+///         Between <see cref="AtmosWorldSolverContext.BeginTransfers" /> and <see cref="Apply" />, do not commit to a
+///         cell that has a debit in a record. Each append reads the temperature of the cell, and the batch reads its
+///         moles when <see cref="Apply" /> starts. A commit between the two makes the records not agree with the
+///         amounts that the overdraw test reads.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -399,35 +375,17 @@ public readonly struct AtmosTransferBatch
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         The steps, in this order:
+    ///         The batch scales overdrawn debits as <see cref="AtmosOverdraw" /> gives, adds together the changes of
+    ///         each cell, and commits them as <see cref="AtmosChunkWriter.Apply" /> does. A cell that only gets
+    ///         <see cref="Conduct" /> records gets the arithmetic of <see cref="AtmosChunkWriter.ApplyHeat" />.
     ///     </para>
-    ///     <list type="number">
-    ///         <item>
-    ///             For each cell and gas, the batch calculates the sum of the debits in double, in batch order. When
-    ///             the sum is more than the cell holds, each debit <c>n</c> becomes
-    ///             <c>(float)(n · held / requested)</c>, one float step lower when that rounded up. Then the sum of the
-    ///             debits is not more than the cell holds.
-    ///         </item>
-    ///         <item>
-    ///             Each cell calculates the sum of its mole changes for each gas in double, in batch order. A credit
-    ///             also adds <c>n · Cv · (T_from − T_to)</c>, and a <see cref="Conduct" /> adds its heat. A credit
-    ///             makes a missing channel, in batch order.
-    ///         </item>
-    ///         <item>
-    ///             Each chunk or page commits its cells on its own worker. A cell that moves gas stores
-    ///             <c>(float)(n + Δn)</c> for each gas with a net that is not zero. Then the commit calculates its heat
-    ///             capacity, temperature, pressure, and vacuum flag again, as <see cref="AtmosChunkWriter.Apply" />
-    ///             does. A cell that only conducts gets the arithmetic of <see cref="AtmosChunkWriter.ApplyHeat" />.
-    ///         </item>
-    ///         <item>
-    ///             The revision of each changed chunk or page increases one time. A sleeping chunk queues its wake when
-    ///             a cell that moves gas changed a stored amount or temperature. The wake runs when the stage returns
-    ///             or calls <see cref="AtmosWorldSolverContext.RunQueuedWakes" />.
-    ///             A cell that only conducts does not wake its chunk. If a changed chunk stays asleep, it increases
-    ///             <see cref="AtmosSolverChunk.SleepStamp" /> one time. An awake chunk keeps its clear-on-wake fields.
-    ///             The same test cancels a sleep request of the running stage on the chunk.
-    ///         </item>
-    ///     </list>
+    ///     <para>
+    ///         The revision of each changed chunk or page increases one time. A sleeping chunk wakes when a cell that
+    ///         moves gas changed a stored amount or temperature. The chunk wakes when the stage returns or calls
+    ///         <see cref="AtmosWorldSolverContext.RunQueuedWakes" />. A cell that only conducts does not wake its
+    ///         chunk. If a changed chunk continues to sleep, its <see cref="AtmosSolverChunk.SleepStamp" /> increases
+    ///         one time. The same test cancels a sleep request of the current stage on the chunk.
+    ///     </para>
     ///     <para>
     ///         If checked mode throws during the commit, the batch and its writers close. A chunk or page that
     ///         committed before the exception keeps its changes, without an increase of its revision or a wake.
@@ -463,9 +421,8 @@ public readonly struct AtmosTransferBatch
 /// </summary>
 /// <remarks>
 ///     <para>
-    ///         All records of a lane start at the source of the lane, so a lane identifies its source voxel by index.
-    ///         The append methods examine the cells and the amount, but not the tick, so a hot loop uses little time.
-    ///         The lane throws <see cref="InvalidOperationException" /> after its batch is applied.
+///         All records of a lane start at the source of the lane, so a lane identifies its source voxel by index. The
+///         lane throws <see cref="InvalidOperationException" /> after the stage applies its batch.
 ///     </para>
 ///     <para>
 ///         The amount rules are those of

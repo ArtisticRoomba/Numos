@@ -10,15 +10,14 @@ namespace Numos.CoreSim.Benchmarks.Infrastructure;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The stages run in the solver catalog, so a benchmark can reach them only through a world tick. The world
-///         runs at 20 Hz, where every gas stage runs on every tick over a 50 ms step. The chunks hold the same gas and
-///         temperatures as <see cref="WorldThermalWorkload" /> gives them. A tick adds a few microseconds of pipeline
-///         overhead.
+///         The world runs at 20 Hz, where each gas stage runs on each tick with a 50 ms step. The chunks hold the same
+///         gas and temperatures as <see cref="WorldThermalWorkload" /> gives them. That class tells why a benchmark can
+///         run a stage only through a world tick.
 ///     </para>
 ///     <para>
 ///         <c>boundary-flow</c> reads only the events that <c>advection</c> wrote in the same tick, so a fixture that
-///         measures it also runs its producer. Subtract a <see cref="FlowStages" /> case with the same options to
-///         isolate it.
+///         measures <c>boundary-flow</c> also runs <c>advection</c>. To isolate <c>boundary-flow</c>, subtract a
+///         <see cref="FlowStages" /> case with the same options.
 ///     </para>
 /// </remarks>
 internal sealed class WorldLegacyWorkload : IDisposable

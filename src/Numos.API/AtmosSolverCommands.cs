@@ -40,18 +40,7 @@ public interface IAtmosSolverCommands
 ///     host calls in the command, and records the command.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Generated code uses this type. You must not call it in your code. A generated command method calls
-///         <see cref="Enter" />, encodes its arguments when <see cref="Records" /> is <see langword="true" />,
-///         and runs <c>Apply{Name}</c>. If <c>Apply{Name}</c> returns, the method calls <see cref="Complete" />.
-///         If <c>Apply{Name}</c> throws, the method gives the exception to <see cref="CompleteThrown" /> and
-///         throws it again. <see cref="Dispose" /> runs last.
-///     </para>
-///     <para>
-///         If <see cref="Enter" /> or the encoding throws, Numos records nothing, because <c>Apply{Name}</c> did not
-///         run. After <c>Apply{Name}</c> starts, its host calls change the world, so Numos records the call with its
-///         result, returned or thrown.
-///     </para>
+///     Generated code uses this type. Do not call it from your code.
 /// </remarks>
 [PublicAPI]
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -78,11 +67,6 @@ public readonly struct AtmosSolverCommandScope : IDisposable
     ///     Gets the world that holds the solver, which an <c>Apply{Name}</c> method with a leading
     ///     <see cref="AtmosWorld" /> parameter receives.
     /// </summary>
-    /// <remarks>
-    ///     A solver that a restore or <see cref="AtmosWorldReplayTimeline.Import" /> created from the catalog has no
-    ///     other reference to its world. The replay dispatch enters a scope for that reason too. Replay already holds
-    ///     the world gate, so that scope is nested. It takes the gate again and records nothing.
-    /// </remarks>
     /// <exception cref="InvalidOperationException">The scope is <see langword="default" />.</exception>
     public AtmosWorld World => _world ?? throw new InvalidOperationException("The solver command scope was not entered.");
 
@@ -130,16 +114,15 @@ public readonly struct AtmosSolverCommandScope : IDisposable
     /// <param name="exception">The exception that <c>Apply{Name}</c> threw.</param>
     /// <remarks>
     ///     <para>
-    ///         The recorded operation holds the exception's type name and a hash of the world state after the throw.
-    ///         Replay runs the command again, so the host calls before the throw occur again. If <c>Apply{Name}</c>
-    ///         returns on replay, throws another type, or gives a different world state, the replay throws
-    ///         <see cref="AtmosReplayCommandDivergedException" />.
+    ///         Replay runs the command again. If <c>Apply{Name}</c> returns or throws a different exception type,
+    ///         replay throws <see cref="AtmosReplayCommandDivergedException" />. If Numos recorded a state digest
+    ///         after the initial throw, replay also throws <see cref="AtmosReplayCommandDivergedException" /> if the
+    ///         digests are different.
     ///     </para>
     ///     <para>
-    ///         If the hash, the recording, or the new baselines throw, the steps after them run. This method then
-    ///         throws an <see cref="AggregateException" /> that holds <paramref name="exception" /> first, then each
-    ///         failure in the order it occurred. When only the hash fails, the recording holds the command without a
-    ///         hash.
+    ///         If a step of the completion throws, the other steps run. This method then throws an
+    ///         <see cref="AggregateException" /> that contains <paramref name="exception" /> first, then each failure
+    ///         in order.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="exception" /> is <see langword="null" />.</exception>

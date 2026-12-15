@@ -10,7 +10,7 @@ namespace Numos.CoreSim.Benchmarks.Scaling;
 ///     Measures sparse explicit-edge traversal and repeated topology compilation.
 /// </summary>
 /// <remarks>
-///     Existing regular solver benchmarks remain the zero-edge baseline. This workload keeps all explicit endpoints in
+///     The regular solver benchmarks are the zero-edge baseline. This workload keeps all explicit endpoints in
 ///     one chunk so topology size, rather than simulation or chunk count, is the principal scaling variable.
 /// </remarks>
 [MemoryDiagnoser]

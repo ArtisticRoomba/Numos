@@ -26,10 +26,8 @@ public interface IAtmosParallelAction
 ///     Runs the work items of a stage on the parallel scheduler that all Numos stages use.
 /// </summary>
 /// <remarks>
-///     Use this in a custom stage instead of <see cref="Parallel.For(int, int, Action{int})" />. The scheduler pools its
-///     state per action type, so a steady-state phase allocates nothing. The worker limit also follows the limit
-///     that a test sets with <c>AtmosWorkerCountScope</c> from <c>Numos.Testing</c>. A phase that runs in a replayed
-///     callback must give the same result for each worker count and each item order.
+///     Use this in a custom stage, not <see cref="Parallel.For(int, int, Action{int})" />. A phase must give the same
+///     result for each worker count and each item order. If it does not, a replay can diverge.
 /// </remarks>
 public static class AtmosParallel
 {
@@ -68,9 +66,9 @@ public static class AtmosParallel
     /// <param name="action">The action, copied once per participating thread.</param>
     /// <remarks>
     ///     <para>
-    ///         The calling thread works on the phase too. Items are handed out in small groups from a shared counter,
-    ///         so item costs may differ. When an item throws, the phase stops handing out items, waits for the running
-    ///         ones, and rethrows the first exception.
+    ///         The caller also runs items. If an item throws, the phase stops assigning new ranges, but workers can
+    ///         continue items in ranges they already claimed. The caller waits for active workers to stop, then throws
+    ///         the first exception recorded.
     ///     </para>
     ///     <para>
     ///         Do not call this from inside another phase's item to wait on that phase's results. Do not touch
@@ -78,10 +76,9 @@ public static class AtmosParallel
     ///     </para>
     ///     <para>
     ///         A wake from <see cref="AtmosChunkWriter.Complete" /> or <see cref="AtmosSolverChunk.QueueWake" /> waits
-    ///         in a queue until the stage returns, so the items and the code after the phase see the same awake chunks
-    ///         for each worker count. Call <see cref="AtmosWorldSolverContext.RunQueuedWakes" /> after the phase when a
-    ///         later pass of the stage must see those chunks awake. <see cref="AtmosSolverChunk.Wake" /> throws in an
-    ///         item.
+    ///         until the stage returns. Call <see cref="AtmosWorldSolverContext.RunQueuedWakes" /> after the phase when
+    ///         a later pass of the stage must read the chunks after they wake. <see cref="AtmosSolverChunk.Wake" />
+    ///         throws in an item.
     ///     </para>
     /// </remarks>
     /// <example>

@@ -6,8 +6,7 @@ namespace Numos.CoreSim.Solvers;
 ///     Applies one gas injection while keeping the voxel's heat capacity, temperature, and pressure coherent.
 /// </summary>
 /// <remarks>
-///     Callers validate the target and wake its chunk before entry. <see cref="AtmosChunk.InjectGasToVoxel" />
-///     remains the single invariant guard at the storage boundary.
+///     Callers validate the target and wake its chunk before the call.
 /// </remarks>
 internal static class HostGasInjection
 {

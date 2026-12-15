@@ -10,8 +10,7 @@ namespace Numos.Solvers;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each simulation has its own storage. Numos discards it at a restore and at a configuration change, so a
-///         restored world starts with no events. The consumer reads only events from its own tick. Thus, if the
+///         Each simulation has its own storage. The consumer reads only events from its own tick. Thus, if the
 ///         producer is disabled, or if the two stages do not run on the same tick, the consumer has nothing to do.
 ///     </para>
 ///     <para>

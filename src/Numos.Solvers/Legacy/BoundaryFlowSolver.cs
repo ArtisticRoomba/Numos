@@ -20,16 +20,11 @@ namespace Numos.Solvers.Legacy;
 ///     </para>
 ///     <para>
 ///         Each simulation's transfers go through one <see cref="AtmosTransferBatch" /> with
-///         <see cref="AtmosOverdraw.Share" />:
+///         <see cref="AtmosOverdraw.Share" />. Each source chunk adds its outgoing transfers to its own lane. The
+///         chunks do this in parallel when more than one chunk has face voxels and the number of these chunks is equal
+///         to or more than the worker count. After the stage applies the batch, it resets the sleep timer of each chunk
+///         that a transfer changed.
 ///     </para>
-///     <list type="number">
-///         <item>Each source chunk computes its outgoing transfers and appends them to its own lane. With more than one
-///         batch and at least as many batches as workers, the chunks compute in parallel. The pass only reads chunk
-///         state, so it operates correctly for all chunk-grid topologies.</item>
-///         <item><see cref="AtmosTransferBatch.Apply" /> orders the lanes by chunk position and nets each voxel's
-///         transfers in that order, so the worker count does not change the result.</item>
-///         <item>The stage resets the sleep timer of each chunk that a transfer touched.</item>
-///     </list>
 ///     <para>
 ///         Each face of a voxel computes its request from the same moles, so a voxel with two or three outward faces
 ///         can ask for more of a gas than it holds. The batch then scales that voxel's requests of the gas to what it

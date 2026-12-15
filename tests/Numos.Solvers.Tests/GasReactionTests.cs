@@ -298,11 +298,6 @@ public class GasReactionTests
             });
     }
 
-    /// <summary>
-    ///     Create a random reaction and gas set.
-    ///     Fill a chunk with random gas.
-    ///     Run reaction over time.
-    /// </summary>
     [Test]
     public void RandomReactionMatrix()
     {

@@ -10,8 +10,7 @@ namespace Numos.CoreSim.Benchmarks.Infrastructure;
 ///     other stage disabled.
 /// </summary>
 /// <remarks>
-///     The reaction stage runs in the solver catalog, so a benchmark can reach it only through a world tick. The world
-///     runs at 20 Hz, where the reaction interval is one tick, so <see cref="Run" /> makes exactly one reaction run.
+///     The world runs at 20 Hz, where the reaction interval is one tick, so <see cref="Run" /> makes one reaction run.
 ///     The chunks hold the same gas and temperatures as <see cref="WorldThermalWorkload" /> gives them, and the
 ///     configuration adds the reactions of <see cref="SimulationWorkload" />.
 /// </remarks>

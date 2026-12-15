@@ -16,8 +16,7 @@ namespace Numos.Viewer.Workspace;
 /// <remarks>
 ///     <para>
 ///         The viewer replaces the document whenever the frame's <see cref="Numos.Workbench.WorkbenchFrame.ProjectEpoch" />
-///         changes, so nothing here outlives its project. <see cref="Dispose" /> frees the surfaces' GPU resources and
-///         must run on the UI thread.
+///         changes, so nothing here outlives its project.
 ///     </para>
 ///     <para>
 ///         The editable values are fields, so ImGui widgets can take them by <see langword="ref" />. Program
@@ -111,7 +110,7 @@ internal sealed class ProjectDocument : IDisposable
     public readonly SimulationTree Tree = new();
 
     /// <summary>
-    ///     The one selection. It also stands for the chunk, link set, and solver stage the older panels act on.
+    ///     The one selection.
     /// </summary>
     public readonly WorkspaceSelection Selection = new();
 

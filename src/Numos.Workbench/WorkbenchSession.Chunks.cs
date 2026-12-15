@@ -1,6 +1,5 @@
 using System.Globalization;
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
@@ -161,7 +160,7 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Puts a chunk to sleep so the solver skips it until something wakes it.
+    ///     Puts a chunk to sleep. Stages that process only awake chunks skip it, but other stage work can still process it.
     /// </summary>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
     public void SleepChunk(Int3 position, AtmosSimulationId? simulation = null)
@@ -249,8 +248,6 @@ public sealed partial class WorkbenchSession
     /// <param name="displacement">What occurs to the gas of each voxel that changes to solid.</param>
     /// <returns>The number of distinct voxels edited.</returns>
     /// <remarks>
-    ///     The session sets the classification of the full set as one recorded operation through
-    ///     <see cref="AtmosSimulation.SetVoxelClassification(IReadOnlyList{AtmosCellRef}, VoxelClassification, GasDisplacement)" />.
     ///     With <see cref="GasDisplacement.Displace" />, the gas of the voxels that change to solid goes to the open
     ///     voxels around the set. It does not go into a voxel of the set. If the edit fails, no voxel changes.
     /// </remarks>
@@ -519,15 +516,15 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Frees the volume that the host occupies in one air voxel through
-    ///     <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />.
+    ///     Requests zero host occupied volume in one air voxel. The gas volume limit can keep the host occupied
+    ///     volume negative.
+    ///     See <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />.
     /// </summary>
     /// <param name="cell">The voxel.</param>
     /// <param name="mode">What the change does with the voxel's gas.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <returns>
-    ///     The voxel's gas volume after the call, in m³. It is less than the voxel volume while stages occupy part of
-    ///     the voxel.
+    ///     The voxel's gas volume after the call, in m³.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode" /> is not defined.</exception>
     /// <exception cref="InvalidOperationException">
@@ -727,10 +724,8 @@ public sealed partial class WorkbenchSession
     /// </param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The write does not wake a sleeping chunk, so the session wakes the chunk after it. The world records the two
-    ///     steps: <see cref="AtmosSimulation.WriteChunkData{T}" /> and <see cref="AtmosSimulation.WakeChunk" />. A
-    ///     write that fails records and wakes nothing. The values go in as given. The stage that owns the field is
-    ///     responsible for the values that it accepts.
+    ///     If the write is not successful, the session wakes no chunk. The session writes the values as they are. The
+    ///     stage that owns the field must make sure that it can use these values.
     /// </remarks>
     public void SetChunkField<T>(
         Int3 chunk,
@@ -748,11 +743,13 @@ public sealed partial class WorkbenchSession
                 ThrowIfInspecting();
                 var target = RequireSimulation(simulation);
                 var handle = new AtmosChunkHandle(chunk);
-                T[] copy = [..values];
+                T[] copy = [.. values];
                 target.WriteChunkData(handle, field, copy, start);
                 target.WakeChunk(handle);
-                Info($"Wrote {copy.Length} element{(copy.Length == 1 ? string.Empty : "s")} of {field.Key} in chunk " +
-                     $"{FormatChunk(chunk)} from index {start}.");
+                Info(
+                    $"Wrote {copy.Length} element{(copy.Length == 1 ? string.Empty : "s")} of {field.Key} in chunk " +
+                    $"{FormatChunk(chunk)} from index {start}.");
+
                 return copy.Length;
             });
     }
@@ -862,18 +859,21 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Adds an ignition source to one voxel and wakes its chunk.
+    ///     Adds an ignition source to one air voxel and wakes its chunk.
     /// </summary>
     /// <param name="cell">The voxel to ignite.</param>
-    /// <param name="temperature">The temperature of the ignition source, in kelvins.</param>
-    /// <param name="volume">The volume of the ignition source, in cubic metres.</param>
+    /// <param name="temperature">The source temperature, in kelvins. It must be finite and at least 0.</param>
+    /// <param name="volume">The source volume, in cubic meters. It must be finite and more than 0.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The session adds the source through <see cref="NumosToolDefaults" />. The source stays until the next run of
-    ///     the reaction stage, and solid and void voxels ignore it. The world records the ignition, so it replays at
-    ///     the same position.
+    ///     The reaction stage clears the source when it processes the voxel. Sleep and vacuum can clear it before that.
+    ///     The source can stay if the configuration has no reactions. A source with correct values has no effect on
+    ///     solid or void voxels.
     /// </remarks>
-    /// <exception cref="ArgumentOutOfRangeException">The voxel index is outside the chunk.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     The voxel index is not in the chunk, or the temperature or volume is not in its permitted range.
+    ///     The method validates the temperature and volume for solid and void voxels too.
+    /// </exception>
     /// <exception cref="KeyNotFoundException">The chunk does not exist.</exception>
     /// <exception cref="InvalidOperationException">No project is open, or the timeline inspects history.</exception>
     public void IgniteVoxel(VoxelCell cell, float temperature, float volume, AtmosSimulationId? simulation = null)
@@ -884,8 +884,11 @@ public sealed partial class WorkbenchSession
             {
                 ThrowIfInspecting();
                 NumosToolDefaults.IgniteVoxel(
-                    RequireSimulation(simulation), new AtmosChunkHandle(cell.ChunkPosition), cell.LocalIndex,
-                    temperature, volume);
+                    RequireSimulation(simulation),
+                    new AtmosChunkHandle(cell.ChunkPosition),
+                    cell.LocalIndex,
+                    temperature,
+                    volume);
 
                 Info($"Ignited voxel {cell.LocalIndex} of chunk {FormatChunk(cell.ChunkPosition)} at {temperature:G4} K.");
             });

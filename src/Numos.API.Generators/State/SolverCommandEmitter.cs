@@ -49,13 +49,11 @@ internal static class SolverCommandEmitter
     ///         the reader must have that order.
     ///     </para>
     ///     <para>
-    ///         If <c>Enter</c> or the encoding throws, the scope does not record the call, because <c>Apply{Name}</c>
-    ///         did not run and did not change data. Only the <c>Apply{Name}</c> call is in the
-    ///         <see langword="try" />. When it throws, the catch gives the exception to <c>CompleteThrown</c>, which
-    ///         records the call as thrown. Then it throws the exception again with a bare <see langword="throw" />, so
-    ///         the host gets the same exception object and stack trace. A catch, and not an exception filter, records
-    ///         the call, because the catch runs after the body's own <see langword="finally" /> blocks. So the
-    ///         baselines include the last data that the body wrote.
+    ///         Only the <c>Apply{Name}</c> call is in the <see langword="try" />, so when <c>Enter</c> or the encoding
+    ///         throws, the scope records nothing. The catch records the call as thrown and throws the exception again
+    ///         with a bare <see langword="throw" />. A catch, and not an exception filter, records the call, because a
+    ///         catch runs after the <see langword="finally" /> blocks of the body. Thus it records the last data that
+    ///         the body wrote.
     ///     </para>
     /// </remarks>
     private static void EmitCommand(CodeWriter writer, SolverCommandModel command)

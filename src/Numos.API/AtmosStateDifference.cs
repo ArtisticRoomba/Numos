@@ -20,8 +20,8 @@ namespace Numos.API;
 ///     only one side has says which side.
 /// </param>
 /// <remarks>
-///     Floats print in round-trip form. Two floats that print the same or compare equal (<c>0</c> and <c>-0</c>, two
-///     NaN payloads) also print their raw bits, because the hash compares bits.
+///     Numos prints floats in round-trip form. When two floats print the same or are equal but have different bits
+///     (<c>0</c> and <c>-0</c>, two NaN payloads), Numos also prints their raw bits.
 /// </remarks>
 public readonly record struct AtmosStateDifference(string Path, string Detail)
 {
@@ -43,9 +43,8 @@ public readonly record struct AtmosStateDifference(string Path, string Detail)
 ///         extra chunk is one difference and not a shift of every chunk after it.
 ///     </para>
 ///     <para>
-///         Matching works on the trace too, by field id, so every field the walker writes is compared even if this code
-///         never names it. When a matched level finds nothing although its values differ, it still reports the level,
-///         so a difference in the trace always gives at least one entry.
+///         When a matched level finds no difference but its values are different, it reports the level, so a difference
+///         in the trace always gives at least one entry.
 ///     </para>
 /// </remarks>
 internal sealed class AtmosStateDiffer

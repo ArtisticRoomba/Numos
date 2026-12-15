@@ -16,9 +16,6 @@ internal static class ChunkComponentEmitter
     /// </summary>
     internal const string HolderName = "Fields";
 
-    /// <summary>
-    ///     The nested view type.
-    /// </summary>
     internal const string ViewName = "View";
 
     /// <summary>
@@ -70,10 +67,10 @@ internal static class ChunkComponentEmitter
     ///     component struct.
     /// </param>
     /// <remarks>
-    ///     Numos can load a file only after it registers each saved key in that file. A new process can load a file
-    ///     before code reads the fields. The class constructor of the holder registers the fields through the same
-    ///     static initializer as the lazy path, so the registration occurs only one time in the two paths. The static
-    ///     constructor of the component struct does not run early.
+    ///     A new process can load a <c>.numos</c> file before code reads the fields. For this reason, the initializer
+    ///     runs the class constructor of each holder when the assembly loads. That constructor is the same one the lazy
+    ///     path runs, so each field registers only one time. The static constructor of the component struct does not
+    ///     run early.
     /// </remarks>
     public static string EmitModuleInitializer(EquatableArray<string> holders)
     {

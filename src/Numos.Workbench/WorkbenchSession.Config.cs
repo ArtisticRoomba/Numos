@@ -25,8 +25,7 @@ public sealed partial class WorkbenchSession
     /// <param name="error">Why the world rejected the configuration, or <see langword="null" /> on success.</param>
     /// <returns><see langword="true" /> when the world accepted the configuration.</returns>
     /// <remarks>
-    ///     On failure the world keeps its previous configuration, so the caller must undo its change to
-    ///     <see cref="Config" /> or a front end will show values the simulation is not using.
+    ///     See <see cref="ApplyConfiguration" /> for how to undo the edit after a rejection.
     /// </remarks>
     public bool TryApplyConfiguration(out string? error)
     {
@@ -118,8 +117,7 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Resets each <see cref="AtmosConfig" /> setting and each solver configuration to its default and applies the
-    ///     result as one operation.
+    ///     Resets the editable <see cref="AtmosConfig" /> and solver settings to their defaults in one operation.
     /// </summary>
     /// <remarks>
     ///     <para>
@@ -130,8 +128,8 @@ public sealed partial class WorkbenchSession
     ///         default value stays as it is.
     ///     </para>
     ///     <para>
-    ///         As one operation, the reset makes one entry in the timeline. <see cref="ResetSolverConfiguration" />
-    ///         resets one configuration.
+    ///         The reset records one timeline entry if the configuration changes.
+    ///         <see cref="ResetSolverConfiguration" /> resets one configuration.
     ///     </para>
     /// </remarks>
     /// <exception cref="ConfigurationRejectedException">The world rejected the defaults.</exception>

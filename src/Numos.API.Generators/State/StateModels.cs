@@ -89,6 +89,12 @@ internal enum SnapshotKind
 /// <summary>
 ///     How one class takes part in a group of generated hooks that a derived class overrides.
 /// </summary>
+/// <remarks>
+///     The state, <c>[SolverDependency]</c>, and <c>[SolverCommand]</c> generators share this scheme. A class
+///     introduces the hook when its base classes have no hook. A derived class with its own members overrides the hook
+///     and calls the base. In a sealed class, the dependency and command hooks are <c>private</c>, not
+///     <c>protected virtual</c>.
+/// </remarks>
 internal enum StateHookKind
 {
     /// <summary>

@@ -7,9 +7,8 @@ using Numos.Solvers.Transport;
 namespace Numos.API.Tests;
 
 /// <summary>
-///     The Euler stage under the replay contract: momentum is authoritative state that rides in checkpoints and
-///     replays, while sweep parity and the active chunk set are derived and rebuilt. Both are checked the only way
-///     that counts, by comparing state hashes against an uninterrupted run.
+///     Replays and restores a world that runs <c>euler-flow</c> while its gas moves, and compares the state hashes with
+///     those of a run that does not stop.
 /// </summary>
 [TestFixture]
 public sealed class EulerFlowReplayTests

@@ -10,41 +10,6 @@ namespace Numos.CoreSim;
 internal sealed partial class AtmosKernel
 {
     /// <summary>
-    ///     The voxels of a local box that a classification edit includes.
-    /// </summary>
-    private enum ClassificationShape : byte
-    {
-        /// <summary>
-        ///     All voxels of the chunk, stored with one
-        ///     <see cref="AtmosChunk.SetChunkClassification(VoxelClassification)" /> call.
-        /// </summary>
-        Chunk,
-
-        /// <summary>
-        ///     All voxels of the box.
-        /// </summary>
-        Box,
-
-        /// <summary>
-        ///     The voxels on the outer faces of the box. The Z faces count only when the box has more than one layer.
-        /// </summary>
-        Shell
-    }
-
-    [Flags]
-    private enum ChunkFaces : byte
-    {
-        None = 0,
-        NegX = 1,
-        PosX = 2,
-        NegY = 4,
-        PosY = 8,
-        NegZ = 16,
-        PosZ = 32,
-        All = NegX | PosX | NegY | PosY | NegZ | PosZ
-    }
-
-    /// <summary>
     ///     Gets the number of chunks currently registered with the kernel.
     /// </summary>
     /// <remarks>The count includes both awake and sleeping chunks.</remarks>
@@ -136,12 +101,12 @@ internal sealed partial class AtmosKernel
     ///     chunks changed.
     /// </summary>
     /// <remarks>
-    ///     The world calls this after a configuration change that changes a gas volume input, the pressure law or a
-    ///     heat capacity, and
-    ///     after a grid-only checkpoint restore. The caches then hold the bits that the applied configuration gives.
-    ///     The chunks keep their sleep state. The world calls it when no stage runs: between ticks, or after the last
-    ///     stage of the tick that queued the change. The call does not change <see cref="CurrentTickConfig" /> and its
-    ///     solver data.
+    ///     The world calls this after a grid-only checkpoint restore. It also calls this when
+    ///     <see cref="AtmosConfigSnapshot.HasSameDerivedStateRule" /> returns <see langword="false" /> for a
+    ///     configuration change.
+    ///     The caches then contain the bits that the applied configuration gives. The chunks keep their sleep state.
+    ///     The world calls it between ticks or after the last stage of the tick that queued the change.
+    ///     The call does not change <see cref="CurrentTickConfig" /> and its solver data.
     /// </remarks>
     internal void RefreshDerivedState()
     {
@@ -405,8 +370,6 @@ internal sealed partial class AtmosKernel
             for (int index = 0; index < requests.Count; index++)
             {
                 var request = requests[index];
-                // Handle lists are detached. A concurrent unregistration between enumeration
-                // and this batch shows up as the chunk missing from the result.
                 if (!_chunkMap.TryGetValue(request.Position, out var chunk) || chunk.Version == request.KnownVersion)
                 {
                     continue;
@@ -425,17 +388,12 @@ internal sealed partial class AtmosKernel
     /// <param name="position">The target chunk's grid position.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
     /// <param name="displacement">What occurs to the gas of an air voxel that changes to solid.</param>
-    /// <remarks>
-    ///     A change between air, solid and void wakes the chunk and its face neighbours, as
-    ///     <see cref="ApplyClassification" /> gives.
-    /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="displacement" /> is not a defined value.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes, and the kernel records nothing.
+    ///     The edit moves gas during a tick (refer to <see cref="ThrowIfDisplacingDuringTick" />).
     /// </exception>
     internal void SetChunkClassification(
         Int3 position, VoxelClassification classification,
@@ -458,18 +416,16 @@ internal sealed partial class AtmosKernel
     /// <param name="classification">The room, solid, or void classification to assign.</param>
     /// <param name="displacement">What occurs to the gas of an air voxel that changes to solid.</param>
     /// <remarks>
-    ///     X and Y faces are always included. Z faces are included only for chunks with more than one
-    ///     layer, since sealing a single-layer chunk's only Z layer would classify every voxel in it
-    ///     and not only its perimeter. A change between air, solid and void wakes the chunk and its face
-    ///     neighbours, as <see cref="ApplyClassification" /> gives.
+    ///     X and Y faces are always included. The method includes the Z faces only for a chunk with more than one
+    ///     layer. In a single-layer chunk, the one Z layer contains all voxels, so a change to it changes all voxels
+    ///     and not only the perimeter.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="displacement" /> is not a defined value.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes, and the kernel records nothing.
+    ///     The edit moves gas during a tick (refer to <see cref="ThrowIfDisplacingDuringTick" />).
     /// </exception>
     internal void SetChunkBoundaryClassification(
         Int3 position, VoxelClassification classification,
@@ -500,18 +456,13 @@ internal sealed partial class AtmosKernel
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="classification">The room, solid, or void classification to assign.</param>
     /// <param name="displacement">What occurs to the gas of the voxel when it changes from air to solid.</param>
-    /// <remarks>
-    ///     A change between air, solid and void wakes the chunk and its face neighbours, as
-    ///     <see cref="ApplyClassification" /> gives.
-    /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="displacement" /> is not a
     ///     defined value.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes, and the kernel records nothing.
+    ///     The edit moves gas during a tick (refer to <see cref="ThrowIfDisplacingDuringTick" />).
     /// </exception>
     internal void SetVoxelClassification(
         Int3 position, ushort localVoxelIndex,
@@ -527,8 +478,7 @@ internal sealed partial class AtmosKernel
             ApplyClassification(chunk, ClassificationShape.Box, voxel, voxel, classification, displacement);
             if (ShouldRecord)
             {
-                RecordOperation(
-                    new SetVoxelClassificationOperation(position, localVoxelIndex, classification, displacement));
+                RecordOperation(new SetVoxelClassificationOperation(position, localVoxelIndex, classification, displacement));
             }
         }
     }
@@ -547,8 +497,7 @@ internal sealed partial class AtmosKernel
     ///     A local coordinate is not in the chunk, or <paramref name="displacement" /> is not a defined value.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes, and the kernel records nothing.
+    ///     The edit moves gas during a tick (refer to <see cref="ThrowIfDisplacingDuringTick" />).
     /// </exception>
     internal void SetVoxelClassification(
         Int3 position, int x, int y, int z,
@@ -592,8 +541,7 @@ internal sealed partial class AtmosKernel
     ///     A voxel index is not in its chunk, or <paramref name="displacement" /> is not a defined value.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A solver callback calls it during a tick with a solid <paramref name="classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Nothing changes, and the kernel records nothing.
+    ///     The edit moves gas during a tick (refer to <see cref="ThrowIfDisplacingDuringTick" />).
     /// </exception>
     internal void SetVoxelSetClassification(
         IReadOnlyList<AtmosVoxelAddress> voxels,
@@ -694,8 +642,7 @@ internal sealed partial class AtmosKernel
             ValidateVoxelIndex(chunk, localVoxelIndex);
             if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[localVoxelIndex]))
             {
-                throw new InvalidOperationException(
-                    "Only an air voxel can block faces. A solid or void voxel always has none.");
+                throw new InvalidOperationException("Only an air voxel can block faces. A solid or void voxel always has none.");
             }
 
             if (ApplyBlockedFaces(chunk, localVoxelIndex, faces, out var edgeFaces))
@@ -769,8 +716,7 @@ internal sealed partial class AtmosKernel
             ValidateVoxelIndex(chunk, localVoxelIndex);
             if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[localVoxelIndex]))
             {
-                throw new InvalidOperationException(
-                    "Only an air voxel can have a permeability. A solid or void voxel is always open.");
+                throw new InvalidOperationException("Only an air voxel can have a permeability. A solid or void voxel is always open.");
             }
 
             if (ApplyPermeability(chunk, localVoxelIndex, permeability, out var edgeFaces))
@@ -838,7 +784,11 @@ internal sealed partial class AtmosKernel
     {
         int slot = face switch
         {
-            VoxelFaces.NegX or VoxelFaces.PosX or VoxelFaces.NegY or VoxelFaces.PosY or VoxelFaces.NegZ
+            VoxelFaces.NegX
+                or VoxelFaces.PosX
+                or VoxelFaces.NegY
+                or VoxelFaces.PosY
+                or VoxelFaces.NegZ
                 or VoxelFaces.PosZ => face.ToSlot(),
             _ => throw new ArgumentException("Exactly one face must be set.", nameof(face))
         };
@@ -1131,8 +1081,10 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Throws during a tick when the edit moves gas into the voxels around it. The deposit writes to chunks that
-    ///     are not in the edit, and the stage that runs at that time can have an open writer on one of them.
+    ///     Throws <see cref="InvalidOperationException" /> when a solver callback makes a solid classification with
+    ///     <see cref="GasDisplacement.Displace" /> during a tick. The displaced gas goes to chunks that are not in the
+    ///     edit. The stage that runs at that time can have an open writer on one of these chunks. Each caller calls
+    ///     this method before it makes a change, so a throw does not change or record data.
     /// </summary>
     private void ThrowIfDisplacingDuringTick(VoxelClassification classification, GasDisplacement displacement)
     {
@@ -1354,7 +1306,7 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Puts a chunk to sleep so it is skipped by subsequent simulation ticks.
+    ///     Puts a chunk to sleep and clears its clear-on-sleep fields.
     /// </summary>
     /// <param name="position">The target chunk's grid position.</param>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="position" />.</exception>
@@ -1443,5 +1395,40 @@ internal sealed partial class AtmosKernel
                 temperature,
                 "Temperature must be nonnegative and finite.");
         }
+    }
+
+    /// <summary>
+    ///     The voxels of a local box that a classification edit includes.
+    /// </summary>
+    private enum ClassificationShape : byte
+    {
+        /// <summary>
+        ///     All voxels of the chunk, stored with one
+        ///     <see cref="AtmosChunk.SetChunkClassification(VoxelClassification)" /> call.
+        /// </summary>
+        Chunk,
+
+        /// <summary>
+        ///     All voxels of the box.
+        /// </summary>
+        Box,
+
+        /// <summary>
+        ///     The voxels on the outer faces of the box. The Z faces count only when the box has more than one layer.
+        /// </summary>
+        Shell
+    }
+
+    [Flags]
+    private enum ChunkFaces : byte
+    {
+        None = 0,
+        NegX = 1,
+        PosX = 2,
+        NegY = 4,
+        PosY = 8,
+        NegZ = 16,
+        PosZ = 32,
+        All = NegX | PosX | NegY | PosY | NegZ | PosZ
     }
 }

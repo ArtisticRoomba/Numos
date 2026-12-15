@@ -8,15 +8,6 @@ namespace Numos.Solvers.Euler;
 ///     Runs the <c>euler-flow</c> stage on each simulation of the world, in the order of
 ///     <see cref="AtmosWorldSolverContext.Simulations" />.
 /// </summary>
-/// <remarks>
-///     <para>
-///         Each simulation gets its own <see cref="EulerFlowSolver" />, which keeps its workspace pool across calls
-///         and restores. A restore clears the caches of the solver. The counters that the checkpoint includes are in
-///         the <see cref="EulerFlowCounters" /> component of the simulation. The diagnostics of the last call go
-///         into the solver data of the simulation, where
-///         <see cref="EulerFlowDiagnosticsExtensions.GetLastFlowDiagnostics" /> reads them.
-///     </para>
-/// </remarks>
 [AtmosSolver(
     NumosStages.EulerFlow,
     RunsPerSecond = NumosStages.EulerFlowRunsPerSecond,

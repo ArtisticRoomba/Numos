@@ -9,12 +9,9 @@ namespace Numos.Serialization;
 /// <param name="Metadata">Information about the producer and the simulation project.</param>
 /// <param name="Replay">The complete world replay payload.</param>
 /// <param name="SimulationNames">
-///     The display names that a host gave its simulations. The key is the full <see cref="AtmosSimulationId" /> (index
-///     and generation). The names do not change the simulation or the state hash. A key can refer to a simulation that
-///     the recording makes later, so it is not necessary that the key is in the initial checkpoint.
-///     <see langword="null" /> and an empty dictionary are the same: no names.
-///     <see cref="NumosWorldReplaySerializer.Deserialize" /> sets this value to <see langword="null" /> when the
-///     file has no names section.
+///     The display names that a host gave its simulations, by <see cref="AtmosSimulationId" />. The names do not change
+///     the simulation or the state hash. A key can be the ID of a simulation that the recording makes later.
+///     <see langword="null" /> and an empty dictionary are the same, and give no names.
 /// </param>
 public sealed record NumosWorldReplayDocument(
     NumosReplayMetadata Metadata,
@@ -42,29 +39,25 @@ public sealed record NumosReplayMetadata(
 ///     Limits the allocations when a load reads an untrusted replay or state stream. It also gives the solver
 ///     configuration and gas component types that a load can decode.
 /// </summary>
+/// <remarks>
+///     The default registries know the solver configuration and gas component types of an assembly after code in that
+///     assembly runs. The module initializer of the assembly registers them. A saved key with no registered type causes
+///     a <see cref="NotSupportedException" />. When two assemblies use one key, the load throws an
+///     <see cref="InvalidOperationException" /> until you register one type in <see cref="SolverConfigurations" /> or
+///     <see cref="GasComponents" />.
+/// </remarks>
 public sealed class NumosReplayReadOptions
 {
     /// <summary>
     ///     Gets or sets the solver configuration types a world replay load can decode, by key.
     /// </summary>
-    /// <remarks>
-    ///     The default registry knows each solver configuration of an assembly that has
-    ///     <see cref="NumosSerializeAttribute" /> members, after code in that assembly runs. The module initializer of
-    ///     the assembly registers it. A saved key with no registered type causes a
-    ///     <see cref="NotSupportedException" />. When two assemblies use one key, the load throws an
-    ///     <see cref="InvalidOperationException" /> until you register one type here.
-    /// </remarks>
     public SolverConfigurationTypes SolverConfigurations { get; set; } = new();
 
     /// <summary>
     ///     Gets or sets the gas component types a world replay load can decode, by key.
     /// </summary>
     /// <remarks>
-    ///     The default registry knows each <see cref="GasComponentAttribute" /> struct of an assembly after code in
-    ///     that assembly runs. The module initializer of the assembly registers the struct. A saved key with no
-    ///     registered type causes a <see cref="NotSupportedException" />. A component saved with a different schema
-    ///     fingerprint causes an <see cref="InvalidDataException" />. When two assemblies use one key, the load throws
-    ///     an <see cref="InvalidOperationException" /> until you register one type here.
+    ///     A component saved with a different schema fingerprint causes an <see cref="InvalidDataException" />.
     /// </remarks>
     public GasComponentTypes GasComponents { get; set; } = new();
 

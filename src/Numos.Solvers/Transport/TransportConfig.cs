@@ -12,10 +12,9 @@ namespace Numos.Solvers.Transport;
 ///     <see cref="GasTransportProperties" /> and <see cref="GasPhaseChange" /> components.
 /// </summary>
 /// <remarks>
-///     The per-gas reads of the snapshot copy each field of <see cref="GasProperties" />, so the stages read the molar
-///     mass table here. The molar masses are the values that the snapshot stores, so a stage gets the same
-///     rounding as a stage that reads the snapshot. The diffusion and condensation tables hold the component values
-///     after the checks of this class. The heat capacities and the pressure law are from the snapshot.
+///     The molar-mass table prevents a copy of <see cref="GasProperties" /> on each per-gas read of the snapshot. The
+///     table contains the values of the snapshot, so the rounding is the same. The diffusion and condensation tables
+///     contain the component values after the checks of this class.
 /// </remarks>
 internal sealed class TransportConfig
 {

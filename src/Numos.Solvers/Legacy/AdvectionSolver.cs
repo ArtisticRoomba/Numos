@@ -33,8 +33,8 @@ namespace Numos.Solvers.Legacy;
 ///         one.
 ///     </para>
 ///     <para>
-///         Each awake chunk publishes its face voxels into <see cref="ChunkBoundaryEvents" />, and
-///         <c>boundary-flow</c> reads them in the same tick. Thus, the two stages have the same rate.
+///         Each awake chunk writes its face voxels into <see cref="ChunkBoundaryEvents" />, and <c>boundary-flow</c>
+///         reads them in the same tick.
 ///     </para>
 /// </remarks>
 [AtmosSolver(

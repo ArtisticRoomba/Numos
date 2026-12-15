@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using Numos.CoreSim.Solvers.Pipeline;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
 namespace Numos.CoreSim.Datatypes.Snapshots;
@@ -46,6 +45,21 @@ public sealed class AtmosSolverArraySnapshot
     public long PayloadBytes => (long)_values.Length * _field.ElementSize;
 
     /// <summary>
+    ///     Gets whether the element type can be written to a portable replay file.
+    /// </summary>
+    internal bool IsPortable => _field.IsPortable;
+
+    internal int ElementSize => _field.ElementSize;
+
+    internal ChunkFieldDescriptor Field => _field;
+
+    // This property gives the bytes of the values in native layout. Rollback elements hold no managed references, so
+    // they are plain bytes.
+    private ReadOnlySpan<byte> Bytes => MemoryMarshal.CreateReadOnlySpan(
+        ref MemoryMarshal.GetArrayDataReference(_values),
+        checked(_values.Length * _field.ElementSize));
+
+    /// <summary>
     ///     Copies the saved values into a new regular array.
     /// </summary>
     /// <typeparam name="T">The exact captured element type.</typeparam>
@@ -64,20 +78,6 @@ public sealed class AtmosSolverArraySnapshot
         return ((T[])_values).AsSpan().ToArray();
     }
 
-    /// <summary>
-    ///     Gets whether the element type can be written to a portable replay file.
-    /// </summary>
-    internal bool IsPortable => _field.IsPortable;
-
-    internal int ElementSize => _field.ElementSize;
-
-    internal ChunkFieldDescriptor Field => _field;
-
-    // This property gives the bytes of the values in native layout. Rollback elements hold no managed references, so
-    // they are plain bytes.
-    private ReadOnlySpan<byte> Bytes => MemoryMarshal.CreateReadOnlySpan(
-        ref MemoryMarshal.GetArrayDataReference(_values), checked(_values.Length * _field.ElementSize));
-
     // This method keeps the values array and makes no copy. Use it only for an array that no other code refers to, such
     // as an array that the reader decoded from a file.
     internal static AtmosSolverArraySnapshot Adopt(ChunkFieldDescriptor field, Array values)
@@ -91,9 +91,8 @@ public sealed class AtmosSolverArraySnapshot
         return new AtmosSolverArraySnapshot(storage.Field, storage.CopyValues());
     }
 
-    // A sink reverses the byte order of each element on a big-endian host, which is correct only for portable element
-    // types. Struct elements also go to the hash in this way, in their native layout, but a checkpoint cannot save
-    // them.
+    // On a big-endian host, a binary sink or a hash sink writes each element's bytes in the opposite order.
+    // This gives a portable format for portable element types. The hash also accepts nonportable types.
     internal void WriteValues<TSink>(ref TSink sink) where TSink : struct, IStateSink
     {
         sink.WriteElements(Bytes, _field.ElementSize);
@@ -109,5 +108,4 @@ public sealed class AtmosSolverArraySnapshot
     {
         return _field.CreateStorage(_values);
     }
-
 }
