@@ -15,8 +15,7 @@ namespace Numos.CoreSim.State;
 ///         runs after a file loads, and a key that two assemblies claim.
 ///     </para>
 ///     <para>
-///         A key with no registered type stops the load. A load that ignores a component makes the solvers do
-///         different work, and the replay then does not agree with the recording.
+///         A key with no registered type stops the load.
 ///     </para>
 /// </remarks>
 public sealed class GasComponentTypes
@@ -50,9 +49,7 @@ public sealed class GasComponentTypes
     /// </summary>
     /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
     /// <remarks>
-    ///     Generated module initializers call this method, and a host does not usually call it. A second type that
-    ///     claims a key does not throw here, because a throw here stops the load of the assembly. A load of a component
-    ///     with that key throws and names the two types, until a registry selects one with <see cref="Register{T}" />.
+    ///     Generated module initializers call this method, and a host does not usually call it.
     /// </remarks>
     public static void RegisterDefault<T>() where T : struct, IGasComponent<T>
     {
@@ -72,8 +69,9 @@ public sealed class GasComponentTypes
     /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
     /// <returns>This registry, for chaining.</returns>
     /// <remarks>
-    ///     A second registration of the same type does nothing. When two assemblies register different types with one
-    ///     key, a registration of one of them here sets the type that this registry loads.
+    ///     A second registration of the same type has no effect. When two assemblies register different types with one
+    ///     key, a load of a component with that key throws and gives the names of the two types, until a registry
+    ///     selects one with this method.
     /// </remarks>
     /// <exception cref="ArgumentException">The key has a different registered type.</exception>
     public GasComponentTypes Register<T>() where T : struct, IGasComponent<T>

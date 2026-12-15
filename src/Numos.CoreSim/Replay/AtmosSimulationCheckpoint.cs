@@ -3,7 +3,6 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
-using Numos.Maths;
 
 namespace Numos.CoreSim.Replay;
 
@@ -11,17 +10,10 @@ namespace Numos.CoreSim.Replay;
 ///     Holds the detached grid state of one simulation: its chunk dimensions and every chunk's continuation data.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Time, configuration, and the solver pipeline are part of the world, so they are in the world checkpoint that
-///         contains this one, not here. Restore uses this data with an existing compatible simulation, so host
-///         integrations and custom solver implementations stay where they are. The checkpoint does not include
-///         delegates, detached mixture identity, presentation state, and other host-owned state. It includes the
-///         simulation's <c>[SimulationComponent]</c> state in <see cref="SimulationComponents" />.
-///     </para>
-///     <para>
-///         The generator makes this type from the kernel's <see cref="NumosSerializeAttribute" /> members. The chunk
-///         list is capture-only: a restore replaces all of the kernel's chunks, and the kernel does that work.
-///     </para>
+///     Time, configuration, and the solver pipeline are in the world checkpoint that contains this one. Restore uses
+///     this data with an existing compatible simulation, so host integrations and custom solvers stay where they are.
+///     The checkpoint includes the simulation's <c>[SimulationComponent]</c> state in
+///     <see cref="SimulationComponents" />. It does not include delegates or other host-owned state.
 /// </remarks>
 [NumosSnapshotOf(typeof(AtmosKernel))]
 public sealed partial class AtmosSimulationCheckpoint
@@ -30,8 +22,8 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     Identifies the in-memory checkpoint schema used to interpret this data.
     /// </summary>
     /// <remarks>
-    ///     The version history of the grid checkpoint is in <c>docs/deterministic_replay.md</c>, under "Checkpoints
-    ///     store continuation state".
+    ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
+    ///     it.
     /// </remarks>
     public const int CurrentFormatVersion = 13;
 
@@ -39,7 +31,8 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     Identifies the structural and deterministic-math contract required to restore this data.
     /// </summary>
     /// <remarks>
-    ///     The version history is in <c>docs/deterministic_replay.md</c>, adjacent to the format history.
+    ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
+    ///     it.
     /// </remarks>
     public const int CurrentCompatibilityVersion = 7;
 
@@ -90,9 +83,10 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     A non-cryptographic XxHash3 64-bit digest, for divergence detection and not for authentication.
     /// </returns>
     /// <remarks>
-    ///     The digest covers grid state only, and is the hash of exactly the bytes the checkpoint saves as. Use the
-    ///     owning world's state hash when timeline position, configuration, solver enablement, or topology must match
-    ///     too.
+    ///     The digest includes only grid state. The hash and binary writer read the same state fields. Only the binary
+    ///     writer uses the encoded lengths of objects and fields.
+    ///     If the timeline position, configuration, enabled solvers, or topology must also agree, use the world's
+    ///     state hash.
     /// </remarks>
     public ulong ComputeStateHash()
     {
@@ -159,16 +153,8 @@ public readonly partial record struct AtmosComponentCheckpoint(
 ///     Holds the exact continuation data for one chunk.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Generated from the <see cref="NumosSerializeAttribute" /> members of the live chunk, which define its
-///         members, capture, restore, hash, equality, and wire layout. To checkpoint more chunk state, mark the live
-///         member. Nothing here changes.
-///     </para>
-///     <para>
-///         Gas-channel order is retained because floating-point reductions can observe that order.
-///         This is continuation data, not a compact presentation snapshot. For display, use
-///         <see cref="AtmosChunkSnapshot" /> instead.
-///     </para>
+///     This is continuation data, not a compact presentation snapshot. The type for display is
+///     <see cref="AtmosChunkSnapshot" />.
 /// </remarks>
 [NumosSnapshotOf(typeof(AtmosChunk))]
 public sealed partial class AtmosChunkCheckpoint
@@ -194,9 +180,10 @@ public sealed partial class AtmosChunkCheckpoint
     }
 
     /// <summary>
-    ///     Creates a new live chunk holding this checkpoint's state, for a chunk the receiving grid doesn't have.
+    ///     Makes a live chunk from this checkpoint's state. The restore uses this chunk even if the grid has a chunk
+    ///     at the same position.
     /// </summary>
-    /// <returns>A chunk with a fresh generation. The caller owns its pooled storage.</returns>
+    /// <returns>A chunk with a new generation. The caller releases it.</returns>
     internal AtmosChunk Materialize()
     {
         var chunk = new AtmosChunk(Dimensions.X, Dimensions.Y, Dimensions.Z);
@@ -242,7 +229,8 @@ public sealed partial class AtmosChunkCheckpoint
     {
         ReadOnlySpan<int> classifications = SpanOf(Classifications);
         ReadOnlySpan<byte> masks = MemoryMarshal.AsBytes(SpanOf(BlockedFaces));
-        for (int index = NextExcept(masks, (byte)VoxelFaces.None, 0); index >= 0;
+        for (int index = NextExcept(masks, (byte)VoxelFaces.None, 0);
+             index >= 0;
              index = NextExcept(masks, (byte)VoxelFaces.None, index + 1))
         {
             if (!VoxelFaceDirections.IsValid((VoxelFaces)masks[index]))
@@ -256,7 +244,8 @@ public sealed partial class AtmosChunkCheckpoint
         ReadOnlySpan<float> permeabilities = SpanOf(Permeability);
         ReadOnlySpan<int> permeabilityBits = MemoryMarshal.Cast<float, int>(permeabilities);
         int open = BitConverter.SingleToInt32Bits(VoxelPermeability.Open);
-        for (int index = NextExcept(permeabilityBits, open, 0); index >= 0;
+        for (int index = NextExcept(permeabilityBits, open, 0);
+             index >= 0;
              index = NextExcept(permeabilityBits, open, index + 1))
         {
             if (!VoxelPermeability.IsValid(permeabilities[index]))
@@ -352,7 +341,7 @@ public sealed partial class AtmosChunkCheckpoint
 }
 
 /// <summary>
-///     One detached structure-of-arrays gas channel, limited to valid voxel entries rather than pooled capacity.
+///     A detached gas channel with one mole quantity for each voxel.
 /// </summary>
 public sealed partial class AtmosGasChannelCheckpoint
 {
@@ -377,5 +366,9 @@ public sealed partial class AtmosGasChannelCheckpoint
     ///     Gets gas amounts in moles, indexed by the chunk’s flat voxel index.
     /// </summary>
     [NumosSerialize]
-    public IReadOnlyList<float> Moles { get; private set => field = StateArray.Wrap(value); } = StateArray<float>.Empty;
+    public IReadOnlyList<float> Moles
+    {
+        get;
+        private set => field = StateArray.Wrap(value);
+    } = StateArray<float>.Empty;
 }

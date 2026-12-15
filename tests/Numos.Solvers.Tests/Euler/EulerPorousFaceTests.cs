@@ -247,7 +247,6 @@ public sealed class EulerPorousFaceTests
     /// <summary>
     ///     Gas at rest has the same open and wall flux <c>p</c>. Thus each side of a partly open face must get the bits
     ///     of <c>p·A</c>, the rate of an open face. Otherwise the cell between it and an open face gets momentum from
-    ///     nothing.
     ///     nothing. The sweep covers the face factors of the permeabilities below, face areas from voxel volumes,
     ///     and pressures from 1 Pa to 10 MPa. The sum <c>p·(k·A) + p·((1 − k)·A)</c> misses <c>p·A</c> in many of
     ///     these cases, for example by 0.03125 N at 50000.5 Pa on a 6.25 m² face with <c>k = 0.7875</c>.

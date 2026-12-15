@@ -2,7 +2,6 @@ using System.Buffers;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Solvers.Transport;
-using Numos.Maths;
 
 namespace Numos.Solvers;
 
@@ -11,6 +10,12 @@ namespace Numos.Solvers;
 /// </summary>
 internal interface IPhaseChangeCells
 {
+    /// <summary>
+    ///     Gets <see langword="true" /> if <see cref="Open" /> returns a volume for each cell. A page returns a
+    ///     constant, so the JIT removes the grid-only branches.
+    /// </summary>
+    bool HasCellVolumes { get; }
+
     /// <summary>
     ///     Opens the live view of the chunk or page.
     /// </summary>
@@ -24,12 +29,6 @@ internal interface IPhaseChangeCells
     ///     Opens the writer that commits the pass.
     /// </summary>
     AtmosChunkWriter BeginWrite();
-
-    /// <summary>
-    ///     Gets <see langword="true" /> if <see cref="Open" /> returns a volume for each cell. A page returns a
-    ///     constant, so the JIT removes the grid-only branches.
-    /// </summary>
-    bool HasCellVolumes { get; }
 }
 
 /// <summary>
@@ -128,19 +127,19 @@ internal static class PhaseChangeSolver
     ///         the energy of the voxel increases by <c>ΔE′ = Σ n_c · ΔU_vap</c>, added in double in walk order. The
     ///         condensate goes out at the initial temperature of the voxel with its own sensible heat. Only the latent
     ///         heat stays, so <c>T = T_old + ΔE′ / C_new</c>. The temperatures during the walk only select each
-    ///         <c>n_c</c>. The condensate goes out of the simulation, because at this time Numos has no liquid state.
+    ///         <c>n_c</c>. The condensate leaves the simulation, because Numos has no liquid state.
     ///     </para>
     ///     <para>
-    ///         The second and later gases in the equilibrium solve get the heat capacity of the other gases
-    ///         from two sums. A prefix sum during the walk includes the gases below them, after their condensation.
-    ///         A suffix sum includes the gases above them, which the walk did not change at that time. The cost for
-    ///         each voxel is then linear in the gas count.
+    ///         The second and later gases in the equilibrium solve get the heat capacity of the other gases from
+    ///         <see cref="SumOtherHeatCapacity" />, so the work for each voxel is linear in the gas count.
     ///     </para>
     ///     <para>
-    ///         After the first solved gas, the walk divides the temperature by a float sum of the heat capacities of
-    ///         all channels. After a later gas, it divides by a double sum from the prefix and the suffix. Thus, the
-    ///         condensed quantity of a later gas can be different from the quantity in a pass that condenses one gas at
-    ///         a time. The difference is not more than the stopping tolerance of the solve.
+    ///         To calculate the temperature increase, the walk divides the condensed moles by the new heat capacity.
+    ///         Then it multiplies the result by the molar internal energy of vaporization. If the first equilibrium
+    ///         solve condenses gas, the heat capacity is a float sum across all channels. If a later solve condenses
+    ///         gas, the capacity is a double sum of the prefix, the suffix, and the heat capacity of that gas. The
+    ///         condensed quantity of a later gas can be different from its quantity in a pass that condenses one gas
+    ///         at a time.
     ///     </para>
     /// </remarks>
     /// <param name="cells">The chunk or page with the voxels to examine for condensation.</param>
@@ -151,9 +150,9 @@ internal static class PhaseChangeSolver
     ///     outer dispatch fills the workers, so this method runs the voxels in sequence.
     /// </param>
     /// <param name="stepScale">
-    ///     The number of default thermal intervals in this run. The rate factor <c>f</c> becomes
-    ///     <c>1 - (1 - f)^stepScale</c>, which is the fraction that <paramref name="stepScale" /> default runs
-    ///     condense.
+    ///     The number of default thermal intervals in this run. The nominal rate factor is
+    ///     <c>1 - (1 - f)^stepScale</c>. The equilibrium quantity can change between runs. The solver uses the full
+    ///     quantity if the nominal step leaves 0.1 mol or less to condense.
     /// </param>
     internal static void Solve<TCells>(TCells cells, TransportConfig gases, int awakeChunkCount, Scalar stepScale)
         where TCells : struct, IPhaseChangeCells
@@ -178,7 +177,9 @@ internal static class PhaseChangeSolver
                     continue;
 
                 condensingGases[condensingCount++] = new CondensingGas(
-                    gas, properties.MolarEnthalpyOfVaporization, properties.InverseBoilingPoint);
+                    gas,
+                    properties.MolarEnthalpyOfVaporization,
+                    properties.InverseBoilingPoint);
             }
 
             if (condensingCount == 0)
@@ -206,8 +207,16 @@ internal static class PhaseChangeSolver
 
                 var gather = new GatherMolesAction<TCells>(cells, staging);
                 var action = new ProcessVoxelAction<TCells>(
-                    cells, gases, rateFactor, condensingGases, condensingCount, stride, activeAirCount,
-                    logReferencePressure, gridLogReferenceMoleKelvins, staging);
+                    cells,
+                    gases,
+                    rateFactor,
+                    condensingGases,
+                    condensingCount,
+                    stride,
+                    activeAirCount,
+                    logReferencePressure,
+                    gridLogReferenceMoleKelvins,
+                    staging);
 
                 AtmosChunkWriter writer = cells.BeginWrite();
 
@@ -287,8 +296,7 @@ internal static class PhaseChangeSolver
 
         JoulePerKelvin64 otherHeatCapacity = firstSolve
             ? CalculateOtherHeatCapacityAtVoxel(voxelMoles, gasIds, gases, gasIndex)
-            : SumOtherHeatCapacity(
-                voxelMoles, gasIds, gases, condensingGases, condensingCount, position, deltaRow, ref walk);
+            : SumOtherHeatCapacity(voxelMoles, gasIds, gases, condensingGases, condensingCount, position, deltaRow, ref walk);
 
         // ΔU_vap = ΔH_vap - RT, because the condensed liquid has effectively no volume.
         JoulePerMole molarInternalEnergyOfVaporization = MathF.Max(
@@ -688,7 +696,9 @@ internal static class PhaseChangeSolver
     }
 
     private readonly struct CondensingGas(
-        int gasIndex, JoulePerMole molarEnthalpyOfVaporization, PerKelvin64 inverseBoilingPoint)
+        int gasIndex,
+        JoulePerMole molarEnthalpyOfVaporization,
+        PerKelvin64 inverseBoilingPoint)
     {
         public readonly int GasIndex = gasIndex;
         public readonly JoulePerMole MolarEnthalpyOfVaporization = molarEnthalpyOfVaporization;
@@ -803,15 +813,31 @@ internal static class PhaseChangeSolver
                     // The Clausius-Clapeyron equation gives the saturation quantity. Vapor that is more than
                     // this quantity can condense.
                     Mole64 saturationMoles = CalculateSaturationMoles(
-                        gas.MolarEnthalpyOfVaporization, temperature, gas.InverseBoilingPoint, logReferenceMoleKelvins);
+                        gas.MolarEnthalpyOfVaporization,
+                        temperature,
+                        gas.InverseBoilingPoint,
+                        logReferenceMoleKelvins);
+
                     // If gasMoles is equal to or less than saturationMoles, condensation is not possible.
                     // This code does not examine special conditions.
                     if (gasMoles <= saturationMoles)
                         continue;
 
                     CondenseGas(
-                        voxelMoles, gasIds, gases, rateFactor, condensingGases, condensingCount, i, voxelIndex, gasMoles,
-                        temperature, saturationMoles, logReferenceMoleKelvins, deltaRow, ref walk);
+                        voxelMoles,
+                        gasIds,
+                        gases,
+                        rateFactor,
+                        condensingGases,
+                        condensingCount,
+                        i,
+                        voxelIndex,
+                        gasMoles,
+                        temperature,
+                        saturationMoles,
+                        logReferenceMoleKelvins,
+                        deltaRow,
+                        ref walk);
                 }
 
                 if (!walk.Condensed)
@@ -924,8 +950,7 @@ internal static class PhaseChangeSolver
                     runEnd += next;
                 }
 
-                writer.Apply(
-                    runStart, runEnd, GasRows.Interleaved(Deltas, GasCount, GasKey.Column), Energy);
+                writer.Apply(runStart, runEnd, GasRows.Interleaved(Deltas, GasCount, GasKey.Column), Energy);
 
                 first = next < 0 ? -1 : runEnd - start + next;
             }

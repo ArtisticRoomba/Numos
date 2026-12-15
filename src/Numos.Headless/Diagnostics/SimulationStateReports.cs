@@ -47,13 +47,28 @@ public sealed class SimulationObservationOptions
 /// </summary>
 public sealed class VoxelSelection
 {
+    /// <summary>
+    ///     Creates a selection of one voxel.
+    /// </summary>
+    /// <param name="chunk">The chunk position, in chunk coordinates.</param>
+    /// <param name="voxel">The voxel position, local to the chunk.</param>
+    /// <exception cref="ArgumentNullException">
+    ///     <paramref name="chunk" /> or <paramref name="voxel" /> is <see langword="null" />.
+    /// </exception>
     public VoxelSelection(Coordinate? chunk, Coordinate? voxel)
     {
         Chunk = chunk ?? throw new ArgumentNullException(nameof(chunk));
         Voxel = voxel ?? throw new ArgumentNullException(nameof(voxel));
     }
 
+    /// <summary>
+    ///     Gets the chunk position, in chunk coordinates.
+    /// </summary>
     public Coordinate Chunk { get; }
+
+    /// <summary>
+    ///     Gets the voxel position, local to the chunk.
+    /// </summary>
     public Coordinate Voxel { get; }
 }
 
@@ -91,6 +106,11 @@ public sealed record SimulationConfigurationReport(
 /// <summary>
 ///     One indexed gas definition captured from the configuration registry.
 /// </summary>
+/// <param name="GasId">The index in the gas registry.</param>
+/// <param name="Name">The name from the registry, or <see langword="null" /> for an unnamed gas.</param>
+/// <param name="MolarHeatCapacityAtConstantVolume">The molar heat capacity at constant volume, in J/(mol·K).</param>
+/// <param name="LiquidId">The registered value for the liquid ID. Custom liquid integrations can use it.</param>
+/// <param name="MolarMassKgPerMol">The molar mass in kg/mol.</param>
 /// <param name="Components">
 ///     The scalar members of each gas component that the gas holds, by component key and then by declared member name.
 /// </param>
@@ -188,12 +208,37 @@ public sealed record VoxelGasReport(int GasId, string? Name, float Moles);
 public sealed record FloatVector(float X, float Y, float Z);
 
 /// <summary>
-///     Detailed raw and derived values for one voxel. <c>VelocityMps</c> is the bulk velocity derived from the
-///     voxel's momentum and gas mass, and <c>SpeedMps</c> is its magnitude. <c>BlockedFaces</c> names the faces the
-///     voxel's own mask blocks. <c>FaceFactors</c> holds the face factor to each neighbour in the order -X, +X, -Y, +Y,
-///     -Z, +Z. Each factor includes the two voxels of the face. <c>GasVolumeM3</c> is the volume that the gas fills: 0 in
-///     a solid voxel and the voxel volume in a void voxel.
+///     Detailed raw and derived values for one voxel.
 /// </summary>
+/// <param name="LocalIndex">The zero-based flat index in the chunk.</param>
+/// <param name="Position">The coordinates in the chunk.</param>
+/// <param name="RoomId">The stored room classification ID.</param>
+/// <param name="BlockedFaces">The faces that the voxel's own mask blocks.</param>
+/// <param name="Permeability">The stored dimensionless permeability of the voxel.</param>
+/// <param name="GasVolumeM3">
+///     The volume that the gas fills, in m³: 0 in a solid voxel and the voxel volume in a void voxel.
+/// </param>
+/// <param name="FaceFactors">
+///     The face factor to each neighbor in the order -X, +X, -Y, +Y, -Z, +Z. Each factor includes the two voxels of
+///     the face.
+/// </param>
+/// <param name="IsGasCapable"><see langword="true" /> if the voxel is air.</param>
+/// <param name="IsGasBearing">
+///     <see langword="true" /> if the quantity of at least one gas is nonzero. Negative and nonfinite quantities
+///     also count.
+/// </param>
+/// <param name="PressurePa">The stored total pressure, in pascals.</param>
+/// <param name="TemperatureK">The stored temperature, in kelvins.</param>
+/// <param name="VelocityMps">The bulk velocity in m/s, from the voxel's momentum and gas mass.</param>
+/// <param name="SpeedMps">The magnitude of <paramref name="VelocityMps" />, in m/s.</param>
+/// <param name="TotalMoles">The sum of the stored moles of all gases in the voxel.</param>
+/// <param name="SensibleEnergyJ">
+///     The sensible energy in joules. The calculation uses the fallback temperature if the stored temperature is
+///     nonpositive or nonfinite.
+/// </param>
+/// <param name="Gases">
+///     The gas quantities in gas ID order, including channels with zero moles in this voxel.
+/// </param>
 public sealed record VoxelStateReport(
     int LocalIndex,
     Coordinate Position,

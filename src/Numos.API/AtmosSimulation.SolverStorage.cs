@@ -23,18 +23,14 @@ public sealed partial class AtmosSimulation
     ///         simulation is disposed. Reacquire values on each callback rather than holding them across ticks.
     ///     </para>
     ///     <para>
-    ///         A value belongs to the configuration <see cref="Config" /> reports when it is built. A configuration
-    ///         applied from a solver callback takes effect at the next tick, so inside a tick that is always the
-    ///         tick-start configuration.
+    ///         The factory makes each value for the configuration in <see cref="Config" />. All stages use the
+    ///         configuration from the start of the tick. Numos applies a change from a solver callback after the
+    ///         stages finish and before the tick event handlers run.
     ///     </para>
     ///     <para>
-    ///         Lookup and factory execution are serialized with simulation operations. Resolve values before
-    ///         dispatching worker tasks inside a callback, and synchronize any later access to mutable values yourself.
-    ///         Sharing data does not order stages: register producers before consumers in the solver pipeline.
-    ///     </para>
-    ///     <para>
-    ///         While a world tick runs, only the tick's own thread may call this. Any other thread gets an
-    ///         <see cref="InvalidOperationException" /> rather than blocking on the lock the tick holds.
+    ///         Get the values before you start worker tasks in a callback, and synchronize each later access to mutable
+    ///         values yourself. A shared value does not set the order of stages, so register producers before consumers
+    ///         in the solver pipeline.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
@@ -103,26 +99,20 @@ public sealed partial class AtmosSimulation
     ///     <see cref="ChunkDimensions" />. Fixed-length fields are one-dimensional.
     /// </param>
     /// <returns>
-    ///     <see langword="true" /> when the chunk has storage for <paramref name="field" />. <see langword="false" />
-    ///     means every element reads as <see langword="default" />.
+    ///     <see langword="true" /> if the chunk has storage for <paramref name="field" />.
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         This method never allocates storage, so it leaves checkpoints and state hashes unchanged. Solvers
-    ///         create storage on first use. A chunk with no storage reads as all <see langword="default" /> values.
+    ///         This method does not allocate storage. Solvers make storage at their first access. If the result is
+    ///         <see langword="false" />, the view is empty. Use <see langword="default" /> for each field element.
     ///     </para>
     ///     <para>
     ///         The view is live. It shows later solver writes until the chunk is unregistered or a checkpoint is
     ///         restored. Call this method again after either.
     ///     </para>
     ///     <para>
-    ///         Inside solver callbacks, use <see cref="AtmosWorldSolverContext.Chunks" /> instead. It skips the state
-    ///         lock this method takes, and it works from worker threads.
-    ///     </para>
-    ///     <para>
-    ///         While a world tick runs, only the tick's own thread may call this. Any other thread gets an
-    ///         <see cref="InvalidOperationException" /> rather than blocking, because a solver's worker threads would
-    ///         otherwise wait forever on a lock the tick holds until they finish.
+    ///         In solver callbacks, use <see cref="AtmosWorldSolverContext.Chunks" />. You can use it from worker
+    ///         threads.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="field" /> is <see langword="null" />.</exception>
@@ -159,8 +149,8 @@ public sealed partial class AtmosSimulation
     ///     <c>AtmosDangerousApi.GetChunkField</c>.
     /// </summary>
     /// <remarks>
-    ///     Creating a rollback field's storage adds a zero-filled array to the next checkpoint and changes the state
-    ///     hash. The same checks as <see cref="TryGetChunkField{T}" /> apply.
+    ///     When this method makes the storage of a rollback field, the next checkpoint and the state hash change. The
+    ///     same checks as <see cref="TryGetChunkField{T}" /> apply.
     /// </remarks>
     internal FlatArray<T> GetOrCreateChunkField<T>(AtmosChunkHandle chunk, ChunkField<T> field)
     {
@@ -173,7 +163,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Stores one element of a rollback chunk field and records one replay operation.
+    ///     Stores one element of a rollback chunk field.
     /// </summary>
     /// <typeparam name="T">The field's element type.</typeparam>
     /// <param name="chunk">The chunk that owns the storage.</param>
@@ -183,7 +173,7 @@ public sealed partial class AtmosSimulation
     /// </param>
     /// <param name="value">The value to store.</param>
     /// <remarks>
-    ///     This is <see cref="WriteChunkData{T}" /> with one element. Its remarks apply.
+    ///     <inheritdoc cref="WriteChunkData{T}" path="/remarks/node()" />
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="field" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="field" /> is transient.</exception>
@@ -205,7 +195,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Copies a run of elements into a rollback chunk field and records one replay operation.
+    ///     Copies a range of elements into a rollback chunk field.
     /// </summary>
     /// <typeparam name="T">The field's element type.</typeparam>
     /// <param name="chunk">The chunk that owns the storage.</param>
@@ -218,28 +208,19 @@ public sealed partial class AtmosSimulation
     /// <remarks>
     ///     <para>
     ///         Use this, rather than a <c>Dangerous().GetChunkField</c> view, when host code changes a field between
-    ///         ticks. The write is recorded, so
-    ///         <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> and saved replays reproduce it.
-    ///     </para>
-    ///     <para>
-    ///         Only rollback fields accept writes. A restore clears a transient field, so a recorded write to one would
-    ///         mean nothing. Numos checks the field and the range before it changes anything. A failed call changes
-    ///         nothing and records nothing. An empty <paramref name="values" /> also changes and records nothing.
+    ///         ticks. Only rollback fields accept writes. If the call throws, it changes nothing.
     ///     </para>
     ///     <para>
     ///         The write creates the field's storage in the chunk when it has none, as <see cref="AtmosSolverChunk.Get{T}" />
     ///         does. It increases the revision of the chunk, so a stage that keeps cached work for each revision gets
-    ///         the new values.
-    ///         It does not wake a sleeping chunk. Call <see cref="WakeChunk" /> after a write that must make a
-    ///         sleeping chunk run again.
+    ///         the new values. It does not wake a sleeping chunk. Call <see cref="WakeChunk" /> after a write that must
+    ///         make a sleeping chunk run again.
     ///     </para>
     ///     <para>
-    ///         A call from a solver callback on the tick's thread applies and is not recorded, because replay reruns
-    ///         the solver. Any other thread gets an <see cref="InvalidOperationException" /> while a tick runs.
-    ///     </para>
-    ///     <para>
-    ///         Only primitive and enum fields can be saved to a replay file. A recorded write to a struct field works
-    ///         in memory, and <see cref="AtmosWorldReplayArchive.UnsupportedFeatures" /> lists it.
+    ///         Numos saves fields of type <see cref="bool" />, <see cref="Half" />, <see cref="float" /> or
+    ///         <see cref="double" /> to a replay file. It also saves signed and unsigned 8-, 16-, 32- and 64-bit
+    ///         integer types and enums with those underlying types. A write to a field of a different type changes
+    ///         the field in memory. <see cref="AtmosWorldReplayArchive.UnsupportedFeatures" /> lists the field.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="field" /> is <see langword="null" />.</exception>
@@ -266,8 +247,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Stores one value in every voxel of a box for a per-voxel rollback chunk field and records one replay
-    ///     operation.
+    ///     Stores one value in each voxel of a box for a per-voxel rollback chunk field.
     /// </summary>
     /// <typeparam name="T">The field's element type.</typeparam>
     /// <param name="min">The inclusive minimum corner, in global voxel coordinates.</param>
@@ -276,13 +256,10 @@ public sealed partial class AtmosSimulation
     /// <param name="value">The value to store in every voxel of the box.</param>
     /// <remarks>
     ///     <para>
-    ///         The box uses the coordinates of <see cref="EditVoxelBox" />, so it can span many chunks. Voxels in chunks
-    ///         that do not exist are skipped, and the fill never creates a chunk. A box that touches no chunk still
-    ///         records its operation.
+    ///         The box uses the coordinates of <see cref="EditVoxelBox" />, so it can span many chunks. The fill does
+    ///         not change voxels in chunks that do not exist, and it does not make a chunk.
     ///     </para>
-    ///     <para>
-    ///         The rules of <see cref="WriteChunkData{T}" /> for validation, storage, sleep, threading, and saving apply.
-    ///     </para>
+    ///     <inheritdoc cref="WriteChunkData{T}" path="/remarks/node()" />
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="field" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
@@ -316,12 +293,13 @@ public sealed partial class AtmosSimulation
             throw new ArgumentException("The box minimum must not exceed its maximum.", nameof(min));
 
         var descriptor = field.Descriptor;
-        _kernel.FillChunkFieldBox(new FillChunkFieldBoxOperation(
-            min,
-            max,
-            descriptor.Key,
-            descriptor.ElementSize,
-            descriptor.Encode(new ReadOnlySpan<T>(in value))));
+        _kernel.FillChunkFieldBox(
+            new FillChunkFieldBoxOperation(
+                min,
+                max,
+                descriptor.Key,
+                descriptor.ElementSize,
+                descriptor.Encode(new ReadOnlySpan<T>(in value))));
     }
 
     private void WriteChunkDataCore<T>(
@@ -342,12 +320,13 @@ public sealed partial class AtmosSimulation
         }
 
         var descriptor = field.Descriptor;
-        _kernel.WriteChunkField(new WriteChunkFieldOperation(
-            chunk.Position,
-            descriptor.Key,
-            descriptor.ElementSize,
-            start,
-            descriptor.Encode(values)));
+        _kernel.WriteChunkField(
+            new WriteChunkFieldOperation(
+                chunk.Position,
+                descriptor.Key,
+                descriptor.ElementSize,
+                start,
+                descriptor.Encode(values)));
     }
 
     private static void RequireRecordableField<T>(ChunkField<T> field)

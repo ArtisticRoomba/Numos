@@ -9,9 +9,7 @@ namespace Numos.CoreSim.Replay;
 ///     allocation flag.
 /// </summary>
 /// <remarks>
-///     Generated from the <see cref="NumosSerializeAttribute" /> members of <see cref="AtmosGasMixturePool" />. The
-///     pool restores itself, because it has to rebuild its derived counters. Time and configuration belong to the
-///     containing world checkpoint.
+///     The pool does its own restore, because it must calculate its derived counters again.
 /// </remarks>
 [NumosSnapshotOf(typeof(AtmosGasMixturePool))]
 internal sealed partial class AtmosGasMixturePoolCheckpoint

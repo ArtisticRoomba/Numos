@@ -63,10 +63,11 @@ public sealed class SimulationFrameBuilder
     ///     Gets or sets how many chunks <see cref="BuildSimulation" /> maps at once. The default is the processor count.
     /// </summary>
     /// <remarks>
-    ///     Chunks are independent, so a large frame maps them in parallel. The result does not depend on this value.
-    ///     A visualization method that is not thread-safe needs a value of 1, because its
+    ///     Chunks are independent, so a large frame maps them in parallel. The result does not depend on this value. If
+    ///     a custom <see cref="IVisualizationMethod" /> is not thread-safe, set it to 1. With a value more than 1, the
+    ///     builder calls
     ///     <see cref="IVisualizationMethod.TryGetColor(in VoxelSample, out ColorRgba, out VisualizationValueState)" />
-    ///     then runs on several threads otherwise.
+    ///     from several threads.
     /// </remarks>
     public int MaxDegreeOfParallelism
     {
@@ -79,9 +80,9 @@ public sealed class SimulationFrameBuilder
     ///     the solver arrays, which contain the stored momentum.
     /// </summary>
     /// <remarks>
-    ///     If other code reads <see cref="VoxelDrawData.VelocityX" /> and the other velocity components, such as
-    ///     velocity arrows, include these fields in the snapshots. This is also necessary for a visualization that does
-    ///     not use velocity.
+    ///     If other code, such as velocity arrows, reads <see cref="VoxelDrawData.VelocityX" /> and the other velocity
+    ///     components, include these fields in the snapshots. Without these fields, those components are NaN for all
+    ///     visualizations.
     /// </remarks>
     public const AtmosChunkSnapshotFields VelocitySnapshotFields = VelocityFieldSet.RequiredFields;
 
@@ -135,10 +136,10 @@ public sealed class SimulationFrameBuilder
     }
 
     /// <summary>
-    ///     Builds a complete presentation frame while reusing unchanged immutable chunks from a previous frame.
-    ///     When <paramref name="mappingScope" /> is supplied, chunks outside that scope retain their
-    ///     previous immutable mapping and incur no visualization work until the scope expands. An
-    ///     out-of-scope chunk without a previous mapping is omitted until it enters a later scope.
+    ///     Builds a complete presentation frame and uses again the chunks of a previous frame that did not change.
+    ///     Chunks outside <paramref name="mappingScope" /> keep their previous mapping, and the builder does no mapping
+    ///     work for them. The frame does not include an out-of-scope chunk with no previous mapping until that chunk is
+    ///     in the scope.
     /// </summary>
     /// <param name="snapshots">
     ///     One snapshot per chunk, carrying at least <see cref="GetRequiredSnapshotFields" />.
@@ -178,14 +179,13 @@ public sealed class SimulationFrameBuilder
     ///     No visualization is registered under <paramref name="visualizationId" />.
     /// </exception>
     /// <remarks>
-    ///     The automatic range spans the finite temperature, pressure, or speed values in <paramref name="snapshots" />,
-    ///     depending on what the visualization requires. A chunk is reused only when its identity, visualization,
-    ///     mapping revision, snapshot revision and face data are all the same and the range does not change. Thus, a
-    ///     range change remaps all in-scope chunks.
-    ///     A visualization that requires <see cref="VisualizationDataRequirements.DensityGradient" /> also reads the six
-    ///     face neighbors of each chunk. Such a chunk is reused only when its neighbors match the previous frame too.
-    ///     Include the neighbor snapshots of the chunks in <paramref name="mappingScope" />, otherwise the voxels at
-    ///     the scope edge use one-sided differences.
+    ///     The automatic range spans the finite temperature, pressure, or speed values in
+    ///     <paramref name="snapshots" />, as the visualization needs. The builder uses a chunk again if its snapshot
+    ///     and its settings did not change. But a range change remaps all in-scope chunks. A visualization that
+    ///     requires <see cref="VisualizationDataRequirements.DensityGradient" /> also reads the six face neighbors of
+    ///     each chunk. Such a chunk is reused only when its neighbors match the previous frame too. Include the
+    ///     neighbor snapshots of the chunks in <paramref name="mappingScope" />, otherwise the voxels at the scope edge
+    ///     use one-sided differences.
     /// </remarks>
     public SimulationDrawData BuildSimulation(
         IEnumerable<AtmosChunkSnapshot> snapshots,
@@ -806,8 +806,7 @@ public sealed class SimulationFrameBuilder
     ///     <paramref name="axis" /> is not one of the <see cref="SliceAxis" /> values.
     /// </exception>
     /// <remarks>
-    ///     The U/V mapping is the same as in the slices. An X slice has U = z and V = y. A Y slice has U = x and V = z.
-    ///     A Z slice has U = x and V = y.
+    ///     The U/V mapping is the one on <see cref="SliceAxis" />.
     /// </remarks>
     /// <example>
     ///     A blocked +X face is the right-hand edge of its cell in a Z slice, and it points away from the viewer in an X
@@ -1134,7 +1133,6 @@ public sealed class SimulationFrameBuilder
     {
         // Chunk-boundary faces stay exposed. Each retained chunk is then self-contained and can be focused or
         // hidden without remeshing its neighbors. This method removes only intra-chunk faces.
-        // A future seam-occlusion pass can suppress boundary overdraw at draw time.
         int surfaceFaceCount = 0;
         for (int index = 0; index < cells.Length; index++)
         {
@@ -1387,8 +1385,7 @@ public sealed class SimulationFrameBuilder
     /// <param name="dimensions">The size of the sliced box.</param>
     /// <param name="axis">The axis the slice is perpendicular to.</param>
     /// <returns>
-    ///     The extent along u and v. An X slice has u along z and v along y. A Y slice has u along x and v along z.
-    ///     A Z slice has u along x and v along y.
+    ///     The width along U and the height along V, with the U/V mapping of <see cref="SliceAxis" />.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis" /> is not a defined axis.</exception>
     public static (int width, int height) GetSliceDimensions(Int3 dimensions, SliceAxis axis)

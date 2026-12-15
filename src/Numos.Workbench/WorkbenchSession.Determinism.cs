@@ -37,16 +37,14 @@ public sealed partial class WorkbenchSession
     /// <returns>Both hashes and the differences between the two end states.</returns>
     /// <remarks>
     ///     <para>
-    ///         The first run is an ordinary <see cref="Tick" /> call, so the timeline records it. The session then
-    ///         stops recording through the timeline and restores the checkpoint from before the first run. It
-    ///         simulates the same ticks again without recording. Last, it returns the timeline to its head, which
-    ///         restores the state of the first run and resumes recording. The session ends <paramref name="ticks" />
-    ///         ticks later, with a history that holds only the first run.
+    ///         The timeline records only the first run. The session ends <paramref name="ticks" /> ticks later, at the
+    ///         state of the first run.
     ///     </para>
     ///     <para>
     ///         The second run starts with an <see cref="IAtmosWorldSolver.OnRestored" /> call, and the first run does
-    ///         not. A solver whose scratch state changes the result therefore shows up as a difference. The return to
-    ///         the head calls <see cref="IAtmosWorldSolver.OnRestored" /> again.
+    ///         not. Thus, if the scratch state of a solver changes the result, the report shows a difference. The
+    ///         session calls <see cref="IAtmosWorldSolver.OnRestored" /> again when it restores the state of the first
+    ///         run.
     ///     </para>
     ///     <para>
     ///         Events that stages emit reach their handlers once, during the first run. The second run drops them.

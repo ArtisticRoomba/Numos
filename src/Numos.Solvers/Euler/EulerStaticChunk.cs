@@ -1,7 +1,7 @@
-using Numos.API;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Numos.API;
 using Numos.Collections;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
@@ -21,8 +21,13 @@ namespace Numos.Solvers.Euler;
 ///         pressure and temperature are within τ = <see cref="RelativeTolerance" /> of the reference values. The
 ///         concentration of each gas (moles over gas volume) must also be within τ of the reference concentration,
 ///         and a gas that the reference holds as <c>+0f</c> must be <c>+0f</c> in each voxel. The reference must be a
-///         finite gas cell, no air voxel can be trace, and no open face can go into void. Across each open face into a
-///         registered neighbour chunk, asleep or awake, the cell must meet the same conditions against the reference.
+///         finite gas cell, no air voxel can be trace, and no open face can go into void.
+///     </para>
+///     <para>
+///         For each open face into a registered neighbor chunk, the test examines the cell across the face.
+///         The cell must agree with the reference pressure, temperature, and composition within the same tolerance.
+///         This applies to awake and sleeping neighbors. The test examines trace gas across that face if one or
+///         both chunks have occupied volume. The test examines momentum only in the static chunk.
 ///     </para>
 ///     <para>
 ///         A sweep of such a chunk moves at most about 0.7τ of the mass of a cell and gives speeds below about
@@ -31,26 +36,10 @@ namespace Numos.Solvers.Euler;
 ///         exact. Section 5.6 of docs/atmospherics_technical_documentation.md has the bound.
 ///     </para>
 ///     <para>
-///         A static chunk can need a sweep. A first-order sweep with dimensional splitting moves information one cell
-///         in each axis sweep. A source can change a chunk only if the path of open faces between them is not longer
-///         than the substep count, in cells. The stage does this check after the pre-pass (see
-///         <see cref="EulerFlowSolver" />).
-///     </para>
-///     <para>
-///         The test reads only the chunk fields and writes nothing to the chunk. Thus, the test can run on chunks in
-///         parallel, and the result is the same for each worker count.
-///     </para>
-///     <para>
-///         The interior and void passes read the chunk's gas, temperature, pressure, room map, blocked faces, and gas
-///         volumes, and the configuration for the signal speed. If the <see cref="TransportChunk.Version" /> of the
-///         chunk does not change, these chunk fields do not change. Thus, the caller keeps an
-///         <see cref="InteriorPass" /> from the version at which the two passes gave true, and the test does not do
-///         them again. You must discard the stored passes when the configuration changes, or else a chunk keeps the
-///         signal speed of the old molar masses and voxel volume. Momentum is a public chunk field, and a custom stage
-///         can write it in place without <see cref="AtmosSolverChunk.MarkChanged" />. Thus, the momentum pass runs on
-///         each call for a chunk that has momentum storage. When a stage makes that storage, the version increases, so
-///         a chunk without it at the stored version has no storage at this time. The face passes also run on each
-///         call, because the neighbours can change when the chunk does not.
+///         The stage can include a static chunk in a sweep. Dimensional splitting lets a first-order sweep move
+///         information one cell along each axis for each substep. A diffusion pass adds one cell. After the pre-pass,
+///         the stage uses these limits to find the chunks that can receive a signal through open faces (see
+///         <see cref="EulerFlowSolver.ActivateWithinReach" />).
 ///     </para>
 /// </remarks>
 internal static class EulerStaticChunk
@@ -94,33 +83,6 @@ internal static class EulerStaticChunk
     private const int TraceBlockLength = 256;
 
     /// <summary>
-    ///     The result of the interior and void passes of one chunk, which the caller keeps between calls.
-    /// </summary>
-    internal struct InteriorPass
-    {
-        /// <summary>
-        ///     The chunk version at which the momentum, interior, and void passes last gave true, or
-        ///     <see langword="default" />.
-        /// </summary>
-        internal AtmosChunkVersion Version;
-
-        /// <summary>
-        ///     <see langword="true" /> if the chunk had momentum storage at <see cref="Version" />.
-        /// </summary>
-        internal bool HadMomentum;
-
-        /// <summary>
-        ///     The signal speed that the skipped chunk reports (see the <c>signalSpeed</c> parameter of
-        ///     <see cref="IsStatic" />).
-        /// </summary>
-        internal MetrePerSecond SignalSpeed;
-
-        internal Pascal MinimumPressure;
-
-        internal Pascal MaximumPressure;
-    }
-
-    /// <summary>
     ///     <see langword="true" /> if all air voxels have no momentum and match the reference voxel to within
     ///     <see cref="RelativeTolerance" />, and each cell across an open chunk face matches it too.
     /// </summary>
@@ -129,7 +91,9 @@ internal static class EulerStaticChunk
     /// <param name="interior">
     ///     The stored interior pass of the chunk, or <see langword="default" />. When its version is equal to the chunk
     ///     version, the test does not do the interior and void passes. When the momentum, interior, and void passes all
-    ///     give true, the test stores a new pass. If a pass fails, the test does not change it.
+    ///     give <see langword="true" />, the test stores a new pass. If a pass fails, the test does not change the
+    ///     stored pass. You must discard the stored passes when the configuration changes. If you do not, a chunk keeps
+    ///     the signal speed of the previous molar masses and voxel volume.
     /// </param>
     /// <param name="signalSpeed">
     ///     The signal speed that a gather gives the reference voxel. If an air voxel does not have the bits of the
@@ -187,8 +151,14 @@ internal static class EulerStaticChunk
         {
             if (!IsAtRest(chunk, in view, out bool hasMomentum) ||
                 !InteriorIsUniform(
-                    chunk, in view, reference, config, order, out MetrePerSecond interiorSpeed,
-                    out Pascal interiorMinimum, out Pascal interiorMaximum) ||
+                    chunk,
+                    in view,
+                    reference,
+                    config,
+                    order,
+                    out MetrePerSecond interiorSpeed,
+                    out Pascal interiorMinimum,
+                    out Pascal interiorMaximum) ||
                 !HasNoVoidNeighbor(chunk, in view))
                 return false;
 
@@ -225,8 +195,7 @@ internal static class EulerStaticChunk
             concentrations[gas] = moles / referenceVolume;
         }
 
-        var referenceCell = new ReferenceCell(
-            view.Pressure[reference], view.Temperature[reference], referenceBits, concentrations);
+        var referenceCell = new ReferenceCell(view.Pressure[reference], view.Temperature[reference], referenceBits, concentrations);
 
         Pascal minimum = interior.MinimumPressure;
         Pascal maximum = interior.MaximumPressure;
@@ -238,8 +207,16 @@ internal static class EulerStaticChunk
 
             AtmosSolverChunk acrossView = across.Solver;
             if (!FaceMatchesNeighbor(
-                    chunk, in view, direction, in acrossView, in referenceCell, ref channels, config, order,
-                    ref minimum, ref maximum))
+                    chunk,
+                    in view,
+                    direction,
+                    in acrossView,
+                    in referenceCell,
+                    ref channels,
+                    config,
+                    order,
+                    ref minimum,
+                    ref maximum))
                 return false;
         }
 
@@ -259,7 +236,8 @@ internal static class EulerStaticChunk
     private static bool IsAtRest(TransportChunk chunk, scoped in AtmosSolverChunk view, out bool hasMomentum)
     {
         hasMomentum = chunk.TryGetMomentum(
-            out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
+            out FlatArray<KilogramMetrePerSecond> momentumX,
+            out FlatArray<KilogramMetrePerSecond> momentumY,
             out FlatArray<KilogramMetrePerSecond> momentumZ);
 
         if (!hasMomentum)
@@ -333,8 +311,7 @@ internal static class EulerStaticChunk
 
         Span<int> channels = order[..columnCount];
         EulerChunkWorkspace.GetGasOrder(in view, channels);
-        if (!EulerChunkWorkspace.TryGetRestSignalSpeed(
-                in view, reference, config, channels, out MetrePerSecond referenceSpeed))
+        if (!EulerChunkWorkspace.TryGetRestSignalSpeed(in view, reference, config, channels, out MetrePerSecond referenceSpeed))
             return false;
 
         minimumPressure = pressure;
@@ -428,7 +405,9 @@ internal static class EulerStaticChunk
             {
                 AddMoles(
                     chunk.ColumnMoles(channel).Slice(start, length),
-                    config.GetMolarMass(chunk.GetColumnGasId(channel)), blockMass, blockMoles);
+                    config.GetMolarMass(chunk.GetColumnGasId(channel)),
+                    blockMass,
+                    blockMoles);
             }
 
             if (AnyTrace(blockMass, blockMoles))
@@ -588,15 +567,16 @@ internal static class EulerStaticChunk
                 if (EulerFaceTopology.IsOnEdge(position, last, direction))
                     continue;
 
-                int otherIndex = voxelIndex + direction switch
-                {
-                    0 => -1,
-                    1 => 1,
-                    2 => -rowStride,
-                    3 => rowStride,
-                    4 => -slabStride,
-                    _ => slabStride
-                };
+                int otherIndex = voxelIndex +
+                                 direction switch
+                                 {
+                                     0 => -1,
+                                     1 => 1,
+                                     2 => -rowStride,
+                                     3 => rowStride,
+                                     4 => -slabStride,
+                                     _ => slabStride
+                                 };
 
                 if (rooms[otherIndex] == VoxelClassification.RoomVoid &&
                     (!restricted ||
@@ -683,8 +663,14 @@ internal static class EulerStaticChunk
                     continue;
 
                 if (!CellsMatch(
-                        in neighborView, in neighborState, cells, in reference, ownToNeighbor, neighborToOwn,
-                        ref minimumPressure, ref maximumPressure) ||
+                        in neighborView,
+                        in neighborState,
+                        cells,
+                        in reference,
+                        ownToNeighbor,
+                        neighborToOwn,
+                        ref minimumPressure,
+                        ref maximumPressure) ||
                     (!gasOrder.IsEmpty && !NoneTrace(in neighborView, cells, config, gasOrder)))
                     return false;
 
@@ -693,8 +679,14 @@ internal static class EulerStaticChunk
         }
 
         return CellsMatch(
-                   in neighborView, in neighborState, cells[..count], in reference, ownToNeighbor, neighborToOwn,
-                   ref minimumPressure, ref maximumPressure) &&
+                   in neighborView,
+                   in neighborState,
+                   cells[..count],
+                   in reference,
+                   ownToNeighbor,
+                   neighborToOwn,
+                   ref minimumPressure,
+                   ref maximumPressure) &&
                (gasOrder.IsEmpty || NoneTrace(in neighborView, cells[..count], config, gasOrder));
     }
 
@@ -829,6 +821,7 @@ internal static class EulerStaticChunk
             {
                 Vector<MolePerCubicMetre> lanes =
                     new Vector<Mole>(moles.Slice(index)) / new Vector<CubicMetre>(volumes.Slice(index));
+
                 if (!Vector.LessThanOrEqualAll(Vector.Abs(lanes - concentrationLanes), boundLanes))
                     return false;
             }
@@ -869,10 +862,47 @@ internal static class EulerStaticChunk
     }
 
     /// <summary>
+    ///     The result of the interior and void passes of one chunk, which the caller keeps between calls.
+    /// </summary>
+    /// <remarks>
+    ///     The two passes read the chunk's gas, temperature, pressure, room map, blocked faces, and gas volumes. These
+    ///     fields do not change while <see cref="TransportChunk.Version" /> stays the same, so a stored pass at the
+    ///     same version replaces the two passes. The momentum pass runs on each call for a chunk with momentum storage,
+    ///     because a custom stage can write momentum in place without <see cref="AtmosSolverChunk.MarkChanged" />. A
+    ///     stage that makes that storage increases the version. The face passes also run on each call, because the
+    ///     neighbors can change when the chunk does not.
+    /// </remarks>
+    internal struct InteriorPass
+    {
+        /// <summary>
+        ///     The chunk version at which the momentum, interior, and void passes last gave true, or
+        ///     <see langword="default" />.
+        /// </summary>
+        internal AtmosChunkVersion Version;
+
+        /// <summary>
+        ///     <see langword="true" /> if the chunk had momentum storage at <see cref="Version" />.
+        /// </summary>
+        internal bool HadMomentum;
+
+        /// <summary>
+        ///     The signal speed that the skipped chunk reports (see the <c>signalSpeed</c> parameter of
+        ///     <see cref="IsStatic" />).
+        /// </summary>
+        internal MetrePerSecond SignalSpeed;
+
+        internal Pascal MinimumPressure;
+
+        internal Pascal MaximumPressure;
+    }
+
+    /// <summary>
     ///     The state of the reference voxel that each compared cell must match.
     /// </summary>
     private readonly ref struct ReferenceCell(
-        Pascal pressure, Kelvin temperature, ReadOnlySpan<int> moleBits,
+        Pascal pressure,
+        Kelvin temperature,
+        ReadOnlySpan<int> moleBits,
         ReadOnlySpan<MolePerCubicMetre> concentrations)
     {
         internal Pascal Pressure { get; } = pressure;

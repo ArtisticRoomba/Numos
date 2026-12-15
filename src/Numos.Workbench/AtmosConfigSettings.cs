@@ -7,8 +7,8 @@ namespace Numos.Workbench;
 /// </summary>
 public static class AtmosConfigSettings
 {
-    // This method copies each scalar state member of AtmosConfig. The session keeps its config instance for the life of
-    // a project. AtmosConfig members have no in-place setter descriptor, so scalar edits go through this copy.
+    // This method copies each scalar state member of AtmosConfig. AtmosConfig members have no in-place setter
+    // descriptor, so scalar edits go through this copy.
     // WorkbenchConfigValueTests sets each editable member to make sure that the list is complete.
     internal static void CopyAtmosScalars(AtmosConfig source, AtmosConfig destination)
     {

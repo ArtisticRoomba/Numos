@@ -7,14 +7,9 @@ namespace Numos.Workbench;
 ///     Pure list logic behind a solver pipeline editor.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Every edit method takes the current <see cref="AtmosWorldSolverPipeline.Steps" /> and returns the full
-///         requested layout, or <see langword="null" /> when the edit does nothing. Pass the result to
-///         <see cref="WorkbenchSession.SetSolverLayout" />, which records one operation.
-///     </para>
-///     <para>
-///         The helper has no UI dependency, so the viewer and any other front end share one set of rules.
-///     </para>
+///     Each edit method gets the current <see cref="AtmosWorldSolverPipeline.Steps" /> and returns the full
+///     requested layout, or <see langword="null" /> when the edit does nothing. Give the result to
+///     <see cref="WorkbenchSession.SetSolverLayout" />, which records one operation.
 /// </remarks>
 public static class SolverPipelineEditor
 {

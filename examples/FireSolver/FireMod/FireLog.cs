@@ -13,7 +13,7 @@ public sealed partial class FireLog
     /// One entry per burn. A cell that burns twice appears twice.
     /// </summary>
     /// <remarks>
-    /// Only <see cref="FireSolver"/> adds to the list, so the boundary hash skips it.
+    /// Only <see cref="FireSolver"/> adds to the list. Do not change it from the host, or else replay diverges.
     /// </remarks>
     [NumosSerialize(HostEditable = false)] public readonly List<AtmosCellRef> BurntCells = [];
 }

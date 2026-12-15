@@ -183,7 +183,9 @@ internal static class SnapshotEmitter
                     writer.Line("var source = " + source + ";");
                     string count = member.Count is not null
                         ? "live." + member.Count
-                        : member.Collection == LiveCollection.Array ? "source.Length" : "source.Count";
+                        : member.Collection == LiveCollection.Array
+                            ? "source.Length"
+                            : "source.Count";
 
                     writer.Line("int count = " + count + ";");
                     writer.Line("var items = new " + member.Nested + "[count];");
@@ -220,7 +222,9 @@ internal static class SnapshotEmitter
             return false;
 
         writer.Line("/// <summary>");
-        writer.Line("///     Checks that every member copied from a <c>FlatArray&lt;T&gt;</c> holds exactly the expected element count.");
+        writer.Line(
+            "///     Checks that every member copied from a <c>FlatArray&lt;T&gt;</c> holds exactly the expected element count.");
+
         writer.Line("/// </summary>");
         writer.Line("/// <param name=\"expected\">The element count each of those members must have.</param>");
         writer.Line("/// <exception cref=\"global::System.IO.InvalidDataException\">");
@@ -253,8 +257,11 @@ internal static class SnapshotEmitter
         for (int index = 0; index < arrays.Length; index++)
         {
             SnapshotMemberModel member = arrays[index];
-            string term = "(long)" + member.Name + ".Count * global::System.Runtime.CompilerServices.Unsafe.SizeOf<" +
-                          member.ElementType + ">()";
+            string term = "(long)" +
+                          member.Name +
+                          ".Count * global::System.Runtime.CompilerServices.Unsafe.SizeOf<" +
+                          member.ElementType +
+                          ">()";
 
             writer.Line("    " + term + (index < arrays.Length - 1 ? " +" : ";"));
         }
@@ -281,12 +288,16 @@ internal static class SnapshotEmitter
         writer.Line("/// <summary>");
         writer.Line("///     Writes this snapshot into an existing live object, in the live type's declaration order.");
         writer.Line("/// </summary>");
-        writer.Line("/// <param name=\"live\">The object to restore. Its arrays must have the captured lengths.</param>");
+        writer.Line("/// <param name=\"live\">The object to restore.</param>");
         writer.Line("/// <remarks>");
-        writer.Line("///     Every check runs before anything is written, so a mismatch leaves <paramref name=\"live\" /> unchanged.");
+        writer.Line("///     Before writing to <paramref name=\"live\" />, the restore checks read-only values and array");
+        writer.Line("///     lengths. If a check fails, it writes nothing. It replaces an assignable adapter array");
+        writer.Line("///     that has no count member and is not a flat array.");
+        writer.Line("///     An array copied in place must match the captured length if it has no count member.");
+        writer.Line("///     With a count member, the array must hold at least the captured element count.");
         writer.Line("/// </remarks>");
         writer.Line("/// <exception cref=\"global::System.ArgumentException\">");
-        writer.Line("///     A read-only member or an array length doesn't match <paramref name=\"live\" />.");
+        writer.Line("///     A read-only value differs from the snapshot, or an array copied in place has the wrong length.");
         writer.Line("/// </exception>");
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("internal void RestoreInto(" + live + " live)");
@@ -314,7 +325,10 @@ internal static class SnapshotEmitter
                     writer.Line("if (!" + member.Shape.CodecExpression + ".StateEquals(" + source + ", " + member.Name + "))");
                     writer.Line("    throw new global::System.ArgumentException(");
                     writer.Line(
-                        "        \"The snapshot's " + label + " doesn't match the live object, which can't change it.\", nameof(live));");
+                        "        \"The snapshot's " +
+                        label +
+                        " doesn't match the live object, which can't change it.\", nameof(live));");
+
                     writer.Line();
                     break;
                 case RestoreMode.CopyInPlace:
@@ -322,8 +336,13 @@ internal static class SnapshotEmitter
                     writer.Line("if (" + member.Name + ".Count" + comparison + source + ".Length)");
                     writer.Line("    throw new global::System.ArgumentException(");
                     writer.Line(
-                        "        $\"The snapshot's " + label + " holds {" + member.Name + ".Count} elements, but the live array holds {" +
-                        source + ".Length}.\", nameof(live));");
+                        "        $\"The snapshot's " +
+                        label +
+                        " holds {" +
+                        member.Name +
+                        ".Count} elements, but the live array holds {" +
+                        source +
+                        ".Length}.\", nameof(live));");
 
                     writer.Line();
                     break;
@@ -357,6 +376,7 @@ internal static class SnapshotEmitter
                 case RestoreMode.CopyInPlace:
                     writer.Line(
                         StateArray + ".CopyTo<" + member.ElementType + ">(" + member.Name + ", " + WriteSpan(member, target) + ");");
+
                     if (member.Count is not null)
                         writer.Line("live." + member.Count + " = " + member.Name + ".Count;");
 
@@ -413,8 +433,18 @@ internal static class SnapshotEmitter
             foreach (StateFieldModel field in initOnly)
             {
                 writer.Line(
-                    field.MemberName + " = has" + field.Id + " ? field" + field.Id + " : " + Advanced + "StateCodecs.DefaultValue<" +
-                    field.Shape.TypeExpression + ", " + field.Shape.CodecExpression + ">(),");
+                    field.MemberName +
+                    " = has" +
+                    field.Id +
+                    " ? field" +
+                    field.Id +
+                    " : " +
+                    Advanced +
+                    "StateCodecs.DefaultValue<" +
+                    field.Shape.TypeExpression +
+                    ", " +
+                    field.Shape.CodecExpression +
+                    ">(),");
             }
 
             writer.Close(";");
@@ -438,8 +468,12 @@ internal static class SnapshotEmitter
             {
                 // Data from before the member existed: give it the codec's default rather than leave it null.
                 writer.Line("else");
-                string fallback = Advanced + "StateCodecs.DefaultValue<" + generated.Shape.TypeExpression + ", " +
-                                  generated.Shape.CodecExpression + ">()!";
+                string fallback = Advanced +
+                                  "StateCodecs.DefaultValue<" +
+                                  generated.Shape.TypeExpression +
+                                  ", " +
+                                  generated.Shape.CodecExpression +
+                                  ">()!";
 
                 writer.Line("    " + Store("result", generated, fallback));
             }

@@ -7,8 +7,6 @@ namespace Numos.Headless;
 
 internal sealed partial class HeadlessOperations
 {
-    // Catalog solvers and the state members of class solvers and simulation components.
-
     private CommandExecution ListSolverCatalog()
     {
         var entries = _session.GetSolverCatalog()

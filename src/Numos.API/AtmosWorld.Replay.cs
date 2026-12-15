@@ -98,9 +98,8 @@ public sealed partial class AtmosWorld
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The count includes the <c>Dangerous().GetChunkField</c> calls that occur while the world records, but
-    ///         not in a tick, in replay, or in a solver command. It counts the arrays that Numos gives, not the writes,
-    ///         so a read-only operation also counts. Access from a solver callback is solver work and does not count.
+    ///         It counts the arrays that Numos gives, not the writes, so a read-only access also counts. Access from a
+    ///         solver callback does not count.
     ///     </para>
     ///     <para>
     ///         A nonzero value means replay of this recording may not match the original run, because Numos does
@@ -214,9 +213,8 @@ public sealed partial class AtmosWorld
     ///     Starts a fresh interval of globally ordered world operation recording.
     /// </summary>
     /// <remarks>
-    ///     Recording includes simulation creation and destruction, shared configuration, the solver layout,
-    ///     topology, and supported grid mutations on every registered simulation. Stages registered with
-    ///     <c>Register</c> cannot change until recording stops. This overload records no state hashes.
+    ///     You cannot register or remove host stages until recording stops. Numos records changes to the solver
+    ///     layout. This overload records no state hashes.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
@@ -233,9 +231,9 @@ public sealed partial class AtmosWorld
     /// <param name="options">The recording options, such as the state hash interval.</param>
     /// <remarks>
     ///     <para>
-    ///         Recording covers the same mutations as <see cref="StartRecording()" />. A nonzero
+    ///         The rules of <see cref="StartRecording()" /> apply to this recording. A nonzero
     ///         <see cref="AtmosRecordingOptions.HashInterval" /> also records a state hash at regular ticks into
-    ///         <see cref="AtmosWorldRecording.Hashes" />. Each hash costs one checkpoint capture at the end of its tick.
+    ///         <see cref="AtmosWorldRecording.Hashes" />.
     ///     </para>
     ///     <para>
     ///         This call starts a new, empty hash list. <see cref="ResumeRecording" /> keeps the options and the hashes
@@ -443,7 +441,7 @@ public sealed partial class AtmosWorld
     }
 
     /// <summary>
-    ///     Computes a deterministic digest of simulation membership, storage, configuration, and explicit topology.
+    ///     Computes the hash of the world state at its current timeline position.
     /// </summary>
     /// <returns>The current global timeline position and canonical non-cryptographic digest.</returns>
     /// <remarks>
@@ -517,15 +515,13 @@ public sealed partial class AtmosWorld
     /// <remarks>
     ///     <para>
     ///         After each replayed tick that has an entry in <see cref="AtmosWorldRecording.Hashes" />, Numos computes
-    ///         the positioned state hash and compares it with the entry. Each check costs one checkpoint capture. A
-    ///         recording without hashes replays like
+    ///         the positioned state hash and compares it with the entry. All other rules are the same as for
     ///         <see cref="ReplayTo(AtmosWorldCheckpoint, IReadOnlyList{AtmosWorldRecordedOperation}, AtmosTimelinePosition)" />
     ///         with <see cref="AtmosWorldRecording.Head" /> as the target.
     ///     </para>
     ///     <para>
-    ///         The operation is atomic with respect to deterministic world state. On a mismatch or any other failure,
-    ///         Numos restores the state present before this call. <see cref="IAtmosWorldSolver.OnRestored" /> runs after
-    ///         the checkpoint is installed, and again when a failure puts the pre-call state back.
+    ///         If a hash does not agree, or if a different failure occurs, Numos restores the state from before this
+    ///         call.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException">A required argument is <see langword="null" />.</exception>
@@ -537,9 +533,8 @@ public sealed partial class AtmosWorld
     ///     Recording or replay is active, or this is called during a tick, an event handler, or a solver command.
     /// </exception>
     /// <exception cref="AggregateException">
-    ///     The replay failed, and the restore of the pre-call state threw too. The replay failure comes first, then
-    ///     the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every restore
-    ///     causes this.
+    ///     The replay failed, and the restore of the pre-call state threw too. Refer to
+    ///     <see cref="ReplayTo(AtmosWorldCheckpoint, IReadOnlyList{AtmosWorldRecordedOperation}, AtmosTimelinePosition)" />.
     /// </exception>
     public AtmosWorldReplayResult ReplayTo(AtmosWorldCheckpoint checkpoint, AtmosWorldRecording recording)
     {
@@ -596,6 +591,7 @@ public sealed partial class AtmosWorld
 
             var start = checkpoint?.Position ??
                         new AtmosTimelinePosition(checked((ulong)TickCount), _lastWorldOperationSequence);
+
             ReplayHistory.ThrowIfInvalidReplay(start, history, target);
             var previous = CaptureCheckpoint();
             long started = Stopwatch.GetTimestamp();
@@ -715,10 +711,9 @@ public sealed partial class AtmosWorld
     ///     <see cref="Gate" /> outside a tick.
     /// </summary>
     /// <remarks>
-    ///     The capture skips the solver-state boundary. A boundary here would record what the solvers did during the
-    ///     ticks of one <see cref="Update" /> call as host edits, because <see cref="Update" /> refreshes the baseline
-    ///     only after its last tick. No host edit can be pending at the end of a tick, so the skip records nothing that
-    ///     a boundary would have.
+    ///     The solvers make the changes after the last baseline, so no solver-state boundary is necessary here.
+    ///     <see cref="Update" /> updates the baseline before event handlers run. If the last tick has no events,
+    ///     it updates the baseline after that tick.
     /// </remarks>
     private void RecordTrailHash()
     {
@@ -765,10 +760,6 @@ public sealed partial class AtmosWorld
     ///     stopped or copied.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         The caller holds <see cref="Gate" /> outside a tick. Does nothing unless a recording is live, since the
-    ///         baseline hashes only matter to a recording and every way into one refreshes them first.
-    ///     </para>
     ///     <para>
     ///         An edit is recorded here rather than when it happened, so it can land after other operations from the
     ///         same idle window. That is safe only because no external operation reads class solver or component state.

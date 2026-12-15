@@ -8,14 +8,9 @@ namespace Numos.API;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Get one from <see cref="AtmosWorldSolverContext.Random" /> inside a stage. The generator stores nothing
-///         outside the struct, so a replay or a restored world draws the same numbers without a checkpoint entry. The
-///         same seed, tick, stage name, and stream always give the same sequence. A stage that draws for many voxels
-///         or decisions in one tick gives each one its own stream.
-///     </para>
-///     <para>
-///         Every member uses integer arithmetic, and the float results are exact conversions of integers, so the
-///         sequence is the same on every platform and runtime.
+///         Get one from <see cref="AtmosWorldSolverContext.Random" /> in a stage. The same seed, tick, stage name, and
+///         stream always give the same sequence, on all platforms. A stage that gets random numbers for many voxels or
+///         decisions in one tick gives each one its own stream.
 ///     </para>
 ///     <para>
 ///         The struct is mutable: each draw advances it. A copy continues from the same position as the original, so
@@ -51,8 +46,6 @@ public struct AtmosRandom
     /// <param name="stream">The stream number that tells draws in one stage and tick apart.</param>
     /// <remarks>
     ///     Use this to reproduce a stage's draws outside the world, for example in a unit test of the stage's logic.
-    ///     Inputs that differ only in the seed, only in the tick, or only in the stream never give the same start
-    ///     state.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="stageName" /> is <see langword="null" />.</exception>
     public AtmosRandom(ulong seed, long tick, string stageName, ulong stream)
@@ -66,9 +59,6 @@ public struct AtmosRandom
         _state = state;
     }
 
-    /// <summary>
-    ///     Builds a generator from a stage name hash that the caller already computed with <see cref="HashStageName" />.
-    /// </summary>
     internal static AtmosRandom Create(ulong seed, long tick, ulong stageNameHash, ulong stream)
     {
         return new AtmosRandom(StartState(seed, tick, stageNameHash, stream));
@@ -77,9 +67,6 @@ public struct AtmosRandom
     /// <summary>
     ///     Hashes a stage name with FNV-1a 64 over its UTF-8 bytes.
     /// </summary>
-    /// <remarks>
-    ///     The hash depends only on the characters, never on the process, so it is stable across runs and platforms.
-    /// </remarks>
     internal static ulong HashStageName(string name)
     {
         ulong hash = 14695981039346656037UL;
@@ -118,8 +105,8 @@ public struct AtmosRandom
     /// <param name="exclusiveMax">The bound. It must be positive.</param>
     /// <returns>An integer at least 0 and below <paramref name="exclusiveMax" />.</returns>
     /// <remarks>
-    ///     Lemire's multiply-and-reject method keeps the result unbiased. It draws again only when the first draw
-    ///     falls in the biased remainder, which happens with probability below <c>exclusiveMax / 2^32</c>.
+    ///     The result has no bias. A call can draw more than one time, with a probability less than
+    ///     <c>exclusiveMax / 2^32</c>.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="exclusiveMax" /> is zero or negative.</exception>
     public int NextInt32(int exclusiveMax)

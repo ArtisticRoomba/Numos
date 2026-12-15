@@ -8,8 +8,8 @@ namespace Numos.Viewer.Rendering;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         This is the only file in the viewer that uses unsafe code. Raylib-cs exposes <see cref="Mesh" /> with raw
-///         pointers, and <c>UploadMesh</c> reads the CPU arrays through them.
+///         In Raylib-cs, <see cref="Mesh" /> has raw pointers, and <c>UploadMesh</c> reads the CPU arrays
+///         through them.
 ///     </para>
 ///     <para>
 ///         The CPU pointers are cleared after the upload, so <c>UnloadMesh</c> frees only GPU objects. The

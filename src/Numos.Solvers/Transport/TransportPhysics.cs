@@ -10,9 +10,8 @@ namespace Numos.Solvers.Transport;
 ///     Gives the conduction, bulk-flow, and diffusion rules that the Numos transport stages use.
 /// </summary>
 /// <remarks>
-///     Each member is pure. The arithmetic, with the operation order and rounding, is part of each contract.
-///     A custom stage that must have the same transport results as Numos calls these members and receives the
-///     same bits.
+///     A custom stage that must give the same results as the Numos transport stages calls these members. Each member is
+///     pure and always uses the same operation order, so the results are the same bit for bit.
 /// </remarks>
 public static class TransportPhysics
 {
@@ -149,14 +148,16 @@ public static class TransportPhysics
     /// <returns>The face's <c>R/V</c>, in pascals per mole-kelvin (Pa/(mol·K)).</returns>
     /// <remarks>
     ///     <para>
-    ///         Moving <c>Δn</c> moles at temperature <c>T</c> from cell 1 to cell 2 closes their pressure difference by
-    ///         <c>Δn · R · T · (1/V1 + 1/V2)</c>. That is <c>Δn · T</c> times twice the mean of the two <c>R/V</c>,
-    ///         so a coefficient of 0.5 in <see cref="BulkFlowMoles" /> equalizes the pair in one step. The mean of the
-    ///         two <c>R/V</c> is <c>R/V_h</c>, with <c>V_h</c> the harmonic mean of the two volumes.
+    ///         For equal temperatures or equal molar heat capacities, a transfer of <c>Δn</c> moles at temperature
+    ///         <c>T</c> decreases the pressure difference by <c>Δn · R · T · (1/V1 + 1/V2)</c>. That is
+    ///         <c>Δn · T</c> times twice the mean of the two <c>R/V</c>. In exact arithmetic, a coefficient of 0.5 in
+    ///         <see cref="BulkFlowMoles" /> then gives equal pressures for an isolated bulk transfer without area or
+    ///         permeability scaling. The mean of the two <c>R/V</c> is <c>R/V_h</c>, where <c>V_h</c> is the harmonic
+    ///         mean of the two volumes.
     ///     </para>
     ///     <para>
-    ///         Two cells with the same <c>R/V</c> get that value back with no rounding error. The result is the same
-    ///         bits in both argument orders.
+    ///         If the sum stays finite and the two cells have the same <c>R/V</c>, the result has that exact value.
+    ///         For finite inputs, the result has the same bits in the two argument orders.
     ///     </para>
     /// </remarks>
     [return: Quantity("pressurePerMoleKelvin")]
@@ -237,12 +238,9 @@ public static class TransportPhysics
     /// <returns>The gas's factor for the face, in [0, 1].</returns>
     /// <remarks>
     ///     <para>
-    ///         Graham's law scales effusion through a small opening by <c>1/√M</c>, and a face is not fully a small
-    ///         opening. The model divides the face's resistance <c>R₀/k</c> into two parts. The open-face part
-    ///         <c>R₀</c> is the same for each gas, and the restriction adds the remaining <c>R₀(1/k − 1)</c>. The
-    ///         model divides only the restriction part by <c>f</c>, so <c>R = R₀ + R₀(1/k − 1)/f</c>, and
-    ///         <c>k_eff = R₀ / R</c>. A narrow crack is almost all restriction and gives approximately <c>f·k</c>.
-    ///         A wide grille gives almost the same factor to each gas.
+    ///         Graham's law applies only to the restricted part of a face. A small crack is almost all restriction and
+    ///         gives approximately <c>f·k</c>. A wide grille gives almost the same factor to each gas. The technical
+    ///         documentation gives the derivation of the formula in "Graham's term".
     ///     </para>
     ///     <para>
     ///         Three conditions have no rounding error in float arithmetic. <c>k = 1</c> gives 1, so an open face

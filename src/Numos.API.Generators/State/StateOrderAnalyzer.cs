@@ -12,32 +12,15 @@ namespace Numos.API.Generators.State;
 /// <remarks>
 ///     <para>
 ///         A restore fills a set or dictionary again in canonical order, and replay decodes a command argument in the
-///         same order. A live instance enumerates in an order that is a result of its history of insertions and
-///         removals. The BCL types do not show that history. So code that enumerates one can run a different branch
-///         after a restore.
+///         same order. A live instance enumerates in the order of its insertions and removals, so code that
+///         enumerates one can run a different branch after a restore.
 ///     </para>
 ///     <para>
-///         The rule is applicable to a <c>[NumosSerialize]</c> field or property of type <c>HashSet&lt;T&gt;</c> or
-///         <c>Dictionary&lt;TKey, TValue&gt;</c>, or of their <c>IReadOnly*</c> interfaces or <c>Frozen*</c> types.
-///         It is not applicable when the attribute gives a codec. The type that declares the member, and its
-///         assembly, are not important. The rule is also applicable to a parameter of one of those types on a
-///         <c>[SolverCommand]</c> method or its <c>Apply{Name}</c>.
-///     </para>
-///     <para>
-///         The analyzer examines each reference on its own. It does not examine where the value of a reference goes
-///         in other code. A sort by the element, or by the key of a dictionary, stops the check when its comparer
-///         cannot rank two different elements equal. LINQ sorts are stable, but such a sort has no ties, so the
-///         restored order cannot change its result. <c>Min</c> and <c>Max</c> obey the same rule, because a tie
-///         makes them return the first of the tied values.
-///     </para>
-///     <para>
-///         The check cannot examine a set or dictionary in a different collection, or a sorted set or dictionary that
-///         a restore must build. So a declaration rule rejects a set or dictionary that is a list or array element, a
-///         set element, or a dictionary value. It also rejects a nullable <c>SortedSet&lt;T&gt;</c> or
-///         <c>SortedDictionary&lt;TKey, TValue&gt;</c>. A last rule gives a warning when a <c>[NumosSerialize]</c>
-///         member gets a <c>SortedSet&lt;string&gt;</c> or a <c>SortedDictionary&lt;string, TValue&gt;</c> without a
-///         comparer. It also gives a warning when a permitted sort sorts strings with the default comparer. In the
-///         two cases, the comparer uses the current culture.
+///         The rule is applicable to <c>[NumosSerialize]</c> members without a codec, and <c>[SolverCommand]</c>
+///         parameters, of the hash set and dictionary types and their read-only and frozen forms. It examines each
+///         reference on its own. A sort by the element or key stops the check when its comparer has no ties, because
+///         the restored order cannot change the result. <c>Min</c> and <c>Max</c> obey the same rule.
+///         <c>docs/using.md</c> gives the declaration rules for the cases that this check cannot examine.
 ///     </para>
 /// </remarks>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

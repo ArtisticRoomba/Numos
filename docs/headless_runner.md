@@ -1,16 +1,14 @@
 # Headless runner
 
 `Numos.Headless` is the viewer without a window. The viewer and the runner both drive one `WorkbenchSession` from
-`Numos.Workbench`. The session owns the project, the timeline, and the replay files. A script can therefore do
-anything a person does in the viewer. It can also read data out of the simulation. Thus an agent or a script can run a
-validation study without a person at the screen.
+`Numos.Workbench`. The session owns the project, the timeline, and the replay files. A script can do anything a person
+does in the viewer, and it can also read data out of the simulation.
 
 The runner speaks newline-delimited JSON (NDJSON). Each nonblank input line is one request. Each request produces one
-compact JSON response on standard output. The session log works like the output shell of a simulation server. The
-runner writes it to standard error and also serves it through the `getLog` operation. You can parse or diff stdout
-directly.
+compact JSON response on standard output. The runner writes the session log to standard error and also serves it
+through the `getLog` operation, so you can parse or diff stdout directly.
 
-This is protocol version 3. It works on a project with a world, several simulations, a timeline, and replay files.
+This is protocol version 3.
 
 ## Running the runner
 
@@ -524,8 +522,8 @@ the default with that member changed. `resetSolverConfig` removes the entry and 
 `configNotFound` for a key that is neither registered nor held.
 
 A gas definition has a `name`, `molarHeatCapacityAtConstantVolume`, `liquidId`, `molarMassKgPerMol`, and optional
-`components`. A component takes the tool default of `NumosToolDefaults.TryCreateGasComponent` for each member the
-object leaves out, the same default as `updateGas`. Gas ids follow insertion order and stay stable. A molar mass of 0
+`components`. A member that a component leaves out takes the default that `describeConfig` lists under
+`gasComponentTypes`. Gas ids follow insertion order and stay stable. A molar mass of 0
 or an omitted one means unknown. Such a gas weighs `ReferenceMolarMass`.
 
 `numos/gas/transport` holds `DiffusionCoefficient` and `ThermalConductivity`. `numos/gas/phase-change` holds
@@ -533,9 +531,8 @@ or an omitted one means unknown. Such a gas weighs `ReferenceMolarMass`.
 as one whose members are all 0.
 
 `updateGas` changes the components of the gas with id `gasId`. `components` has the shape of a gas definition's
-`components`. A key that the gas holds gets the given members. Numos adds a key that the gas does not hold with the
-tool default of `NumosToolDefaults.TryCreateGasComponent`. The key then gets the given members, so `{}` adds the
-default.
+`components`. A key that the gas holds gets the given members. A key that the gas does not hold starts from the
+same defaults and then gets the given members, so `{}` adds the default.
 
 `removeComponents` is an array of keys to remove. The request needs one of the two. A key in both fails with
 `invalidRequest`, and a removed key that the gas does not hold fails with `componentNotFound`. The result has
@@ -585,8 +582,7 @@ a stage the world holds. The built-in stages are catalog solvers. Numos creates 
 hold. It drops a catalog stage that the list omits. A host stage, which the host registered with `Register`, must still
 appear.
 
-A bad list fails with `operationRejected` and changes nothing. A project always records, and the world records a layout
-change, so a replay reproduces it.
+A bad list fails with `operationRejected` and changes nothing.
 
 `applyTransportPreset` replaces `euler-flow` with `advection` at the same position and adds `boundary-flow` after
 `explicit-gas-transport`. The reverse puts one `euler-flow` at the position of the first of the two. `layout` is
@@ -616,8 +612,7 @@ is `negativeX`, `positiveX`, `negativeY`, `positiveY`, `negativeZ`, or `positive
 A class solver marked `[AtmosSolver]` is in the solver catalog once its assembly loads. The runner loads no plugin
 assemblies, so the catalog holds only the solvers compiled into the process that hosts the session. A study can add
 such a solver by name and then read and edit its `[NumosSerialize]` members. The commands also cover the members of
-simulation components. Each edit goes through the session like any other host edit, so the world records it at the
-next tick and a replay reproduces it.
+simulation components. Each edit goes through the session like any other host edit.
 
 | Operation | Request data | Effect |
 | --- | --- | --- |
@@ -647,7 +642,7 @@ and its `value` is summary text, such as `"3 items"` for a collection.
 `value` in a set request is a number, a boolean, a string, or `null`. Numbers parse with the invariant culture, and an
 enum takes one of its names, matched exactly. `null` works only on a nullable member. The result has `changed` and the
 member after the write in `member`. A member marked `[NumosSerialize(HostEditable = false)]` reports `canWrite: false`,
-because the recording boundary does not hash it. Change it through a solver command.
+because a host edit of that member does not survive a replay. Change it through a solver command.
 
 ```json
 {"protocolVersion":3,"id":"add","op":"addSolver","name":"my-mod/fire","before":"gas-reactions"}
@@ -716,8 +711,8 @@ by name, such as `"simulation":"Deck"`.
 `observe` captures a coherent report of one simulation. `result.stateHash` carries the world state hash. The report has
 these parts:
 
-- `tick`, `simulationRate`, `tickRate`, `simulatedTime`, and `simulationChunkCount`. `simulationRate` and `tickRate`
-  both hold the world's tick rate. New scripts read `tickRate`.
+- `tick`, `tickRate`, `simulatedTime`, and `simulationChunkCount`. `tickRate` is the world's tick rate.
+  `simulationRate` holds the same value for older scripts.
 - `config`, in the shape that `getConfig` returns.
 - `solverPipeline` in execution order.
 - `flow`, what `euler-flow` did on its latest run, as `NumosToolDefaults.GetStageDiagnostics` lists it:
@@ -766,49 +761,22 @@ boundaries can remove mass or energy on purpose.
 
 ## Example scripts
 
-[`examples/headless/two-voxel-flow.jsonl`](../examples/headless/two-voxel-flow.jsonl) creates a `2 x 1 x 1` chunk on the
-legacy model. It injects gas into the left voxel and observes the pressure imbalance, 0.05 s of flow, and the result.
+Each script in [`examples/headless`](../examples/headless) runs with `--script`. `Numos.Headless.Tests` runs
+`blocked-faces`, `door-displacement`, `piston`, `pulse`, and `moving-tank` and checks the results in the table.
 
-[`examples/headless/euler-shock-tube.jsonl`](../examples/headless/euler-shock-tube.jsonl) is the Euler counterpart. It
-builds an `8 x 1 x 1` tube of air at 1 m³ per voxel with the left half at twice the pressure of the right. It observes
-the tube after 0.05 s, 0.25 s, and 1 s, so the `flow` block and the per-voxel velocities have something to show.
+| Script | What it shows | Result |
+| --- | --- | --- |
+| [`two-voxel-flow`](../examples/headless/two-voxel-flow.jsonl) | Legacy flow between two voxels after gas goes into the left one. | `observe` before and after 0.05 s of flow. |
+| [`euler-shock-tube`](../examples/headless/euler-shock-tube.jsonl) | An `8 x 1 x 1` Euler tube with the left half at twice the pressure. | The `flow` block and voxel velocities after 0.05 s, 0.25 s, and 1 s. |
+| [`euler-moving-shock`](../examples/headless/euler-moving-shock.jsonl) | A shock in a 400-voxel tube, set up with `velocity` in `editRegion`. | Six exported fields and a schlieren picture at the start and after each of two 0.05 s steps. |
+| [`blocked-faces`](../examples/headless/blocked-faces.jsonl) | A blocked `PosX` face in one row and two voxels with permeability 0.05 in another. | The blocked face holds its pressure difference. The porous strip slows the flow. |
+| [`door-displacement`](../examples/headless/door-displacement.jsonl) | A door voxel that closes and opens ten times with `"displace"`, then ten times with the default delete. | `totalMoles` stays level with `"displace"` and falls with delete. |
+| [`piston`](../examples/headless/piston.jsonl) | One closed voxel squeezed to half its volume with `"compress"`, then released. | 395.85 K and 2.64 times the pressure (the isentrope of air), then back to the start. |
+| [`pulse`](../examples/headless/pulse.jsonl) | One voxel of a 64-voxel tube squeezed for one `euler-flow` run, then reset. | The pressure samples show a wave that leaves the voxel and travels down the tube. |
+| [`moving-tank`](../examples/headless/moving-tank.jsonl) | A 0.6 m³ tank moved along a closed air row with `moveOccupiedVolume`. | Every sample stays at 300 K and 101325 Pa, and the total moles do not change. |
+| [`shock-tube-1d`](../examples/headless/shock-tube-1d.jsonl) | A 2000-voxel tube at 2 atmospheres on the left and 1 on the right, run for 20 s with four probes. | `.npy` slices, a probe CSV, and a pressure PNG in `artifacts/headless/`. |
 
-[`examples/headless/euler-moving-shock.jsonl`](../examples/headless/euler-moving-shock.jsonl) starts a Mach 1.53 shock
-in a 400-voxel air tube. The left quarter holds the post-shock state, with 260 kPa, 393 K, and a gas velocity of 251 m/s
-set by `editRegion`. The script exports six fields, `density`, `schlieren`, and `velocityX` among them. It renders the
-schlieren at the start and after each of two 0.05 s steps.
-
-[`examples/headless/blocked-faces.jsonl`](../examples/headless/blocked-faces.jsonl) builds two air rows on the Euler
-model, separated by a solid row. Each row starts at 2 atmospheres on the left and 1 atmosphere on the right. A blocked
-`PosX` face holds the difference in the bottom row. Two voxels with permeability 0.05 slow the flow in the top row. The
-script samples pressure before and after 0.5 s.
-
-[`examples/headless/door-displacement.jsonl`](../examples/headless/door-displacement.jsonl) builds two rooms of air
-at 1 atmosphere on the Euler model, joined through a one-voxel door in a solid wall. It closes and opens the door ten
-times with `"displacement":"displace"`, ticking 0.05 s after each opening, then ten times with the default delete. The
-`totalMoles` samples stay level through the first ten and fall by about half through the second.
-
-[`examples/headless/piston.jsonl`](../examples/headless/piston.jsonl) holds air at 300 K in a single closed voxel. It
-squeezes the gas into half the voxel with `"compress"`, holds it for 0.5 s, and gives the volume back. The gas reaches
-395.85 K and 2.64 times the pressure, which is the isentrope of air, and returns to 300 K and 101325 Pa.
-
-[`examples/headless/pulse.jsonl`](../examples/headless/pulse.jsonl) squeezes one voxel of a 64-voxel air tube to half
-its volume for one `euler-flow` run, then resets it. The pressure samples every 4 voxels show the wave leave the voxel
-and travel down the tube.
-
-[`examples/headless/moving-tank.jsonl`](../examples/headless/moving-tank.jsonl) moves a tank that fills 0.6 m³ of a
-voxel along a closed air row at 2 m/s, one voxel per 0.5 s. The script places the tank before the air fill, so the
-row starts at 300 K and 101325 Pa. It then moves the tank with `moveOccupiedVolume` and samples the row after each move
-and each 0.5 s of flow. Every sample stays at 300 K and within 0.02 Pa of 101325 Pa, and the `totalMoles` samples sum
-to the same total.
-
-[`examples/headless/shock-tube-1d.jsonl`](../examples/headless/shock-tube-1d.jsonl) builds a 2000-voxel tube with solid
-walls. The left half starts at 2 atmospheres and the right half at 1 atmosphere. The script uses one `editRegion` call
-for each half and runs 20 s with four probes in the tube, sampled every 0.5 s. It writes the pressure and temperature
-slices at 0 s and the pressure, temperature, and mole slices at 20 s as `.npy` files. It also writes the probe CSV and
-a PNG of the pressure. The files go to `artifacts/headless/`.
-
-Load the result in Python:
+Load the `shock-tube-1d` result in Python:
 
 ```python
 import numpy as np
@@ -837,5 +805,5 @@ For a moving shock, fill the shocked region with `clearGas`, `partialPressurePa`
 one `editRegion`. The Euler solver substeps inside each run. Its default `MaxSubstepsPerSecond` can stop a call early
 on a fine grid. If `flow.substepCapEngaged` is set, raise `MaxSubstepsPerSecond` of `numos/euler-flow`.
 
-`editRegion` records one replay operation for the whole box, plus one chunk operation for each chunk that `createChunks`
-creates. A large region therefore adds little to the replay file.
+`editRegion` adds one replay operation for the whole box, plus one for each chunk that `createChunks` creates. A large
+region therefore adds little to the replay file.

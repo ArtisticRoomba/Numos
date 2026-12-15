@@ -68,8 +68,7 @@ public class BoundaryScalingBenchmarks : ScalingBenchmarkBase
     ///     Measures advection, then sorting and gas transfer for its boundary events.
     /// </summary>
     /// <remarks>
-    ///     <c>boundary-flow</c> reads only events that <c>advection</c> wrote in the same tick, so the producer runs
-    ///     in the measurement. Subtract an advection case with the same options to isolate the consumer.
+    ///     To isolate <c>boundary-flow</c>, subtract an <c>advection</c> case with the same options.
     /// </remarks>
     [Benchmark]
     public void Boundary_ChunkScaling_Transient()
@@ -82,8 +81,8 @@ public class BoundaryScalingBenchmarks : ScalingBenchmarkBase
 ///     Measures thermal-edge collection and heat exchange together with the producer stage.
 /// </summary>
 /// <remarks>
-///     <c>thermal-boundary</c> reads only events that <c>thermodynamics</c> wrote in the same tick, so the two stages
-///     run in one world tick. Subtract a <c>thermodynamics</c> case with the same options to isolate the consumer.
+///     The producer stage is <c>thermodynamics</c>. To isolate <c>thermal-boundary</c>, subtract a
+///     <c>thermodynamics</c> case with the same options.
 /// </remarks>
 [BenchmarkCategory("Full", "ThermalBoundaryScaling")]
 public class ThermalBoundaryScalingBenchmarks : ScalingBenchmarkBase

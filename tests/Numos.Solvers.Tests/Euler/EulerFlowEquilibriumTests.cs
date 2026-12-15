@@ -143,9 +143,8 @@ public sealed class EulerFlowEquilibriumTests
         TestContext.Out.WriteLine(
             $"{simulation.GetLastFlowDiagnostics()}; mirror classes={byMirror.Count} worst={worstMirror:E2} speed={worstMirrorSpeed:E2}; " +
             $"permutation classes={byPermutation.Count} worst={worstPermutation:E2} speed={worstPermutationSpeed:E2}; max speed {maxSpeed:F2} m/s");
-        // Measured on x64: mirrors exact, permutations 7.8e-3 on the scalars (1.2e-2 when the order only alternated
-        // between XYZ and ZYX) and 6.7% of the peak speed. With the checkpointed sweep phase both ticks start on XYZ,
-        // which gives 1.3e-2 and 12.4%.
+        // On x64, with the two ticks that start on XYZ, the mirror error was zero. The permutation error was 1.3e-2 on
+        // the scalars and 12.4% of the peak speed.
         Assert.Multiple(() =>
         {
             Assert.That(worstMirror, Is.Zero);

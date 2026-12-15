@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
@@ -38,6 +37,22 @@ namespace Numos.API;
 /// </example>
 public sealed partial class AtmosWorld : IDisposable
 {
+    /// <summary>
+    ///     The tick rate, in ticks per second, that <see cref="AtmosWorld(AtmosConfig, AtmosSolverLayout)" /> and the
+    ///     other constructors without a tick rate give the world.
+    /// </summary>
+    [PublicAPI]
+    public const int DefaultTickRate = 960;
+
+    private const int MinimumTickRate = 20;
+    private const int MaximumTickRate = 100_000;
+
+    /// <summary>
+    ///     The clock that the chunks of each simulation move forward. <see cref="AtmosWorldSolverContext.SleepRevision"
+    ///     /> reads it.
+    /// </summary>
+    [NumosIgnore]
+    internal readonly ChunkLifecycleClock LifecycleClock = new();
     private readonly SortedSet<int> _freeLinkSlots = [];
     private readonly SortedSet<int> _freeSimulationSlots = [];
     private readonly List<LinkSetSlot> _linkSlots = [];
@@ -74,13 +89,6 @@ public sealed partial class AtmosWorld : IDisposable
     private long _simulationCollectionRevision;
 
     /// <summary>
-    ///     The clock that the chunks of each simulation move forward. <see cref="AtmosWorldSolverContext.SleepRevision"
-    ///     /> reads it.
-    /// </summary>
-    [NumosIgnore]
-    internal readonly ChunkLifecycleClock LifecycleClock = new();
-
-    /// <summary>
     ///     Initializes an empty world with the default atmospheric configuration and the default solver layout.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -98,10 +106,7 @@ public sealed partial class AtmosWorld : IDisposable
     /// <summary>
     ///     Initializes an empty world with a detached copy of a physics configuration and the default solver layout.
     /// </summary>
-    /// <param name="config">
-    ///     The editable configuration to copy. Later edits to it do not affect this world until
-    ///     <see cref="SetAtmosConfig" /> is called.
-    /// </param>
+    /// <inheritdoc cref="AtmosWorld(AtmosConfig, AtmosSolverLayout, int)" path="/param[@name='config']" />
     /// <remarks>
     ///     The world starts with <see cref="AtmosSolverLayoutCatalog.Default" />. A solver package registers it.
     /// </remarks>
@@ -203,12 +208,6 @@ public sealed partial class AtmosWorld : IDisposable
         Events = new AtmosWorldEvents(this);
     }
 
-    private static AtmosConfig RequireConfig(AtmosConfig config)
-    {
-        ArgumentNullException.ThrowIfNull(config);
-        return config;
-    }
-
     internal object Gate { get; } = new();
 
     /// <summary>
@@ -279,8 +278,8 @@ public sealed partial class AtmosWorld : IDisposable
     ///     Gets the immutable physics configuration shared by every registered simulation.
     /// </summary>
     /// <remarks>
-    ///     During a tick, it returns the configuration the tick
-    ///     started with. A change made from a solver callback applies when the tick ends.
+    ///     During a tick, it returns the configuration the tick started with. A change made from a solver callback
+    ///     applies when the tick ends.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -301,13 +300,6 @@ public sealed partial class AtmosWorld : IDisposable
     public long TickCount { get; private set; }
 
     /// <summary>
-    ///     The tick rate, in ticks per second, that <see cref="AtmosWorld(AtmosConfig, AtmosSolverLayout)" /> and the
-    ///     other constructors without a tick rate give the world.
-    /// </summary>
-    [PublicAPI]
-    public const int DefaultTickRate = 960;
-
-    /// <summary>
     ///     Gets the number of fixed ticks per second of atmospheric time.
     /// </summary>
     /// <remarks>
@@ -326,34 +318,6 @@ public sealed partial class AtmosWorld : IDisposable
     /// </remarks>
     [PublicAPI]
     public double SimulatedTime => (double)TickCount / TickRate;
-
-    /// <summary>
-    ///     Reports whether a tick rate is one that the constructor accepts.
-    /// </summary>
-    /// <param name="tickRate">The candidate rate, in ticks per second.</param>
-    /// <returns><see langword="true" /> for a multiple of 20 from 20 to 100000.</returns>
-    [PublicAPI]
-    public static bool IsValidTickRate(int tickRate)
-    {
-        return tickRate is >= MinimumTickRate and <= MaximumTickRate && tickRate % MinimumTickRate == 0;
-    }
-
-    /// <summary>
-    ///     Throws unless a tick rate is a multiple of 20 from 20 to 100000.
-    /// </summary>
-    internal static void ValidateTickRate(int tickRate, string parameterName)
-    {
-        if (!IsValidTickRate(tickRate))
-        {
-            throw new ArgumentOutOfRangeException(
-                parameterName,
-                tickRate,
-                $"The tick rate must be a multiple of {MinimumTickRate} from {MinimumTickRate} to {MaximumTickRate}.");
-        }
-    }
-
-    private const int MinimumTickRate = 20;
-    private const int MaximumTickRate = 100_000;
 
     /// <summary>
     ///     Gets the version of authoritative topology most recently applied at a tick boundary.
@@ -384,8 +348,8 @@ public sealed partial class AtmosWorld : IDisposable
     ///     Gets a monotonic revision that changes whenever simulation membership changes.
     /// </summary>
     /// <remarks>
-    ///     Presentation code can compare this value before requesting another detached simulation list.
-    ///     The value is local to this world and is not part of deterministic simulation state.
+    ///     Presentation code can compare this value before it requests a new detached simulation list. Do not compare
+    ///     it between worlds.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -405,9 +369,8 @@ public sealed partial class AtmosWorld : IDisposable
     ///     Gets a monotonic revision that changes whenever a link set or its lifecycle state changes.
     /// </summary>
     /// <remarks>
-    ///     Unlike <see cref="TopologyVersion" />, this revision changes as soon as a mutation is queued.
-    ///     Tools can show pending activation and removal without waiting for a tick.
-    ///     The value is local to this world and is not part of deterministic simulation state.
+    ///     Unlike <see cref="TopologyVersion" />, this revision changes as soon as a mutation is queued. Tools can show
+    ///     pending activation and removal before the next tick. Do not compare it between worlds.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -439,6 +402,85 @@ public sealed partial class AtmosWorld : IDisposable
             }
         }
     }
+
+    // The checkpoint reads world state under the gate CaptureCheckpoint already holds, so these skip the public
+    // accessors' locking and disposal checks.
+
+    /// <summary>
+    ///     The completed tick and highest world operation sequence incorporated by the checkpoint.
+    /// </summary>
+    [NumosSerialize("Position")]
+    internal AtmosTimelinePosition CheckpointPosition => new(checked((ulong)TickCount), _lastWorldOperationSequence);
+
+    /// <summary>
+    ///     The shared immutable physics configuration.
+    /// </summary>
+    [NumosSerialize("Config", Codec = typeof(AtmosConfigSnapshotCodec))]
+    internal AtmosConfigSnapshot CheckpointConfig => _config;
+
+    /// <summary>
+    ///     Every registered simulation in stable simulation-ID order.
+    /// </summary>
+    [NumosSerialize("Simulations")]
+    internal AtmosSimulation[] CheckpointSimulations => _orderedSimulations;
+
+    /// <summary>
+    ///     World solver metadata in deterministic execution order.
+    /// </summary>
+    [NumosSerialize("Solvers")]
+    internal IReadOnlyList<AtmosWorldSolverCheckpoint> SolverCheckpoints => Solvers.CaptureCheckpoints();
+
+    /// <summary>
+    ///     The <c>[NumosSerialize]</c> state of every class solver that has some, in pipeline order.
+    /// </summary>
+    [NumosSerialize("SolverStates")]
+    internal IReadOnlyList<AtmosWorldSolverStateCheckpoint> SolverStateCheckpoints => CaptureSolverStates();
+
+    /// <summary>
+    ///     The generation of every simulation slot, free ones included, so restored identifiers keep their meaning.
+    /// </summary>
+    [NumosSerialize]
+    internal uint[] SimulationGenerations
+    {
+        get
+        {
+            var generations = new uint[_simulationSlots.Count];
+            for (int index = 0; index < generations.Length; index++)
+                generations[index] = _simulationSlots[index].Generation;
+
+            return generations;
+        }
+    }
+
+    /// <summary>
+    ///     Every link-set slot as canonical definitions, free slots and topology waiting for a tick boundary included.
+    /// </summary>
+    /// <remarks>Numos does not save derived sparse indexes. Restore rebuilds them from these slots.</remarks>
+    [NumosSerialize("LinkSlots")]
+    internal IReadOnlyList<AtmosWorldLinkSlotCheckpoint> LinkSlotCheckpoints
+    {
+        get
+        {
+            var slots = new AtmosWorldLinkSlotCheckpoint[_linkSlots.Count];
+            for (int index = 0; index < slots.Length; index++)
+            {
+                var slot = _linkSlots[index];
+                slots[index] = new AtmosWorldLinkSlotCheckpoint(
+                    slot.Generation,
+                    (byte)slot.State,
+                    slot.Kind,
+                    ToDefinitions(slot.Edges));
+            }
+
+            return slots;
+        }
+    }
+
+    /// <summary>
+    ///     Every standalone gas mixture: the pool's pages, volumes, slot generations, and allocation flags.
+    /// </summary>
+    [NumosSerialize("GasMixtures")]
+    internal AtmosGasMixturePoolCheckpoint CheckpointGasMixtures => GasMixtures.CaptureCheckpoint();
 
     /// <summary>
     ///     Disposes each registered simulation and each catalog solver that the world owns, and releases the topology
@@ -489,6 +531,37 @@ public sealed partial class AtmosWorld : IDisposable
         }
 
         AtmosWorldSolverPipeline.DisposeAll(ownedSolvers);
+    }
+
+    private static AtmosConfig RequireConfig(AtmosConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return config;
+    }
+
+    /// <summary>
+    ///     Reports whether a tick rate is one that the constructor accepts.
+    /// </summary>
+    /// <param name="tickRate">The candidate rate, in ticks per second.</param>
+    /// <returns><see langword="true" /> for a multiple of 20 from 20 to 100000.</returns>
+    [PublicAPI]
+    public static bool IsValidTickRate(int tickRate)
+    {
+        return tickRate is >= MinimumTickRate and <= MaximumTickRate && tickRate % MinimumTickRate == 0;
+    }
+
+    /// <summary>
+    ///     Throws unless a tick rate is a multiple of 20 from 20 to 100000.
+    /// </summary>
+    internal static void ValidateTickRate(int tickRate, string parameterName)
+    {
+        if (!IsValidTickRate(tickRate))
+        {
+            throw new ArgumentOutOfRangeException(
+                parameterName,
+                tickRate,
+                $"The tick rate must be a multiple of {MinimumTickRate} from {MinimumTickRate} to {MaximumTickRate}.");
+        }
     }
 
     /// <summary>
@@ -629,10 +702,14 @@ public sealed partial class AtmosWorld : IDisposable
     ///     Applies a detached physics configuration to every simulation at one deterministic boundary.
     /// </summary>
     /// <param name="config">The editable configuration to copy.</param>
-    /// <returns><see langword="true" /> when the canonical configuration changed.</returns>
+    /// <returns>
+    ///     <see langword="true" /> if the configuration is different from the pending request, or from the current
+    ///     configuration if there is no pending request.
+    /// </returns>
     /// <remarks>
-    ///     A call from a solver callback is queued for the next world tick. Other calls take effect immediately for
-    ///     subsequent operations, while a running tick continues to use its captured snapshot.
+    ///     Numos applies a change from a solver callback after the stages of that tick finish and before the tick
+    ///     event handlers run. All stages use the configuration from the start of the tick. Numos applies other calls
+    ///     immediately.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
@@ -952,18 +1029,15 @@ public sealed partial class AtmosWorld : IDisposable
     ///     <para>
     ///         Numos restores each simulation and solver stage that is also in the checkpoint in place, so host
     ///         references and custom solver delegates stay attached. It disposes the simulations that are not in the
-    ///         checkpoint. It makes the missing simulations again with their saved
-    ///         identifiers. The restore resets the elapsed-time accumulator and builds the sparse indexes again from
-    ///         the link slots, which are the primary data. The restore does not change <see cref="Services" />.
+    ///         checkpoint, and makes the missing simulations again with their saved identifiers. The restore does not
+    ///         change <see cref="Services" />.
     ///     </para>
     ///     <para>
     ///         The world uses the solver layout of the checkpoint, so you can restore a checkpoint into a world that
-    ///         runs a different layout. Numos adds each catalog stage (<see cref="AtmosSolverCatalog" />) that is in
-    ///         the checkpoint and
-    ///         not in the world, and restores its saved state into the instance. When the world removed that stage
-    ///         before, the instance is the one that the world kept. When the world did not have the stage before,
-    ///         Numos makes a new instance. Numos removes each catalog stage that is not in the checkpoint and keeps its
-    ///         instance.
+    ///         runs a different layout. Numos adds or removes catalog stages (<see cref="AtmosSolverCatalog" />) to
+    ///         agree with the layout. A catalog stage that the restore adds again is the instance the world kept, so a
+    ///         reference from <see cref="AtmosWorldSolverPipeline.Add{T}" /> continues to operate. The restore discards
+    ///         the fraction of a step that <see cref="Update" /> kept.
     ///     </para>
     ///     <para>
     ///         The host-registered stages must be the same as in the checkpoint, because Numos cannot make a host
@@ -971,10 +1045,10 @@ public sealed partial class AtmosWorld : IDisposable
     ///     </para>
     ///     <para>
     ///         If a failure occurs before Numos installs the state, the world stays as it was. This includes an
-    ///         unknown solver name, a rejected solver state setter, a neighbor selection that throws, and an allocation
-    ///         failure. The stages then contain the same instances as before the call. After Numos installs the state,
-    ///         it calls <see cref="IAtmosWorldSolver.OnRestored" /> on each custom <see cref="IAtmosWorldSolver" />.
-    ///         An exception from it goes to the caller, and the restored state stays installed.
+    ///         unknown solver name, a rejected solver state setter, and a neighbor selection that throws. After Numos
+    ///         installs the state, it calls <see cref="IAtmosWorldSolver.OnRestored" /> on each custom
+    ///         <see cref="IAtmosWorldSolver" />. An exception from it goes to the caller, and the restored state stays
+    ///         installed.
     ///     </para>
     ///     <para>
     ///         Numos restores a class solver or component that has a different state schema in the checkpoint, and
@@ -1013,8 +1087,8 @@ public sealed partial class AtmosWorld : IDisposable
     ///     <para>
     ///         A difference means the type gained, lost, or renamed a wire field, or changed what a field writes, since
     ///         the checkpoint was captured. With <see cref="AtmosSchemaCheck.Tolerant" /> the restore still applies the
-    ///         entry. The generated reader skips fields the type does not know and leaves missing members at their
-    ///         current value. Replay from such a checkpoint can diverge from the history that produced it.
+    ///         entry. The generated reader discards fields that the type does not know, and missing members keep their
+    ///         current value. Replay from such a checkpoint can diverge from the history that made it.
     ///     </para>
     ///     <para>
     ///         An entry with no recorded fingerprint, or a type that the generator did not write, is never reported.
@@ -1075,85 +1149,6 @@ public sealed partial class AtmosWorld : IDisposable
         return schemas.ToList();
     }
 
-    // The checkpoint reads world state under the gate CaptureCheckpoint already holds, so these skip the public
-    // accessors' locking and disposal checks.
-
-    /// <summary>
-    ///     The completed tick and highest world operation sequence incorporated by the checkpoint.
-    /// </summary>
-    [NumosSerialize("Position")]
-    internal AtmosTimelinePosition CheckpointPosition => new(checked((ulong)TickCount), _lastWorldOperationSequence);
-
-    /// <summary>
-    ///     The shared immutable physics configuration.
-    /// </summary>
-    [NumosSerialize("Config", Codec = typeof(AtmosConfigSnapshotCodec))]
-    internal AtmosConfigSnapshot CheckpointConfig => _config;
-
-    /// <summary>
-    ///     Every registered simulation in stable simulation-ID order.
-    /// </summary>
-    [NumosSerialize("Simulations")]
-    internal AtmosSimulation[] CheckpointSimulations => _orderedSimulations;
-
-    /// <summary>
-    ///     World solver metadata in deterministic execution order.
-    /// </summary>
-    [NumosSerialize("Solvers")]
-    internal IReadOnlyList<AtmosWorldSolverCheckpoint> SolverCheckpoints => Solvers.CaptureCheckpoints();
-
-    /// <summary>
-    ///     The <c>[NumosSerialize]</c> state of every class solver that has some, in pipeline order.
-    /// </summary>
-    [NumosSerialize("SolverStates")]
-    internal IReadOnlyList<AtmosWorldSolverStateCheckpoint> SolverStateCheckpoints => CaptureSolverStates();
-
-    /// <summary>
-    ///     The generation of every simulation slot, free ones included, so restored identifiers keep their meaning.
-    /// </summary>
-    [NumosSerialize]
-    internal uint[] SimulationGenerations
-    {
-        get
-        {
-            var generations = new uint[_simulationSlots.Count];
-            for (int index = 0; index < generations.Length; index++)
-                generations[index] = _simulationSlots[index].Generation;
-
-            return generations;
-        }
-    }
-
-    /// <summary>
-    ///     Every link-set slot as canonical definitions, free slots and topology waiting for a tick boundary included.
-    /// </summary>
-    /// <remarks>Numos does not save derived sparse indexes. Restore rebuilds them from these slots.</remarks>
-    [NumosSerialize("LinkSlots")]
-    internal IReadOnlyList<AtmosWorldLinkSlotCheckpoint> LinkSlotCheckpoints
-    {
-        get
-        {
-            var slots = new AtmosWorldLinkSlotCheckpoint[_linkSlots.Count];
-            for (int index = 0; index < slots.Length; index++)
-            {
-                var slot = _linkSlots[index];
-                slots[index] = new AtmosWorldLinkSlotCheckpoint(
-                    slot.Generation,
-                    (byte)slot.State,
-                    slot.Kind,
-                    ToDefinitions(slot.Edges));
-            }
-
-            return slots;
-        }
-    }
-
-    /// <summary>
-    ///     Every standalone gas mixture: the pool's pages, volumes, slot generations, and allocation flags.
-    /// </summary>
-    [NumosSerialize("GasMixtures")]
-    internal AtmosGasMixturePoolCheckpoint CheckpointGasMixtures => GasMixtures.CaptureCheckpoint();
-
     private AtmosWorldSolverStateCheckpoint[] CaptureSolverStates()
     {
         WorldSolverRegistration[] stateful = Solvers.StatefulSteps;
@@ -1172,64 +1167,6 @@ public sealed partial class AtmosWorld : IDisposable
         }
 
         return states;
-    }
-
-    /// <summary>
-    ///     Collects the solver states and components of one restore whose saved schema fingerprint differs from the
-    ///     receiving type's, or throws on the first one when the check is strict.
-    /// </summary>
-    internal sealed class SchemaReport(AtmosSchemaCheck check)
-    {
-        private List<string>? _solvers;
-        private List<string>? _components;
-
-        /// <summary>
-        ///     Gets the fingerprint the generator wrote into <paramref name="target" />'s type, or 0 for a type it did
-        ///     not write.
-        /// </summary>
-        public static ulong FingerprintOf(INumosStateTarget target)
-        {
-            return target is INumosStateSchema schema ? schema.SchemaFingerprint : 0;
-        }
-
-        /// <summary>
-        ///     Compares one entry before its payload is read into <paramref name="target" />.
-        /// </summary>
-        /// <param name="target">The instance the restore writes into.</param>
-        /// <param name="saved">The fingerprint the entry recorded, or 0.</param>
-        /// <param name="name">The solver name or component key to report.</param>
-        /// <param name="component">Whether the entry is a simulation component.</param>
-        /// <exception cref="InvalidOperationException">The check is strict and the fingerprints differ.</exception>
-        public void Check(INumosStateTarget target, ulong saved, string name, bool component)
-        {
-            ulong current = FingerprintOf(target);
-            if (saved == 0 || current == 0 || saved == current)
-                return;
-
-            if (check == AtmosSchemaCheck.Strict)
-            {
-                string owner = component ? "simulation component" : "world solver";
-                throw new InvalidOperationException(
-                    $"The saved state of {owner} '{name}' has another shape than type '{target.GetType().FullName}' " +
-                    $"declares now (saved schema fingerprint 0x{saved:X16}, current 0x{current:X16}). Restore with " +
-                    "AtmosSchemaCheck.Tolerant to read it anyway.");
-            }
-
-            List<string> names = component ? _components ??= [] : _solvers ??= [];
-            if (!names.Contains(name))
-                names.Add(name);
-        }
-
-        /// <summary>
-        ///     Gets the solver names, then the component keys.
-        /// </summary>
-        public IReadOnlyList<string> ToList()
-        {
-            if (_solvers is null && _components is null)
-                return [];
-
-            return Array.AsReadOnly([.. _solvers ?? [], .. _components ?? []]);
-        }
     }
 
     /// <summary>
@@ -1365,10 +1302,10 @@ public sealed partial class AtmosWorld : IDisposable
     ///     <para>
     ///         This is the part of a restore that runs host code. The constructor of a catalog solver, a
     ///         <c>[NumosSerialize]</c> setter, a codec, or a neighbor selection predicate can throw here. The setters
-    ///         write into the world's solver objects, and the selectors must read the restored solver state, so the
-    ///         two cannot run on a copy. The selectors run before Numos
-    ///         installs the grids of the checkpoint. At that time, the world configuration is the previous one, so the
-    ///         rollback reads the previous state with its gas registry.
+    ///         write into the world's solver objects, and the selectors must read the restored solver state, so the two
+    ///         cannot run on a copy. The selectors run before Numos installs the grids of the checkpoint. At that time,
+    ///         the world configuration is the previous one, so the rollback reads the previous state with its gas
+    ///         registry.
     ///     </para>
     ///     <para>
     ///         The layout adds the catalog stages that are in the checkpoint and not in the world. It removes the
@@ -1399,6 +1336,7 @@ public sealed partial class AtmosWorld : IDisposable
                     .ToArray(),
                 checkpoint.Config.GasRegistry,
                 notifyInserted: false);
+
             Solvers.RestoreSchedules(checkpoint.Solvers);
 
             // Validation checked the stages the world kept. The stages the layout just created from the catalog are
@@ -1482,9 +1420,9 @@ public sealed partial class AtmosWorld : IDisposable
 
             _accumulator = accumulator;
 
-            // Only ticks and event handlers can touch solver state while this loop holds the gate. A tick records host
-            // edits only when the previous tick delivered events, because a handler is host code. One refresh after
-            // the last tick sets the baseline the per-tick refreshes would have.
+            // Only ticks and event handlers can change solver state while this loop has the gate lock.
+            // The first tick and each tick after event delivery record host edits. The loop updates the baseline before
+            // handlers run and after the last tick if there were no events for that tick.
             bool recordEdits = true;
             bool baselineStale = false;
             try
@@ -1800,15 +1738,16 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Runs one world tick, or only advances time when no stage is due.
+    ///     Runs one world tick. A tick with no scheduled stages or pending topology changes does no solver work.
     /// </summary>
     /// <param name="recordEdits">
-    ///     Whether to record host edits to stateful solver state first. <see cref="Update" /> passes
-    ///     <see langword="false" /> after its first tick, because nothing but the previous tick can have changed it.
+    ///     <see langword="true" /> to record host edits first. <see cref="Update" /> does this on its first tick and
+    ///     after each tick that delivered events.
     /// </param>
     /// <param name="refreshHashes">
-    ///     Whether to take the solver-state hash baseline when the tick ends. <see cref="Update" /> takes it once
-    ///     after its last tick instead.
+    ///     <see langword="true" /> to update the solver-state hash baseline after the stages run.
+    ///     <see cref="Update" /> updates it before event handlers run. If the last tick has no events, it updates
+    ///     the baseline after that tick.
     /// </param>
     private void TickCore(bool recordEdits = true, bool refreshHashes = true)
     {
@@ -2027,8 +1966,7 @@ public sealed partial class AtmosWorld : IDisposable
 
             if (!seenSolvers.Add(solver.Name))
             {
-                throw new ArgumentException(
-                    $"The world checkpoint lists world solver '{solver.Name}' twice.", nameof(checkpoint));
+                throw new ArgumentException($"The world checkpoint lists world solver '{solver.Name}' twice.", nameof(checkpoint));
             }
         }
 
@@ -2409,9 +2347,8 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Applies a configuration change as <see cref="ApplyConfig" /> does. When the new configuration has a
-    ///     different voxel volume, minimum gas volume, pressure law or heat capacity, this method builds the gas
-    ///     volumes and caches of each grid and the caches of each pooled mixture again from it.
+    ///     Applies a configuration change and uses <see cref="AtmosConfigSnapshot.HasSameDerivedStateRule" /> to
+    ///     determine if Numos must update grid gas volumes and the caches of grids and pooled mixtures.
     /// </summary>
     /// <remarks>
     ///     A checkpoint restore calls <see cref="ApplyConfig" />, not this method. The checkpoint has its own caches,
@@ -3000,6 +2937,64 @@ public sealed partial class AtmosWorld : IDisposable
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    /// <summary>
+    ///     Collects the solver states and components of one restore whose saved schema fingerprint differs from the
+    ///     receiving type's, or throws on the first one when the check is strict.
+    /// </summary>
+    internal sealed class SchemaReport(AtmosSchemaCheck check)
+    {
+        private List<string>? _components;
+        private List<string>? _solvers;
+
+        /// <summary>
+        ///     Gets the fingerprint the generator wrote into <paramref name="target" />'s type, or 0 for a type it did
+        ///     not write.
+        /// </summary>
+        public static ulong FingerprintOf(INumosStateTarget target)
+        {
+            return target is INumosStateSchema schema ? schema.SchemaFingerprint : 0;
+        }
+
+        /// <summary>
+        ///     Compares one entry before its payload is read into <paramref name="target" />.
+        /// </summary>
+        /// <param name="target">The instance the restore writes into.</param>
+        /// <param name="saved">The fingerprint the entry recorded, or 0.</param>
+        /// <param name="name">The solver name or component key to report.</param>
+        /// <param name="component">Whether the entry is a simulation component.</param>
+        /// <exception cref="InvalidOperationException">The check is strict and the fingerprints differ.</exception>
+        public void Check(INumosStateTarget target, ulong saved, string name, bool component)
+        {
+            ulong current = FingerprintOf(target);
+            if (saved == 0 || current == 0 || saved == current)
+                return;
+
+            if (check == AtmosSchemaCheck.Strict)
+            {
+                string owner = component ? "simulation component" : "world solver";
+                throw new InvalidOperationException(
+                    $"The saved state of {owner} '{name}' has another shape than type '{target.GetType().FullName}' " +
+                    $"declares now (saved schema fingerprint 0x{saved:X16}, current 0x{current:X16}). Restore with " +
+                    "AtmosSchemaCheck.Tolerant to read it anyway.");
+            }
+
+            List<string> names = component ? _components ??= [] : _solvers ??= [];
+            if (!names.Contains(name))
+                names.Add(name);
+        }
+
+        /// <summary>
+        ///     Gets the solver names, then the component keys.
+        /// </summary>
+        public IReadOnlyList<string> ToList()
+        {
+            if (_solvers is null && _components is null)
+                return [];
+
+            return Array.AsReadOnly([.. _solvers ?? [], .. _components ?? []]);
+        }
     }
 
     private readonly record struct SimulationSlot(AtmosSimulation? Simulation, uint Generation);

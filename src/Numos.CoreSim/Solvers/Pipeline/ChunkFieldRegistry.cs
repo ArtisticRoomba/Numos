@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Numos.CoreSim.Replay;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
 namespace Numos.CoreSim.Solvers.Pipeline;
@@ -23,8 +22,8 @@ namespace Numos.CoreSim.Solvers.Pipeline;
 /// </remarks>
 internal abstract class ChunkFieldDescriptor
 {
-    private object? _publicHandle;
     private byte[]? _checkpointHeader;
+    private object? _publicHandle;
 
     private protected ChunkFieldDescriptor(
         string key, int slot, bool isPortable, bool captureForRollback, int? fixedLength, bool clearOnSleep,
@@ -44,8 +43,9 @@ internal abstract class ChunkFieldDescriptor
     ///     Gets whether a rollback field of this element type can be written to a portable replay file.
     /// </summary>
     /// <remarks>
-    ///     Only primitives and enums over them qualify: their bytes have no padding, and swapping each element's bytes
-    ///     converts them to little-endian. Structs are left out, since their layout and padding aren't pinned.
+    ///     The writer accepts <see cref="bool" />, <see cref="float" />, <see cref="double" />, and
+    ///     <see cref="Half" />. It also accepts signed and unsigned integers of 8, 16, 32, and 64 bits, and enums
+    ///     with these integer types. They have no padding, so the writer can write each element in little-endian order.
     /// </remarks>
     internal bool IsPortable { get; }
 
@@ -92,15 +92,6 @@ internal abstract class ChunkFieldDescriptor
     internal object? PublicHandle => Volatile.Read(ref _publicHandle);
 
     /// <summary>
-    ///     Publishes a public wrapper unless another thread published one first.
-    /// </summary>
-    /// <returns>The wrapper every caller should use, which may not be <paramref name="handle" />.</returns>
-    internal object GetOrSetPublicHandle(object handle)
-    {
-        return Interlocked.CompareExchange(ref _publicHandle, handle, null) ?? handle;
-    }
-
-    /// <summary>
     ///     Gets the bytes a checkpoint writes for this field before its length: the key, the full name of the element
     ///     type, and the element size.
     /// </summary>
@@ -110,6 +101,15 @@ internal abstract class ChunkFieldDescriptor
     ///     <see cref="IStateSink.WriteString" /> and <see cref="IStateSink.WriteInt32" /> calls.
     /// </remarks>
     internal ReadOnlySpan<byte> CheckpointHeader => Volatile.Read(ref _checkpointHeader) ?? CreateCheckpointHeader();
+
+    /// <summary>
+    ///     Publishes a public wrapper unless another thread published one first.
+    /// </summary>
+    /// <returns>The wrapper every caller should use, which may not be <paramref name="handle" />.</returns>
+    internal object GetOrSetPublicHandle(object handle)
+    {
+        return Interlocked.CompareExchange(ref _publicHandle, handle, null) ?? handle;
+    }
 
     /// <summary>
     ///     Reads <paramref name="length" /> little-endian elements in the encoding of a checkpoint's chunk-field
@@ -169,9 +169,17 @@ internal abstract class ChunkFieldDescriptor
         if (type.IsEnum)
             type = Enum.GetUnderlyingType(type);
 
-        return type == typeof(bool) || type == typeof(byte) || type == typeof(sbyte) ||
-               type == typeof(short) || type == typeof(ushort) || type == typeof(int) || type == typeof(uint) ||
-               type == typeof(long) || type == typeof(ulong) || type == typeof(Half) || type == typeof(float) ||
+        return type == typeof(bool) ||
+               type == typeof(byte) ||
+               type == typeof(sbyte) ||
+               type == typeof(short) ||
+               type == typeof(ushort) ||
+               type == typeof(int) ||
+               type == typeof(uint) ||
+               type == typeof(long) ||
+               type == typeof(ulong) ||
+               type == typeof(Half) ||
+               type == typeof(float) ||
                type == typeof(double);
     }
 
@@ -195,12 +203,20 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
         string key, int slot, bool captureForRollback, int? fixedLength, bool clearOnSleep, bool clearOnVacuum,
         bool clearOnWake)
         : base(
-            key, slot, IsPortableElementType(typeof(T)), captureForRollback, fixedLength, clearOnSleep, clearOnVacuum,
+            key,
+            slot,
+            IsPortableElementType(typeof(T)),
+            captureForRollback,
+            fixedLength,
+            clearOnSleep,
+            clearOnVacuum,
             clearOnWake)
     {
     }
 
     internal override Type ElementType => typeof(T);
+
+    internal override int ElementSize => Unsafe.SizeOf<T>();
 
     internal SolverArrayStorage<T> Allocate(int voxelCount)
     {
@@ -222,8 +238,6 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
     {
         return new SolverArrayStorage<T>(this, ((T[])values).AsSpan().ToArray());
     }
-
-    internal override int ElementSize => Unsafe.SizeOf<T>();
 
     internal override Span<byte> GetOrCreateBytes(AtmosChunk chunk)
     {
@@ -327,7 +341,8 @@ internal static class ChunkFieldRegistry
         {
             if (ByKey.TryGetValue(key, out var existing))
             {
-                if (existing is ChunkFieldDescriptor<T> typed && typed.Matches(captureForRollback, length, clearOnSleep, clearOnVacuum, clearOnWake))
+                if (existing is ChunkFieldDescriptor<T> typed &&
+                    typed.Matches(captureForRollback, length, clearOnSleep, clearOnVacuum, clearOnWake))
                     return typed;
 
                 throw new InvalidOperationException(
@@ -338,7 +353,14 @@ internal static class ChunkFieldRegistry
             int slot = _slotCount;
             Volatile.Write(ref _slotCount, slot + 1);
             var descriptor = new ChunkFieldDescriptor<T>(
-                key, slot, captureForRollback, length, clearOnSleep, clearOnVacuum, clearOnWake);
+                key,
+                slot,
+                captureForRollback,
+                length,
+                clearOnSleep,
+                clearOnVacuum,
+                clearOnWake);
+
             ByKey.Add(key, descriptor);
             if (captureForRollback)
                 AddRollbackField(descriptor);

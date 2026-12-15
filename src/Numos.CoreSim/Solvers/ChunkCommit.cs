@@ -48,14 +48,14 @@ internal sealed class ChunkCommit
     ///     double vector of half the float width, so each float lane widens into one double lane. Tests disable it to
     ///     compare the two paths.
     /// </summary>
-    internal static bool VectorizeSetState = Vector.IsHardwareAccelerated && Vector<float>.Count >= 4 &&
+    internal static bool VectorizeSetState = Vector.IsHardwareAccelerated &&
+                                             Vector<float>.Count >= 4 &&
                                              Vector<double>.Count * 2 == Vector<float>.Count;
-
-    private int _generation;
     private int _bitsChanged;
     private int _cleared;
+
+    private int _generation;
     private CommitCounts _totals;
-    private Mole[]? _zeroRow;
 
     /// <summary>
     ///     The <see cref="AtmosChunk.PressurePerMoleKelvin" /> array of a grid chunk with occupied volume, or
@@ -63,6 +63,7 @@ internal sealed class ChunkCommit
     ///     occupied volume keeps the configured <c>R/V</c> in a register.
     /// </summary>
     private PascalPerMoleKelvin[]? _voxelPressurePerMoleKelvin;
+    private Mole[]? _zeroRow;
 
     /// <summary>
     ///     The chunk of the open writer.
@@ -82,7 +83,7 @@ internal sealed class ChunkCommit
     internal bool IsChecked { get; private set; }
 
     /// <summary>
-    ///     The chunk's channel count when the writer opened. Range calls read this many columns.
+    ///     The chunk's channel count after the caller adds the requested channels. Range calls read this many columns.
     /// </summary>
     internal int ColumnCount { get; private set; }
 
@@ -93,9 +94,8 @@ internal sealed class ChunkCommit
     internal bool OpenedAsleep { get; private set; }
 
     /// <summary>
-    ///     <see langword="true" /> if the chunk was awake and had a sleep request from the current stage when the
-    ///     writer opened. If the writer changed the chunk, the close cancels the request. Thus the chunk does not go to
-    ///     sleep with changes that the stage made after its sleep request.
+    ///     <see langword="true" /> if the chunk was awake and had a pending sleep request when the writer opened.
+    ///     If <see cref="BitsChanged" /> is <see langword="true" />, the writer cancels the request when it closes.
     /// </summary>
     internal bool OpenedWithSleepRequest { get; private set; }
 
@@ -106,16 +106,17 @@ internal sealed class ChunkCommit
     internal bool TracksBits => OpenedAsleep || OpenedWithSleepRequest;
 
     /// <summary>
-    ///     <see langword="true" /> if a gas commit after the writer opened stored a mole quantity or a temperature with
-    ///     different bits.
+    ///     <see langword="true" /> if a commit can queue a wake or cancel a sleep request.
+    ///     The writer uses the chunk state at the time it opened to choose which action to take.
     /// </summary>
     /// <remarks>
-    ///     Only a writer that <see cref="TracksBits" /> monitors it, because only such a writer uses it. The loops
-    ///     compare each stored value with the value that they loaded. A repair, or a commit that leaves a voxel without
-    ///     gas, sets it without a compare. <see cref="ApplyHeat" /> and the heat-only voxels of
-    ///     <see cref="CommitTransfers" /> do not set it, so a heat-only commit does not wake a chunk. If it did, two
-    ///     chunks with a temperature difference across a face can wake each other on each tick. Each transport stage
-    ///     wakes a heated chunk with its own test. <see cref="ClearToVacuum" /> also does not set it.
+    ///     When <see cref="TracksBits" /> is <see langword="true" />, the gas commit loops compare mole quantities
+    ///     and temperatures as bit patterns. The flag also records some repairs and commits that make a voxel
+    ///     a vacuum. A change to an occupied volume sets the flag even in a vacuum.
+    ///     <see cref="ApplyHeat" /> and the heat-only voxels of <see cref="CommitTransfers" /> do not set it, so a
+    ///     heat-only commit cannot cause two chunks with a temperature difference across a face to wake each other.
+    ///     Each transport stage wakes a heated chunk with its own test. <see cref="ClearToVacuum" /> also keeps
+    ///     the flag at its current value.
     /// </remarks>
     internal bool BitsChanged => Volatile.Read(ref _bitsChanged) != 0;
 
@@ -203,17 +204,17 @@ internal sealed class ChunkCommit
     /// <param name="counts">Receives the counts of this call.</param>
     /// <remarks>
     ///     <para>
-///         For each voxel, in this order: the loop ignores a voxel if all of its deltas and its energy are zero. Each
-///         channel, in channel order, gets <c>n + Δn</c> in float. The loop repairs a negative or non-finite value to
-///         0. The channel then adds to <c>Σn</c> and to <c>C = Σ n · Cv</c> in float. A voxel with <c>Σn ≤ 0</c>
-///         becomes vacuum. If not, the loop stores <c>C</c>, then <c>T = T_old + (float)(ΔE / C)</c> when <c>C &gt;
-///         0</c> (the arithmetic of <see cref="GasPhysics.TemperatureAfterHeat" />, with T_old validated) or T_old,
-///         then clears the vacuum flag and stores <c>P = Σn · T · R/V</c>.
+    ///         For each voxel, in this order: the loop ignores a voxel if all of its deltas and its energy are zero. Each
+    ///         channel, in channel order, gets <c>n + Δn</c> in float. The loop repairs a negative or non-finite value to
+    ///         0. The channel then adds to <c>Σn</c> and to <c>C = Σ n · Cv</c> in float. A voxel with <c>Σn ≤ 0</c>
+    ///         becomes vacuum. If not, the loop stores <c>C</c>, then <c>T = T_old + (float)(ΔE / C)</c> when <c>C &gt;
+    ///         0</c> (the arithmetic of <see cref="GasPhysics.TemperatureAfterHeat" />, with T_old validated) or T_old,
+    ///         then clears the vacuum flag and stores <c>P = Σn · T · R/V</c>.
     ///     </para>
     ///     <para>
-///         The gas loop keeps the largest bit pattern of the values it stores, and one compare per voxel sends a voxel
-///         with a bad value to <see cref="RepairMoles" />. The temperature and pressure checks are one compare each.
-///         Each call builds its heat capacity table.
+    ///         The gas loop keeps the largest bit pattern of the values it stores, and one compare per voxel sends a voxel
+    ///         with a bad value to <see cref="RepairMoles" />. The temperature and pressure checks are one compare each.
+    ///         Each call builds its heat capacity table.
     ///     </para>
     ///     <para>
     ///         On a mixture page, <c>R/V</c> is <c>R / V</c> of each cell's own volume. On a grid chunk with occupied
@@ -229,30 +230,56 @@ internal sealed class ChunkCommit
         if (cellVolumes != null)
         {
             ApplyCore<CellPressureCoefficient, ChangesUntracked>(
-                firstActive, endActive, deltas, stride, energy, new CellPressureCoefficient(cellVolumes), out counts);
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                energy,
+                new CellPressureCoefficient(cellVolumes),
+                out counts);
         }
         else if (voxelCoefficients != null && TracksBits)
         {
             ApplyCore<VoxelPressureCoefficient, ChangesTracked>(
-                firstActive, endActive, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                energy,
+                new VoxelPressureCoefficient(voxelCoefficients),
                 out counts);
         }
         else if (voxelCoefficients != null)
         {
             ApplyCore<VoxelPressureCoefficient, ChangesUntracked>(
-                firstActive, endActive, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                energy,
+                new VoxelPressureCoefficient(voxelCoefficients),
                 out counts);
         }
         else if (TracksBits)
         {
             ApplyCore<GridPressureCoefficient, ChangesTracked>(
-                firstActive, endActive, deltas, stride, energy, new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                energy,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
                 out counts);
         }
         else
         {
             ApplyCore<GridPressureCoefficient, ChangesUntracked>(
-                firstActive, endActive, deltas, stride, energy, new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                energy,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
                 out counts);
         }
     }
@@ -326,7 +353,10 @@ internal sealed class ChunkCommit
             if (largestBits >= 0x7F800000u)
             {
                 (totalMoles, totalHeatCapacity) = RepairMoles(
-                    voxelIndex, deltas.Slice(deltaBase, gasCount), heatCapacities, ref counts);
+                    voxelIndex,
+                    deltas.Slice(deltaBase, gasCount),
+                    heatCapacities,
+                    ref counts);
             }
 
             if (totalMoles <= 0f)
@@ -352,7 +382,12 @@ internal sealed class ChunkCommit
                 if (!(temperature > 0f && temperature < float.PositiveInfinity))
                 {
                     temperature = RepairTemperature(
-                        voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
+                        voxelIndex,
+                        oldTemperature,
+                        totalHeatCapacity,
+                        energyDelta,
+                        temperature,
+                        ref counts);
                 }
             }
             else if (energyDelta != 0d)
@@ -402,22 +437,38 @@ internal sealed class ChunkCommit
         if (voxelCoefficients != null && TracksBits)
         {
             ApplyVoxelCore<VoxelPressureCoefficient, ChangesTracked>(
-                voxelIndex, deltas, energyDelta, new VoxelPressureCoefficient(voxelCoefficients), out counts);
+                voxelIndex,
+                deltas,
+                energyDelta,
+                new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
         }
         else if (voxelCoefficients != null)
         {
             ApplyVoxelCore<VoxelPressureCoefficient, ChangesUntracked>(
-                voxelIndex, deltas, energyDelta, new VoxelPressureCoefficient(voxelCoefficients), out counts);
+                voxelIndex,
+                deltas,
+                energyDelta,
+                new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
         }
         else if (TracksBits)
         {
             ApplyVoxelCore<GridPressureCoefficient, ChangesTracked>(
-                voxelIndex, deltas, energyDelta, new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+                voxelIndex,
+                deltas,
+                energyDelta,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
         }
         else
         {
             ApplyVoxelCore<GridPressureCoefficient, ChangesUntracked>(
-                voxelIndex, deltas, energyDelta, new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+                voxelIndex,
+                deltas,
+                energyDelta,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
         }
     }
 
@@ -485,8 +536,7 @@ internal sealed class ChunkCommit
             temperature = oldTemperature + (Kelvin)(energyDelta / totalHeatCapacity);
             if (!(temperature > 0f && temperature < float.PositiveInfinity))
             {
-                temperature = RepairTemperature(
-                    voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
+                temperature = RepairTemperature(voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
             }
         }
         else if (energyDelta != 0d)
@@ -542,19 +592,19 @@ internal sealed class ChunkCommit
     /// <param name="counts">Receives the counts of this call.</param>
     /// <remarks>
     ///     <para>
-///         For each voxel, in this order: the loop ignores a voxel if its heat and all of its deltas are zero. Let
-///         <c>T</c> be the validated previous temperature. Each channel with <c>Δn ≠ 0</c>, in channel order, subtracts
-///         <c>Δn · Cv · T</c> from the heat in double. It then stores <c>n + Δn</c> in float, or 0 when that value is
-///         less than 1e-10 mol. A channel with <c>Δn = 0</c> keeps its stored bits. Each channel adds its quantity to
-///         <c>Σn</c> and to <c>C</c> with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />. A voxel with
-///         <c>Σn ≤ 0</c> becomes vacuum. If not, the loop stores <c>C</c>, then <c>T + (float)(ΔE′ / C)</c> when <c>C
-///         &gt; 0</c> (the arithmetic of <see cref="GasPhysics.TemperatureAfterHeat" />) or <c>T</c>, then clears the
-///         vacuum flag and stores <c>P = Σn · T · R/V</c>.
+    ///         For each voxel, in this order: the loop ignores a voxel if its heat and all of its deltas are zero. Let
+    ///         <c>T</c> be the validated previous temperature. Each channel with <c>Δn ≠ 0</c>, in channel order, subtracts
+    ///         <c>Δn · Cv · T</c> from the heat in double. It then stores <c>n + Δn</c> in float, or 0 when that value is
+    ///         less than 1e-10 mol. A channel with <c>Δn = 0</c> keeps its stored bits. Each channel adds its quantity to
+    ///         <c>Σn</c> and to <c>C</c> with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />. A voxel with
+    ///         <c>Σn ≤ 0</c> becomes vacuum. If not, the loop stores <c>C</c>, then <c>T + (float)(ΔE′ / C)</c> when <c>C
+    ///         &gt; 0</c> (the arithmetic of <see cref="GasPhysics.TemperatureAfterHeat" />) or <c>T</c>, then clears the
+    ///         vacuum flag and stores <c>P = Σn · T · R/V</c>.
     ///     </para>
     ///     <para>
-///         The gas loop stores each result before it examines it. If the snap discards a result, the loop sends the
-///         voxel to <see cref="RepairReaction" /> one time, after the gas loop. That call counts the residue and stores
-///         0. A call or a scratch row inside the gas loop makes the JIT keep the heat sum on the stack.
+    ///         The gas loop stores each result before it examines it. If the snap discards a result, the loop sends the
+    ///         voxel to <see cref="RepairReaction" /> one time, after the gas loop. That call counts the residue and stores
+    ///         0. A call or a scratch row inside the gas loop makes the JIT keep the heat sum on the stack.
     ///     </para>
     /// </remarks>
     internal void React(
@@ -569,32 +619,62 @@ internal sealed class ChunkCommit
         if (cellVolumes != null)
         {
             ReactCore<CellPressureCoefficient, ChangesUntracked>(
-                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
-                new CellPressureCoefficient(cellVolumes), out counts);
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                deltasByGasId,
+                reactionHeat,
+                new CellPressureCoefficient(cellVolumes),
+                out counts);
         }
         else if (voxelCoefficients != null && TracksBits)
         {
             ReactCore<VoxelPressureCoefficient, ChangesTracked>(
-                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
-                new VoxelPressureCoefficient(voxelCoefficients), out counts);
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                deltasByGasId,
+                reactionHeat,
+                new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
         }
         else if (voxelCoefficients != null)
         {
             ReactCore<VoxelPressureCoefficient, ChangesUntracked>(
-                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
-                new VoxelPressureCoefficient(voxelCoefficients), out counts);
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                deltasByGasId,
+                reactionHeat,
+                new VoxelPressureCoefficient(voxelCoefficients),
+                out counts);
         }
         else if (TracksBits)
         {
             ReactCore<GridPressureCoefficient, ChangesTracked>(
-                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
-                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                deltasByGasId,
+                reactionHeat,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
         }
         else
         {
             ReactCore<GridPressureCoefficient, ChangesUntracked>(
-                firstActive, endActive, deltas, stride, deltasByGasId, reactionHeat,
-                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+                firstActive,
+                endActive,
+                deltas,
+                stride,
+                deltasByGasId,
+                reactionHeat,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
         }
     }
 
@@ -624,8 +704,7 @@ internal sealed class ChunkCommit
         for (int gas = 0; gas < columns.Length; gas++)
         {
             int gasId = channels[gas].GasId;
-            columns[gas] = new ReactColumn(
-                deltasByGasId ? gasId : gas, gasLaw.GetMolarHeatCapacityAtConstantVolume(gasId));
+            columns[gas] = new ReactColumn(deltasByGasId ? gasId : gas, gasLaw.GetMolarHeatCapacityAtConstantVolume(gasId));
         }
 
         int written = 0;
@@ -686,7 +765,12 @@ internal sealed class ChunkCommit
             if (snapped || !(totalMoles < float.PositiveInfinity))
             {
                 (totalMoles, totalHeatCapacity, heat, oldTemperature) = RepairReaction(
-                    voxelIndex, voxelDeltas, columns, heat, oldTemperature, ref counts);
+                    voxelIndex,
+                    voxelDeltas,
+                    columns,
+                    heat,
+                    oldTemperature,
+                    ref counts);
             }
 
             if (totalMoles <= 0f)
@@ -705,8 +789,7 @@ internal sealed class ChunkCommit
                 temperature = oldTemperature + (Kelvin)(heat / totalHeatCapacity);
                 if (!(temperature > 0f && temperature < float.PositiveInfinity))
                 {
-                    temperature = RepairTemperature(
-                        voxelIndex, oldTemperature, totalHeatCapacity, heat, temperature, ref counts);
+                    temperature = RepairTemperature(voxelIndex, oldTemperature, totalHeatCapacity, heat, temperature, ref counts);
                 }
             }
             else if (heat != 0d)
@@ -767,11 +850,11 @@ internal sealed class ChunkCommit
     /// </returns>
     /// <remarks>
     ///     <para>
-///         A positive residue counts as <see cref="CommitCounts.TinyMolesSnapped" />. A negative residue counts as
-///         <see cref="CommitCounts.NegativeMoles" /> and the moles that creates. In checked mode, a negative residue of
-///         less than <c>ε · Δn</c> throws. For a negative result, <c>|Δn|</c> is larger than the previous quantity, so
-///         this is the rounding bound <c>-ε · max(n, |Δn|)</c>. A result that is not finite counts as
-///         <see cref="CommitCounts.NonFiniteMoles" />, and checked mode throws for it.
+    ///         A positive residue counts as <see cref="CommitCounts.TinyMolesSnapped" />. A negative residue counts as
+    ///         <see cref="CommitCounts.NegativeMoles" /> and the moles that creates. In checked mode, a negative residue of
+    ///         less than <c>ε · Δn</c> throws. For a negative result, <c>|Δn|</c> is larger than the previous quantity, so
+    ///         this is the rounding bound <c>-ε · max(n, |Δn|)</c>. A result that is not finite counts as
+    ///         <see cref="CommitCounts.NonFiniteMoles" />, and checked mode throws for it.
     ///     </para>
     ///     <para>
     ///         A channel the reaction did not change keeps its bits.
@@ -843,7 +926,8 @@ internal sealed class ChunkCommit
                 {
                     ushort voxelIndex = activeAir[activeIndex];
                     ThrowViolation(
-                        voxelIndex, -1,
+                        voxelIndex,
+                        -1,
                         $"the delta of gas {gasId} is {deltas[index]} mol, but the chunk has no channel for it");
                 }
             }
@@ -871,18 +955,18 @@ internal sealed class ChunkCommit
     /// <param name="counts">Receives the counts of this call.</param>
     /// <remarks>
     ///     <para>
-///         The loop first copies the row of each column into its channel for the full range. Then, for each voxel, in
-///         channel order, each <c>n &gt; 0</c> adds to <c>Σn</c> and <c>C = Σ n · Cv</c> in float and to <c>C64 = Σ
-///         (double)n · Cv</c> in double. A voxel with <c>Σn ≤ 0</c> becomes vacuum. If not, the loop calculates <c>T =
-///         (float)(U / C64)</c>, or uses the stored temperature when <c>U</c> or <c>C64</c> is not usable. It validates
-///         <c>T</c>, stores it with <c>C</c>, clears the vacuum flag, and stores <c>P = Σn · T · R/V</c>. Each voxel of
-///         the range counts as written.
+    ///         The loop first copies the row of each column into its channel for the full range. Then, for each voxel, in
+    ///         channel order, each <c>n &gt; 0</c> adds to <c>Σn</c> and <c>C = Σ n · Cv</c> in float and to <c>C64 = Σ
+    ///         (double)n · Cv</c> in double. A voxel with <c>Σn ≤ 0</c> becomes vacuum. If not, the loop calculates <c>T =
+    ///         (float)(U / C64)</c>, or uses the stored temperature when <c>U</c> or <c>C64</c> is not usable. It validates
+    ///         <c>T</c>, stores it with <c>C</c>, clears the vacuum flag, and stores <c>P = Σn · T · R/V</c>. Each voxel of
+    ///         the range counts as written.
     ///     </para>
     ///     <para>
-///         The vector path takes a full vector of voxels that are contiguous in memory. The scalar path, which repairs
-///         and counts, gets the full vector if one of its voxels changes to vacuum, or has a row value or an energy
-///         that is negative or not finite. A row value of -0 also sends the vector to the scalar path. The two paths
-///         give the same bits.
+    ///         The vector path takes a full vector of voxels that are contiguous in memory. The scalar path, which repairs
+    ///         and counts, gets the full vector if one of its voxels changes to vacuum, or has a row value or an energy
+    ///         that is negative or not finite. A row value of -0 also sends the vector to the scalar path. The two paths
+    ///         give the same bits.
     ///     </para>
     /// </remarks>
     internal void SetState(
@@ -943,21 +1027,36 @@ internal sealed class ChunkCommit
         }
 
         var targets = new StateTargets(
-            columnRows[..gasCount], heatCapacities[..gasCount], internalEnergy, chunk.Temperature.AsSpan(),
-            chunk.TotalHeatCapacity.AsSpan(), chunk.TotalPressure.AsSpan(), chunk.IsVacuum.AsSpan());
+            columnRows[..gasCount],
+            heatCapacities[..gasCount],
+            internalEnergy,
+            chunk.Temperature.AsSpan(),
+            chunk.TotalHeatCapacity.AsSpan(),
+            chunk.TotalPressure.AsSpan(),
+            chunk.IsVacuum.AsSpan());
 
         PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
         if (voxelCoefficients != null)
         {
             SetStateRange(
-                in targets, activeAir, firstActive, endActive, full, new VoxelPressureCoefficient(voxelCoefficients),
+                in targets,
+                activeAir,
+                firstActive,
+                endActive,
+                full,
+                new VoxelPressureCoefficient(voxelCoefficients),
                 ref counts);
         }
         else
         {
             SetStateRange(
-                in targets, activeAir, firstActive, endActive, full,
-                new GridPressureCoefficient(gasLaw.PressurePerMoleKelvin), ref counts);
+                in targets,
+                activeAir,
+                firstActive,
+                endActive,
+                full,
+                new GridPressureCoefficient(gasLaw.PressurePerMoleKelvin),
+                ref counts);
         }
 
         // The method returns rented tables only on the normal path. If an exception occurs, the garbage collector
@@ -982,7 +1081,8 @@ internal sealed class ChunkCommit
     /// <returns>A rented array that holds the temperature at each position of the range.</returns>
     /// <remarks>
     ///     <see cref="SetState" /> copies rows in bulk and stores temperatures one vector at a time, so it cannot
-    ///     compare values when it stores them. A writer on an awake chunk does not call this method.
+    ///     compare values when it stores them. It calls this method only when the writer monitors
+    ///     <see cref="BitsChanged" />.
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private Kelvin[] CompareRowsAndKeepTemperatures(int firstActive, int endActive, ReadOnlySpan<Mole[]> columnRows)
@@ -1109,8 +1209,10 @@ internal sealed class ChunkCommit
         }
 
         Joule64 internalEnergy = targets.Energy[voxelIndex];
-        Kelvin temperature = internalEnergy >= 0d && internalEnergy < double.PositiveInfinity &&
-                             preciseHeatCapacity > 0d && preciseHeatCapacity < double.PositiveInfinity
+        Kelvin temperature = internalEnergy >= 0d &&
+                             internalEnergy < double.PositiveInfinity &&
+                             preciseHeatCapacity > 0d &&
+                             preciseHeatCapacity < double.PositiveInfinity
             ? (float)(internalEnergy / preciseHeatCapacity)
             : RepairEnergy(voxelIndex, internalEnergy, preciseHeatCapacity, targets.Temperature[voxelIndex], ref counts);
 
@@ -1167,6 +1269,7 @@ internal sealed class ChunkCommit
         Vector<PascalPerMoleKelvin> uniformPressurePerMoleKelvin = TCoefficient.IsUniform
             ? new Vector<float>(pressureCoefficient.At((ushort)firstVoxel))
             : default;
+
         int done = 0;
         for (; done + width <= count; done += width)
         {
@@ -1190,10 +1293,12 @@ internal sealed class ChunkCommit
 
                 totalMoles = Vector.ConditionalSelect(held, totalMoles + moles, totalMoles);
                 heatCapacity = Vector.ConditionalSelect(
-                    held, heatCapacity + moles * new Vector<float>(molarHeatCapacity), heatCapacity);
+                    held,
+                    heatCapacity + moles * new Vector<float>(molarHeatCapacity),
+                    heatCapacity);
+
                 preciseLow = Vector.ConditionalSelect(heldLow, preciseLow + molesLow * preciseMolarHeatCapacity, preciseLow);
-                preciseHigh = Vector.ConditionalSelect(
-                    heldHigh, preciseHigh + molesHigh * preciseMolarHeatCapacity, preciseHigh);
+                preciseHigh = Vector.ConditionalSelect(heldHigh, preciseHigh + molesHigh * preciseMolarHeatCapacity, preciseHigh);
             }
 
             Vector<Joule64> internalLow = Vector.LoadUnsafe(ref energy, (nuint)voxel);
@@ -1201,9 +1306,11 @@ internal sealed class ChunkCommit
             Vector<long> usableLow = Vector.GreaterThanOrEqual(internalLow, Vector<double>.Zero) &
                                      Vector.LessThan(internalLow, infinityDouble) &
                                      Vector.GreaterThan(preciseLow, Vector<double>.Zero);
+
             Vector<long> usableHigh = Vector.GreaterThanOrEqual(internalHigh, Vector<double>.Zero) &
                                       Vector.LessThan(internalHigh, infinityDouble) &
                                       Vector.GreaterThan(preciseHigh, Vector<double>.Zero);
+
             // As unsigned bits, +0 through the largest finite float are less than 0x7F800000. -0, negatives,
             // infinities, and NaN are equal to it or more than it, so a -0 also takes the scalar path, which keeps it.
             if (Vector.LessThanOrEqualAny(totalMoles, zero) ||
@@ -1225,6 +1332,7 @@ internal sealed class ChunkCommit
             Vector<PascalPerMoleKelvin> pressurePerMoleKelvin = TCoefficient.IsUniform
                 ? uniformPressurePerMoleKelvin
                 : pressureCoefficient.LoadVector(voxel);
+
             Vector<Pascal> pressure = totalMoles * temperature * pressurePerMoleKelvin;
             if (isChecked && !Vector.LessThanAll(pressure, infinity))
                 ReportPressures(voxel, pressure);
@@ -1331,8 +1439,7 @@ internal sealed class ChunkCommit
             counts.NonFiniteEnergy++;
             if (IsChecked)
             {
-                ThrowViolation(
-                    voxelIndex, -1, $"the internal energy is {internalEnergy} J with C = {heatCapacity} J/K");
+                ThrowViolation(voxelIndex, -1, $"the internal energy is {internalEnergy} J with C = {heatCapacity} J/K");
             }
 
             temperature = storedTemperature;
@@ -1381,7 +1488,8 @@ internal sealed class ChunkCommit
                 if (row[voxelIndex] > 0f)
                 {
                     ThrowViolation(
-                        voxelIndex, -1,
+                        voxelIndex,
+                        -1,
                         $"the row of gas {gasId} holds {row[voxelIndex]} mol, but the chunk has no channel for it");
                 }
             }
@@ -1416,13 +1524,13 @@ internal sealed class ChunkCommit
     /// <param name="counts">Receives the counts of this call.</param>
     /// <remarks>
     ///     <para>
-///         The loop ignores a voxel with zero heat. A voxel that is vacuum, or that has a cached heat capacity that is
-///         not finite and positive, keeps its temperature and counts as discarded heat. Each other voxel gets <c>T =
-///         T_old + (float)(ΔE / C)</c> with the cached <c>C</c> and T_old validated.
+    ///         The loop ignores a voxel with zero heat. A voxel that is vacuum, or that has a cached heat capacity that is
+    ///         not finite and positive, keeps its temperature and counts as discarded heat. Each other voxel gets <c>T =
+    ///         T_old + (float)(ΔE / C)</c> with the cached <c>C</c> and T_old validated.
     ///     </para>
     ///     <para>
-///         The pressure refresh takes each gas channel one time for each block of <see cref="PressureBlockSize" />
-///         voxels, and not one time for each voxel. Each voxel adds its moles in channel order, from zero.
+    ///         The pressure refresh takes each gas channel one time for each block of <see cref="PressureBlockSize" />
+    ///         voxels, and not one time for each voxel. Each voxel adds its moles in channel order, from zero.
     ///     </para>
     /// </remarks>
     internal void ApplyHeat(
@@ -1431,13 +1539,15 @@ internal sealed class ChunkCommit
         PascalPerMoleKelvin[]? voxelCoefficients = _voxelPressurePerMoleKelvin;
         if (voxelCoefficients != null)
         {
-            ApplyHeatCore(
-                firstActive, endActive, heatByVoxel, new VoxelPressureCoefficient(voxelCoefficients), out counts);
+            ApplyHeatCore(firstActive, endActive, heatByVoxel, new VoxelPressureCoefficient(voxelCoefficients), out counts);
         }
         else
         {
             ApplyHeatCore(
-                firstActive, endActive, heatByVoxel, new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                firstActive,
+                endActive,
+                heatByVoxel,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
                 out counts);
         }
     }
@@ -1513,8 +1623,7 @@ internal sealed class ChunkCommit
                 }
 
                 isVacuum[voxelIndex] = false;
-                Pascal pressure = gasLaw.CalculatePressure(
-                    totals[i], temperatures[voxelIndex], pressureCoefficient.At(voxelIndex));
+                Pascal pressure = gasLaw.CalculatePressure(totals[i], temperatures[voxelIndex], pressureCoefficient.At(voxelIndex));
                 if (!float.IsFinite(pressure))
                     ReportPressure(voxelIndex, pressure);
 
@@ -1584,6 +1693,7 @@ internal sealed class ChunkCommit
         bool changed = field == OccupiedVolumeField.Host
             ? chunk.SetHostOccupiedVolume(voxelIndex, applied)
             : chunk.SetStageOccupiedVolume(voxelIndex, applied);
+
         if (!changed)
             return applied;
 
@@ -1594,7 +1704,8 @@ internal sealed class ChunkCommit
             BitConverter.SingleToInt32Bits(oldGasVolume) != BitConverter.SingleToInt32Bits(newGasVolume))
         {
             // ApplyVoxel counts the voxel itself.
-            if (mode == GasVolumeMode.Delete && newGasVolume < oldGasVolume &&
+            if (mode == GasVolumeMode.Delete &&
+                newGasVolume < oldGasVolume &&
                 RemoveLeavingMoles(voxelIndex, oldGasVolume, newGasVolume))
             {
                 return applied;
@@ -1645,10 +1756,15 @@ internal sealed class ChunkCommit
         Kelvin temperature = FloatMath.IsFinitePositive(storedTemperature)
             ? storedTemperature
             : gasLaw.DefaultTemperatureFallback;
+
         if (compress)
         {
             temperature = GasPhysics.TemperatureAfterVolumeChange(
-                temperature, totalMoles, chunk.TotalHeatCapacity[voxelIndex], oldGasVolume, newGasVolume);
+                temperature,
+                totalMoles,
+                chunk.TotalHeatCapacity[voxelIndex],
+                oldGasVolume,
+                newGasVolume);
         }
 
         chunk.Temperature[voxelIndex] = temperature;
@@ -1679,20 +1795,20 @@ internal sealed class ChunkCommit
     /// <param name="counts">Receives the counts of this call.</param>
     /// <remarks>
     ///     <para>
-///         For a voxel that moves gas, in this order: the loop ignores the voxel if all of its nets and its energy are
-///         zero. Each column with a net <c>Δ ≠ 0</c> stores <c>(float)(n + Δ)</c>, added in double. A column with <c>Δ
-///         = 0</c> keeps its bits, -0 included. The loop repairs a stored value that is negative or not finite to 0 and
-///         counts it. It changes -0 to +0 and does not count it. Then the loop adds <c>Σn</c> and <c>C</c> for each
-///         column with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />. The voxel then gets the
-///         temperature, pressure, and vacuum rules of <see cref="Apply" />.
+    ///         For a voxel that moves gas, in this order: the loop ignores the voxel if all of its nets and its energy are
+    ///         zero. Each column with a net <c>Δ ≠ 0</c> stores <c>(float)(n + Δ)</c>, added in double. A column with <c>Δ
+    ///         = 0</c> keeps its bits, -0 included. The loop repairs a stored value that is negative or not finite to 0 and
+    ///         counts it. It changes -0 to +0 and does not count it. Then the loop adds <c>Σn</c> and <c>C</c> for each
+    ///         column with <see cref="GasPhysics.AddHeatCapacity(float, float, float)" />. The voxel then gets the
+    ///         temperature, pressure, and vacuum rules of <see cref="Apply" />.
     ///     </para>
     ///     <para>
-///         A voxel that only conducts gets the arithmetic of <see cref="ApplyHeat" /> for one voxel: the loop ignores
-///         zero heat, and the cached heat capacity sets the temperature.
+    ///         A voxel that only conducts gets the arithmetic of <see cref="ApplyHeat" /> for one voxel: the loop ignores
+    ///         zero heat, and the cached heat capacity sets the temperature.
     ///     </para>
     ///     <para>
-///         The double sum prevents two rounding steps for a credit and a debit of the same voxel. This is the
-///         arithmetic that a transfer batch uses to commit its records.
+    ///         The double sum prevents two rounding steps for a credit and a debit of the same voxel. This is the
+    ///         arithmetic that a transfer batch uses to commit its records.
     ///     </para>
     /// </remarks>
     internal void CommitTransfers(
@@ -1737,31 +1853,62 @@ internal sealed class ChunkCommit
         if (cellVolumes != null)
         {
             CommitTransfersCore<CellPressureCoefficient, ChangesUntracked, TRows>(
-                rows, voxels, movesGas, deltas, stride, energy, new CellPressureCoefficient(cellVolumes), out counts);
+                rows,
+                voxels,
+                movesGas,
+                deltas,
+                stride,
+                energy,
+                new CellPressureCoefficient(cellVolumes),
+                out counts);
         }
         else if (voxelCoefficients != null && TracksBits)
         {
             CommitTransfersCore<VoxelPressureCoefficient, ChangesTracked, TRows>(
-                rows, voxels, movesGas, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                rows,
+                voxels,
+                movesGas,
+                deltas,
+                stride,
+                energy,
+                new VoxelPressureCoefficient(voxelCoefficients),
                 out counts);
         }
         else if (voxelCoefficients != null)
         {
             CommitTransfersCore<VoxelPressureCoefficient, ChangesUntracked, TRows>(
-                rows, voxels, movesGas, deltas, stride, energy, new VoxelPressureCoefficient(voxelCoefficients),
+                rows,
+                voxels,
+                movesGas,
+                deltas,
+                stride,
+                energy,
+                new VoxelPressureCoefficient(voxelCoefficients),
                 out counts);
         }
         else if (TracksBits)
         {
             CommitTransfersCore<GridPressureCoefficient, ChangesTracked, TRows>(
-                rows, voxels, movesGas, deltas, stride, energy,
-                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+                rows,
+                voxels,
+                movesGas,
+                deltas,
+                stride,
+                energy,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
         }
         else
         {
             CommitTransfersCore<GridPressureCoefficient, ChangesUntracked, TRows>(
-                rows, voxels, movesGas, deltas, stride, energy,
-                new GridPressureCoefficient(Config.PressurePerMoleKelvin), out counts);
+                rows,
+                voxels,
+                movesGas,
+                deltas,
+                stride,
+                energy,
+                new GridPressureCoefficient(Config.PressurePerMoleKelvin),
+                out counts);
         }
     }
 
@@ -1843,8 +1990,7 @@ internal sealed class ChunkCommit
                 // sum that rounds to zero gives -0, and the repair stores +0 for it.
                 if (largestBits >= 0x7F800000u)
                 {
-                    (totalMoles, totalHeatCapacity) = RepairTransferMoles(
-                        voxelIndex, voxelDeltas, heatCapacities, ref counts);
+                    (totalMoles, totalHeatCapacity) = RepairTransferMoles(voxelIndex, voxelDeltas, heatCapacities, ref counts);
                 }
 
                 if (totalMoles <= 0f)
@@ -1877,8 +2023,7 @@ internal sealed class ChunkCommit
                 Kelvin heated = oldTemperature + (Kelvin)(energyDelta / totalHeatCapacity);
                 if (!(heated > 0f && heated < float.PositiveInfinity))
                 {
-                    heated = RepairTemperature(
-                        voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, heated, ref counts);
+                    heated = RepairTemperature(voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, heated, ref counts);
                 }
 
                 temperatures[voxelIndex] = heated;
@@ -1908,7 +2053,12 @@ internal sealed class ChunkCommit
                 if (!(temperature > 0f && temperature < float.PositiveInfinity))
                 {
                     temperature = RepairTemperature(
-                        voxelIndex, oldTemperature, totalHeatCapacity, energyDelta, temperature, ref counts);
+                        voxelIndex,
+                        oldTemperature,
+                        totalHeatCapacity,
+                        energyDelta,
+                        temperature,
+                        ref counts);
                 }
             }
             else if (energyDelta != 0d)
@@ -2044,14 +2194,14 @@ internal sealed class ChunkCommit
     /// <returns>The sums, in column order, as the gas loop forms them.</returns>
     /// <remarks>
     ///     <para>
-///         -0 stays, uncounted. A negative value becomes 0 and counts the moles that creates. A value that is not
-///         finite becomes 0. The sums start again from zero in column order. Thus they have the bits that the gas loop
-///         gives when it repairs each value before it adds it.
+    ///         -0 stays, uncounted. A negative value becomes 0 and counts the moles that creates. A value that is not
+    ///         finite becomes 0. The sums start again from zero in column order. Thus they have the bits that the gas loop
+    ///         gives when it repairs each value before it adds it.
     ///     </para>
     ///     <para>
-///         In checked mode, a value that is not finite throws, and so does a negative value below <c>-ε · max(n,
-///         |Δn|)</c>. At that point, the previous quantity <c>n</c> is not available, so the check uses <c>(n + Δn) −
-///         Δn</c> in double. That value is sufficiently accurate for a tolerance.
+    ///         In checked mode, a value that is not finite throws, and so does a negative value below <c>-ε · max(n,
+    ///         |Δn|)</c>. At that point, the previous quantity <c>n</c> is not available, so the check uses <c>(n + Δn) −
+    ///         Δn</c> in double. That value is sufficiently accurate for a tolerance.
     ///     </para>
     /// </remarks>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2124,8 +2274,7 @@ internal sealed class ChunkCommit
         counts.EnergyCreated += (JoulePerKelvin64)heatCapacity * fallbackTemperature + deficit;
         if (IsChecked && deficit > RelativeTolerance * (oldEnergy + Math.Abs(heat)))
         {
-            ThrowViolation(
-                voxelIndex, -1, $"ΔE = {heat} J takes the gas {deficit} J below 0 K (C = {heatCapacity} J/K)");
+            ThrowViolation(voxelIndex, -1, $"ΔE = {heat} J takes the gas {deficit} J below 0 K (C = {heatCapacity} J/K)");
         }
 
         return fallbackTemperature;
@@ -2182,8 +2331,8 @@ internal sealed class ChunkCommit
 }
 
 /// <summary>
-///     Tells a commit loop at compile time if it monitors <see cref="ChunkCommit.BitsChanged" />, so the loop of a
-///     writer on an awake chunk has no compare in it.
+///     Tells a commit loop at compile time if it monitors <see cref="ChunkCommit.BitsChanged" />. The loop compares
+///     values only if the chunk was asleep or had a sleep request when the writer opened.
 /// </summary>
 internal interface IChangeTracking
 {
@@ -2353,8 +2502,8 @@ internal struct RowTable
 internal sealed class ChunkCommitPool
 {
     private readonly Lock _gate = new();
-    private ChunkCommit[] _free = new ChunkCommit[8];
     private int _count;
+    private ChunkCommit[] _free = new ChunkCommit[8];
 
     internal ChunkCommit Rent()
     {

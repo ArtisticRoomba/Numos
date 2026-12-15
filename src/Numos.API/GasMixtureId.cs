@@ -3,21 +3,22 @@ using JetBrains.Annotations;
 namespace Numos.API;
 
 /// <summary>
-///     Identifies one allocation of a slot in a world's mixture pool.
+///     Identifies one standalone <see cref="GasMixture" /> in a world.
 /// </summary>
-/// <param name="Slot">The pool slot.</param>
-/// <param name="Generation">The slot generation of this allocation. It is never zero for an allocation.</param>
+/// <param name="Slot">Part of the identifier. Save it and give it to Numos with no change.</param>
+/// <param name="Generation">
+///     Part of the identifier. Save it and give it to Numos with no change. It is not zero in an identifier that Numos
+///     issued.
+/// </param>
 /// <remarks>
 ///     <para>
-///         The value holds no object reference, so a host can save it with its own entity data. A
-///         <see cref="GasMixture" /> handle does not survive a restore into another world, a load, or a replay. The
-///         identifier does, because the pool reproduces slots and generations exactly. Pass it to
-///         <see cref="AtmosWorld.TryGetGasMixture" /> to get a handle back.
+///         The value contains no object reference, so a host can save it with its own entity data. It continues to
+///         identify the mixture across a restore, a load, and a replay, but only in the world, or the timeline of
+///         worlds, that issued it. Give it to <see cref="AtmosWorld.TryGetGasMixture" /> to get a handle.
 ///     </para>
 ///     <para>
-///         An identifier never names a later mixture in the same slot, because a release advances the generation.
-///         The default value names nothing. Identifiers are meaningful only within the world, or the timeline of
-///         worlds, that issued them.
+///         The identifier of a disposed mixture does not identify a different mixture. The default value identifies no
+///         mixture.
 ///     </para>
 /// </remarks>
 [PublicAPI]

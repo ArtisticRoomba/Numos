@@ -69,8 +69,8 @@ internal sealed partial class AdvectionSolver
     ///         buffers and applies them with <see cref="SpeciesDiffusionKernel.ApplyDeltas" />.
     ///     </para>
     ///     <para>
-    ///         The buffers come from the shared pool for each run. With buffers kept across runs, the stage was
-    ///         approximately 5% slower at 16 workers on one dense chunk.
+    ///         The buffers come from the shared pool for each run. With 16 workers on one dense chunk, buffers kept
+    ///         across runs were approximately 5% slower.
     ///     </para>
     /// </remarks>
     private struct ChunkWorkspace

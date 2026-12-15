@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Magnitudo;
 using Numos.CoreSim;
-using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.API;
@@ -31,31 +30,13 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///         The pipeline's checkpoint metadata is the same as for a delegate registered under the same name.
 ///     </para>
 ///     <para>
-///         Fields marked <c>[NumosSerialize]</c> (the class must be <see langword="partial" />) are the solver's state.
-///         Numos checkpoints, hashes, and saves them. On restore it writes them back into this instance. It records a
-///         change the host makes between ticks as a <see cref="SetAtmosWorldSolverStateOperation" /> at the next tick
-///         or checkpoint, so replay sees it too. Changes <see cref="Solve" /> makes are derived, like any other solver
-///         work, and Numos does not record them. While recording, Numos hashes the marked members twice a tick. That
-///         costs nothing for settings and counters but adds up for a large marked array.
-///     </para>
-///     <para>
-///         A <see langword="partial" /> method marked <see cref="SolverCommandAttribute" /> is a recorded input. A host
-///         call between ticks runs the method's <c>Apply{Name}</c> body and records one
-///         <see cref="InvokeAtmosSolverCommandOperation" />, which replay runs again. If the body throws, the operation
-///         that Numos records is an <see cref="InvokeAtmosSolverCommandThrownOperation" />. Numos does not record the
-///         host calls in the body on their own.
-///     </para>
-///     <para>
-///         Fields marked <c>[NumosScratch]</c> are scratch work. Numos never saves them, and it resets each one after a
-///         checkpoint restore, before <see cref="OnRestored" />. The class must be <see langword="partial" /> for
-///         that too. A class with scratch members and no <c>[NumosSerialize]</c> member has no checkpoint entry.
-///     </para>
-///     <para>
-///         Unmarked fields are invisible to replay. Keep them to references to services, other solvers, and chunk
-///         fields, plus scratch that <see cref="OnRestored" /> resets by hand. A mutable one without a mark is a
-///         build warning (<c>NUMOSSTATE016</c>), even when the class marks nothing. So is a <see langword="readonly" />
-///         array or collection. Per-voxel state belongs in a rollback <see cref="ChunkField{T}" />. Caches rebuilt from
-///         authoritative inputs can live under a <see cref="SolverDataKey{T}" />.
+///         Fields marked <c>[NumosSerialize]</c> are the solver's state. Numos puts them in checkpoints and saves them,
+///         and records a change that the host makes between ticks. Fields marked <c>[NumosScratch]</c> are scratch
+///         work, which Numos resets after a restore, before <see cref="OnRestored" />. A class with one of these marks
+///         must be <see langword="partial" />. Replay does not include a mutable unmarked field, and the build gives a
+///         warning (<c>NUMOSSTATE016</c>). Thus, use unmarked fields only for references to services, other solvers,
+///         and chunk fields. Put per-voxel state in a rollback <see cref="ChunkField{T}" />. A method marked
+///         <see cref="SolverCommandAttribute" /> is a recorded input.
 ///     </para>
 ///     <para>
 ///         Numos does not send the configuration to the solver. Read <see cref="AtmosWorldSolverContext.Config" /> each
@@ -113,40 +94,20 @@ public interface IAtmosWorldSolver
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Numos calls this on every custom class solver, enabled or not, in pipeline order. The call happens once
-    ///         the restored state is fully installed (including every solver's <c>[NumosSerialize]</c> members) and
-    ///         before any replayed tick. The solver's <c>[NumosScratch]</c> members are already reset. That covers
-    ///         <see cref="AtmosWorld.RestoreCheckpoint(AtmosWorldCheckpoint)" />, <see cref="AtmosSimulation.RestoreCheckpoint" />, both
-    ///         <c>ReplayTo</c> methods, and the restore that puts the previous state back after a failed
-    ///         <c>ReplayTo</c>. An instance that a restore created from <see cref="AtmosSolverCatalog" /> gets the call
-    ///         too. One host call can call it more than one time, so make it idempotent.
+    ///         Numos calls this on each class solver, enabled or not, in pipeline order, after a restore installs the
+    ///         state and before the first replayed tick. It also calls it on each catalog stage that a layout inserts.
+    ///         The <c>[NumosSerialize]</c> members of such a stage then contain their constructor state. Numos resets
+    ///         the <c>[NumosScratch]</c> members before the call. One host call can call it more than one time, so make
+    ///         it idempotent.
     ///     </para>
     ///     <para>
-    ///         A timeline seek that continues forward from the current inspection position restores nothing. The seek
-    ///         calls the hook only when a replayed layout operation inserts a catalog stage, as the next paragraph
-    ///         describes.
+    ///         Reset the solver's own transient state here. Do not change world state. A call that changes the solver
+    ///         layout throws <see cref="InvalidOperationException" />, because replay cannot do the change again.
     ///     </para>
     ///     <para>
-    ///         Numos also calls it on each catalog stage that a layout inserts, and also on a new one. That occurs in
-    ///         <see cref="AtmosWorldSolverPipeline.Add{T}" />,
-    ///         <see cref="AtmosWorldSolverPipeline.Add(string, string?, string?, int)" />,
-    ///         <see cref="AtmosWorldSolverPipeline.SetLayout" />,
-    ///         <see cref="AtmosWorldSolverPipeline.ResetToLayout" />,
-    ///         <see cref="AtmosWorldSolverPipeline.ResetToDefaults" />, and a replayed layout operation. The
-    ///         <c>[NumosSerialize]</c> members then hold the state that the instance had immediately after its
-    ///         constructor ran. A live run, a replay in the same world, and a replay in a new world thus make the same
-    ///         calls for the stages that their layout operations insert.
-    ///     </para>
-    ///     <para>
-    ///         The hook resets the solver's own transient state. It must not change world state. A call from the hook
-    ///         that changes the solver layout throws <see cref="InvalidOperationException" />, because replay
-    ///         cannot do the change again.
-    ///     </para>
-    ///     <para>
-    ///         When this method runs, the services and the other solvers stay registered. An exception does not stop
-    ///         the hooks of the solvers later in the pipeline. After every hook has run, the exception goes to the
-    ///         caller of the restore or of the layout call, and the restored state stays installed. When two or more
-    ///         hooks throw, the caller gets one <see cref="AggregateException" /> in pipeline order.
+    ///         An exception does not stop the hooks of the solvers later in the pipeline, and the restored state stays
+    ///         installed. The caller of the restore or of the layout call then gets the exception, or one
+    ///         <see cref="AggregateException" /> in pipeline order when two or more hooks throw.
     ///     </para>
     /// </remarks>
     void OnRestored()
@@ -263,23 +224,6 @@ public sealed class AtmosWorldSolverContext
     }
 
     /// <summary>
-    ///     Points this context at the tick and topology of the next run of its stage.
-    /// </summary>
-    /// <remarks>
-    ///     Each stage keeps one context and binds it on the tick thread before each run. Each other member reads
-    ///     the scope when you call it, so no value from an earlier run stays. A kept context points at a closed
-    ///     scope until its stage runs again, so a use from host code between ticks throws.
-    /// </remarks>
-    internal void Bind(AtmosSolverTickScope solverScope, AtmosWorldNeighborTopology topology)
-    {
-        _solverScope = solverScope;
-
-        // The topology changes only with the links, so most runs do not do the store and its write barrier.
-        if (!ReferenceEquals(Topology, topology))
-            Topology = topology;
-    }
-
-    /// <summary>
     ///     Gets the world executing this callback.
     /// </summary>
     public AtmosWorld World => _solverScope.World;
@@ -324,24 +268,18 @@ public sealed class AtmosWorldSolverContext
     public AtmosConfigSnapshot Config => _solverScope.Config;
 
     /// <summary>
-    ///     Gets simulations in stable registration order.
+    ///     Gets simulations in simulation ID order.
     /// </summary>
     public IReadOnlyList<AtmosSimulation> Simulations => _solverScope.PublicSimulations;
 
     /// <summary>
-    ///     Gets a revision that advances when the <see cref="AtmosSolverChunk.SleepStamp" /> of a chunk advances, when
+    ///     Gets a counter that increases when the <see cref="AtmosSolverChunk.SleepStamp" /> of a chunk increases, when
     ///     a chunk or simulation goes into or out of the world, and at each restore.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         A stage that scans the sleep stamps with <see cref="AtmosSolverChunks.FindSleepStampChanged" /> keeps
-    ///         the revision it last read in scratch state. If the revision does not change, no stamp changed, so the
-    ///         stage does not have to do the scan. A read of the revision costs a few loads, but the scan reads each
-    ///         chunk.
-    ///     </para>
-    ///     <para>
-    ///         The revision only increases. A wake does not advance it.
-    ///     </para>
+    ///     Keep the value you last read in scratch state. If it is the same, no stamp changed, so do not do the
+    ///     <see cref="AtmosSolverChunks.FindSleepStampChanged" /> scan, which reads each chunk. A wake does not change
+    ///     the counter.
     /// </remarks>
     public long SleepRevision => _solverScope.World.LifecycleClock.Revision;
 
@@ -379,6 +317,60 @@ public sealed class AtmosWorldSolverContext
     ///     whenever the callback needs this property.
     /// </remarks>
     public AtmosWorldNeighborTopology Topology { get; private set; }
+
+    /// <summary>
+    ///     Gets lock-free views of the pages that hold the world's standalone <see cref="GasMixture" /> instances, in
+    ///     index order and valid until the tick ends.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         Pages never appear in <see cref="Chunks" />, because cells of a page never neighbor each other and a page
+    ///         index is not a position. A transport solver that walks chunks can ignore mixtures. A solver that keeps
+    ///         per-mixture data reads it here. The view works when the world has no simulation.
+    ///     </para>
+    ///     <para>
+    ///         Like <see cref="Chunks" />, the views never take a lock, so call this once on the callback thread and
+    ///         hand the result to <c>Parallel.For</c> workers.
+    ///     </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The tick has ended.</exception>
+    /// <example>
+    ///     <code>
+    ///     foreach (var page in context.GasMixtures)
+    ///     {
+    ///         Span&lt;float&gt; exposure = page.Get(HeatData.Exposure).AsSpan();
+    ///         for (ushort cell = 0; cell &lt; page.CellCount; cell++)
+    ///         {
+    ///             if (page.IsAllocated(cell))
+    ///                 exposure[cell] += 1f;
+    ///         }
+    ///     }
+    ///     </code>
+    /// </example>
+    public AtmosSolverGasMixtures GasMixtures
+    {
+        get
+        {
+            _solverScope.ThrowIfClosed();
+            return new AtmosSolverGasMixtures(_solverScope);
+        }
+    }
+
+    /// <summary>
+    ///     Points this context at the tick and topology of the next run of its stage.
+    /// </summary>
+    /// <remarks>
+    ///     You must use the context only during the stage callback. Between ticks the context points at a closed
+    ///     scope, so operations that validate the scope throw.
+    /// </remarks>
+    internal void Bind(AtmosSolverTickScope solverScope, AtmosWorldNeighborTopology topology)
+    {
+        _solverScope = solverScope;
+
+        // The topology changes only with the links, so most runs do not do the store and its write barrier.
+        if (!ReferenceEquals(Topology, topology))
+            Topology = topology;
+    }
 
     /// <summary>
     ///     Gets lock-free views of one simulation's chunks for this tick.
@@ -479,44 +471,6 @@ public sealed class AtmosWorldSolverContext
     }
 
     /// <summary>
-    ///     Gets lock-free views of the pages that hold the world's standalone <see cref="GasMixture" /> instances, in
-    ///     index order and valid until the tick ends.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         Pages never appear in <see cref="Chunks" />, because cells of a page never neighbor each other and a page
-    ///         index is not a position. A transport solver that walks chunks can ignore mixtures. A solver that keeps
-    ///         per-mixture data reads it here. The view works when the world has no simulation.
-    ///     </para>
-    ///     <para>
-    ///         Like <see cref="Chunks" />, the views never take a lock, so call this once on the callback thread and
-    ///         hand the result to <c>Parallel.For</c> workers.
-    ///     </para>
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">The tick has ended.</exception>
-    /// <example>
-    ///     <code>
-    ///     foreach (var page in context.GasMixtures)
-    ///     {
-    ///         Span&lt;float&gt; exposure = page.Get(HeatData.Exposure).AsSpan();
-    ///         for (ushort cell = 0; cell &lt; page.CellCount; cell++)
-    ///         {
-    ///             if (page.IsAllocated(cell))
-    ///                 exposure[cell] += 1f;
-    ///         }
-    ///     }
-    ///     </code>
-    /// </example>
-    public AtmosSolverGasMixtures GasMixtures
-    {
-        get
-        {
-            _solverScope.ThrowIfClosed();
-            return new AtmosSolverGasMixtures(_solverScope);
-        }
-    }
-
-    /// <summary>
     ///     Gets a lock-free view of the chunk that contains a world cell.
     /// </summary>
     /// <param name="cell">A cell in any simulation of this world, such as a portal or dock endpoint.</param>
@@ -568,13 +522,13 @@ public sealed class AtmosWorldSolverContext
     ///         nothing.
     ///     </para>
     ///     <para>
+    ///         Events are not simulation state. A stage must not use a handler to change the world, because a
+    ///         <see cref="AtmosEventDelivery.LiveOnly" /> handler does not run during a replay.
+    ///     </para>
+    ///     <para>
     ///         Call it on the callback thread. Handlers see events in emit order, and a worker thread would make that
     ///         order differ from run to run. A parallel stage collects its events per chunk inside the loop. After the
     ///         loop it emits them in grid order.
-    ///     </para>
-    ///     <para>
-    ///         Events are not simulation state. A stage must not rely on a handler to change the world, because a
-    ///         <see cref="AtmosEventDelivery.LiveOnly" /> handler does not run during a replay.
     ///     </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
@@ -610,9 +564,10 @@ public sealed class AtmosWorldSolverContext
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         A commit that changes a sleeping chunk queues its wake, and so does
-    ///         <see cref="AtmosSolverChunk.QueueWake" />. Numos runs the queue when the stage returns. Call this method
-    ///         between two passes of a stage when the later pass must see those chunks awake, for example after an
+    ///         <see cref="AtmosChunkWriter.Complete" /> gives the wake rules for writer commits. Transfer commits
+    ///         and <see cref="AtmosSolverChunk.QueueWake" /> also use the queue. Numos runs it when the stage returns.
+    ///         When the next pass of a stage must read these chunks as awake, call this method between the passes.
+    ///         For example, call it after an
     ///         <see cref="AtmosParallel.Run{TAction}" /> phase whose items commit.
     ///     </para>
     ///     <para>
@@ -628,8 +583,7 @@ public sealed class AtmosWorldSolverContext
     {
         _solverScope.ThrowIfClosed();
         if (!_solverScope.IsSerialTickThread)
-            throw new InvalidOperationException(
-                "Run the queued wakes on the solver callback thread, outside a parallel phase.");
+            throw new InvalidOperationException("Run the queued wakes on the solver callback thread, outside a parallel phase.");
 
         _solverScope.RunQueuedWakes();
     }
@@ -664,8 +618,7 @@ public sealed class AtmosWorldSolverContext
     {
         _solverScope.ThrowIfClosed();
         if (!_solverScope.IsSerialTickThread)
-            throw new InvalidOperationException(
-                "Begin a transfer batch on the solver callback thread, outside a parallel phase.");
+            throw new InvalidOperationException("Begin a transfer batch on the solver callback thread, outside a parallel phase.");
 
         if (overdraw is not (AtmosOverdraw.Fail or AtmosOverdraw.Share))
             throw new ArgumentOutOfRangeException(nameof(overdraw));
@@ -701,8 +654,12 @@ public sealed class AtmosWorldSolverContext
             {
                 int page = slot / AtmosGasMixturePool.PageSize;
                 result = new AtmosTransferCell(
-                    _solverScope, pool.GetPage(page), pool.GetPageVolumes(page), page,
+                    _solverScope,
+                    pool.GetPage(page),
+                    pool.GetPageVolumes(page),
+                    page,
                     (ushort)(slot % AtmosGasMixturePool.PageSize));
+
                 return true;
             }
         }
@@ -736,9 +693,9 @@ public sealed class AtmosWorldSolverContext
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         The same inputs always give the same sequence, so a replay draws what the original run drew. Numos stores
-    ///         nothing, and the generator needs no checkpoint entry. Two calls with the same stream in one tick and
-    ///         stage give the same numbers. Use a different stream for each voxel or decision that must be independent.
+    ///         The same inputs always give the same sequence, so a replay gets the same numbers as the original run.
+    ///         Two calls with the same stream in one tick and stage give the same numbers. Use a different stream for
+    ///         each voxel or decision that must be independent.
     ///     </para>
     ///     <para>
     ///         The call never locks, so worker threads can make it. A parallel stage can then draw per voxel without

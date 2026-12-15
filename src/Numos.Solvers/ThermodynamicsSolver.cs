@@ -17,15 +17,6 @@ namespace Numos.Solvers;
 ///         cells have no neighbors, so they get phase change only. A host that replaces this stage must do the phase
 ///         change of the standalone mixtures in its own stage.
 ///     </para>
-///     <para>
-///         The configured conductance and condensation rate factor apply to one run at the default thermal rate. A run
-///         that comes after more or less time scales them by the number of default intervals in that time.
-///     </para>
-///     <para>
-///         Each simulation runs one parallel phase on its chunks, in the order of
-///         <see cref="AtmosWorldSolverContext.Simulations" />. One more phase includes the mixture pages. A chunk adds
-///         per-voxel parallelism only when its phase has less awake chunks than workers.
-///     </para>
 /// </remarks>
 [AtmosSolver(
     NumosStages.Thermodynamics,

@@ -19,17 +19,9 @@ declares every alias, such as `Kelvin`, `Pascal`, `Mole`, and `Joule64`, and the
 
 `Numos.Solvers` runs the same analyzer with the same catalog, linked in as an `AdditionalFiles` item. It references
 only `Magnitudo.Analyzers`, because `Numos.CoreSim` already brings in `Magnitudo`. The analyzer cannot see the aliases
-of another assembly, so the members that solvers read and write carry attributes:
-
-- `AtmosSolverChunk` and `AtmosSolverGasMixturePage`: each `Temperature`, `Pressure`, and `HeatCapacity` span that the
-  type has, and the spans that `Moles(gasId)` and `ColumnMoles(column)` return. `AtmosSolverGasMixturePage.GetVolume`
-  returns a volume, and its `CellVolumes` span holds volumes.
-- `AtmosChunkWriter` and the transfer types: the energy and heat parameters of every commit and record, and the
-  amounts of `ApplyVoxel`, `GasRows.Interleaved`, and the transfer records.
-- `AtmosConfigSnapshot`: every quantity property, the `MolarHeatCapacitiesAtConstantVolume` span, and the returns and
-  parameters of its per-gas, temperature, and `CalculatePressure` methods.
-- `GasPhysics` and `TransportPhysics`: the returns and parameters of every method.
-- `AtmosWorldSolverContext.DeltaTime`, in seconds.
+of another assembly, so the public members that solvers read and write carry `[Quantity]` or `[ElementQuantity]`.
+These include the `AtmosSolverChunk` spans, the `AtmosChunkWriter` and transfer parameters, `AtmosConfigSnapshot`,
+`GasPhysics`, and `TransportPhysics`.
 
 A solver in `Numos.Solvers` can then pass a span of `Joule64` as a commit's energy with no suppression. Passing
 the wrong quantity is a `QNT002` error. A member without an attribute reads as unknown, so the analyzer cannot catch a

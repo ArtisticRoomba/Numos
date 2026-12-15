@@ -6,9 +6,7 @@ namespace Numos.Solvers;
 /// <remarks>
 ///     <para>
 ///         Numos does not keep the model as a separate value. The stages in the world's solver pipeline set the
-///         model. The world records that stage list, and a checkpoint restore uses it again, so a restored world runs
-///         the model of its checkpoint. <see cref="NumosLayouts.DetectTransportModel" /> reads the model from a stage
-///         list.
+///         model, and <see cref="NumosLayouts.DetectTransportModel" /> reads it from a stage list.
 ///     </para>
 ///     <para>
 ///         Both models share <c>vacuum-cleanup</c>, <c>explicit-gas-transport</c>, <c>thermodynamics</c>,
@@ -16,9 +14,9 @@ namespace Numos.Solvers;
 ///         the stages that carry bulk flow within and between chunks.
 ///     </para>
 ///     <para>
-///         Only <c>euler-flow</c> reads and writes momentum, which it keeps in its own chunk fields. The legacy stages
-///         do not change those fields and do not move momentum with the gas. After a change to legacy, the stored
-///         momentum stays in its voxels, and after a change to Euler, <c>euler-flow</c> continues from it.
+///         Only <c>euler-flow</c> calculates momentum changes from gas flow. A vacuum commit clears the voxel's
+///         momentum in both models. When the host changes the model from legacy to Euler, <c>euler-flow</c> uses the
+///         remaining momentum.
 ///     </para>
 /// </remarks>
 public enum AtmosTransportModel

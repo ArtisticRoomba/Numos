@@ -5,10 +5,6 @@ namespace Numos.CoreSim;
 /// <summary>
 ///     Canonical default values used when constructing an <see cref="AtmosConfig" />.
 /// </summary>
-/// <remarks>
-///     These are model defaults rather than universal physical constants. Consumers can use this class when
-///     resetting individual settings or constructing configuration user interfaces without duplicating literals.
-/// </remarks>
 public static class AtmosConfigDefaults
 {
     /// <summary>

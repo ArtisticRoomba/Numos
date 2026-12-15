@@ -57,6 +57,7 @@ public sealed class PhaseChangeSolverTests
         {
             if (condensedCounts[voxel] >= 2)
                 twoOrMoreCount++;
+
             if (condensedCounts[voxel] >= 3)
                 threeOrMoreCount++;
 
@@ -143,7 +144,7 @@ public sealed class PhaseChangeSolverTests
     /// </summary>
     /// <remarks>
     ///     These ratios are too small to show a double-precision "total minus this gas" in float output. The design of
-    ///     the solver prevents that subtraction, but this test does not show that.
+    ///     the solver prevents that subtraction, but this test does not show it.
     /// </remarks>
     [TestCase(false)]
     [TestCase(true)]
@@ -172,7 +173,9 @@ public sealed class PhaseChangeSolverTests
                 Assert.That(float.IsFinite(actual), Is.True, $"{field} is {actual}");
                 if (Math.Abs((double)expected - actual) > bracket)
                 {
-                    Assert.That(RelativeError(expected, actual), Is.LessThanOrEqualTo(RelativeTolerance),
+                    Assert.That(
+                        RelativeError(expected, actual),
+                        Is.LessThanOrEqualTo(RelativeTolerance),
                         $"{field}: {expected:R} vs {actual:R}");
                 }
             }
@@ -280,8 +283,7 @@ public sealed class PhaseChangeSolverTests
 
         int[] channelGasIds = Enumerable.Range(0, gasCount).ToArray();
         int[] condensingChannels = channelGasIds.Where(channel => channel != gasCount - 2).ToArray();
-        return new Scenario(
-            gases.ToArray(), phaseChanges.ToArray(), channelGasIds, condensingChannels, temperatures, moles);
+        return new Scenario(gases.ToArray(), phaseChanges.ToArray(), channelGasIds, condensingChannels, temperatures, moles);
     }
 
     private static float LogUniform(Random random, double minExponent, double maxExponent)
@@ -335,7 +337,8 @@ public sealed class PhaseChangeSolverTests
     private static void BuildChunk(Scenario scenario, SingleChunkHarness harness)
     {
         harness.Seed(
-            scenario.ChannelGasIds, (voxel, channel) => scenario.Moles[voxel, channel],
+            scenario.ChannelGasIds,
+            (voxel, channel) => scenario.Moles[voxel, channel],
             voxel => scenario.Temperatures[voxel]);
 
         Assert.That(harness.Capture().ChannelGasIds, Is.EqualTo(scenario.ChannelGasIds));
@@ -345,6 +348,8 @@ public sealed class PhaseChangeSolverTests
     ///     Condenses the scenario one gas at a time, each with a configuration where only that gas condenses. It then
     ///     puts the latent heat of every gas on the first temperature of the voxel.
     /// </summary>
+    /// <param name="scenario">The initial gas quantities, temperatures, and phase change data.</param>
+    /// <param name="fullConfig">The configuration with all of the scenario's condensing channels enabled.</param>
     /// <param name="condensedCounts">The number of gases in each voxel that have less moles after the solve.</param>
     /// <remarks>
     ///     A voxel where not more than one gas condenses keeps the oracle's own state. The latent heat of a gas is
@@ -395,7 +400,9 @@ public sealed class PhaseChangeSolverTests
                 totalMoles += moles[voxel];
 
             float temperature = GasPhysics.TemperatureAfterHeat(
-                snapshot.GetValidatedTemp(scenario.Temperatures[voxel]), heatCapacity, latentHeat[voxel],
+                snapshot.GetValidatedTemp(scenario.Temperatures[voxel]),
+                heatCapacity,
+                latentHeat[voxel],
                 snapshot.DefaultTemperatureFallback);
 
             result.Temperature[voxel] = temperature;
@@ -467,9 +474,10 @@ public sealed class PhaseChangeSolverTests
         return Math.Abs((double)expected - actual) / scale;
     }
 
-    /// <param name="Gases">
-    ///     Gas properties indexed by gas ID. <see cref="CreateConfig" /> sets the condensation flags for each
-    ///     configuration.
+    /// <param name="Gases">Gas properties indexed by gas ID.</param>
+    /// <param name="PhaseChanges">
+    ///     Phase change components indexed by gas ID. <see cref="CreateConfig" /> copies them and sets the
+    ///     condensation flags for each configuration.
     /// </param>
     /// <param name="ChannelGasIds">
     ///     The gas ID in each chunk channel, in the order that <see cref="BuildChunk" /> makes the channels.

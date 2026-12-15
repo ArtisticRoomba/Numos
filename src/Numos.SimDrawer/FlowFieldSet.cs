@@ -8,14 +8,10 @@ namespace Numos.SimDrawer;
 ///     Holds the per-chunk density and density gradient arrays for one frame build.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The arrays are derived from the snapshots, so a frame build owns them and drops them when it ends. The set
-///         allocates one array per chunk and one shared padded buffer. It allocates nothing per voxel.
-///     </para>
-///     <para>
-///         The gradient of a chunk reads the six face neighbors. A neighbor snapshot that lacks the gas channels counts
-///         as missing, so the voxel next to it uses a one-sided difference.
-///     </para>
+///     A frame build owns the arrays and discards them when it ends. The set allocates a density array and a gradient
+///     array for each chunk and one shared padded buffer, and nothing for each voxel. The gradient of a chunk reads the
+///     six face neighbors. A neighbor snapshot that does not have the gas channels counts as missing, so the voxel next
+///     to it uses a one-sided difference.
 /// </remarks>
 internal sealed class FlowFieldSet
 {

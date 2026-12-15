@@ -9,23 +9,8 @@ namespace Numos.Solvers.Euler;
 ///     simulation's chunks, and its counters, which the checkpoint includes.
 /// </summary>
 /// <remarks>
-///     <para>
-///         <see cref="EulerFlowSolver" /> keeps one instance and binds it again on each call. The instance keeps one
-///         <see cref="TransportChunk" /> for each chunk incarnation across calls, so a chunk keeps the same instance
-///         while it stays registered. A bind refreshes the solver view of each instance. It builds the position
-///         lookup again only when the chunk set changed.
-///     </para>
-///     <para>
-///         The first bind after <see cref="Forget" /> moves each instance to the new incarnation at the same dense id,
-///         position, and dimensions through <see cref="TransportChunk.Rebind" />. A restore calls
-///         <see cref="Forget" /> through <see cref="EulerFlowSolver.ClearTransientState" />. That method also
-///         discards each cache that the solver keys by instance, so no cache stays after its incarnation. The reuse
-///         prevents one allocation for each chunk on the first call after a restore.
-///     </para>
-///     <para>
-///         All members run on the tick thread, but workers of the call can read <see cref="Chunks" /> and
-///         <see cref="TryGetChunk" />.
-///     </para>
+///     All members run on the tick thread, but workers of the call can read <see cref="Chunks" /> and
+///     <see cref="TryGetChunk" />.
 /// </remarks>
 internal sealed class EulerStageContext
 {
@@ -106,8 +91,9 @@ internal sealed class EulerStageContext
     }
 
     /// <summary>
-    ///     Lets the next bind that has an awake chunk move the chunk instances to new incarnations. A restore replaces
-    ///     each chunk.
+    ///     Lets the next bind that has an awake chunk move each chunk instance to its new incarnation through
+    ///     <see cref="TransportChunk.Rebind" />. The new incarnation has the same dense id, position, and dimensions. A
+    ///     restore replaces each chunk, so <see cref="EulerFlowSolver.ClearTransientState" /> calls this method.
     /// </summary>
     /// <remarks>
     ///     You must discard each cache that uses a <see cref="TransportChunk" /> instance as key before the next bind.

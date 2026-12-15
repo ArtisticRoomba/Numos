@@ -21,35 +21,11 @@ namespace Numos.API;
 ///         As a result, <see cref="ThrowIfStale" /> throws for a handle from a previous batch.
 ///     </para>
 ///     <para>
-///         <see cref="Apply" /> runs these passes for a batch with a lane record:
+///         <see cref="ApplyLanes" /> runs the passes for a batch with a lane record.
 ///     </para>
-///     <list type="number">
-///         <item>
-///             On the tick thread, the engine puts the lanes in order. Then it reserves the range of each lane in the
-///             bucket of each storage that the lane touches, in lane order. The reserved position sets the position of
-///             an entry in its bucket.
-///         </item>
-///         <item>
-///             On the tick thread, the engine opens one internal writer for each bucket, so a different open writer
-///             causes an exception before the engine writes.
-///         </item>
-///         <item>
-///             In parallel for each lane, the engine scales the overdrawn debits and then writes the records into the
-///             reserved ranges. This pass reads moles and does not write to a chunk, so a lane can read all storages.
-///         </item>
-///         <item>
-///             In parallel for each bucket, the engine makes channels, adds the entries together in bucket order, and
-///             commits them. Each item reads and writes only its own storage.
-///         </item>
-///         <item>
-///             On the tick thread, the engine closes the writers in storage order. This calls MarkChanged on each
-///             changed storage, queues the chunk wakes, and adds the counts.
-///         </item>
-///     </list>
 ///     <para>
-///         A batch of direct records only does not use entries. <see cref="DirectTransfers" /> scales the records and
-///         adds them together on the tick thread, and the commits run in parallel for each storage. The result has the
-///         same bits as the passes above.
+///         A batch with only direct records does not use entries. <see cref="ApplyDirect" /> gives the same bits as the
+///         lane passes.
 ///     </para>
 ///     <para>
 ///         Which worker runs which item has no effect on a pass, so the worker count has no effect on the bits.
@@ -321,7 +297,7 @@ internal sealed class TransferEngine
         {
             if (LanesHaveRecords())
             {
-                // The lane passes use the direct records first, because the batch order makes this necessary.
+                // The batch order puts the direct records before all lanes, so they go into the first lane.
                 _directs.CopyTo(_direct);
                 ApplyLanes(scope, ref totals, ref debitsScaled, ref smallestScale);
             }
@@ -355,8 +331,14 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Applies a batch with one or more lane records through the lane passes in the remarks of the class.
+    ///     Applies a batch with one or more lane records.
     /// </summary>
+    /// <remarks>
+    ///     The tick thread puts the lanes in order, reserves their ranges, and opens the writers. Then
+    ///     <see cref="ScatterLane" /> runs in parallel for each lane. It reads moles but writes no chunk, so a lane can
+    ///     read all storages. <see cref="CommitBucket" /> then runs in parallel for each bucket, and reads and writes
+    ///     only its own storage. <see cref="CloseWriters" /> runs last, on the tick thread.
+    /// </remarks>
     private void ApplyLanes(
         AtmosSolverTickScope scope, ref CommitCounts totals, ref int debitsScaled, ref double smallestScale)
     {
@@ -2225,8 +2207,8 @@ internal sealed class DirectTransfers
     ///     <see langword="true" /> if the sum of the debits of a row and gas can be more than the row holds.
     /// </returns>
     /// <remarks>
-    ///     A negative stored amount holds nothing to give, so the method reads it as 0. If held is negative, the share
-    ///     changes the debit into a credit. A gas that the storage does not have has no channel, so it holds 0.
+    ///     The method reads a negative stored amount as 0, for the reason that <see cref="TransferLane" /> gives in its
+    ///     scale step. A gas that the storage does not have has no channel, so the method reads its amount as 0.
     /// </remarks>
     private bool ReadRows(Span<DirectDebits> debits, int stride, AtmosConfigSnapshot config)
     {

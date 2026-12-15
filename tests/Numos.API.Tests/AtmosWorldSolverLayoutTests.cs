@@ -213,8 +213,8 @@ public sealed class AtmosWorldSolverLayoutTests
             }));
     }
 
-    // derived-refresh was a legacy built-in stage that Numos removed. A layout that names it must throw, and the
-    // per-stage setters must report that no such stage exists.
+    // derived-refresh is not a registered stage. A layout that names it must throw, and the per-stage setters must
+    // report that no such stage exists.
     [Test]
     public void RemovedDerivedRefreshStage_IsRejectedByName()
     {
@@ -242,8 +242,8 @@ public sealed class AtmosWorldSolverLayoutTests
         source.CreateSimulation(1, 1, 1);
         var checkpoint = source.CaptureCheckpoint();
 
-        // Renaming the first entry in place stands in for a checkpoint that a build with the derived-refresh stage
-        // wrote.
+        // The test renames the first entry in place to make a checkpoint that names a stage that the catalog does not
+        // have.
         Span<AtmosWorldSolverCheckpoint> solvers = WritableSolvers(checkpoint);
         Assert.That(solvers[0].Kind, Is.EqualTo(AtmosWorldSolverKind.Catalog));
         solvers[0] = solvers[0] with { Name = "derived-refresh" };

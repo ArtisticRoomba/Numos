@@ -17,9 +17,8 @@ namespace Numos.CoreSim.State.Advanced;
 ///         archive section or a state file, already records the payload length.
 ///     </para>
 ///     <para>
-///         Lengths are written as placeholders and patched when the field or object ends, so the value is walked
-///         once. Counts are <see langword="int" />, booleans one byte, floats their raw bits, and strings a byte length
-///         followed by UTF-8.
+///         Counts are <see langword="int" />. A boolean is one byte, a float is its raw bits, and a string is a byte
+///         length followed by UTF-8.
 ///     </para>
 ///     <para>
 ///         <see cref="StateReader" /> reads this format back. Call <see cref="Reset" /> before reusing a sink for another value.

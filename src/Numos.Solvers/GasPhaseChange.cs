@@ -16,9 +16,6 @@ namespace Numos.Solvers;
 ///         <see cref="BoilingPoint" /> and <see cref="MolarEnthalpyOfVaporization" /> are finite and positive. Other
 ///         gases do not condense.
 ///     </para>
-///     <para>
-///         Numos stores the values as given and examines them when the stage builds its table for a configuration.
-///     </para>
 /// </remarks>
 /// <example>
 ///     <code>
@@ -58,8 +55,8 @@ public partial record struct GasPhaseChange
     ///     Molar enthalpy of vaporization, in joules per mole (J/mol).
     /// </summary>
     /// <remarks>
-    ///     The phase-equilibrium model uses this value in the Clausius–Clapeyron equation. The constant-volume energy
-    ///     balance converts it to an approximate internal-energy change, <c>ΔU_vap = ΔH_vap - RT</c>.
+    ///     The phase-equilibrium model uses this value in the Clausius–Clapeyron equation. It also sets the heat that
+    ///     condensation releases.
     /// </remarks>
     [Quantity("molarEnergy")]
     [NumosSerialize]

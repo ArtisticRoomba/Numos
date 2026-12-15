@@ -3,9 +3,7 @@ using Numos.CoreSim;
 namespace Numos.Solvers.GasReactions;
 
 /// <summary>
-///     Per-registered-gas reaction coefficients and rate factors.
-///     Dense, reaction-ID-indexed arrays answer "what does every reaction do to this gas".
-///     A sparse list holds just the reactions that consume it.
+///     Per-registered-gas reaction coefficients and rate factors, in arrays indexed by reaction ID.
 /// </summary>
 internal sealed class GasReactionData(int gasId, string gasName, int reactionCount)
 {
@@ -13,11 +11,9 @@ internal sealed class GasReactionData(int gasId, string gasName, int reactionCou
     internal string GasName { get; } = gasName;
     internal Mole[] Changes { get; } = new Mole[reactionCount];
 
-    // Sparse: only the reactions that take this gas as an input, in reaction-ID order (the order SetChanges is called in).
-    // The material limiter needs to know how much this gas loses and to which reactions.
-    // Walking only those reactions makes its per-gas scan O(reactions that consume the gas) instead of O(reactionCount).
-    // Coefficient is gross consumption (<= 0), independent of any production of the same gas by the same reaction.
-    // The limiter must not net input against output, or it would hide a real overdraw.
+    // This list has the reactions that consume this gas, in reaction-ID order, for the material limiter. The
+    // coefficient is the gross consumption (<= 0). The limiter must not subtract the output from it. If it does, the
+    // limiter cannot find an overdraw.
     internal List<(int ReactionId, float Consumed)> ConsumingReactions { get; } = [];
 
     internal LinearGasReaction.LinearSpeedFactor[][] LinearFactors { get; } = new LinearGasReaction.LinearSpeedFactor[reactionCount][];

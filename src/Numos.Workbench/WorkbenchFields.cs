@@ -218,14 +218,14 @@ public sealed class WorkbenchField
 ///     <para>
 ///         The default registry holds `temperature` (K), `pressure` (Pa), `totalMoles` (mol), `classification`,
 ///         `blockedFaces` (the face mask as a number), `permeability`, and a parametric `moles:&lt;gasId&gt;` (mol) for
-///         each gas. All fields other than `classification` and `gasVolume` read as NaN in solid voxels and missing
-///         chunks.
+///         each gas. All of them except `classification` read as NaN in solid voxels and missing chunks.
 ///         `classification` has no value only for a missing chunk.
 ///     </para>
 ///     <para>
 ///         <see cref="RegisterFlowFields" /> adds `gasVolume` (m³), `density` (kg/m³), `densityGradient` (kg/m⁴),
 ///         `schlieren` (dimensionless), and the velocity fields `velocityX`, `velocityY`, `velocityZ`, and `speed` (m/s). The
-///         `schlieren:&lt;k&gt;` family sets the steepness.
+///         `schlieren:&lt;k&gt;` family sets the steepness. `gasVolume` reads 0 in solid voxels, and the other flow
+///         fields read NaN there.
 ///     </para>
 ///     <para>
 ///         The registry is not thread-safe. Register fields before the first sample.
@@ -346,8 +346,7 @@ public sealed class WorkbenchFieldRegistry
     ///         The velocity comes from
     ///         <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" />.
     ///         A voxel without gas reads as zero. The fields must have the gas channels and the solver arrays of the
-    ///         snapshot. The first read of a snapshot calculates the velocity of the full chunk, and later reads of the
-    ///         same snapshot use it again.
+    ///         snapshot.
     ///     </para>
     /// </remarks>
     public void RegisterFlowFields(Func<AtmosConfig> configProvider)

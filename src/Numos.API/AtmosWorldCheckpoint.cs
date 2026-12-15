@@ -9,15 +9,8 @@ namespace Numos.API;
 ///     Holds detached continuation state for a complete atmospheric world.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Restore targets an existing compatible world, so host-owned simulation objects, solver delegates, and external
-///         integration state stay attached. Derived sparse indexes are rebuilt from the authoritative link-set slots.
-///     </para>
-///     <para>
-///         Generated from the <see cref="NumosSerializeAttribute" /> members of <see cref="AtmosWorld" />, which define
-///         its members, capture, hash, equality, and wire layout. Restoring stays with the world, which has to recreate
-///         and drop simulations and recompile topology in a fixed order.
-///     </para>
+///     A restore goes into an existing compatible world, so host-owned simulation objects, solver delegates, and
+///     external integration state stay attached.
 /// </remarks>
 [NumosSnapshotOf(typeof(AtmosWorld))]
 public sealed partial class AtmosWorldCheckpoint
@@ -26,8 +19,7 @@ public sealed partial class AtmosWorldCheckpoint
     ///     Identifies the in-memory world checkpoint schema.
     /// </summary>
     /// <remarks>
-    ///     The version history of the world and grid checkpoints is in <c>docs/deterministic_replay.md</c>, in the
-    ///     section "Checkpoints store continuation state".
+    ///     <c>docs/deterministic_replay.md</c>, "Versions and when to bump them", says when to increase it.
     /// </remarks>
     public const int CurrentFormatVersion = 20;
 
@@ -36,9 +28,8 @@ public sealed partial class AtmosWorldCheckpoint
     ///     when a maintainer last examined <see cref="CurrentFormatVersion" />.
     /// </summary>
     /// <remarks>
-    ///     A test calculates it again and gives an error when a checkpoint or configuration type changes shape. The
-    ///     state types of solver assemblies are not part of this value.
-    ///     Whoever updates it decides whether the change also moves <see cref="CurrentFormatVersion" />.
+    ///     A test stops with a failure when a checkpoint or configuration type changes shape. The procedure is in
+    ///     <c>docs/deterministic_replay.md</c>.
     /// </remarks>
     internal const ulong SchemaFingerprint = 0x67D7DD38B7464C8DUL;
 
@@ -117,8 +108,7 @@ public sealed partial class AtmosWorldCheckpoint
     /// </summary>
     /// <returns>The checkpoint position and a deterministic non-cryptographic 64-bit digest.</returns>
     /// <remarks>
-    ///     The digest covers the format version and then exactly the state the checkpoint saves, through the same
-    ///     generated walk. Two checkpoints that save the same bytes therefore hash the same.
+    ///     Equal checkpoints give equal digests. The digest is not a serialization format.
     /// </remarks>
     public AtmosWorldStateHash ComputeStateHash()
     {
@@ -146,10 +136,10 @@ public sealed partial class AtmosWorldCheckpoint
     /// </returns>
     /// <remarks>
     ///     <para>
-    ///         The diff walks the same generated state the hash walks, so it covers every hashed field. Simulations match
-    ///         by simulation index, chunks by grid position, and solvers and solver states by name. Simulation components
-    ///         match by simulation index and key. Solver configurations and rollback chunk fields match by key. An item
-    ///         only one side has is one entry. A differing array is one entry, at its first differing element.
+    ///         The diff compares each hashed field. It aligns simulations by simulation index, chunks by grid position,
+    ///         and solvers and solver states by name. It aligns simulation components by simulation index and key, and
+    ///         solver configurations and rollback chunk fields by key. An item that only one side has gives one entry.
+    ///         An array with differences gives one entry, at its first different element.
     ///     </para>
     ///     <para>
     ///         A solver state or component payload has no type in the checkpoint, so its fields print as bytes. Small
@@ -355,10 +345,6 @@ public readonly record struct AtmosSimulationComponentCheckpoint(
 /// <summary>
 ///     Associates one stable world registration with its independent voxel-storage checkpoint.
 /// </summary>
-/// <remarks>
-///     Generated from the <see cref="NumosSerializeAttribute" /> members of <see cref="AtmosSimulation" />. The world
-///     restores simulations itself, since it may have to create or dispose them first.
-/// </remarks>
 [NumosSnapshotOf(typeof(AtmosSimulation))]
 public sealed partial class AtmosWorldSimulationCheckpoint
 {

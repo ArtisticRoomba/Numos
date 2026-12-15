@@ -11,10 +11,6 @@ namespace Numos.CoreSim.State.Advanced;
 ///     codec per field type from <see cref="StateCodecs" />.
 /// </summary>
 /// <typeparam name="T">The value type the codec handles.</typeparam>
-/// <remarks>
-///     Codecs are type-level only (never instantiated) and implemented on structs, so generic code over them is
-///     specialized per codec and the static calls inline.
-/// </remarks>
 public interface IStateCodec<T>
 {
     /// <summary>
@@ -411,11 +407,9 @@ public static class StateCodecs
     ///         index of a gas is its ID.
     ///     </para>
     ///     <para>
-///         The components of a gas are a count, then for each component in ordinal key order its key, its schema
-///         fingerprint, and its state. The codec writes them with keys and not as typed fields, because Numos knows
-///         their types only at run time. The reader finds each key in <see cref="StateReader.GasComponents" />, or in
-///         the registrations of the generated module initializers when the reader has none. It rejects a fingerprint
-///         that is different from the fingerprint of the registered type.
+    ///         The components of a gas are a count, then for each component in ordinal key order its key, its schema
+    ///         fingerprint, and its state. The reader rejects a fingerprint that is different from the fingerprint of
+    ///         the registered type.
     ///     </para>
     /// </remarks>
     public readonly struct GasRegistry : IStateCodec<Numos.CoreSim.GasRegistry>
@@ -744,9 +738,7 @@ public static class StateCodecs
     /// </typeparam>
     /// <remarks>
     ///     The bytes and the hash are the same as those of <see cref="List{TList, T, TCodec}" />. An enum element
-    ///     writes its underlying value in the two codecs, and a read does not examine it against the named members. The
-    ///     generator selects this codec for primitive and enum elements, because per-voxel chunk arrays go through it
-    ///     on each checkpoint hash. Booleans stay on the per-element path, so the stored byte is always 0 or 1.
+    ///     writes its underlying value in the two codecs, and a read does not compare it with the named members.
     /// </remarks>
     public readonly struct UnmanagedList<TList, T, TCodec> : IStateCodec<TList>
         where TList : IReadOnlyList<T>
@@ -843,11 +835,8 @@ public static class StateCodecs
     ///         The sort allocates. That is permitted for configuration data, but not in code that runs each tick.
     ///     </para>
     ///     <para>
-    ///         A <see cref="SortedSet{T}" /> writes the same bytes as all other sets. The data does not hold its
-    ///         comparer, so Numos can use a sorted set only as a non-nullable member that a restore fills in place. The
-    ///         restore copies the elements into the member's own set, which keeps its comparer. The set that
-    ///         <see cref="Read" /> builds uses the order of <typeparamref name="TCodec" />, and it holds the elements
-    ///         only until the restore copies them.
+    ///         A <see cref="SortedSet{T}" /> must be a non-nullable member that a restore fills in place, because the
+    ///         data does not store its comparer.
     ///     </para>
     /// </remarks>
     public readonly struct Set<TSet, T, TCodec> : IStateCodec<TSet>
@@ -945,11 +934,8 @@ public static class StateCodecs
     ///         keys before you hash the dictionary.
     ///     </para>
     ///     <para>
-    ///         A <see cref="SortedDictionary{TKey, TValue}" /> writes the same bytes as all other dictionaries. The
-    ///         data does not hold its comparer, so Numos can use a sorted dictionary only as a non-nullable member that
-    ///         a restore fills in place. The restore copies the entries into the member's own dictionary, which keeps
-    ///         its comparer. The dictionary that <see cref="Read" /> builds uses the order of
-    ///         <typeparamref name="TKeyCodec" />, and it holds the entries only until the restore copies them.
+    ///         A <see cref="SortedDictionary{TKey, TValue}" /> must be a non-nullable member that a restore fills in
+    ///         place, because the data does not store its comparer.
     ///     </para>
     /// </remarks>
     public readonly struct Dictionary<TDictionary, TKey, TKeyCodec, TValue, TValueCodec> : IStateCodec<TDictionary>

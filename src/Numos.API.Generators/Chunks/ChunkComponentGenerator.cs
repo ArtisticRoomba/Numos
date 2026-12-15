@@ -16,16 +16,14 @@ namespace Numos.API.Generators.Chunks;
 ///         registers all fields when the assembly loads.
 ///     </para>
 ///     <para>
-///         The checks of each struct run in the attribute transform. The checks of the keys and the accessor names
-///         must compare all components in the compilation, so they run after <c>Collect</c>. That step runs again when
-///         one of its inputs changes, for example a <c>[ChunkComponent]</c> struct. It does not run again after other
-///         changes. It gives one model with no locations for each component, so the generator writes a file again
-///         only when the output of that component changes.
+///         The checks of each struct run in the attribute transform. The checks of the keys and the accessor names must
+///         compare all components in the compilation, so they run after <c>Collect</c>. That step divides its result as
+///         <see cref="GeneratorOutput{T}" /> tells.
 ///     </para>
 ///     <para>
-///         Quantity aliases are error types in a project that owns a units catalog (see
-///         <see cref="QuantityAliasCatalog" />). Thus the element-type checks for an error type wait until Numos
-///         resolves the declaration against the catalog.
+///         The element-type checks for an error type wait until Numos resolves the declaration against the units
+///         catalog, because a quantity alias is an error type in a project with a units catalog (see
+///         <see cref="QuantityAliasCatalog" />).
 ///     </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]

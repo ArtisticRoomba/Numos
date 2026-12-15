@@ -7,25 +7,22 @@ namespace Numos.Serialization;
 ///     Reads and writes <c>.numos</c> world replay documents without accessing filesystem paths.
 /// </summary>
 /// <remarks>
-///     This owns the container: magic, version, sections, metadata, and read limits. Checkpoint and operation
-///     payloads are encoded by the internal codecs that live next to their types, <c>AtmosWorldReplayCodec</c> in
-///     Numos.API and <c>AtmosReplayCodec</c> in Numos.CoreSim. See
-///     <c>tests/Numos.Serialization.Tests/ReplayWireFormatGoldenTests.cs</c> for the byte-level pin.
+///     <c>docs/deterministic_replay.md</c> gives the file format.
 /// </remarks>
 public static class NumosWorldReplaySerializer
 {
     private const ushort ContainerVersion = 1;
-    // Kind 1 was the single-simulation replay. Readers recognize it only to reject it with a clear message.
+    // Numos does not write content kind 1. Readers reject it with a clear message.
     private const ushort SimulationReplayContentKind = 1;
     private const ushort WorldReplayContentKind = 2;
     private const ushort MetadataSection = 1;
     private const ushort CheckpointSection = 2;
     private const ushort OperationsSection = 3;
-    // Optional, and written only when the recording has hashes, so files without a trail keep their exact bytes.
+    // The serializer writes this section only when the recording has hashes, so files without a hash trail keep the
+    // same bytes.
     private const ushort StateHashesSection = 4;
     private const int StateHashBytes = 3 * sizeof(ulong);
-    // The section is optional. The serializer writes it only when the document has a simulation name, so files
-    // without names keep the same bytes.
+    // The serializer writes this section only when the document has a simulation name.
     private const ushort SimulationNamesSection = 5;
     // The smallest entry is the index (4), the generation (4), and the length prefix of an empty name (4).
     private const int MinSimulationNameEntryBytes = 12;
@@ -43,9 +40,9 @@ public static class NumosWorldReplaySerializer
     ///     contains a key that is not a correct simulation id, or a <see langword="null" /> name.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    ///     The replay contains state that the format cannot encode. Examples are a solver configuration without
-    ///     <c>[NumosSerialize]</c> members, and a rollback chunk field with an element type that is not a primitive or
-    ///     an enum.
+    ///     The format cannot encode some replay state. Examples are a solver configuration that does not implement
+    ///     <see cref="Numos.CoreSim.State.Advanced.INumosState" /> and a rollback chunk field with
+    ///     <see cref="Guid" /> elements.
     /// </exception>
     /// <remarks>
     ///     The serializer writes custom world solvers by name, with their <c>[NumosSerialize]</c> state. Each process
@@ -131,9 +128,8 @@ public static class NumosWorldReplaySerializer
     /// <exception cref="ArgumentNullException"><paramref name="source" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="source" /> is not readable.</exception>
     /// <exception cref="InvalidDataException">
-    ///     The container has an incorrect format or parts that do not agree, or it contains unsupported content. An
-    ///     example is a single-simulation replay from a previous Numos version. A chunk field with a saved element type
-    ///     or length that does not agree with its registration is also an example.
+    ///     The container has an incorrect format or parts that do not agree, or it contains unsupported content. A
+    ///     chunk field with a saved element type or length that does not agree with its registration is an example.
     /// </exception>
     /// <exception cref="NotSupportedException">
     ///     The replay contains host-defined state. Examples are a solver configuration with a key that is not in

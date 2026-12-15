@@ -13,9 +13,9 @@ namespace Numos.CoreSim.Replay;
 ///     <para>
 ///         The payload is a count, then one entry for each array in ordinal key order. Each entry holds the key and the
 ///         full name of the element type. It also holds the element size and count as <c>int32</c>, and then the
-///         elements as one little-endian block. The state hash sees the same bytes. Thus a struct-typed array hashes
-///         its native bytes, but a checkpoint cannot save it. A write of such an array to a sink that is not the hash
-///         or a <see cref="StateTraceSink" /> throws.
+///         elements as one little-endian block. The state hash sees the same bytes for portable element types.
+///         The state hash and <see cref="StateTraceSink" /> also accept bytes from a nonportable array.
+///         The binary writer throws for a nonportable array.
 ///     </para>
 ///     <para>
 ///         The reader maps each key to its registered field. Here, the reader compares the length only with the data.
@@ -128,7 +128,8 @@ internal readonly struct SolverArraysCodec : IStateCodec<IReadOnlyList<AtmosSolv
             }
 
             if (!field.IsPortable)
-                throw new InvalidDataException($"Chunk field '{key}' is registered as {typeName}, which isn't a portable element type.");
+                throw new InvalidDataException(
+                    $"Chunk field '{key}' is registered as {typeName}, which isn't a portable element type.");
 
             if (length < 0)
                 throw new InvalidDataException($"Chunk field '{key}' has a negative length.");

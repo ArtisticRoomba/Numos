@@ -28,19 +28,10 @@ internal static class StateSymbols
         "System.Collections.Generic.LinkedList`1",
     ];
 
-    /// <summary>
-    ///     Gets the <c>[NumosSerialize]</c> on <paramref name="symbol" />, or null.
-    /// </summary>
     public static AttributeData? FindSerialize(ISymbol symbol) => symbol.FindAttribute(SerializeMetadataName);
 
-    /// <summary>
-    ///     Whether <paramref name="symbol" /> has <c>[NumosIgnore]</c>.
-    /// </summary>
     public static bool IsIgnored(ISymbol symbol) => symbol.FindAttribute(IgnoreMetadataName) is not null;
 
-    /// <summary>
-    ///     Whether <paramref name="symbol" /> has <c>[NumosScratch]</c>.
-    /// </summary>
     public static bool IsScratch(ISymbol symbol) => symbol.FindAttribute(ScratchMetadataName) is not null;
 
     /// <summary>
@@ -52,9 +43,6 @@ internal static class StateSymbols
             ? text
             : null;
 
-    /// <summary>
-    ///     Gets the <c>[Range]</c> on <paramref name="symbol" />, or null.
-    /// </summary>
     public static AttributeData? FindRange(ISymbol symbol) => symbol.FindAttribute(RangeMetadataName);
 
     /// <summary>
@@ -246,9 +234,6 @@ internal static class StateSymbols
     public static ITypeSymbol? NamedType(AttributeData attribute, string name) =>
         attribute.TryGetNamed(name, out TypedConstant value) ? value.Value as ITypeSymbol : null;
 
-    /// <summary>
-    ///     Gets the <c>Codec</c> a <c>[NumosSerialize]</c> names, or null.
-    /// </summary>
     public static ITypeSymbol? CodecOf(AttributeData serialize) => NamedType(serialize, "Codec");
 
     /// <summary>

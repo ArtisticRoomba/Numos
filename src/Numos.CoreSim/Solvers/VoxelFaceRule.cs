@@ -4,8 +4,7 @@ using Numos.Maths;
 namespace Numos.CoreSim.Solvers;
 
 /// <summary>
-///     Calculates how much gas the face between two voxels permits, from their classifications, blocked faces and
-///     permeabilities. Each stage and query that uses a face factor calls this rule.
+///     Calculates the face factor between two voxels from their classifications, blocked faces and permeabilities.
 /// </summary>
 internal static class VoxelFaceRule
 {

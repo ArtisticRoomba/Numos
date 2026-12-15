@@ -19,8 +19,7 @@ public sealed class AtmosRecordingOptions
     ///         the first position that differs.
     ///     </para>
     ///     <para>
-    ///         Each recorded hash costs one full checkpoint capture at the end of its tick. That cost grows with the chunk
-    ///         count, so a large world needs a longer interval. Taking the hash records no operation.
+    ///         The time to record a hash increases with the chunk count, so use a longer interval for a large world.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>

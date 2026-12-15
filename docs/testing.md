@@ -19,23 +19,12 @@ predict by hand, or when bit-exact determinism is the thing under test. A baseli
 sanity checks first (no NaNs, every parallel run agrees with the others). A local run on an architecture with no
 baseline has nothing else to fail on.
 
-A test that only needs replay determinism does not need a baseline. `AtmosReplayCheck.Run` in `Numos.Testing` records
-a scripted run and compares it with a replay, a restored rerun, a saved and reloaded file, and a second world. It fails
-with the first differing tick and the differing fields. The tests in `tests/Numos.Testing.Tests` show a passing solver
-and each kind of failure. `tests/Numos.Engine.Tests` runs the engine with its own stages and no `Numos.Solvers`
-reference. [Test a custom solver](using.md#test-a-custom-solver) describes the checks.
+A test that only needs replay determinism does not need a baseline. Use `AtmosReplayCheck.Run` from `Numos.Testing`
+instead ([Test a custom solver](using.md#test-a-custom-solver)).
 
 `Numos.Solvers.Tests` uses no engine internals. It sets the process-wide worker limit and layout catalog through
-`AtmosWorkerCountScope` and `AtmosSolverLayoutCatalogScope` from `Numos.Testing`, the same as a mod's tests would. A
-fixture that uses either scope is `[NonParallelizable]`. The project runs its fixtures in parallel, one NUnit worker per CPU
-thread (`AssemblyInfo.cs`), so a fixture that changes any other process-wide state, such as the `HllcFluxVector` and
-`EulerCellKernel` switches, the `EulerFlowSolver` test hooks or the GC counters, is `[NonParallelizable]` too. Tests of `Numos.CoreSim` internals, such as the two loops of
-the chunk writer, live in `Numos.CoreSim.Tests` and `Numos.CoreSim.IntegrationTests`.
-
-`Numos.Solvers` keeps copies of a few small engine helpers (`GapTime`, `DivideRoundUp`, the grains per worker, and the
-thermal interval). `tests/Shared/HelperCopyTables.cs` holds their expected results. The engine copy is checked against
-it in `Numos.CoreSim.Tests`, and the `Numos.Solvers` copy in `Numos.Solvers.Tests`. Change a table entry only together
-with both copies.
+`AtmosWorkerCountScope` and `AtmosSolverLayoutCatalogScope`, the same as a mod's tests would. The project runs its
+fixtures in parallel, so a fixture that uses a scope or changes other process-wide state is `[NonParallelizable]`.
 
 ## Writing a baseline test
 
@@ -87,15 +76,13 @@ Use a guard where an accidental move would hide a real break, such as a change t
 
 Two wire-format pins live in source instead of a baseline file, so `NUMOS_UPDATE_BASELINES` never rewrites them:
 
-- `ReplayWireFormatGoldenTests` pins the bytes of replay files as base64 constants. Its `[Explicit]`
-  `PrintGoldenBytes` test prints new ones.
-- `SchemaFingerprintTests.EngineSchemas_MatchThePinnedFingerprint` pins
-  `AtmosWorldCheckpoint.SchemaFingerprint`, one value over the shape of every state type in `Numos.CoreSim` and
-  `Numos.API`. `SolversSchemaFingerprintTests.SolverSchemas_MatchThePinnedFingerprint` pins the same kind of value
-  over the state types in `Numos.Solvers`. Each type's fingerprint comes from its source alone, so the pins have no
-  per-architecture value. The failure message gives the new value.
-  [Checkpoints store continuation state](deterministic_replay.md#checkpoints-store-continuation-state) says what to
-  decide before you update it.
+- `ReplayWireFormatGoldenTests` pins the bytes of replay files. Its `[Explicit]` `PrintGoldenBytes` test prints new
+  ones.
+- The schema fingerprint tests in `Numos.API.Tests` and `Numos.Solvers.Tests` pin the shape of the state types. The
+  failure message gives the new value.
+
+Read [Checkpoints store continuation state](deterministic_replay.md#checkpoints-store-continuation-state) before you
+update either pin.
 
 ## Reviewing a baseline diff
 

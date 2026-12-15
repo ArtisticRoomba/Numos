@@ -26,14 +26,8 @@ public enum LoadedMode
 [AtmosSolver(Name, Interval = 1)]
 public sealed partial class LoadedSolver : IAtmosWorldSolver
 {
-    /// <summary>
-    /// The stage name.
-    /// </summary>
     public const string Name = "numos-tests/loaded/solver";
 
-    /// <summary>
-    /// The amount added per run.
-    /// </summary>
     [NumosSerialize] public float Rate = 1f;
 
     /// <summary>
@@ -65,9 +59,6 @@ public sealed partial class LoadedSolver : IAtmosWorldSolver
 [ChunkComponent(Key)]
 public partial struct LoadedHeat
 {
-    /// <summary>
-    /// The component key.
-    /// </summary>
     public const string Key = "numos-tests/loaded/heat";
 
     /// <summary>
@@ -82,9 +73,6 @@ public partial struct LoadedHeat
 [SimulationComponent(Key)]
 public sealed partial class LoadedCounter
 {
-    /// <summary>
-    /// The component key.
-    /// </summary>
     public const string Key = "numos-tests/loaded/counter";
 
     /// <summary>

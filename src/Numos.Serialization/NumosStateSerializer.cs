@@ -10,17 +10,9 @@ namespace Numos.Serialization;
 ///     configuration preset, outside a world archive.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The stream holds a small header (magic, container version, the
-///         <see cref="INumosState{TSelf}.StateKey" /> of the type). The same field payload that a solver configuration
-///         has inside a world archive follows. There is one wire format, not two. Fields carry ids and lengths, so a
-///         file written before a field was added still loads with that field at its default. The reader skips ids it
-///         does not know.
-///     </para>
-///     <para>
-///         Only types with a constant <c>Key</c> property (every solver configuration has one) can be saved this way.
-///         The key tells a load that the file holds the type it asked for.
-///     </para>
+///     The stream holds the <see cref="INumosState{TSelf}.StateKey" /> of the type, so a read of a different type
+///     throws an <see cref="InvalidDataException" />. A field added after the file was written loads at its default
+///     value, and the reader ignores the fields that it does not know.
 /// </remarks>
 /// <example>
 ///     <code>

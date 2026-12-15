@@ -3,10 +3,6 @@ namespace Numos.API;
 /// <summary>
 ///     Transient scratch for one mixture transaction.
 /// </summary>
-/// <remarks>
-///     A transaction captures the mixtures it touches into instances, computes the result, validates it, and writes it
-///     back as an atomic replacement. Neither the pool nor the kernel stores this type.
-/// </remarks>
 internal sealed class GasMixtureState
 {
     /// <summary>
@@ -42,10 +38,9 @@ internal sealed class GasMixtureState
     ///     Gets the total that the captured mixture's own <see cref="IGasMixture.TotalMoles" /> reported.
     /// </summary>
     /// <remarks>
-    ///     The storage sums its channels in page order, and <see cref="TotalMoles" /> sums in gas-ID order. The two can
-    ///     differ in the last bit. A ratio taken from a caller's amount must use this value, so that an amount equal to
-    ///     the mixture's <see cref="IGasMixture.TotalMoles" /> removes everything. Zero for a state that was not
-    ///     captured.
+    ///     The storage adds its channels in page order, and <see cref="TotalMoles" /> adds in gas-ID order, so the two
+    ///     can be different in the last bit. Take ratios from this value, so that an amount equal to the mixture's
+    ///     <see cref="IGasMixture.TotalMoles" /> removes all the gas.
     /// </remarks>
     internal float CapturedTotalMoles { get; init; }
 
@@ -70,7 +65,7 @@ internal sealed class GasMixtureState
     }
 
     /// <summary>
-    ///     Creates a deep copy suitable for transactional mutation without changing this instance.
+    ///     Makes a deep copy.
     /// </summary>
     internal GasMixtureState Clone()
     {
@@ -82,7 +77,7 @@ internal sealed class GasMixtureState
     }
 
     /// <summary>
-    ///     Materializes the ordered gas map for transfer to the kernel's voxel representation.
+    ///     Copies <see cref="Moles" /> into a new array in gas-ID order.
     /// </summary>
     internal KeyValuePair<int, float>[] ToGasArray()
     {
@@ -98,11 +93,6 @@ internal sealed class GasMixtureState
 /// <summary>
 /// Holds gas quantities with the gas identifier as key, sorted by identifier.
 /// </summary>
-/// <remarks>
-///     A mixture holds a small number of gases, so a sorted list with a binary search is sufficient. Its
-///     <see cref="GetEnumerator" /> returns the struct enumerator of <see cref="List{T}" />, so a <c>foreach</c>
-///     allocates nothing.
-/// </remarks>
 internal sealed class GasMoleList
 {
     private readonly List<KeyValuePair<int, float>> _entries = [];

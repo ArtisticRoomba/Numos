@@ -12,8 +12,9 @@ public sealed class AdvectionSleepTests
     /// <summary>
     ///     Two gases at the same pressure and temperature fill the two halves of one chunk. The pressure stays uniform,
     ///     so the sleep score is quiet and <c>advection</c> asks for sleep once the delay passes, at tick 528.
-    ///     Diffusion still moves gas after that decision in the same run, which cancels the request. Before, the chunk
-    ///     fell asleep there with diffusion still under way, and the mixing front froze at 0.989 to 0.011.
+    ///     Diffusion moves gas after that decision in the same run, and this cancels the request. The test prevents a
+    ///     return of the bug where the chunk went to sleep while diffusion continued, and the mixing front stopped at
+    ///     0.989 to 0.011.
     /// </summary>
     [Test]
     public void AChunkThatDiffusionStillChanges_StaysAwakeAndKeepsMixing()

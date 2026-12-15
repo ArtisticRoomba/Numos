@@ -6,9 +6,8 @@ namespace Numos.API;
 ///     Thrown when a replayed tick reaches a recorded state hash and the replayed state hashes differently.
 /// </summary>
 /// <remarks>
-///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> throws this after it restores the
-///     state the world had before the call. The divergence happened at or before <see cref="Position" />, and after the
-///     previous recorded hash. To find which fields differ, replay to <see cref="Position" /> with
+///     The divergence occurred after the previous recorded hash and at or before <see cref="Position" />. To find the
+///     fields that are different, replay to <see cref="Position" /> with
 ///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, IReadOnlyList{AtmosWorldRecordedOperation}, AtmosTimelinePosition)" />,
 ///     which does not check hashes, and compare the result with a checkpoint from the original run.
 /// </remarks>

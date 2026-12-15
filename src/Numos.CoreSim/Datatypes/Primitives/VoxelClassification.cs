@@ -6,9 +6,8 @@ namespace Numos.CoreSim.Datatypes.Primitives;
 ///     Classification of a voxel: a room ID, or one of the reserved solid and void values.
 /// </summary>
 /// <remarks>
-///     Numos groups voxels into rooms. IDs other than the reserved solid and void values are
-///     topology metadata only and do not partition solver work. For now, their usage is similar to SS14
-///     Atmospherics' AirtightData, which stores whether a tile is airtight.
+///     Each ID other than the reserved solid and void values is a label that no stage reads, so a change from one room
+///     ID to a different room ID does not wake a chunk.
 /// </remarks>
 public readonly record struct VoxelClassification(int RoomId)
 {

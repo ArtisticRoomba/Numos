@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -21,25 +20,10 @@ namespace Numos.API;
 ///         the edit takes effect on the next tick.
 ///     </para>
 ///     <para>
-///         Numos can recreate a catalog stage from its <see cref="AtmosSolverCatalog" /> entry. The Numos stages are
-///         catalog stages too. The order and enabled state of these stages are recorded world state. During
-///         recording, you can call <see cref="SetLayout" />, <see cref="SetEnabled" />,
-///         <see cref="SetInterval" />, <see cref="Add{T}" />, <see cref="Add(string, string?, string?, int)" />, and
-///         a method that removes a catalog stage. A checkpoint restore uses the layout of
-///         the checkpoint. It adds the catalog stages that are in the checkpoint and removes the catalog stages that
-///         are not in it.
-///     </para>
-///     <para>
-///         The world owns the instance of a catalog stage and keeps one instance for each stage name for all of its
-///         life. When you remove the stage, the world keeps the instance. A later <see cref="Add{T}" /> call puts the
-///         same instance back, so a host can keep the reference that it returns across removals, restores, and
-///         replays.
-///     </para>
-///     <para>
-///         Delegates and instances passed to <c>Register</c> stay caller-owned. Numos cannot recreate them, because it
-///         has no access to the host object. Thus, while the world records or replays, the pipeline rejects a
-///         registration or removal of such a stage and a reset of the pipeline. A restore must have the same
-///         host-registered stages.
+///         <see cref="Add{T}" /> and <see cref="SetLayout" /> add catalog stages, which Numos can make again from their
+///         <see cref="AtmosSolverCatalog" /> entries. The world owns their instances. Stages that the host gives to
+///         <c>Register</c> stay caller-owned, so while the world records or replays, the pipeline rejects a
+///         registration or removal of such a stage.
 ///     </para>
 /// </remarks>
 public sealed class AtmosWorldSolverPipeline
@@ -51,20 +35,17 @@ public sealed class AtmosWorldSolverPipeline
     private static readonly Lock OwnerGate = new();
     private static readonly ConditionalWeakTable<IAtmosWorldSolver, WeakReference<AtmosWorld>> Owners = new();
 
+    // Each catalog instance that this world made, in the order that it made them, not more than one for each stage
+    // name. An entry stays until the host disposes the world, also when no stage holds it. The world's gate guards
+    // the list.
+    private readonly List<CatalogInstance> _catalogInstances = [];
+
     private readonly List<WorldSolverRegistration> _steps = [];
     private readonly AtmosWorld _world;
-    private WorldSolverRegistration[] _enabledSteps = [];
-    private WorldSolverRegistration[] _statefulSteps = [];
-    private IAtmosWorldSolver[] _ownedInstances = [];
-    private bool _checkedCommits = AppContext.TryGetSwitch("Numos.CheckedCommits", out bool on) && on;
 
     /// <summary>
     ///     The writers that opened in the running stage and have not closed. Writers open and close on any worker.
     /// </summary>
-    /// <remarks>
-    ///     This field, <see cref="StageCommits" />, and <see cref="RunningStageName" /> are here and not on the tick
-    ///     scope. The world makes a new scope at each tick, and the fields make that allocation larger.
-    /// </remarks>
     internal int OpenWriters;
 
     /// <summary>
@@ -81,20 +62,19 @@ public sealed class AtmosWorldSolverPipeline
     ///     The world's transfer batch engine, made by the first <see cref="AtmosWorldSolverContext.BeginTransfers" />.
     /// </summary>
     internal TransferEngine? Transfers;
+    private bool _checkedCommits = AppContext.TryGetSwitch("Numos.CheckedCommits", out bool on) && on;
+    private WorldSolverRegistration[] _enabledSteps = [];
 
     // The world dependency epoch at which Numos injected each registration in _enabledSteps, or -1. When the pipeline
     // publishes the steps again, it clears the value. Then a solver that was disabled during an epoch change gets its
     // dependencies before it runs.
     private int _injectedEpoch = -1;
 
-    // Each catalog instance that this world made, in the order that it made them, not more than one for each stage
-    // name. An entry stays until the host disposes the world, also when no stage holds it. The world's gate guards
-    // the list.
-    private readonly List<CatalogInstance> _catalogInstances = [];
-
     // The layout the constructor or the last ResetToLayout installed. Add places a stage with no placement by this
     // layout's order. It is not part of a checkpoint, because Add records the layout it produces.
     private AtmosSolverLayout _layout;
+    private IAtmosWorldSolver[] _ownedInstances = [];
+    private WorldSolverRegistration[] _statefulSteps = [];
 
     /// <remarks>
     ///     If the constructor cannot build a stage, it disposes each catalog instance that it made, because the caller
@@ -156,6 +136,34 @@ public sealed class AtmosWorldSolverPipeline
     ///     state hash. A change replaces the array and does not change its items, as for <see cref="EnabledSteps" />.
     /// </remarks>
     internal WorldSolverRegistration[] StatefulSteps => _statefulSteps;
+
+    /// <summary>
+    ///     Gets or sets <see langword="true" /> if a chunk writer throws when a commit needs a repair larger than
+    ///     float rounding.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         When the value is false, a writer repairs and counts each bad value (see
+    ///         <see cref="AtmosCommitRepairs" />). When it is true, the same repairs run, but a value that rounding
+    ///         cannot explain throws <see cref="InvalidOperationException" /> from the commit. The message names the
+    ///         stage, chunk, voxel, and gas. Float rounding here is a relative error of not more than 2⁻¹⁹
+    ///         (approximately 16 float ulps). A value that is not finite always throws.
+    ///     </para>
+    ///     <para>
+    ///         The default is the <c>Numos.CheckedCommits</c> <see cref="AppContext" /> switch when Numos makes the
+    ///         world, and false without the switch. Test suites set the switch, so a solver bug fails the test that
+    ///         finds it.
+    ///     </para>
+    ///     <para>
+    ///         Set it before the stage runs, because each writer reads it when it opens. A run that does not throw
+    ///         gives the same bits with the switch on or off.
+    ///     </para>
+    /// </remarks>
+    public bool CheckedCommits
+    {
+        get => Volatile.Read(ref _checkedCommits);
+        set => Volatile.Write(ref _checkedCommits, value);
+    }
 
     /// <summary>
     ///     Finds a registration by name. The caller holds <see cref="AtmosWorld.Gate" />.
@@ -339,13 +347,9 @@ public sealed class AtmosWorldSolverPipeline
     ///         tick.
     ///     </para>
     ///     <para>
-    ///         A stage with no placement takes its place from the first layout that lists it, as
-    ///         <see cref="AtmosSolverLayoutCatalog.GetInsertionIndex" /> describes. The order is the layout that the
-    ///         world started with or that <see cref="ResetToLayout" /> last installed, then
-    ///         <see cref="AtmosSolverLayoutCatalog.Default" />, then the other registered layouts. The stage goes
-    ///         directly after the nearest stage before it in that layout that the pipeline holds. If there is no such
-    ///         stage, it goes directly before the nearest one after it. When no layout lists the stage, or the
-    ///         pipeline holds none of the layout's other stages, the stage goes last.
+    ///         A stage with no placement goes where <see cref="AtmosSolverLayoutCatalog.GetInsertionIndex" /> puts it.
+    ///         That method tries first the layout that the world started with or that <see cref="ResetToLayout" /> last
+    ///         installed. When no layout lists the stage, it goes last.
     ///     </para>
     ///     <para>
     ///         The call also adds the descriptor to <see cref="AtmosSolverCatalog" />, so replay and
@@ -353,26 +357,18 @@ public sealed class AtmosWorldSolverPipeline
     ///     </para>
     ///     <para>
     ///         A world has one instance for each catalog stage name for all of its life. The first call makes the
-    ///         instance. After a removal, a call returns the same instance and resets it.
+    ///         instance. After a removal, a call returns the same instance, with its <c>[NumosSerialize]</c> members
+    ///         reset to the state they had immediately after the constructor ran. <c>[NumosIgnore]</c> members keep
+    ///         their values. At each call, Numos then resets the
+    ///         <c>[NumosScratch]</c> members and calls <see cref="IAtmosWorldSolver.OnRestored" />. The next tick
+    ///         injects <see cref="SolverDependencyAttribute" /> members again. If the hook throws, the exception goes
+    ///         to the caller, and the stage stays in the pipeline.
     ///     </para>
     ///     <para>
-    ///         A reset writes back the <c>[NumosSerialize]</c> state that the instance held immediately after its
-    ///         constructor ran. <c>[NumosIgnore]</c> members keep their values. At each call, and also the first one,
-    ///         Numos then resets the <c>[NumosScratch]</c> members and calls
-    ///         <see cref="IAtmosWorldSolver.OnRestored" />, as a checkpoint restore does. The next tick injects
-    ///         <see cref="SolverDependencyAttribute" /> members again. If the hook throws, the exception goes to the
-    ///         caller, and the stage stays in the pipeline.
-    ///     </para>
-    ///     <para>
-    ///         Numos reads the constructor state with the world's current gas registry, on the first call and on each
-    ///         reset. A constructor that sets a <see cref="GasProperties" /> member must name a gas that the registry
-    ///         contains. If it does not, the call throws <see cref="InvalidDataException" />. The member then holds
-    ///         the registry's <see cref="GasProperties" /> value.
-    ///     </para>
-    ///     <para>
-    ///         You can call this method during recording. Numos records one solver layout operation, and replay adds
-    ///         the stage at the same position. On replay, the stage also starts from the constructor state. While a
-    ///         replay applies history, the call throws <see cref="InvalidOperationException" />.
+    ///         A constructor that sets a <see cref="GasProperties" /> member must give the name of a gas that the
+    ///         world's current gas registry contains, or the call throws <see cref="InvalidDataException" />. The
+    ///         member then contains the registry's <see cref="GasProperties" /> value, not the object that the
+    ///         constructor made.
     ///     </para>
     ///     <para>
     ///         If the instance is <see cref="IDisposable" />, the world disposes it when you dispose the world.
@@ -485,8 +481,7 @@ public sealed class AtmosWorldSolverPipeline
     /// <param name="solver">The instance, or <see langword="null" /> when none is registered.</param>
     /// <returns><see langword="true" /> when a stage holds an instance of <typeparamref name="T" />.</returns>
     /// <remarks>
-    ///     This method counts only the instances that stages hold, not the kept instance of a removed catalog stage.
-    ///     An instance that is registered with two names counts as one instance.
+    ///     Refer to <see cref="Get{T}" /> for the instances that count.
     /// </remarks>
     /// <exception cref="InvalidOperationException">Two or more instances of <typeparamref name="T" /> are registered.</exception>
     /// <exception cref="ObjectDisposedException">The world is disposed.</exception>
@@ -648,10 +643,6 @@ public sealed class AtmosWorldSolverPipeline
     /// <param name="name">The registered stage name.</param>
     /// <param name="enabled">Whether the stage participates in subsequent ticks.</param>
     /// <returns><see langword="true" /> when the named stage exists.</returns>
-    /// <remarks>
-    ///     Unlike registration, this call works during recording. Numos records a real change as an external
-    ///     operation, so replay does it again at the same position.
-    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="name" /> is empty or whitespace.</exception>
     /// <exception cref="InvalidOperationException">
@@ -701,12 +692,6 @@ public sealed class AtmosWorldSolverPipeline
     ///         in a tick. A consumer gives the name of its producer in
     ///         <see cref="AtmosSolverDescriptor.SharesIntervalWith" />. Numos does not make sure that the intervals
     ///         agree, because a host can replace the producer.
-    ///     </para>
-    ///     <para>
-    ///         Unlike registration, this works during recording. A change records one solver layout operation that
-    ///         carries every interval, and a call that changes nothing records nothing. Numos does not record a call
-    ///         from inside a solver tick, because replay does it again.
-    ///         A change throws while a replay applies history.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="name" /> is <see langword="null" />.</exception>
@@ -803,18 +788,9 @@ public sealed class AtmosWorldSolverPipeline
     ///         instance, topology, and injected dependencies.
     ///     </para>
     ///     <para>
-    ///         The instance of a removed catalog stage stays with the world. A later layout that includes the stage
-    ///         puts that instance back, as <see cref="Add{T}" /> does. Each catalog stage that the layout inserts gets
-    ///         <see cref="IAtmosWorldSolver.OnRestored" />, also a new one.
-    ///     </para>
-    ///     <para>
-    ///         Unlike registration, this works during recording. A change records one operation, and a call that
-    ///         changes nothing records nothing. Numos does not record a call from inside a solver tick, because replay
-    ///         does it again. A change throws while a replay applies history.
-    ///     </para>
-    ///     <para>
-    ///         The recorded operation lists the resolved interval of every stage, so replay never depends on a
-    ///         default. A rejected layout changes nothing.
+    ///         Each catalog stage that the layout inserts gets its instance and its
+    ///         <see cref="IAtmosWorldSolver.OnRestored" /> call, as in <see cref="Add{T}" />. A rejected layout changes
+    ///         nothing.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="stages" /> is <see langword="null" />.</exception>
@@ -1093,16 +1069,10 @@ public sealed class AtmosWorldSolverPipeline
     ///         that a layout removed.
     ///     </para>
     ///     <para>
-    ///         The method makes the new instances first, so a constructor that throws stops the call before a kept
-    ///         instance changes. It then gives each kept instance its constructor state back, before it builds the
-    ///         instance's topology and state-hash baseline. The topology and the baseline thus use the same values as
-    ///         for a new instance.
-    ///     </para>
-    ///     <para>
-    ///         Before that reset, the method captures the state of each kept instance that a stage holds. If a later
-    ///         step throws, it writes each captured state back with <paramref name="gases" />. It captures no other
-    ///         kept instance, because the next reuse resets that instance. Also, the state of that instance can hold
-    ///         the name of a gas that <paramref name="gases" /> does not contain.
+    ///         Each kept instance gets its constructor state again before the method builds its topology and state-hash
+    ///         baseline. If a later step throws, the method writes the state that it captured before that reset into
+    ///         each kept instance that a stage holds again. It captures no other kept instance, because the next reuse
+    ///         resets that instance, and its state can name a gas that <paramref name="gases" /> does not contain.
     ///     </para>
     /// </remarks>
     private void CreateCatalogStages(
@@ -1169,7 +1139,11 @@ public sealed class AtmosWorldSolverPipeline
                 try
                 {
                     StateEditBaseline.Restore(
-                        (INumosStateTarget)kept[index]!.Solver, payload, gases, "world solver", kept[index]!.Name);
+                        (INumosStateTarget)kept[index]!.Solver,
+                        payload,
+                        gases,
+                        "world solver",
+                        kept[index]!.Name);
                 }
                 catch (Exception restoreException)
                 {
@@ -1204,8 +1178,7 @@ public sealed class AtmosWorldSolverPipeline
     private IAtmosWorldSolver CreateCatalogInstance(AtmosSolverDescriptor descriptor, IGasRegistry gases)
     {
         IAtmosWorldSolver solver = descriptor.Create() ??
-                                   throw new InvalidOperationException(
-                                       $"The factory of solver '{descriptor.Name}' returned null.");
+                                   throw new InvalidOperationException($"The factory of solver '{descriptor.Name}' returned null.");
 
         byte[]? constructorState = null;
         if (solver is INumosStateTarget state)
@@ -1247,9 +1220,6 @@ public sealed class AtmosWorldSolverPipeline
         return solver;
     }
 
-    /// <summary>
-    ///     Gets <see langword="true" /> if a stage of the pipeline holds <paramref name="solver" />.
-    /// </summary>
     private bool IsStageInstance(IAtmosWorldSolver solver)
     {
         foreach (var step in _steps)
@@ -1332,6 +1302,7 @@ public sealed class AtmosWorldSolverPipeline
             layout.Insert(
                 insertionIndex,
                 new AtmosWorldSolverLayoutEntry(name, true, interval == 0 ? DefaultInterval(descriptor) : interval));
+
             ApplyAndRecordLayout(layout);
             return FindCatalogInstance(name)!.Solver;
         }
@@ -1500,6 +1471,7 @@ public sealed class AtmosWorldSolverPipeline
             WorldSolverRegistration step = index < _steps.Count && _steps[index].Name == entry.Name
                 ? _steps[index]
                 : Find(entry.Name)!;
+
             step.Interval = entry.Interval;
             step.NextDueTick = entry.NextDueTick;
             step.LastRunTick = entry.LastRunTick;
@@ -1579,13 +1551,16 @@ public sealed class AtmosWorldSolverPipeline
     ///         <see cref="SetLayout" />. This method discards host stages, so it throws during recording.
     ///     </para>
     ///     <para>
-    ///         The world keeps the instances of the catalog stages that this method removes, as
-    ///         <see cref="Remove{T}" /> does. Each stage of the layout starts from its constructor state, gets its
-    ///         default interval, and gets <see cref="IAtmosWorldSolver.OnRestored" />.
+    ///         Each solver starts with its serialized constructor state.
+    ///         If Numos cannot make a stage or reset a solver to its constructor state, it keeps the previous layout
+    ///         and stages and tries to restore each solver whose state it copied. If a restore throws, Numos throws an
+    ///         <see cref="AggregateException" /> containing the initial exception and all restore exceptions.
     ///     </para>
     ///     <para>
-    ///         If the method cannot make or reset a stage of the layout, it throws and changes no stage. Each stage
-    ///         keeps its solver state. This is also true for a stage that the layout lists.
+    ///         After installing the layout, Numos resets each solver's scratch state before calling its
+    ///         <see cref="IAtmosWorldSolver.OnRestored" /> hook. If the reset throws, that solver's hook is skipped.
+    ///         Numos keeps the new layout if a reset or hook throws. It passes one exception to the caller, or throws
+    ///         an <see cref="AggregateException" /> for two or more exceptions.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="layout" /> is <see langword="null" />.</exception>
@@ -1771,42 +1746,14 @@ public sealed class AtmosWorldSolverPipeline
     }
 
     /// <summary>
-    ///     Gets or sets <see langword="true" /> if a chunk writer throws when a commit needs a repair larger than
-    ///     float rounding.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         When the value is false, a writer repairs and counts each bad value (see
-    ///         <see cref="AtmosCommitRepairs" />). When it is true, the same repairs run, but a value that rounding
-    ///         cannot explain throws <see cref="InvalidOperationException" /> from the commit. The message names the
-    ///         stage, chunk, voxel, and gas. Float rounding here is a relative error of not more than 2⁻¹⁹
-    ///         (approximately 16 float ulps). A value that is not finite always throws.
-    ///     </para>
-    ///     <para>
-    ///         The default is the <c>Numos.CheckedCommits</c> <see cref="AppContext" /> switch when Numos makes the
-    ///         world, and false without the switch. Test suites set the switch, so a solver bug fails the test that
-    ///         finds it.
-    ///     </para>
-    ///     <para>
-    ///         The switch is not state. Checkpoints, recordings, and the state hash do not include it, and a run that
-    ///         does not throw gives the same bits with the switch on or off. Each writer reads it when it opens.
-    ///     </para>
-    /// </remarks>
-    public bool CheckedCommits
-    {
-        get => Volatile.Read(ref _checkedCommits);
-        set => Volatile.Write(ref _checkedCommits, value);
-    }
-
-    /// <summary>
     ///     Returns what the chunk writers of a stage committed in the stage's most recent run.
     /// </summary>
     /// <param name="stageName">The stage name, as in <see cref="Steps" />.</param>
     /// <returns>
     ///     The sum for all writers that the stage completed in its latest run, with the commits of its transfer
     ///     batches. <see cref="AtmosCommitDiagnostics.DebitsScaled" /> is always zero, so read the overdraw counts
-    ///     from <see cref="AtmosTransferBatch.Apply" />. A stage that did not run, or that opened no writer, gives
-    ///     <see langword="default" />.
+    ///     from <see cref="AtmosTransferBatch.Apply" />. When a stage has no commits, the counts are zero and
+    ///     <see cref="AtmosCommitDiagnostics.SmallestScale" /> is one.
     /// </returns>
     /// <remarks>
     ///     Read it outside a tick or from the tick thread. Numos adds the amounts in the order that the writers
@@ -1823,7 +1770,7 @@ public sealed class AtmosWorldSolverPipeline
         {
             _world.ThrowIfDisposedForPipeline();
             WorldSolverRegistration step = Find(stageName) ??
-                throw new ArgumentException($"No solver stage is named '{stageName}'.", nameof(stageName));
+                                           throw new ArgumentException($"No solver stage is named '{stageName}'.", nameof(stageName));
 
             return AtmosCommitDiagnostics.From(step.LastCommits);
         }
@@ -1909,24 +1856,6 @@ public sealed class AtmosWorldSolverPipeline
         _world.InvalidateSolverDependencies();
         PublishSteps();
     }
-
-    /// <summary>
-    ///     The stage registrations in execution order and the mutable fields of each.
-    /// </summary>
-    internal sealed class LayoutSnapshot
-    {
-        internal LayoutSnapshot(WorldSolverRegistration[] steps, StepSchedule[] schedules)
-        {
-            Steps = steps;
-            Schedules = schedules;
-        }
-
-        internal WorldSolverRegistration[] Steps { get; }
-
-        internal StepSchedule[] Schedules { get; }
-    }
-
-    internal readonly record struct StepSchedule(bool IsEnabled, int Interval, long NextDueTick, long LastRunTick);
 
     /// <summary>
     ///     Calls <see cref="IAtmosWorldSolver.OnRestored" /> on every class solver, enabled or not, in pipeline order.
@@ -2133,7 +2062,7 @@ public sealed class AtmosWorldSolverPipeline
         foreach (var step in next)
             AlignSchedule(step);
 
-        return [..next];
+        return [.. next];
     }
 
     /// <summary>
@@ -2191,6 +2120,24 @@ public sealed class AtmosWorldSolverPipeline
         // The registration in a different world reads this array without the gate.
         Volatile.Write(ref _ownedInstances, owned.ToArray());
     }
+
+    /// <summary>
+    ///     The stage registrations in execution order and the mutable fields of each.
+    /// </summary>
+    internal sealed class LayoutSnapshot
+    {
+        internal LayoutSnapshot(WorldSolverRegistration[] steps, StepSchedule[] schedules)
+        {
+            Steps = steps;
+            Schedules = schedules;
+        }
+
+        internal WorldSolverRegistration[] Steps { get; }
+
+        internal StepSchedule[] Schedules { get; }
+    }
+
+    internal readonly record struct StepSchedule(bool IsEnabled, int Interval, long NextDueTick, long LastRunTick);
 
     /// <summary>
     ///     A catalog instance that the world made, with the <c>[NumosSerialize]</c> state that it held immediately
@@ -2254,7 +2201,11 @@ public sealed class AtmosWorldSolverPipeline
 
 internal sealed class WorldSolverRegistration
 {
-    private AtmosWorldNeighborTopology _topology = AtmosWorldNeighborTopology.Empty;
+    /// <summary>
+    ///     The Debug-only baseline of the members marked <c>[NumosSerialize(HostEditable = false)]</c>, or
+    ///     <see langword="null" />.
+    /// </summary>
+    internal ulong[]? BulkHashes;
 
     // The pipeline makes the context on the first run and binds it again before each run, so a stage allocates no
     // context for each tick. After the run, the context points at the closed scope, which is why NUMOSSOLVER004 does
@@ -2262,6 +2213,7 @@ internal sealed class WorldSolverRegistration
 #pragma warning disable NUMOSSOLVER004
     private AtmosWorldSolverContext? _context;
 #pragma warning restore NUMOSSOLVER004
+    private AtmosWorldNeighborTopology _topology = AtmosWorldNeighborTopology.Empty;
 
     private WorldSolverRegistration(
         string name,
@@ -2343,12 +2295,6 @@ internal sealed class WorldSolverRegistration
     ///     boundary. A different hash at the next boundary means the host edited the solver in between.
     /// </summary>
     internal ulong StateHash { get; set; }
-
-    /// <summary>
-    ///     The Debug-only baseline of the members marked <c>[NumosSerialize(HostEditable = false)]</c>, or
-    ///     <see langword="null" />.
-    /// </summary>
-    internal ulong[]? BulkHashes;
 
     /// <summary>
     ///     Hashes the host-editable members of <see cref="State" /> without buffering them. Only valid for a stateful

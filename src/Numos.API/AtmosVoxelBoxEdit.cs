@@ -9,13 +9,8 @@ namespace Numos.API;
 ///     The changes <see cref="AtmosSimulation.EditVoxelBox" /> applies to a box of voxels.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Each part is optional. Numos applies the selected parts to each chunk in this order: classification,
-///         blocked faces, permeability, gas removal, voxel temperature, gas injection.
-///     </para>
-///     <para>
-///         Blocked faces, permeability, gas removal and gas injection do not change solid and void voxels.
-///     </para>
+///     Each part is optional. Numos applies the selected parts to each chunk in this order: classification, blocked
+///     faces, permeability, gas removal, voxel temperature, gas injection.
 /// </remarks>
 /// <example>
 ///     Fill a box with air at 293.15 K:
@@ -49,15 +44,13 @@ public readonly record struct AtmosVoxelBoxEdit
     ///     <para>
     ///         Numos reads it only when <see cref="Classification" /> is solid, and
     ///         <see cref="AtmosSimulation.EditVoxelBox" /> rejects <see cref="GasDisplacement.Displace" /> without a
-    ///         classification. With <see cref="GasDisplacement.Displace" />, Numos collects the gas of all of the box
-    ///         before it changes a voxel. After all other parts run, it divides that gas between the voxels immediately
-    ///         adjacent to the box, also across chunk edges. No voxel of the box receives gas, so the gas parts of the
-    ///         same edit do not change it.
+    ///         classification.
     ///     </para>
     ///     <para>
-    ///         Each air voxel adjacent to the box that has an open face with the box gets a part in proportion to the
-    ///         face factors of those faces. Numos deletes the part of a void voxel. Numos also deletes the gas from a
-    ///         part of the box that touches no open face.
+    ///         With <see cref="GasDisplacement.Displace" />, the gas of the box goes to the voxels next to the box,
+    ///         also across chunk edges. Each air voxel gets a part in proportion to the face factors of its open faces
+    ///         with the box. Numos deletes the part of a void voxel, and the gas of a part of the box that touches no
+    ///         open face. No voxel of the box receives gas, so the gas parts of the same edit do not change the result.
     ///     </para>
     /// </remarks>
     public GasDisplacement Displacement { get; init; }
@@ -101,7 +94,7 @@ public readonly record struct AtmosVoxelBoxEdit
     ///     Gets the stored temperature, in kelvins, for every voxel, or <see langword="null" /> to keep it.
     /// </summary>
     /// <remarks>
-    ///     The value must be finite and at least 0. Numos refreshes the cached pressure of each voxel and wakes the chunk.
+    ///     The value must be finite and at least 0. Numos wakes the chunk.
     /// </remarks>
     public float? TemperatureK { get; init; }
 

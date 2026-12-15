@@ -14,7 +14,6 @@ internal sealed class AtmosSolverConfigSnapshot
     ///     caches a factory can rebuild from the configuration and authoritative state.
     /// </summary>
     /// <remarks>
-    ///     The data lives here, not on the kernel, so it stays tied to the configuration it was built from.
     ///     Recapturing the same <see cref="AtmosConfigSnapshot" /> returns early, so the data survives from tick to
     ///     tick.
     /// </remarks>

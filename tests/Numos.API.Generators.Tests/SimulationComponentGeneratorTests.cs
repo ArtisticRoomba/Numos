@@ -171,7 +171,8 @@ public sealed class SimulationComponentGeneratorTests
         Assert.That(result.GeneratedSources, Is.Empty);
     }
 
-    // The unmarked-solver pass used to report a component that is also a solver as well, so each member warned twice.
+    // A type that is a component and also a solver gets one unmarked-member warning for each member, not one from each
+    // pass.
     [Test]
     public void ComponentThatIsAlsoASolver_ReportsEachUnmarkedMemberOnce()
     {

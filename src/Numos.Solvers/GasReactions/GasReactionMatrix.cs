@@ -3,18 +3,13 @@ using CommunityToolkit.HighPerformance;
 namespace Numos.Solvers.GasReactions;
 
 /// <summary>
-///     The dense stoichiometric matrix S behind a tick's reaction set.
-///     Mixture change per unit time is <c>S &#183; reactionSpeeds</c>.
-///     Conceptually S has one row per registered gas and one column per reaction.
+///     The dense stoichiometric matrix S of a configuration's reactions. The change of the mixture in unit time is
+///     <c>S &#183; reactionSpeeds</c>.
 /// </summary>
 /// <remarks>
-///     Storage is the transpose of that. It is reaction-major, so <see cref="GetReactionRow" /> returns one
-///     reaction's whole column of S as a contiguous span.
-///     The per-voxel hot loop applies one reaction at a time to every gas.
-///     That is a single lane-independent vector add per reaction, and it visits every (gas, reaction) term in the
-///     same order a per-gas accumulation would.
-///     Numos builds the matrix once per configuration from the per-gas <see cref="GasReactionData.Changes" /> columns.
-///     It is read-only afterwards, so workers share it.
+///     The storage is reaction-major, so <see cref="GetReactionRow" /> returns the column of S for one reaction as a
+///     continuous span. Numos builds the matrix one time for each configuration, and after that it is read-only, so all
+///     workers can read it.
 /// </remarks>
 internal sealed class GasReactionMatrix
 {

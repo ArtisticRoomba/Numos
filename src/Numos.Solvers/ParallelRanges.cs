@@ -24,8 +24,8 @@ internal interface IParallelRangeAction
 internal static class ParallelRanges
 {
     /// <summary>
-    ///     The scheduler's target number of runs for each worker. The test table <c>HelperCopyTables</c> makes sure
-    ///     that it and the default of <c>ParallelPhase.GrainsPerWorker</c> have the same value.
+    ///     The scheduler's target number of runs for each worker. It is a copy of the default of
+    ///     <c>ParallelPhase.GrainsPerWorker</c>, and a test keeps the two equal.
     /// </summary>
     internal const int RunsPerWorker = 4;
 

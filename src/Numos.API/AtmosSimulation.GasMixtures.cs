@@ -7,25 +7,21 @@ public sealed partial class AtmosSimulation
     private readonly object _mixtureGate = new();
 
     /// <summary>
-    ///     Gets the gate that serializes this simulation's lifecycle and mixture operations.
+    ///     Mixture operations get this gate after the mixture gate of the world, and <see cref="Dispose" /> gets it
+    ///     after <see cref="AtmosWorld.Gate" />. The comment on the private mixture gate of the world gives the full
+    ///     order.
     /// </summary>
-    /// <remarks>
-    ///     Mixture operations take it after the world's mixture gate, and <see cref="Dispose" /> takes it after
-    ///     <see cref="AtmosWorld.Gate" />. The world's private mixture gate documents the full order.
-    /// </remarks>
     internal object MixtureGate => _mixtureGate;
 
     /// <summary>
-    ///     Creates sandboxed live access to one voxel's gas mixture.
+    ///     Gets a live view of one voxel's gas.
     /// </summary>
     /// <param name="chunk">A chunk registered with this simulation.</param>
     /// <param name="localVoxelIndex">The voxel's index within the chunk.</param>
     /// <returns>A live mixture whose reads and writes go straight to the voxel's stored state.</returns>
     /// <remarks>
-    ///     The returned capability never exposes solver arrays. It is bound to the current chunk generation and goes
-    ///     stale when that chunk is removed or replaced at the same grid position.
-    ///     Numos records mutations through it like any other external voxel edit. Solid and void voxels can be read
-    ///     but reject mutation.
+    ///     The view does not operate after the host unregisters the chunk or replaces it at the same position. You can
+    ///     read solid and void voxels through the view, but it rejects writes to them.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="chunk" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -44,7 +40,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Creates sandboxed live access to one voxel addressed by local coordinates.
+    ///     Gets a live view of one voxel's gas, addressed by local coordinates.
     /// </summary>
     /// <param name="chunk">A chunk registered with this simulation.</param>
     /// <param name="x">The voxel's local X coordinate, in [0, width).</param>

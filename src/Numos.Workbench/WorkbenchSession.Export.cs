@@ -62,13 +62,8 @@ public sealed record SliceImage(int Width, int Height, byte[] Rgba, float RangeM
 ///     Writes probe samples to a CSV file while the simulation ticks.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The first two columns are `tick` and `timeSeconds`. After that comes one column per probe and field, named
-///         `name.field`, with the probes in the order given.
-///     </para>
-///     <para>
-///         Sampling reads detached snapshots of the chunks that hold probes. It never changes the simulation.
-///     </para>
+///     The first two columns are `tick` and `timeSeconds`. Then the file has one column for each probe and field, with
+///     the name `name.field`, and the probes are in the order that the caller gave.
 /// </remarks>
 public sealed class ProbeRecorder : IDisposable
 {

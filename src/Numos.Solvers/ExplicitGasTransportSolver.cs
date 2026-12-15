@@ -8,8 +8,8 @@ namespace Numos.Solvers;
 ///     <see cref="ExplicitLinkFlags.GasTransport" />, with the heat in the moved gas.
 /// </summary>
 /// <remarks>
-///     The stage runs one time for all of the world, after each simulation completes the stage before it. Thus, the
-///     registration order cannot change if an endpoint sees the state before or after a movement of gas.
+///     The stage runs one time for the world, after all simulations complete the stage before it. Thus, the
+///     registration order cannot change the state that an endpoint reads.
 /// </remarks>
 [AtmosSolver(
     NumosStages.ExplicitGasTransport,

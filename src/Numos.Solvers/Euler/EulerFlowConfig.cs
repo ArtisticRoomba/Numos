@@ -11,16 +11,10 @@ namespace Numos.Solvers.Euler;
 ///     Settings for the compressible Euler transport solver, the <c>euler-flow</c> stage.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Register this object in <see cref="AtmosConfig.SolverConfigurations" />. When no entry is registered the
-///         stage runs with <see cref="Default" />. Every property is normalized when the configuration is captured,
-///         so the snapshot the solver reads never holds an out-of-range value. The property documentation says what
-///         each one normalizes to.
-///     </para>
-///     <para>
-///         The <see cref="NumosSerializeAttribute" /> properties are the configuration's state. Numos generates its
-///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file carries it.
-///     </para>
+///     A host registers this object in <see cref="AtmosConfig.SolverConfigurations" />. When the configuration has no
+///     such entry, the stage runs with <see cref="Default" />. Numos normalizes each property when it captures the
+///     configuration, so the solver does not read an out-of-range value. The documentation of each property gives the
+///     value that it normalizes to.
 /// </remarks>
 /// <example>
 ///     <code>
@@ -96,15 +90,17 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Each call of the stage may run at most <c>ceil(MaxSubstepsPerSecond · Interval / TickRate)</c> substeps,
-    ///         so the default of 1280 gives 64 substeps for a 50 ms call, 22 for the default 16-tick call at 960 Hz,
+    ///         In each simulation, groups with the same factor for acoustic scaling use one substep loop.
+    ///         For a positive setting, each loop can run up to <c>ceil(MaxSubstepsPerSecond · Interval / TickRate)</c>
+    ///         substeps. The limit cannot exceed <c>int.MaxValue</c>.
+    ///         The default of 1280 gives 64 substeps for a 50 ms call, 22 for the default 16-tick call at 960 Hz,
     ///         and 2 for a 1 ms call.
     ///     </para>
     ///     <para>
-    ///         The substep count follows the fastest signal in the world, so one shock front into vacuum can demand
-    ///         hundreds of substeps. When the cap engages the stage stops early and the call advances less than
-    ///         the stage's full time step of gas time: the flow slows down instead of the frame
-    ///         stalling. Negative values normalize to 0.
+    ///         The CFL signal speed for each loop sets the substep length, so hundreds of substeps can be necessary for
+    ///         one shock front into vacuum. If the loop stops at the cap, it simulates less gas time than the stage's
+    ///         full time step. The cap controls the work in one loop, so gas flow can become slower. Numos sets
+    ///         negative values to 0.
     ///     </para>
     /// </remarks>
     [NumosSerialize]
@@ -136,19 +132,20 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     public Second SettlePeriod { get; init; } = 0.05f;
 
     /// <summary>
-    ///     Speed below which a voxel's momentum is zeroed at the end of the tick, in metres per second (m/s).
+    ///     Speed limit for the settle pass, in meters per second (m/s). Each settle pass sets the momentum of a slower
+    ///     voxel to zero.
     /// </summary>
     /// <remarks>
     ///     Without a floor a settled room keeps sloshing at microscopic speeds forever, which keeps its chunks awake
     ///     and keeps the CFL loop substepping over noise. Non-finite and negative values normalize to 0, which
     ///     disables the floor.
-    ///     The floor compares the solver's working velocity. A chunk written at sound-speed reduction α has a real
-    ///     velocity threshold of the floor divided by α, so a slowed flow stops at the same scaled speed as a full-speed
-    ///     one. See <see cref="MaxSoundSpeedReduction" />.
+    ///     The floor compares the solver's working velocity. In a chunk that the stage wrote at sound-speed reduction
+    ///     α, the unscaled velocity threshold is the floor divided by α. Thus, a slowed flow stops at the same scaled
+    ///     speed as a full-speed flow.
     /// </remarks>
     [NumosSerialize]
     [Quantity("velocity")]
-    [Description("Speeds below this are zeroed at the end of the tick so settled rooms stop sloshing.")]
+    [Description("The settle pass sets speeds less than this to zero, so the gas in a settled room has no movement.")]
     [Range(0, double.MaxValue)]
     public MetrePerSecond VelocityFloor { get; init; } = 0.005f;
 
@@ -194,14 +191,16 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     public MetrePerSecond MaxVelocity { get; init; } = 5000f;
 
     /// <summary>
-    ///     Pressure difference across a chunk boundary face that wakes the sleeping side, in pascals (Pa).
+    ///     Gets the pressure threshold for the Euler wake tests, in pascals (Pa).
     /// </summary>
     /// <remarks>
-    ///     A face between an awake chunk and a sleeping one is only activated when the pressures differ by more than
-    ///     this. The default of 50 Pa sits above the acoustic pressure of slow residual ringing (about 0.12 m/s or
-    ///     less in room air), so that ringing does not keep re-waking neighbours that just fell asleep. The cost is
-    ///     that a sleeping chunk keeps any difference below 50 Pa frozen in until something else wakes it.
-    ///     Non-finite and negative values normalize to 0, which wakes on any difference.
+    ///     A boundary face wakes the sleeping side if the absolute pressure difference is more than this threshold.
+    ///     It also wakes the sleeping side if the magnitude of the awake side's velocity normal to the face is more
+    ///     than <see cref="WakeSpeed" />.
+    ///     The heat wake test uses the pressure threshold on interior air faces.
+    ///     The default of 50 Pa is more than the acoustic pressure of slow residual ringing in room air (approximately
+    ///     0.12 m/s or less). This prevents that ringing from waking a neighboring chunk. A difference of 50 Pa or less
+    ///     can stay until a different condition wakes the chunk. Numos sets non-finite and negative values to 0.
     /// </remarks>
     [NumosSerialize]
     [Quantity("pressure")]
@@ -240,7 +239,7 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("frequency")]
-    [Description("Exponential decay rate applied to momentum each tick. 0 disables it.")]
+    [Description("Exponential decay rate applied to momentum on each euler-flow run. 0 disables it.")]
     [Range(0, double.MaxValue)]
     public PerSecond MomentumDamping { get; init; }
 
@@ -255,15 +254,15 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     ///         from <see cref="FullSpeedPressureJump" /> and <see cref="FullSpeedVelocity" />.
     ///     </para>
     ///     <para>
-    ///         <see cref="MaxVelocity" /> limits the scaled velocity α·|u|, not the real one. <see cref="VelocityFloor" />
-    ///         also compares the scaled velocity, so a slowed chunk stops flow below the floor divided by α in real
-    ///         velocity. The default of 1 runs the
-    ///         unscaled solver. Values below 1 and non-finite values normalize to 1. Values above 16 clamp to 16.
+    ///         <see cref="MaxVelocity" /> and <see cref="VelocityFloor" /> compare the scaled velocity α·|u|, not the
+    ///         unscaled velocity. The default of 1 runs the unscaled solver. Values less than 1 and non-finite values
+    ///         normalize to 1. Values more than 16 normalize to 16.
     ///     </para>
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
-    [Description("Largest factor by which calm regions slow sound to take fewer substeps. 1 disables it, and values above 16 act as 16.")]
+    [Description(
+        "Largest factor by which calm regions slow sound to take fewer substeps. 1 disables it, and values above 16 act as 16.")]
     [Range(0, double.MaxValue, MinimumIsExclusive = true)]
     public Scalar MaxSoundSpeedReduction { get; init; } = 1f;
 
@@ -283,18 +282,26 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
     public Pascal FullSpeedPressureJump { get; init; } = 500f;
 
     /// <summary>
-    ///     Gas speed above which a region runs at full sound speed, in metres per second (m/s).
+    ///     Gets the limit on a velocity component for acoustic scaling, in meters per second (m/s).
     /// </summary>
     /// <remarks>
-    ///     The same hysteresis applies as for <see cref="FullSpeedPressureJump" />: the return threshold is this value
-    ///     and the slow-down threshold is half of it. Only used when <see cref="MaxSoundSpeedReduction" /> is above 1.
-    ///     Non-finite and negative values normalize to 2 m/s.
+    ///     The stage compares the absolute value of each Cartesian velocity component with this limit.
+    ///     If a component magnitude is more than the limit, a group with decreased sound speed returns to full sound
+    ///     speed. For decreased sound speed, the magnitude of each velocity component must be less than half the
+    ///     limit. This is the same rule as for <see cref="FullSpeedPressureJump" />. The stage uses this limit when
+    ///     <see cref="MaxSoundSpeedReduction" /> is more than 1. Numos sets non-finite and negative values to 2 m/s.
     /// </remarks>
     [NumosSerialize]
     [Quantity("velocity")]
     [Description("Gas speed above which a region runs at full sound speed.")]
     [Range(0, double.MaxValue)]
     public MetrePerSecond FullSpeedVelocity { get; init; } = 2f;
+
+    /// <summary>
+    ///     Normal speed across a chunk face above which motion wakes the sleeping side: the larger of
+    ///     <see cref="VelocityFloor" /> and <see cref="SleepSpeed" />.
+    /// </summary>
+    internal MetrePerSecond WakeSpeed => MathF.Max(VelocityFloor, SleepSpeed);
 
     /// <inheritdoc />
     public string Key => ConfigurationKey;
@@ -323,12 +330,6 @@ public sealed partial class EulerFlowConfig : IAtmosSolverConfiguration
 
         return SemanticallyEquals(normalized) ? this : normalized;
     }
-
-    /// <summary>
-    ///     Normal speed across a chunk face above which motion wakes the sleeping side: the larger of
-    ///     <see cref="VelocityFloor" /> and <see cref="SleepSpeed" />.
-    /// </summary>
-    internal MetrePerSecond WakeSpeed => MathF.Max(VelocityFloor, SleepSpeed);
 
     internal static EulerFlowConfig Get(AtmosConfigSnapshot config)
     {

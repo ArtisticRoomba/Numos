@@ -18,11 +18,6 @@ namespace Numos.Solvers;
 ///         configuration, so the snapshot that the stages read does not hold an out-of-range value. The property
 ///         documentation gives the normalized value of each property.
 ///     </para>
-///     <para>
-///         The <see cref="NumosSerializeAttribute" /> properties are the configuration's state. Numos makes its
-///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file contains this
-///         configuration.
-///     </para>
 /// </remarks>
 /// <example>
 ///     <code>
@@ -75,13 +70,12 @@ public sealed partial class ThermalConfig : IAtmosSolverConfiguration
     ///     <para>
     ///         A tenth of a second is the default thermal interval. A stage that runs at a different interval scales
     ///         the conductance by its time step. Then the heat that moves in each second agrees with the default
-    ///         interval to first order. After the scaling, the heat-capacity cap sets the limit for each edge.
+    ///         interval to first order.
     ///     </para>
     ///     <para>
-    ///         The simulation moves equal and opposite quantities of energy, so it conserves sensible energy. A limit
-    ///         on each movement makes each updated gas-bearing temperature a convex combination of the temperatures in
-    ///         the solve. This prevents negative temperatures and new temperature extrema. A non-finite value, or a
-    ///         value of zero or less, normalizes to 0, which disables thermal diffusion. The default is 0.05 J/K.
+    ///         For all values, conduction conserves energy and does not make a new maximum or minimum temperature. A
+    ///         non-finite value, or a value of zero or less, normalizes to 0, which disables thermal diffusion. The
+    ///         default is 0.05 J/K.
     ///     </para>
     /// </remarks>
     [NumosSerialize]
@@ -96,9 +90,10 @@ public sealed partial class ThermalConfig : IAtmosSolverConfiguration
     /// </summary>
     /// <remarks>
     ///     A tenth of a second is the default interval of the <c>thermodynamics</c> stage. A run that includes
-    ///     <c>s</c> default intervals condenses the fraction <c>1 - (1 - f)^s</c>, so the decay in each second is the
-    ///     same at all intervals. Numos limits the value to the range [0, 1]. A non-finite value normalizes to 0, which
-    ///     disables condensation. The default is 0.5.
+    ///     <c>s</c> default intervals uses the nominal fraction <c>1 - (1 - f)^s</c>. The equilibrium quantity can
+    ///     change between runs. If the nominal step leaves 0.1 mol or less of the equilibrium quantity to condense,
+    ///     the solver condenses the full equilibrium quantity. Numos limits the value to the range [0, 1].
+    ///     Numos sets a non-finite value to 0, which disables condensation. The default is 0.5.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]

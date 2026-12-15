@@ -42,8 +42,8 @@ public sealed partial class AtmosSimulation
     private readonly SortedList<string, SimulationComponentSlot> _components = new(StringComparer.Ordinal);
 
     // A copy of the slots that the lookups examine without the lock. Each change to _components publishes a new copy
-    // while it holds the lock, so a reader sees the slots of one moment. A stage reads components on each run, and the
-    // locked sorted-list search costs approximately 400 instructions.
+    // while it holds the lock, so a reader sees the slots of one moment. A stage reads components on each run, so its
+    // lookups do not get the lock.
     [NumosIgnore]
     private SimulationComponentSlot[] _publishedComponents = [];
 
@@ -54,14 +54,11 @@ public sealed partial class AtmosSimulation
     /// <returns>The one instance of <typeparamref name="T" /> this simulation holds.</returns>
     /// <remarks>
     ///     <para>
-    ///         Call it from host code between ticks. Numos records host edits to the component at the next recording
-    ///         boundary, as it does for a class solver. A component the host creates is recorded with its whole state
-    ///         there. In a stage, use <see cref="AtmosWorldSolverContext.Get{T}" /> instead. Work inside a tick is
-    ///         derived and is not recorded.
+    ///         Call it from host code between ticks. In a stage, use <see cref="AtmosWorldSolverContext.Get{T}" />.
     ///     </para>
     ///     <para>
-    ///         The call waits for a tick that runs on another thread. Do not call it from a stage's worker threads,
-    ///         because the tick thread holds the lock it takes.
+    ///         The call waits while a tick runs on a different thread. The other component members of this class
+    ///         wait the same way. Do not call them from the worker threads of a stage, or a deadlock occurs.
     ///     </para>
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -72,7 +69,7 @@ public sealed partial class AtmosSimulation
     /// <example>
     ///     <code>
     ///     var pipes = simulation.GetComponent&lt;PipeNetwork&gt;();
-    ///     pipes.NextId = 100; // recorded at the next tick
+    ///     pipes.NextId = 100;
     ///     </code>
     /// </example>
     public T GetComponent<T>() where T : class, ISimulationComponentDefinition<T>
@@ -91,8 +88,8 @@ public sealed partial class AtmosSimulation
     /// <typeparam name="T">A <see cref="SimulationComponentAttribute" /> class.</typeparam>
     /// <returns><see langword="true" /> when the simulation holds the component.</returns>
     /// <remarks>
-    ///     The call never creates a component. It waits for a tick that runs on another thread, as
-    ///     <see cref="GetComponent{T}" /> does.
+    ///     The call does not make a component. It waits while a tick runs, as <see cref="GetComponent{T}" /> does.
+    ///     Do not call it from the worker threads of a stage, or a deadlock occurs.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Another class holds the key of <typeparamref name="T" />.</exception>
@@ -111,9 +108,8 @@ public sealed partial class AtmosSimulation
     /// <typeparam name="T">A <see cref="SimulationComponentAttribute" /> class.</typeparam>
     /// <returns><see langword="true" /> when the simulation held the component.</returns>
     /// <remarks>
-    ///     Between ticks while the world records, the removal is a
-    ///     <see cref="RemoveAtmosSimulationComponentOperation" />. Numos records nothing for a component the host
-    ///     created since the last boundary, because the creation was not recorded yet either.
+    ///     The call waits while a tick runs, as <see cref="GetComponent{T}" /> does. Do not call it from the worker
+    ///     threads of a stage, or a deadlock occurs.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Another class holds the key of <typeparamref name="T" />.</exception>
@@ -143,7 +139,8 @@ public sealed partial class AtmosSimulation
     ///     Gets the keys of the simulation components this simulation holds, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     The list is a copy. It waits for a tick that runs on another thread, as <see cref="GetComponent{T}" /> does.
+    ///     The list is a copy. The getter waits while a tick runs, as <see cref="GetComponent{T}" /> does. Do not
+    ///     read it from the worker threads of a stage, or a deadlock occurs.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     public IReadOnlyList<string> ComponentKeys
@@ -170,8 +167,9 @@ public sealed partial class AtmosSimulation
     /// </param>
     /// <returns><see langword="true" /> when the simulation holds a component under <paramref name="key" />.</returns>
     /// <remarks>
-    ///     The call never creates a component. Write members from host code between ticks. Numos records a write at the
-    ///     next recording boundary, as it does for any other host edit to the component.
+    ///     The call does not make a component. Write members from host code between ticks. The call waits for a tick
+    ///     that runs, as <see cref="GetComponent{T}" /> does. Do not call it from the worker threads of a stage, or a
+    ///     deadlock occurs.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>

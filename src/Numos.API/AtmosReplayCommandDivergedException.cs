@@ -3,23 +3,20 @@ using Numos.CoreSim.Replay;
 namespace Numos.API;
 
 /// <summary>
-///     The exception that replay throws when a replayed solver command has a different result from the recorded call.
-///     The replayed call returns where the recorded call threw, or throws where the recorded call returned. Or the two
-///     calls threw, but with a different exception type or a different world state after they threw.
+///     Shows that a replayed solver command and its recorded call gave different results. The results are different
+///     if only one call throws. If the two calls throw, replay compares their exception types. If the types agree
+///     and the recording contains a state digest, replay compares the state digests.
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> throws this exception after it
-///         restores the state that the world had before the ReplayTo call. The <c>Apply{Name}</c> of the command read
-///         something that the recording does not contain. Examples are a static field, an unmarked solver field, and
-///         host state that is not in Numos.
+///         <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" /> restores the state that the
+///         world had before the ReplayTo call, then throws. The likely cause is state that the recording does not
+///         contain, such as a static field, an unmarked solver field, or host state.
 ///     </para>
 ///     <para>
-///         <see cref="Exception.InnerException" /> contains the exception that the replayed <c>Apply{Name}</c> threw.
-///         It is <see langword="null" /> when the replayed call returned. When <see cref="RecordedExceptionType" /> and
-///         <see cref="ReplayedExceptionType" /> are equal, the two calls threw and the world states after them are
-///         different. When a state hash from the trail does not agree, replay throws <see
-///         cref="AtmosReplayDivergedException" />, not this exception.
+///         <see cref="Exception.InnerException" /> is the exception that the replayed call threw, or
+///         <see langword="null" /> when it returned. When a tick state hash does not agree, replay throws
+///         <see cref="AtmosReplayDivergedException" />.
 ///     </para>
 /// </remarks>
 public sealed class AtmosReplayCommandDivergedException : InvalidOperationException
@@ -28,7 +25,7 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     ///     Makes the exception for one recorded command.
     /// </summary>
     /// <param name="stage">The name of the stage that the operation is for.</param>
-    /// <param name="command">The wire name of the command.</param>
+    /// <param name="command">The name of the command.</param>
     /// <param name="recordedExceptionType">
     ///     The <see cref="Type.FullName" /> of the exception that the recorded call threw, or <see langword="null" />
     ///     when the recorded call returned.
@@ -61,8 +58,7 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     public string Stage { get; }
 
     /// <summary>
-    ///     Gets the wire name of the command, or <c>#</c> and the command id when no loaded assembly registered the
-    ///     name.
+    ///     Gets the name of the command, or <c>#</c> and the command id when no loaded assembly registered the name.
     /// </summary>
     public string Command { get; }
 
@@ -88,10 +84,6 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
     /// </summary>
     public AtmosTimelinePosition Position { get; }
 
-    /// <summary>
-    ///     Gets the type name that an <see cref="InvokeAtmosSolverCommandThrownOperation" /> records for
-    ///     <paramref name="exception" />.
-    /// </summary>
     internal static string TypeNameOf(Exception exception)
     {
         Type type = exception.GetType();
@@ -122,7 +114,8 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
             return prefix + $"returned when it was recorded, but threw {replayedType} in replay: {replayed.Message}";
 
         return recordedType == replayedType
-            ? prefix + $"threw {recordedType} both times, but the world state after the throw is different in replay: " +
+            ? prefix +
+              $"threw {recordedType} both times, but the world state after the throw is different in replay: " +
               replayed.Message
             : prefix + $"threw {recordedType} when it was recorded, but threw {replayedType} in replay: {replayed.Message}";
     }

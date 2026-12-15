@@ -20,10 +20,6 @@ namespace Numos.CoreSim.Datatypes.Primitives;
 ///         Only air voxels have a mask. A solid or void voxel always has <see cref="None" />. Bits 6 and 7 are
 ///         reserved, and each API that stores a mask rejects them.
 ///     </para>
-///     <para>
-///         Space Station 14's <c>AtmosDirection</c> is a 2D compass with different bit values. Map its N, S, E and W
-///         to <see cref="PosY" />, <see cref="NegY" />, <see cref="PosX" /> and <see cref="NegX" />. Do not cast.
-///     </para>
 /// </remarks>
 [Flags]
 [PublicAPI]
@@ -65,7 +61,7 @@ public enum VoxelFaces : byte
     PosZ = 1 << 5,
 
     /// <summary>
-    ///     All six faces. An air voxel with this mask is a sealed pocket that keeps its gas.
+    ///     All six Cartesian faces. This mask prevents gas flow across those faces.
     /// </summary>
     All = NegX | PosX | NegY | PosY | NegZ | PosZ
 }

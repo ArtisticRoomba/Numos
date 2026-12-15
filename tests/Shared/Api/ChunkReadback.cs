@@ -16,9 +16,9 @@ namespace Numos.Tests;
 /// </remarks>
 internal sealed class ChunkReadback
 {
-    private readonly bool[]? _isVacuum;
     private readonly long? _airTopologyVersion;
     private readonly Channel[] _channels;
+    private readonly bool[]? _isVacuum;
 
     private ChunkReadback(
         Int3 position, Int3 dimensions, float[] temperature, float[] pressure, float[] heatCapacity, bool[]? isVacuum,
@@ -101,8 +101,9 @@ internal sealed class ChunkReadback
     }
 
     /// <summary>
-    ///     Computes the pressure and heat capacity of each voxel from the copied moles and temperatures, with the
-    ///     arithmetic of a full refresh: sums in channel order, and zero for solid, void, and empty voxels.
+    ///     Calculates the pressure and heat capacity from the copied moles and temperatures. It adds in channel order
+    ///     and uses zero for solid, void, and empty voxels. In voxels with gas, pressure can be different from a full
+    ///     refresh because this calculation uses the full voxel volume.
     /// </summary>
     internal (float[] Pressure, float[] HeatCapacity) ExpectedCaches(AtmosConfigSnapshot config)
     {
@@ -116,7 +117,9 @@ internal sealed class ChunkReadback
             {
                 totalMoles += channel.Moles[voxel];
                 voxelHeatCapacity = GasPhysics.AddHeatCapacity(
-                    voxelHeatCapacity, channel.Moles[voxel], config.GetMolarHeatCapacityAtConstantVolume(channel.GasId));
+                    voxelHeatCapacity,
+                    channel.Moles[voxel],
+                    config.GetMolarHeatCapacityAtConstantVolume(channel.GasId));
             }
 
             if (totalMoles <= 0f)
@@ -136,9 +139,17 @@ internal sealed class ChunkReadback
             channels[column] = new Channel(chunk.GetColumnGasId(column), chunk.ColumnMoles(column).ToArray());
 
         return new ChunkReadback(
-            chunk.Position, chunk.Dimensions, chunk.Temperature.ToArray(), chunk.Pressure.ToArray(),
-            chunk.HeatCapacity.ToArray(), chunk.IsVacuum.ToArray(), chunk.Classification.ToArray(), channels,
-            chunk.Version, chunk.IsAwake, chunk.AirTopologyVersion);
+            chunk.Position,
+            chunk.Dimensions,
+            chunk.Temperature.ToArray(),
+            chunk.Pressure.ToArray(),
+            chunk.HeatCapacity.ToArray(),
+            chunk.IsVacuum.ToArray(),
+            chunk.Classification.ToArray(),
+            channels,
+            chunk.Version,
+            chunk.IsAwake,
+            chunk.AirTopologyVersion);
     }
 
     internal static ChunkReadback Read(AtmosSimulation simulation, AtmosChunkHandle handle)
@@ -149,9 +160,17 @@ internal sealed class ChunkReadback
             channels[column] = new Channel(snapshot.Gases[column].GasId, snapshot.Gases[column].Moles.ToArray());
 
         return new ChunkReadback(
-            snapshot.GridPosition, snapshot.Dimensions, snapshot.Temperature.ToArray(),
-            snapshot.TotalPressure.ToArray(), snapshot.TotalHeatCapacity.ToArray(), null,
-            snapshot.VoxelRoomMap.ToArray(), channels, snapshot.Version, snapshot.IsAwake, null);
+            snapshot.GridPosition,
+            snapshot.Dimensions,
+            snapshot.Temperature.ToArray(),
+            snapshot.TotalPressure.ToArray(),
+            snapshot.TotalHeatCapacity.ToArray(),
+            null,
+            snapshot.VoxelRoomMap.ToArray(),
+            channels,
+            snapshot.Version,
+            snapshot.IsAwake,
+            null);
     }
 
     internal readonly record struct Channel(int GasId, float[] Moles);

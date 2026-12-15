@@ -10,16 +10,16 @@ using Numos.Maths;
 namespace Numos.Workbench;
 
 /// <summary>
-///     One gas to add to every voxel of a region.
+///     One gas to add to each air voxel of a region.
 /// </summary>
 /// <remarks>
 ///     Set exactly one of <paramref name="Moles" /> and <paramref name="PartialPressurePa" />.
 /// </remarks>
-/// <param name="GasId">A registered gas id.</param>
-/// <param name="Moles">Moles added to each voxel.</param>
+/// <param name="GasId">A registered gas ID.</param>
+/// <param name="Moles">Moles to add to each air voxel.</param>
 /// <param name="PartialPressurePa">
-///     The partial pressure in pascals that the gas has in each voxel. The session converts it to moles with the ideal-gas
-///     law `n = pV / (RT)`, using the gas volume of each voxel and the gas temperature.
+///     The partial pressure in pascals for the gas to add. The session calculates the quantity with the ideal-gas
+///     law `n = pV / (RT)` with each voxel's gas volume and the injection temperature.
 /// </param>
 public readonly record struct RegionGas(int GasId, float? Moles = null, float? PartialPressurePa = null);
 
@@ -168,24 +168,18 @@ public sealed partial class WorkbenchSession
     /// <returns>Counts of edited and skipped voxels.</returns>
     /// <remarks>
     ///     <para>
-    ///         The session creates the missing chunks first when <see cref="RegionEdit.CreateChunks" /> is set. Each
-    ///         created chunk adds one chunk operation to the replay.
+    ///         The session creates the missing chunks first when <see cref="RegionEdit.CreateChunks" /> is set. The
+    ///         other changes follow in the order that <see cref="RegionEdit" /> gives.
     ///     </para>
     ///     <para>
-    ///         The session then applies the other changes with one <see cref="AtmosSimulation.EditVoxelBox" /> call. The
-    ///         call adds one operation to the replay for the whole region. The session writes one summary line to the log.
-    ///     </para>
-    ///     <para>
-    ///         A partial pressure gives each air voxel `n = pV_i / (RT)` with its own gas volume `V_i`. The box call
-    ///         adds the moles for the full <see cref="AtmosConfig.VoxelVolume" />, and the session then corrects each
-    ///         voxel with occupied volume through its <see cref="IGasMixture" />. Each correction adds a replay operation.
+    ///         A partial pressure sets how many moles to add at the injection temperature and the voxel's gas volume.
+    ///         The session keeps the existing gas unless the edit clears it or changes the voxel to solid or void.
+    ///         The gases mix, so the partial pressure after the edit can be different from the value in the edit.
     ///     </para>
     ///     <para>
     ///         A velocity sets the momentum of each air voxel to its gas mass times the velocity. The mass is
     ///         <c>sum(n_k M_k)</c> over the gases in the voxel after the other changes. Solid and void voxels and
-    ///         voxels without gas ignore the velocity. The session wakes each chunk that gets momentum. Then it records
-    ///         one <see cref="AtmosSimulation.WriteChunkData{T}" /> for each axis, for the span of voxel indices that
-    ///         the box includes in the chunk. Voxels of that span outside the box keep their values.
+    ///         voxels without gas ignore the velocity. The session wakes each chunk that gets momentum.
     ///     </para>
     ///     <para>
     ///         The session validates the edit before it changes anything. A failure while it creates chunks leaves the
@@ -290,11 +284,6 @@ public sealed partial class WorkbenchSession
             });
     }
 
-    private readonly record struct RegionGasPlan(
-        (int GasId, float Moles, float? PartialPressurePa)[] Gases,
-        float GasTemperature,
-        Vector3? Velocity);
-
     private RegionGasPlan PlanRegionGases(RegionEdit edit, AtmosConfig config)
     {
         if (edit.TemperatureK is { } temperature && (!float.IsFinite(temperature) || temperature < 0f))
@@ -311,8 +300,7 @@ public sealed partial class WorkbenchSession
 
             if (gas.Moles.HasValue == gas.PartialPressurePa.HasValue)
             {
-                throw new ArgumentException(
-                    $"Gas {gas.GasId} needs exactly one of moles and partialPressurePa.");
+                throw new ArgumentException($"Gas {gas.GasId} needs exactly one of moles and partialPressurePa.");
             }
 
             float moles;
@@ -349,9 +337,8 @@ public sealed partial class WorkbenchSession
         return new RegionGasPlan(planned, gasTemperature, edit.Velocity);
     }
 
-    // The box edit adds the moles of the full voxel volume to every voxel. This tops up or trims each partial-pressure
-    // gas in the air voxels of the box whose gas volume differs, so they reach the requested partial pressure too. A
-    // trim keeps the voxel's temperature, so a voxel that held gas at another temperature ends slightly off it.
+    // The box edit uses the full voxel volume. Correct its added quantity for air voxels with a different gas volume.
+    // The calculation uses the injection temperature, but AdjustMoles removes gas at the mixed temperature.
     private static void FillOccupiedVoxels(AtmosSimulation target, VoxelBox box, RegionGasPlan plan)
     {
         if (!plan.Gases.Any(static gas => gas.PartialPressurePa > 0f))
@@ -368,10 +355,12 @@ public sealed partial class WorkbenchSession
                 handle.Position.X * dimensions.X,
                 handle.Position.Y * dimensions.Y,
                 handle.Position.Z * dimensions.Z);
+
             var low = new Int3(
                 Math.Max(box.Min.X - origin.X, 0),
                 Math.Max(box.Min.Y - origin.Y, 0),
                 Math.Max(box.Min.Z - origin.Z, 0));
+
             var high = new Int3(
                 Math.Min(box.Max.X - origin.X, dimensions.X - 1),
                 Math.Min(box.Max.Y - origin.Y, dimensions.Y - 1),
@@ -441,9 +430,10 @@ public sealed partial class WorkbenchSession
 
         if (edit.Velocity is { } velocity)
         {
-            parts.Add(string.Create(
-                CultureInfo.InvariantCulture,
-                $"velocity ({velocity.X:G6}, {velocity.Y:G6}, {velocity.Z:G6}) m/s"));
+            parts.Add(
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"velocity ({velocity.X:G6}, {velocity.Y:G6}, {velocity.Z:G6}) m/s"));
         }
 
         string what = parts.Count == 0 ? "no changes" : string.Join(", ", parts);
@@ -463,4 +453,9 @@ public sealed partial class WorkbenchSession
 
         return text + ".";
     }
+
+    private readonly record struct RegionGasPlan(
+        (int GasId, float Moles, float? PartialPressurePa)[] Gases,
+        float GasTemperature,
+        Vector3? Velocity);
 }

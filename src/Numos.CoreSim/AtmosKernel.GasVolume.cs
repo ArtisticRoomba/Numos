@@ -71,8 +71,8 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Sets the host occupied volume of one air voxel to 0. The voxel's gas volume becomes <c>V − stage</c>, so the
-    ///     reset leaves the volume that stages occupy.
+    ///     Uses 0 as the target for the host occupied volume of one air voxel. This keeps the stage occupied volume.
+    ///     The gas volume limit can keep the host occupied volume negative.
     /// </summary>
     /// <param name="position">The target chunk's grid position.</param>
     /// <param name="localVoxelIndex">The voxel's flat local index.</param>
@@ -167,8 +167,8 @@ internal sealed partial class AtmosKernel
         return chunk.VoxelRoomMap[index] == VoxelClassification.RoomSolid ? 0f : chunk.GetGasVolume(index);
     }
 
-    // Replay stores the requested host occupied volume through the path of the live calls, so the floor clamp and the
-    // Displace fallback run again with the state that replay reached.
+    // A recording keeps the host occupied volume from the host call, not the value after the floor clamp. The floor
+    // clamp and the Displace fallback use the state at replay time.
     private void SetVoxelHostOccupiedVolume(
         Int3 position, ushort localVoxelIndex, CubicMetre hostOccupiedVolume, GasVolumeMode mode)
     {
@@ -176,8 +176,7 @@ internal sealed partial class AtmosKernel
         lock (StateGate)
         {
             var chunk = GetGasVolumeChunk(position, localVoxelIndex);
-            ApplyHostOccupiedVolume(
-                chunk, position, localVoxelIndex, hostOccupiedVolume, mode, nameof(hostOccupiedVolume));
+            ApplyHostOccupiedVolume(chunk, position, localVoxelIndex, hostOccupiedVolume, mode, nameof(hostOccupiedVolume));
         }
     }
 
@@ -219,7 +218,8 @@ internal sealed partial class AtmosKernel
             !float.IsFinite(_config.VoxelVolume - chunk.StageOccupiedVolume[index] - hostVolume))
         {
             throw new ArgumentOutOfRangeException(
-                parameterName, "The host occupied volume and the gas volume that it gives must be finite.");
+                parameterName,
+                "The host occupied volume and the gas volume that it gives must be finite.");
         }
 
         CubicMetre applied = chunk.ClampOccupiedVolume(index, OccupiedVolumeField.Host, hostVolume);
@@ -335,8 +335,7 @@ internal sealed partial class AtmosKernel
             WakeAfterGasVolumeChange(from, fromPosition, fromIndex);
             if (ShouldRecord)
             {
-                RecordOperation(
-                    new MoveVoxelOccupiedVolumeOperation(fromPosition, fromIndex, toPosition, toIndex, volume));
+                RecordOperation(new MoveVoxelOccupiedVolumeOperation(fromPosition, fromIndex, toPosition, toIndex, volume));
             }
 
             return moved;

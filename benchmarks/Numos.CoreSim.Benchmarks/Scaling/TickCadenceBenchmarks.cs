@@ -1,5 +1,4 @@
 using BenchmarkDotNet.Attributes;
-using Numos.API;
 using Numos.CoreSim.Benchmarks.Infrastructure;
 using Numos.Solvers;
 
@@ -29,7 +28,7 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     private WorldLegacyWorkload Cadence => _cadence ??= new WorldLegacyWorkload(
         Options,
         [
-            ..WorldLegacyWorkload.GasStages, NumosStages.Thermodynamics, NumosStages.ThermalBoundary
+            .. WorldLegacyWorkload.GasStages, NumosStages.Thermodynamics, NumosStages.ThermalBoundary
         ]);
 
     internal override void DisposeFixtures()
@@ -85,7 +84,7 @@ public class TickCadenceBenchmarks : ScalingBenchmarkBase
     }
 
     /// <summary>
-    ///     Measures two consecutive ticks; divide the result by two for average per tick.
+    ///     Measures two ticks, one after the other. BenchmarkDotNet gives the mean per tick.
     /// </summary>
     [Benchmark(OperationsPerInvoke = 2)]
     public void Tick_NormalCadencePair()

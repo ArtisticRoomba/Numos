@@ -99,9 +99,9 @@ internal static class VoxelFaceEdits
     /// <param name="chunkDimensions">The simulation's chunk dimensions.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     A Set edit sends the voxels of each chunk that fill a box as one <see cref="WorkbenchSession.EditRegion" />,
-    ///     which records one operation. The method gives the other voxels to the session in groups with the same new
-    ///     mask. Each voxel is one recorded operation, and each group writes one line to the log.
+    ///     In a Set edit, the method sends the voxels that fill a box in one chunk as one
+    ///     <see cref="WorkbenchSession.EditRegion" /> call. The session edits each other voxel as one recorded
+    ///     operation. Each group of voxels with the same new mask writes one line to the log.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">A voxel's chunk does not exist.</exception>
     /// <exception cref="InvalidOperationException">Edits are blocked.</exception>
@@ -159,9 +159,8 @@ internal static class VoxelFaceEdits
     /// <param name="chunkDimensions">The simulation's chunk dimensions.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <remarks>
-    ///     The voxels of each chunk that fill a box go to the session as one
-    ///     <see cref="WorkbenchSession.EditRegion" />,
-    ///     which records one operation. The other air voxels get one recorded operation each.
+    ///     The method sends the voxels that fill a box in one chunk as one <see cref="WorkbenchSession.EditRegion" />
+    ///     call. The session edits each other air voxel as one recorded operation.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <see cref="VoxelPermeability.IsValid" /> returns false for <paramref name="permeability" />. The method

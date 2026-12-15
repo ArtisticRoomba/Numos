@@ -88,8 +88,8 @@ public static class DefaultGases
     ///     The configuration to extend. Its gas registry must be empty, so that gas IDs start at 0.
     /// </param>
     /// <remarks>
-    ///     All projects that use the presets use the same <see cref="GasPreset.Gas" /> instances. Each gas also gets a
-    ///     <see cref="GasTransportProperties" /> and a <see cref="GasPhaseChange" /> with condensation enabled.
+    ///     Each gas also gets a <see cref="GasTransportProperties" /> and a <see cref="GasPhaseChange" /> with
+    ///     condensation enabled.
     /// </remarks>
     public static void Apply(AtmosConfig config)
     {

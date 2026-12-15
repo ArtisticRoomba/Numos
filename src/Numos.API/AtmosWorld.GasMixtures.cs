@@ -49,15 +49,14 @@ public sealed partial class AtmosWorld
     private AtmosConfigSnapshot MixtureConfig => Volatile.Read(ref _config);
 
     /// <summary>
-    ///     Creates an empty gas mixture in the world's mixture pool.
+    ///     Makes an empty standalone gas mixture.
     /// </summary>
     /// <param name="volume">Container volume in cubic metres (m³).</param>
     /// <param name="temperature">Initial temperature in kelvins (K).</param>
-    /// <returns>A new empty <see cref="GasMixture" />. The caller disposes it.</returns>
+    /// <returns>A new empty <see cref="GasMixture" />. The caller must dispose it.</returns>
     /// <remarks>
-    ///     The mixture is not in a chunk grid. It changes only when a stage or a host call writes it. Numos records the
-    ///     creation, puts the mixture in checkpoints, and includes it in state hashes. A mixture
-    ///     that is never disposed stays allocated until the world is disposed or a restore drops it.
+    ///     The mixture is not in a chunk grid. It changes only when a stage or a host call writes it. To find it after
+    ///     a restore or in a replayed world, save <see cref="GasMixture.Id" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     The volume is not positive and finite, or the temperature is negative or non-finite.
@@ -82,11 +81,11 @@ public sealed partial class AtmosWorld
     /// <param name="mixture">
     ///     A new handle when the pool holds that allocation, otherwise <see langword="null" />.
     /// </param>
-    /// <returns><see langword="true" /> when the slot holds a mixture with the identifier's generation.</returns>
+    /// <returns><see langword="true" /> when <paramref name="id" /> names a live mixture.</returns>
     /// <remarks>
     ///     Use this after a restore, a load, or a replay, when the host's old handle is disposed or belongs to another
     ///     world. The result is a new object. It is independent of any earlier handle, so an earlier disposed handle
-    ///     stays disposed. The call records nothing.
+    ///     stays disposed.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -123,10 +122,8 @@ public sealed partial class AtmosWorld
     ///     Frees a mixture's slot, destroys the link sets that use it, and records the release.
     /// </summary>
     /// <remarks>
-    ///     This takes <see cref="Gate" /> first, because link sets belong to the world gate. The order
-    ///     <see cref="Gate" />, <see cref="_mixtureGate" />, pool gate is the documented one, and no mixture operation
-    ///     calls this method while it holds <see cref="_mixtureGate" />. The destruction is immediate bookkeeping, like
-    ///     a chunk removal. The links leave the solver at the next tick boundary.
+    ///     This method gets <see cref="Gate" /> first, because the world gate protects link sets. The destruction is
+    ///     immediate bookkeeping, as with a chunk removal. The links go out of the solver at the next tick boundary.
     /// </remarks>
     internal void ReleaseMixture(GasMixture mixture)
     {

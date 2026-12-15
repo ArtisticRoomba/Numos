@@ -9,18 +9,9 @@ namespace Numos.Workbench;
 ///     by name. The configuration can be one that no world uses.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Each edit changes the given instance in place. A scalar edit copies the new values back into it. A solver
-///         configuration edit replaces the entry in <see cref="AtmosConfig.SolverConfigurations" />, and a gas
-///         component edit goes through <see cref="AtmosConfig.GasRegistry" />. Thus, a front end can edit a draft
-///         configuration and apply it later.
-///     </para>
-///     <para>
-///         The methods parse values with <see cref="WorkbenchStateValues.TryParse" /> and check the member's
-///         <c>[Range]</c>. They do not send a query to a world, so a world can reject the result when the host applies
-///         it. <see cref="WorkbenchSession" /> runs the same edits through
-///         <see cref="WorkbenchSession.ApplyConfigChange" />.
-///     </para>
+///     Each edit changes the given instance in place, so a front end can edit a draft configuration and apply it later.
+///     The methods check the <c>[Range]</c> of the member but do not send a query to a world, so a world can reject the
+///     result when the host applies it. <see cref="WorkbenchSession.ApplyConfigChange" /> runs the same edits.
 /// </remarks>
 public static class AtmosConfigEditor
 {
@@ -186,15 +177,8 @@ public static class AtmosConfigEditor
     ///     members already hold their default values.
     /// </returns>
     /// <remarks>
-    ///     <para>
-    ///         The method removes the entry if tools can edit all its members, so the stages that read it use their
-    ///         defaults. Otherwise it replaces the entry with a copy whose editable members hold the values of the
-    ///         registered default. It also removes an entry whose key has no registered type or no default value.
-    ///     </para>
-    ///     <para>
-    ///         After the call, <see cref="DiffersFromDefault" /> is <see langword="false" /> for
-    ///         <paramref name="key" />.
-    ///     </para>
+    ///     The method removes the entry when tools can edit all its members, so the stages that read it use their
+    ///     defaults. It also removes an entry whose key has no registered type or no default value.
     /// </remarks>
     public static bool ResetSolverConfigurationMembers(AtmosConfig config, string key)
     {
@@ -218,12 +202,8 @@ public static class AtmosConfigEditor
     }
 
     /// <summary>
-    ///     Removes the entry at <paramref name="index" /> if tools can edit all its members. Otherwise replaces it
-    ///     with a copy whose editable members hold the registered default values.
+    ///     Resets the entry at <paramref name="index" /> and returns the result.
     /// </summary>
-    /// <remarks>
-    ///     An entry whose key has no registered members, or no default when a member is read-only, stays as it is.
-    /// </remarks>
     internal static EntryReset ResetEntry(List<IAtmosSolverConfiguration> entries, int index)
     {
         var entry = entries[index];

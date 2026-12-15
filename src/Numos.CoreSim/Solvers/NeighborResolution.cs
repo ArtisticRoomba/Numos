@@ -19,8 +19,6 @@ internal enum NeighborKind : byte
 /// <remarks>
 ///     The tables are plain arrays so the hot loops that index them stay cheap.
 ///     Code must not write to them.
-///     Each per-direction sum uses the order below.
-///     A different order changes floating-point rounding, and thus recorded replays.
 /// </remarks>
 internal static class NeighborResolution
 {
@@ -28,8 +26,9 @@ internal static class NeighborResolution
     ///     Neighbor offsets indexed by direction slot.
     /// </summary>
     /// <remarks>
-    ///     Each per-direction sum uses this order.
-    ///     The solvers keep their own copy and do not use <see cref="Int3.CardinalOffsets" />.
+    ///     Each per-direction sum uses this order. A different order changes floating-point rounding, and as a result
+    ///     changes recorded replays. The solvers keep their own copy and do not use
+    ///     <see cref="Int3.CardinalOffsets" />.
     ///     That span uses a different order.
     /// </remarks>
     internal readonly static Int3[] NeighborDirections =

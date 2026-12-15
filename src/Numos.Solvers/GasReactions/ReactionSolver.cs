@@ -17,6 +17,12 @@ namespace Numos.Solvers.GasReactions;
 internal interface IReactionCells
 {
     /// <summary>
+    ///     Gets whether the cells are a mixture page. The flame front in a page cell crosses the cell's own volume.
+    ///     In a grid chunk it crosses the whole configured voxel, even when the voxel has occupied volume.
+    /// </summary>
+    bool IsMixturePage { get; }
+
+    /// <summary>
     ///     Opens the live view of the chunk or page.
     /// </summary>
     /// <param name="cellVolumes">
@@ -24,12 +30,6 @@ internal interface IReactionCells
     ///     Empty for any other grid chunk, whose voxels have the configured voxel volume.
     /// </param>
     CellStorage Open(out ReadOnlySpan<float> cellVolumes);
-
-    /// <summary>
-    ///     Gets whether the cells are a mixture page. The flame front in a page cell crosses the cell's own volume.
-    ///     In a grid chunk it crosses the whole configured voxel, even when the voxel has occupied volume.
-    /// </summary>
-    bool IsMixturePage { get; }
 
     /// <summary>
     ///     Opens the writer that commits the pass, and makes the channels of the listed gases in list order.
@@ -162,15 +162,10 @@ internal readonly struct PageReactionCells : IReactionCells
     Description = "Per-voxel gas reactions from the reaction configuration.")]
 internal sealed partial class ReactionSolver : IAtmosWorldSolver
 {
-    // Radius factor of a sphere measured against the fraction of the gas that it holds. The model takes the
-    // obstruction in a voxel as evenly spread, so that fraction is also the sphere's volume fraction of the whole
-    // voxel: fraction = (4/3 * pi) * (r / edge)^3, so cbrt(fraction) = (4/3 * pi)^(1/3) * r / edge.
-    private static readonly Scalar SphereRadiusFactor = MathF.Cbrt(4f * MathF.PI / 3f);
-
     // A flame smaller than this is treated as burnt out.
     private const Scalar MinimumIgnitionPercent = 1e-9f;
 
-    // If the seed is set above this it will break as it could then spread many voxels in one tick.
+    // A new flame cannot be a donor in the same pass, because a donor must have a fraction of 1.
     private const Scalar MaximumSeedFraction = 0.5f;
 
     // Rates that overflow (trace gases with negative exponents) saturate here instead of being dropped.
@@ -181,29 +176,29 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
     // The channel count up to which the voxel pass keeps its per-channel tables on the stack.
     private const int StackGasLimit = 64;
+    // Radius factor of a sphere measured against the fraction of the gas that it holds. The model takes the
+    // obstruction in a voxel as evenly spread, so that fraction is also the sphere's volume fraction of the whole
+    // voxel: fraction = (4/3 * pi) * (r / edge)^3, so cbrt(fraction) = (4/3 * pi)^(1/3) * r / edge.
+    private static readonly Scalar SphereRadiusFactor = MathF.Cbrt(4f * MathF.PI / 3f);
 
-    // ProcessVoxel runs once per voxel from an already-parallel worker (thousands of calls per chunk per tick).
-    // reactionCount is typically a handful of entries.
-    // Renting that tiny array from ArrayPool<T>.Shared on every call adds pool bookkeeping to the hottest loop.
-    // No other thread ever sees the buffer, so the pool gives no benefit.
-    // A per-thread scratch buffer that grows to the high-water mark removes the round trip.
+    // ProcessVoxel runs one time for each voxel, so it keeps buffers for each thread that become larger until the
+    // high-water mark. A call to ArrayPool<T>.Shared.Rent for each voxel adds pool work to the loop that runs most
+    // frequently.
     [ThreadStatic]
     private static Mole[]? _reactionSpeedsScratch;
-    // Per-thread scratch for the intrinsic (unscaled) rate of every ignition reaction, same reasoning as
-    // _reactionSpeedsScratch above.
-    // Maybe super mem inefficient.
+    // This buffer contains the unscaled rate of each ignition reaction.
     [ThreadStatic]
     private static ConcentrationPerSecond64[]? _intrinsicRatesScratch;
-
-    // ReactionTables.Get makes new tables when the configuration snapshot changes. A restore that keeps the snapshot
-    // also keeps the tables, so a host that restores a checkpoint each tick does not make new tables each tick.
-    [NumosIgnore]
-    private ReactionTables? _tables;
 
     // The voxel pass of one simulation sets this flag if a voxel is fully ignited. If no voxel is, the transfer pass
     // does not run.
     [NumosIgnore]
     private volatile bool _anyFullyIgnited;
+
+    // ReactionTables.Get makes new tables when the configuration snapshot changes. A restore that keeps the snapshot
+    // also keeps the tables, so a host that restores a checkpoint each tick does not make new tables each tick.
+    [NumosIgnore]
+    private ReactionTables? _tables;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -477,7 +472,6 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     {
         CellStorage chunk = cells.Open(out ReadOnlySpan<CubicMetre> _);
 
-        // Restricted to ActiveAirIndices, like ThermalDiffusionSolver and PhaseChangeSolver.
         int activeAirCount = chunk.ActiveAirIndices.Length;
         if (activeAirCount == 0)
             return;
@@ -613,8 +607,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     /// </remarks>
     internal static void TransferIgnition(AtmosSolverChunks chunks, int index, ReactionTables tables)
     {
-        // TODO: This currently finds donors from neighbours, it should really find neighbours from donors
-        // This is not trivial with parralisation in mind
+        // TODO: Is a gather from donors better than a gather from receivers? That change must have a parallel-safe
+        // scatter. The face loop also finds the neighbor chunk for each face, but a table such as the one in the
+        // advection solver is sufficient.
         AtmosSolverChunk chunk = chunks[index];
         ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
         if (!chunk.IsAwake || activeAir.Length == 0)
@@ -644,7 +639,6 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             Kelvin donorTemperatureSum = 0f;
             for (int face = 0; face < 6; face++)
             {
-                // TODO: This is a bad way to do this, it should do something similar to advection
                 Int3 direction = Int3.CardinalOffsets[face];
 
                 // CardinalOffsets lists +X, -X, +Y, -Y, +Z, -Z, so a change of the low bit gives the direction slot.
@@ -666,8 +660,6 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     continue;
                 }
 
-                // TODO: This loop finds the neighbor chunk again for each face. Use a lookup similar to the advection
-                // solver.
                 if (!chunks.TryGet(new AtmosChunkHandle(chunk.Position + direction), out AtmosSolverChunk neighbor))
                     continue;
 
@@ -680,8 +672,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     continue;
 
                 if ((restricted || neighbor.HasRestrictedFaces) &&
-                    VoxelFaceDirections.IsFaceBlocked(
-                        blockedFaces[voxelIndex], neighbor.BlockedFaces[wrappedIndex], slot))
+                    VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxelIndex], neighbor.BlockedFaces[wrappedIndex], slot))
                     continue;
 
                 FlatArray<Kelvin> neighborTemps = neighbor.Get(ReactionIgnition.Fields.IgnitedVolumeTemperature);
@@ -775,12 +766,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
     private static WattsPerMeterKelvin GetThermalConductivity(WattsPerMeterKelvin referenceThermalConductivity, Kelvin temperature)
     {
-        // TODO: Magic numbers
-        // These values are the reference temperature of the thermal conductivity. Most published values use this
-        // temperature.
-        // The exponent relates the conductivity to the temperature. It is 0.5 for monatomic gases and up to 1 for more
-        // complex gases.
-        // The code uses 0.7 as a middle value. A better reason for 0.7 is necessary.
+        // TODO: Is 0.7 the correct temperature exponent? It is approximately 0.5 for monatomic gases and a maximum of 1
+        // for complex gases. Most published conductivities are at the reference temperature of 300 K.
         float ReferenceConductivityTemperature = 300f;
         float ThermalConductivityExponent = 0.7f;
         // Conductivity increases approximately as a power of temperature. The stored value is the value at the
@@ -986,11 +973,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             return;
         }
 
-        // Adjust reaction speeds so they do not consume more material than is available in a single step.
-        // The loop is bounded. Each pass either zeroes out a reaction's speed or converges.
-        // This many iterations is far more than any real mixture needs.
-        // It still guarantees termination in a pathological state, for example moles already negative from upstream
-        // float drift, which would otherwise never find scale > 0 and loop forever.
+        // The limiter decreases reaction extents to keep gross consumption at or below the available moles. One pass
+        // can decrease an extent and leave gross consumption too high. If no iteration confirms that the moles
+        // and energy are sufficient, the solver does not apply the reactions in this voxel.
         int maxIterations = mixtureLength + reactionCount + 8;
         bool converged = false;
         for (int iteration = 0; iteration < maxIterations; iteration++)
@@ -1031,9 +1016,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
             if (criticalIndex != -1)
             {
-                // Scale every reaction consuming the critical gas down by the same factor.
-                // The factor puts its post-reaction moles at exactly 0: scale = available / |consumption|.
-                // It is clamped to [0, 1], so a gas with moles to spare never speeds up.
+                // The scale available / |consumption| sets the target for gross consumption to the available moles. The
+                // [0, 1] clamp prevents an increase in a reaction extent. Later decreases in consumption can leave
+                // moles of this gas in the voxel. Production of the gas can also leave moles in the voxel.
                 Scalar scale = MathF.Min(
                     1f,
                     MathF.Max(0f, mixtureVector[criticalIndex] / Math.Abs(criticalConsumption)));
@@ -1108,9 +1093,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             sustained = flameSpeed >= tables.MinimumFlameSpeed;
         }
 
-        // Apply the mixture change. This includes heat, since all change equations contain the energy balance.
-        // dN/dt = S * reactionSpeeds. Walk one reaction (matrix row) at a time.
-        // Fold its whole gas column into the mixture with one lane-independent vector add.
+        // The stoichiometric matrix gives the change in moles, Δn = S * reactionSpeeds.
+        // Each entry in reactionSpeeds is an extent in moles. The solver calculates the sum of the heat terms
+        // independently. For each reaction row, a lane-independent vector operation multiplies the row by the extent
+        // and adds it to the mixture.
         // This visits the same (gas, reaction) terms in the same order as a per-gas accumulation.
         // The result is bit-exact regardless of hardware SIMD width.
         Span<Mole> mixture = mixtureVector[..mixtureLength];
@@ -1212,8 +1198,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
         public void Invoke(int index)
         {
-            _solver.ProcessChunk(
-                new GridReactionCells(_chunks[index]), _tables, _deltaTime, awakeChunkCount: _awakeChunkCount);
+            _solver.ProcessChunk(new GridReactionCells(_chunks[index]), _tables, _deltaTime, awakeChunkCount: _awakeChunkCount);
         }
     }
 
@@ -1259,7 +1244,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         public void Invoke(int index)
         {
             _solver.ProcessChunk(
-                new PageReactionCells(_mixtures.GetPage(index)), _tables, _deltaTime, awakeChunkCount: _awakePageCount);
+                new PageReactionCells(_mixtures.GetPage(index)),
+                _tables,
+                _deltaTime,
+                awakeChunkCount: _awakePageCount);
         }
     }
 
@@ -1267,7 +1255,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///     Commits a run of voxels' mole changes and reaction heat through the chunk's writer.
     /// </summary>
     private readonly struct ReactRangeAction(
-        AtmosChunkWriter writer, Mole[] deltas, Joule64[] heats, int mixtureLength) : IParallelRangeAction
+        AtmosChunkWriter writer,
+        Mole[] deltas,
+        Joule64[] heats,
+        int mixtureLength) : IParallelRangeAction
     {
         public void Invoke(int start, int end)
         {

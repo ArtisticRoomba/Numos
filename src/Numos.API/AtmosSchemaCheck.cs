@@ -7,15 +7,14 @@ namespace Numos.API;
 ///     schema than its registered type has now.
 /// </summary>
 /// <remarks>
-///     The restore compares each entry's <see cref="AtmosWorldSolverStateCheckpoint.SchemaFingerprint" /> or
-///     <see cref="AtmosSimulationComponentCheckpoint.SchemaFingerprint" /> with the type's
-///     <see cref="INumosStateSchema.SchemaFingerprint" />. An entry that recorded no fingerprint never differs.
+///     A restore compares the saved schema of each entry with the schema of its registered type. A restore accepts each
+///     entry that has no saved schema.
 /// </remarks>
 public enum AtmosSchemaCheck
 {
     /// <summary>
-    ///     Restore the entry anyway and report its name. The generated reader skips fields it does not know and leaves
-    ///     missing members at their current value.
+    ///     Restores the entry and reports its name. The generated reader discards fields that the type does not know,
+    ///     and missing members keep their current value.
     /// </summary>
     Tolerant,
 

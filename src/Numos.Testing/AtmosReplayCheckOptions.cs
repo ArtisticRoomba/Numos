@@ -55,17 +55,18 @@ public sealed class AtmosReplayCheckOptions
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The recorded run passes this value to <see cref="AtmosRecordingOptions.HashInterval" />. It also keeps a
-    ///         full world checkpoint at every hashed tick, so a failed check can list the fields that differ there.
+    ///         The recorded run gives this value to <see cref="AtmosRecordingOptions.HashInterval" />. The check keeps
+    ///         a world checkpoint for each hashed tick until <see cref="AtmosReplayCheck.Run" /> returns. The check
+    ///         uses that checkpoint to identify the fields with different values. The default interval of 1 uses
+    ///         memory for one world checkpoint at each tick. Increase the interval for a world with many chunks
+    ///         or a long run.
+    ///         The hash comparison can identify a divergence only if the states are different at a compared tick.
     ///     </para>
     ///     <para>
-    ///         The kept checkpoints stay in memory until <see cref="AtmosReplayCheck.Run" /> returns. With the default
-    ///         of 1, memory grows by one world checkpoint per tick. Raise the interval for a world with many chunks or a
-    ///         long run. The checks then name the first hashed tick after the divergence instead of the exact tick.
-    ///     </para>
-    ///     <para>
-    ///         With 0, the record and replay check, the save and load check, and the second world check compare only
-    ///         the final state.
+    ///         With 0, the checks that use this interval compare no state hashes between the first and last states.
+    ///         They compare the last state. The second world and worker count checks also compare their initial
+    ///         states. The save and load check compares the loaded initial checkpoint. The two replay checks also
+    ///         compare the results of solver commands.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
@@ -98,9 +99,9 @@ public sealed class AtmosReplayCheckOptions
     /// <remarks>
     ///     <para>
     ///         For each count in order, the check builds a new world and runs it like the recorded run inside an
-    ///         <see cref="AtmosWorkerCountScope" />. It compares the state with the recorded run at each hashed tick
-    ///         and stops at the first count with a different state. The recorded run uses the worker limit that is in
-    ///         effect when <see cref="AtmosReplayCheck.Run" /> starts.
+    ///         <see cref="AtmosWorkerCountScope" />. It compares the initial and last states and the state at each
+    ///         hashed tick. The check stops at the first count with a difference. The recorded run uses the worker
+    ///         limit that is in effect when <see cref="AtmosReplayCheck.Run" /> starts.
     ///     </para>
     ///     <para>
     ///         The worker limit is process-wide, so a check with worker counts must not run at the same time as a

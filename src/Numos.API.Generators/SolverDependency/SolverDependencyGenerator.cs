@@ -12,15 +12,13 @@ namespace Numos.API.Generators.SolverDependency;
 /// <remarks>
 ///     <para>
 ///         Output is one file per declaring class: a backing field and getter per property, plus an
-///         <c>InjectSolverDependencies</c> hook. A class whose base classes have no hook implements the interface and
-///         introduces the hook (<c>protected virtual</c>, or <c>private</c> when sealed). A class deriving from one that does
-///         overrides it and calls the base first. The base can be in source, where its own generated hook isn't visible yet and
-///         is inferred from its <c>[SolverDependency]</c> properties. It can also be in metadata.
+///         <c>InjectSolverDependencies</c> hook. The hook obeys the scheme on <see cref="State.StateHookKind" />. A
+///         class that introduces the hook also implements the interface. The generator cannot see the generated hook of
+///         a base class in source, so it finds that hook from the <c>[SolverDependency]</c> properties of the base.
 ///     </para>
 ///     <para>
 ///         Each check runs in the attribute transform, which sees one property at a time. The grouping step after
-///         <c>Collect</c> keeps the diagnostics apart from one location-free model for each type. Thus the generator
-///         writes a file again only when the output of that type changes.
+///         <c>Collect</c> divides its result as <see cref="GeneratorOutput{T}" /> tells.
 ///     </para>
 /// </remarks>
 [Generator(LanguageNames.CSharp)]

@@ -104,9 +104,10 @@ internal static class EulerMixture
     ///     The gas volume of the voxel, which occupied volume makes smaller than the voxel volume.
     /// </param>
     /// <param name="pressurePerMoleKelvin">
-    ///     <c>R / V</c>, so the pressure is the same expression as
-    ///     <see cref="VoxelPressure.Calculate(TransportConfig, Mole, Kelvin)" /> and agrees bitwise with each pressure
-    ///     refresh.
+    ///     <c>R / V</c> for this voxel. This method multiplies in the same order as
+    ///     <see cref="VoxelPressure.Calculate(TransportConfig, Mole, Kelvin, PascalPerMoleKelvin)" />. The results have
+    ///     the same bits for the same operands. The temperature from the energy can be different from the stored
+    ///     temperature.
     /// </param>
     /// <param name="state">
     ///     The primitive state, or all zeros unless the result is <see cref="EulerCellKind.Gas" />.
@@ -153,8 +154,11 @@ internal static class EulerMixture
 
         // The energy density is the usual casualty: C·T/V overflows float long before C does, and a single
         // infinity in a face state turns the whole pencil to NaN within a sweep.
-        if (!float.IsFinite(temperature) || !float.IsFinite(pressure) || !float.IsFinite(soundSpeed) ||
-            !float.IsFinite(energyDensity) || !float.IsFinite(inverseMass))
+        if (!float.IsFinite(temperature) ||
+            !float.IsFinite(pressure) ||
+            !float.IsFinite(soundSpeed) ||
+            !float.IsFinite(energyDensity) ||
+            !float.IsFinite(inverseMass))
         {
             state = default;
             return EulerCellKind.NonFinite;
@@ -171,6 +175,7 @@ internal static class EulerMixture
         state.Temperature = temperature;
         state.SignalSpeed =
             MathF.Max(MathF.Max(MathF.Abs(velocityX), MathF.Abs(velocityY)), MathF.Abs(velocityZ)) + soundSpeed;
+
         return EulerCellKind.Gas;
     }
 
@@ -186,9 +191,15 @@ internal static class EulerMixture
     {
         PascalPerMoleKelvin pressurePerMoleKelvin = AtmosPhysicalConstants.MolarGasConstant / volume;
         return ToPrimitive(
-            mass, moles, heatCapacity,
-            momentumX, momentumY, momentumZ,
-            totalEnergy, volume, pressurePerMoleKelvin,
+            mass,
+            moles,
+            heatCapacity,
+            momentumX,
+            momentumY,
+            momentumZ,
+            totalEnergy,
+            volume,
+            pressurePerMoleKelvin,
             out state);
     }
 
@@ -224,8 +235,12 @@ internal static class EulerMixture
     {
         PerKilogram inverseMass = 1f / mass;
         return KineticEnergy(
-            momentumX, momentumY, momentumZ,
-            momentumX * inverseMass, momentumY * inverseMass, momentumZ * inverseMass);
+            momentumX,
+            momentumY,
+            momentumZ,
+            momentumX * inverseMass,
+            momentumY * inverseMass,
+            momentumZ * inverseMass);
     }
 
     /// <summary>

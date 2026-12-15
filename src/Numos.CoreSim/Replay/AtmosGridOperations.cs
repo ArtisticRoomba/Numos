@@ -135,10 +135,6 @@ public sealed record SetVoxelSetClassificationOperation(
 /// <summary>
 ///     Stores the blocked faces of one air voxel.
 /// </summary>
-/// <remarks>
-///     A change wakes the chunk and each sleeping neighbour chunk across a changed face on the chunk edge. Replay
-///     throws <see cref="InvalidOperationException" /> when the voxel is solid or void.
-/// </remarks>
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
 /// <param name="Faces">The mask to store. It has no reserved bit set.</param>
@@ -154,12 +150,6 @@ public sealed record SetVoxelBlockedFacesOperation(Int3 Position, ushort LocalVo
 /// <summary>
 ///     Stores the permeability of one air voxel.
 /// </summary>
-/// <remarks>
-///     A change wakes the chunk and each sleeping neighbour chunk across a chunk edge that the voxel is on. Replay
-///     throws <see cref="InvalidOperationException" /> when the voxel is solid or void, and
-///     <see cref="ArgumentOutOfRangeException" /> when <paramref name="Permeability" /> does not pass
-///     <see cref="VoxelPermeability.IsValid" />.
-/// </remarks>
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
 /// <param name="Permeability">The permeability to store, in (0, 1].</param>
@@ -176,23 +166,19 @@ public sealed record SetVoxelPermeabilityOperation(Int3 Position, ushort LocalVo
 ///     Stores the host occupied volume of one air voxel and applies <paramref name="Mode" /> to its gas.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The three host gas volume calls record this operation with the host occupied volume that they request,
-///         before the floor clamp. Replay clamps the value again, so it stores the value of the live call. A call that
-///         leaves the stored value unchanged records nothing.
-///     </para>
-///     <para>
-///         A change wakes the chunk and each sleeping neighbour chunk across a chunk edge that the voxel is on. Replay
-///         throws <see cref="InvalidOperationException" /> when the voxel is solid or void, and
-///         <see cref="ArgumentOutOfRangeException" /> when the volume or the gas volume that it gives is not finite.
-///     </para>
+///     The three host calls that change the gas volume record this operation with the host occupied volume of the call,
+///     before the floor clamp. Replay applies the floor clamp again, so the operation keeps the value of the live call.
+///     A call that does not change the stored value does not record an operation.
 /// </remarks>
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
 /// <param name="HostOccupiedVolume">The requested host occupied volume, in m³, before the floor clamp.</param>
 /// <param name="Mode">What the change does with the voxel's gas.</param>
 public sealed record SetVoxelOccupiedVolumeOperation(
-    Int3 Position, ushort LocalVoxelIndex, CubicMetre HostOccupiedVolume, GasVolumeMode Mode)
+    Int3 Position,
+    ushort LocalVoxelIndex,
+    CubicMetre HostOccupiedVolume,
+    GasVolumeMode Mode)
     : AtmosOperation
 {
     /// <inheritdoc />
@@ -206,16 +192,10 @@ public sealed record SetVoxelOccupiedVolumeOperation(
 ///     <paramref name="ToVoxel" />. The gas that no longer fits in the second voxel goes into the first.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The move call records this operation with the volume that it requests, before the clamps. Replay clamps the
-///         volume again to the host occupied volume of the first voxel and to the room above the floor in the second.
-///         A move that applies 0 records nothing.
-///     </para>
-///     <para>
-///         A move wakes both chunks and each sleeping neighbour chunk across a chunk edge that a voxel is on. Replay
-///         throws <see cref="InvalidOperationException" /> when a voxel is solid or void, and
-///         <see cref="ArgumentOutOfRangeException" /> when the volume is negative or not finite.
-///     </para>
+///     The call that moves occupied volume records this operation with the volume of the call, before the clamps.
+///     Replay applies the clamps again: the volume is not more than the host occupied volume of the first voxel, and
+///     not more than the occupied volume that the second voxel can add before its gas volume decreases to the floor. A
+///     call that moves 0 m³ does not record an operation.
 /// </remarks>
 /// <param name="FromPosition">The chunk-grid address of the voxel that the object leaves.</param>
 /// <param name="FromVoxel">The canonical flat local index of the voxel that the object leaves.</param>
@@ -223,7 +203,11 @@ public sealed record SetVoxelOccupiedVolumeOperation(
 /// <param name="ToVoxel">The canonical flat local index of the voxel that the object enters.</param>
 /// <param name="Volume">The requested volume, in m³, before the clamps.</param>
 public sealed record MoveVoxelOccupiedVolumeOperation(
-    Int3 FromPosition, ushort FromVoxel, Int3 ToPosition, ushort ToVoxel, CubicMetre Volume) : AtmosOperation
+    Int3 FromPosition,
+    ushort FromVoxel,
+    Int3 ToPosition,
+    ushort ToVoxel,
+    CubicMetre Volume) : AtmosOperation
 {
     /// <inheritdoc />
     public override AtmosOperationCode Code => AtmosOperationCode.MoveVoxelOccupiedVolume;
@@ -292,8 +276,9 @@ public sealed record WakeChunkOperation(Int3 Position) : AtmosOperation
 }
 
 /// <summary>
-///     Makes a chunk ineligible for subsequent solver processing until woken.
+///     Puts a chunk to sleep and clears its clear-on-sleep fields.
 /// </summary>
+/// <remarks>Stages can select sleeping chunks for work such as vacuum cleanup.</remarks>
 /// <param name="Position">Target chunk-grid address.</param>
 public sealed record SleepChunkOperation(Int3 Position) : AtmosOperation
 {
@@ -351,9 +336,13 @@ public enum AtmosVoxelBoxParts : byte
 /// <remarks>
 ///     <para>
 ///         The kernel ignores the voxels in chunks that do not exist. It goes to the existing chunks in z, y, x order
-///         of their grid positions. Inside a chunk it applies the parts in this order: classification, blocked faces,
-///         permeability, gas removal, temperature, and gas injection. With <see cref="GasDisplacement.Delete" />, the
-///         result is the same as the same edit made with one voxel call for each part and voxel.
+///         of their grid positions. In each chunk it applies classification first. It then applies the blocked-face
+///         masks and permeability together. It then applies gas removal, temperature, and gas injection in that order.
+///         Blocked-face masks, permeability, gas removal and gas injection apply to air voxels only.
+///     </para>
+///     <para>
+///         When the box classifies a full chunk as solid or void, the kernel clears all clear-on-vacuum fields.
+///         Individual voxel classification calls keep the values in fixed-length clear-on-vacuum fields.
 ///     </para>
 ///     <para>
 ///         With <see cref="GasDisplacement.Displace" /> and a solid classification, the kernel collects the gas of each
@@ -398,8 +387,10 @@ public sealed record EditVoxelBoxOperation(
     /// <summary>
     ///     All defined parts. A kernel or codec that finds a different bit rejects the operation.
     /// </summary>
-    internal const AtmosVoxelBoxParts KnownParts = AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.ClearGas |
-                                                   AtmosVoxelBoxParts.Temperature | AtmosVoxelBoxParts.BlockedFaces |
+    internal const AtmosVoxelBoxParts KnownParts = AtmosVoxelBoxParts.Classification |
+                                                   AtmosVoxelBoxParts.ClearGas |
+                                                   AtmosVoxelBoxParts.Temperature |
+                                                   AtmosVoxelBoxParts.BlockedFaces |
                                                    AtmosVoxelBoxParts.Permeability;
 
     /// <inheritdoc />
@@ -545,6 +536,7 @@ public sealed record SetVoxelMixtureOperation : AtmosOperation
 /// <param name="GasId">Nonnegative simulation gas ID.</param>
 /// <param name="Moles">Stored amount in moles, including zero for retained channels.</param>
 public readonly record struct AtmosGasAmount(int GasId, Mole Moles);
+
 /// <summary>
 ///     One voxel of a simulation: its chunk's grid position and its flat local index.
 /// </summary>

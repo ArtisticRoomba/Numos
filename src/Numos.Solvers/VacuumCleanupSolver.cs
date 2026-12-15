@@ -12,12 +12,10 @@ namespace Numos.Solvers;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The stage removes the gas from an air voxel if its pressure is more than zero and less than
-///         <see cref="GasTransportConfig.VacuumThreshold" />, and no neighboring air voxel is at or more than the
-///         threshold. A neighbor can be in an adjacent chunk of the same simulation. A neighbor behind a blocked face
-///         does not count. The stage classifies each included voxel before it removes gas from a voxel. Thus, each test
-///         reads the same pressure field, and the order of chunks, tiles, or workers does not change the result. It
-///         reads the pressure cache, which each commit keeps up to date.
+///         The stage applies the rule of <see cref="GasTransportConfig.VacuumThreshold" />, and a neighbor can be in
+///         an adjacent chunk of the same simulation. The stage examines each included voxel before it removes gas from
+///         a voxel. Thus, each test reads the same pressure field, and the order of chunks, tiles, or workers
+///         does not change the result.
 ///     </para>
 ///     <para>
 ///         The stage examines each awake chunk, and each sleeping chunk with a
@@ -27,10 +25,6 @@ namespace Numos.Solvers;
 ///         sleeping chunk receives also increases the stamp, so the stage examines a chunk again after its temperature
 ///         decreases. The stage keeps such a chunk asleep, stores its stamp, and sets its transport sleep timer to
 ///         zero.
-///     </para>
-///     <para>
-///         If a run finds all chunks asleep and the same <see cref="AtmosWorldSolverContext.SleepRevision" /> as the
-///         last such run, it has no chunk to examine. Thus, it returns after the count of awake chunks.
 ///     </para>
 /// </remarks>
 [AtmosSolver(

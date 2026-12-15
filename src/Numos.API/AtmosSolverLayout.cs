@@ -12,8 +12,7 @@ namespace Numos.API;
 ///         starts enabled at its default interval.
 ///     </para>
 ///     <para>
-///         A solver package registers its layouts in <see cref="AtmosSolverLayoutCatalog" />. Checkpoints and
-///         recordings do not store the layout. The world records the stage list that the layout made.
+///         A solver package registers its layouts in <see cref="AtmosSolverLayoutCatalog" />.
 ///     </para>
 /// </remarks>
 /// <example>

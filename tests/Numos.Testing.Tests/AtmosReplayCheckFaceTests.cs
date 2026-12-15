@@ -9,9 +9,7 @@ public sealed class AtmosReplayCheckFaceTests
 {
     private const int Ticks = 120;
 
-    // The built-in stages read the face edits, so this test covers the recording, the archive and the checkpoints with
-    // faces in the state. A face edit that replayed differently, or a field the archive dropped, would fail one of the
-    // checks.
+    // The built-in stages read the face edits, so faces are part of the replayed state.
     [Test]
     public void FaceEdits_PassEveryCheck()
     {

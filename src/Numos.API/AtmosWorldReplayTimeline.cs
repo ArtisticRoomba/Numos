@@ -25,6 +25,12 @@ namespace Numos.API;
 /// </example>
 public sealed class AtmosWorldReplayTimeline
 {
+    /// <summary>
+    ///     The checkpoint spacing, in simulated seconds, used when the caller passes no spacing.
+    /// </summary>
+    public const double DefaultCheckpointSpacingSeconds = 2.5;
+
+    private const double BoundaryTolerance = 1e-9;
     private readonly ReadOnlyCollection<AtmosWorldReplayVerificationPoint> _checkpointView;
     private readonly List<AtmosWorldReplayVerificationPoint> _checkpoints = [];
     private readonly AtmosRecordingOptions? _recordingOptions;
@@ -123,11 +129,6 @@ public sealed class AtmosWorldReplayTimeline
     }
 
     /// <summary>
-    ///     The checkpoint spacing, in simulated seconds, used when the caller passes no spacing.
-    /// </summary>
-    public const double DefaultCheckpointSpacingSeconds = 2.5;
-
-    /// <summary>
     ///     Gets the simulated seconds between automatic checkpoint samples.
     /// </summary>
     /// <remarks>
@@ -157,12 +158,13 @@ public sealed class AtmosWorldReplayTimeline
     public bool IsInspecting { get; private set; }
 
     /// <summary>
-    ///     Gets whether the current inspection session came from a portable archive.
+    ///     Gets <see langword="true" /> after <see cref="Import" /> or <see cref="Restore" />, until
+    ///     <see cref="SimulateFromHere" /> starts a new branch.
     /// </summary>
     public bool IsImported { get; private set; }
 
     /// <summary>
-    ///     Gets diagnostics from the last successful seek.
+    ///     Gets diagnostics from the last seek that completed or the last replay interval of archive verification.
     /// </summary>
     public AtmosWorldReplayResult? LastReplay { get; private set; }
 
@@ -171,11 +173,8 @@ public sealed class AtmosWorldReplayTimeline
     ///     checkpoint at the target. It is <see langword="null" /> when the target is between kept checkpoints.
     /// </summary>
     /// <remarks>
-    ///     A seek onto a kept checkpoint restores that checkpoint. Then the seek compares the world hash with
-    ///     <see cref="AtmosWorldReplayVerificationPoint.Hash" />, which is the digest of that checkpoint. As a result,
-    ///     the value is <see langword="true" /> unless the restore is defective. No seek replays onto a stored hash, so
-    ///     this value does not find a replay that does not agree with the recording. To do a check of a replay, record
-    ///     with a nonzero <see cref="AtmosRecordingOptions.HashInterval" />. Then give that recording to
+    ///     The value shows the result of a restore, not of a replay. To do a check of a replay, record with a nonzero
+    ///     <see cref="AtmosRecordingOptions.HashInterval" /> and give that recording to
     ///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, AtmosWorldRecording)" />.
     /// </remarks>
     public bool? IsVerified { get; private set; }
@@ -221,8 +220,6 @@ public sealed class AtmosWorldReplayTimeline
         return (Math.Floor(time / spacing + BoundaryTolerance) + 1d) * spacing;
     }
 
-    private const double BoundaryTolerance = 1e-9;
-
     /// <summary>
     ///     Restores, verifies, and indexes a portable archive in an existing idle world.
     /// </summary>
@@ -259,9 +256,8 @@ public sealed class AtmosWorldReplayTimeline
     /// <exception cref="ObjectDisposedException"><paramref name="world" /> has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken" /> requests cancellation.</exception>
     /// <exception cref="AggregateException">
-    ///     A replay step failed, and the restore of the state before that step threw too. The replay failure comes
-    ///     first, then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every
-    ///     restore causes this.
+    ///     A replay step threw, and the restore of the state before that step threw too (refer to
+    ///     <see cref="SeekTick" />).
     /// </exception>
     public static AtmosWorldReplayTimeline Import(
         AtmosWorld world,
@@ -312,9 +308,8 @@ public sealed class AtmosWorldReplayTimeline
     /// <exception cref="ObjectDisposedException"><paramref name="world" /> has been disposed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken" /> requests cancellation.</exception>
     /// <exception cref="AggregateException">
-    ///     A replay step failed, and the restore of the state before that step threw too. The replay failure comes
-    ///     first, then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every
-    ///     restore causes this.
+    ///     A replay step threw, and the restore of the state before that step threw too (refer to
+    ///     <see cref="SeekTick" />).
     /// </exception>
     public static AtmosWorldReplayTimeline Restore(
         AtmosWorld world,
@@ -439,10 +434,10 @@ public sealed class AtmosWorldReplayTimeline
     /// <param name="tick">Completed tick to reconstruct.</param>
     /// <returns>Diagnostics for the reconstruction.</returns>
     /// <remarks>
-    ///     A seek that lands at or after the current inspection position, and no earlier than the nearest retained
-    ///     checkpoint, continues from the current state instead of restoring that checkpoint. Stepping forward one tick
-    ///     at a time therefore simulates one tick per step. This assumes the host has not mutated the world outside
-    ///     recorded history while inspecting.
+    ///     During inspection, a forward seek continues from the current state if the target's nearest preceding
+    ///     checkpoint is at or before the current position. If a later checkpoint is at or before the target, Numos
+    ///     restores it first. With no checkpoint between the two positions, a step forward by one tick runs one tick.
+    ///     You must keep the world state in agreement with recorded history during inspection.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="tick" /> is outside retained history.</exception>
     /// <exception cref="ObjectDisposedException">The observed world has been disposed.</exception>
@@ -470,9 +465,7 @@ public sealed class AtmosWorldReplayTimeline
     /// <param name="target">Exact tick and operation sequence to reconstruct.</param>
     /// <returns>Diagnostics for the reconstruction.</returns>
     /// <remarks>
-    ///     Like <see cref="SeekTick" />, a seek that lands at or after the current inspection position, and no earlier
-    ///     than the nearest retained checkpoint, continues from the current state instead of restoring that checkpoint.
-    ///     This assumes the host has not mutated the world outside recorded history while inspecting.
+    ///     This method continues from the current state, as <see cref="SeekTick" /> does.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="target" /> is outside retained history.</exception>
     /// <exception cref="ArgumentException">
@@ -483,9 +476,7 @@ public sealed class AtmosWorldReplayTimeline
     ///     The observed world's recording state was changed outside this timeline, or replay cannot begin.
     /// </exception>
     /// <exception cref="AggregateException">
-    ///     The replay failed, and the restore of the state before the seek threw too. The replay failure comes first,
-    ///     then the restore failure. An <see cref="IAtmosWorldSolver.OnRestored" /> hook that throws on every restore
-    ///     causes this.
+    ///     The replay threw, and the restore of the state before the seek threw too (refer to <see cref="SeekTick" />).
     /// </exception>
     public AtmosWorldReplayResult SeekPosition(AtmosTimelinePosition target)
     {
@@ -613,6 +604,7 @@ public sealed class AtmosWorldReplayTimeline
             tail.Head,
             CombineOperations(_committedPrefix, tail.Operations),
             CombineHashes(_committedHashes, tail.Hashes));
+
         _headCheckpoint = head;
         if (_checkpoints[^1].Checkpoint.Position != head.Position)
             _checkpoints.Add(new AtmosWorldReplayVerificationPoint(head, head.ComputeStateHash()));
@@ -713,8 +705,7 @@ public sealed class AtmosWorldReplayTimeline
 /// </summary>
 /// <param name="Checkpoint">The immutable continuation state of the full world.</param>
 /// <param name="Hash">
-///     The digest of <paramref name="Checkpoint" />. The timeline calculates it one time, when it keeps the checkpoint.
-///     Thus, readers do not calculate the digest of the checkpoint again.
+///     The digest of <paramref name="Checkpoint" />.
 /// </param>
 public sealed record AtmosWorldReplayVerificationPoint(
     AtmosWorldCheckpoint Checkpoint,
