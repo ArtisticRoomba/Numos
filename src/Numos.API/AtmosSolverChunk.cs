@@ -33,14 +33,12 @@ namespace Numos.API;
 ///         must synchronize its writes to the array.
 ///     </para>
 ///     <para>
-///         A stage can always read the gas, the temperature, and the pressure and heat capacity caches. Writes to them
-///         go through <see cref="BeginWrite" />, which commits each change immediately and keeps the caches up to
-///         date.
+///         A stage writes the gas and temperature through <see cref="BeginWrite" />, which keeps the pressure and heat
+///         capacity caches correct.
 ///     </para>
 ///     <para>
-///         Numos does not record field writes and writer writes. They are replay-safe because replay runs the solver
-///         again, so they must be deterministic. Field writes do not wake chunks, and they do not advance the
-///         revision of the chunk until you call <see cref="MarkChanged" />.
+///         Numos does not record field writes and writer writes, so they must be deterministic. Field writes do not
+///         wake chunks, and they do not increase the revision of the chunk until you call <see cref="MarkChanged" />.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -120,11 +118,11 @@ public readonly struct AtmosSolverChunk
     /// <remarks>
     ///     <para>
     ///         The chunk goes to sleep through a stage's <see cref="RequestSleep" /> or through
-    ///         <see cref="AtmosSimulation.SleepChunk" />. A writer or a transfer batch that changes a sleeping chunk
-    ///         wakes it, unless it only added heat (<see cref="AtmosChunkWriter.ApplyHeat" />, or cells that only
-    ///         receive <see cref="AtmosTransferBatch.Conduct" /> records). Such a write advances the stamp, one time
-    ///         for each writer or batch. A writer that only cleared voxels with
-    ///         <see cref="AtmosChunkWriter.ClearToVacuum" /> does not change the stamp, and a wake does not change it.
+    ///         <see cref="AtmosSimulation.SleepChunk" />. A heat-only write (<see cref="AtmosChunkWriter.ApplyHeat" />
+    ///         or a heat-only <see cref="AtmosTransferBatch.Conduct" /> commit) lets the chunk sleep. If it writes a
+    ///         voxel and the chunk stays asleep, the writer or batch increases the stamp one time. The stamp keeps
+    ///         its value on a wake or when a writer only clears voxels with
+    ///         <see cref="AtmosChunkWriter.ClearToVacuum" />.
     ///     </para>
     ///     <para>
     ///         Thus, an odd stamp shows that a write got to the sleeping chunk after it last went to sleep. The stamp
@@ -205,9 +203,9 @@ public readonly struct AtmosSolverChunk
     ///     <para>
     ///         The chunk stays asleep until the stage returns or calls
     ///         <see cref="AtmosWorldSolverContext.RunQueuedWakes" />. Then the queued wakes run in chunk grid order, so
-    ///         the result does not change with the worker count. Writer and transfer commits that change a sleeping
-    ///         chunk join the same queue. Call <see cref="Wake" /> on the callback thread when you need the chunk awake
-    ///         now.
+    ///         the result does not change with the worker count. Writer and transfer commits use the same queue when
+    ///         they request a wake. If the chunk must wake immediately, call <see cref="Wake" /> on the callback thread
+    ///         when no parallel phase is active.
     ///     </para>
     ///     <para>
     ///         All threads can call it. An awake chunk stays as it is, and the call cancels a sleep that
@@ -492,9 +490,8 @@ public readonly struct AtmosSolverChunk
     /// <remarks>
     ///     Every call for the same chunk and field returns a view over the same array until the chunk is unregistered
     ///     or a checkpoint is restored. Rollback fields are restored to their saved values; transient fields start
-    ///     empty again. Use <see cref="FlatArray{T}.AsSpan" /> for the cheapest sweep over the whole field.
-    ///     Creating the storage of a rollback field adds an array to the next checkpoint and changes the state hash.
-    ///     A solver that only looks at the field should call <see cref="TryGet{T}" />, which never creates storage.
+    ///     empty again. Use <see cref="FlatArray{T}.AsSpan" /> for the cheapest sweep over the whole field. If a solver
+    ///     only reads the field, call <see cref="TryGet{T}" />. It does not make storage.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="field" /> is <see langword="null" />.</exception>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
@@ -708,12 +705,11 @@ public readonly struct AtmosSolverChunk
     ///     Gets the chunk's incarnation and revision.
     /// </summary>
     /// <remarks>
-    ///     The generation changes when Numos makes, resets, or restores the chunk. The revision advances on each
-    ///     recorded write, on each writer or transfer batch that wrote a voxel, on each sleep and wake, and on each
-    ///     <see cref="MarkChanged" />. If the version does not change, nothing changed the gas or temperature of the
-    ///     chunk, so a solver can use the version as the key of a cache of that state. A stage that writes its
-    ///     rollback chunk fields must call <see cref="MarkChanged" />. When each stage in the layout does this, a
-    ///     version that stays the same shows that no checkpoint value of the chunk changed.
+    ///     The generation changes when Numos makes, resets, or restores the chunk. The revision changes when the gas or
+    ///     temperature of the chunk changes, on each <see cref="AtmosSimulation.WriteChunkData{T}" /> or equivalent
+    ///     host field write, and on each <see cref="MarkChanged" />. Thus, a solver can use the version as the key of a
+    ///     cache of that state. A stage that writes its rollback chunk fields must call <see cref="MarkChanged" />. If
+    ///     it does not, a cache with the version as its key does not see those writes.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public AtmosChunkVersion Version => Chunk.Version;
@@ -859,7 +855,9 @@ public readonly struct AtmosSolverChunk
         if (!VoxelFaceRule.TryGetInChunkNeighbor(chunk, voxelIndex, slot, out ushort neighborIndex))
         {
             throw new ArgumentOutOfRangeException(
-                nameof(slot), slot, "The neighbour lies in another chunk. Pass that chunk to the other overload.");
+                nameof(slot),
+                slot,
+                "The neighbour lies in another chunk. Pass that chunk to the other overload.");
         }
 
         return VoxelFaceRule.GetFaceFactor(chunk, voxelIndex, chunk, neighborIndex, slot);
@@ -925,8 +923,8 @@ public readonly struct AtmosSolverChunk
     ///         <see cref="AtmosChunkWriter" />). After the first writer of the chunk, BeginWrite allocates no memory.
     ///     </para>
     ///     <para>
-    ///         The channel order is replay state, because sums run in it. Two runs that list the same gases in a
-    ///         different order give different bits, so build the list in a deterministic order.
+    ///         List the gases in a fixed order. The channel order sets the summation order, and the summation order
+    ///         sets the result bits.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">A gas ID is negative.</exception>
@@ -1485,6 +1483,7 @@ internal sealed class AtmosSolverTickScope
             RunQueuedWakes();
             ApplySleepRequests();
         }
+
         if (leftOpen != 0)
         {
             Volatile.Write(ref solvers.OpenWriters, 0);

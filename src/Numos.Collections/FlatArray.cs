@@ -27,7 +27,7 @@ public readonly struct FlatArray<T>
     public int Length => _data?.Length ?? 0;
 
     /// <summary>
-    ///     Maximum number of elements along each axis.
+    ///     The number of elements along each axis.
     /// </summary>
     public Int3 Dimensions => _dimensions;
 
@@ -36,9 +36,6 @@ public readonly struct FlatArray<T>
     /// </summary>
     /// <param name="data">The backing array.</param>
     /// <exception cref="ArgumentNullException"><paramref name="data" /> is <see langword="null" />.</exception>
-    /// <remarks>
-    ///     Why are you using this man.
-    /// </remarks>
     public FlatArray(T[] data)
     {
         ArgumentNullException.ThrowIfNull(data);

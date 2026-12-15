@@ -159,8 +159,8 @@ public sealed partial class WorkbenchSession
     /// <remarks>
     ///     The session calls this after each operation that can add or remove simulations. Call it also after other
     ///     code changes the world, for example a replay restore. If the active simulation is missing, the method
-    ///     selects the first simulation. The method keeps all names, because a change of timeline position can put a
-    ///     removed simulation into the world again.
+    ///     selects the first simulation. The names of removed simulations stay, so a simulation that a timeline move
+    ///     puts into the world again keeps its name.
     /// </remarks>
     public void ReconcileSimulations()
     {
@@ -179,9 +179,9 @@ public sealed partial class WorkbenchSession
     ///     Gives a new branch a copy of the names of the simulations that are in the world at its fork.
     /// </summary>
     /// <remarks>
-    ///     Call it immediately after you make the branch, when <see cref="_simulationNames" /> contains the names of
-    ///     the parent. Each branch keeps its own names, because a child can make a simulation with the id of a
-    ///     parent simulation from after the fork.
+    ///     Call it immediately after you make the branch, while <see cref="_simulationNames" /> holds the names of the
+    ///     parent. Each branch keeps its own copy, because a child can make a simulation with the ID of a parent
+    ///     simulation from after the fork.
     /// </remarks>
     private void ForkSimulationNames(int childBranchId)
     {

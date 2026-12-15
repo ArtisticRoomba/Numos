@@ -11,10 +11,8 @@ namespace Numos.Viewer.Ui;
 /// </summary>
 /// <remarks>
 ///     Each line is <c>window x y w h owner-name</c> or <c>text x y w h string</c>, in window-client pixels from the
-///     top-left corner. The dump replaces the file through a <c>.tmp</c> file and a rename, and only when its content
-///     changes. The dump reads the text from glyph quads in the font atlas texture, so a glyph that ImGui clipped
-///     through a change to its
-///     UVs is missing from the dump.
+///     top-left corner. The dump writes a <c>.tmp</c> file and renames it over the file, and only when the content
+///     changes. The dump reads glyph quads, so a glyph that ImGui clipped through a change to its UVs is missing.
 /// </remarks>
 internal sealed unsafe class UiTextDump
 {

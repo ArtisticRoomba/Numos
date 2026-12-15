@@ -5,10 +5,6 @@ namespace Numos.Solvers;
 /// <summary>
 ///     Holds the names and default rates of the stages in <c>Numos.Solvers</c>.
 /// </summary>
-/// <remarks>
-///     Each stage here is an ordinary registered stage. A host can disable, replace, or change the order of each of
-///     them with <see cref="AtmosWorldSolverPipeline" />, as it can with its own custom stage.
-/// </remarks>
 public static class NumosStages
 {
     /// <summary>
@@ -26,8 +22,8 @@ public static class NumosStages
     ///     The default runs per second of the <see cref="EulerFlow" /> stage.
     /// </summary>
     /// <remarks>
-    ///     Each call has the cost of a gather and a write-back, and it rounds its CFL substep count up. At 960 Hz, a
-    ///     run on each tick costs as much as two times a run at this rate.
+    ///     At a higher rate, the stage collects chunk data and writes it back more times in a simulated second. The
+    ///     stage also rounds the CFL substep limit up on each call.
     /// </remarks>
     public const int EulerFlowRunsPerSecond = 60;
 
@@ -47,17 +43,17 @@ public static class NumosStages
     public const string EulerFlow = "euler-flow";
 
     /// <summary>
-    ///     Removes the gas from an air voxel when its pressure is less than
-    ///     <c>GasTransportConfig.VacuumThreshold</c> and all neighboring air voxels are less than it too. A neighbor
-    ///     behind a blocked face does not count. This stage is in the two transport models, immediately after
-    ///     the intra-chunk flow stage. Without it, trace gas that transport does not move stays in the grid.
+    ///     Removes the gas from an air voxel when its pressure is more than zero and less than
+    ///     <see cref="Transport.GasTransportConfig.VacuumThreshold" />. The pressure of each air neighbor across
+    ///     an unblocked face must also be less than the threshold. Without this stage, small quantities of gas
+    ///     that transport does not move can stay in the grid.
     /// </summary>
     public const string VacuumCleanup = "vacuum-cleanup";
 
     /// <summary>
     ///     Sparse gas transport across explicit portal, dock, and arbitrary links that have
-    ///     <see cref="ExplicitLinkFlags.GasTransport" /> in their flags. This stage is in the two
-    ///     transport models, immediately after <c>vacuum-cleanup</c>.
+    ///     <see cref="ExplicitLinkFlags.GasTransport" /> in their flags. This stage is in the two transport models,
+    ///     immediately after <c>vacuum-cleanup</c>.
     /// </summary>
     public const string ExplicitGasTransport = "explicit-gas-transport";
 

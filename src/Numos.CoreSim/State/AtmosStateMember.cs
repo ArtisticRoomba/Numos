@@ -24,8 +24,7 @@ namespace Numos.CoreSim.State;
 ///         and thus cannot find the edit. Change such a member through a solver command.
 ///     </para>
 ///     <para>
-///         Call <see cref="SetValue" /> from host code between ticks, as for any other host edit. Numos records the
-///         change at the next recording boundary.
+///         You must call <see cref="SetValue" /> from host code between ticks, as for all other host edits.
 ///     </para>
 /// </remarks>
 public sealed class AtmosStateMember
@@ -98,6 +97,11 @@ public sealed class AtmosStateMember
     ///     Gets the member's runtime type. A quantity alias such as <c>Kelvin</c> is its storage primitive here, and
     ///     <see cref="Unit" /> keeps the alias name.
     /// </summary>
+    /// <remarks>
+    ///     A value that you give to <see cref="SetValue" /> or <see cref="WithValue" /> must be a boxed instance of
+    ///     this type, or <see langword="null" /> for a nullable member. The two delegates do not convert the value, so
+    ///     a <see langword="double" /> for a <see langword="float" /> member throws.
+    /// </remarks>
     public Type ValueType { get; }
 
     /// <summary>
@@ -161,8 +165,7 @@ public sealed class AtmosStateMember
     ///     an instance of the declaring type and the new value.
     /// </summary>
     /// <remarks>
-    ///     The value must be a boxed <see cref="ValueType" />, or <see langword="null" /> for a nullable member. The
-    ///     writer does not convert, so a <see langword="double" /> for a <see langword="float" /> member throws.
+    ///     <see cref="ValueType" /> gives the type that the value must have.
     /// </remarks>
     /// <exception cref="InvalidCastException">
     ///     The first argument is not an instance of the declaring type, or the value is not a <see cref="ValueType" />.
@@ -175,16 +178,9 @@ public sealed class AtmosStateMember
     ///     instance of the declaring type and the new value, and returns a new instance with that member changed.
     /// </summary>
     /// <remarks>
-    ///     <para>
-///         The function builds the copy in the same way as a load from saved state builds the type, from all state
-///         members of the instance. A member that is not state gets the value the constructor gives it. A collection,
-///         nested state value, or gas reference in the copy is the same instance the original holds. The instance that
-///         you give does not change.
-    ///     </para>
-    ///     <para>
-///         The value must be a boxed <see cref="ValueType" />, or <see langword="null" /> for a nullable member. The
-///         function does not convert, so a <see langword="double" /> for a <see langword="float" /> member throws.
-    ///     </para>
+    ///     A member that is not state gets the value that the constructor gives it. A collection, nested state value,
+    ///     or gas reference in the copy is the same instance as in the input instance. The input instance does not
+    ///     change. <see cref="ValueType" /> gives the type that the value must have.
     /// </remarks>
     /// <exception cref="InvalidCastException">
     ///     The first argument is not an instance of the declaring type, or the value is not a <see cref="ValueType" />.
@@ -204,9 +200,6 @@ public sealed class AtmosStateMember
 ///     Implemented by the source generator for a class solver or a <c>[SimulationComponent]</c> class with
 ///     <see cref="NumosSerializeAttribute" /> members.
 /// </summary>
-/// <remarks>
-///     Do not implement it by hand. The generator keeps the list in step with the state walker.
-/// </remarks>
 public interface INumosStateDescribed
 {
     /// <summary>

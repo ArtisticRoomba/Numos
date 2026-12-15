@@ -1,11 +1,12 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.Solvers;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
-using Numos.Solvers;
 
 namespace Numos.Tests;
 
@@ -21,9 +22,17 @@ internal static class EulerSetup
     internal const int UnitGasId = 1;
     internal const float AirMolarMass = 0.02897f;
 
+    // Keyed on the snapshot's solver array list, which its copies share. Snapshots without solver arrays can share one
+    // empty list, so they are not cached.
+    private static readonly ConditionalWeakTable<object, float[][]> VelocityCache = new();
+
+    private static readonly AtmosConfigSnapshot StandardConfig = CreateConfig().CreateSnapshot();
+
     /// <summary>
-    ///     SI configuration for the Euler transport tests: 1 m³ voxels, real molar masses, and <c>Cv = 5R/2</c> (γ =
-    ///     1.4). It has no sleep, no vacuum cleanup, no diffusion, and no substep cap unless the caller gives one.
+    ///     Builds an SI configuration for the Euler transport tests with 1 m³ voxels, air, and a synthetic gas
+    ///     with a molar mass of 1 kg/mol.
+    ///     The two gases use <c>Cv = 5R/2</c> (γ = 1.4). The configuration disables sleep, vacuum cleanup, and
+    ///     diffusion. The caller can set a substep cap.
     /// </summary>
     internal static AtmosConfig CreateConfig(EulerFlowConfig? eulerFlow = null)
     {
@@ -94,7 +103,8 @@ internal static class EulerSetup
         float momentumZ)
     {
         AtmosVoxelSnapshot snapshot = simulation.GetVoxelSnapshot(chunk, voxel);
-        if (snapshot.RoomId == VoxelClassification.RoomSolid || snapshot.RoomId == VoxelClassification.RoomVoid ||
+        if (snapshot.RoomId == VoxelClassification.RoomSolid ||
+            snapshot.RoomId == VoxelClassification.RoomVoid ||
             snapshot.Pressure <= 0f)
             return;
 
@@ -164,12 +174,6 @@ internal static class EulerSetup
 
         return velocity;
     }
-
-    // Keyed on the snapshot's solver array list, which its copies share. Snapshots without solver arrays can share one
-    // empty list, so they are not cached.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, float[][]> VelocityCache = new();
-
-    private static readonly AtmosConfigSnapshot StandardConfig = CreateConfig().CreateSnapshot();
 
     /// <summary>
     ///     The velocity of every voxel of a snapshot, with the molar masses of <see cref="CreateConfig" />, cached per

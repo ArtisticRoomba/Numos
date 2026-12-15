@@ -15,17 +15,10 @@ namespace Numos.API;
 ///         that type. A solver only has to be assignable to it.
 ///     </para>
 ///     <para>
-///         The generator implements <see cref="IAtmosSolverDependencies" /> on the class and gives each property a
-///         private backing field that injection assigns. The getter returns the field without checks. Reading a
-///         dependency before the solver's first tick (or before <see cref="AtmosWorldSolverPipeline.ResolveDependencies" />)
-///         returns <see langword="null" />. Injection goes through an <c>InjectSolverDependencies</c> method. That
-///         method is <see langword="protected" /> <see langword="virtual" /> on an unsealed class and is overridden in
-///         derived classes, so a base class and its subclasses can each declare dependencies.
-///     </para>
-///     <para>
-///         Mark a dependency <see cref="Optional" /> and annotate its type as nullable to have it resolve to
-///         <see langword="null" /> when nothing matches. A missing required dependency makes the tick throw before it
-///         changes any state.
+///         A read of a dependency before the solver's first tick (or before
+///         <see cref="AtmosWorldSolverPipeline.ResolveDependencies" />) gives <see langword="null" />. A base class and
+///         its subclasses can each declare dependencies. A missing required dependency makes the tick throw before it
+///         changes state.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -60,8 +53,8 @@ public sealed class SolverDependencyAttribute : Attribute
     ///     Gets whether the dependency may be absent.
     /// </summary>
     /// <remarks>
-    ///     When <see langword="true" />, the property is <see langword="null" /> if nothing matches instead of the
-    ///     tick throwing. The property type should then be nullable; the generator warns when the two disagree.
+    ///     When <see langword="true" />, the property is <see langword="null" /> if no service or solver is applicable,
+    ///     and the tick does not throw. Make the property type nullable too, or the generator gives a warning.
     /// </remarks>
     [PublicAPI]
     public bool Optional { get; init; }

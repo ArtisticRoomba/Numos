@@ -10,10 +10,9 @@ namespace Numos.Viewer.Rendering;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The cache exists because a voxel scene is too large for immediate-mode drawing. A mesh is built from
-///         <see cref="ChunkDrawData.TopologyVersion" />, which covers the visible voxels and their exposed faces.
-///         When only <see cref="ChunkDrawData.StyleVersion" /> or the transparency changes, the cache rewrites the color
-///         buffer and keeps the positions.
+///         The cache builds a mesh again when <see cref="ChunkDrawData.TopologyVersion" /> changes. When only
+///         <see cref="ChunkDrawData.StyleVersion" /> or the transparency changes, the cache rewrites the color buffer
+///         and keeps the positions.
 ///     </para>
 ///     <para>
 ///         Each simulation needs its own cache because chunk positions repeat between simulations. Every member

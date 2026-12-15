@@ -10,10 +10,6 @@ namespace Numos.CoreSim.Tests.Replay;
 ///     <see cref="GasProperties" /> field must take part in both <see cref="AtmosConfigSnapshot.SemanticallyEquals" />
 ///     and the config hash. The snapshot must also expose every config scalar.
 /// </summary>
-/// <remarks>
-///     The field lists come from reflection over the attributes, so a newly marked field is covered without touching
-///     this file.
-/// </remarks>
 [TestFixture]
 public sealed class ConfigStateFieldTests
 {

@@ -439,8 +439,8 @@ public interface IVisualizationMethod
     ulong MappingRevision => 0;
 
     /// <summary>
-    ///     Expensive source fields that must be summarized while mapping every voxel.
-    ///     Defaults to all fields, so a custom visualization that does not override this always gets what it reads.
+    ///     The derived source fields that this method reads. The default is
+    ///     <see cref="VisualizationDataRequirements.All" />.
     /// </summary>
     /// <remarks>
     ///     When a chunk has no velocity, density, density gradient or permeability for a field named here, the builder
@@ -812,9 +812,6 @@ public sealed class VisualizationRegistry
     ///     Colors one scalar value of a voxel sample with a gradient of two or more evenly spaced stops. The legend has
     ///     one entry per stop.
     /// </summary>
-    /// <remarks>
-    ///     The selector takes the sample by reference, so reading a value copies no sample.
-    /// </remarks>
     private sealed class GradientVisualization(
         string id,
         string displayName,

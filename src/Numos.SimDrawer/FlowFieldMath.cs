@@ -10,17 +10,8 @@ namespace Numos.SimDrawer;
 /// Derives mass density, its gradient, and numerical schlieren from detached snapshot data.
 /// </summary>
 /// <remarks>
-/// <para>
-/// Every front end that shows these quantities calls this class, so the formulas live in one place. The Workbench
-/// exports and the SimDrawer visualizations both use it.
-/// </para>
-/// <para>
 /// A density array holds NaN for a voxel that has no air (solid, void, or outside every chunk). The gradient treats
 /// NaN as "unavailable" and falls back to a one-sided difference.
-/// </para>
-/// <para>
-/// All methods read only their arguments and never change the simulation.
-/// </para>
 /// </remarks>
 public static class FlowFieldMath
 {
@@ -29,7 +20,8 @@ public static class FlowFieldMath
     /// </summary>
     public const float DefaultSchlierenSteepness = 15f;
 
-    // ComputeDensity keeps its molar-mass table on the stack when the gas count is not more than this value.
+    // 64 molar masses use 256 bytes of stack. For a snapshot with more gases, ComputeDensity allocates the table on the
+    // heap.
     private const int MolarMassStackLimit = 64;
 
     /// <summary>

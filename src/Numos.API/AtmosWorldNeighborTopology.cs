@@ -54,16 +54,11 @@ public readonly record struct AtmosNeighborEdge(
 ///     Provides a solver-specific, immutable view of Cartesian and compiled explicit topology.
 /// </summary>
 /// <remarks>
-///     Explicit edges are compiled from the stage's <see cref="AtmosNeighborSelection" /> whenever the applied
-///     topology or the stage registration changes.
-///     Cartesian adjacency is not precompiled. Numos derives it from chunk dimensions and the neighboring chunks
-///     registered when a query runs. Adjacency is structural, so solid and void voxels still have neighbors.
-///     An explicit link can end at a standalone <see cref="GasMixture" />. The voxel at the other end lists the
-///     mixture as an explicit neighbor with its <see cref="GasMixture.CellRef" />. A mixture is not part of any
-///     simulation, so it has no chunk view of its own. <see cref="GetNeighbors(AtmosCellRef)" /> and
-///     <see cref="GetNeighborCount" /> throw for a mixture reference, and
-///     <see cref="AtmosWorldSolverContext.TryGetChunk" /> returns <see langword="false" />.
-///     <see cref="GetOwnedEdges" /> still lists the edge once.
+///     The view uses the <see cref="AtmosNeighborSelection" /> of the stage. Adjacency is structural, so solid and void
+///     voxels have neighbors. An explicit link can end at a standalone <see cref="GasMixture" />. The voxel at the
+///     other end lists the mixture as an explicit neighbor with its <see cref="GasMixture.CellRef" />. A mixture is not
+///     part of a simulation, so it has no chunk view of its own, and <see cref="AtmosWorldSolverContext.TryGetChunk" />
+///     returns <see langword="false" /> for it. <see cref="GetOwnedEdges" /> still lists the edge once.
 /// </remarks>
 public sealed class AtmosWorldNeighborTopology
 {
@@ -147,7 +142,10 @@ public sealed class AtmosWorldNeighborTopology
     /// <param name="cell">A live cell in the callback's world.</param>
     /// <returns>The number of selected Cartesian and explicit neighbors.</returns>
     /// <remarks>Solid and void classifications do not remove structural adjacency.</remarks>
-    /// <exception cref="ArgumentException">The cell's simulation or chunk is not registered in this world.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The cell's simulation or chunk is not registered in this world, or the cell is a
+    ///     <see cref="GasMixture.CellRef" />.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The cell's local voxel index is outside its chunk.</exception>
     public int GetNeighborCount(AtmosCellRef cell)
     {
@@ -167,7 +165,10 @@ public sealed class AtmosWorldNeighborTopology
     ///     Each call builds a chunk view first. When visiting many cells in one chunk, get the view once with
     ///     <see cref="GetChunk" /> and use <see cref="AtmosChunkNeighborView.GetNeighbors" />.
     /// </remarks>
-    /// <exception cref="ArgumentException">The cell's simulation or chunk is not registered in this world.</exception>
+    /// <exception cref="ArgumentException">
+    ///     The cell's simulation or chunk is not registered in this world, or the cell is a
+    ///     <see cref="GasMixture.CellRef" />.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The cell's local voxel index is outside its chunk.</exception>
     public AtmosNeighborEnumerable GetNeighbors(AtmosCellRef cell)
     {
@@ -189,13 +190,10 @@ public sealed class AtmosWorldNeighborTopology
     ///         chunk membership again.
     ///     </para>
     ///     <para>
-    ///         A <c>foreach</c> on a selection built with <c>includeCartesian: false</c> reads only the sparse explicit
-    ///         edge list and allocates nothing. When the selection includes Cartesian neighbors, the traversal examines
-    ///         the +X, +Y and +Z faces of each voxel in each chunk of the world. It also allocates the traversal state,
-    ///         and copies the simulation list one time and the chunk handles of each simulation one time. A
-    ///         performance-sensitive tiled solver must get an <see cref="AtmosChunkNeighborView" /> one time for each
-    ///         chunk with <see cref="GetChunk" />. It then calls <see cref="AtmosChunkNeighborView.GetNeighbors" /> for
-    ///         each voxel.
+    ///         A <c>foreach</c> on a selection with <c>includeCartesian: false</c> reads only the explicit edges and
+    ///         allocates nothing. With Cartesian neighbors, it reads each chunk of the world and allocates. Thus, for a
+    ///         performance-sensitive solver, get an <see cref="AtmosChunkNeighborView" /> for each chunk with
+    ///         <see cref="GetChunk" />, and call <see cref="AtmosChunkNeighborView.GetNeighbors" /> for each voxel.
     ///     </para>
     ///     <para>
     ///         LINQ and other <see cref="IEnumerable{T}" /> consumers box the enumerator, so they allocate.

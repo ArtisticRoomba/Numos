@@ -13,8 +13,7 @@ internal readonly record struct StageDiagnosticsReadoutRow(string Label, string 
 
 /// <summary>
 ///     Makes rows with labels for the Simulation properties from
-///     <see cref="WorkbenchSimulationFrame.StageDiagnostics" />. This code is not in the ImGui code, so a test can
-///     examine the formatting.
+///     <see cref="WorkbenchSimulationFrame.StageDiagnostics" />.
 /// </summary>
 internal static class StageDiagnosticsReadout
 {
@@ -28,8 +27,8 @@ internal static class StageDiagnosticsReadout
     }
 
     /// <summary>
-    ///     Returns <see langword="true" /> if all values are zero or <see langword="false" />, as before the first run
-    ///     of a stage.
+    ///     Returns <see langword="true" /> when each diagnostic is zero or <see langword="false" />, which is the state
+    ///     before a stage first runs. A value that is not a bool, int, float, or double counts as not empty.
     /// </summary>
     public static bool IsEmpty(IReadOnlyList<WorkbenchStageDiagnostic> diagnostics)
     {

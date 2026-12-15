@@ -15,15 +15,17 @@ namespace Numos.CoreSim.Replay;
 ///         registry when the reader has none.
 ///     </para>
 ///     <para>
-///         A hand-written configuration (one without <see cref="NumosSerializeAttribute" /> members) has no wire format,
-///         so writing one to anything but a <see cref="StateHashSink" /> throws. The hash takes its own
-///         <see cref="IAtmosSolverConfiguration.ComputeStateHash" /> instead. A world with such a configuration stays
-///         hashable. A <see cref="StateTraceSink" /> gets the same hash, so a state diff sees what the hash sees.
+///         A configuration without <see cref="INumosState" /> has no wire format. The <see cref="StateHashSink" />
+///         and <see cref="StateTraceSink" /> get its value from
+///         <see cref="IAtmosSolverConfiguration.ComputeStateHash" />. Thus a world hash and a state diff use the
+///         same configuration hash.
 ///     </para>
 /// </remarks>
 internal readonly struct AtmosConfigSnapshotCodec : IStateCodec<AtmosConfigSnapshot>
 {
-    /// <exception cref="NotSupportedException">A solver configuration has no wire format and the sink isn't a hash.</exception>
+    /// <exception cref="NotSupportedException">
+    ///     A solver configuration has no wire format and the sink must encode it.
+    /// </exception>
     public static void Write<TSink>(ref TSink sink, AtmosConfigSnapshot value) where TSink : struct, IStateSink
     {
         NumosState.Write(ref sink, value.Fields);

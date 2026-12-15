@@ -37,15 +37,18 @@ internal readonly record struct GasMixtureCellContent(
 ///         A page position is only a page index. No code may treat it as a spatial position.
 ///     </para>
 ///     <para>
-///         A pool cell is not a grid chunk voxel, for four reasons. A cleanup stage can remove all the gas from an
-///         isolated cell at low pressure, and each cell is isolated. The stages that move gas between grid neighbors
-///         control when a chunk sleeps, and a sleep can clear a component field. A stage that moves state between
-///         face neighbors can connect unrelated cells. Chunks in one kernel must have the same dimensions, so a page
-///         cannot join a grid.
+///         A pool cell is not a grid chunk voxel, because each of these grid behaviors is incorrect for a cell:
 ///     </para>
+///     <list type="bullet">
+///         <item>A cleanup stage can remove all the gas from an isolated cell at low pressure,
+///             and each cell is isolated.</item>
+///         <item>A sleep can clear a component field.</item>
+///         <item>A stage that moves state between face neighbors can connect unrelated cells.</item>
+///         Chunks in one kernel must have the same dimensions, so a page cannot be part of a grid.
+///     </list>
 ///     <para>
-///         Pages are awake for the life of the pool. They never sleep and never shrink. A slot is allocated at the
-///         lowest free index, so the same sequence of calls always gives the same slots. Replay depends on that.
+///         Pages are awake for the life of the pool. They never sleep and never shrink. The pool allocates a slot at
+///         the lowest empty index, so the same calls in the same order always give the same slots.
 ///     </para>
 /// </remarks>
 internal sealed class AtmosGasMixturePool : IDisposable
@@ -95,9 +98,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
     /// </summary>
     internal bool IsTickExecuting => _isTickExecuting;
 
-    /// <summary>
-    ///     Gets the number of pages.
-    /// </summary>
     internal int PageCount => _pages.Length;
 
     /// <summary>
@@ -361,9 +361,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
         return _generations[slot];
     }
 
-    /// <summary>
-    ///     Gets the volume of a cell.
-    /// </summary>
     internal CubicMetre GetVolume(int slot, uint generation)
     {
         lock (StateGate)
@@ -400,9 +397,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
         }
     }
 
-    /// <summary>
-    ///     Gets the stored temperature of a cell.
-    /// </summary>
     internal Kelvin GetTemperature(int slot, uint generation)
     {
         lock (StateGate)
@@ -455,9 +449,6 @@ internal sealed class AtmosGasMixturePool : IDisposable
         }
     }
 
-    /// <summary>
-    ///     Gets the sum of all gas amounts in a cell.
-    /// </summary>
     internal Mole GetTotalMoles(int slot, uint generation)
     {
         lock (StateGate)
@@ -547,8 +538,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///         cannot create a channel for an unknown gas.
     ///     </para>
     ///     <para>
-    ///         The record has no chunk fields. A recorded cell without gas resets its vacuum-cleared fields, as the
-    ///         mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
+    ///         The record has no chunk fields. A recorded cell without gas resets its vacuum-cleared fields, as
+    ///         <see cref="GasMixtureCells.ClearIfEmpty" /> does after a live mixture write.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">

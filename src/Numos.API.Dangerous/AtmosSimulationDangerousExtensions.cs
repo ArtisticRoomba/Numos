@@ -11,10 +11,10 @@ public static class AtmosSimulationDangerousExtensions
     ///     Opens the low-level API for <paramref name="simulation" />.
     /// </summary>
     /// <param name="simulation">The simulation to access.</param>
-    /// <returns>A lightweight wrapper; creating it does not touch simulation state.</returns>
-    /// <remarks>
-    ///     See <see cref="AtmosDangerousApi" /> for the recording and replay consequences of using it.
-    /// </remarks>
+    /// <returns>
+    ///     A wrapper for the unrecorded APIs. The method does not change simulation state when it makes the wrapper.
+    ///     <see cref="AtmosDangerousApi" /> gives the effects on recording and replay.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
     [PublicAPI]
     public static AtmosDangerousApi Dangerous(this AtmosSimulation simulation)

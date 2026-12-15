@@ -11,11 +11,8 @@ namespace Numos.Solvers.Legacy;
 /// <remarks>
 ///     <para>
 ///         <c>advection</c> and <c>boundary-flow</c> each keep one instance per simulation across calls and restores.
-///         A slot is a dense id with a position and dimensions. A new incarnation of the same slot uses its
-///         <see cref="TransportChunk" /> again through <see cref="TransportChunk.Rebind" />, because the legacy stages
-///         keep no work for each incarnation between calls. A restore gives each chunk a new incarnation, so the reuse
-///         prevents one allocation for each chunk on the next call. In one call, two references are equal only when
-///         they refer to the same chunk, which the stages use as chunk identity.
+///         The legacy stages keep no cache for each chunk instance, so each new incarnation of a slot uses the same
+///         <see cref="TransportChunk" /> again (refer to <see cref="TransportChunkCache" />).
 ///     </para>
 ///     <para>
 ///         Every member runs on the tick thread. A worker of the call can read <see cref="TryGetChunk" />, but must

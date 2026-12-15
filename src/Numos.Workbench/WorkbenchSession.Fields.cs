@@ -11,15 +11,8 @@ namespace Numos.Workbench;
 ///     <see cref="WorkbenchSession.CreateSampler" /> and call <see cref="Sample" /> as often as needed.
 /// </summary>
 /// <remarks>
-///     <para>
-///         Each call copies the fields it needs from every chunk that holds a point or lies within one voxel of a
-///         point that feeds a region field. The sampler copies each chunk once per call and allocates nothing per
-///         voxel. It never changes the simulation.
-///     </para>
-///     <para>
-///         The sampler keeps the simulation reference it was created with. Create a new sampler after a project
-///         closes or the timeline restores the world.
-///     </para>
+///     The sampler keeps the simulation reference that it got when the session made it. Create a new sampler after a
+///     project closes or the timeline restores the world.
 /// </remarks>
 public sealed class VoxelSampler
 {
@@ -280,9 +273,6 @@ public sealed partial class WorkbenchSession
     ///     chunk, or a solid voxel for a field that has no value there, is NaN.
     /// </returns>
     /// <remarks>
-    ///     <para>
-    ///         The call copies each chunk once per source field, with only the snapshot fields that field needs.
-    ///     </para>
     ///     <para>
     ///         A region field such as `densityGradient` reads its source over the box plus a one-voxel halo. The halo
     ///         can lie in a chunk outside the box, so a box edge on a chunk border gets the same gradient as the

@@ -11,18 +11,9 @@ namespace Numos.Solvers.Transport;
 ///     Holds the pooled per-chunk scratch that <see cref="SpeciesDiffusionKernel" /> reads and writes for one tick.
 /// </summary>
 /// <remarks>
-///     <para>
-///         The solver that owns the workspace fills <see cref="NeighborIndices" />, <see cref="NeighborKinds" />,
-///         and <see cref="NeighborCounts" /> before the kernel runs. When it sets <see cref="RestrictedFaces" />,
-///         it also fills <see cref="FaceFactors" />. <see cref="SpeciesDiffusionKernel.PrepareDiffusion" /> fills
-///         <see cref="OpenFractions" />. The delta buffers are only accumulators for the destination voxels.
-///     </para>
-///     <para>
-///         A buffer that a voxel reads only for its own values is active-indexed. Each buffer that a gather reads
-///         for a neighbor voxel is voxel-indexed, because the gather knows a neighbor only by its voxel index.
-///         These buffers are <see cref="NeighborCounts" />, <see cref="DiffusionTransfers" />, and
-///         <see cref="VoxelMoles" />.
-///     </para>
+///     A buffer that a voxel reads only for its own values is active-indexed. Each buffer that a gather reads for a
+///     neighbor voxel is voxel-indexed, because the gather knows a neighbor only by its voxel index. These buffers are
+///     <see cref="NeighborCounts" />, <see cref="DiffusionTransfers" />, and <see cref="VoxelMoles" />.
 /// </remarks>
 internal struct DiffusionWorkspace
 {
@@ -524,27 +515,14 @@ internal static class SpeciesDiffusionKernel
     ///         neighbor count.
     ///     </para>
     ///     <para>
-    ///         <see cref="PrepareDiffusion" /> calculates the amounts. This phase only adds them.
-    ///         A maximum of seven destinations read a source.
-    ///         Measurements showed that a calculation of its transfer at each destination takes more time than the
-    ///         buffer that makes it unnecessary.
-    ///     </para>
-    ///     <para>
     ///         Sources run from the lowest voxel index to the highest
-    ///         (<see cref="FaceDirections.AscendingSourceSlots" />).
-    ///         This sets the order of the floating-point additions.
-    ///         A change to this order changes the rounding, and thus the deterministic replay state.
+    ///         (<see cref="FaceDirections.AscendingSourceSlots" />). This sets the order of the floating-point
+    ///         additions, so a change to this order changes the rounding.
     ///     </para>
     ///     <para>
     ///         With <see cref="DiffusionWorkspace.RestrictedFaces" /> or
-    ///         <see cref="DiffusionWorkspace.OccupiedVolume" />, each deposit across a face is the source's transfer
-    ///         times the face scale <c>k_eff·o</c>. <c>k_eff</c> is <see cref="TransportPhysics.EffectiveFaceFactor" />
-    ///         of the face and the gas, with <c>k = 1</c> outside <see cref="DiffusionWorkspace.RestrictedFaces" />.
-    ///         <c>o</c> is the slot's <see cref="DiffusionWorkspace.OpenFractions" /> entry, or 1 outside
-    ///         <see cref="DiffusionWorkspace.OccupiedVolume" />. The self debit is the transfer times the sum of those
-    ///         scales for the air and void faces of the voxel. The two sides of a face read the same <c>k</c> and
-    ///         <c>o</c>, so the deposit and the related term of the debit agree. Where each scale is 1, the sum is
-    ///         equal to the neighbor count, so the result is the same as in an open chunk, bit for bit.
+    ///         <see cref="DiffusionWorkspace.OccupiedVolume" />, each deposit and debit term scales by
+    ///         <see cref="FaceScale" />.
     ///     </para>
     /// </remarks>
     internal static void GatherDiffusionDeltas(
@@ -857,17 +835,10 @@ internal static class SpeciesDiffusionKernel
     /// <summary>
     ///     Does <see cref="DebitRestricted" /> in a chunk with occupied volume and no restricted faces, where each face
     ///     scales by its open fraction alone.
+    ///     <c>debitScale</c> is the sum of the open fractions of the air and void faces, and <c>outgoingFractions</c>
+    ///     contains the open fraction to each outgoing neighbor. The other parameters are the same as for
+    ///     <see cref="DebitRestricted" />.
     /// </summary>
-    /// <param name="moleDelta">The voxel's mole delta for the gas so far.</param>
-    /// <param name="molesDiffused">The voxel's transfer of the gas to one open face.</param>
-    /// <param name="debitScale">The sum of the open fractions of the air and void faces, in slot order.</param>
-    /// <param name="outgoingNeighbors">The air neighbors, in slot order.</param>
-    /// <param name="outgoingFractions">
-    ///     The open fraction to each entry of <paramref name="outgoingNeighbors" />.
-    /// </param>
-    /// <param name="voxelMoles">The workspace's <see cref="DiffusionWorkspace.VoxelMoles" />.</param>
-    /// <param name="columnBase">The gas's first entry in <paramref name="voxelMoles" />.</param>
-    /// <returns>The updated mole delta.</returns>
     /// <remarks>
     ///     <see cref="FaceScale" /> with <c>k = 1</c> is the open fraction, bit for bit. Thus, the method gives the
     ///     bits of <see cref="DebitOccupiedRestricted" /> with each face factor at 1.
@@ -889,23 +860,10 @@ internal static class SpeciesDiffusionKernel
 
     /// <summary>
     ///     Does <see cref="DebitRestricted" /> in a chunk with occupied volume and restricted faces, where each face
-    ///     scales by <see cref="FaceScale" />.
+    ///     scales by <see cref="FaceScale" />. <c>debitOpenFractions</c> and <c>outgoingOpenFractions</c> contain the
+    ///     open fraction together with each face factor. The other parameters are the same as for
+    ///     <see cref="DebitRestricted" />.
     /// </summary>
-    /// <param name="moleDelta">The voxel's mole delta for the gas so far.</param>
-    /// <param name="molesDiffused">The voxel's transfer of the gas to one open face.</param>
-    /// <param name="grahamFactor">The gas's <see cref="TransportPhysics.GrahamFactor" />.</param>
-    /// <param name="debitFactors">The face factor of each air or void face, in slot order.</param>
-    /// <param name="debitOpenFractions">The open fraction of each entry of <paramref name="debitFactors" />.</param>
-    /// <param name="outgoingNeighbors">The air neighbors, in slot order.</param>
-    /// <param name="outgoingFactors">
-    ///     The face factor to each entry of <paramref name="outgoingNeighbors" />.
-    /// </param>
-    /// <param name="outgoingOpenFractions">
-    ///     The open fraction to each entry of <paramref name="outgoingNeighbors" />.
-    /// </param>
-    /// <param name="voxelMoles">The workspace's <see cref="DiffusionWorkspace.VoxelMoles" />.</param>
-    /// <param name="columnBase">The gas's first entry in <paramref name="voxelMoles" />.</param>
-    /// <returns>The updated mole delta.</returns>
     private static Mole DebitOccupiedRestricted(
         Mole moleDelta, Mole molesDiffused, [Quantity("dimensionless")] Scalar grahamFactor,
         ReadOnlySpan<Scalar> debitFactors, ReadOnlySpan<Scalar> debitOpenFractions,

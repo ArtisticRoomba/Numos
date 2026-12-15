@@ -8,15 +8,15 @@ namespace Numos.Solvers.Transport;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         <c>euler-flow</c> and <c>advection</c> add their interval to <see cref="Timer" /> on each run that finds
-///         the chunk at rest. On a run that does not, they set it to zero. The chunk goes to sleep when the timer
-///         is more than <see cref="GasTransportConfig.SleepDelay" /> converted to ticks. The stages that move gas
-///         into a chunk, such as <c>boundary-flow</c> and the explicit link stages, set the timer to zero.
+///         For an awake chunk at rest, <c>advection</c> adds its interval in ticks to <see cref="Timer" /> on each run.
+///         <c>euler-flow</c> adds the elapsed ticks on each settle pass. If the chunk is not at rest, the pass sets the
+///         timer to zero. The chunk goes to sleep when the timer is more than
+///         <see cref="GasTransportConfig.SleepDelay" /> converted to ticks. <c>boundary-flow</c> and the explicit link
+///         stages can also reset the timer when they move gas.
 ///     </para>
 ///     <para>
-///         Each wake resets the timer. This includes the wake of an awake chunk by a host write, so a host write
-///         keeps the chunk awake for a minimum of the sleep delay. A chunk without the storage has a timer of zero.
-///         The stages make it on the first run that increases the timer.
+///         A host write that wakes the chunk resets the timer. The next pass adds its full interval, which can
+///         include ticks before the write.
 ///     </para>
 /// </remarks>
 [ChunkComponent("numos/transport/sleep", ClearOnWake = true)]
@@ -25,5 +25,6 @@ public partial struct TransportSleep
     /// <summary>
     ///     The number of ticks that the chunk stayed at rest. The value saturates at <see cref="int.MaxValue" />.
     /// </summary>
-    [NumosSerialize, PerChunk] public int Timer;
+    [NumosSerialize, PerChunk]
+    public int Timer;
 }

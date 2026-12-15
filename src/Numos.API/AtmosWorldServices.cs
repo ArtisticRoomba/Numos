@@ -11,21 +11,17 @@ namespace Numos.API;
 ///     <para>
 ///         Services are keyed by the exact type argument given to <see cref="Register{T}" />. Registering a
 ///         <c>FireBus</c> as <c>IFireEvents</c> resolves through <c>Get&lt;IFireEvents&gt;()</c> only, not through
-///         <c>Get&lt;FireBus&gt;()</c>. There is no assignability search, so a lookup is a single dictionary hit
-///         and needs no reflection.
+///         <c>Get&lt;FireBus&gt;()</c>.
 ///     </para>
 ///     <para>
 ///         The world never checkpoints, clears, or disposes a service. Restoring a checkpoint leaves every
-///         registration in place, and the host disposes its own objects after it disposes the world. Services are
-///         outside replay, so a solver must not let a service change deterministic state unless the service itself
-///         is deterministic.
+///         registration in place, and the host disposes its own objects after it disposes the world. A solver that
+///         reads a service must get the same values in a replay, or the replay diverges.
 ///     </para>
 ///     <para>
-///         Lookups never lock. Each change publishes a new immutable table, and <see cref="Get{T}" /> and
-///         <see cref="TryGet{T}" /> read whichever table is current. They are safe from any thread, including
-///         <c>Parallel.For</c> workers inside a solver callback. Changes take the lock of <see cref="AtmosWorld" />.
-///         Numos rejects changes during a tick and while the world is recording or replaying. A solver that resolves
-///         a different service halfway through a recording would not replay the same way.
+///         You can call <see cref="Get{T}" /> and <see cref="TryGet{T}" /> from all threads, also from solver worker
+///         threads. <see cref="Register{T}" /> and <see cref="Unregister{T}" /> throw during a tick and while the world
+///         records or replays.
 ///     </para>
 /// </remarks>
 /// <example>

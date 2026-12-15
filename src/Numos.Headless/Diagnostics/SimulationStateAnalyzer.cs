@@ -13,7 +13,7 @@ using Numos.Workbench;
 namespace Numos.Headless.Diagnostics;
 
 /// <summary>
-///     Converts authoritative detached snapshots into deterministic, JSON-friendly diagnostics.
+///     Builds JSON-friendly reports of chunk and voxel state from detached snapshots.
 /// </summary>
 public static class SimulationStateAnalyzer
 {

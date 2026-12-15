@@ -1,7 +1,7 @@
-using Numos.API;
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Numos.API;
 using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Euler;
@@ -35,9 +35,8 @@ internal enum EulerUpwindSide : byte
 ///     scratch array, and the cell update multiplies it by each species' moles in the upwind cell of the
 ///     <em>read</em> buffer. Every species therefore moves in the proportion it has upwind, and
 ///     <c>Σ_k M_k·G_k = A·G_mass</c> holds to rounding, which is the Larrouturou-consistent transport that keeps mass
-///     and moles from drifting apart. The upwind cell of a chunk-boundary face can belong to the neighbouring chunk,
-///     so the face names the side as well as the index. The struct holds no references, so a scratch array of faces
-///     costs the garbage collector nothing to scan.
+///     and moles from drifting apart. The upwind cell of a chunk-boundary face can belong to the neighbouring chunk, so
+///     the face identifies the side and the index.
 /// </remarks>
 internal struct EulerFaceUpwind
 {
@@ -69,19 +68,8 @@ internal struct EulerSweepCounters
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The sweep divides the work into pencil bundles. A bundle is a set of parallel lines that each go along the
-///         sweep axis: an X sweep uses one z-slab (the <c>H</c> rows of one <c>z</c>), a Y sweep uses one z-slab (the
-///         <c>W</c> columns of one <c>z</c>), and a Z sweep uses one y-sheet (the <c>W</c> columns of one <c>y</c>).
-///         The sweep stores bundle data march-major, so the cells and faces at one march position are adjacent in
-///         memory. A bundle runs in three passes. The first pass calculates the flux of each face of the bundle one
-///         time, into a scratch array. <see cref="HllcFluxVector" /> calculates the internal faces in a stretch of air,
-///         and gives the same bits as <see cref="HllcFlux.Solve" />. The second pass updates the species of each air
-///         cell, one gas at a time, and calculates the mixture sums at the same time. The third pass updates the
-///         momentum and energy of each cell and calculates its primitive state again. Stretches of air of one vector
-///         width or more use <see cref="EulerCellKernel" /> for this pass, with the same bits as the scalar update.
-///         Each pass finds its stretches with <see cref="AirSpans" />, so a wall voxel removes only its own cells and
-///         faces from the vector path. When the pass goes gas by gas, it keeps one source row, one target row, and the
-///         two neighbour rows ready for all of the bundle. It does not find them again for each cell.
+///         The sweep divides the work into pencil bundles of lines along the sweep axis. <see cref="SweepBundle" />
+///         has the passes of one bundle.
 ///     </para>
 ///     <para>
 ///         A chunk with <see cref="EulerChunkWorkspace.RestrictedFaces" /> or
@@ -106,18 +94,19 @@ internal struct EulerSweepCounters
 ///         of a gas at rest, and the mass flux is zero in the two cases.
 ///     </para>
 ///     <para>
-///         Three conditions keep the result deterministic. The update of a cell is a two-term difference of the rates
-///         of its two faces. The sweep calculates each rate from read buffers that no sweep writes. Thus, the order of
-///         the pencils, or the worker that runs them, cannot change a result. Mixture sums use the gas list of the
-///         workspace in increasing order, because the second pass reads the gases in that order. No code uses
-///         <see cref="MathF.FusedMultiplyAdd" /> or a call with platform-dependent rounding, other than the calls that
-///         <see cref="HllcFlux" /> gives in its documentation. Each pencil writes its maximum signal speed and repair
-///         counts into its own slot. The tick thread calculates the max and the sum of them, which do not change with
-///         the order.
+///         The result does not change with the pencil order or the worker count, because of three conditions. Each face
+///         rate reads only read buffers, which no sweep writes. Mixture sums add the gases in the order of the
+///         workspace gas list. No code uses <see cref="MathF.FusedMultiplyAdd" /> or other platform-dependent rounding.
 ///     </para>
 /// </remarks>
 internal static class EulerSweep
 {
+    /// <summary>
+    ///     Per-worker scratch for <see cref="SweepBundle" />.
+    /// </summary>
+    [ThreadStatic]
+    private static BundleScratch? t_scratch;
+
     /// <summary>
     ///     Number of pencil bundles an axis sweep of a chunk is made of: z-slabs for X and Y, y-sheets for Z.
     /// </summary>
@@ -155,8 +144,7 @@ internal static class EulerSweep
         {
             if (occupied)
             {
-                RunPencils<OccupiedRestrictedFaces>(
-                    workspace, axis, firstPencil, pencilCount, timeStep, faceArea, config);
+                RunPencils<OccupiedRestrictedFaces>(workspace, axis, firstPencil, pencilCount, timeStep, faceArea, config);
             }
             else
             {
@@ -190,8 +178,14 @@ internal static class EulerSweep
         {
             workspace.PencilCounters[pencil] = default;
             workspace.PencilSignalSpeed[pencil] = SweepBundle<TFaces>(
-                workspace, axis, pencil, timeStep, faceArea, config,
-                scratch, ref workspace.PencilCounters[pencil]);
+                workspace,
+                axis,
+                pencil,
+                timeStep,
+                faceArea,
+                config,
+                scratch,
+                ref workspace.PencilCounters[pencil]);
         }
     }
 
@@ -199,13 +193,25 @@ internal static class EulerSweep
     ///     Sweeps one pencil bundle and returns the fastest signal speed among the cells it wrote.
     /// </summary>
     /// <remarks>
-    ///     Face <c>(march, line)</c> lies between positions <c>march − 1</c> and <c>march</c> of its line, so the
-    ///     bundle has <c>marchCount + 1</c> rows of faces, and the trailing wall faces are solved by the same loop
-    ///     as the interior ones. Cell <c>(march, line)</c> has the faces at <c>march</c> and <c>march + 1</c>. The
-    ///     scratch arrays are indexed by position in the bundle, not by voxel index. A Y or Z bundle is
-    ///     <c>march · lineCount + line</c>. An X bundle is line-major, with <c>line · marchCount + march</c> for
-    ///     cells and <c>line · (marchCount + 1) + march</c> for faces. Only the first and last face of a line can
-    ///     name a neighbour chunk. The other faces name one of their own two cells.
+    ///     <para>
+    ///         An X or Y bundle is one z-slab, and a Z bundle is one y-sheet. The bundle runs in three passes. The
+    ///         first pass calculates each face flux one time, into a scratch array. The second pass updates the species
+    ///         of each air cell, one gas at a time, and calculates the mixture sums. The third pass updates momentum
+    ///         and energy and calculates the primitive state again. The air spans from <see cref="AirSpans" /> use
+    ///         <see cref="HllcFluxVector" /> and <see cref="EulerCellKernel" />, with the bits of the scalar path.
+    ///     </para>
+    ///     <para>
+    ///         Face <c>(march, line)</c> is between positions <c>march − 1</c> and <c>march</c> of its line, so the
+    ///         bundle has <c>marchCount + 1</c> rows of faces. The same loop calculates the trailing wall faces and the
+    ///         interior faces. Cell <c>(march, line)</c> has the faces at <c>march</c> and <c>march + 1</c>.
+    ///     </para>
+    ///     <para>
+    ///         The scratch arrays use the position in the bundle as the index, not the voxel index. In a Y or Z bundle,
+    ///         the index is <c>march · lineCount + line</c>. An X bundle is line-major, with
+    ///         <c>line · marchCount + march</c> for cells and <c>line · (marchCount + 1) + march</c> for faces. Only
+    ///         the first and last face of a line can identify a neighbor chunk. The other faces identify one of their
+    ///         own two cells.
+    ///     </para>
     /// </remarks>
     /// <inheritdoc cref="RunPencils{TFaces}" path="/typeparam" />
     private static MetrePerSecond SweepBundle<TFaces>(
@@ -289,8 +295,18 @@ internal static class EulerSweep
                     int lower = firstLower + spans.Start;
                     int face = firstFace + spans.Start;
                     SolveRun<TFaces>(
-                        scratch, read, axis, alongMarch, lower, read, lower + marchStride, spans.Length, face,
-                        faceArea, workspace.GasVolumeScales, workspace.GasVolumeScales);
+                        scratch,
+                        read,
+                        axis,
+                        alongMarch,
+                        lower,
+                        read,
+                        lower + marchStride,
+                        spans.Length,
+                        face,
+                        faceArea,
+                        workspace.GasVolumeScales,
+                        workspace.GasVolumeScales);
 
                     Array.Fill(vectorFace, true, face, spans.Length);
                 }
@@ -302,18 +318,48 @@ internal static class EulerSweep
         int lowerNeighborFirst = 0;
         int upperNeighborFirst = 0;
         int upperSelfFirst = baseIndex + (marchCount - 1) * marchStride;
-        bool lowerEdgeDone = vectorFaces && !alongMarch &&
+        bool lowerEdgeDone = vectorFaces &&
+                             !alongMarch &&
                              SolveEdgeRow<TFaces>(
-                                 workspace, read, scratch, axis, baseIndex, lineCount, 0, faceArea,
+                                 workspace,
+                                 read,
+                                 scratch,
+                                 axis,
+                                 baseIndex,
+                                 lineCount,
+                                 0,
+                                 faceArea,
                                  out lowerNeighborFirst);
-        bool upperEdgeDone = vectorFaces && !alongMarch &&
+
+        bool upperEdgeDone = vectorFaces &&
+                             !alongMarch &&
                              SolveEdgeRow<TFaces>(
-                                 workspace, read, scratch, axis, upperSelfFirst, lineCount,
-                                 marchCount, faceArea, out upperNeighborFirst);
+                                 workspace,
+                                 read,
+                                 scratch,
+                                 axis,
+                                 upperSelfFirst,
+                                 lineCount,
+                                 marchCount,
+                                 faceArea,
+                                 out upperNeighborFirst);
 
         SolveScalarFaces<TFaces>(
-            workspace, read, scratch, axis, faceArea, settings, baseIndex, marchStride, marchCount, lineStride,
-            lineCount, alongMarch, runFaceStride, lowerEdgeDone, upperEdgeDone);
+            workspace,
+            read,
+            scratch,
+            axis,
+            faceArea,
+            settings,
+            baseIndex,
+            marchStride,
+            marchCount,
+            lineStride,
+            lineCount,
+            alongMarch,
+            runFaceStride,
+            lowerEdgeDone,
+            upperEdgeDone);
 
         // The faces that can name a neighbour chunk are the first and last face of every line. They go to the
         // scalar fix-up list, as does any interior face whose upwind cell is not one of its own two cells.
@@ -391,30 +437,59 @@ internal static class EulerSweep
             Mole[]? upperRows = NeighborRow(upperNeighbor, gasId);
             MolePerSecond[] faceFlux = scratch.FluxOf(present, faceCount);
             passes[present] = new EulerSpeciesPass(
-                source, workspace.Write.Species[gasId]!, faceFlux, scratch.NonFiniteSpecies,
-                scratch.Mass, scratch.TotalMoles, scratch.HeatCapacity,
-                timeStep, workspace.MolarMass[present], workspace.HeatCapacity[present]);
+                source,
+                workspace.Write.Species[gasId]!,
+                faceFlux,
+                scratch.NonFiniteSpecies,
+                scratch.Mass,
+                scratch.TotalMoles,
+                scratch.HeatCapacity,
+                timeStep,
+                workspace.MolarMass[present],
+                workspace.HeatCapacity[present]);
 
             for (int run = 0; run < innerRunCount; run++)
             {
                 int firstFace = FirstInnerFace(run, runFaceStride, aheadOffset);
                 EulerSpeciesKernel.FaceFluxRun(
-                    faceRate, upperMask, source, faceFlux,
-                    firstFace, baseIndex + run * runVoxelStride, marchStride, innerRunLength);
+                    faceRate,
+                    upperMask,
+                    source,
+                    faceFlux,
+                    firstFace,
+                    baseIndex + run * runVoxelStride,
+                    marchStride,
+                    innerRunLength);
             }
 
             if (lowerEdgeRow)
             {
                 EulerSpeciesKernel.EdgeFluxRow(
-                    faceRate, upperMask, true, source, lowerRows, faceFlux, 0, baseIndex, lowerNeighborFirst,
+                    faceRate,
+                    upperMask,
+                    true,
+                    source,
+                    lowerRows,
+                    faceFlux,
+                    0,
+                    baseIndex,
+                    lowerNeighborFirst,
                     lineCount);
             }
 
             if (upperEdgeRow)
             {
                 EulerSpeciesKernel.EdgeFluxRow(
-                    faceRate, upperMask, false, source, upperRows, faceFlux, marchCount * lineCount,
-                    upperSelfFirst, upperNeighborFirst, lineCount);
+                    faceRate,
+                    upperMask,
+                    false,
+                    source,
+                    upperRows,
+                    faceFlux,
+                    marchCount * lineCount,
+                    upperSelfFirst,
+                    upperNeighborFirst,
+                    lineCount);
             }
 
             for (int k = 0; k < fixupCount; k++)
@@ -439,8 +514,14 @@ internal static class EulerSweep
                 // The kernel takes any span. Spans shorter than one vector go one cell at a time inside it.
                 int start = spans.Start;
                 EulerSpeciesKernel.UpdateRunGases(
-                    passes, gasCount, firstVoxel + start, firstCell + start, firstBehind + start,
-                    firstAhead + start, spans.Length, ref counters.NegativeMoles);
+                    passes,
+                    gasCount,
+                    firstVoxel + start,
+                    firstCell + start,
+                    firstBehind + start,
+                    firstAhead + start,
+                    spans.Length,
+                    ref counters.NegativeMoles);
             }
         }
 
@@ -460,16 +541,27 @@ internal static class EulerSweep
                 if (EulerCellKernel.Enabled && spans.Length >= EulerCellKernel.Width)
                 {
                     EulerCellKernel.UpdateRun(
-                        in cellRun, firstVoxel + start, firstCell + start, firstBehind + start,
-                        firstBehind + aheadOffset + start, spans.Length, ref counters.ClampedVelocity,
-                        ref counters.NonFiniteCells, ref maxSignalSpeed);
+                        in cellRun,
+                        firstVoxel + start,
+                        firstCell + start,
+                        firstBehind + start,
+                        firstBehind + aheadOffset + start,
+                        spans.Length,
+                        ref counters.ClampedVelocity,
+                        ref counters.NonFiniteCells,
+                        ref maxSignalSpeed);
+
                     continue;
                 }
 
                 for (int i = start; i < end; i++)
                 {
                     MetrePerSecond signalSpeed = EulerCellKernel.UpdateCell(
-                        in cellRun, firstVoxel + i, firstCell + i, firstBehind + i, firstBehind + aheadOffset + i,
+                        in cellRun,
+                        firstVoxel + i,
+                        firstCell + i,
+                        firstBehind + i,
+                        firstBehind + aheadOffset + i,
                         ref counters);
 
                     maxSignalSpeed = MathF.Max(maxSignalSpeed, signalSpeed);
@@ -487,8 +579,8 @@ internal static class EulerSweep
     /// </summary>
     /// <remarks>
     ///     The loop is not in <see cref="SweepBundle" />, because the JIT spills registers around each face call in a
-    ///     method with that many live values. On the station scene of the perf harness, that costs about 0.7% of the
-    ///     instructions per tick.
+    ///     method with that many live values. On a station of 3x3 rooms of 16x16x4 voxels with a leak in one room, that
+    ///     adds approximately 0.7% to the instructions for each tick.
     /// </remarks>
     private static void SolveScalarFaces<TFaces>(
         EulerChunkWorkspace workspace, EulerChunkState read, BundleScratch scratch, int axis, SquareMetre faceArea,
@@ -514,83 +606,13 @@ internal static class EulerSweep
                 int upperIndex = upperRow < 0 ? -1 : upperRow + line * lineStride;
                 if (TFaces.IsRestricted || TFaces.IsOccupied)
                 {
-                    SolveScaledFace<TFaces>(
-                        workspace, read, axis, lowerIndex, upperIndex, faceArea, settings, scratch, face);
+                    SolveScaledFace<TFaces>(workspace, read, axis, lowerIndex, upperIndex, faceArea, settings, scratch, face);
                 }
                 else
                 {
                     SolveFace(workspace, read, axis, lowerIndex, upperIndex, faceArea, settings, scratch, face);
                 }
             }
-        }
-    }
-
-    /// <summary>
-    ///     Walks the stretches of air shared by two x-row segments of equal length, in ascending order.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         A stretch <c>[Start, Start + Length)</c> holds the positions where both segments hold air, and it ends
-    ///         where either segment's air span ends. Pass the same first voxel twice to walk the air spans of one
-    ///         segment, which is what the species and cell passes do. The face pass passes the lower and upper cell
-    ///         of the first face, so a stretch is a run of faces with air on both sides.
-    ///     </para>
-    ///     <para>
-    ///         Along an x-row the upper cell is the next voxel. Its span is one shorter than the lower cell's span,
-    ///         so a stretch stops one face before the last air cell, as it should.
-    ///     </para>
-    /// </remarks>
-    private struct AirSpans
-    {
-        private readonly int[] _airRunLength;
-        private readonly int _lowerFirst;
-        private readonly int _upperFirst;
-        private readonly int _count;
-        private int _next;
-
-        /// <param name="airRunLength">The workspace's <see cref="EulerChunkWorkspace.AirRunLength" />.</param>
-        /// <param name="lowerFirst">Voxel index of the first position of one segment.</param>
-        /// <param name="upperFirst">Voxel index of the first position of the other segment.</param>
-        /// <param name="count">Number of positions in each segment.</param>
-        public AirSpans(int[] airRunLength, int lowerFirst, int upperFirst, int count)
-        {
-            _airRunLength = airRunLength;
-            _lowerFirst = lowerFirst;
-            _upperFirst = upperFirst;
-            _count = count;
-        }
-
-        /// <summary>
-        ///     Position of the current stretch's first entry within the segments.
-        /// </summary>
-        public int Start { get; private set; }
-
-        /// <summary>
-        ///     Number of positions in the current stretch, at least one.
-        /// </summary>
-        public int Length { get; private set; }
-
-        /// <summary>
-        ///     Moves to the next stretch, or returns <see langword="false" /> past the last one.
-        /// </summary>
-        public bool MoveNext()
-        {
-            while (_next < _count)
-            {
-                int span = Math.Min(_airRunLength[_lowerFirst + _next], _airRunLength[_upperFirst + _next]);
-                if (span == 0)
-                {
-                    _next++;
-                    continue;
-                }
-
-                Start = _next;
-                Length = Math.Min(span, _count - _next);
-                _next += Length;
-                return true;
-            }
-
-            return false;
         }
     }
 
@@ -680,8 +702,7 @@ internal static class EulerSweep
         }
         else if (lowerAir)
         {
-            SolveOneSided<OpenFaces>(
-                workspace, read, axis, lowerIndex, 2 * axis + 1, faceArea, settings, scratch, face);
+            SolveOneSided<OpenFaces>(workspace, read, axis, lowerIndex, 2 * axis + 1, faceArea, settings, scratch, face);
         }
         else if (upperAir)
         {
@@ -738,13 +759,32 @@ internal static class EulerSweep
                 Scalar openFraction = MathF.Min(lowerScale, upperScale);
                 SquareMetre openArea = faceFactor * openFraction * faceArea;
                 Store(
-                    in flux, EulerUpwindSide.Self, flux.UpwindIsLeft ? lowerIndex : upperIndex, openArea, scratch,
+                    in flux,
+                    EulerUpwindSide.Self,
+                    flux.UpwindIsLeft ? lowerIndex : upperIndex,
+                    openArea,
+                    scratch,
                     face);
 
                 scratch.FaceNormal[face] = SideNormalMomentum(
-                    flux.NormalMomentum, in left, true, faceFactor, lowerScale, openFraction, faceArea, openArea);
+                    flux.NormalMomentum,
+                    in left,
+                    true,
+                    faceFactor,
+                    lowerScale,
+                    openFraction,
+                    faceArea,
+                    openArea);
+
                 scratch.FaceNormalUpper[face] = SideNormalMomentum(
-                    flux.NormalMomentum, in right, false, faceFactor, upperScale, openFraction, faceArea, openArea);
+                    flux.NormalMomentum,
+                    in right,
+                    false,
+                    faceFactor,
+                    upperScale,
+                    openFraction,
+                    faceArea,
+                    openArea);
             }
             else
             {
@@ -754,6 +794,7 @@ internal static class EulerSweep
                 scratch.FaceUpwind[face].UpwindIndex = lowerIndex;
                 scratch.FaceNormal[face] =
                     WallNormalMomentum(lowerWall.NormalMomentum, left.Pressure, lowerScale, faceArea);
+
                 scratch.FaceNormalUpper[face] =
                     WallNormalMomentum(upperWall.NormalMomentum, right.Pressure, upperScale, faceArea);
             }
@@ -854,9 +895,17 @@ internal static class EulerSweep
                         : MathF.Min(cellScale, neighborScales[neighborIndex]);
 
                     StoreScaled(
-                        in flux, upwindSide, upwindIndex, in cell, cellIsLeft,
-                        FaceFactor<TFaces>(workspace, cellIndex, direction), cellScale, openFraction, faceArea,
-                        scratch, face);
+                        in flux,
+                        upwindSide,
+                        upwindIndex,
+                        in cell,
+                        cellIsLeft,
+                        FaceFactor<TFaces>(workspace, cellIndex, direction),
+                        cellScale,
+                        openFraction,
+                        faceArea,
+                        scratch,
+                        face);
                 }
                 else
                 {
@@ -868,7 +917,9 @@ internal static class EulerSweep
 
             Pascal neighborPressure = workspace.NeighborChunks[direction]!.Solver.Pressure[neighborIndex];
             if (WakesNeighbor(
-                    cell.NormalVelocity, cell.Pressure - neighborPressure, settings.WakeSpeed,
+                    cell.NormalVelocity,
+                    cell.Pressure - neighborPressure,
+                    settings.WakeSpeed,
                     settings.WakePressureDelta))
                 workspace.WakeRequests[direction] = true;
 
@@ -885,8 +936,16 @@ internal static class EulerSweep
             {
                 Scalar cellScale = CellScale<TFaces>(workspace, cellIndex);
                 StoreScaled(
-                    in flux, EulerUpwindSide.Self, cellIndex, in cell, cellIsLeft,
-                    FaceFactor<TFaces>(workspace, cellIndex, direction), cellScale, cellScale, faceArea, scratch,
+                    in flux,
+                    EulerUpwindSide.Self,
+                    cellIndex,
+                    in cell,
+                    cellIsLeft,
+                    FaceFactor<TFaces>(workspace, cellIndex, direction),
+                    cellScale,
+                    cellScale,
+                    faceArea,
+                    scratch,
                     face);
 
                 return;
@@ -1002,14 +1061,34 @@ internal static class EulerSweep
         if (lowerBoundary)
         {
             SolveRun<TFaces>(
-                scratch, neighborRead, axis, false, neighborFirst, read, selfFirst, count, firstFace,
-                faceArea, neighbor.GasVolumeScales, workspace.GasVolumeScales);
+                scratch,
+                neighborRead,
+                axis,
+                false,
+                neighborFirst,
+                read,
+                selfFirst,
+                count,
+                firstFace,
+                faceArea,
+                neighbor.GasVolumeScales,
+                workspace.GasVolumeScales);
         }
         else
         {
             SolveRun<TFaces>(
-                scratch, read, axis, false, selfFirst, neighborRead, neighborFirst, count, firstFace,
-                faceArea, workspace.GasVolumeScales, neighbor.GasVolumeScales);
+                scratch,
+                read,
+                axis,
+                false,
+                selfFirst,
+                neighborRead,
+                neighborFirst,
+                count,
+                firstFace,
+                faceArea,
+                workspace.GasVolumeScales,
+                neighbor.GasVolumeScales);
         }
 
         // The species pass finds the upwind cell of an edge face through its side and index.
@@ -1103,19 +1182,16 @@ internal static class EulerSweep
             Vector<Newton> upperNormal = normal;
             if (TFaces.IsOccupied)
             {
-                Vector<Scalar> openFraction = OpenFraction(
-                    lowerScales, firstLower + first, upperScales, upperOffset + first);
+                Vector<Scalar> openFraction = OpenFraction(lowerScales, firstLower + first, upperScales, upperOffset + first);
 
-                // A vector with o = 1 in every lane already has the rates of the open path. In a room with a few
-                // occupied voxels most vectors are like that, and the test saves about 0.3% per tick on the moving
-                // tank scene of the perf harness.
+                // A vector with o = 1 in every lane already has the rates of the open path. In a room with a small
+                // number of occupied voxels, most vectors are of this type. On a moving tank scene with a small number
+                // of occupied voxels, the test decreases the time for each tick by approximately 0.3%.
                 if (!Vector.EqualsAll(openFraction, Vector<Scalar>.One))
                 {
                     openArea = openFraction * area;
-                    normal = SideNormalMomentumLanes(
-                        flux.NormalMomentum, left.Pressure, openFraction, area, openArea);
-                    upperNormal = SideNormalMomentumLanes(
-                        flux.NormalMomentum, right.Pressure, openFraction, area, openArea);
+                    normal = SideNormalMomentumLanes(flux.NormalMomentum, left.Pressure, openFraction, area, openArea);
+                    upperNormal = SideNormalMomentumLanes(flux.NormalMomentum, right.Pressure, openFraction, area, openArea);
                 }
             }
 
@@ -1166,53 +1242,6 @@ internal static class EulerSweep
         }
     }
 
-    /// <summary>
-    ///     The eight cell field arrays the face kernel reads, picked for one sweep axis.
-    /// </summary>
-    /// <remarks>
-    ///     The normal and tangential velocities follow <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s cyclic order.
-    /// </remarks>
-    private readonly struct CellLanes
-    {
-        private readonly KilogramPerCubicMetre[] _density;
-        private readonly MetrePerSecond[] _normal;
-        private readonly MetrePerSecond[] _tangential1;
-        private readonly MetrePerSecond[] _tangential2;
-        private readonly Pascal[] _pressure;
-        private readonly JoulePerCubicMetre[] _energy;
-        private readonly MetrePerSecond[] _sound;
-        private readonly PerKilogram[] _inverseMass;
-
-        public CellLanes(EulerChunkState cells, int axis)
-        {
-            _density = cells.CellDensity;
-            _normal = cells.CellVelocity(axis);
-            _tangential1 = cells.CellVelocity((axis + 1) % 3);
-            _tangential2 = cells.CellVelocity((axis + 2) % 3);
-            _pressure = cells.CellPressure;
-            _energy = cells.CellEnergyDensity;
-            _sound = cells.CellSoundSpeed;
-            _inverseMass = cells.CellInverseMass;
-        }
-
-        /// <summary>
-        ///     Loads the cells <c>[first, first + Width)</c>. Lanes past the end of a run read the next cells in
-        ///     memory or the array pad, and the caller discards their results.
-        /// </summary>
-        public HllcLanes Load(int first)
-        {
-            return new HllcLanes(
-                new Vector<float>(_density, first),
-                new Vector<float>(_normal, first),
-                new Vector<float>(_tangential1, first),
-                new Vector<float>(_tangential2, first),
-                new Vector<float>(_pressure, first),
-                new Vector<float>(_energy, first),
-                new Vector<float>(_sound, first),
-                new Vector<float>(_inverseMass, first));
-        }
-    }
-
     private static void Store(
         in EulerFaceFlux flux, EulerUpwindSide upwindSide, int upwindIndex, SquareMetre faceArea,
         BundleScratch scratch, int face)
@@ -1245,7 +1274,14 @@ internal static class EulerSweep
         if (faceFactor != 1f || openFraction != 1f)
         {
             scratch.FaceNormal[face] = SideNormalMomentum(
-                open.NormalMomentum, in cell, cellIsLeft, faceFactor, cellScale, openFraction, faceArea, openArea);
+                open.NormalMomentum,
+                in cell,
+                cellIsLeft,
+                faceFactor,
+                cellScale,
+                openFraction,
+                faceArea,
+                openArea);
         }
     }
 
@@ -1389,15 +1425,34 @@ internal static class EulerSweep
         EulerChunkState read = workspace.Read;
         EulerChunkState write = workspace.Write;
         return new EulerCellRun(
-            axis, timeStep, config.EulerFlow.MaxVelocity, config.VoxelVolume, config.PressurePerMoleKelvin,
-            workspace.GasVolumes, workspace.PressurePerMoleKelvin,
-            Momentum(read, axis), Momentum(read, (axis + 1) % 3), Momentum(read, (axis + 2) % 3), read.Energy,
-            Momentum(write, axis), Momentum(write, (axis + 1) % 3), Momentum(write, (axis + 2) % 3), write.Energy,
-            write.Mass, write.TotalMoles, write.HeatCapacity, write,
+            axis,
+            timeStep,
+            config.EulerFlow.MaxVelocity,
+            config.VoxelVolume,
+            config.PressurePerMoleKelvin,
+            workspace.GasVolumes,
+            workspace.PressurePerMoleKelvin,
+            Momentum(read, axis),
+            Momentum(read, (axis + 1) % 3),
+            Momentum(read, (axis + 2) % 3),
+            read.Energy,
+            Momentum(write, axis),
+            Momentum(write, (axis + 1) % 3),
+            Momentum(write, (axis + 2) % 3),
+            write.Energy,
+            write.Mass,
+            write.TotalMoles,
+            write.HeatCapacity,
+            write,
             scratch.FaceNormal,
             TFaces.IsRestricted || TFaces.IsOccupied ? scratch.FaceNormalUpper : scratch.FaceNormal,
-            scratch.FaceTangential1, scratch.FaceTangential2, scratch.FaceEnergy,
-            scratch.Mass, scratch.TotalMoles, scratch.HeatCapacity, scratch.NonFiniteSpecies);
+            scratch.FaceTangential1,
+            scratch.FaceTangential2,
+            scratch.FaceEnergy,
+            scratch.Mass,
+            scratch.TotalMoles,
+            scratch.HeatCapacity,
+            scratch.NonFiniteSpecies);
     }
 
     private static KilogramMetrePerSecond[] Momentum(EulerChunkState buffer, int axis)
@@ -1411,10 +1466,120 @@ internal static class EulerSweep
     }
 
     /// <summary>
-    ///     Per-worker scratch for <see cref="SweepBundle" />.
+    ///     Walks the stretches of air shared by two x-row segments of equal length, in ascending order.
     /// </summary>
-    [ThreadStatic]
-    private static BundleScratch? t_scratch;
+    /// <remarks>
+    ///     <para>
+    ///         A stretch <c>[Start, Start + Length)</c> holds the positions where both segments hold air, and it ends
+    ///         where either segment's air span ends. Pass the same first voxel twice to walk the air spans of one
+    ///         segment, which is what the species and cell passes do. The face pass passes the lower and upper cell
+    ///         of the first face, so a stretch is a run of faces with air on both sides.
+    ///     </para>
+    ///     <para>
+    ///         Along an x-row the upper cell is the next voxel. Its span is one shorter than the lower cell's span,
+    ///         so a stretch stops one face before the last air cell, as it should.
+    ///     </para>
+    /// </remarks>
+    private struct AirSpans
+    {
+        private readonly int[] _airRunLength;
+        private readonly int _lowerFirst;
+        private readonly int _upperFirst;
+        private readonly int _count;
+        private int _next;
+
+        /// <param name="airRunLength">The workspace's <see cref="EulerChunkWorkspace.AirRunLength" />.</param>
+        /// <param name="lowerFirst">Voxel index of the first position of one segment.</param>
+        /// <param name="upperFirst">Voxel index of the first position of the other segment.</param>
+        /// <param name="count">Number of positions in each segment.</param>
+        public AirSpans(int[] airRunLength, int lowerFirst, int upperFirst, int count)
+        {
+            _airRunLength = airRunLength;
+            _lowerFirst = lowerFirst;
+            _upperFirst = upperFirst;
+            _count = count;
+        }
+
+        /// <summary>
+        ///     Position of the current stretch's first entry within the segments.
+        /// </summary>
+        public int Start { get; private set; }
+
+        /// <summary>
+        ///     Number of positions in the current stretch, at least one.
+        /// </summary>
+        public int Length { get; private set; }
+
+        /// <summary>
+        ///     Moves to the next stretch, or returns <see langword="false" /> past the last one.
+        /// </summary>
+        public bool MoveNext()
+        {
+            while (_next < _count)
+            {
+                int span = Math.Min(_airRunLength[_lowerFirst + _next], _airRunLength[_upperFirst + _next]);
+                if (span == 0)
+                {
+                    _next++;
+                    continue;
+                }
+
+                Start = _next;
+                Length = Math.Min(span, _count - _next);
+                _next += Length;
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    ///     The eight cell field arrays the face kernel reads, picked for one sweep axis.
+    /// </summary>
+    /// <remarks>
+    ///     The normal and tangential velocities follow <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s cyclic order.
+    /// </remarks>
+    private readonly struct CellLanes
+    {
+        private readonly KilogramPerCubicMetre[] _density;
+        private readonly MetrePerSecond[] _normal;
+        private readonly MetrePerSecond[] _tangential1;
+        private readonly MetrePerSecond[] _tangential2;
+        private readonly Pascal[] _pressure;
+        private readonly JoulePerCubicMetre[] _energy;
+        private readonly MetrePerSecond[] _sound;
+        private readonly PerKilogram[] _inverseMass;
+
+        public CellLanes(EulerChunkState cells, int axis)
+        {
+            _density = cells.CellDensity;
+            _normal = cells.CellVelocity(axis);
+            _tangential1 = cells.CellVelocity((axis + 1) % 3);
+            _tangential2 = cells.CellVelocity((axis + 2) % 3);
+            _pressure = cells.CellPressure;
+            _energy = cells.CellEnergyDensity;
+            _sound = cells.CellSoundSpeed;
+            _inverseMass = cells.CellInverseMass;
+        }
+
+        /// <summary>
+        ///     Loads the cells <c>[first, first + Width)</c>. Lanes past the end of a run read the next cells in
+        ///     memory or the array pad, and the caller discards their results.
+        /// </summary>
+        public HllcLanes Load(int first)
+        {
+            return new HllcLanes(
+                new Vector<float>(_density, first),
+                new Vector<float>(_normal, first),
+                new Vector<float>(_tangential1, first),
+                new Vector<float>(_tangential2, first),
+                new Vector<float>(_pressure, first),
+                new Vector<float>(_energy, first),
+                new Vector<float>(_sound, first),
+                new Vector<float>(_inverseMass, first));
+        }
+    }
 
     /// <summary>
     ///     Scratch arrays for one bundle, owned by one worker thread and grown on demand.
@@ -1426,6 +1591,49 @@ internal static class EulerSweep
     /// </remarks>
     private sealed class BundleScratch
     {
+        public Watt[] FaceEnergy = [];
+        public Newton[] FaceNormal = [];
+
+        /// <summary>
+        ///     Only <see cref="SolveScaledFace" /> writes the normal momentum rate for the cell with the higher
+        ///     coordinate. The sweep uses this array for faces in chunks with restrictions or occupied volume.
+        /// </summary>
+        public Newton[] FaceNormalUpper = [];
+
+        /// <summary>
+        ///     Species, momentum, and energy rates of every face, indexed like <see cref="FaceUpwind" />. They are
+        ///     per-second rates, positive from the lower-coordinate cell to the higher one, already multiplied by the
+        ///     face area. The cell update reads these. Both the scalar solver and the vector kernel write them directly.
+        /// </summary>
+        public PerSecond[] FaceSpeciesRate = [];
+        public Newton[] FaceTangential1 = [];
+        public Newton[] FaceTangential2 = [];
+
+        /// <summary>
+        ///     Per face, all bits set if the upwind cell is the upper one, else zero.
+        /// </summary>
+        /// <remarks>
+        ///     This array and <see cref="FaceSpeciesRate" /> are one vector longer than the face count. A species flux
+        ///     run shorter than a vector loads a whole vector of both (<see cref="EulerSpeciesKernel.FaceFluxRun" />),
+        ///     and the pad keeps the load inside the array.
+        /// </remarks>
+        public int[] FaceUpperMask = [];
+
+        /// <summary>
+        ///     The upwind cell of every face the scalar solver handled.
+        /// </summary>
+        public EulerFaceUpwind[] FaceUpwind = [];
+        public int[] FixupFaces = [];
+        public JoulePerKelvin64[] HeatCapacity = [];
+        public Kilogram[] Mass = [];
+        public bool[] NonFiniteSpecies = [];
+        public Mole[] TotalMoles = [];
+
+        /// <summary>
+        ///     Whether the vector kernel solved each interior face, indexed like <see cref="FaceUpwind" />. A bundle
+        ///     clears its faces before the face solve.
+        /// </summary>
+        public bool[] VectorFace = [];
 
         private MolePerSecond[][] _fluxByGas = [];
         private EulerSpeciesPass[] _passes = [];
@@ -1456,49 +1664,6 @@ internal static class EulerSweep
 
             return flux;
         }
-
-        /// <summary>
-        ///     Per face, all bits set if the upwind cell is the upper one, else zero.
-        /// </summary>
-        /// <remarks>
-        ///     This array and <see cref="FaceSpeciesRate" /> are one vector longer than the face count. A species flux
-        ///     run shorter than a vector loads a whole vector of both (<see cref="EulerSpeciesKernel.FaceFluxRun" />),
-        ///     and the pad keeps the load inside the array.
-        /// </remarks>
-        public int[] FaceUpperMask = [];
-        public int[] FixupFaces = [];
-
-        /// <summary>
-        ///     The upwind cell of every face the scalar solver handled.
-        /// </summary>
-        public EulerFaceUpwind[] FaceUpwind = [];
-
-        /// <summary>
-        ///     Species, momentum, and energy rates of every face, indexed like <see cref="FaceUpwind" />. They are
-        ///     per-second rates, positive from the lower-coordinate cell to the higher one, already multiplied by the
-        ///     face area. The cell update reads these. Both the scalar solver and the vector kernel write them directly.
-        /// </summary>
-        public PerSecond[] FaceSpeciesRate = [];
-        public Newton[] FaceNormal = [];
-
-        /// <summary>
-        ///     The normal momentum rate of each face, as the upper cell of the face gets it. Only
-        ///     <see cref="SolveScaledFace" /> writes it.
-        /// </summary>
-        public Newton[] FaceNormalUpper = [];
-        public Newton[] FaceTangential1 = [];
-        public Newton[] FaceTangential2 = [];
-        public Watt[] FaceEnergy = [];
-        public JoulePerKelvin64[] HeatCapacity = [];
-        public Kilogram[] Mass = [];
-        public bool[] NonFiniteSpecies = [];
-        public Mole[] TotalMoles = [];
-
-        /// <summary>
-        ///     Whether the vector kernel solved each interior face, indexed like <see cref="FaceUpwind" />. A bundle
-        ///     clears its faces before the face solve.
-        /// </summary>
-        public bool[] VectorFace = [];
 
         public void EnsureCapacity(int faceCount, int cellCount)
         {

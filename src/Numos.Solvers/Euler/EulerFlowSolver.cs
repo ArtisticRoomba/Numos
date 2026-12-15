@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Numos.API;
 using Numos.Collections;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Transport;
@@ -17,65 +16,20 @@ namespace Numos.Solvers.Euler;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         On each call, the stage collects each active chunk (an awake chunk with one or more gas channels that is
-///         not static, or a chunk that activation adds) into pooled conserved buffers. Then it runs CFL substeps until
-///         it uses all of the time step of the call or the substep cap stops it. Then it writes the buffers to the
-///         chunks. Before the write-back, the stage sets the momentum of trace cells to zero and applies damping, so
-///         the removed kinetic energy becomes heat.
+///         On each call, the stage collects each active chunk into pooled conserved buffers, runs CFL substeps on
+///         them, and writes the buffers back to the chunks. The sweeps commit their changes at write-back.
+///         Diffusion and momentum settling can commit more changes on a settle pass. Between ticks, the stage
+///         keeps only its chunk components (<see cref="EulerMomentum" />, <see cref="EulerAcoustic" />), the sleep
+///         timers, and <see cref="EulerFlowCounters" />.
 ///     </para>
 ///     <para>
-///         A settle pass runs one time in each <see cref="EulerFlowConfig.SettlePeriod" />.
-///         <see cref="EulerStageContext.EulerSettleTicks" /> counts the ticks. The pass has these steps in this order:
-///         the velocity floor (in the write-back), then <see cref="EulerSpeciesDiffusion" /> for all of the period,
-///         <see cref="SettleMomentum" />, and last the sleep metric and <see cref="SleepPolicy" />. The sleep metric
-///         and the policy use the pressures after diffusion. These steps wait for a settle pass because their effect
-///         is for each period, not for each tick. With a 1 ms call, the floor sets the momentum of a gradient to zero
-///         before the momentum can increase. At 20 Hz, each call has a settle pass. Different stages do the explicit
-///         links and the vacuum cleanup. Thus, sleep scoring uses the pressures from before <c>vacuum-cleanup</c>
-///         runs.
+///         The two chunks of a shared face calculate its flux from the same two read-buffer cells, so the two chunks
+///         get the same bits and no reserve-and-merge pass is necessary. For this, all chunks of a flow group use one
+///         <c>Δt</c> in each substep.
 ///     </para>
 ///     <para>
-///         A face between chunks is the same as a face in a chunk. The two chunks calculate the flux of a shared face
-///         from the same two read-buffer cells, with the lower coordinate on the left (see
-///         <see cref="EulerSweep" />). The two calculations give the same bits, and each chunk applies its own side of
-///         the difference. Thus, no reserve-and-merge pass is necessary. For this, all chunks use one global
-///         <c>Δt</c> in each substep, from the fastest signal in all active chunks.
-///     </para>
-///     <para>
-///         Each substep does the sweeps of the axes in one of the six orders of <see cref="SweepOrders" />. In the
-///         list, each order comes before its opposite order, and no axis is always in the middle.
-///         <see cref="EulerStageContext.EulerSweepPhase" /> gives the position. It is a counter in [0, 6) that
-///         increases by one for each substep, also across ticks. Thus, a series of ticks with one substep each uses
-///         all six orders. The checkpoint includes it, so a restored world continues the cycle.
-///     </para>
-///     <para>
-///         The active set can become larger during the tick. An open face into a chunk with no workspace is a wall for
-///         the sweep that finds it. The sweep sets a wake flag for that chunk when the pressure difference across the
-///         face is more than <see cref="EulerFlowConfig.WakePressureDelta" />. It also sets the flag when the gas on
-///         the active side moves normal to the face faster than <see cref="EulerFlowConfig.WakeSpeed" />. The tick
-///         thread applies the flags after the barrier at the end of the sweep. It wakes each such chunk if the chunk
-///         is asleep and collects it from its fields. Then it puts the chunk into the active list in canonical chunk
-///         order. These fields are accurate, because no step wrote them in this tick. Immediately after the initial
-///         gather, a pre-pass does the same test on each boundary face with the chunk pressures. It does the test
-///         again until no new chunk becomes active. Thus, only a front that gets to a chunk during the tick has the
-///         latency of the one-sweep wall. Activation is derived state, and the recording does not include it.
-///     </para>
-///     <para>
-///         An awake chunk can also stay without a workspace when a sweep cannot change it.
-///         <see cref="EulerStaticChunk" /> has the test, and <see cref="ActivateWithinReach" /> has the distance rule.
-///         Such a chunk stays awake, so its sleep timer moves forward at the end of a settle pass, with the pressure
-///         spread from the static test as its score. Its signal speed is also part of the shared time step. That speed
-///         is not less than the speed of each of its voxels, and it is the speed of a sweep when all voxels have the
-///         same bits (see <see cref="EulerStaticChunk.SignalSpeedMargin" />). A skipped chunk keeps its
-///         bits, and a sweep would change it by about <see cref="EulerStaticChunk.RelativeTolerance" /> or less. If no
-///         chunk gets a sweep in a tick, <see cref="LastDiagnostics" /> keeps its default value.
-///     </para>
-///     <para>
-///         Between ticks, the stage keeps only its chunk components (<see cref="EulerMomentum" />,
-///         <see cref="EulerAcoustic" />), the sleep timers, and <see cref="EulerFlowCounters" />. The stage builds the
-///         buffers again from the chunk fields on each tick. The static-test passes that it keeps are a cache with the
-///         chunk version as key, which the stage clears when the configuration changes, so they change no result.
-///         Section 5 of docs/atmospherics_technical_documentation.md has the derivation.
+///         Section 5 of docs/atmospherics_technical_documentation.md has the settle pass (5.5), the sweep order
+///         (5.4), activation and static chunks (5.6), and the derivations.
 ///     </para>
 /// </remarks>
 internal sealed class EulerFlowSolver
@@ -84,6 +38,8 @@ internal sealed class EulerFlowSolver
     ///     The <see cref="SettleMomentum" /> floor that stops every voxel with a finite speed.
     /// </summary>
     private const MetrePerSecond StopEveryVoxel = float.PositiveInfinity;
+
+    private const int SweepOrderCount = 6;
 
     /// <summary>
     ///     Whether static chunks out of reach of every source skip the sweeps (see <see cref="EulerStaticChunk" />).
@@ -128,57 +84,23 @@ internal sealed class EulerFlowSolver
     /// </summary>
     internal static int LastBatchCount;
 
-    /// <summary>
-    ///     The sweep phase that follows <paramref name="phase" /> in the six-order cycle.
-    /// </summary>
-    internal static int NextSweepPhase(int phase) => phase == SweepOrderCount - 1 ? 0 : phase + 1;
-
-    private const int SweepOrderCount = 6;
-
-    /// <summary>
-    ///     The axis orders a substep can sweep in, as consecutive triples: <c>XYZ, ZYX, YZX, XZY, ZXY, YXZ</c>, each
-    ///     order followed by its reverse.
-    /// </summary>
-    private static ReadOnlySpan<byte> SweepOrders => [0, 1, 2, 2, 1, 0, 1, 2, 0, 0, 2, 1, 2, 0, 1, 1, 0, 2];
+    private readonly EulerStageContext _context = new();
 
     private readonly Int3 _dimensions;
+    private readonly List<TransportChunk> _frontier = [];
+
+    private readonly EulerFlowGroups _groups = new();
     private readonly List<TransportChunk> _pendingActivation = [];
     private readonly List<EulerChunkWorkspace> _pendingGather = [];
     private readonly List<EulerChunkWorkspace> _pendingScan = [];
     private readonly List<EulerChunkWorkspace> _pool = [];
+    private readonly HashSet<TransportChunk> _rangeSet = [];
+    private readonly List<TransportChunk> _reached = [];
+    private readonly HashSet<TransportChunk> _seedSet = [];
+    private readonly List<TransportChunk> _seeds = [];
+    private readonly EulerFlowGroups.Group _wholeList = new();
     private EulerChunkWorkspace[] _active = [];
     private int _activeCount;
-    private readonly List<TransportChunk> _frontier = [];
-    private readonly List<TransportChunk> _reached = [];
-    private readonly HashSet<TransportChunk> _rangeSet = [];
-    private readonly List<TransportChunk> _seeds = [];
-    private readonly HashSet<TransportChunk> _seedSet = [];
-    private MetrePerSecond _skippedSignalSpeed;
-
-    /// <summary>
-    ///     The acoustic scaling factor of the running call, 1 outside the substep loop. <see cref="Activate" />
-    ///     scales the momentum of a chunk activated mid-call by it.
-    /// </summary>
-    private float _scale = 1f;
-
-    private readonly EulerFlowGroups _groups = new();
-    private readonly EulerFlowGroups.Group _wholeList = new();
-
-    /// <summary>
-    ///     The batch whose loop is running, or -1 outside a batch loop and while the call runs as one list.
-    ///     <see cref="Activate" /> assigns a chunk activated mid-loop to it.
-    /// </summary>
-    private int _runningGroup = -1;
-    private int _visitGeneration;
-    private int[] _visitMarks = [];
-    private MetrePerSecond[] _staticSpeed = [];
-
-    /// <summary>
-    ///     The sleep score of each static chunk in this call, by chunk index, in percent (see
-    ///     <see cref="EulerStaticChunk.IsStatic" />).
-    /// </summary>
-    private Scalar[] _staticSpread = [];
-    private bool[] _static = [];
 
     /// <summary>
     ///     The last interior pass of each chunk's static test, by dense id, kept across calls (see
@@ -190,26 +112,65 @@ internal sealed class EulerFlowSolver
     ///     clear it too. The static test runs in parallel, and each chunk writes only its own slot.
     /// </remarks>
     private EulerStaticChunk.InteriorPass[] _interiorPasses = [];
-    private EulerChunkWorkspace?[] _workspaceByDenseId = [];
 
     /// <summary>
     ///     The workspace each chunk was last bound to, by dense id, kept across ticks. A hint for
     ///     <see cref="TakeFromPool" /> only, so a stale entry costs a rebuild and nothing else.
     /// </summary>
     private EulerChunkWorkspace?[] _lastBoundByDenseId = [];
-    private PencilWorkItem[] _workItems = [];
+
+    /// <summary>
+    ///     <see langword="true" /> if the last call had an active chunk, so that
+    ///     <see cref="LastDiagnostics" /> is the result of a run.
+    /// </summary>
+    private bool _lastCallRan;
+
+    /// <summary>
+    ///     The batch whose loop is running, or -1 outside a batch loop and while the call runs as one list.
+    ///     <see cref="Activate" /> assigns a chunk activated mid-loop to it.
+    /// </summary>
+    private int _runningGroup = -1;
+
+    /// <summary>
+    ///     The acoustic scaling factor of the running call, 1 outside the substep loop. <see cref="Activate" />
+    ///     scales the momentum of a chunk activated mid-call by it.
+    /// </summary>
+    private float _scale = 1f;
+    private MetrePerSecond _skippedSignalSpeed;
+
+    /// <summary>
+    ///     <see langword="true" /> if the diagnostics slot of the simulation can hold the value of a run. It starts
+    ///     true, because a solver that ran before this one for the same simulation possibly wrote to the slot.
+    /// </summary>
+    private bool _slotMayHoldRun = true;
+    private bool[] _static = [];
+    private MetrePerSecond[] _staticSpeed = [];
+
+    /// <summary>
+    ///     The sleep score of each static chunk in this call, by chunk index, in percent (see
+    ///     <see cref="EulerStaticChunk.IsStatic" />).
+    /// </summary>
+    private Scalar[] _staticSpread = [];
+    private int[] _tileCount = [];
+    private MetrePerSecond[] _tileSignalSpeed = [];
+    private int _visitGeneration;
+    private int[] _visitMarks = [];
 
     // The voxel tiles of the current gather or write-back phase and one result slot per tile.
     private VoxelTile[] _voxelTiles = [];
-    private MetrePerSecond[] _tileSignalSpeed = [];
-    private int[] _tileCount = [];
-
-    private readonly EulerStageContext _context = new();
+    private PencilWorkItem[] _workItems = [];
+    private EulerChunkWorkspace?[] _workspaceByDenseId = [];
 
     internal EulerFlowSolver(Int3 dimensions)
     {
         _dimensions = dimensions;
     }
+
+    /// <summary>
+    ///     The axis orders a substep can sweep in, as consecutive triples: <c>XYZ, ZYX, YZX, XZY, ZXY, YXZ</c>, each
+    ///     order followed by its reverse.
+    /// </summary>
+    private static ReadOnlySpan<byte> SweepOrders => [0, 1, 2, 2, 1, 0, 1, 2, 0, 0, 2, 1, 2, 0, 1, 1, 0, 2];
 
     /// <summary>
     ///     The result of the last
@@ -220,16 +181,9 @@ internal sealed class EulerFlowSolver
     internal AtmosFlowDiagnostics LastDiagnostics { get; private set; }
 
     /// <summary>
-    ///     <see langword="true" /> if the last call had an active chunk, so that
-    ///     <see cref="LastDiagnostics" /> is the result of a run.
+    ///     The sweep phase that follows <paramref name="phase" /> in the six-order cycle.
     /// </summary>
-    private bool _lastCallRan;
-
-    /// <summary>
-    ///     <see langword="true" /> if the diagnostics slot of the simulation can hold the value of a run. It starts
-    ///     true, because a solver that ran before this one for the same simulation possibly wrote to the slot.
-    /// </summary>
-    private bool _slotMayHoldRun = true;
+    internal static int NextSweepPhase(int phase) => phase == SweepOrderCount - 1 ? 0 : phase + 1;
 
     /// <summary>
     ///     Runs one call of the stage on one simulation.
@@ -276,8 +230,7 @@ internal sealed class EulerFlowSolver
         int substepCap = SubstepCap(settings.MaxSubstepsPerSecond, context.Interval, context.TickRate);
         int elapsedTicks = (int)Math.Min((long)context.EulerSettleTicks + context.Interval, int.MaxValue);
         bool settle = elapsedTicks >= SettleThresholdTicks(settings.SettlePeriod, context.TickRate);
-        var pass = new SettlePass(
-            settle, elapsedTicks, TransportSchedule.GapTime(elapsedTicks, context.TickRate));
+        var pass = new SettlePass(settle, elapsedTicks, TransportSchedule.GapTime(elapsedTicks, context.TickRate));
         try
         {
             _skippedSignalSpeed = 0f;
@@ -467,14 +420,6 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Whether a call runs the settle pass, and the span the pass covers.
-    /// </summary>
-    /// <param name="Active">Whether the settle pass runs on this call.</param>
-    /// <param name="ElapsedTicks">The ticks since the last pass, including this call.</param>
-    /// <param name="Time">The gas time of those ticks, from <see cref="TransportSchedule.GapTime" />.</param>
-    private readonly record struct SettlePass(bool Active, int ElapsedTicks, Second Time);
-
-    /// <summary>
     ///     Gives a chunk a workspace for the rest of the tick: wakes it if asleep, links it to its active
     ///     neighbours, and queues it for <see cref="GatherPending" />. Tick thread only.
     /// </summary>
@@ -523,8 +468,7 @@ internal sealed class EulerFlowSolver
         // Canonical order has no numerical effect. It keeps diagnostics reproducible.
         int position = _activeCount;
         while (position > 0 &&
-               Int3.CompareXYZ(
-                   _active[position - 1].Chunk.GridPosition, chunk.GridPosition) > 0)
+               Int3.CompareXYZ(_active[position - 1].Chunk.GridPosition, chunk.GridPosition) > 0)
             position--;
 
         if (_active.Length == _activeCount)
@@ -612,8 +556,7 @@ internal sealed class EulerFlowSolver
 
         ReadOnlySpan<EulerChunkWorkspace> batch = CollectionsMarshal.AsSpan(_pendingGather);
         int tileCount = BuildVoxelTiles(batch, whole);
-        AtmosParallel.Run(
-            tileCount, new GatherTileAction(_pendingGather, _voxelTiles, _tileSignalSpeed, _tileCount, config, whole));
+        AtmosParallel.Run(tileCount, new GatherTileAction(_pendingGather, _voxelTiles, _tileSignalSpeed, _tileCount, config, whole));
 
         // Prepare zeroed both results, so a chunk with no tile keeps the values of an empty gather.
         for (int tile = 0; tile < tileCount; tile++)
@@ -658,6 +601,7 @@ internal sealed class EulerFlowSolver
         int tileSlabs = whole
             ? slabCount
             : Math.Max(1, TransportSchedule.DivideRoundUp(checked(slabCount * workspaces.Length), AtmosParallel.WorkerCount));
+
         int maxTiles = checked(workspaces.Length * TransportSchedule.DivideRoundUp(slabCount, tileSlabs));
         if (_voxelTiles.Length < maxTiles)
         {
@@ -788,7 +732,8 @@ internal sealed class EulerFlowSolver
     {
         for (int direction = 0; direction < FaceDirections.Count; direction++)
         {
-            if (workspace.NeighborChunks[direction] == null || workspace.NeighborWorkspaces[direction] != null ||
+            if (workspace.NeighborChunks[direction] == null ||
+                workspace.NeighborWorkspaces[direction] != null ||
                 workspace.WakeRequests[direction])
                 continue;
 
@@ -864,6 +809,7 @@ internal sealed class EulerFlowSolver
                 TransportSchedule.DivideRoundUp(bound + 2, _dimensions.X),
                 TransportSchedule.DivideRoundUp(bound + 2, _dimensions.Y),
                 TransportSchedule.DivideRoundUp(bound + 2, _dimensions.Z));
+
         _seeds.Clear();
         _seedSet.Clear();
         _rangeSet.Clear();
@@ -950,7 +896,8 @@ internal sealed class EulerFlowSolver
                     if (!unbounded && !IsWithinBox(position - seed.GridPosition, reach))
                         continue;
 
-                    if (!context.TryGetChunk(position, out TransportChunk neighbor) || IsVisited(neighbor) ||
+                    if (!context.TryGetChunk(position, out TransportChunk neighbor) ||
+                        IsVisited(neighbor) ||
                         !EulerFaceTopology.HasOpenFace(chunk, direction, neighbor))
                         continue;
 
@@ -1048,8 +995,7 @@ internal sealed class EulerFlowSolver
             // One loop over the whole active list, which a mid-call activation grows.
             _wholeList.Members = _active;
             _wholeList.Count = _activeCount;
-            Scalar wholeScale = EulerAcousticScaling.ChooseScale(
-                _active, _activeCount, settings, ForcedSoundSpeedReduction);
+            Scalar wholeScale = EulerAcousticScaling.ChooseScale(_active, _activeCount, settings, ForcedSoundSpeedReduction);
             totals.Add(RunGroup(_wholeList, -1, wholeScale, context, settings, cap, voxelEdge, faceArea), _activeCount);
             totals.Groups = 1;
         }
@@ -1069,6 +1015,7 @@ internal sealed class EulerFlowSolver
                 float scale = forced
                     ? EulerAcousticScaling.ChooseScale(group.Members, group.Count, settings, ForcedSoundSpeedReduction)
                     : EulerAcousticScaling.Decide(group.Members, group.Count, settings);
+
                 _groups.SetGroupScale(index, scale);
             }
 
@@ -1127,8 +1074,7 @@ internal sealed class EulerFlowSolver
             {
                 EulerChunkWorkspace workspace = _active[index];
                 TransportChunk chunk = workspace.Chunk;
-                if (SleepPolicy.AdvanceSleepTimer(
-                        chunk, config, workspace.SleepScore, pass.ElapsedTicks, context.SleepDelayTicks))
+                if (SleepPolicy.AdvanceSleepTimer(chunk, config, workspace.SleepScore, pass.ElapsedTicks, context.SleepDelayTicks))
                 {
                     // Motion slower than SleepSpeed lets the chunk sleep, but a sleeping chunk carries no momentum.
                     // An infinite floor stops every voxel, with its kinetic energy turned into heat. The scores of
@@ -1158,49 +1104,6 @@ internal sealed class EulerFlowSolver
             totals.Scale,
             totals.Groups,
             totals.SlowedChunks);
-    }
-
-    /// <summary>
-    ///     What one batch's loop did.
-    /// </summary>
-    /// <param name="Substeps">Substeps the loop took.</param>
-    /// <param name="SimulatedSeconds">Real time the loop advanced, which is scaled time times the factor.</param>
-    /// <param name="CapEngaged">Whether the substep cap ended the loop.</param>
-    /// <param name="MaxCourant">Largest Courant number after a substep, in scaled variables.</param>
-    /// <param name="MaxSignalSpeed">Largest signal speed seen, in scaled variables.</param>
-    /// <param name="Scale">The batch's factor α.</param>
-    private readonly record struct GroupRun(
-        int Substeps, Second64 SimulatedSeconds, bool CapEngaged, Scalar MaxCourant, MetrePerSecond MaxSignalSpeed,
-        Scalar Scale);
-
-    /// <summary>
-    ///     The diagnostics of a call, folded over its batches: the largest substep count, Courant number, signal speed,
-    ///     and factor, the smallest simulated time, and the counts. <see cref="Groups" /> is the number of flow groups,
-    ///     which the caller sets, and <see cref="SlowedChunks" /> counts the members of slowed batches.
-    /// </summary>
-    private struct FlowTotals
-    {
-        public int Substeps;
-        public Second64 SimulatedSeconds;
-        public bool CapEngaged;
-        public Scalar MaxCourant;
-        public MetrePerSecond MaxSignalSpeed;
-        public Scalar Scale;
-        public int Groups;
-        public int SlowedChunks;
-        private int _runs;
-
-        public void Add(in GroupRun run, int memberCount)
-        {
-            SimulatedSeconds = _runs++ == 0 ? run.SimulatedSeconds : Math.Min(SimulatedSeconds, run.SimulatedSeconds);
-            Substeps = Math.Max(Substeps, run.Substeps);
-            CapEngaged |= run.CapEngaged;
-            MaxCourant = MathF.Max(MaxCourant, run.MaxCourant);
-            MaxSignalSpeed = MathF.Max(MaxSignalSpeed, run.MaxSignalSpeed);
-            Scale = MathF.Max(Scale, run.Scale);
-            if (run.Scale > 1f)
-                SlowedChunks += memberCount;
-        }
     }
 
     /// <summary>
@@ -1386,13 +1289,13 @@ internal sealed class EulerFlowSolver
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Two schedules. With at least as many active chunks as workers,
-    ///         one work item per chunk sweeps all of that chunk's pencils. Otherwise the pencils of every chunk are
-    ///         tiled into ranges of <c>ceil(totalPencils / workers)</c>, so one dense chunk still occupies the
-    ///         pool. Both schedules call <see cref="EulerSweep.RunPencils" /> and therefore visit a chunk's pencils
-    ///         in the same ascending order. A pencil writes only its own cells of the write buffer and its own
-    ///         reduction slots, and reads only buffers no sweep writes. Splitting the same ordered pencil list
-    ///         differently across workers therefore cannot change a bit.
+    ///         Two schedules. With at least as many active chunks as workers, one work item per chunk sweeps all of
+    ///         that chunk's pencils. Otherwise the pencils of every chunk are tiled into ranges of <c>ceil(totalPencils
+    ///         / workers)</c>, so one dense chunk still occupies the pool. Both schedules call
+    ///         <see cref="EulerSweep.RunPencils" /> and therefore visit a chunk's pencils in the same ascending order.
+    ///         A pencil writes only its own cells of the write buffer and its own reduction slots, and reads only
+    ///         buffers no sweep writes. Splitting the same ordered pencil list differently across workers therefore
+    ///         cannot change a bit.
     ///     </para>
     ///     <para>
     ///         Workers also read the live pressure of inactive neighbour chunks and set activation flags on their
@@ -1527,8 +1430,7 @@ internal sealed class EulerFlowSolver
             AtmosParallel.Run(_activeCount, new BeginWriteBackAction(_active));
 
         int tileCount = BuildVoxelTiles(_active.AsSpan(0, _activeCount), whole);
-        AtmosParallel.Run(
-            tileCount, new WriteBackTileAction(_active, _voxelTiles, settings, deltaTime, applyFloor, whole));
+        AtmosParallel.Run(tileCount, new WriteBackTileAction(_active, _voxelTiles, settings, deltaTime, applyFloor, whole));
 
         for (int index = 0; index < _activeCount; index++)
         {
@@ -1571,8 +1473,7 @@ internal sealed class EulerFlowSolver
             KilogramMetrePerSecond momentumX = buffer.MomentumX[voxelIndex];
             KilogramMetrePerSecond momentumY = buffer.MomentumY[voxelIndex];
             KilogramMetrePerSecond momentumZ = buffer.MomentumZ[voxelIndex];
-            bool zero = EulerMixture.ShouldStop(
-                mass, buffer.TotalMoles[voxelIndex], momentumX, momentumY, momentumZ, floor);
+            bool zero = EulerMixture.ShouldStop(mass, buffer.TotalMoles[voxelIndex], momentumX, momentumY, momentumZ, floor);
 
             if (zero)
             {
@@ -1634,7 +1535,8 @@ internal sealed class EulerFlowSolver
         MetrePerSecond maxSpeed = 0f;
         // A chunk without momentum storage has no momentum to stop.
         if (!workspace.Chunk.TryGetMomentum(
-                out FlatArray<KilogramMetrePerSecond> storedX, out FlatArray<KilogramMetrePerSecond> storedY,
+                out FlatArray<KilogramMetrePerSecond> storedX,
+                out FlatArray<KilogramMetrePerSecond> storedY,
                 out FlatArray<KilogramMetrePerSecond> storedZ))
         {
             workspace.MaxSpeed = maxSpeed;
@@ -1813,7 +1715,8 @@ internal sealed class EulerFlowSolver
         AtmosSolverChunk view = chunk.Solver;
         Int3 dimensions = chunk.Dimensions;
         bool moving = chunk.TryGetMomentum(
-            out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
+            out FlatArray<KilogramMetrePerSecond> momentumX,
+            out FlatArray<KilogramMetrePerSecond> momentumY,
             out FlatArray<KilogramMetrePerSecond> momentumZ);
 
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
@@ -1896,7 +1799,8 @@ internal sealed class EulerFlowSolver
     private static void AssertSleepingChunkIsStill(TransportChunk chunk)
     {
         if (!chunk.TryGetMomentum(
-                out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
+                out FlatArray<KilogramMetrePerSecond> momentumX,
+                out FlatArray<KilogramMetrePerSecond> momentumY,
                 out FlatArray<KilogramMetrePerSecond> momentumZ))
             return;
 
@@ -1912,7 +1816,8 @@ internal sealed class EulerFlowSolver
     private static void AssertEmptyVoxelsAreStill(TransportChunk chunk)
     {
         if (!chunk.TryGetMomentum(
-                out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
+                out FlatArray<KilogramMetrePerSecond> momentumX,
+                out FlatArray<KilogramMetrePerSecond> momentumY,
                 out FlatArray<KilogramMetrePerSecond> momentumZ))
             return;
 
@@ -1930,6 +1835,61 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
+    ///     Whether a call runs the settle pass, and the span the pass covers.
+    /// </summary>
+    /// <param name="Active">Whether the settle pass runs on this call.</param>
+    /// <param name="ElapsedTicks">The ticks since the last pass, including this call.</param>
+    /// <param name="Time">The gas time of those ticks, from <see cref="TransportSchedule.GapTime" />.</param>
+    private readonly record struct SettlePass(bool Active, int ElapsedTicks, Second Time);
+
+    /// <summary>
+    ///     What one batch's loop did.
+    /// </summary>
+    /// <param name="Substeps">Substeps the loop took.</param>
+    /// <param name="SimulatedSeconds">Real time the loop advanced, which is scaled time times the factor.</param>
+    /// <param name="CapEngaged">Whether the substep cap ended the loop.</param>
+    /// <param name="MaxCourant">Largest Courant number after a substep, in scaled variables.</param>
+    /// <param name="MaxSignalSpeed">Largest signal speed seen, in scaled variables.</param>
+    /// <param name="Scale">The batch's factor α.</param>
+    private readonly record struct GroupRun(
+        int Substeps,
+        Second64 SimulatedSeconds,
+        bool CapEngaged,
+        Scalar MaxCourant,
+        MetrePerSecond MaxSignalSpeed,
+        Scalar Scale);
+
+    /// <summary>
+    ///     The diagnostics of a call, folded over its batches: the largest substep count, Courant number, signal speed,
+    ///     and factor, the smallest simulated time, and the counts. <see cref="Groups" /> is the number of flow groups,
+    ///     which the caller sets, and <see cref="SlowedChunks" /> counts the members of slowed batches.
+    /// </summary>
+    private struct FlowTotals
+    {
+        public int Substeps;
+        public Second64 SimulatedSeconds;
+        public bool CapEngaged;
+        public Scalar MaxCourant;
+        public MetrePerSecond MaxSignalSpeed;
+        public Scalar Scale;
+        public int Groups;
+        public int SlowedChunks;
+        private int _runs;
+
+        public void Add(in GroupRun run, int memberCount)
+        {
+            SimulatedSeconds = _runs++ == 0 ? run.SimulatedSeconds : Math.Min(SimulatedSeconds, run.SimulatedSeconds);
+            Substeps = Math.Max(Substeps, run.Substeps);
+            CapEngaged |= run.CapEngaged;
+            MaxCourant = MathF.Max(MaxCourant, run.MaxCourant);
+            MaxSignalSpeed = MathF.Max(MaxSignalSpeed, run.MaxSignalSpeed);
+            Scale = MathF.Max(Scale, run.Scale);
+            if (run.Scale > 1f)
+                SlowedChunks += memberCount;
+        }
+    }
+
+    /// <summary>
     ///     A range of one chunk's pencils for the tiled schedule.
     /// </summary>
     private readonly record struct PencilWorkItem(int WorkspaceIndex, int FirstPencil, int PencilCount);
@@ -1941,7 +1901,10 @@ internal sealed class EulerFlowSolver
     private readonly record struct VoxelTile(int WorkspaceIndex, int FirstActive, int EndActive);
 
     private readonly struct StaticAction(
-        EulerStageContext context, bool[] result, MetrePerSecond[] speed, Scalar[] spread,
+        EulerStageContext context,
+        bool[] result,
+        MetrePerSecond[] speed,
+        Scalar[] spread,
         EulerStaticChunk.InteriorPass[] interiorPasses) : IAtmosParallelAction
     {
         public void Invoke(int index)
@@ -1949,9 +1912,13 @@ internal sealed class EulerFlowSolver
             TransportChunk chunk = context.Chunks[index];
             MetrePerSecond signalSpeed = 0f;
             Scalar pressureSpread = 0f;
-            result[index] = chunk.IsAwake && chunk.ActiveGasCount > 0 &&
+            result[index] = chunk.IsAwake &&
+                            chunk.ActiveGasCount > 0 &&
                             EulerStaticChunk.IsStatic(
-                                chunk, context, ref interiorPasses[chunk.DenseId], out signalSpeed,
+                                chunk,
+                                context,
+                                ref interiorPasses[chunk.DenseId],
+                                out signalSpeed,
                                 out pressureSpread);
 
             speed[index] = signalSpeed;
@@ -1974,8 +1941,12 @@ internal sealed class EulerFlowSolver
     ///     Gathers one tile. With <c>prepare</c> set, every workspace is one tile and the item prepares it first.
     /// </summary>
     private readonly struct GatherTileAction(
-        List<EulerChunkWorkspace> batch, VoxelTile[] tiles, MetrePerSecond[] signalSpeed, int[] nonFiniteCells,
-        TransportConfig config, bool prepare) : IAtmosParallelAction
+        List<EulerChunkWorkspace> batch,
+        VoxelTile[] tiles,
+        MetrePerSecond[] signalSpeed,
+        int[] nonFiniteCells,
+        TransportConfig config,
+        bool prepare) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
@@ -1991,7 +1962,9 @@ internal sealed class EulerFlowSolver
     }
 
     private readonly struct ScanAction(
-        List<EulerChunkWorkspace> batch, Pascal wakeDelta, MetrePerSecond wakeSpeed) : IAtmosParallelAction
+        List<EulerChunkWorkspace> batch,
+        Pascal wakeDelta,
+        MetrePerSecond wakeSpeed) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
@@ -2014,7 +1987,11 @@ internal sealed class EulerFlowSolver
     ///     begins its write-back first.
     /// </summary>
     private readonly struct WriteBackTileAction(
-        EulerChunkWorkspace[] active, VoxelTile[] tiles, EulerFlowConfig settings, Second deltaTime, bool applyFloor,
+        EulerChunkWorkspace[] active,
+        VoxelTile[] tiles,
+        EulerFlowConfig settings,
+        Second deltaTime,
+        bool applyFloor,
         bool begin)
         : IAtmosParallelAction
     {
@@ -2030,7 +2007,9 @@ internal sealed class EulerFlowSolver
     }
 
     private readonly struct SettleMomentumAction(
-        EulerChunkWorkspace[] active, TransportConfig config, MetrePerSecond floor) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        TransportConfig config,
+        MetrePerSecond floor) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
@@ -2041,7 +2020,9 @@ internal sealed class EulerFlowSolver
     }
 
     private readonly struct ScoreSleepAction(
-        EulerChunkWorkspace[] active, TransportConfig config, EulerFlowConfig settings) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        TransportConfig config,
+        EulerFlowConfig settings) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
@@ -2050,8 +2031,12 @@ internal sealed class EulerFlowSolver
     }
 
     private readonly struct SweepChunkAction(
-        EulerChunkWorkspace[] active, int axis, int pencilCount,
-        Second timeStep, SquareMetre faceArea, TransportConfig config) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        int axis,
+        int pencilCount,
+        Second timeStep,
+        SquareMetre faceArea,
+        TransportConfig config) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
@@ -2062,14 +2047,17 @@ internal sealed class EulerFlowSolver
     }
 
     private readonly struct SweepPencilsAction(
-        EulerChunkWorkspace[] active, PencilWorkItem[] items, int axis,
-        Second timeStep, SquareMetre faceArea, TransportConfig config) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        PencilWorkItem[] items,
+        int axis,
+        Second timeStep,
+        SquareMetre faceArea,
+        TransportConfig config) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
             PencilWorkItem item = items[index];
-            EulerSweep.RunPencils(
-                active[item.WorkspaceIndex], axis, item.FirstPencil, item.PencilCount, timeStep, faceArea, config);
+            EulerSweep.RunPencils(active[item.WorkspaceIndex], axis, item.FirstPencil, item.PencilCount, timeStep, faceArea, config);
         }
     }
 }

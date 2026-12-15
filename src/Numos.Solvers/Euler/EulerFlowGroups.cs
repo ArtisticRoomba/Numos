@@ -8,36 +8,25 @@ namespace Numos.Solvers.Euler;
 ///     <para>
 ///         Two workspaces belong to one group when a chain of linked workspaces joins them and each link crosses a
 ///         chunk face with at least one open air face (<see cref="EulerFaceTopology.HasOpenFace" />). Groups
-///         exchange no flux, so each one can run its own substep loop at its own scaling factor. See
-///         <see cref="EulerAcousticScaling" />.
+///         have no flux between them when the stage builds them. Groups with the same scaling factor run in one batch
+///         with one substep loop. See <see cref="EulerAcousticScaling" />.
 ///     </para>
 ///     <para>
-///         A chunk activated during a group's loop joins that group. Its links to workspaces of other groups are cut:
-///         both neighbour slots stay null, so each side treats the face like an inactive neighbour, which reflects.
-///         A wall conserves mass. <see cref="RestoreCuts" /> puts the links back before the write-back, because
-///         species diffusion reads them.
+///         During the loop a new active chunk goes into the current batch and can link to other chunks in that batch.
+///         The stage leaves the neighbor slots between batches empty. The sweep uses wall reflection at those faces,
+///         which conserves mass. <see cref="RestoreCuts" /> restores the links before write-back, because species
+///         diffusion reads them.
 ///     </para>
 /// </remarks>
 internal sealed class EulerFlowGroups
 {
-    private readonly List<Group> _groups = [];
-    private readonly List<Group> _batches = [];
-    private readonly List<float> _groupScales = [];
     private readonly List<float> _batchScales = [];
+    private readonly List<Group> _batches = [];
     private readonly List<CutLink> _cuts = [];
-    private int[] _parent = [];
+    private readonly List<float> _groupScales = [];
+    private readonly List<Group> _groups = [];
     private int[] _label = [];
-
-    /// <summary>
-    ///     The members of one group or batch, in the order of the active list.
-    /// </summary>
-    internal sealed class Group
-    {
-        internal EulerChunkWorkspace[] Members = [];
-        internal int Count;
-    }
-
-    private readonly record struct CutLink(EulerChunkWorkspace Workspace, int Direction, EulerChunkWorkspace Neighbor);
+    private int[] _parent = [];
 
     /// <summary>
     ///     Number of groups the last <see cref="Build" /> found. They are numbered in the order of their first member in
@@ -230,4 +219,15 @@ internal sealed class EulerFlowGroups
         if (a != b)
             _parent[Math.Max(a, b)] = Math.Min(a, b);
     }
+
+    /// <summary>
+    ///     The members of one group or batch, in the order of the active list.
+    /// </summary>
+    internal sealed class Group
+    {
+        internal int Count;
+        internal EulerChunkWorkspace[] Members = [];
+    }
+
+    private readonly record struct CutLink(EulerChunkWorkspace Workspace, int Direction, EulerChunkWorkspace Neighbor);
 }

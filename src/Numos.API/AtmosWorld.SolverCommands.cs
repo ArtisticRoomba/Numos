@@ -40,9 +40,9 @@ public sealed partial class AtmosWorld
     ///         another thread can then land between two of the command's mutations, which replay applies in one place.
     ///     </para>
     ///     <para>
-    ///         The call sets <see cref="_isApplyingWorldOperation" />. Grid, chunk-data, world, and mixture operations
-    ///         check it before they record, and so does the Dangerous access count. The command's own host calls
-    ///         therefore apply without being recorded.
+    ///         The call sets <see cref="_isApplyingWorldOperation" />, which each recording path and the Dangerous
+    ///         access count examine, so Numos does not record the host calls of the command. Replay sets the same flag
+    ///         for its full run.
     ///     </para>
     /// </remarks>
     internal SolverCommandFrame BeginSolverCommand(IAtmosWorldSolver solver)
@@ -227,8 +227,7 @@ public sealed partial class AtmosWorld
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" /> and sets
-    ///         <see cref="_isApplyingWorldOperation" />, so the host calls of the command record nothing.
+    ///         Replay holds <see cref="Gate" /> and <see cref="_mixtureGate" />.
     ///     </para>
     ///     <para>
     ///         The generated dispatch returns only an exception from <c>Apply{Name}</c> through the <c>thrown</c>

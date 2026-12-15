@@ -1,6 +1,5 @@
 using JetBrains.Annotations;
 using Numos.API;
-using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Transport;
@@ -46,14 +45,12 @@ public static class ReactionIgnitionExtensions
         if (z < 0 || z >= dimensions.Z)
             throw new ArgumentOutOfRangeException(nameof(z));
 
-        // Each chunk field uses this flat voxel order: x changes fastest, then y, then z.
         ushort localVoxelIndex = (ushort)(x + y * dimensions.X + z * dimensions.X * dimensions.Y);
         simulation.IgniteVoxel(chunk, localVoxelIndex, temperature, volume);
     }
 
     /// <summary>
-    ///     Adds an ignition source to a voxel and wakes its chunk. The source stays until the next
-    ///     <c>gas-reactions</c> pass.
+    ///     Adds an ignition source to a voxel and wakes its chunk.
     /// </summary>
     /// <param name="simulation">The simulation that owns the chunk.</param>
     /// <param name="chunk">The target chunk.</param>
@@ -62,27 +59,28 @@ public static class ReactionIgnitionExtensions
     /// <param name="volume">The volume of gas that the source ignites, in cubic metres. Positive and finite.</param>
     /// <remarks>
     ///     <para>
-    ///         You can think of a source as a spark: a very small volume at a high temperature. It starts a flame even
-    ///         when the gas around it is far below its ignition temperature, if the mixture can burn at the source
-    ///         temperature. A source stays for one pass, so a torch or a welder calls this method before each pass.
+    ///         You can think of a source as a spark, a small volume at a high temperature. A source can start a flame
+    ///         in cold gas if the mixture can burn at the source temperature. The stage clears the source when it
+    ///         processes the voxel, so a torch or a welder calls this method before each pass. The stage does not
+    ///         process voxels when the configuration has no reactions. Sleep or vacuum also clears the source.
     ///     </para>
     ///     <para>
-    ///         The source sets the burning fraction of the voxel to <paramref name="volume" /> divided by the voxel's
-    ///         gas volume, with a maximum of 1. The method treats <paramref name="volume" /> as a volume of gas, not
-    ///         a volume of the voxel, so furniture that occupies part of the voxel makes the same spark ignite a
-    ///         larger fraction. The flame front then grows across the whole voxel edge, because the model takes the
-    ///         furniture as evenly spread through the voxel.
+    ///         The source fraction is <paramref name="volume" /> divided by the voxel's gas volume, with a maximum of
+    ///         1. Occupied volume makes the gas volume smaller, so the same spark gives a larger source fraction.
+    ///         A source with a positive temperature increases the flame only if the source fraction is more than the
+    ///         flame fraction. The solver uses a volume-weighted mean of the flame temperature and the temperature of
+    ///         the volume that the source adds. If the flame fills the voxel, the solver uses the voxel's mean
+    ///         temperature for the reaction rate.
     ///     </para>
     ///     <para>
     ///         When a voxel gets two or more sources before a pass, it keeps the highest temperature and the largest
     ///         volume. A solid or void voxel ignores the call and records nothing.
     ///     </para>
     ///     <para>
-    ///         The call records a <see cref="AtmosSimulation.WakeChunk" /> and one
-    ///         <see cref="AtmosSimulation.SetChunkData{T}" /> for each of
-    ///         <see cref="ReactionIgnition.SourceTemperature" /> and <see cref="ReactionIgnition.SourceVolume" />, so
-    ///         replay reproduces it. The threading rules of those members apply. The three steps do not use one lock,
-    ///         so you must not change the chunk from a different thread while the call runs.
+    ///         The threading rules of <see cref="AtmosSimulation.WakeChunk" /> and
+    ///         <see cref="AtmosSimulation.SetChunkData{T}" /> apply. The call makes three changes and does not lock the
+    ///         chunk for all of them, so you must not change the chunk from another thread while the call runs. If you
+    ///         do, the call can lose your edit.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
@@ -131,8 +129,11 @@ public static class ReactionIgnitionExtensions
             sourceVolume = volumes[localVoxelIndex];
 
         simulation.SetChunkData(
-            chunk, ReactionIgnition.Fields.SourceTemperature, localVoxelIndex, MathF.Max(sourceTemperature, temperature));
-        simulation.SetChunkData(
-            chunk, ReactionIgnition.Fields.SourceVolume, localVoxelIndex, MathF.Max(sourceVolume, volume));
+            chunk,
+            ReactionIgnition.Fields.SourceTemperature,
+            localVoxelIndex,
+            MathF.Max(sourceTemperature, temperature));
+
+        simulation.SetChunkData(chunk, ReactionIgnition.Fields.SourceVolume, localVoxelIndex, MathF.Max(sourceVolume, volume));
     }
 }

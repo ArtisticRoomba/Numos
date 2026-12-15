@@ -41,7 +41,7 @@ public readonly struct ReadOnlyFlatArray<T>
     public int Length => _data?.Length ?? 0;
 
     /// <summary>
-    ///     Maximum number of elements along each axis.
+    ///     The number of elements along each axis.
     /// </summary>
     public Int3 Dimensions => _dimensions;
 
@@ -61,39 +61,19 @@ public readonly struct ReadOnlyFlatArray<T>
     /// </exception>
     public ref readonly T this[Int3 position] => ref _data[GetIndex(position)];
 
-    /// <summary>
-    ///     Converts a coordinate to its flat array index.
-    /// </summary>
-    /// <param name="position">The zero-based coordinate.</param>
-    /// <returns>The flat index of <paramref name="position" />.</returns>
-    /// <exception cref="IndexOutOfRangeException">
-    ///     <paramref name="position" /> is outside <see cref="Dimensions" />.
-    /// </exception>
+    /// <inheritdoc cref="FlatArray{T}.GetIndex(Int3)" />
     public int GetIndex(Int3 position)
     {
         return FlatArrayIndexing.GetIndex(position, _dimensions);
     }
 
-    /// <summary>
-    ///     Converts a coordinate to its flat array index without a bounds check.
-    /// </summary>
-    /// <param name="position">The zero-based coordinate.</param>
-    /// <returns>The flat index of <paramref name="position" />.</returns>
-    /// <remarks>
-    ///     An out-of-range component gives an index out of the array. Or, with no error, it gives the index of a
-    ///     different element (for example, <c>x == Dimensions.X</c> gives the index of <c>(0, y + 1, z)</c>).
-    /// </remarks>
+    /// <inheritdoc cref="FlatArray{T}.GetIndexUnsafe(Int3)" />
     public int GetIndexUnsafe(Int3 position)
     {
         return FlatArrayIndexing.GetIndexUnsafe(position, _dimensions);
     }
 
-    /// <summary>
-    ///     Converts a flat array index to its coordinate.
-    /// </summary>
-    /// <param name="index">The zero-based flat array index.</param>
-    /// <returns>The coordinate stored at <paramref name="index" />.</returns>
-    /// <exception cref="IndexOutOfRangeException"><paramref name="index" /> is outside the backing array.</exception>
+    /// <inheritdoc cref="FlatArray{T}.GetPosition(int)" />
     public Int3 GetPosition(int index)
     {
         return FlatArrayIndexing.GetPosition(index, Length, _dimensions);

@@ -5,8 +5,7 @@ namespace Numos.Viewer.Workspace;
 /// </summary>
 /// <remarks>
 ///     The file name carries a version. A layout change that old files cannot describe gets a new name, so the old
-///     file stays on disk untouched and the new default applies once. Version 1 was <c>imgui.ini</c>, which this
-///     class never reads or writes.
+///     file stays on disk with no change, and the new default applies one time.
 /// </remarks>
 internal sealed class LayoutStore
 {

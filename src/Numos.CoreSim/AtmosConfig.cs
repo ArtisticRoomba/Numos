@@ -15,12 +15,6 @@ namespace Numos.CoreSim;
 ///         Nothing here is validated on assignment. <see cref="CreateSnapshot" /> normalizes out-of-range values and
 ///         produces the immutable <see cref="AtmosConfigSnapshot" /> a simulation actually runs with.
 ///     </para>
-///     <para>
-///         The <see cref="NumosSerializeAttribute" /> members are the configuration's state schema. A snapshot keeps
-///         its normalized values in one of these, so the generated equality, hash, and wire code cover both types. A
-///         new setting needs <see cref="NumosSerializeAttribute" /> here, its normalization in the snapshot
-///         constructor, and a snapshot property of the same name and type.
-///     </para>
 /// </remarks>
 public partial class AtmosConfig
 {
@@ -60,7 +54,7 @@ public partial class AtmosConfig
     public GasRegistry GasRegistry { get; set; } = [];
 
     /// <summary>
-    ///     Gets or sets solver-owned settings, captured through each implementation's immutable snapshot contract.
+    ///     Gets or sets the solver configurations, one entry for each solver configuration key.
     /// </summary>
     /// <remarks>
     ///     Each key must be unique and must contain a character that is not white space. Add an
@@ -89,8 +83,6 @@ public partial class AtmosConfig
     /// <remarks>
     ///     Non-finite and nonpositive values are normalized to
     ///     <see cref="AtmosPhysicalConstants.RoomTemperature" /> by the simulation.
-    ///     Energy evolution uses this value as the voxel's starting temperature, then stores the resulting
-    ///     blended or transferred temperature.
     /// </remarks>
     [Quantity("temperature")]
     [NumosSerialize]
@@ -182,9 +174,8 @@ public partial class AtmosConfig
     ///     Seed of the random numbers that stages draw with <c>AtmosWorldSolverContext.Random</c>.
     /// </summary>
     /// <remarks>
-    ///     Every value is valid, so the snapshot keeps it as it is. Two worlds with the same seed and the same history
-    ///     draw the same numbers. Changing the seed changes every draw from the next tick on. A recording stores the
-    ///     change like any other setting.
+    ///     All values are permitted, so the snapshot keeps the value as it is. A change to the seed changes all draws
+    ///     from the next tick.
     /// </remarks>
     [NumosSerialize]
     public ulong RandomSeed { get; set; } = AtmosConfigDefaults.RandomSeed;

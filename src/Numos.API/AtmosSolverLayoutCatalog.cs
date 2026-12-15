@@ -10,16 +10,11 @@ namespace Numos.API;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The catalog is process-wide. All worlds and assemblies in the process share it. A solver package
-///         registers its layouts from its module initializer, which runs the first time code in the assembly runs.
-///         Numos registers no layout, so <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" /> throws until a
-///         package registers a default. The generated <c>NumosModule.EnsureRegistered()</c> of the assembly of a
-///         package runs that initializer, so the call registers the layouts of the package. A package that registers
-///         a default does so only when the catalog has none.
-///     </para>
-///     <para>
-///         A host that must have its own default calls <see cref="SetDefault" /> after the packages register their
-///         layouts. A default registered before a package loads also stays the default.
+///         The catalog is process-wide. A solver package registers its layouts from its module initializer, which runs
+///         the first time code in the assembly runs. Numos registers no layout, so
+///         <see cref="AtmosWorld(Numos.CoreSim.AtmosConfig)" /> throws until a package registers a default. Call the
+///         generated <c>NumosModule.EnsureRegistered()</c> of each package to register its layouts. To select your own
+///         default, use <see cref="SetDefault" />.
 ///     </para>
 ///     <para>
 ///         Registration does not check the stage names against <see cref="AtmosSolverCatalog" />, because the two
@@ -33,7 +28,6 @@ public static class AtmosSolverLayoutCatalog
     private static readonly Lock Gate = new();
 
     // Register replaces these collections and does not change them, so a lookup reads them without the gate.
-    // Register writes the copies under the gate.
     private static Dictionary<string, AtmosSolverLayout> _byName = new(StringComparer.Ordinal);
     private static ReadOnlyCollection<string> _names = ReadOnlyCollection<string>.Empty;
     private static AtmosSolverLayout? _default;
@@ -306,8 +300,7 @@ public static class AtmosSolverLayoutCatalog
     }
 
     /// <summary>
-    ///     The state of the catalog at one time. Register replaces the dictionary and the list and does not change
-    ///     them, so a snapshot stays correct.
+    ///     The state of the catalog at one time.
     /// </summary>
     internal readonly record struct Snapshot(
         Dictionary<string, AtmosSolverLayout> ByName,

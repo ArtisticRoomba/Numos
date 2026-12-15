@@ -52,7 +52,7 @@ public enum AtmosOperationCode : ushort
     /// </summary>
     WakeChunk = 9,
     /// <summary>
-    ///     Put a chunk to sleep without discarding its stored state.
+    ///     Put a chunk to sleep and clear its clear-on-sleep fields.
     /// </summary>
     SleepChunk = 10,
     /// <summary>
@@ -122,6 +122,5 @@ public abstract record AtmosOperation
     /// <summary>
     ///     Replays this operation against <paramref name="kernel" /> through its matching <c>Apply</c> overload.
     /// </summary>
-    /// <remarks>Internal, so the operation set stays closed to the opcodes Numos can serialize and replay.</remarks>
     internal abstract void Apply(AtmosKernel kernel);
 }

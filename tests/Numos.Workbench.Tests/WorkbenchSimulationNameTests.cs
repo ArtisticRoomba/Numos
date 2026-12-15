@@ -133,8 +133,7 @@ public sealed class WorkbenchSimulationNameTests
             session.SaveReplay(path);
         }
 
-        // Write the file again with raw names, so that the loader reads what a writer from a previous version or a
-        // different program can write.
+        // The test writes the file again with raw names, so the loader reads what a different writer can make.
         var document = NumosReplayFile.Load(path + ".numos");
         string edited = Path.Combine(_directory, "names-raw.numos");
         var raw = new Dictionary<AtmosSimulationId, string>

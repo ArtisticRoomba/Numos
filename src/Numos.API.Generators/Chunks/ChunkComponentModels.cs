@@ -40,21 +40,27 @@ internal sealed record ChunkComponentFieldModel(
 ///     The data about one <c>[ChunkComponent]</c> struct that the generator uses, as equatable values.
 /// </summary>
 /// <remarks>
-///     <para>
-///         This record holds no symbols, syntax, or locations. The generator runs in downstream IDEs on each
-///         keystroke. A model that is not equal across runs makes each later step run again.
-///         <c>DisplayName</c> is the struct name with the names of its containing types, for messages.
-///         <c>AccessorName</c> is the name in <c>Get{Name}</c> and the other accessors. <c>IsPublic</c> is
-///         <see langword="true" /> if the struct and all types around it are public. <c>HasAccessors</c> is
-///         <see langword="true" /> if no language or name check removed the extension members.
-///     </para>
-///     <para>
-///         <c>Fields</c> contains the fields that have no errors, in declaration order.
-///         <c>PresenceKey</c> is the key of the saved presence marker that records which chunks have a component with
-///         only scratch fields. It is null when the component has a saved field, because the storage of that field
-///         records which chunks have the component.
-///     </para>
+///     The record holds no symbols, syntax, or locations, so it is equal across generator runs (see
+///     <see cref="EquatableArray{T}" />). The other generator models obey the same rule.
 /// </remarks>
+/// <param name="Type">The struct to reopen.</param>
+/// <param name="TypeDisplay">The fully qualified struct name, with <c>global::</c>.</param>
+/// <param name="DisplayName">The struct name with the names of its containing types, for messages.</param>
+/// <param name="AccessorClassName">The name of the class that holds the extension members.</param>
+/// <param name="AccessorName">The name in <c>Get{Name}</c> and the other accessors.</param>
+/// <param name="IsPublic"><see langword="true" /> if the struct and all types around it are public.</param>
+/// <param name="ClearOnSleep">The <c>ClearOnSleep</c> value of the attribute.</param>
+/// <param name="ClearOnVacuum">The <c>ClearOnVacuum</c> value of the attribute.</param>
+/// <param name="ClearOnWake">The <c>ClearOnWake</c> value of the attribute.</param>
+/// <param name="Fields">The fields that have no errors, in declaration order.</param>
+/// <param name="PresenceKey">
+///     The key of the saved presence marker that records which chunks have a component with only scratch fields. It
+///     is <see langword="null" /> when the component has a saved field, because the storage of that field records
+///     which chunks have the component.
+/// </param>
+/// <param name="HasAccessors">
+///     <see langword="true" /> if no language or name check removed the extension members.
+/// </param>
 internal sealed record ChunkComponentModel(
     PartialTypeModel Type,
     string TypeDisplay,

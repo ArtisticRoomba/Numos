@@ -30,9 +30,12 @@ internal sealed partial class AtmosKernel
     /// <returns>The voxel and chunk counts of the edit.</returns>
     /// <remarks>
     ///     <para>
-    ///         Each existing chunk gets the same sequence that the per-voxel calls would give. The sequence is
-    ///         classification, blocked faces, permeability, gas removal, temperature, gas injection. The kernel wakes a
-    ///         chunk one time, and only when a per-voxel call wakes it.
+    ///         The kernel applies classification first in each existing chunk. It then applies the blocked-face masks
+    ///         and permeability together. It then applies gas removal, temperature, and gas injection in that order.
+    ///     </para>
+    ///     <para>
+    ///         When the box classifies a full chunk as solid or void, the kernel clears all clear-on-vacuum fields.
+    ///         Individual voxel classification calls keep the values in fixed-length clear-on-vacuum fields.
     ///     </para>
     ///     <para>
     ///         Blocked faces, permeability, gas removal and gas injection do not change solid and void voxels. The
@@ -126,7 +129,6 @@ internal sealed partial class AtmosKernel
             if (!float.IsFinite(gas.Moles) || gas.Moles <= 0f)
                 throw new ArgumentException($"Gas {gas.GasId} moles must be positive and finite.", nameof(op));
         }
-
     }
 
     private static int FloorDivide(int value, int divisor)
@@ -175,9 +177,12 @@ internal sealed partial class AtmosKernel
         foreach (var chunk in _chunkMap.Values)
         {
             var position = chunk.GridPosition;
-            if (position.X >= minChunk.X && position.X <= maxChunk.X &&
-                position.Y >= minChunk.Y && position.Y <= maxChunk.Y &&
-                position.Z >= minChunk.Z && position.Z <= maxChunk.Z)
+            if (position.X >= minChunk.X &&
+                position.X <= maxChunk.X &&
+                position.Y >= minChunk.Y &&
+                position.Y <= maxChunk.Y &&
+                position.Z >= minChunk.Z &&
+                position.Z <= maxChunk.Z)
             {
                 found.Add(chunk);
             }
@@ -260,9 +265,12 @@ internal sealed partial class AtmosKernel
 
         if (op.Parts.HasFlag(AtmosVoxelBoxParts.Classification))
         {
-            bool wholeChunk = x0 == 0 && x1 == dimensions.X - 1 &&
-                              y0 == 0 && y1 == dimensions.Y - 1 &&
-                              z0 == 0 && z1 == dimensions.Z - 1;
+            bool wholeChunk = x0 == 0 &&
+                              x1 == dimensions.X - 1 &&
+                              y0 == 0 &&
+                              y1 == dimensions.Y - 1 &&
+                              z0 == 0 &&
+                              z1 == dimensions.Z - 1;
 
             awake = ApplyClassification(
                 chunk,

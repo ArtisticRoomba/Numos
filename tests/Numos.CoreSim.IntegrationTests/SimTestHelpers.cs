@@ -16,8 +16,6 @@ internal static class SimTestHelpers
     /// </summary>
     internal const int PinnedTickRate = 20;
 
-    // These constants, CreateDeterministicConfig, and the wrappers at the end of the class forward to SimConfigs,
-    // SimSetup, and SimMetrics in tests/Shared. Tests that still name SimTestHelpers then get the same values.
     internal const string FirstGasName = SimConfigs.FirstGasName;
     internal const string SecondGasName = SimConfigs.SecondGasName;
     internal const int FirstGasId = SimConfigs.FirstGasId;

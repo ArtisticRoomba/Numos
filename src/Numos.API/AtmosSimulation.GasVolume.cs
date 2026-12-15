@@ -9,7 +9,7 @@ namespace Numos.API;
 public sealed partial class AtmosSimulation
 {
     /// <summary>
-    ///     Changes the volume that gas fills in one air voxel by a signed amount, and records one replay operation.
+    ///     Changes the volume that gas fills in one air voxel by a signed amount.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
@@ -21,30 +21,26 @@ public sealed partial class AtmosSimulation
     /// <returns>The change of the voxel's gas volume that Numos applied, in m³, after the floor.</returns>
     /// <remarks>
     ///     <para>
-    ///         The host owns part of each voxel's volume, and the gas fills the rest. This call moves the host's part.
+    ///         This call changes the host occupied volume. The gas volume is the voxel volume minus the host and stage
+    ///         occupied volumes, subject to the minimum.
     ///         Numos keeps each gas volume at <see cref="AtmosConfigSnapshot.VoxelVolume" /> times
     ///         <see cref="AtmosConfigSnapshot.MinimumGasVolumeFraction" /> or more, so a shrink can apply less than
     ///         you ask for.
     ///     </para>
     ///     <para>
-    ///         <see cref="GasVolumeMode.Compress" /> keeps the gas and heats or cools it. Use it for a pressure pulse.
-    ///         <see cref="GasVolumeMode.Displace" /> pushes the gas that no longer fits into the voxels around it, and a
-    ///         growth pulls gas back from them. Use it for furniture and moving objects.
-    ///         <see cref="GasVolumeMode.Delete" /> removes the gas that no longer fits. Use it for map loads. The
-    ///         technical documentation gives the rules in section 3.8, "Occupied volume".
+    ///         The docs of each <see cref="GasVolumeMode" /> value give its effect on the gas.
     ///     </para>
     ///     <para>
-    ///         A change wakes the chunk and the sleeping neighbor chunk across each chunk edge that the voxel is on. A
-    ///         call that changes nothing records nothing. When a voxel becomes solid or void, Numos sets its occupied
-    ///         volume to 0.
+    ///         A change wakes the chunk and the sleeping neighbor chunk across each chunk edge that the voxel is on.
+    ///         When a voxel becomes solid or void, Numos sets its occupied volume to 0.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="localVoxelIndex" /> is not in the chunk, <paramref name="mode" /> is not defined, or the
-    ///     change or the gas volume that it gives is not finite. Numos records nothing.
+    ///     change or the gas volume that it gives is not finite.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     The voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -58,8 +54,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Changes the volume that gas fills in one air voxel at local coordinates by a signed amount, and records one
-    ///     replay operation.
+    ///     Changes the volume that gas fills in one air voxel at local coordinates by a signed amount.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="x">The zero-based local x-coordinate.</param>
@@ -74,10 +69,10 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     A local coordinate is not in the chunk, <paramref name="mode" /> is not defined, or the change or the gas
-    ///     volume that it gives is not finite. Numos records nothing.
+    ///     volume that it gives is not finite.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     The voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -91,27 +86,27 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Sets the volume that gas fills in one air voxel, and records one replay operation.
+    ///     Sets the volume that gas fills in one air voxel.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
     /// <param name="gasVolume">
-    ///     The gas volume, in m³. A value over the voxel volume less the volume that stages occupy is valid, and gives
-    ///     the gas more than the voxel volume.
+    ///     The gas volume, in m³. It can be more than the voxel volume. A value more than the voxel volume minus the
+    ///     stage occupied volume gives a negative host occupied volume.
     /// </param>
     /// <param name="mode">What the change does with the voxel's gas.</param>
     /// <returns>The voxel's gas volume after the call, in m³.</returns>
     /// <remarks>
-    ///     The floor, the modes and the wake rule are the same as for
+    ///     The floor and the wake rule are the same as for
     ///     <see cref="ChangeVoxelGasVolume(AtmosChunkHandle, ushort, float, GasVolumeMode)" />. Stages can occupy part of
     ///     the voxel too, and the call keeps their part.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     <paramref name="localVoxelIndex" /> is not in the chunk, <paramref name="mode" /> is not defined, or
-    ///     <paramref name="gasVolume" /> is not finite. Numos records nothing.
+    ///     <paramref name="gasVolume" /> is not finite.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     The voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -125,7 +120,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Sets the volume that gas fills in one air voxel at local coordinates, and records one replay operation.
+    ///     Sets the volume that gas fills in one air voxel at local coordinates.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="x">The zero-based local x-coordinate.</param>
@@ -139,10 +134,10 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     ///     A local coordinate is not in the chunk, <paramref name="mode" /> is not defined, or
-    ///     <paramref name="gasVolume" /> is not finite. Numos records nothing.
+    ///     <paramref name="gasVolume" /> is not finite.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     The voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -156,7 +151,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Frees the volume that the host occupies in one air voxel, and records one replay operation.
+    ///     Sets the host occupied volume in one air voxel to zero, subject to the gas volume floor.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="localVoxelIndex">The voxel's zero-based index in the chunk's flattened storage.</param>
@@ -164,23 +159,28 @@ public sealed partial class AtmosSimulation
     /// <returns>The voxel's gas volume after the call, in m³.</returns>
     /// <remarks>
     ///     <para>
-    ///         The gas gets the voxel volume less the volume that stages occupy. Under
-    ///         <see cref="GasVolumeMode.Displace" />, the reset pulls gas from the voxels around it, so its pressure and
-    ///         temperature stay the same when those voxels can supply the gas. Use it when an object leaves the grid.
+    ///         The new gas volume is the voxel volume minus the stage occupied volume, with a minimum at the gas
+    ///         volume floor. At the floor the reset can keep the host occupied volume negative. A reset can decrease
+    ///         the gas volume if the host occupied volume was negative.
+    ///     </para>
+    ///     <para>
+    ///         In <see cref="GasVolumeMode.Displace" /> mode, the reset pulls gas through open faces when a voxel
+    ///         that contains gas expands. The quantity and temperature of gas from these neighbors set the resulting
+    ///         pressure and temperature together with the gas in the voxel.
+    ///         When an object leaves the grid, use the reset.
     ///         To move an object to the next voxel, use
     ///         <see cref="MoveVoxelOccupiedVolume(AtmosChunkHandle, ushort, AtmosChunkHandle, ushort, float)" />.
     ///     </para>
     ///     <para>
-    ///         The floor, the modes and the wake rule are the same as for
+    ///         The floor and the wake rule are the same as for
     ///         <see cref="ChangeVoxelGasVolume(AtmosChunkHandle, ushort, float, GasVolumeMode)" />.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="mode" /> is not defined. Numos
-    ///     records nothing.
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="mode" /> is not defined.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     The voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -193,8 +193,7 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Frees the volume that the host occupies in one air voxel at local coordinates, and records one replay
-    ///     operation.
+    ///     Releases the volume that the host occupies in one air voxel at local coordinates.
     /// </summary>
     /// <param name="chunk">A handle identifying the target chunk.</param>
     /// <param name="x">The zero-based local x-coordinate.</param>
@@ -206,10 +205,10 @@ public sealed partial class AtmosSimulation
     ///     This overload does the same as <see cref="ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is not in the chunk, or <paramref name="mode" /> is not defined. Numos records nothing.
+    ///     A local coordinate is not in the chunk, or <paramref name="mode" /> is not defined.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     The voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     The voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -222,8 +221,8 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Moves volume that the host occupies from one air voxel to another, with the gas that no longer fits, and
-    ///     records one replay operation. Call it each time an object that displaces gas moves to the next voxel.
+    ///     Moves volume that the host occupies from one air voxel to a different air voxel, with the gas that has no
+    ///     room after the move. Call it each time an object that displaces gas moves to the next voxel.
     /// </summary>
     /// <param name="fromChunk">A handle identifying the chunk of the voxel that the object leaves.</param>
     /// <param name="fromVoxel">The zero-based index of the voxel that the object leaves.</param>
@@ -233,11 +232,10 @@ public sealed partial class AtmosSimulation
     /// <returns>The volume that Numos moved, in m³, after the clamps.</returns>
     /// <remarks>
     ///     <para>
-    ///         A real object pushes the air ahead of it around itself into the space that it leaves, so the gas volume
-    ///         of the room does not change. This call does the same in one step. The gas that no longer fits in the
-    ///         voxel that the object enters goes into the voxel that it leaves, which gains exactly that room. The
-    ///         entered voxel keeps its pressure and temperature. The left voxel mixes the gas in at constant volume, so
-    ///         when the two voxels hold the same gas, both keep their pressure and temperature.
+    ///         An object that moves pushes the air in front of it around it, into the space behind it. This call does
+    ///         the same in one step. The gas that has no room in the new voxel goes into the voxel that the object
+    ///         moves out of. Section 3.8 of the technical documentation gives the pressure and temperature after the
+    ///         move.
     ///     </para>
     ///     <para>
     ///         Numos moves no more than the host occupies in the left voxel, and no more than the entered voxel can give
@@ -253,17 +251,17 @@ public sealed partial class AtmosSimulation
     ///         gas. Move each of its voxels with its own call.
     ///     </para>
     ///     <para>
-    ///         Both handles name chunks of this simulation. A move wakes both chunks and the sleeping neighbor chunk
-    ///         across each chunk edge that a voxel is on. A move that applies 0 records nothing. A move from a voxel to
-    ///         itself applies 0, and so does a volume too small to change the stored host occupied volume of a voxel.
+    ///         The two handles identify chunks of this simulation. A move wakes the two chunks, as
+    ///         <see cref="ChangeVoxelGasVolume(AtmosChunkHandle, ushort, float, GasVolumeMode)" /> does. A move from a
+    ///         voxel to the same voxel applies 0, and so does a volume too small to change the stored value of the host
+    ///         occupied volume.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A voxel index is not in its chunk, or <paramref name="volume" /> is negative or not finite. Numos records
-    ///     nothing.
+    ///     A voxel index is not in its chunk, or <paramref name="volume" /> is negative or not finite.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     A voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the position of a handle.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -281,8 +279,8 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Moves volume that the host occupies from one air voxel to another at local coordinates, with the gas that no
-    ///     longer fits, and records one replay operation.
+    ///     Moves volume that the host occupies from one air voxel to a different air voxel at local coordinates, with
+    ///     the gas that has no room after the move.
     /// </summary>
     /// <param name="fromChunk">A handle identifying the chunk of the voxel that the object leaves.</param>
     /// <param name="fromX">The zero-based local x-coordinate of the voxel that the object leaves.</param>
@@ -299,11 +297,10 @@ public sealed partial class AtmosSimulation
     ///     <see cref="MoveVoxelOccupiedVolume(AtmosChunkHandle, ushort, AtmosChunkHandle, ushort, float)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is not in its chunk, or <paramref name="volume" /> is negative or not finite. Numos
-    ///     records nothing.
+    ///     A local coordinate is not in its chunk, or <paramref name="volume" /> is negative or not finite.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A voxel is solid or void, or a tick is running. Numos records nothing.
+    ///     A voxel is solid or void, or the call occurs while a tick runs.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the position of a handle.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -321,8 +318,7 @@ public sealed partial class AtmosSimulation
         [Quantity("volume")] float volume)
     {
         ThrowIfDisposed();
-        return _kernel.MoveVoxelOccupiedVolume(
-            fromChunk.Position, fromX, fromY, fromZ, toChunk.Position, toX, toY, toZ, volume);
+        return _kernel.MoveVoxelOccupiedVolume(fromChunk.Position, fromX, fromY, fromZ, toChunk.Position, toX, toY, toZ, volume);
     }
 
     /// <summary>

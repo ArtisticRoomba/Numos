@@ -13,17 +13,9 @@ namespace Numos.Solvers.Transport;
 ///     solver view for the current call.
 /// </summary>
 /// <remarks>
-///     <para>
-///         <see cref="EulerStageContext" /> keeps one instance for each chunk incarnation, so two references are
-///         equal only when they refer to the same chunk. A chunk that the host unregisters and registers again
-///         receives a new instance. After a restore, <see cref="EulerStageContext" /> moves each instance to the
-///         next incarnation of the same chunk (see <see cref="Rebind" />). <see cref="Legacy.LegacyChunks" /> does
-///         that for each new incarnation at the same dense id, position, and dimensions.
-///     </para>
-///     <para>
-///         <see cref="Solver" /> is applicable only during the call that bound it. Each read through it does a
-///         check of the tick, so get the spans one time for each chunk or tile, not for each voxel.
-///     </para>
+///     <see cref="Solver" /> is applicable only during the call that bound it. Each read through it does a check of the
+///     tick, so a stage gets the spans one time for each chunk or tile, not for each voxel.
+///     <see cref="TransportChunkCache" /> tells when an instance moves to a new incarnation.
 /// </remarks>
 internal sealed class TransportChunk
 {
@@ -63,9 +55,8 @@ internal sealed class TransportChunk
         _sleepTimer = default;
     }
 
-    // The timer storage of this incarnation, after a call finds it. The storage stays as long as the incarnation,
-    // so only Rebind clears it. A view lookup for each chunk and run cost the station benchmark approximately
-    // 0.3%.
+    // A view lookup for each chunk and run added approximately 0.3% to the station benchmark, so this class keeps the
+    // storage until Rebind.
     private FlatArray<int> _sleepTimer;
 
     /// <summary>

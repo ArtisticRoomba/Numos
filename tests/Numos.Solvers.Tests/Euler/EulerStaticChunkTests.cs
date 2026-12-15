@@ -2,9 +2,9 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.Testing;
 using Numos.Maths;
 using Numos.Solvers.Euler;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -15,6 +15,12 @@ namespace Numos.Solvers.Tests.Euler;
 [NonParallelizable]
 public sealed class EulerStaticChunkTests
 {
+    [TearDown]
+    public void RestoreSwitches()
+    {
+        EulerFlowSolver.SkipStaticChunks = true;
+    }
+
     private const int ChunkSize = 4;
     private const int FlatSize = 16;
     private const int FlatGridSize = 6;
@@ -27,12 +33,6 @@ public sealed class EulerStaticChunkTests
     private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
     private const float LowRoomPressure = 500f;
     private static readonly Int3 LowRoom = new(5, 5, 0);
-
-    [TearDown]
-    public void RestoreSwitches()
-    {
-        EulerFlowSolver.SkipStaticChunks = true;
-    }
 
     [Test]
     public void UniformGrid_IsNotSweptLeftBitwiseAloneAndFallsAsleepOnSchedule()
@@ -138,10 +138,15 @@ public sealed class EulerStaticChunkTests
             sweeping.Tick();
             Assert.Multiple(() =>
             {
-                Assert.That(skipping.GetLastFlowDiagnostics(), Is.EqualTo(sweeping.GetLastFlowDiagnostics()), $"diagnostics, tick {tick}");
+                Assert.That(
+                    skipping.GetLastFlowDiagnostics(),
+                    Is.EqualTo(sweeping.GetLastFlowDiagnostics()),
+                    $"diagnostics, tick {tick}");
+
                 Assert.That(
                     skipping.CaptureCheckpoint().ComputeStateHash(),
-                    Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), $"state hash, tick {tick}");
+                    Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()),
+                    $"state hash, tick {tick}");
             });
         }
 
@@ -200,7 +205,7 @@ public sealed class EulerStaticChunkTests
 
     /// <summary>
     ///     A 3x3x3 grid of 8^3 chunks, one corner disturbed. The cap is 6 substeps at 20 Hz and 2 at 960 Hz, so the
-    ///     box is one chunk on every axis. That is the cube the 26-neighbour search used, and 8 chunks are swept.
+    ///     box is one chunk on each axis, and the stage sweeps 8 chunks.
     /// </summary>
     [TestCase(SimTestHelpers.PinnedTickRate)]
     [TestCase(960)]
@@ -282,11 +287,17 @@ public sealed class EulerStaticChunkTests
             world.Simulation.AddGasToVoxel(chunk, x, 0, 0, SimTestHelpers.EulerAirGasName, moles, Temperature);
 
         EulerStaticChunk.InteriorPass interior = default;
+
         bool Static()
         {
             bool result = false;
             world.Run(context => result = EulerStaticChunk.IsStatic(
-                EulerTestWorld.Chunk(context, default), context, ref interior, out _, out _));
+                EulerTestWorld.Chunk(context, default),
+                context,
+                ref interior,
+                out _,
+                out _));
+
             return result;
         }
 
@@ -387,10 +398,15 @@ public sealed class EulerStaticChunkTests
                 Assert.Multiple(() =>
                 {
                     Assert.That(skipped, Is.EqualTo(2), $"both room chunks skipped at {pressure} Pa, tick {tick}");
-                    Assert.That(skipping.GetLastFlowDiagnostics().Substeps, Is.GreaterThan(0), $"the lump is swept at {pressure} Pa, tick {tick}");
+                    Assert.That(
+                        skipping.GetLastFlowDiagnostics().Substeps,
+                        Is.GreaterThan(0),
+                        $"the lump is swept at {pressure} Pa, tick {tick}");
+
                     Assert.That(
                         skipping.CaptureCheckpoint().ComputeStateHash(),
-                        Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), $"state hash at {pressure} Pa, tick {tick}");
+                        Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()),
+                        $"state hash at {pressure} Pa, tick {tick}");
                 });
             }
         }
@@ -455,10 +471,13 @@ public sealed class EulerStaticChunkTests
             {
                 bool swept = chunks[index].Position == disturbed;
                 Assert.That(
-                    afterEuler[index] != beforeEuler[index], Is.EqualTo(swept),
+                    afterEuler[index] != beforeEuler[index],
+                    Is.EqualTo(swept),
                     $"revision of {chunks[index].Position} on the euler-flow tick");
+
                 Assert.That(
-                    afterGas[index] != afterEuler[index], Is.EqualTo(swept),
+                    afterGas[index] != afterEuler[index],
+                    Is.EqualTo(swept),
                     $"revision of {chunks[index].Position} on the gas stage tick");
             }
         });
@@ -524,7 +543,8 @@ public sealed class EulerStaticChunkTests
         int visited = 0;
         int marked = 0;
         rescanning.World.Solvers.Register(
-            "test/mark-every-chunk", context =>
+            "test/mark-every-chunk",
+            context =>
             {
                 foreach (var simulation in context.Simulations)
                 {
@@ -535,7 +555,9 @@ public sealed class EulerStaticChunkTests
                     }
                 }
             },
-            after: NumosStages.EulerFlow, interval: 16);
+            after: NumosStages.EulerFlow,
+            interval: 16);
+
         AtmosChunkHandle[] chunks = reusing.GetChunkHandles();
         AtmosChunkSnapshot[] previous = chunks.Select(chunk => reusing.GetChunkSnapshot(chunk)).ToArray();
         int calls = 0;
@@ -564,7 +586,8 @@ public sealed class EulerStaticChunkTests
                 if (held)
                 {
                     Assert.That(
-                        SnapshotDigest(current[index]), Is.EqualTo(SnapshotDigest(previous[index])),
+                        SnapshotDigest(current[index]),
+                        Is.EqualTo(SnapshotDigest(previous[index])),
                         $"{chunks[index].Position} changed without a new revision, tick {tick}");
                 }
             }
@@ -573,17 +596,21 @@ public sealed class EulerStaticChunkTests
             Assert.Multiple(() =>
             {
                 Assert.That(reusedSkips, Is.EqualTo(rescannedSkips), $"skipped count, tick {tick}");
-                Assert.That(reusing.GetLastFlowDiagnostics(), Is.EqualTo(rescanning.GetLastFlowDiagnostics()), $"diagnostics, tick {tick}");
+                Assert.That(
+                    reusing.GetLastFlowDiagnostics(),
+                    Is.EqualTo(rescanning.GetLastFlowDiagnostics()),
+                    $"diagnostics, tick {tick}");
+
                 Assert.That(
                     reusing.CaptureCheckpoint().ComputeStateHash(),
-                    Is.EqualTo(rescanning.CaptureCheckpoint().ComputeStateHash()), $"state hash, tick {tick}");
+                    Is.EqualTo(rescanning.CaptureCheckpoint().ComputeStateHash()),
+                    $"state hash, tick {tick}");
             });
         }
 
         int asleep = previous.Count(snapshot => !snapshot.IsAwake);
         double lowRoomMoles = SimTestHelpers.TotalMoles(previous[Array.FindIndex(chunks, chunk => chunk.Position == LowRoom)]);
-        TestContext.Out.WriteLine(
-            $"calls: {calls}, skipped: {skippedTotal}, awake revisions held: {heldRevisions}, asleep: {asleep}");
+        TestContext.Out.WriteLine($"calls: {calls}, skipped: {skippedTotal}, awake revisions held: {heldRevisions}, asleep: {asleep}");
         Assert.Multiple(() =>
         {
             Assert.That(calls, Is.EqualTo(3 * 60), "euler-flow calls");
@@ -604,8 +631,7 @@ public sealed class EulerStaticChunkTests
     {
         var config = CreateConfig(16, settlePeriod: 1f / 30f);
         config.WithGasTransport(t => new(t) { VacuumThreshold = LowRoomPressure * 2f });
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, ChunkSize, ChunkSize, 1, out var chunk, tickRate: 960);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, ChunkSize, ChunkSize, 1, out var chunk, tickRate: 960);
         float moles = SimTestHelpers.MolesFor(config, LowRoomPressure, Temperature);
         for (int y = 0; y < ChunkSize; y++)
         for (int x = 0; x < ChunkSize; x++)
@@ -656,7 +682,8 @@ public sealed class EulerStaticChunkTests
             Assert.That(skipped, Is.EqualTo(FlatGridSize * FlatGridSize - 2), "the written room is swept");
             Assert.That(
                 skipping.CaptureCheckpoint().ComputeStateHash(),
-                Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), "state hash");
+                Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()),
+                "state hash");
         });
     }
 
@@ -676,18 +703,20 @@ public sealed class EulerStaticChunkTests
             EulerFlowSolver.SkipStaticChunks = ReferenceEquals(simulation, skipping);
             simulation.SetChunkData(target, EulerMomentum.Fields.X, 0, 0f);
             TickTo(simulation, 30);
-            simulation.World.Solvers.Register("test/push", context =>
-            {
-                if (context.TickCount != 31)
-                    return;
-
-                foreach (var each in context.Simulations)
+            simulation.World.Solvers.Register(
+                "test/push",
+                context =>
                 {
-                    if (context.Chunks(each).TryGet(target, out var chunk) &&
-                        chunk.TryGet(EulerMomentum.Fields.X, out var momentum))
-                        momentum[5 + 5 * FlatSize] = 1f;
-                }
-            });
+                    if (context.TickCount != 31)
+                        return;
+
+                    foreach (var each in context.Simulations)
+                    {
+                        if (context.Chunks(each).TryGet(target, out var chunk) &&
+                            chunk.TryGet(EulerMomentum.Fields.X, out var momentum))
+                            momentum[5 + 5 * FlatSize] = 1f;
+                    }
+                });
 
             TickTo(simulation, 31);
         }
@@ -704,15 +733,16 @@ public sealed class EulerStaticChunkTests
             Assert.That(skipped, Is.EqualTo(FlatGridSize * FlatGridSize - 2), "the pushed room is swept");
             Assert.That(
                 skipping.CaptureCheckpoint().ComputeStateHash(),
-                Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), "state hash");
+                Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()),
+                "state hash");
         });
     }
 
     /// <summary>
     ///     The flat grid at 960 Hz with the default pipeline and sleep on. Columns 0 to 2 are open into each other
     ///     and columns 3 to 5 are sealed rooms. Chunk (1, 1) holds the pressure block, so the open side stays awake
-    ///     and the sealed rooms fall asleep after <see cref="GasTransportConfig.SleepDelay" />. The sealed room at
-    ///     <see cref="LowRoom" /> holds gas below the vacuum threshold.
+    ///     and the sealed rooms fall asleep after <see cref="Numos.Solvers.Transport.GasTransportConfig.SleepDelay" />.
+    ///     The sealed room at <see cref="LowRoom" /> has a gas pressure less than the vacuum threshold.
     /// </summary>
     private static AtmosSimulation CreateStation()
     {
@@ -723,8 +753,16 @@ public sealed class EulerStaticChunkTests
             SleepEpsilon = 3.5f,
             VacuumThreshold = LowRoomPressure * 2f
         });
+
         var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, FlatSize, FlatSize, 1, out var first, exactGasDynamics: false, tickRate: 960);
+            config,
+            FlatSize,
+            FlatSize,
+            1,
+            out var first,
+            exactGasDynamics: false,
+            tickRate: 960);
+
         float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         for (int gridY = 0; gridY < FlatGridSize; gridY++)
         for (int gridX = 0; gridX < FlatGridSize; gridX++)
@@ -759,6 +797,7 @@ public sealed class EulerStaticChunkTests
     private static ulong SnapshotDigest(AtmosChunkSnapshot snapshot)
     {
         ulong hash = 14695981039346656037UL;
+
         void Add(int value)
         {
             hash = (hash ^ (uint)value) * 1099511628211UL;
@@ -833,10 +872,15 @@ public sealed class EulerStaticChunkTests
             sweeping.Tick();
             Assert.Multiple(() =>
             {
-                Assert.That(skipping.GetLastFlowDiagnostics(), Is.EqualTo(sweeping.GetLastFlowDiagnostics()), $"diagnostics, tick {tick}");
+                Assert.That(
+                    skipping.GetLastFlowDiagnostics(),
+                    Is.EqualTo(sweeping.GetLastFlowDiagnostics()),
+                    $"diagnostics, tick {tick}");
+
                 Assert.That(
                     skipping.CaptureCheckpoint().ComputeStateHash(),
-                    Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), $"state hash, tick {tick}");
+                    Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()),
+                    $"state hash, tick {tick}");
             });
         }
 
@@ -855,8 +899,7 @@ public sealed class EulerStaticChunkTests
     private static AtmosSimulation CreateFlatGrid(int tickRate, bool walls, bool door)
     {
         var config = CreateConfig(16);
-        var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, FlatSize, FlatSize, 1, out var first, tickRate: tickRate);
+        var simulation = SimTestHelpers.CreateEulerSimulation(config, FlatSize, FlatSize, 1, out var first, tickRate: tickRate);
         float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         for (int gridY = 0; gridY < FlatGridSize; gridY++)
         for (int gridX = 0; gridX < FlatGridSize; gridX++)
@@ -905,8 +948,7 @@ public sealed class EulerStaticChunkTests
             for (int x = 0; x < size; x++)
             {
                 bool block = position == default && x is >= 2 and < 6 && y is >= 2 and < 6 && z is >= 2 and < 6;
-                simulation.AddGasToVoxel(
-                    chunk, x, y, z, SimTestHelpers.EulerAirGasName, block ? 1.5f * ambient : ambient, Temperature);
+                simulation.AddGasToVoxel(chunk, x, y, z, SimTestHelpers.EulerAirGasName, block ? 1.5f * ambient : ambient, Temperature);
             }
         }
 
@@ -941,7 +983,8 @@ public sealed class EulerStaticChunkTests
     ///     Pressures for the rooms with restricted faces. Each one picks other roundings for the face split, so
     ///     together they cover a split that misses <c>p·A</c>.
     /// </summary>
-    private static readonly float[] RestPressures = [Atmosphere, 0.93f * Atmosphere, 1.07f * Atmosphere, 50000.5f, 0.31f * Atmosphere, 2.3f * Atmosphere];
+    private static readonly float[] RestPressures =
+        [Atmosphere, 0.93f * Atmosphere, 1.07f * Atmosphere, 50000.5f, 0.31f * Atmosphere, 2.3f * Atmosphere];
 
     /// <summary>
     ///     A voxel of the first chunk on its face toward the second chunk. The scenes restrict the faces of this voxel
@@ -1020,7 +1063,15 @@ public sealed class EulerStaticChunkTests
         var simulation = CreateRestrictedRoom(config, scene, pressure, out _);
         var lump = SimTestHelpers.CreateOpenChunk(simulation, 3 * Int3.PosX);
         Fill(simulation, lump, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), 0f, Temperature);
-        simulation.AddGasToVoxel(lump, 1, 1, 1, SimTestHelpers.EulerAirGasName, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
+        simulation.AddGasToVoxel(
+            lump,
+            1,
+            1,
+            1,
+            SimTestHelpers.EulerAirGasName,
+            SimTestHelpers.MolesFor(config, Atmosphere, Temperature),
+            Temperature);
+
         return simulation;
     }
 
@@ -1032,7 +1083,8 @@ public sealed class EulerStaticChunkTests
             for (int index = 0; index < velocity.X.Length; index++)
             {
                 Assert.That(
-                    velocity.X[index] == 0f && velocity.Y[index] == 0f && velocity.Z[index] == 0f, Is.True,
+                    velocity.X[index] == 0f && velocity.Y[index] == 0f && velocity.Z[index] == 0f,
+                    Is.True,
                     $"velocity of chunk {c} at {index}, {label}: ({velocity.X[index]}, {velocity.Y[index]}, {velocity.Z[index]})");
             }
         }
@@ -1042,6 +1094,7 @@ public sealed class EulerStaticChunkTests
     {
         var config = SimTestHelpers.CreateEulerConfig(
             new EulerFlowConfig { MaxSubstepsPerSecond = substepCap * 20, SettlePeriod = settlePeriod });
+
         for (int gasId = 0; gasId < config.GasRegistry.Count; gasId++)
             config.GasRegistry.SetTransport(gasId, 0.02f);
 
@@ -1067,6 +1120,7 @@ public sealed class EulerStaticChunkTests
     private static ulong GasDigest(AtmosSimulation simulation, IEnumerable<AtmosChunkHandle> chunks)
     {
         ulong hash = 14695981039346656037UL;
+
         void Add(float value)
         {
             hash = (hash ^ (uint)BitConverter.SingleToInt32Bits(value)) * 1099511628211UL;

@@ -62,9 +62,9 @@ public sealed partial class AtmosWorld
     /// <param name="schemas">The schema report of the restore.</param>
     /// <remarks>
     ///     <para>
-    ///         An instance the simulation already holds is restored in place, so host references to it stay valid. A
-    ///         missing one is created from <see cref="SimulationComponentCatalog" />. Nothing is installed here. The
-    ///         second phase swaps each set in, which drops the components the checkpoint lacks.
+    ///         This method restores in place each instance that the simulation holds, so host references to it continue
+    ///         to operate. The second phase installs each set, which removes the components that the checkpoint does
+    ///         not contain.
     ///     </para>
     ///     <para>
     ///         A failure writes the earlier state back into every instance it restored in place, then rethrows.

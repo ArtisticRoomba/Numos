@@ -208,8 +208,7 @@ public sealed partial class WorkbenchSession
     /// </param>
     /// <returns>The member after the change.</returns>
     /// <remarks>
-    ///     The session makes sure that the value is in the <c>[Range]</c> of the member. Numos stores a component as
-    ///     given, so a component without a range accepts all values that parse.
+    ///     A member without a <c>[Range]</c> accepts all values that parse.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
     /// <exception cref="KeyNotFoundException">

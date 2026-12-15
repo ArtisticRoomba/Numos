@@ -13,9 +13,6 @@ internal sealed record AtmosSolverNeighborsModel(string Key, bool IncludeCartesi
 /// <summary>
 ///     Everything the emitter needs about one <c>[AtmosSolver]</c> class, as plain equatable data.
 /// </summary>
-/// <remarks>
-///     Like the other generator models, this must never hold symbols or syntax.
-/// </remarks>
 /// <param name="Type">The class to reopen.</param>
 /// <param name="TypeDisplay">The fully qualified class name, with <c>global::</c>.</param>
 /// <param name="Name">The stage name.</param>

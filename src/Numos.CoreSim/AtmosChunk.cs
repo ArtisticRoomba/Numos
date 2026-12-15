@@ -26,10 +26,9 @@ namespace Numos.CoreSim;
 ///         for scalar-indexed storage such as gas channels.
 ///     </para>
 ///     <para>
-///         Members marked <see cref="NumosSerializeAttribute" /> are the chunk's continuation state. The generated
-///         <see cref="AtmosChunkCheckpoint" /> captures, restores, hashes, and saves exactly those.
-///         Everything unmarked is derived, scratch, or saved through a marked adapter property such as
-///         <see cref="GasChannelCheckpoints" />. Restore must rebuild it from the marked members.
+///         All data without <see cref="NumosSerializeAttribute" /> is derived data, scratch data, or data that a marked
+///         adapter property such as <see cref="GasChannelCheckpoints" /> saves. Restore must make this data again from
+///         the marked members.
 ///     </para>
 /// </remarks>
 internal class AtmosChunk
@@ -60,6 +59,16 @@ internal class AtmosChunk
     public int ActiveGasCount;
 
     /// <summary>
+    ///     Gas channels currently present in this chunk.
+    /// </summary>
+    /// <remarks>
+    ///     Only the first <see cref="ActiveGasCount" /> entries are valid. Each valid channel contains
+    ///     one moles value for every voxel in the chunk.
+    /// </remarks>
+    [NumosIgnore]
+    public GasChannel[] ActiveGases;
+
+    /// <summary>
     ///     Increases on each write of <see cref="VoxelRoomMap" /> or of the face data in this class, and at the end of
     ///     each <see cref="RebuildActiveAirIndices" />. Solvers that calculate geometry from the room map and the
     ///     active-air list compare it to know when to build the geometry again.
@@ -73,46 +82,18 @@ internal class AtmosChunk
     internal long AirTopologyVersion;
 
     /// <summary>
-    ///     The state of the chunk's open writer, or <see langword="null" />. A writer sets it with an interlocked
-    ///     compare-exchange when it opens, so a second writer cannot open on the chunk.
+    ///     The blocked faces of each voxel, indexed like <see cref="VoxelRoomMap" />.
     /// </summary>
-    [NumosIgnore]
-    internal ChunkCommit? OpenWriter;
+    [NumosSerialize("BlockedFaces")]
+    public FlatArray<VoxelFaces> BlockedFaces;
 
     /// <summary>
-    ///     A value that is not zero when a commit or a stage queued the wake of this chunk. The tick thread wakes the
-    ///     chunk when the stage returns or runs the queued wakes.
-    /// </summary>
-    [NumosIgnore]
-    internal int PendingWriterWake;
-
-    /// <summary>
-    ///     A value that is not zero when a stage tells this chunk to sleep. The tick thread puts the chunk to sleep
-    ///     after the stage returns.
-    /// </summary>
-    [NumosIgnore]
-    internal int PendingSleep;
-
-    /// <summary>
-    ///     Gas channels currently present in this chunk.
+    ///     The chunk's index for solver lookup tables in this simulation.
     /// </summary>
     /// <remarks>
-    ///     Only the first <see cref="ActiveGasCount" /> entries are valid. Each valid channel contains
-    ///     one moles value for every voxel in the chunk.
-    /// </remarks>
-    [NumosIgnore]
-    public GasChannel[] ActiveGases;
-
-    /// <summary>
-    ///     A process-local index assigned when this chunk is registered.
-    /// </summary>
-    /// <remarks>
-    ///     Lets hot per-tick solver lookups (such as the boundary flow injection buffer) use array
-    ///     indexing instead of a dictionary keyed on <see cref="GridPosition" />. The ID is unique only among
-    ///     currently registered chunks. It is not observable simulation state, so <see cref="AtmosChunkVersion" />
-    ///     and the state hash exclude it. Use it only to index a solver-owned lookup table.
-    ///     Numos recycles IDs after a chunk is unregistered. A lookup table keyed on this ID must record which
-    ///     chunk owns each slot and check that before it trusts old contents.
+    ///     Each registered chunk in this simulation has a different ID. Numos can use the ID again when it removes
+    ///     a chunk. Your solver must use a lookup table for this simulation. You must make sure that the chunk owns its
+    ///     slot before you use the data there.
     /// </remarks>
     [NumosIgnore]
     public int DenseId;
@@ -122,6 +103,18 @@ internal class AtmosChunk
     /// </summary>
     [NumosIgnore]
     public int Depth;
+
+    /// <summary>
+    ///     The volume of each voxel that gas fills, in cubic metres (m³), indexed like <see cref="VoxelRoomMap" />:
+    ///     <c>max(V − host − stage, floor)</c>, with the voxel volume <c>V</c> and the floor that
+    ///     <see cref="SetGasVolumeInputs" /> gives.
+    /// </summary>
+    /// <remarks>
+    ///     The values are current only while <see cref="HasOccupiedVolume" /> is <see langword="true" />. The chunk
+    ///     allocates the array the first time that turns on and keeps it after that.
+    /// </remarks>
+    [NumosIgnore]
+    public CubicMetre[]? GasVolumes;
 
     /// <summary>
     ///     The position of this chunk in the chunk grid. Each coordinate counts whole chunks.
@@ -136,8 +129,16 @@ internal class AtmosChunk
     public int Height;
 
     /// <summary>
-    ///     <see langword="true" /> if stages can process this chunk. Stages do not process a sleeping chunk during
-    ///     simulation ticks, but a stage that compares <see cref="SleepStamp" /> can find one to process again.
+    ///     The volume of each voxel that the host takes from the gas, in cubic metres (m³), indexed like
+    ///     <see cref="VoxelRoomMap" />. The default is 0.
+    /// </summary>
+    [ElementQuantity("volume")]
+    [NumosSerialize("HostOccupiedVolume")]
+    public FlatArray<CubicMetre> HostOccupiedVolume;
+
+    /// <summary>
+    ///     <see langword="true" /> if stages can select the chunk for work on awake chunks. Stages can select a
+    ///     sleeping chunk for other work, such as vacuum cleanup after its <see cref="SleepStamp" /> changes.
     /// </summary>
     [NumosSerialize]
     public bool IsAwake;
@@ -154,6 +155,83 @@ internal class AtmosChunk
     public FlatArray<bool> IsVacuum;
 
     /// <summary>
+    ///     The world clock that increases when <see cref="SleepStamp" /> increases, or <see langword="null" /> when no
+    ///     kernel owns the chunk.
+    /// </summary>
+    /// <remarks>
+    ///     The kernel that owns the chunk sets it when it registers or restores the chunk, and clears it when it
+    ///     unregisters the chunk. Mixture pages do not sleep and have no clock.
+    /// </remarks>
+    [NumosIgnore]
+    internal ChunkLifecycleClock? LifecycleClock;
+
+    /// <summary>
+    ///     The number of voxels with a non-zero <see cref="HostOccupiedVolume" /> or <see cref="StageOccupiedVolume" />.
+    ///     A voxel with the two counts one time.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="SetHostOccupiedVolume" />, <see cref="SetStageOccupiedVolume" />, the classification setters,
+    ///     <see cref="Initialize" /> and a checkpoint restore keep it correct. A reader checks
+    ///     <see cref="HasOccupiedVolume" /> before it reads the occupied volumes, so it does not do that work for a chunk
+    ///     whose voxels all hold the full voxel volume of gas.
+    /// </remarks>
+    [NumosIgnore]
+    public int OccupiedVoxelCount;
+
+    /// <summary>
+    ///     The state of the chunk's open writer, or <see langword="null" />. A writer sets it with an interlocked
+    ///     compare-exchange when it opens, so a second writer cannot open on the chunk.
+    /// </summary>
+    [NumosIgnore]
+    internal ChunkCommit? OpenWriter;
+
+    /// <summary>
+    ///     A value that is not zero when a stage tells this chunk to sleep. The tick thread puts the chunk to sleep
+    ///     after the stage returns.
+    /// </summary>
+    [NumosIgnore]
+    internal int PendingSleep;
+
+    /// <summary>
+    ///     A value that is not zero when a commit or a stage queued the wake of this chunk. The tick thread wakes the
+    ///     chunk when the stage returns or runs the queued wakes.
+    /// </summary>
+    [NumosIgnore]
+    internal int PendingWriterWake;
+
+    /// <summary>
+    ///     The permeability of each voxel, indexed like <see cref="VoxelRoomMap" />.
+    ///     <see cref="VoxelPermeability.IsValid" /> returns true for each value, and the default is
+    ///     <see cref="VoxelPermeability.Open" />.
+    /// </summary>
+    [NumosSerialize("Permeability")]
+    public FlatArray<float> Permeability;
+
+    /// <summary>
+    ///     The ideal-gas pressure coefficient <c>R/V_i</c> of each voxel, in Pa/(mol·K), from <see cref="GasVolumes" />.
+    /// </summary>
+    /// <remarks>
+    ///     Like <see cref="GasVolumes" />, the values are current only while <see cref="HasOccupiedVolume" /> is
+    ///     <see langword="true" />. A voxel without occupied volume holds the bits of
+    ///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />.
+    /// </remarks>
+    [NumosIgnore]
+    public PascalPerMoleKelvin[]? PressurePerMoleKelvin;
+
+    /// <summary>
+    ///     The number of voxels with one or more blocked faces or a permeability less than
+    ///     <see cref="VoxelPermeability.Open" />. A voxel with the two counts one time.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="SetBlockedFaces" />, <see cref="SetPermeability" />, the classification setters,
+    ///     <see cref="Initialize" /> and a checkpoint restore keep it correct. A stage reads
+    ///     <see cref="HasRestrictedFaces" /> before it reads face data, so the stage does not do that work for an open
+    ///     chunk.
+    /// </remarks>
+    [NumosIgnore]
+    public int RestrictedVoxelCount;
+
+    /// <summary>
     ///     Increases to the next even value each time <see cref="Sleep" /> puts this awake chunk to sleep. Increases to
     ///     the next odd value each time <see cref="StampWrittenAsleep" /> records a write after which the chunk stays
     ///     asleep.
@@ -168,21 +246,17 @@ internal class AtmosChunk
     public int SleepStamp;
 
     /// <summary>
-    ///     The world clock that increases when <see cref="SleepStamp" /> increases, or <see langword="null" /> when no
-    ///     kernel owns the chunk.
+    ///     The volume of each voxel that stages take from the gas, in cubic metres (m³), indexed like
+    ///     <see cref="VoxelRoomMap" />. The default is 0.
     /// </summary>
-    /// <remarks>
-    ///     The kernel that owns the chunk sets it when it registers or restores the chunk, and clears it when it
-    ///     unregisters the chunk. Mixture pages do not sleep and have no clock.
-    /// </remarks>
-    [NumosIgnore]
-    internal ChunkLifecycleClock? LifecycleClock;
+    [ElementQuantity("volume")]
+    [NumosSerialize("StageOccupiedVolume")]
+    public FlatArray<CubicMetre> StageOccupiedVolume;
 
 
     /// <summary>
     ///     Temperature for each voxel, in kelvins (K), indexed by flat voxel index or local coordinate.
     /// </summary>
-    /// <remarks>Raw stored values: checkpoints keep non-finite values and their exact bit patterns.</remarks>
     [ElementQuantity("temperature")]
     [NumosSerialize("Temperatures")]
     public FlatArray<Kelvin> Temperature;
@@ -191,10 +265,9 @@ internal class AtmosChunk
     ///     Cached total heat capacity for each voxel, in joules per kelvin (J/K).
     /// </summary>
     /// <remarks>
-    ///     For each refreshed active voxel, the value is the sum of
-    ///     <c>moles × effective molar heat capacity</c> for its gases. Entries outside
-    ///     <see cref="ActiveAirIndices" /> are not authoritative until that voxel is active and refreshed.
-    ///     Values are total heat capacities, not molar quantities.
+    ///     For each air voxel, the value is the sum of <c>moles × effective molar heat capacity</c> for its gases.
+    ///     The commit loops and host writes update this cache as they update <see cref="TotalPressure" />. The value
+    ///     for a solid or void voxel is 0.
     /// </remarks>
     [ElementQuantity("heatCapacity")]
     [NumosSerialize("HeatCapacities")]
@@ -204,8 +277,8 @@ internal class AtmosChunk
     ///     Cached pressure for each voxel, in pascals (Pa), indexed by flat voxel index or local coordinate.
     /// </summary>
     /// <remarks>
-    ///     These values are recomputed by the simulation each tick. Checkpoints keep them as cached, including values
-    ///     a disabled solver stage didn't refresh.
+    ///     The commit loops and host writes keep each value up to date when they change the gas of the voxel, so no
+    ///     stage calculates it again.
     /// </remarks>
     [ElementQuantity("pressure")]
     [NumosSerialize("Pressures")]
@@ -233,111 +306,6 @@ internal class AtmosChunk
     public FlatArray<int> VoxelRoomMap;
 
     /// <summary>
-    ///     The blocked faces of each voxel, indexed like <see cref="VoxelRoomMap" />.
-    /// </summary>
-    /// <remarks>
-    ///     A solid or void voxel always holds <see cref="VoxelFaces.None" />, because the classification setters reset
-    ///     it. You must write the mask through <see cref="SetBlockedFaces" />, or <see cref="RestrictedVoxelCount" />
-    ///     becomes incorrect.
-    /// </remarks>
-    [NumosSerialize("BlockedFaces")]
-    public FlatArray<VoxelFaces> BlockedFaces;
-
-    /// <summary>
-    ///     The permeability of each voxel, indexed like <see cref="VoxelRoomMap" />.
-    ///     <see cref="VoxelPermeability.IsValid" /> returns true for each value, and the default is
-    ///     <see cref="VoxelPermeability.Open" />.
-    /// </summary>
-    /// <remarks>
-    ///     A solid or void voxel always holds <see cref="VoxelPermeability.Open" />, because the classification setters
-    ///     reset it. You must write the value through <see cref="SetPermeability" />, or
-    ///     <see cref="RestrictedVoxelCount" /> becomes incorrect.
-    /// </remarks>
-    [NumosSerialize("Permeability")]
-    public FlatArray<float> Permeability;
-
-    /// <summary>
-    ///     The volume of each voxel that the host takes from the gas, in cubic metres (m³), indexed like
-    ///     <see cref="VoxelRoomMap" />. The default is 0.
-    /// </summary>
-    /// <remarks>
-    ///     A solid or void voxel always holds 0, because the classification setters reset it. You must write the value
-    ///     through <see cref="SetHostOccupiedVolume" />, or <see cref="OccupiedVoxelCount" /> becomes incorrect.
-    /// </remarks>
-    [ElementQuantity("volume")]
-    [NumosSerialize("HostOccupiedVolume")]
-    public FlatArray<CubicMetre> HostOccupiedVolume;
-
-    /// <summary>
-    ///     The volume of each voxel that stages take from the gas, in cubic metres (m³), indexed like
-    ///     <see cref="VoxelRoomMap" />. The default is 0.
-    /// </summary>
-    /// <remarks>
-    ///     A solid or void voxel always holds 0, because the classification setters reset it. You must write the value
-    ///     through <see cref="SetStageOccupiedVolume" />, or <see cref="OccupiedVoxelCount" /> becomes incorrect.
-    /// </remarks>
-    [ElementQuantity("volume")]
-    [NumosSerialize("StageOccupiedVolume")]
-    public FlatArray<CubicMetre> StageOccupiedVolume;
-
-    /// <summary>
-    ///     The number of voxels with one or more blocked faces or a permeability less than
-    ///     <see cref="VoxelPermeability.Open" />. A voxel with the two counts one time.
-    /// </summary>
-    /// <remarks>
-    ///     <see cref="SetBlockedFaces" />, <see cref="SetPermeability" />, the classification setters,
-    ///     <see cref="Initialize" /> and a checkpoint restore keep it correct. A stage reads
-    ///     <see cref="HasRestrictedFaces" /> before it reads face data, so the stage does not do that work for an open
-    ///     chunk.
-    /// </remarks>
-    [NumosIgnore]
-    public int RestrictedVoxelCount;
-
-    /// <summary>
-    ///     The number of voxels with a non-zero <see cref="HostOccupiedVolume" /> or <see cref="StageOccupiedVolume" />.
-    ///     A voxel with the two counts one time.
-    /// </summary>
-    /// <remarks>
-    ///     <see cref="SetHostOccupiedVolume" />, <see cref="SetStageOccupiedVolume" />, the classification setters,
-    ///     <see cref="Initialize" /> and a checkpoint restore keep it correct. A reader checks
-    ///     <see cref="HasOccupiedVolume" /> before it reads the occupied volumes, so it does not do that work for a chunk
-    ///     whose voxels all hold the full voxel volume of gas.
-    /// </remarks>
-    [NumosIgnore]
-    public int OccupiedVoxelCount;
-
-    /// <summary>
-    ///     The volume of each voxel that gas fills, in cubic metres (m³), indexed like <see cref="VoxelRoomMap" />:
-    ///     <c>max(V − host − stage, floor)</c>, with the voxel volume <c>V</c> and the floor that
-    ///     <see cref="SetGasVolumeInputs" /> gives.
-    /// </summary>
-    /// <remarks>
-    ///     The values are current only while <see cref="HasOccupiedVolume" /> is <see langword="true" />. The chunk
-    ///     allocates the array the first time that turns on and keeps it after that.
-    /// </remarks>
-    [NumosIgnore]
-    public CubicMetre[]? GasVolumes;
-
-    /// <summary>
-    ///     The ideal-gas pressure coefficient <c>R/V_i</c> of each voxel, in Pa/(mol·K), from <see cref="GasVolumes" />.
-    /// </summary>
-    /// <remarks>
-    ///     Like <see cref="GasVolumes" />, the values are current only while <see cref="HasOccupiedVolume" /> is
-    ///     <see langword="true" />. A voxel without occupied volume holds the bits of
-    ///     <see cref="AtmosConfigSnapshot.PressurePerMoleKelvin" />.
-    /// </remarks>
-    [NumosIgnore]
-    public PascalPerMoleKelvin[]? PressurePerMoleKelvin;
-
-    // The kernel sets the two inputs from its configuration. A pool page keeps the defaults and never has occupied
-    // volume.
-    [NumosIgnore]
-    private CubicMetre _voxelVolume = AtmosConfigDefaults.VoxelVolume;
-    [NumosIgnore]
-    private CubicMetre _minimumGasVolume =
-        AtmosConfigDefaults.VoxelVolume * AtmosConfigDefaults.MinimumGasVolumeFraction;
-
-    /// <summary>
     ///     The number of voxels along the x-axis.
     /// </summary>
     [NumosIgnore]
@@ -350,15 +318,23 @@ internal class AtmosChunk
     [NumosIgnore]
     private SolverArrayStorage?[]? _fields;
 
+    [NumosIgnore]
+    private long _generation;
+    [NumosIgnore]
+    private CubicMetre _minimumGasVolume =
+        AtmosConfigDefaults.VoxelVolume * AtmosConfigDefaults.MinimumGasVolumeFraction;
+    [NumosIgnore]
+    private long _revision;
+
     // The rollback storages of _fields in ordinal key order, which a capture reads in sequence. The first capture after
     // the set changes builds it. Writers hold _fieldGate and set it to null when they add or replace a rollback field.
     [NumosIgnore]
     private SolverArrayStorage[]? _rollbackFields;
 
+    // The kernel sets the two inputs from its configuration. A pool page keeps the defaults and never has occupied
+    // volume.
     [NumosIgnore]
-    private long _generation;
-    [NumosIgnore]
-    private long _revision;
+    private CubicMetre _voxelVolume = AtmosConfigDefaults.VoxelVolume;
 
     /// <summary>
     ///     Creates a chunk with the specified dimensions.
@@ -407,7 +383,7 @@ internal class AtmosChunk
     /// <summary>
     ///     The number of voxels along each axis.
     /// </summary>
-    /// <remarks>Fixed at construction, so restoring a checkpoint requires a chunk with the same dimensions.</remarks>
+    /// <remarks>A checkpoint restore requires a chunk with the same dimensions.</remarks>
     [NumosSerialize]
     public Int3 Dimensions => new(Width, Height, Depth);
 
@@ -415,8 +391,9 @@ internal class AtmosChunk
     ///     Gas channels in solver reduction order, including channels whose moles are all zero.
     /// </summary>
     /// <remarks>
-    ///     Channel order is kept because floating-point reductions can observe it. Reading copies the moles of the valid
-    ///     channels out of pooled storage. Assigning releases every channel and recreates the given ones in order.
+    ///     The checkpoint keeps channel order because it can change floating-point results. For each active channel,
+    ///     the getter saves the gas ID and copies the mole quantities from pooled storage. The setter releases all
+    ///     channels and makes them in the given order.
     /// </remarks>
     [NumosSerialize("Gases")]
     public IReadOnlyList<AtmosGasChannelCheckpoint> GasChannelCheckpoints
@@ -878,7 +855,7 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Marks the chunk as sleeping. Simulation ticks skip it.
+    ///     Puts the chunk to sleep and clears its clear-on-sleep fields.
     /// </summary>
     /// <remarks>
     ///     An awake chunk also increases <see cref="SleepStamp" />, so a stage that compares the stamp sees the chunk
@@ -1061,9 +1038,7 @@ internal class AtmosChunk
         }
     }
 
-    /// <summary>
-    ///     Sets a specific voxel classification. Solid and void classifications clear the voxel to vacuum.
-    /// </summary>
+    /// <inheritdoc cref="SetVoxelClassification(ushort, VoxelClassification)" path="/summary" />
     /// <param name="idx">Index of voxel</param>
     /// <param name="roomId">Classification value to assign.</param>
     [PublicAPI]
@@ -1073,7 +1048,8 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Sets a specific voxel classification. Solid and void classifications clear the voxel to vacuum.
+    ///     Sets the classification of one voxel. Solid and void classifications set the voxel to vacuum and reset its
+    ///     blocked faces, permeability and occupied volumes, so only air voxels have that data.
     /// </summary>
     /// <param name="idx">Index of voxel</param>
     /// <param name="classification">Classification value to assign.</param>
@@ -1094,9 +1070,7 @@ internal class AtmosChunk
     }
 
 
-    /// <summary>
-    ///     Sets every voxel classification. Solid and void classifications clear the chunk to vacuum.
-    /// </summary>
+    /// <inheritdoc cref="SetChunkClassification(VoxelClassification)" />
     /// <param name="roomId">Classification value to assign.</param>
     [PublicAPI]
     public void SetChunkClassification(int roomId)
@@ -1105,7 +1079,8 @@ internal class AtmosChunk
     }
 
     /// <summary>
-    ///     Sets the entire chunk classification. Solid and void classifications clear the chunk to vacuum.
+    ///     Sets the classification of all voxels in the chunk. Solid and void classifications set the chunk to vacuum
+    ///     and reset its blocked faces, permeability and occupied volumes.
     /// </summary>
     /// <param name="classification">Classification value to assign.</param>
     [PublicAPI]

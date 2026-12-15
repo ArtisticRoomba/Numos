@@ -19,14 +19,25 @@ internal sealed partial class AtmosKernel
         !_isTickExecuting &&
         !_isApplyingOperation;
 
+    /// <summary>
+    ///     The voxel dimensions every chunk of this grid has.
+    /// </summary>
+    [NumosSerialize]
+    public Int3 Dimensions => _dimensions;
+
+    /// <summary>
+    ///     Every chunk's continuation data, in lexicographic chunk-position order.
+    /// </summary>
+    [NumosSerialize("Chunks")]
+    public AtmosChunk[] CheckpointChunks => OrderedChunks();
+
     private void RecordOperation(AtmosOperation operation)
     {
         _externalOperationSink!(operation);
     }
 
     /// <summary>
-    ///     Routes external semantic mutations to the owning world's recorder without coupling the kernel to API
-    ///     identities. A <see langword="null" /> sink stops recording.
+    ///     Sets the callback that receives each external operation. A <see langword="null" /> sink stops the recording.
     /// </summary>
     internal void SetExternalOperationSink(Action<AtmosOperation>? sink)
     {
@@ -42,18 +53,6 @@ internal sealed partial class AtmosKernel
         if (ShouldRecord)
             RecordOperation(new SetVoxelMixtureOperation(chunk, index));
     }
-
-    /// <summary>
-    ///     The voxel dimensions every chunk of this grid has.
-    /// </summary>
-    [NumosSerialize]
-    public Int3 Dimensions => _dimensions;
-
-    /// <summary>
-    ///     Every chunk's continuation data, in lexicographic chunk-position order.
-    /// </summary>
-    [NumosSerialize("Chunks")]
-    public AtmosChunk[] CheckpointChunks => OrderedChunks();
 
     internal AtmosSimulationCheckpoint CaptureCheckpoint()
     {
@@ -126,7 +125,6 @@ internal sealed partial class AtmosKernel
     /// </remarks>
     internal static PreparedCheckpoint PrepareCheckpoint(AtmosSimulationCheckpoint checkpoint)
     {
-        // Materialize all pooled storage before replacing anything observable.
         var replacement = new ConcurrentDictionary<Int3, AtmosChunk>();
         try
         {
@@ -169,8 +167,8 @@ internal sealed partial class AtmosKernel
             var replacement = prepared.TakeChunks();
             ConcurrentDictionary<Int3, AtmosChunk> previous = _chunkMap;
             _chunkMap = replacement;
-            // Rebase on the restored chunk count instead of continuing to grow across repeated restores
-            // (e.g. replay scrubbing), which would otherwise leave DenseId-indexed lookup tables oversized.
+            // The next DenseId starts at the restored chunk count, so lookup tables indexed by DenseId stay small after
+            // many restores.
             // Ids are reassigned densely as 0..replacement.Count in PrepareCheckpoint, so none are free.
             _nextChunkDenseId = replacement.Count;
             _freeChunkDenseIds.Clear();
@@ -190,50 +188,6 @@ internal sealed partial class AtmosKernel
                 chunk.Release();
                 chunk.LifecycleClock = null;
             }
-        }
-    }
-
-    /// <summary>
-    ///     A checkpoint's chunks, materialized and not yet owned by any kernel.
-    /// </summary>
-    internal sealed class PreparedCheckpoint
-    {
-        private ConcurrentDictionary<Int3, AtmosChunk>? _chunks;
-
-        internal PreparedCheckpoint(AtmosSimulationCheckpoint source, ConcurrentDictionary<Int3, AtmosChunk> chunks)
-        {
-            Source = source;
-            _chunks = chunks;
-        }
-
-        /// <summary>
-        ///     The checkpoint the chunks came from.
-        /// </summary>
-        internal AtmosSimulationCheckpoint Source { get; }
-
-        /// <summary>
-        ///     Hands the chunks to the installing kernel.
-        /// </summary>
-        /// <exception cref="InvalidOperationException">The chunks were already installed or released.</exception>
-        internal ConcurrentDictionary<Int3, AtmosChunk> TakeChunks()
-        {
-            var chunks = _chunks ?? throw new InvalidOperationException("The prepared checkpoint was already used.");
-            _chunks = null;
-            return chunks;
-        }
-
-        /// <summary>
-        ///     Releases the chunks of a checkpoint that was never installed. Does nothing after installation.
-        /// </summary>
-        internal void Release()
-        {
-            var chunks = _chunks;
-            _chunks = null;
-            if (chunks == null)
-                return;
-
-            foreach (var chunk in chunks.Values)
-                chunk.Release();
         }
     }
 
@@ -341,8 +295,8 @@ internal sealed partial class AtmosKernel
     }
 
     /// <remarks>
-    ///     The operation has no chunk fields. A recorded voxel without gas resets its vacuum-cleared fields, as the
-    ///     mixture write did through <see cref="GasMixtureCells.ClearIfEmpty" />.
+    ///     The operation has no chunk fields. A recorded voxel without gas resets its vacuum-cleared fields, as
+    ///     <see cref="GasMixtureCells.ClearIfEmpty" /> does after a live mixture write.
     /// </remarks>
     internal void Apply(SetVoxelMixtureOperation op)
     {
@@ -379,5 +333,49 @@ internal sealed partial class AtmosKernel
 
         _orderedChunks = new OrderedChunkCache(revision, chunks);
         return chunks;
+    }
+
+    /// <summary>
+    ///     A checkpoint's chunks, materialized and not yet owned by any kernel.
+    /// </summary>
+    internal sealed class PreparedCheckpoint
+    {
+        private ConcurrentDictionary<Int3, AtmosChunk>? _chunks;
+
+        internal PreparedCheckpoint(AtmosSimulationCheckpoint source, ConcurrentDictionary<Int3, AtmosChunk> chunks)
+        {
+            Source = source;
+            _chunks = chunks;
+        }
+
+        /// <summary>
+        ///     The checkpoint the chunks came from.
+        /// </summary>
+        internal AtmosSimulationCheckpoint Source { get; }
+
+        /// <summary>
+        ///     Hands the chunks to the installing kernel.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The chunks were already installed or released.</exception>
+        internal ConcurrentDictionary<Int3, AtmosChunk> TakeChunks()
+        {
+            var chunks = _chunks ?? throw new InvalidOperationException("The prepared checkpoint was already used.");
+            _chunks = null;
+            return chunks;
+        }
+
+        /// <summary>
+        ///     Releases the chunks of a checkpoint that was never installed. Does nothing after installation.
+        /// </summary>
+        internal void Release()
+        {
+            var chunks = _chunks;
+            _chunks = null;
+            if (chunks == null)
+                return;
+
+            foreach (var chunk in chunks.Values)
+                chunk.Release();
+        }
     }
 }

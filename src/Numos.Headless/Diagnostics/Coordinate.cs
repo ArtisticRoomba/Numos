@@ -8,6 +8,12 @@ namespace Numos.Headless.Protocol;
 /// </summary>
 public readonly record struct Coordinate
 {
+    /// <summary>
+    ///     Creates a coordinate from its three components.
+    /// </summary>
+    /// <param name="x">The X component.</param>
+    /// <param name="y">The Y component.</param>
+    /// <param name="z">The Z component.</param>
     public Coordinate(int x, int y, int z)
     {
         X = x;
@@ -15,12 +21,21 @@ public readonly record struct Coordinate
         Z = z;
     }
 
+    /// <summary>
+    ///     The X component. The field that holds the coordinate gives its meaning.
+    /// </summary>
     [JsonRequired]
     public int X { get; init; }
 
+    /// <summary>
+    ///     The Y component. The field that holds the coordinate gives its meaning.
+    /// </summary>
     [JsonRequired]
     public int Y { get; init; }
 
+    /// <summary>
+    ///     The Z component. The field that holds the coordinate gives its meaning.
+    /// </summary>
     [JsonRequired]
     public int Z { get; init; }
 

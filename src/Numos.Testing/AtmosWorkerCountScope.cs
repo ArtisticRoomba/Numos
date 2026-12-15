@@ -8,10 +8,10 @@ namespace Numos.Testing;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The limit replaces <see cref="Environment.ProcessorCount" /> as <see cref="AtmosParallel.WorkerCount" />.
-///         Stages that divide their work into tiles calculate the tile schedule from that value. Thus, a limit of 1
-///         runs each phase on the tick thread and also changes the schedule. Use it to make sure that a stage gives the
-///         same state for all worker counts.
+///         The limit replaces <see cref="Environment.ProcessorCount" /> as <see cref="AtmosParallel.WorkerCount" />. A
+///         limit of 1 runs each phase on the tick thread. Stages that divide their work into tiles calculate the tile
+///         schedule from the limit, so a different limit also changes the schedule. Use the scope to make sure that a
+///         stage gives the same state for all worker counts.
 ///     </para>
 ///     <para>
 ///         The limit is process-wide. Each world in the process uses it, on all threads. A test that makes a scope must

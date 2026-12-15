@@ -70,12 +70,11 @@ internal readonly struct HllcLaneFlux
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Each lane does what <see cref="HllcFlux.Solve" /> does for one face, with the same IEEE operations on the
-///         same operands in the same order, so a lane gives the scalar result bit for bit. The kernel evaluates all
-///         four regions in every lane and picks one with masks, in the same order as the scalar branches. A
-///         division the scalar code skips (<c>impedanceGap == 0</c>, <c>a == b</c>) still runs here and a mask
-///         discards it, because a float division never traps. The kernel uses no fused multiply-add and no
-///         reciprocal. A vector therefore gives the same bits with or without hardware support.
+///         Each lane gives the bits of <see cref="HllcFlux.Solve" /> for one face. The kernel calculates all four
+///         regions in each lane and selects one with masks, in the same order as the scalar branches. A division that
+///         the scalar code does not do (<c>impedanceGap == 0</c>, <c>a == b</c>) runs here, and a mask discards it,
+///         because a float division does not cause a trap. The kernel uses no fused multiply-add and no reciprocal, so
+///         it gives the same bits with or without hardware support.
 ///     </para>
 ///     <para>
 ///         <see cref="Vector.Min{T}" /> and <see cref="Vector.Max{T}" /> match <see cref="MathF.Min" /> and

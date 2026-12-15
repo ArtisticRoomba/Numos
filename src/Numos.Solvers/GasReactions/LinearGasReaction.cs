@@ -1,7 +1,7 @@
 using System.Collections.Frozen;
+using Magnitudo;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
-using Magnitudo;
 
 namespace Numos.Solvers.GasReactions;
 
@@ -38,7 +38,12 @@ public readonly partial record struct LinearGasReaction
     ///     When <see langword="false" />, the line is extrapolated.
     /// </param>
     /// <param name="speedFactors">Multipliers on the rate constant that depend on the amount of specific gases.</param>
-    /// <param name="requiresIgnition">Whether the reaction should use the ignition system.</param>
+    /// <param name="requiresIgnition">
+    ///     <see langword="true" /> if the reaction's heat can start or increase a flame. For an active flame, the
+    ///     solver calculates the rate at the flame temperature and multiplies it by the mean flame fraction for the
+    ///     step. The solver uses the larger of that rate and the bulk rate at the voxel temperature. A mixture with
+    ///     sufficient heat can react and start a flame without an ignition source.
+    /// </param>
     public LinearGasReaction(
         IDictionary<GasProperties, float> input, IDictionary<GasProperties, float> output,
         [Quantity("molarEnergy")] JoulePerMole energyBalance,
@@ -66,7 +71,7 @@ public readonly partial record struct LinearGasReaction
         OutputByName = GasReactionData.SortByName(output);
         OrderedSpeedFactors =
         [
-            ..speedFactors.OrderBy(static factor => factor.Gas.Name, StringComparer.Ordinal)
+            .. speedFactors.OrderBy(static factor => factor.Gas.Name, StringComparer.Ordinal)
                 .ThenBy(static factor => factor.OrderKey),
         ];
     }
@@ -108,8 +113,7 @@ public readonly partial record struct LinearGasReaction
     private ConcentrationPerSecond SpeedRange { get; }
 
     /// <summary>
-    ///     The entries of <see cref="Input" />, sorted by gas name. The constructor builds it, so a restored reaction
-    ///     enumerates its gases in the same order as before the restore.
+    ///     The entries of <see cref="Input" />, sorted by <see cref="GasReactionData.SortByName{TValue}" />.
     /// </summary>
     private KeyValuePair<GasProperties, float>[] InputByName { get; }
 
@@ -145,7 +149,7 @@ public readonly partial record struct LinearGasReaction
     [NumosSerialize]
     internal bool RequiresIgnition { get; }
 
-   private static float EvalLinear(
+    private static float EvalLinear(
         float value, float boundaryRange, float lowBound, bool lowStrict, bool highStrict,
         float valAtLow, float speedRange)
     {

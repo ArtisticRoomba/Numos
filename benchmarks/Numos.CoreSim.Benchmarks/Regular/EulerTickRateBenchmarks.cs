@@ -1,10 +1,11 @@
 using System.Diagnostics;
 using BenchmarkDotNet.Attributes;
 using Numos.API;
+using Numos.CoreSim.Benchmarks.Infrastructure;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
-using Numos.Solvers.Transport;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.Benchmarks.Regular;
 
@@ -14,7 +15,8 @@ namespace Numos.CoreSim.Benchmarks.Regular;
 public enum EulerTickRateScene
 {
     /// <summary>
-    ///     A uniform 16 m cube of room air that never sleeps, so every tick pays the stage's fixed cost.
+    ///     A 16 m cube of room air with no gradients. The chunk stays awake, so each scheduled Euler run includes the
+    ///     stage's fixed cost.
     /// </summary>
     QuietRoom,
 
@@ -35,26 +37,31 @@ public enum EulerTickRateScene
 }
 
 /// <summary>
-///     Compares the Euler transport model at 20 Hz and 960 Hz over the same simulated second.
+///     Compares the Euler transport model at world tick rates of 20 Hz and 960 Hz. Each measurement covers one
+///     simulated second.
 /// </summary>
 /// <remarks>
-///     One operation is one simulated second, so the reported mean is nanoseconds per simulated second and the
-///     allocation column is bytes per simulated second. A fresh scene is built before every iteration, outside the
-///     timing, so a blast or breach does not settle between iterations.
-///     `[IterationSetup]` limits BenchmarkDotNet to one invocation per iteration, so a short job would
-///     measure mostly untiered code. <see cref="WarmUp" /> runs the scene for a fixed wall time first, so every
-///     measured iteration runs tier-1 code.
+///     <para>
+///         At 20 Hz the Euler stage runs each tick. At 960 Hz it runs each 16th tick.
+///         One operation is one simulated second, so the mean is in nanoseconds per simulated second.
+///         The allocation column is in bytes per simulated second.
+///     </para>
+///     <para>
+///         The benchmark builds a new scene before the timed part of each iteration, so a blast or breach starts at
+///         the same state each time. <c>[IterationSetup]</c> gives BenchmarkDotNet one invocation per iteration.
+///         <see cref="WarmUp" /> gives the JIT time for tiered compilation before measurements start.
+///     </para>
 /// </remarks>
 [BenchmarkCategory("Regular", "Solvers", "EulerTickRate")]
 [MemoryDiagnoser]
 public class EulerTickRateBenchmarks
 {
-    private static readonly TimeSpan WarmUpTime = TimeSpan.FromSeconds(3);
     private const int CubeSize = 16;
     private const int TubeLength = 256;
     private const float Temperature = AtmosPhysicalConstants.RoomTemperature;
     private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
     private const string AirName = "Air";
+    private static readonly TimeSpan WarmUpTime = TimeSpan.FromSeconds(3);
 
     private AtmosSimulation? _simulation;
 
@@ -74,10 +81,10 @@ public class EulerTickRateBenchmarks
     ///     Gets the scenes to run, reduced to the quiet room when NUMOS_BENCHMARK_SMOKE=1.
     /// </summary>
     public IEnumerable<EulerTickRateScene> Scenes =>
-        Infrastructure.ScalingBenchmark.Smoke ? [EulerTickRateScene.QuietRoom] : Enum.GetValues<EulerTickRateScene>();
+        ScalingBenchmark.Smoke ? [EulerTickRateScene.QuietRoom] : Enum.GetValues<EulerTickRateScene>();
 
     /// <summary>
-    ///     Builds and runs the scene repeatedly for a fixed wall time so the JIT promotes the solver methods.
+    ///     Builds and runs the scene in a loop for a fixed wall time to give the JIT time for tiered compilation.
     /// </summary>
     [GlobalSetup]
     public void WarmUp()
@@ -214,8 +221,7 @@ public class EulerTickRateBenchmarks
             float dy = y + 0.5f - centre;
             float dz = z + 0.5f - centre;
             bool inside = dx * dx + dy * dy + dz * dz < radius * radius;
-            simulation.AddGasToVoxel(
-                chunk, x, y, z, AirName, inside ? hot : ambient, inside ? 600f : Temperature);
+            simulation.AddGasToVoxel(chunk, x, y, z, AirName, inside ? hot : ambient, inside ? 600f : Temperature);
         }
 
         return simulation;
@@ -237,7 +243,10 @@ public class EulerTickRateBenchmarks
         {
             bool hole = y is >= 6 and < 10 && z is >= 6 and < 10;
             simulation.SetVoxelClassification(
-                chunk, CubeSize - 1, y, z,
+                chunk,
+                CubeSize - 1,
+                y,
+                z,
                 new VoxelClassification(hole ? VoxelClassification.RoomVoid : VoxelClassification.RoomSolid));
         }
 

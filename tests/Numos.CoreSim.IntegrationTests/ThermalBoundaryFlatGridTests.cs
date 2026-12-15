@@ -11,8 +11,8 @@ public sealed class ThermalBoundaryFlatGridTests
 
     /// <summary>
     ///     A depth-1 grid of chunks with gaps and solid voxels on chunk faces, where every voxel is a boundary event.
-    ///     The pinned digest comes from the per-voxel, per-direction chunk lookup that <c>thermal-boundary</c> used
-    ///     before it resolved the face neighbours once per batch.
+    ///     The pinned digest is the result of a per-voxel lookup of each face neighbor, so the batched lookup in
+    ///     <c>thermal-boundary</c> must give the same bits.
     /// </summary>
     [Test]
     public void FlatGridWithGapsAndSolidFaces_KeepsEveryTemperatureBitIdentical()

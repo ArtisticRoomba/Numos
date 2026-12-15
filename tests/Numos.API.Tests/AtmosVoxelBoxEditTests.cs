@@ -54,8 +54,8 @@ public sealed class AtmosVoxelBoxEditTests
         simulation.SleepChunk(north);
     }
 
-    // The per-voxel calls that a box edit replaces, in the order and with the chunk-wide shortcut that
-    // WorkbenchSession.EditRegion used before it called EditVoxelBox.
+    // This method makes the per-voxel calls that a box edit must agree with, in row order. For a box that includes a
+    // full chunk, it uses the chunk-wide shortcut.
     private static void ApplyPerVoxel(AtmosSimulation simulation, Int3 min, Int3 max, in AtmosVoxelBoxEdit edit)
     {
         var positions = simulation.GetChunkHandles().Select(static handle => handle.Position)

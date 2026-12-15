@@ -11,22 +11,15 @@ namespace Numos.API.Generators.State;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The output is one file for each class. Each command method encodes its arguments with the state codecs and
-///         runs the author's <c>Apply{Name}</c> in an <c>AtmosSolverCommandScope</c>. Then it gives the payload and
-///         the result to the scope. <c>InvokeCommand</c> uses a switch on the command id, decodes the payload with the
-///         same codecs, and calls <c>Apply{Name}</c>. It returns the exception that <c>Apply{Name}</c> threw, so
-///         replay can compare the result with the recorded result. A module initializer registers the wire names, so a
-///         replay error can show them.
+///         The output is one file for each class. <see cref="SolverCommandEmitter" /> gives the generated methods.
 ///     </para>
 ///     <para>
 ///         <c>Apply{Name}</c> may take a leading <c>AtmosWorld</c>. Both calls then pass the world from the scope, so a
 ///         catalog solver that a restore recreated can still reach its simulations. The world is not in the payload.
 ///     </para>
 ///     <para>
-///         The switch lives in an <c>InvokeSolverCommand</c> hook, the way <c>InjectSolverDependencies</c> works for
-///         dependencies. A class whose base classes have no commands implements the interface and introduces the hook
-///         (<c>protected virtual</c>, or <c>private</c> when sealed). A class deriving from one that has commands
-///         overrides it and falls back to the base for an id it doesn't know, so a base command still replays.
+///         The switch is in an <c>InvokeSolverCommand</c> hook that obeys the scheme on <see cref="StateHookKind" />.
+///         An override gives the base hook each id that it does not know, so a base command replays.
 ///     </para>
 ///     <para>
 ///         Parameter types are classified with <see cref="StateShape" />, the same as <c>[NumosSerialize]</c> members,
@@ -226,9 +219,8 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     ///     commands that the class's own commands must not share an id with.
     /// </summary>
     /// <remarks>
-    ///     The nearest base class with an overridable hook, or with commands in this compilation, decides the hook. A
-    ///     base in this compilation gets its hook in the same generator run, where the hook isn't visible yet, so its
-    ///     <c>[SolverCommand]</c> methods stand in for it.
+    ///     The generator cannot see the generated hook of a base in this compilation, so it uses the
+    ///     <c>[SolverCommand]</c> methods of that base to find the hook.
     /// </remarks>
     private static (SolverCommandHookModel Hook, EquatableArray<SolverCommandBaseCommand> BaseCommands) AnalyzeBases(
         INamedTypeSymbol type, INamedTypeSymbol? attributeType)

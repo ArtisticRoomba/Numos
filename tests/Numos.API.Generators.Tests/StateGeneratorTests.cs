@@ -856,8 +856,8 @@ public sealed class StateGeneratorTests
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(Enumerable.Repeat("NUMOSSTATE007", 5)));
     }
 
-    // A solver's constructors used to go into its cached declaration, though nothing read them. The constructor is
-    // last, so the edit moves no location the declaration holds.
+    // A solver's constructors stay out of its cached declaration, so an edit to one does not run the generator again.
+    // The constructor is last, so the edit moves no location the declaration holds.
     [Test]
     public void SolverConstructorEdit_LeavesTheStatePipelineCached()
     {

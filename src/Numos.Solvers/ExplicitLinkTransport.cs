@@ -4,8 +4,8 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.Solvers.Transport;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.Solvers;
 
@@ -21,37 +21,8 @@ namespace Numos.Solvers;
 ///         limiter.
 ///     </para>
 ///     <para>
-///         A link is a duct. It moves mass and the energy in that mass, but not momentum.
-///         Gas requests scale with the link's area fraction, so a half-open hatch moves half of what a full face
-///         moves at the same pressure difference.
-///         They also scale by <see cref="VoxelPermeability.FaceFactor" /> of the two endpoints' permeabilities.
-///         A mixture cell counts as open, and the endpoints' blocked faces do not apply to a link.
-///     </para>
-///     <para>
-///         The stage does not scale conduction through <see cref="ExplicitLinkFlags.ThermalTransport" />.
-///         The conductance law is a heat-capacity-bounded relaxation and not an area-based flux.
-///         A decrease of the conductance with the opening is a different question of the model.
-///     </para>
-///     <para>
-///         An endpoint can be a standalone mixture cell with its own volume.
-///         Each endpoint calculates its pressure from its own <c>R / V</c>.
-///         Bulk flow between unequal volumes moves <c>coeff · ΔP / (R · T) · V_h</c> moles, where
-///         <c>V_h = 2 / (1 / V1 + 1 / V2)</c> is the harmonic mean of the two volumes.
-///         That count makes the two pressures fully equal when <c>coeff</c> is 0.5.
-///         A link between two grid voxels keeps the single-volume expression, because <c>2 / (2 / V)</c> does not
-///         round to <c>V</c> in all conditions.
-///     </para>
-///     <para>
-///         Species diffusion uses the configured distance between voxels.
-///         For a mixture cell, its rate scales by the ratio of the voxel volume to the cell volume. Thus, cells of
-///         unequal volume become stable at equal concentration, not at equal moles.
-///         The two directions of such a link share one per-edge cap, so the cap cannot move that equilibrium.
-///         A link between two grid voxels keeps a different cap for each side.
-///         Thermal conductance has no volume term.
-///     </para>
-///     <para>
-///         The pass runs on the callback thread and visits links and cells in a fixed order, so the sums round the
-///         same way on every run.
+///         A link is a duct. It moves mass and the energy in that mass, but not momentum. The technical documentation
+///         (§11.1) gives the area, permeability, and unequal-volume rules.
 ///     </para>
 /// </remarks>
 internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
@@ -62,30 +33,29 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     // The two ends of a link usually are in two chunks, so the class keeps the last two keys in their own fields,
     // not in the map.
     private readonly Dictionary<(int Simulation, Int3 Position), int> _chunkIndices = [];
-    private (int Simulation, Int3 Position) _lastChunkKey;
-    private (int Simulation, Int3 Position) _previousChunkKey;
-    private int _lastChunk = -1;
-    private int _previousChunk = -1;
+    private Endpoint[] _cells = [];
+
+    // These arrays make a singly linked list of the cells of each grid chunk in the cell table. At the slot of the
+    // chunk, _chunkCells contains the head and _chunkTails contains the tail. _nextChunkCell, indexed by cell, contains
+    // the next cell or -1.
+    private int[] _chunkCells = [];
+    private int[] _chunkTails = [];
+
+    // This array holds the version of each grid chunk immediately before the batch applies, at the slot of the chunk.
+    private AtmosChunkVersion[] _chunkVersions = [];
 
     private TransportConfig? _config;
+    private int _lastChunk = -1;
+    private (int Simulation, Int3 Position) _lastChunkKey;
 
     // Each run fills the first entries again from its own topology, so the stage keeps no topology between runs.
     // The run clears the cells before it returns, so no tick view stays after the tick.
     // The buffers only increase in size, so a run allocates memory only when its link count is more than the
     // largest count until then.
     private ResolvedLink[] _links = [];
-    private Endpoint[] _cells = [];
-
-    // This array holds the first cell of each grid chunk in the cell table.
-    private int[] _chunkCells = [];
-
-    // This array holds, for each grid cell, the next cell of the same chunk in the cell table, or -1. Each chunk's
-    // list starts at its entry in _chunkCells and stops at its entry in _chunkTails.
     private int[] _nextChunkCell = [];
-    private int[] _chunkTails = [];
-
-    // This array holds the version of each grid chunk immediately before the batch applies, at the slot of the chunk.
-    private AtmosChunkVersion[] _chunkVersions = [];
+    private int _previousChunk = -1;
+    private (int Simulation, Int3 Position) _previousChunkKey;
 
     /// <summary>
     ///     Solves each link that has the capability one time, and commits each cell on those links one time.
@@ -385,8 +355,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                     if ((uint)gasId < (uint)gasCount)
                         available[cellIndex * gasCount + gasId] = MathF.Max(0f, cellMoles);
 
-                    endpoint.HeatCapacity = GasPhysics.AddHeatCapacity(
-                        endpoint.HeatCapacity, cellMoles, molarHeatCapacity);
+                    endpoint.HeatCapacity = GasPhysics.AddHeatCapacity(endpoint.HeatCapacity, cellMoles, molarHeatCapacity);
                 }
             }
 
@@ -427,8 +396,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                 if ((uint)gasId < (uint)gasCount)
                     available[cellOffset + gasId] = MathF.Max(0f, moles);
 
-                heatCapacity = GasPhysics.AddHeatCapacity(
-                    heatCapacity, moles, config.GetMolarHeatCapacityAtConstantVolume(gasId));
+                heatCapacity = GasPhysics.AddHeatCapacity(heatCapacity, moles, config.GetMolarHeatCapacityAtConstantVolume(gasId));
             }
 
             endpoint.Temperature = config.GetValidatedTemp(storage.Temperature[voxel]);
@@ -475,15 +443,15 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             Mole secondTotal = SumMoles(available, secondOffset, gasCount);
             Kelvin firstTemperature = first.Temperature;
             Kelvin secondTemperature = second.Temperature;
-            Pascal firstPressure = VoxelPressure.Calculate(
-                config, firstTotal, firstTemperature, first.PressurePerMoleKelvin);
+            Pascal firstPressure = VoxelPressure.Calculate(config, firstTotal, firstTemperature, first.PressurePerMoleKelvin);
 
-            Pascal secondPressure = VoxelPressure.Calculate(
-                config, secondTotal, secondTemperature, second.PressurePerMoleKelvin);
+            Pascal secondPressure = VoxelPressure.Calculate(config, secondTotal, secondTemperature, second.PressurePerMoleKelvin);
 
             Pascal pressureDelta = firstPressure - secondPressure;
             PascalPerMoleKelvin bulkCoefficient = TransportPhysics.FacePressurePerMoleKelvin(
-                first.PressurePerMoleKelvin, second.PressurePerMoleKelvin);
+                first.PressurePerMoleKelvin,
+                second.PressurePerMoleKelvin);
+
             bool mixtureLink = HasOwnVolume(config, first) || HasOwnVolume(config, second);
             Scalar firstVolumeScale = DiffusionVolumeScale(config, first);
             Scalar secondVolumeScale = DiffusionVolumeScale(config, second);
@@ -540,10 +508,22 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                 else
                 {
                     forward += CalculateDiffusionRequest(
-                        firstMoles, firstPressure, firstTemperature, diffusivity, voxelEdge, config, deltaTime);
+                        firstMoles,
+                        firstPressure,
+                        firstTemperature,
+                        diffusivity,
+                        voxelEdge,
+                        config,
+                        deltaTime);
 
                     reverse += CalculateDiffusionRequest(
-                        secondMoles, secondPressure, secondTemperature, diffusivity, voxelEdge, config, deltaTime);
+                        secondMoles,
+                        secondPressure,
+                        secondTemperature,
+                        diffusivity,
+                        voxelEdge,
+                        config,
+                        deltaTime);
                 }
 
                 // Scale after the per-edge diffusion cap, so a narrow link does not request more than a full face can.
@@ -611,14 +591,15 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The two directions use the same factor, so the cap keeps their ratio. Then the net flow is zero only
-    ///         when the two cells have equal concentration. With a different cap for each side, only the outflow of the
-    ///         small cell decreases. Then a canister much smaller than a voxel becomes stable at a higher pressure than
-    ///         the voxel.
+    ///         One factor scales the requests in the two directions, so the cap keeps their ratio. Each request uses
+    ///         the source gas concentration and a diffusion rate from the source pressure and temperature.
+    ///         Different caps can decrease the outflow of only the smaller cell. With those caps, a small canister
+    ///         can have a higher equilibrium pressure than a voxel.
     ///     </para>
     ///     <para>
-    ///         With the factor applied, each fraction is at most one seventh. One run then closes at most two sevenths
-    ///         of the concentration difference, so the pair relaxes without overshoot.
+    ///         The limiter keeps each fraction at or below one seventh before area scaling. If the environment
+    ///         factors agree before volume scaling, one diffusion step decreases the concentration difference by
+    ///         at most two sevenths and prevents overshoot.
     ///     </para>
     /// </remarks>
     private static Scalar SharedDiffusionLimiter(Scalar firstFraction, Scalar secondFraction)
@@ -638,6 +619,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     {
         JoulePerKelvin thermalConductance =
             ThermalConduction.ScaleThermalConductance(config.ThermalConductance, thermalStepScale);
+
         if (thermalConductance <= 0f)
             return;
 
@@ -660,6 +642,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 
             JoulePerKelvin conductance =
                 TransportPhysics.LimitThermalConductance(firstCapacity, secondCapacity, thermalConductance);
+
             edgeConductance[edgeIndex] = conductance;
             incidentConductance[edge.First] += conductance;
             incidentConductance[edge.Second] += conductance;
@@ -723,7 +706,8 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                 incidentThermalConductance[edge.Second]);
 
             transfers.Conduct(
-                firstCell, secondCell,
+                firstCell,
+                secondCell,
                 TransportPhysics.ConductedHeat(scale, conductance, first.Temperature, second.Temperature));
         }
     }
@@ -734,9 +718,9 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     /// </summary>
     /// <remarks>
     ///     The batch queues a wake for a sleeping chunk only when a cell that moves gas changed a stored value, so a
-    ///     chunk that only conducts can stay asleep. An awake chunk only resets its timer, because a wake also builds
-    ///     the active-air index again and increases the air topology version. Then the euler-flow stage builds the face
-    ///     geometry of that chunk again on its next run.
+    ///     chunk that only conducts can stay asleep. A queued wake for an awake chunk keeps its timer, so this method
+    ///     resets the timer directly. This avoids a forced wake that rebuilds the active-air index and increases the
+    ///     air topology version. An increase can make <c>euler-flow</c> rebuild the chunk's face geometry.
     /// </remarks>
     private static void ResetSleepTimers(
         Endpoint[] cells, ReadOnlySpan<int> chunkCells, AtmosChunkVersion[] versionsBefore)
@@ -772,8 +756,9 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     /// <remarks>
     ///     The diffusion rate is from Fick's law on a voxel, where the source concentration is its moles divided by the
     ///     voxel volume. A cell of gas volume <c>V</c> holds the same moles at <c>V_voxel / V</c> times the
-    ///     concentration, so its rate scales by that ratio. Without this factor, two cells of unequal volume become
-    ///     stable at equal moles, not at equal concentration. For an endpoint without its own volume (see
+    ///     concentration, so its rate scales by that ratio. With equal environment factors and diffusion alone,
+    ///     equal moles give zero net diffusion if the volume factor is absent. With the same conditions, the volume
+    ///     factor gives zero net diffusion at equal concentrations. For an endpoint without its own volume (see
     ///     <see cref="HasOwnVolume" />), the method returns one.
     /// </remarks>
     private static Scalar DiffusionVolumeScale(TransportConfig config, in Endpoint endpoint)

@@ -63,7 +63,6 @@ public partial class SimulationViewer : IDisposable
         Zoom = 1f
     };
 
-    // Cameras
     private Camera3D _camera3D = new()
     {
         Position = new Vector3(24, 24, 24),

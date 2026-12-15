@@ -1,8 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Numos.API;
 using Numos.CoreSim.Benchmarks.Infrastructure;
-using Numos.CoreSim.Replay;
-using Numos.CoreSim.Solvers;
 using Numos.Maths;
 using Numos.Solvers;
 
@@ -119,12 +117,10 @@ public static class SolverBenchmarks
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         Every case keeps a live pressure feature. Once a chunk's air has evened out the stage has nothing to
-    ///         do with it: the pipeline puts it to sleep and skips it, and before that point the stage is only
-    ///         substepping over uniform air, which times the sweep loop rather than transport. So
-    ///         <see cref="EulerFlow" /> restores a chunk the blast has already rung through for
-    ///         <see cref="WarmUpTicks" /> ticks and re-seeds a small central pulse before every solve, while
-    ///         <see cref="EulerFlow_Transient" /> restores the fresh blast.
+    ///         The chunk stays awake. <see cref="EulerFlow" /> restores the state after
+    ///         <see cref="WarmUpTicks" /> ticks and adds a small central pulse before each solve.
+    ///         The pulse makes a pressure difference that drives gas flow.
+    ///         <see cref="EulerFlow_Transient" /> restores the initial blast.
     ///     </para>
     ///     <para>
     ///         The parameter varies how many gases the registry holds and how many are present, which the stage's
@@ -187,7 +183,8 @@ public static class SolverBenchmarks
                     BoundaryTopology = BoundaryTopology.Isolated
                 });
 
-            // A hot sphere at four times ambient pressure: twice the moles at twice the temperature.
+            // The gases mix at 450 K. The sphere has twice the moles at 1.5 times the ambient temperature,
+            // so its pressure is three times the ambient pressure.
             float ambientPerGas = SimulationWorkload.VoxelMoles / present;
             for (int z = 0; z < ChunkSize; z++)
             for (int y = 0; y < ChunkSize; y++)
@@ -253,7 +250,7 @@ public static class SolverBenchmarks
         }
 
         /// <summary>
-        ///     Measures the first Euler tick of the blast, the tick with the fastest front and the most substeps.
+        ///     Measures the first Euler tick of the blast.
         /// </summary>
         [Benchmark]
         public void EulerFlow_Transient()
@@ -388,6 +385,13 @@ public static class SolverBenchmarks
     /// </summary>
     public abstract class SolverBenchmarkBase : ScalingBenchmark
     {
+        private WorldLegacyWorkload? _legacyBoundary;
+        private WorldLegacyWorkload? _legacyFlow;
+        private WorldLegacyWorkload? _legacyTick;
+        private WorldReactionWorkload? _reaction;
+
+        private WorldThermalWorkload? _thermal;
+        private WorldThermalWorkload? _thermalWithBoundary;
         /// <summary>
         ///     Gets the fixture owned by the current BenchmarkDotNet case.
         /// </summary>
@@ -419,13 +423,14 @@ public static class SolverBenchmarks
         ///     Gets the world fixture that runs <c>gas-reactions</c> alone, with the chunks, gas, and reactions of
         ///     <see cref="Workload" />, built on first use.
         /// </summary>
-        internal WorldReactionWorkload Reaction => _reaction ??= new WorldReactionWorkload(new ScalingWorkloadOptions
-        {
-            RegisteredChunkCount = ChunkCount, AwakeChunkCount = ChunkCount,
-            ActiveVoxelFraction = ActiveVoxelsPerChunk / 512d, GasCount = GasCount, ReactionCount = 2,
-            ReactionWorkload = ReactionWorkload.ActiveSparse, CondensingGasCount = GasCount,
-            SupersaturatedVoxelFraction = 0.25d
-        });
+        internal WorldReactionWorkload Reaction => _reaction ??= new WorldReactionWorkload(
+            new ScalingWorkloadOptions
+            {
+                RegisteredChunkCount = ChunkCount, AwakeChunkCount = ChunkCount,
+                ActiveVoxelFraction = ActiveVoxelsPerChunk / 512d, GasCount = GasCount, ReactionCount = 2,
+                ReactionWorkload = ReactionWorkload.ActiveSparse, CondensingGasCount = GasCount,
+                SupersaturatedVoxelFraction = 0.25d
+            });
 
         /// <summary>
         ///     Gets the world fixture that runs <c>advection</c>, with the chunks and gas of the thermal fixtures,
@@ -445,13 +450,6 @@ public static class SolverBenchmarks
         /// </summary>
         internal WorldLegacyWorkload LegacyTick =>
             _legacyTick ??= new WorldLegacyWorkload(ThermalOptions, WorldLegacyWorkload.GasStages);
-
-        private WorldThermalWorkload? _thermal;
-        private WorldThermalWorkload? _thermalWithBoundary;
-        private WorldReactionWorkload? _reaction;
-        private WorldLegacyWorkload? _legacyFlow;
-        private WorldLegacyWorkload? _legacyBoundary;
-        private WorldLegacyWorkload? _legacyTick;
 
         /// <summary>
         ///     Creates one fixture for the selected solver and parameter combination.

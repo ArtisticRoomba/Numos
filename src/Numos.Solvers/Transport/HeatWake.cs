@@ -35,30 +35,30 @@ internal interface IHeatWakeTest
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Heat alone does not wake a chunk. A heat-only commit increases the
-///         <see cref="AtmosSolverChunk.SleepStamp" /> of the chunk to an odd value. A chunk that gets heat through
-///         a thermal portal or dock can have only sleeping neighbours, so no face test of an active chunk compares
-///         its pressures. This pass uses the <see cref="IHeatWakeTest" /> of the stage to examine each such chunk
-///         one time after each heat commit.
+///         A heat-only commit does not wake a chunk. A chunk that gets heat through a thermal portal or dock can have
+///         only sleeping neighbors, so no face test of an active chunk compares its pressures. This pass uses the
+///         <see cref="IHeatWakeTest" /> of the stage to examine each such chunk one time after each heat commit.
 ///     </para>
 ///     <para>
 ///         The test reads only the faces in the chunk. A face into a sleeping neighbour can have a pressure step
 ///         that was there when the two chunks fell asleep (§9 of the technical documentation), and the heat did
-///         not cause it. A pressure step in the chunk that stays while it sleeps wakes it at the first heat. A
-///         chunk that gets equal heat in all voxels stays asleep. A blocked face does not wake the chunk, because
-///         no gas goes across it.
+///         not cause it. After a heat-only commit, this pass wakes the chunk if an interior pressure step passes
+///         the stage's wake test.
+///         With different gas volumes or molar heat capacities, equal heat can give different pressure increases.
+///         The chunk stays asleep if no open interior face passes the wake test. Gas cannot go across a blocked
+///         face, so the pass tests only open faces.
 ///     </para>
 ///     <para>
 ///         It wakes each chunk at once with <see cref="AtmosSolverChunk.Wake" />, so call it on the tick thread,
 ///         outside a parallel phase. Call it before the stage reads <see cref="AtmosSolverChunk.IsAwake" />, so a
-///         woken chunk is part of the same call. It examines the chunks in grid order, so the wakes are the same for
-///         each worker count. The pass stores the stamp of a chunk that stays asleep in
-///         <see cref="TransportHeatCheck" />, so the next call examines it again only after more heat.
+///         woken chunk is part of the same call. It examines the chunks in grid order, so the same chunks wake for each
+///         worker count.
 ///     </para>
 ///     <para>
-///         When a chunk falls asleep, its stamp increases to an even value. The pass stores an even stamp without
-///         a test, so a chunk that fell asleep gets no test until heat arrives. This is also true when the host
-///         put the chunk to sleep.
+///         A heat-only commit increases the <see cref="AtmosSolverChunk.SleepStamp" /> of the chunk to an odd value,
+///         and a chunk that goes to sleep gets an even value. The pass does a test only of a chunk that has an odd
+///         stamp that is different from the stamp in <see cref="TransportHeatCheck" />. Then it stores the new stamp.
+///         Thus, a chunk gets its next test only after more heat comes into it.
 ///     </para>
 /// </remarks>
 internal static class HeatWake
@@ -175,17 +175,9 @@ internal static class HeatWake
     ///     and voxel <c>v + stride</c>, for a <c>v</c> with <c>v % period &lt; faceLimit</c>.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         One call does one axis. The X faces use period X, so the mask removes the pair at the end of a row,
-    ///         which goes into the next row. The Y faces use period X·Y, so the mask removes the pair that goes into
-    ///         the next slab.
-    ///     </para>
-    ///     <para>
-    ///         The scan does a test of a full vector of lower voxels at the same time, and keeps the index of each
-    ///         lane modulo <paramref name="period" /> in a vector. Each step adds the vector width modulo the period,
-    ///         and one conditional subtraction makes the index less than the period again. The faces after the last
-    ///         full vector get the scalar test.
-    ///     </para>
+    ///     One call does one axis. The X faces use period X, so the mask removes the pair at the end of a row,
+    ///     which goes into the next row. The Y faces use period X·Y, so the mask removes the pair that goes into the
+    ///     next slab.
     /// </remarks>
     private static bool HasWakingFace<TTest>(
         ReadOnlySpan<int> rooms, ReadOnlySpan<Pascal> pressures, int stride, int period, int faceLimit, TTest test)
@@ -216,6 +208,7 @@ internal static class HeatWake
                     Vector.LoadUnsafe(ref pressure, (nuint)voxel),
                     Vector.LoadUnsafe(ref room, (nuint)(voxel + stride)),
                     Vector.LoadUnsafe(ref pressure, (nuint)(voxel + stride)));
+
                 if (!Vector.EqualsAll(wakes & Vector.LessThan(phase, limitLanes), Vector<int>.Zero))
                     return true;
 

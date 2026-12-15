@@ -15,8 +15,9 @@ namespace Numos.API;
 ///     <list type="bullet">
 ///         <item>
 ///             <description>
-///                 <c>[NumosSerialize]</c> makes a saved field. Checkpoints, state hashes, and <c>.numos</c> files hold
-///                 it, so its element type must be a primitive or an enum.
+///                 <c>[NumosSerialize]</c> makes a saved field. Replay files, checkpoints, and hashes include it.
+///                 The replay file writer can encode only specific element types. For these types, see
+///                 <see cref="AtmosWorldReplayArchive.UnsupportedFeatures" />.
 ///             </description>
 ///         </item>
 ///         <item>
@@ -38,42 +39,15 @@ namespace Numos.API;
 ///         the struct can have the name <c>Fields</c> or <c>View</c>.
 ///     </para>
 ///     <para>
-///         The generator also adds C# 14 extension members. It makes their names from the struct name or from
-///         <see cref="AccessorName" />. For a struct with the name <c>Fire</c>, the members are:
+///         For a struct with the name <c>Fire</c>, the generator also adds the extension members
+///         <c>chunk.GetFire()</c>, <c>chunk.TryGetFire(out Fire.View view)</c>, <c>chunk.HasFire</c>, and
+///         <c>chunks.WithFire()</c> on <see cref="AtmosSolverChunks" />. <see cref="AtmosSolverGasMixturePage" /> gets
+///         the first three. <c>GetFire</c> makes the storage that the chunk does not have. <c>TryGetFire</c> and
+///         <c>HasFire</c> return <see langword="false" /> when the chunk does not have the component, and make no saved
+///         storage.
 ///     </para>
-///     <list type="bullet">
-///         <item>
-///             <description>
-///                 <c>chunk.GetFire()</c> returns the view. It makes the storage of each field that the chunk does not
-///                 have.
-///             </description>
-///         </item>
-///         <item>
-///             <description>
-///                 <c>chunk.TryGetFire(out Fire.View view)</c> returns <see langword="false" /> when the chunk has no
-///                 storage for the first declared <c>[NumosSerialize]</c> field. In that condition, it does not make
-///                 storage. A restore keeps saved storage, so the result after a restore is the same as in the initial
-///                 run. A component with only scratch fields gets a saved presence marker, with the key
-///                 <c>{key}#present</c>, that is not in <c>Fields</c>. <c>chunk.GetFire()</c> makes the marker, so the
-///                 chunk keeps the component through a restore. When <c>TryGetFire</c> finds the marker, it makes the
-///                 scratch storage that does not exist, so it can allocate.
-///             </description>
-///         </item>
-///         <item>
-///             <description>
-///                 <c>chunk.HasFire</c> gives the same result as <c>TryGetFire</c> without the view.
-///             </description>
-///         </item>
-///         <item>
-///             <description>
-///                 <c>chunks.WithFire()</c> on <see cref="AtmosSolverChunks" /> enumerates only the chunks that have
-///                 the component. Each item has <c>Chunk</c> and <c>Fire</c> and deconstructs into the two.
-///             </description>
-///         </item>
-///     </list>
 ///     <para>
-///         <see cref="AtmosSolverGasMixturePage" /> gets the same <c>GetFire</c>, <c>TryGetFire</c>, and
-///         <c>HasFire</c>. A module initializer registers the fields when the assembly loads. A field that
+///         A module initializer registers the fields when the assembly loads. A field that
 ///         <see cref="ChunkField{T}.Register" /> registers with the same key and definition is the same field.
 ///     </para>
 /// </remarks>
@@ -124,10 +98,10 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
     /// <remarks>
     ///     A chunk wakes through <see cref="AtmosSimulation.WakeChunk" />, through each gas or temperature write of
     ///     the host, through a stage's <see cref="AtmosSolverChunk.Wake" /> or
-    ///     <see cref="AtmosSolverChunk.QueueWake" />, and when a writer or a transfer changes a sleeping chunk. A host
-    ///     wake of an awake chunk (<see cref="AtmosSimulation.WakeChunk" /> or a host gas or temperature write) also
-    ///     resets the field, so a stage can keep a timer here that starts again at each host write. A stage wake and
-    ///     stage writes do not reset the field of an awake chunk.
+    ///     <see cref="AtmosSolverChunk.QueueWake" />, or through a commit that queues a wake. A host wake or a host
+    ///     gas or temperature write to an awake chunk also resets the field. A stage can thus keep a timer here
+    ///     that starts again at each host write. A stage wake and stage writes only reset the field when the chunk
+    ///     wakes.
     /// </remarks>
     public bool ClearOnWake { get; set; }
 
@@ -181,7 +155,6 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
 ///     one value per voxel.
 /// </summary>
 /// <remarks>
-///     The field becomes a <see cref="ChunkField{T}" /> registered with this length.
 ///     On a mixture page it holds <see cref="Length" /> values per page.
 /// </remarks>
 [PublicAPI]

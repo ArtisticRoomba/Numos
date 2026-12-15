@@ -15,10 +15,6 @@ namespace Numos.Solvers;
 ///         <c>gas-reactions</c> stage gives it
 ///         <see cref="GasReactions.GasReactionConfig.DefaultThermalConductivity" />.
 ///     </para>
-///     <para>
-///         Numos stores the values as given. Each stage applies the rule in the field documentation when it reads
-///         them.
-///     </para>
 /// </remarks>
 /// <example>
 ///     <code>

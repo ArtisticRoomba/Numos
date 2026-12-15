@@ -4,8 +4,8 @@ using Numos.Maths;
 namespace Numos.Solvers.Transport;
 
 /// <summary>
-///     The <see cref="TransportChunk" /> instances of one simulation for one transport stage,
-///     bound to the current call.
+///     The <see cref="TransportChunk" /> instances of one simulation for one transport stage, bound to the current
+///     call.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -152,10 +152,9 @@ internal sealed class TransportChunkCache
     ///     binds move them to new incarnations.
     /// </summary>
     /// <remarks>
-    ///     Call it when the world restores a checkpoint. The restore replaces each chunk, and a kept view can keep
-    ///     the storage of the replaced chunk in memory until the next bind. A stage that keeps caches for each
-    ///     <see cref="TransportChunk" /> instance must discard those caches before that bind, or else a moved
-    ///     instance keeps a cache of the replaced chunk.
+    ///     You must call it when the world restores a checkpoint. If you do not, a kept view keeps the storage of the
+    ///     replaced chunk until the next bind. <see cref="TransportChunk.Rebind" /> gives the rule for caches kept for
+    ///     each instance.
     /// </remarks>
     internal void Forget()
     {

@@ -28,8 +28,8 @@ public enum GradientStrength
 internal sealed record ScalingWorkloadOptions
 {
     /// <summary>
-    ///     Which built-in stages carry bulk flow. Legacy by default so every existing sweep keeps measuring what it
-    ///     always did. Euler swaps <c>advection</c> and <c>boundary-flow</c> for the single <c>euler-flow</c> stage.
+    ///     Gets the built-in stages that calculate bulk flow. The default is Legacy. Euler replaces <c>advection</c>
+    ///     and <c>boundary-flow</c> with the single <c>euler-flow</c> stage.
     /// </summary>
     internal AtmosTransportModel TransportModel { get; init; } = AtmosTransportModel.Legacy;
     internal int ChunkWidth { get; init; } = 8;

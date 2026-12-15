@@ -9,9 +9,15 @@ namespace Numos.CoreSim.State;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Any type with at least one marked member takes part. It must be <see langword="partial" /> (along with every
-///         type it is nested in) and non-generic. A class must derive from <see cref="object" />. On a positional
-///         record, mark the parameter with <c>[property: NumosSerialize]</c>.
+///         A type with a marked member must be non-generic. The type and each of its enclosing types must be
+///         <see langword="partial" />. A data class must derive directly from <see cref="object" />.
+///         For a positional record parameter, use <c>[property: NumosSerialize]</c>.
+///     </para>
+///     <para>
+///         The generator implements <see cref="INumosState{TSelf}" /> for data types. Class solvers and simulation
+///         components can have a base class. They implement <see cref="INumosStateTarget" /> to restore in place.
+///         The generator also implements <see cref="INumosStateSchema" />. You must let the generator implement these
+///         interfaces.
 ///     </para>
 ///     <para>
 ///         A <c>[ChunkComponent]</c> struct does not take part. On its fields the attribute marks a saved chunk field,
@@ -26,8 +32,8 @@ namespace Numos.CoreSim.State;
 ///     <para>
 ///         A mutable instance member with neither this attribute nor <see cref="NumosIgnoreAttribute" /> is a build
 ///         warning. That holds on a participating type and on the live type of a
-///         <see cref="NumosSnapshotOfAttribute" /> snapshot. A new setting therefore cannot quietly miss the hash. The
-///         generator assumes readonly fields and get-only auto-properties are derived caches and does not flag them.
+///         <see cref="NumosSnapshotOfAttribute" /> snapshot. The generator thinks that readonly fields and get-only
+///         auto-properties are derived caches, and gives no warning for them.
 ///     </para>
 ///     <para>
 ///         Supported types are <see langword="bool" />, the integer types, <see langword="float" />,
@@ -38,25 +44,19 @@ namespace Numos.CoreSim.State;
 ///         <see cref="Codec" />.
 ///     </para>
 ///     <para>
-///         Floats compare by their bits, so <c>0f</c> and <c>-0f</c> differ and a NaN equals itself, which is what the
-///         hash sees too. Dictionaries and sets are compared and hashed in a canonical order (gases by
-///         <see cref="GasProperties.Name" />, strings ordinally), so insertion order doesn't matter.
+///         The generated code compares floats by their bits, so <c>0f</c> and <c>-0f</c> are different and a NaN is
+///         equal to a NaN with the same bits. It compares and hashes dictionaries and sets in a canonical order (gases
+///         by <see cref="GasProperties.Name" />, strings by ordinal comparison), so the insertion order has no effect.
 ///     </para>
 ///     <para>
-///         The generated reader builds a value through a constructor, the way <c>System.Text.Json</c> does. Each
-///         parameter binds to the marked member with the same name, ignoring case. Members that no parameter covers are
-///         assigned through their <c>set</c> or <c>init</c> accessor. A member missing from older data gets the
-///         parameter's default value, keeps what the constructor gave it, or gets <c>default</c>.
-///     </para>
-///     <para>
-///         On a class implementing <c>IAtmosWorldSolver</c>, marked members are the state of the solver. Numos
-///         checkpoints, hashes, and saves them, and it records an edit the host makes between ticks. The reader writes
-///         them back into the registered instance instead of using a constructor. Each one must therefore be assignable
-///         (no <see langword="readonly" /> fields, get-only, or <c>init</c> properties), unless it is a
-///         <see cref="List{T}" />, <see cref="HashSet{T}" />, or <see cref="Dictionary{TKey, TValue}" /> that the reader
-///         refills. A <c>[SimulationComponent]</c> class follows the same rules. The reader refills a set or dictionary
-///         in canonical order, so its enumeration order after a restore can differ from the live instance's order. A
-///         solver whose results depend on that order diverges on replay.
+///         On a class that implements <c>IAtmosWorldSolver</c>, marked members are the state of the solver. The reader
+///         writes them into the registered instance and does not use a constructor. Thus, each member must be
+///         assignable (no <see langword="readonly" /> fields, get-only, or <c>init</c> properties), unless it is a
+///         <see cref="List{T}" />, <see cref="HashSet{T}" />, <see cref="SortedSet{T}" />,
+///         <see cref="Dictionary{TKey, TValue}" />, or <see cref="SortedDictionary{TKey, TValue}" /> that the reader
+///         fills again. The same rules apply to a <c>[SimulationComponent]</c> class. The reader fills a set or
+///         dictionary in canonical order. The restore can change its enumeration order. If a solver uses that order
+///         to calculate its results, replay can give different results.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -193,15 +193,11 @@ public sealed class NumosSerializeAttribute : Attribute
 ///         value nothing else holds. Restoring passes the value back to its setter.
 ///     </para>
 ///     <para>
-///         The generator adds <c>internal static Capture(live)</c>. When every member can be put back, it also adds
-///         <c>internal RestoreInto(live)</c>. That method writes into an existing live object in the declaration order of
-///         the live type. Arrays are copied into the live arrays, and their lengths must match. Settable members are assigned.
-///         Read-only value members (such as dimensions) must already match. Nothing is written until every check
-///         has passed. Members that only the owner can rebuild, such as a list of live children, make the snapshot
-///         capture-only. So do a get-only reference member and a nested snapshot that is capture-only. The owner then
-///         creates the live objects and calls the <c>RestoreInto</c> of the children itself. A capture-only snapshot
-///         still has a <c>RestoreInto</c>, but a call to it fails the build (CS0619). The error message names the first
-///         member that blocks the restore.
+///         The generator adds <c>internal static Capture(live)</c> and <c>internal RestoreInto(live)</c>.
+///         <c>RestoreInto</c> writes no data until all checks pass: array lengths and read-only value members must be
+///         the same as in the live object. A member that only the owner can make again, such as a list of live
+///         children, makes the snapshot capture-only. Then a call to <c>RestoreInto</c> on the snapshot causes a build
+///         error (CS0619), and the owner restores the children.
 ///     </para>
 ///     <para>
 ///         To give a generated member different visibility or its own docs, declare it on the snapshot as a get-only
@@ -285,11 +281,14 @@ public sealed class NumosIgnoreAttribute : Attribute;
 ///         </item>
 ///     </list>
 ///     <para>
-///         All other members are build errors. Reset such a member in <c>OnRestored</c>. Mark it
-///         <see cref="NumosIgnoreAttribute" />. You cannot use the attribute with
-///         <see cref="NumosSerializeAttribute" /> or <see cref="NumosIgnoreAttribute" />. It only applies to class
-///         solvers and <c>[SimulationComponent]</c> classes. Numos resets a component's scratch members after a world
-///         checkpoint restore.
+///         All other members with this attribute are build errors. You must mark such a member
+///         <see cref="NumosIgnoreAttribute" /> and reset it in <c>OnRestored</c>. A member cannot have
+///         <see cref="NumosScratchAttribute" /> together with <see cref="NumosSerializeAttribute" /> or
+///         <see cref="NumosIgnoreAttribute" />.
+///     </para>
+///     <para>
+///         The attribute applies to class solvers and <c>[SimulationComponent]</c> classes. Numos resets a component's
+///         scratch members after a world checkpoint restore.
 ///     </para>
 ///     <para>
 ///         A field of a <c>[ChunkComponent]</c> struct is different. There the attribute makes a transient chunk field,

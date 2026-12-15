@@ -1,5 +1,4 @@
 using JetBrains.Annotations;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
@@ -9,7 +8,7 @@ namespace Numos.API;
 public sealed partial class AtmosSimulation
 {
     /// <summary>
-    ///     Edits every voxel of a box in global voxel coordinates and records one replay operation.
+    ///     Edits each voxel of a box in global voxel coordinates.
     /// </summary>
     /// <param name="min">The inclusive minimum corner, in global voxel coordinates.</param>
     /// <param name="max">The inclusive maximum corner, in global voxel coordinates.</param>
@@ -22,15 +21,14 @@ public sealed partial class AtmosSimulation
     ///         <see cref="AtmosVoxelBoxEditResult.VoxelsSkipped" />. The edit never creates a chunk.
     ///     </para>
     ///     <para>
-    ///         The result equals the same edit made with one per-voxel call for each part and voxel, except for the
-    ///         cost. The edit takes the kernel lock once per box and records one operation, where the per-voxel calls
-    ///         record one operation each. Blocked faces, permeability and gas removal do not change solid and void
-    ///         voxels, but the per-voxel calls throw for them. <see cref="AtmosVoxelBoxEdit.Displacement" /> is the
-    ///         other difference: the box pushes its gas only into voxels that are not in the box.
+    ///         A classification edit that makes a full chunk solid or void also clears its fixed-length
+    ///         <c>clearOnVacuum</c> fields. The edit ignores faces, permeability, gas removal and gas injection for
+    ///         solid voxels and void voxels. Individual calls for faces, permeability and gas removal throw for
+    ///         these voxels. With <see cref="GasDisplacement.Displace" />, only voxels outside the box can receive gas.
     ///     </para>
     ///     <para>
-    ///         Numos validates the box and the edit before it changes any state. An invalid edit throws and leaves the
-    ///         simulation and the recording as they were.
+    ///         Numos validates the box and the edit before it changes state. If the validation fails, the call throws,
+    ///         and the simulation stays as it was.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
@@ -43,7 +41,7 @@ public sealed partial class AtmosSimulation
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     ///     A solver callback calls it during a tick with a solid <see cref="AtmosVoxelBoxEdit.Classification" /> and
-    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing and records nothing.
+    ///     <see cref="GasDisplacement.Displace" />. Numos changes nothing.
     /// </exception>
     [PublicAPI]
     public AtmosVoxelBoxEditResult EditVoxelBox(Int3 min, Int3 max, in AtmosVoxelBoxEdit edit)
@@ -98,17 +96,18 @@ public sealed partial class AtmosSimulation
                                  _kernel.GetAtmosConfig().DefaultTemperatureFallback;
             }
 
-            var counts = _kernel.EditVoxelBox(new EditVoxelBoxOperation(
-                min,
-                max,
-                parts,
-                classification,
-                blockedFaces,
-                permeability,
-                voxelTemperature,
-                gasTemperature,
-                gases,
-                edit.Displacement));
+            var counts = _kernel.EditVoxelBox(
+                new EditVoxelBoxOperation(
+                    min,
+                    max,
+                    parts,
+                    classification,
+                    blockedFaces,
+                    permeability,
+                    voxelTemperature,
+                    gasTemperature,
+                    gases,
+                    edit.Displacement));
 
             return new AtmosVoxelBoxEditResult(
                 counts.VoxelsEdited,

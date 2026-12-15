@@ -16,9 +16,6 @@ internal sealed record DependencyHookModel(bool IsOverride, string Accessibility
 /// <summary>
 ///     Everything the emitter needs about one <c>[SolverDependency]</c> property, as plain equatable data.
 /// </summary>
-/// <remarks>
-///     Like the chunk data models, this must never hold symbols or syntax.
-/// </remarks>
 internal sealed record SolverDependencyPropertyModel(
     string PropertyName,
     string PropertyModifiers,

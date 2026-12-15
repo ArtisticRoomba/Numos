@@ -13,9 +13,8 @@ namespace Numos.Testing;
 ///         NUnit, mark the fixture <c>[NonParallelizable]</c>.
 ///     </para>
 ///     <para>
-///         <see cref="Dispose" /> sets each entry and the default to their state when the constructor ran. It also
-///         removes the layouts that packages register in the scope, so a module initializer must not run for the first
-///         time in a scope.
+///         <see cref="Dispose" /> removes the layouts that packages register in the scope, so a module initializer
+///         must not run for the first time in a scope.
 ///     </para>
 /// </remarks>
 /// <example>

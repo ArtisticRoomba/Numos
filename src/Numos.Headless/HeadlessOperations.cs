@@ -16,8 +16,7 @@ namespace Numos.Headless;
 ///     Runs protocol operations against one <see cref="WorkbenchSession" />.
 /// </summary>
 /// <remarks>
-///     Each operation reads its request properties, calls the session, and shapes the result. The session owns all
-///     simulation behavior, so the viewer and this class do the same thing for the same command.
+///     Each operation reads its request properties, calls the session, and shapes the result.
 /// </remarks>
 internal sealed partial class HeadlessOperations
 {
@@ -79,10 +78,9 @@ internal sealed partial class HeadlessOperations
     ///     operation must have a project and no project is open.
     /// </exception>
     /// <remarks>
-    ///     <see cref="HeadlessRequest" /> is one flat type, so the serializer cannot know which properties are for
-    ///     which operation. The command table has a list of them for each operation. A property that is not in the list
-    ///     causes an error, also when its value is <c>null</c>. That check runs before the project check. As a result,
-    ///     for a request with a property that the operation does not read, the first error is the schema problem.
+    ///     <see cref="HeadlessRequest" /> is one flat type, so the command table has a list of the properties that each
+    ///     operation reads. A property outside the list is an error, even when its value is <c>null</c>. That check
+    ///     runs before the project check.
     /// </remarks>
     internal CommandExecution Execute(HeadlessRequest request, JsonElement root)
     {
@@ -127,11 +125,9 @@ internal sealed partial class HeadlessOperations
     ///     Builds the command table. To add an operation, add one row here and one handler method.
     /// </summary>
     /// <remarks>
-    ///     A row contains the properties that its handler reads, and also the properties that helper methods read from
-    ///     the request. A property that is missing from a row causes an error in correct scripts. When a row has a
-    ///     property that the handler does not read, the operation accepts that property in a request and ignores it.
-    ///     When this method builds the table, the <see cref="Dictionary{TKey,TValue}" /> rejects a name that occurs two
-    ///     times.
+    ///     A row has a list of the properties that its handler, and the helpers that it calls, read from the request.
+    ///     If a row does not have a property that the handler reads, correct scripts get an error. The operation
+    ///     accepts and ignores a property that nothing reads.
     /// </remarks>
     private static Dictionary<string, Command> CreateCommands()
     {

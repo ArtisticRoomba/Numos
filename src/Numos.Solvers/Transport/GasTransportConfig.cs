@@ -18,10 +18,6 @@ namespace Numos.Solvers.Transport;
 ///         snapshot that the stages read does not hold an out-of-range value. The documentation of each property
 ///         gives the value that it normalizes to.
 ///     </para>
-///     <para>
-///         The <see cref="NumosSerializeAttribute" /> properties are the configuration's state. Numos generates its
-///         equality, state hash, and wire format from them, so a <c>.numos</c> replay file contains this state.
-///     </para>
 /// </remarks>
 /// <example>
 ///     <code>
@@ -85,12 +81,13 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     public Second SleepDelay { get; init; } = 5f;
 
     /// <summary>
-    ///     Largest relative pressure difference that counts as "at rest", as a percentage of the higher neighboring
-    ///     pressure.
+    ///     Gets the threshold below which a pressure difference counts as rest, as a percentage of the higher of the
+    ///     two voxel pressures.
     /// </summary>
     /// <remarks>
-    ///     For example, the default value <c>3.5</c> lets a neighboring pressure difference below 3.5% count as
-    ///     "at rest". Non-finite and negative values normalize to 0.
+    ///     For example, at the default value of <c>3.5</c>, a pressure difference less than 3.5% counts as rest.
+    ///     The sleep test resets the timer at the limit, so 0 prevents sleep even at zero pressure difference.
+    ///     Numos sets non-finite and negative values to 0.
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
@@ -108,7 +105,7 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("dimensionless")]
-    [Description("Fraction of a pressure difference requested as bulk flow per tick.")]
+    [Description("Fraction of a pressure difference that the stage tries to move as bulk flow in each run.")]
     [Range(0, 1)]
     public Scalar BulkFlowCoefficient { get; init; } = 0.125f;
 
@@ -123,7 +120,8 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     /// </remarks>
     [NumosSerialize]
     [Quantity("diffusivity")]
-    [Description("Effective diffusivity for gases missing from the registry. Each tick a voxel sends D·n·dt/dx² moles to each neighbour.")]
+    [Description(
+        "Diffusivity for gases missing from the registry. In each run, a voxel sends not more than one seventh of the gas to each neighbor.")]
     [Range(0, double.MaxValue)]
     public SquareMetrePerSecond DefaultDiffusionCoefficient { get; init; } = 0.02f;
 
@@ -138,10 +136,8 @@ public sealed partial class GasTransportConfig : IAtmosSolverConfiguration
     ///         The default is 1 Pa.
     ///     </para>
     ///     <para>
-    ///         The stage does not look again at a sleeping chunk that it covered until the chunk wakes or its sleep
-    ///         stamp increases. As a result, a new threshold, a grid restore that puts back earlier stamps, and the
-    ///         removal of a neighbour chunk have no effect on such a chunk. Awake chunks use the new threshold on the
-    ///         next run, and so does each chunk that the stage did not cover before.
+    ///         The stage applies a new threshold to a sleeping chunk that it examined before only after the chunk wakes
+    ///         or receives heat. Awake chunks use the new threshold on the next run.
     ///     </para>
     /// </remarks>
     [NumosSerialize]

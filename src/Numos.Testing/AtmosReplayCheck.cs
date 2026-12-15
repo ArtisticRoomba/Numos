@@ -9,11 +9,10 @@ namespace Numos.Testing;
 ///     Checks in one call that a world and its custom solvers replay deterministically.
 /// </summary>
 /// <remarks>
-///     Numos replays a world from a checkpoint and the recorded host operations. Replay matches the original run only
-///     when every piece of state that affects a tick is in the checkpoint. A solver that keeps state in an unmarked
-///     field, reads a static, or forgets to reset scratch in <see cref="IAtmosWorldSolver.OnRestored" /> breaks that.
-///     <see cref="Run" /> drives the world the way a host would and catches those mistakes. It uses no test framework,
-///     so any test runner can call it.
+///     <see cref="Run" /> operates the world as a host does and gives the first divergence that each check finds.
+///     A solver can cause a divergence if it keeps state in an unmarked field or reads a static field.
+///     It can also cause a difference if it does not reset scratch data in <see cref="IAtmosWorldSolver.OnRestored" />.
+///     The check uses no test framework, so all test runners can call it.
 /// </remarks>
 public static class AtmosReplayCheck
 {
@@ -40,44 +39,44 @@ public static class AtmosReplayCheck
     /// </param>
     /// <param name="ticks">The number of ticks to run.</param>
     /// <param name="options">The check options, or <see langword="null" /> for the defaults.</param>
-    /// <returns>The failures, a maximum of one for each check, and the checks that did not run.</returns>
+    /// <returns>
+    ///     The archive, a maximum of one failure for each check, and the reasons in
+    ///     <see cref="AtmosReplayCheckResult.Skipped" />.
+    /// </returns>
     /// <remarks>
     ///     <para>The checks run in this order:</para>
     ///     <list type="number">
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.RecordReplay" /> records the run with a state hash trail. It
-    ///                 keeps a checkpoint at each hashed tick. It then replays the recording from the start checkpoint
-    ///                 and compares each hash.
+    ///                 <see cref="AtmosReplayCheckKind.RecordReplay" />, which keeps a checkpoint at each hashed tick
+    ///                 (<see cref="AtmosReplayCheckOptions.HashInterval" />).
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.SyncTest" /> runs a new world and does not record it. At the
-    ///                 start of each interval of <see cref="AtmosReplayCheckOptions.SyncInterval" /> ticks, it makes a
-    ///                 checkpoint and runs <see cref="AtmosReplayCheckOptions.SyncDistance" /> ticks. It then restores
-    ///                 the checkpoint, runs the same ticks again, and compares the two passes tick by tick.
+    ///                 <see cref="AtmosReplayCheckKind.SyncTest" /> starts before the first tick. Each test runs for
+    ///                 <see cref="AtmosReplayCheckOptions.SyncDistance" /> ticks, or stops at the end of the run.
+    ///                 The next test starts one <see cref="AtmosReplayCheckOptions.SyncInterval" /> after the
+    ///                 previous start. If the previous test covers more ticks than that interval, the next one
+    ///                 starts after it ends.
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.SaveLoad" /> writes the recording to an in-memory replay file and
-    ///                 then reads that file. It restores the file into a new world through
-    ///                 <see cref="AtmosWorldReplayTimeline.Restore" />, which replays it and compares the head hash.
+    ///                 <see cref="AtmosReplayCheckKind.SaveLoad" />, through an in-memory replay file and
+    ///                 <see cref="AtmosWorldReplayTimeline.Restore" />.
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.SecondWorld" /> runs a new world the same as the recorded run
-    ///                 and compares it with the kept checkpoints.
+    ///                 <see cref="AtmosReplayCheckKind.SecondWorld" />, against the kept checkpoints.
     ///             </description>
     ///         </item>
     ///         <item>
     ///             <description>
-    ///                 <see cref="AtmosReplayCheckKind.WorkerCount" /> runs a new world the same as the recorded run at
-    ///                 each count of <see cref="AtmosReplayCheckOptions.WorkerCounts" />. It compares each world with
-    ///                 the kept checkpoints and stops at the first count with a different state. It runs only when the
-    ///                 list is not empty.
+    ///                 <see cref="AtmosReplayCheckKind.WorkerCount" />, against the kept checkpoints. It runs only when
+    ///                 <see cref="AtmosReplayCheckOptions.WorkerCounts" /> is not empty, and stops at the first count
+    ///                 with a different state.
     ///             </description>
     ///         </item>
     ///     </list>
@@ -93,11 +92,6 @@ public static class AtmosReplayCheck
     ///         the state of the world. An example is a solver configuration without
     ///         <see cref="NumosSerializeAttribute" /> members. Custom solvers do not prevent this check, because the
     ///         new world from <paramref name="createWorld" /> registers them.
-    ///     </para>
-    ///     <para>
-    ///         The second world and the worker count worlds also record, but without a hash trail. The recording
-    ///         gives each host operation a number, and that number is part of the state hash. As a result, a world
-    ///         that does not record cannot agree with the recorded run.
     ///     </para>
     ///     <para>
     ///         An exception from <paramref name="createWorld" />, <paramref name="script" />, or a solver goes to the
@@ -382,8 +376,7 @@ public static class AtmosReplayCheck
                 _ = AtmosWorldReplayTimeline.Restore(world, loaded);
                 return null;
             }
-            catch (Exception caught) when (ReplayFailure(caught) is InvalidDataException or
-                                               AtmosReplayCommandDivergedException)
+            catch (Exception caught) when (ReplayFailure(caught) is InvalidDataException or AtmosReplayCommandDivergedException)
             {
                 Exception exception = ReplayFailure(caught);
                 // A replay with the hash trail finds the first divergence. When it finds no divergence, the error from

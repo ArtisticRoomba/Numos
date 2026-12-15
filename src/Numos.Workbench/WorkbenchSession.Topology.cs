@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.Maths;
 
 namespace Numos.Workbench;
@@ -203,7 +202,7 @@ public sealed partial class WorkbenchSession
     ///     exists.
     /// </returns>
     /// <remarks>
-    ///     The world records an actual change. Keep the interval of a stage equal to the interval of the stage that its
+    ///     Keep the interval of a stage equal to the interval of the stage that its
     ///     <see cref="AtmosSolverDescriptor.SharesIntervalWith" /> identifies.
     ///     <see cref="SolverPipelineEditor.GetWarnings" /> reports a mismatch.
     /// </remarks>
@@ -223,16 +222,13 @@ public sealed partial class WorkbenchSession
     }
 
     /// <summary>
-    ///     Replaces the order and enabled flags of the solver stages.
+    ///     Sets the solver stages, their order, their intervals, and their enabled flags.
     /// </summary>
     /// <param name="stages">Every stage in the new order. See <see cref="AtmosWorldSolverPipeline.SetLayout" />.</param>
     /// <returns>
     ///     The logged message. <see cref="SolverEditResult.Applied" /> is <see langword="true" /> when the layout
     ///     changed and <see langword="false" /> when it already matched.
     /// </returns>
-    /// <remarks>
-    ///     The world records an actual change, so it replays at the same position.
-    /// </remarks>
     /// <exception cref="ArgumentException">
     ///     The world rejected the layout. The pipeline stays unchanged and the log holds the reason.
     /// </exception>
@@ -253,16 +249,14 @@ public sealed partial class WorkbenchSession
     /// </returns>
     /// <param name="layoutName">
     ///     The name of the catalog layout to install, or <see langword="null" /> for the project's layout. The
-    ///     project's layout is <see cref="LayoutName" /> when the catalog contains it. If the catalog does not contain
-    ///     it, it is the Numos layout of the transport model that the stage list runs. If the stage list runs no model
-    ///     or the two models, it is <see cref="AtmosSolverLayoutCatalog.Default" />.
+    ///     project's layout is <see cref="LayoutName" /> when the catalog holds it. If the catalog does not hold it,
+    ///     the layout is the Numos layout of the transport model that the stages run. When the stages run no model or
+    ///     the two models, the layout is <see cref="AtmosSolverLayoutCatalog.Default" />.
     /// </param>
     /// <remarks>
-    ///     A world without host stages gets the layout through <see cref="AtmosWorldSolverPipeline.SetLayout" />,
-    ///     which the world also accepts while it records. Each stage gets its default interval, and <c>SetLayout</c>
-    ///     removes each catalog stage outside that layout. The world cannot discard host stages while it records, and
-    ///     a project timeline always records. If the world records and holds a host stage, the session enables each
-    ///     stage and keeps the order, the intervals, and the other stages.
+    ///     A project timeline always records, and the world cannot remove host stages while it records. So in a project
+    ///     with host stages, the method only enables each stage, and keeps the order, the intervals, and the other
+    ///     stages.
     /// </remarks>
     /// <exception cref="ArgumentException">
     ///     The catalog has no layout named <paramref name="layoutName" />. The pipeline does not change.
@@ -278,9 +272,10 @@ public sealed partial class WorkbenchSession
                 if (world.Solvers.Steps.All(static step => step.Kind == AtmosWorldSolverKind.Catalog))
                 {
                     ThrowIfInspecting();
-                    world.Solvers.SetLayout(layout.Stages
-                        .Select(name => new AtmosWorldSolverLayoutEntry(name, true, world.Solvers.GetDefaultInterval(name)))
-                        .ToArray());
+                    world.Solvers.SetLayout(
+                        layout.Stages
+                            .Select(name => new AtmosWorldSolverLayoutEntry(name, true, world.Solvers.GetDefaultInterval(name)))
+                            .ToArray());
 
                     return SolverEdited(true, "Reset the solver pipeline to its defaults.");
                 }

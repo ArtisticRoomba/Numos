@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using Magnitudo;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
@@ -20,15 +19,17 @@ namespace Numos.CoreSim;
 /// </remarks>
 public sealed class AtmosConfigSnapshot
 {
-    private readonly JoulePerMoleKelvin[] _molarHeatCapacitiesAtConstantVolume;
-
     // This dictionary holds one boxed GasComponentColumn<T> for each component key that a gas holds.
     private readonly Dictionary<string, object> _gasComponentColumns;
+    private readonly JoulePerMoleKelvin[] _molarHeatCapacitiesAtConstantVolume;
 
     // Stage workers read this in parallel. Each publish replaces the arrays with longer ones, so a span that a worker
     // already holds stays valid and correct.
     private UniformGasVolumes? _uniformGasVolumes;
 
+    // The [NumosSerialize] members of AtmosConfig are the state schema of the two types, so the generated equality,
+    // hash and wire code apply to the two types. A new configuration value must have [NumosSerialize] on AtmosConfig, a
+    // normalization here, and a snapshot property of the same name and type.
     internal AtmosConfigSnapshot(AtmosConfig source)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -110,8 +111,7 @@ public sealed class AtmosConfigSnapshot
 
     /// <summary>
     ///     Gets the registered gases, with invalid heat capacities replaced by
-    ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" /> and invalid molar masses set to zero. The snapshot
-    ///     keeps the gas components as the host gave them.
+    ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" /> and invalid molar masses set to zero.
     /// </summary>
     public GasRegistrySnapshot GasRegistry { get; }
 
@@ -161,6 +161,27 @@ public sealed class AtmosConfigSnapshot
     internal CubicMetre MinimumGasVolume { get; }
 
     /// <summary>
+    ///     Gets the molar heat capacity at constant volume of each registered gas, in joules per mole-kelvin
+    ///     (J/(mol·K)), indexed by gas ID.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///         The span holds the values that <see cref="GetMolarHeatCapacityAtConstantVolume" /> returns, so a sum of
+    ///         the span rounds the same as a sum of the method results.
+    ///     </para>
+    ///     <para>
+    ///         Its length is <see cref="GasPropertyCount" />. An index at the end or after it is out of range. For a
+    ///         gas ID that can be out of the registry range, use <see cref="GetMolarHeatCapacityAtConstantVolume" />,
+    ///         because that method then returns <see cref="DefaultMolarHeatCapacityAtConstantVolume" />.
+    ///     </para>
+    /// </remarks>
+    [ElementQuantity("molarHeatCapacity")]
+    public ReadOnlySpan<JoulePerMoleKelvin> MolarHeatCapacitiesAtConstantVolume => _molarHeatCapacitiesAtConstantVolume;
+
+    /// <inheritdoc cref="AtmosConfig.GasPropertyCount" />
+    public int GasPropertyCount => GasRegistry.Count;
+
+    /// <summary>
     ///     Gets <paramref name="voxelCount" /> copies of <see cref="VoxelVolume" />: the gas volumes of a chunk without
     ///     occupied volume.
     /// </summary>
@@ -199,27 +220,6 @@ public sealed class AtmosConfigSnapshot
                 return built;
         }
     }
-
-    private sealed record UniformGasVolumes(CubicMetre[] GasVolumes, PascalPerMoleKelvin[] PressurePerMoleKelvin);
-
-    /// <summary>
-    ///     Gets the molar heat capacity at constant volume of each registered gas, in joules per mole-kelvin
-    ///     (J/(mol·K)), indexed by gas ID.
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         The span holds the values that <see cref="GetMolarHeatCapacityAtConstantVolume" /> returns, so a sum of
-    ///         the span rounds the same as a sum of the method results. The snapshot builds the array one time, so a
-    ///         read does no registry lookup.
-    ///     </para>
-    ///     <para>
-    ///         Its length is <see cref="GasPropertyCount" />. An index at the end or after it is out of range. For a
-    ///         gas ID that can be out of the registry range, use <see cref="GetMolarHeatCapacityAtConstantVolume" />,
-    ///         because that method then returns <see cref="DefaultMolarHeatCapacityAtConstantVolume" />.
-    ///     </para>
-    /// </remarks>
-    [ElementQuantity("molarHeatCapacity")]
-    public ReadOnlySpan<JoulePerMoleKelvin> MolarHeatCapacitiesAtConstantVolume => _molarHeatCapacitiesAtConstantVolume;
 
     /// <summary>
     ///     Returns the ideal-gas pressure, <c>P = nRT/V</c>, of an amount of gas in one voxel of
@@ -397,19 +397,15 @@ public sealed class AtmosConfigSnapshot
         return false;
     }
 
-    /// <inheritdoc cref="AtmosConfig.GasPropertyCount" />
-    public int GasPropertyCount => GasRegistry.Count;
-
     /// <summary>
     ///     Gets the component of type <typeparamref name="T" /> of each registered gas, indexed by gas ID.
     /// </summary>
     /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
     /// <returns>The column. It is empty when no gas has a <typeparamref name="T" />.</returns>
     /// <remarks>
-    ///     The snapshot builds each column one time, when it captures the configuration. This method does one
-    ///     dictionary lookup. A solver that reads each gas must thus keep the column, or a table that it builds from
-    ///     the column, for that snapshot. The snapshot stores the components as the host gave them, so the solver must
-    ///     validate their values.
+    ///     Each call does a dictionary lookup, so a solver that reads each gas keeps the column, or a table that it
+    ///     builds from the column, for that snapshot. The snapshot stores the components as the host gave them, so the
+    ///     solver must validate their values.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     ///     The gases hold a different type with the key of <typeparamref name="T" />.
@@ -511,8 +507,8 @@ public sealed class AtmosConfigSnapshot
     }
 
     /// <summary>
-    ///     Returns <see langword="true" /> if this configuration and <paramref name="other" /> give a voxel the same
-    ///     gas volume, and the same bits of pressure and heat capacity from the same moles and temperature.
+    ///     Returns <see langword="true" /> if the configurations have the same gas volume and pressure inputs
+    ///     and the same molar heat capacities for the gas IDs in either registry.
     /// </summary>
     /// <remarks>
     ///     The two must have the same bits for <see cref="VoxelVolume" />, <see cref="PressurePerMoleKelvin" />,
@@ -552,4 +548,6 @@ public sealed class AtmosConfigSnapshot
                SolverConfigurations.Zip(other.SolverConfigurations).All(static pair =>
                    pair.First.Key == pair.Second.Key && pair.First.SemanticallyEquals(pair.Second));
     }
+
+    private sealed record UniformGasVolumes(CubicMetre[] GasVolumes, PascalPerMoleKelvin[] PressurePerMoleKelvin);
 }

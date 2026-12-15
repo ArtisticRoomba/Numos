@@ -12,38 +12,60 @@ namespace FireMod;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A voxel above <see cref="IgnitionTemperature"/> gains exposure at one second per second. A voxel that cools below it
-/// loses all of its exposure. At <see cref="ExposureToBurn"/> seconds the voxel burns. A burn removes a maximum of
-/// <see cref="OxidizerPerBurn"/> moles of the oxidizer, the gas with the lowest gas ID that has an
-/// <see cref="Oxidizer"/> component. It releases <see cref="HeatOfCombustion"/> times <see cref="Oxidizer.Strength"/>
-/// joules per mole into the remaining gas, and sets the exposure to zero. A voxel without oxidizer does not burn.
+/// If a voxel's temperature is higher than <see cref="IgnitionTemperature"/> and its pressure is positive, its
+/// exposure increases by one second each second. The stage resets exposure if the temperature is less than or equal
+/// to the threshold or the pressure is zero or less.
+/// If exposure is at least <see cref="ExposureToBurn"/> seconds and the registry has an oxidizer, the stage tries to
+/// burn the voxel.
+/// </para>
+/// <para>
+/// The oxidizer is the gas with the lowest ID that has an <see cref="Oxidizer"/> component.
+/// A burn removes a maximum of <see cref="OxidizerPerBurn"/> moles of the oxidizer. It releases
+/// <see cref="HeatOfCombustion"/> times <see cref="Oxidizer.Strength"/> joules per mole into the remaining gas.
+/// A burn sets the exposure to zero. A voxel without oxidizer does not burn.
 /// </para>
 /// <para>
 /// A burn never heats the gas past <see cref="FlameTemperature"/>. Near that limit it consumes less oxidizer, and a
 /// voxel at or above it does not burn.
 /// </para>
 /// <para>
-/// Each burn spreads to one random face neighbor in the same chunk with probability <see cref="SpreadChance"/>. The
-/// neighbor burns at the next run, whatever its temperature. <see cref="Ignite"/> does the same for any cell.
+/// A burn attempts to spread with probability <see cref="SpreadChance"/>. For each attempt, the stage selects one
+/// random face direction.
+/// The stage queues the neighbor if it is an air voxel in the same chunk. <see cref="Ignite"/> also queues a voxel.
+/// The stage tries to burn queued voxels at its next run without the ignition temperature and exposure checks.
+/// A burn requires oxidizer and a temperature below <see cref="FlameTemperature"/>.
 /// </para>
 /// </remarks>
 [AtmosSolver("fire-mod/fire", After = NumosStages.Thermodynamics, RunsPerSecond = 20)]
 public sealed partial class FireSolver : IAtmosWorldSolver
 {
     /// <summary>
-    /// The temperature above which a voxel gains exposure, in kelvins.
+    /// Stores the voxels that <see cref="Ignite"/> or a spread attempt queues for a burn attempt on the next run.
     /// </summary>
-    [NumosSerialize] public float IgnitionTemperature = 600f;
+    [NumosSerialize]
+    private readonly List<AtmosCellRef> _pendingIgnitions = [];
+
+    /// <summary>
+    /// Spread targets of the current run. They move to <see cref="_pendingIgnitions"/> when the run ends, so a burn
+    /// never spreads twice in one run.
+    /// </summary>
+    [NumosScratch]
+    private readonly List<AtmosCellRef> _spreads = [];
 
     /// <summary>
     /// Seconds above <see cref="IgnitionTemperature"/> before a voxel burns.
     /// </summary>
-    [NumosSerialize] public float ExposureToBurn = 0.5f;
+    [NumosSerialize]
+    public float ExposureToBurn = 0.5f;
 
     /// <summary>
-    /// The moles of oxidizer that one burn consumes. A voxel with less burns what it has.
+    /// The temperature that a burn cannot heat gas past, in kelvins.
     /// </summary>
-    [NumosSerialize] public float OxidizerPerBurn = 0.05f;
+    /// <remarks>
+    /// The default is close to methane burning in air, which reaches about 2200 K.
+    /// </remarks>
+    [NumosSerialize]
+    public float FlameTemperature = 2200f;
 
     /// <summary>
     /// The heat that a burn releases per mole of oxidizer consumed, in joules per mole, before
@@ -52,54 +74,26 @@ public sealed partial class FireSolver : IAtmosWorldSolver
     /// <remarks>
     /// The default is close to methane in air, which releases about 445 kJ per mole of oxygen.
     /// </remarks>
-    [NumosSerialize] public float HeatOfCombustion = 445_000f;
+    [NumosSerialize]
+    public float HeatOfCombustion = 445_000f;
+    /// <summary>
+    /// The temperature above which a voxel gains exposure, in kelvins.
+    /// </summary>
+    [NumosSerialize]
+    public float IgnitionTemperature = 600f;
 
     /// <summary>
-    /// The temperature that a burn cannot heat gas past, in kelvins.
+    /// Sets the maximum number of moles of oxidizer that one burn can consume. The available oxidizer and the
+    /// temperature limit can decrease this quantity.
     /// </summary>
-    /// <remarks>
-    /// The default is close to methane burning in air, which reaches about 2200 K.
-    /// </remarks>
-    [NumosSerialize] public float FlameTemperature = 2200f;
+    [NumosSerialize]
+    public float OxidizerPerBurn = 0.05f;
 
     /// <summary>
-    /// The chance, from 0 to 1, that a burn spreads to a neighbor.
+    /// Sets the probability, from 0 to 1, that a burn attempts to spread in one random face direction.
     /// </summary>
-    [NumosSerialize] public float SpreadChance = 0.3f;
-
-    /// <summary>
-    /// Cells that burn at the start of the next run, from <see cref="Ignite"/> and from spread.
-    /// </summary>
-    [NumosSerialize] private readonly List<AtmosCellRef> _pendingIgnitions = [];
-
-    /// <summary>
-    /// Spread targets of the current run. They move to <see cref="_pendingIgnitions"/> when the run ends, so a burn
-    /// never spreads twice in one run.
-    /// </summary>
-    [NumosScratch] private readonly List<AtmosCellRef> _spreads = [];
-
-    /// <summary>
-    /// Makes a cell burn at the next run of the stage.
-    /// </summary>
-    /// <param name="cell">A grid voxel. A cell whose chunk does not exist when the stage runs is ignored.</param>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="cell"/> names a standalone gas mixture, or a simulation that the world does not have.
-    /// </exception>
-    [SolverCommand]
-    public partial void Ignite(AtmosCellRef cell);
-
-    // The generator passes the world that holds this instance. A restore can replace the instance with one that the
-    // catalog creates, so the solver keeps no reference of its own.
-    private void ApplyIgnite(AtmosWorld world, AtmosCellRef cell)
-    {
-        if (cell.IsGasMixture)
-            throw new ArgumentException("A fire needs a grid voxel, not a gas mixture.", nameof(cell));
-
-        if (!world.TryGetSimulation(cell.Simulation, out _))
-            throw new ArgumentException("The cell's simulation is not in this world.", nameof(cell));
-
-        _pendingIgnitions.Add(cell);
-    }
+    [NumosSerialize]
+    public float SpreadChance = 0.3f;
 
     /// <inheritdoc/>
     public void Solve(AtmosWorldSolverContext context)
@@ -126,8 +120,28 @@ public sealed partial class FireSolver : IAtmosWorldSolver
         _spreads.Clear();
     }
 
-    // The gas the solver burns, with the heat one mole of it releases in J/mol.
-    private readonly record struct OxidizerGas(int GasId, float HeatPerMole);
+    /// <summary>
+    /// Queues a burn attempt for the next run of the stage without the ignition temperature and exposure checks.
+    /// </summary>
+    /// <param name="cell">A grid voxel. A cell whose chunk does not exist when the stage runs is ignored.</param>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="cell"/> names a standalone gas mixture, or a simulation that the world does not have.
+    /// </exception>
+    [SolverCommand]
+    public partial void Ignite(AtmosCellRef cell);
+
+    // The generator passes the world that holds this instance. A restore can replace the instance with one that the
+    // catalog creates, so the solver keeps no reference of its own.
+    private void ApplyIgnite(AtmosWorld world, AtmosCellRef cell)
+    {
+        if (cell.IsGasMixture)
+            throw new ArgumentException("A fire needs a grid voxel, not a gas mixture.", nameof(cell));
+
+        if (!world.TryGetSimulation(cell.Simulation, out _))
+            throw new ArgumentException("The cell's simulation is not in this world.", nameof(cell));
+
+        _pendingIgnitions.Add(cell);
+    }
 
     private OxidizerGas? FindOxidizer(AtmosConfigSnapshot config)
     {
@@ -146,7 +160,9 @@ public sealed partial class FireSolver : IAtmosWorldSolver
         ReadOnlySpan<float> temperature = chunk.Temperature;
         ReadOnlySpan<float> pressure = chunk.Pressure;
 
-        // A chunk that never got hot keeps no fire storage, so a cold station adds nothing to its checkpoints.
+        // This pass only allocates fire storage if a voxel has positive pressure and its temperature is higher than
+        // the ignition threshold.
+        // A queued ignition can also allocate fire storage in a cold chunk.
         if (!chunk.TryGetFire(out Fire.View fire))
         {
             if (!AnyAboveIgnition(temperature, pressure))
@@ -257,13 +273,19 @@ public sealed partial class FireSolver : IAtmosWorldSolver
     }
 
     /// <summary>
-    /// Gives each cell its own random stream. Chunk coordinates wrap at 16 bits, so two cells 65536 chunks apart share
-    /// a stream.
+    /// Uses the low 16 bits of each chunk coordinate and the local voxel index for the random stream.
+    /// Cells with the same local index use the same stream if their chunk coordinates agree modulo 65536. This also
+    /// applies across simulations.
     /// </summary>
     private static ulong SpreadStream(AtmosCellRef cell)
     {
         Int3 chunk = cell.Chunk.Position;
-        return (ulong)(ushort)chunk.X << 48 | (ulong)(ushort)chunk.Y << 32 | (ulong)(ushort)chunk.Z << 16 |
+        return (ulong)(ushort)chunk.X << 48 |
+               (ulong)(ushort)chunk.Y << 32 |
+               (ulong)(ushort)chunk.Z << 16 |
                cell.LocalVoxelIndex;
     }
+
+    // The gas the solver burns, with the heat one mole of it releases in J/mol.
+    private readonly record struct OxidizerGas(int GasId, float HeatPerMole);
 }

@@ -19,16 +19,10 @@ namespace Numos.Solvers;
 ///         each edge one time, in canonical voxel order, so the order of the batches does not change the result.
 ///     </para>
 ///     <para>
-///         The stage runs on the callback thread. It reads the cached heat capacity of each voxel. It commits the heat
-///         of each edge as one <see cref="AtmosTransferBatch.Conduct" /> record, in edge order, through one batch for
-///         each simulation. The batch adds the heat of each voxel to one value and keeps the pressure up to date. It
-///         does not wake a sleeping chunk that it adds heat to.
-///     </para>
-///     <para>
-///         The transport stage selects if a heated sleeping chunk wakes. Each transport stage examines the faces inside
-///         the chunk: <c>euler-flow</c> wakes it when a pressure difference is more than <c>WakePressureDelta</c>, and
-///         <c>advection</c> when a relative pressure difference is equal to or more than <c>SleepEpsilon</c>. A chunk
-///         heated evenly stays asleep.
+///         The stage runs on the callback thread. It commits the heat of each edge as one
+///         <see cref="AtmosTransferBatch.Conduct" /> record, in edge order, through one batch for each simulation.
+///         The batch does not wake a sleeping chunk that it adds heat to. <see cref="HeatWake" /> gives the rule by
+///         which the transport stage wakes it.
 ///     </para>
 /// </remarks>
 [AtmosSolver(

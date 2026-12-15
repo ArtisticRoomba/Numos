@@ -119,9 +119,11 @@ public static class SimulationRenderer
     }
 
     /// <summary>
-    ///     Draws arrows from the centre of drawn voxels along <c>velocity × scale</c>, at most
-    ///     <see cref="VelocityArrows.MaxArrows" /> of them. Depth testing is off for this pass: the arrows start inside
-    ///     opaque cubes, and a short arrow would otherwise vanish entirely.
+    ///     Starts each arrow at the center of its voxel. The shaft uses <c>velocity × scale</c> with the limits in
+    ///     <see cref="VelocityArrows" />.
+    ///     <see cref="VelocityArrows.MaxArrows" /> sets the sampling target. The stride starts again in each chunk,
+    ///     so the total can be more than the target.
+    ///     The pass disables depth testing because a cube can fully hide a short arrow.
     /// </summary>
     private static void DrawVelocityArrows(SimulationDrawData frame, ChunkIdentity? focusedChunk, float scaleSeconds)
     {

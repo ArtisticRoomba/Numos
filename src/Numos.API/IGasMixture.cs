@@ -7,46 +7,16 @@ namespace Numos.API;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         Implementations either hold a pooled container (<see cref="GasMixture" />) or address a live voxel
-///         (<see cref="AtmosSimulation.GetVoxelGasMixture(AtmosChunkHandle, ushort)" />). Members never expose the
-///         solver's backing arrays or spans.
-///         Every operation takes the locks of the storage it touches, so it waits for an in-progress tick instead of
-///         racing it. A solver callback can call these members on the tick thread. A worker thread that the callback
-///         starts must not call them, because the tick thread holds the locks that the call needs.
-///         This is a common capability surface, not an extension point. Transfer endpoints must be instances created
-///         by Numos in the same world.
+///         The implementations are <see cref="GasMixture" />, a standalone container, and the voxel mixtures that
+///         <see cref="AtmosSimulation.GetVoxelGasMixture(AtmosChunkHandle, ushort)" /> returns. A call waits for a tick
+///         that runs. A solver callback can call these members on the tick thread. Do not call them from a worker
+///         thread that a solver callback starts, or a deadlock occurs, because the tick thread holds the locks that the
+///         call needs.
 ///     </para>
 ///     <para>
-///         Numos records a mutation through either kind as an external operation, and it survives replay. A
-///         <see cref="GasMixture" /> lives in the world's mixture pool. The world ticks, checkpoints, and hashes it, so
-///         a transfer between a voxel and a container replays both sides. To reach a container again after a restore
-///         or in a replayed world, save <see cref="GasMixture.Id" />. Then call
-///         <see cref="AtmosWorld.TryGetGasMixture" />.
-///     </para>
-///     <para>
-///         <see cref="Remove" />, <see cref="RemoveRatio" />, <see cref="RemoveVolume" />, and <see cref="Clone" />
-///         allocate a pooled <see cref="GasMixture" />, also when they are called on a voxel mixture. The caller must
-///         dispose the result. A result that is never disposed stays allocated until the world is disposed or a
-///         restore drops it. While it is live, <see cref="AtmosSimulation.RestoreCheckpoint" /> throws.
-///     </para>
-///     <para>
-///         A solver callback cannot allocate a pooled mixture, so these four members throw
-///         <see cref="InvalidOperationException" /> during a tick. To move gas from a solver callback, use
-///         <see cref="TransferTo" /> or <see cref="TransferRatioTo" /> with an existing destination.
-///     </para>
-///     <para>
-///         A voxel mixture is bound to the chunk generation it was created from. After that chunk is unregistered,
-///         members throw <see cref="KeyNotFoundException" />. After a new chunk is registered at the same position,
-///         they throw <see cref="InvalidOperationException" />.
-///     </para>
-///     <para>
-///         A solid or void voxel holds no gas. Setting <see cref="Temperature" />, <see cref="SetMoles(int, float)" />,
-///         <see cref="AdjustMoles(int, float)" />, <see cref="AddGas(int, float, float)" /> and <see cref="Clear" />
-///         throw <see cref="InvalidOperationException" /> on such a voxel, and so does a transfer that moves gas into
-///         one. <see cref="Remove" />, <see cref="RemoveRatio" />, <see cref="RemoveVolume" />,
-///         <see cref="TransferTo" /> and <see cref="TransferRatioTo" /> out of one move nothing: the removals return an
-///         empty mixture and the transfers return 0. The empty mixture that a removal or <see cref="Clone" /> returns
-///         for a solid voxel has the voxel volume, because a pooled mixture needs a positive volume.
+///         A voxel mixture does not operate after the host unregisters its chunk, and its members then throw
+///         <see cref="KeyNotFoundException" />. After the host registers a new chunk at the same position, they throw
+///         <see cref="InvalidOperationException" />. Get a new voxel mixture from the simulation.
 ///     </para>
 /// </remarks>
 [PublicAPI]
@@ -73,6 +43,7 @@ public interface IGasMixture
     ///     The setter stores the raw value. Pressure and energy calculations use the world's configured fallback
     ///     when the stored value is non-finite or nonpositive.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">You call the setter on a solid or void voxel.</exception>
     float Temperature { get; set; }
 
     /// <summary>
@@ -112,6 +83,7 @@ public interface IGasMixture
     /// <exception cref="ArgumentException">The gas name is empty.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The amount is negative or non-finite.</exception>
+    /// <exception cref="InvalidOperationException">This is a solid or void voxel.</exception>
     void SetMoles(string gasName, float moles);
 
     /// <summary>
@@ -124,6 +96,7 @@ public interface IGasMixture
     /// <exception cref="ArgumentException">The gas name is empty.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The adjustment is non-finite.</exception>
+    /// <exception cref="InvalidOperationException">This is a solid or void voxel.</exception>
     void AdjustMoles(string gasName, float deltaMoles);
 
     /// <summary>
@@ -137,6 +110,7 @@ public interface IGasMixture
     /// <exception cref="ArgumentException">The gas name is empty.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An amount or temperature is invalid.</exception>
+    /// <exception cref="InvalidOperationException">This is a solid or void voxel.</exception>
     /// <example>
     ///     After registering Oxygen, call <c>mixture.AddGas("Oxygen", 2f, 293.15f)</c> to add two moles.
     /// </example>
@@ -157,7 +131,9 @@ public interface IGasMixture
     /// <param name="gasId">The registered gas ID.</param>
     /// <param name="moles">The nonnegative, finite amount to store, in moles. Zero removes the gas.</param>
     /// <exception cref="ArgumentOutOfRangeException">The gas ID is not registered or the amount is invalid.</exception>
-    /// <exception cref="InvalidOperationException">The resulting pressure or heat capacity is not finite.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The pressure or heat capacity after the change is not finite, or this is a solid or void voxel.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     void SetMoles(int gasId, float moles);
 
@@ -167,7 +143,9 @@ public interface IGasMixture
     /// <param name="gasId">The registered gas ID.</param>
     /// <param name="deltaMoles">The finite signed adjustment, in moles.</param>
     /// <exception cref="ArgumentOutOfRangeException">The gas ID is not registered or the adjustment is invalid.</exception>
-    /// <exception cref="InvalidOperationException">The adjusted amount, pressure, or heat capacity is not finite.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The adjusted amount, pressure, or heat capacity is not finite, or this is a solid or void voxel.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     void AdjustMoles(int gasId, float deltaMoles);
 
@@ -182,13 +160,16 @@ public interface IGasMixture
     ///     each gas's registered molar heat capacity at constant volume.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The gas ID is not registered, or the amount or temperature is invalid.</exception>
-    /// <exception cref="InvalidOperationException">The merged amount, heat capacity, or pressure is not finite.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The merged amount, heat capacity, or pressure is not finite, or this is a solid or void voxel.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     void AddGas(int gasId, float moles, float temperature);
 
     /// <summary>
     ///     Removes every gas while retaining this mixture's volume and temperature.
     /// </summary>
+    /// <exception cref="InvalidOperationException">This is a solid or void voxel.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     void Clear();
 
@@ -198,11 +179,15 @@ public interface IGasMixture
     /// <param name="moles">The nonnegative, finite amount to remove, in moles. Amounts at or above
     /// <see cref="TotalMoles" /> remove everything.</param>
     /// <returns>
-    ///     A new pooled <see cref="GasMixture" /> holding the removed gas, with this mixture's volume and
-    ///     temperature. It is empty when nothing was removed. The caller disposes it.
+    ///     A new <see cref="GasMixture" /> that contains the removed gas, with this mixture's volume and temperature.
+    ///     The caller must dispose it. It is empty when the call removes no gas, as from a solid or void voxel. A
+    ///     result from a solid voxel has the voxel volume.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="moles" /> is negative or non-finite.</exception>
-    /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Called from a solver callback while a tick is executing. To move gas from a solver callback, use
+    ///     <see cref="TransferTo" /> or <see cref="TransferRatioTo" /> with an existing destination.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     GasMixture Remove(float moles);
 
@@ -211,8 +196,10 @@ public interface IGasMixture
     /// </summary>
     /// <param name="ratio">The finite fraction to remove, clamped to [0, 1].</param>
     /// <returns>
-    ///     A new pooled <see cref="GasMixture" /> holding the removed gas, with this mixture's volume and
-    ///     temperature. The caller disposes it.
+    ///     A new <see cref="GasMixture" /> that contains the removed gas, with the temperature of the source mixture.
+    ///     The result has the volume of the source mixture, or the full voxel volume for a solid voxel.
+    ///     For a solid voxel, the source <see cref="Volume" /> is zero.
+    ///     The caller must dispose the result. The result is empty when the source voxel is solid or void.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ratio" /> is non-finite.</exception>
     /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
@@ -226,8 +213,10 @@ public interface IGasMixture
     /// <param name="volume">The nonnegative, finite volume to remove, in cubic metres. Values at or above
     /// <see cref="Volume" /> remove everything.</param>
     /// <returns>
-    ///     A new pooled <see cref="GasMixture" /> holding the removed gas, with this mixture's volume and
-    ///     temperature. The caller disposes it.
+    ///     A new <see cref="GasMixture" /> that contains the removed gas, with the temperature of the source mixture.
+    ///     The result has the volume of the source mixture, or the full voxel volume for a solid voxel.
+    ///     For a solid voxel, the source <see cref="Volume" /> is zero.
+    ///     The caller must dispose the result. The result is empty when the source voxel is solid or void.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="volume" /> is negative or non-finite.</exception>
     /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
@@ -240,7 +229,10 @@ public interface IGasMixture
     /// <param name="destination">A <see cref="GasMixture" /> or voxel mixture in <see cref="World" />.</param>
     /// <param name="moles">The nonnegative, finite amount to move, in moles. Amounts at or above
     /// <see cref="TotalMoles" /> move everything.</param>
-    /// <returns>The amount actually transferred, in moles (mol). Zero when the destination is this mixture.</returns>
+    /// <returns>
+    ///     The amount that the call moved, in moles (mol). It is zero when the destination is this mixture or this
+    ///     mixture is a solid or void voxel.
+    /// </returns>
     /// <remarks>
     ///     Gas leaves in this mixture's proportions and the destination temperature becomes the heat-capacity-weighted
     ///     average of both sides. Both sides are validated before either is written, so a failed transfer leaves
@@ -251,7 +243,10 @@ public interface IGasMixture
     ///     <paramref name="destination" /> was not created by Numos or belongs to a different world.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="moles" /> is negative or non-finite.</exception>
-    /// <exception cref="InvalidOperationException">The merged amount, heat capacity, temperature, or pressure is not finite.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The merged amount, heat capacity, temperature, or pressure is not finite, or the call must move gas into a
+    ///     solid or void voxel.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     float TransferTo(IGasMixture destination, float moles);
 
@@ -260,7 +255,10 @@ public interface IGasMixture
     /// </summary>
     /// <param name="destination">A <see cref="GasMixture" /> or voxel mixture in <see cref="World" />.</param>
     /// <param name="ratio">The finite fraction to move, clamped to [0, 1].</param>
-    /// <returns>The amount actually transferred, in moles (mol). Zero when the destination is this mixture.</returns>
+    /// <returns>
+    ///     The amount that the call moved, in moles (mol). It is zero when the destination is this mixture or this
+    ///     mixture is a solid or void voxel.
+    /// </returns>
     /// <remarks>
     ///     Mixing and validation behave as in <see cref="TransferTo" />.
     /// </remarks>
@@ -269,19 +267,22 @@ public interface IGasMixture
     ///     <paramref name="destination" /> was not created by Numos or belongs to a different world.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ratio" /> is non-finite.</exception>
-    /// <exception cref="InvalidOperationException">The merged amount, heat capacity, temperature, or pressure is not finite.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The merged amount, heat capacity, temperature, or pressure is not finite, or the call must move gas into a
+    ///     solid or void voxel.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     float TransferRatioTo(IGasMixture destination, float ratio);
 
     /// <summary>
-    ///     Creates a pooled copy in the same world.
+    ///     Makes a standalone copy in the same world.
     /// </summary>
     /// <returns>
-    ///     A new pooled <see cref="GasMixture" /> with this mixture's volume, stored temperature, and gas amounts. Cloning
+    ///     A new <see cref="GasMixture" /> with this mixture's volume, stored temperature, and gas amounts. A clone of
     ///     a voxel gives a container sized to the voxel's gas volume, or to the voxel volume for a solid voxel. The
-    ///     caller disposes it.
+    ///     caller must dispose it.
     /// </returns>
-    /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
+    /// <exception cref="InvalidOperationException">A solver callback calls it during a tick.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     GasMixture Clone();
 
@@ -321,8 +322,9 @@ public readonly record struct GasMixtureSnapshot(
     /// <param name="gasId">The world gas ID.</param>
     /// <returns>The captured amount in moles.</returns>
     /// <remarks>
-    ///     The lookup relies on <see cref="Gases" /> being sorted by ID, which snapshots from
-    ///     <see cref="IGasMixture.GetSnapshot" /> always are. A null <see cref="Gases" /> array reads as empty.
+    ///     The <see cref="Gases" /> array must be in gas-ID order, as <see cref="IGasMixture.GetSnapshot" /> returns
+    ///     it. If it is not, the lookup can return zero for a gas that the array contains. The method uses an empty
+    ///     array for a null <see cref="Gases" /> array.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="gasId" /> is negative.</exception>
     public float GetMoles(int gasId)

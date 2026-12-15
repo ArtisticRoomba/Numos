@@ -1,7 +1,7 @@
 using System.Collections.Frozen;
+using Magnitudo;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
-using Magnitudo;
 
 namespace Numos.Solvers.GasReactions;
 
@@ -30,7 +30,12 @@ public readonly partial record struct StandardGasReaction
     ///     Molar activation energy <c>Ea</c>, in J/mol. Convert values authored in kJ/mol first.
     /// </param>
     /// <param name="speedFactors">Rate-equation exponent for each gas that affects the speed.</param>
-    /// <param name="requiresIgnition">Whether the reaction should use the ignition system</param>
+    /// <param name="requiresIgnition">
+    ///     <see langword="true" /> if the reaction's heat can start or increase a flame. For an active flame, the
+    ///     solver calculates the rate at the flame temperature and multiplies it by the mean flame fraction for the
+    ///     step. The solver uses the larger of that rate and the bulk rate at the voxel temperature. A mixture with
+    ///     sufficient heat can react and start a flame without an ignition source.
+    /// </param>
     public StandardGasReaction(
         IDictionary<GasProperties, float> input, IDictionary<GasProperties, float> output,
         [Quantity("molarEnergy")] JoulePerMole energyBalance,
@@ -95,8 +100,7 @@ public readonly partial record struct StandardGasReaction
     private FrozenDictionary<GasProperties, float> SpeedFactors { get; }
 
     /// <summary>
-    ///     The entries of <see cref="Input" />, sorted by gas name. The constructor builds it, so a restored reaction
-    ///     enumerates its gases in the same order as before the restore.
+    ///     The entries of <see cref="Input" />, sorted by <see cref="GasReactionData.SortByName{TValue}" />.
     /// </summary>
     private KeyValuePair<GasProperties, float>[] InputByName { get; }
 

@@ -10,9 +10,9 @@ namespace Numos.Solvers.Euler;
 ///     pressure difference of more than <see cref="EulerFlowConfig.WakePressureDelta" />.
 /// </summary>
 /// <remarks>
-///     A sleeping chunk has no momentum, so the speed test of <see cref="EulerSweep.WakesNeighbor" /> is always
-///     false. A chunk with one air voxel stays asleep. For heat that <c>thermal-boundary</c> moves in from an active
-///     neighbour, the face test of the sweep applies.
+///     A sleeping chunk has no momentum, so the speed test of <see cref="EulerSweep.WakesNeighbor" /> is not true for
+///     heat, and only the pressure difference wakes the chunk. A chunk with one air voxel does not wake. For heat that
+///     <c>thermal-boundary</c> moves into the chunk from an active neighbour, the face test of the sweep applies.
 /// </remarks>
 /// <param name="wakeDelta">The normalized <see cref="EulerFlowConfig.WakePressureDelta" />.</param>
 internal readonly struct EulerHeatWakeTest(Pascal wakeDelta) : IHeatWakeTest

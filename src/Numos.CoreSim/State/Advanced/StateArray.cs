@@ -7,9 +7,7 @@ namespace Numos.CoreSim.State.Advanced;
 /// </summary>
 /// <typeparam name="T">The element type.</typeparam>
 /// <remarks>
-///     Callers see an ordinary <see cref="ReadOnlyCollection{T}" />. The state codecs and generated restore code can
-///     reach the array. They copy or hash it as one span, instead of element by element through the list interface.
-///     Generated snapshot members hold their per-voxel and other array data in one of these.
+///     <see cref="Span" /> gives the elements without a copy.
 /// </remarks>
 public sealed class StateArray<T> : ReadOnlyCollection<T>
 {
@@ -38,14 +36,14 @@ public sealed class StateArray<T> : ReadOnlyCollection<T>
 public static class StateArray
 {
     /// <summary>
-    ///     Wraps values a snapshot is about to own, copying only when they aren't already a plain array.
+    ///     Gives a snapshot a read-only list that it can own.
     /// </summary>
-    /// <param name="values">Values from a fresh capture or decode that nothing else references.</param>
+    /// <param name="values">The values for the snapshot.</param>
     /// <typeparam name="T">The element type.</typeparam>
-    /// <returns>A read-only list over the values.</returns>
+    /// <returns>A read-only list of the values.</returns>
     /// <remarks>
-    ///     An array is adopted as is, so only pass one nothing else holds. Any other list is copied, which keeps a
-    ///     caller from keeping a mutable alias.
+    ///     The method returns an existing <see cref="StateArray{T}" /> as is. It uses a nonempty plain array directly,
+    ///     so you must give the snapshot ownership of the array. It copies other lists.
     /// </remarks>
     public static StateArray<T> Wrap<T>(IReadOnlyList<T> values)
     {

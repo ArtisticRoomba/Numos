@@ -15,14 +15,8 @@ namespace Numos.API;
 ///         Numos calls <see cref="InjectDependencies" /> on the tick thread, before the first tick the solver runs in.
 ///         It calls it again before the next tick after any pipeline registration, removal, or reset, or any change
 ///         to <see cref="AtmosWorld.Services" />. Numos injects a solver that was disabled at that time when the
-///         solver is enabled again. Restoring a checkpoint does not trigger injection, because services and solver
-///         instances are host-owned and unaffected by it. <see cref="AtmosWorldSolverPipeline.ResolveDependencies" />
-///         runs the same pass on demand.
-///     </para>
-///     <para>
-///         Injection runs before the tick changes any state. If it throws, Numos abandons the tick with the world
-///         untouched, and the next tick tries again. Only assign references here. Do not read or write simulation
-///         state, because the call can repeat many times over a solver's life.
+///         solver is enabled again. <see cref="AtmosWorldSolverPipeline.ResolveDependencies" /> runs the same pass on
+///         demand.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -55,8 +49,15 @@ public interface IAtmosSolverDependencies
     ///     Looks up services and solvers for this registration. Only valid for the duration of the call.
     /// </param>
     /// <remarks>
-    ///     Assign every dependency on each call, including optional ones that now resolve to <see langword="null" />,
-    ///     so a removed service or solver doesn't linger.
+    ///     <para>
+    ///         Only assign references here. Do not read or write simulation state, because Numos can call this many
+    ///         times during the life of a solver. Assign each dependency on each call, also the optional ones that the
+    ///         resolver gives as <see langword="null" />, so a removed service or solver does not stay.
+    ///     </para>
+    ///     <para>
+    ///         Injection runs before the tick changes state. If it throws, Numos stops the tick with no change to the
+    ///         world, and the next tick does the injection again.
+    ///     </para>
     /// </remarks>
     void InjectDependencies(AtmosSolverDependencyResolver resolver);
 }
@@ -72,11 +73,6 @@ public interface IAtmosSolverDependencies
 ///         Delegate stages do not match, and the solver that gets the injection does not match, so a solver cannot
 ///         resolve itself. One instance registered under several names counts as one match. Two different instances
 ///         are ambiguous and throw.
-///     </para>
-///     <para>
-///         A dependency on another solver gives direct access to its public members, which suits a producer and
-///         consumer written together. Solvers that must not know about each other can share a
-///         <see cref="SolverDataKey{T}" /> instead.
 ///     </para>
 /// </remarks>
 [PublicAPI]

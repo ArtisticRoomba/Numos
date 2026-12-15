@@ -14,39 +14,18 @@ namespace Numos.API;
 ///     <para>
 ///         Get pages from <see cref="AtmosSolverGasMixtures" />. A page holds <see cref="CellCount" /> cells, and each
 ///         allocated cell is one mixture. A cell index is the position in each <see cref="Get{T}" /> array.
-///         Allocation and release reset the element of the cell in each per-cell field, so a mixture does not see the
-///         data of a previous mixture. A solver can write a cell that is not allocated, so make sure that
-///         <see cref="IsAllocated" /> is true first.
+///         A solver can write a cell that is not allocated, so make sure that <see cref="IsAllocated" /> is true
+///         first.
 ///     </para>
 ///     <para>
 ///         A page is storage and not space. Cells are not adjacent, and the page index has no position.
-///         This is why pages are separate from <see cref="AtmosSolverChunk" />.
 ///     </para>
 ///     <para>
 ///         The rules for thread safety and lifetime are the same as for <see cref="AtmosSolverChunk" />. A view does
-///         not take a lock, so <c>Parallel.For</c> workers can use it. Each member throws
-///         <see cref="InvalidOperationException" /> after the tick ends and for
-///         <see langword="default" />(<see cref="AtmosSolverGasMixturePage" />). Numos does not record field writes.
-///         They are replay-safe because replay runs the solver again, so they must be deterministic.
-///     </para>
-///     <para>
-///         A stage can always read the gas, the temperature, and the pressure and heat capacity caches. Writes to them
-///         go through <see cref="BeginWrite" />, which keeps the caches current.
+///         not get a lock, so <c>Parallel.For</c> workers can use it. Write gas and temperature through
+///         <see cref="BeginWrite" />, which keeps the pressure and heat capacity caches correct.
 ///     </para>
 /// </remarks>
-/// <example>
-///     <code>
-///     foreach (AtmosSolverGasMixturePage page in context.GasMixtures)
-///     {
-///         Span&lt;float&gt; exposure = page.Get(HeatData.Exposure).AsSpan();
-///         for (ushort cell = 0; cell &lt; page.CellCount; cell++)
-///         {
-///             if (page.IsAllocated(cell))
-///                 exposure[cell] += 1f;
-///         }
-///     }
-///     </code>
-/// </example>
 [PublicAPI]
 public readonly struct AtmosSolverGasMixturePage
 {
@@ -145,8 +124,7 @@ public readonly struct AtmosSolverGasMixturePage
     /// </summary>
     /// <param name="cell">The cell index, in [0, <see cref="CellCount" />).</param>
     /// <returns>
-    ///     The slot, which is the page index times <see cref="CellCount" /> plus <paramref name="cell" />. Numos
-    ///     allocates the lowest free slot first, so the same sequence of calls always gives the same slots.
+    ///     The slot, which is the page index times <see cref="CellCount" /> plus <paramref name="cell" />.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="cell" /> is outside the page.</exception>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
@@ -181,10 +159,6 @@ public readonly struct AtmosSolverGasMixturePage
     ///     A fixed-length field is one-dimensional, <see cref="ChunkField{T}.Length" /> elements long.
     /// </returns>
     /// <remarks>
-    ///     <para>
-    ///         The field's own options apply. World checkpoints save a rollback field, and a restore writes it back.
-    ///         A transient field starts empty after a restore.
-    ///     </para>
     ///     <para>
     ///         Allocation and release reset the cell's element of each per-cell field. A write that leaves the mixture
     ///         without gas resets the element only when the field clears on vacuum
@@ -252,10 +226,6 @@ public readonly struct AtmosSolverGasMixturePage
     /// <summary>
     ///     Gets the cached pressure of each cell, in pascals.
     /// </summary>
-    /// <remarks>
-    ///     The pool keeps the value of each allocated cell equal to the pressure that the gas, temperature, and volume
-    ///     of the cell give.
-    /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     [ElementQuantity("pressure")]
     public ReadOnlySpan<float> Pressure => Chunk.TotalPressure.AsSpan();
@@ -263,9 +233,6 @@ public readonly struct AtmosSolverGasMixturePage
     /// <summary>
     ///     Gets the cached total heat capacity of each cell, in joules per kelvin.
     /// </summary>
-    /// <remarks>
-    ///     The pool keeps it up to date, as it does for <see cref="Pressure" />.
-    /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     [ElementQuantity("heatCapacity")]
     public ReadOnlySpan<float> HeatCapacity => Chunk.TotalHeatCapacity.AsSpan();
@@ -383,19 +350,10 @@ public readonly struct AtmosSolverGasMixturePage
     /// </param>
     /// <returns>The writer. Call <see cref="AtmosChunkWriter.Complete" /> on it before the stage returns.</returns>
     /// <remarks>
-    ///     <para>
-    ///         The writer's active-air list holds the allocated cells, in increasing cell order. Each commit computes a
-    ///         cell's pressure from the cell's own volume and keeps the heat capacity, pressure, and vacuum flag up to
-    ///         date, so the page has no repair after the stage. <see cref="AtmosChunkWriter.Complete" /> advances
-    ///         the page revision when a cell changed. A page does not sleep, so nothing wakes.
-    ///     </para>
-    ///     <para>
-    ///         A page writer supports the range
-    ///         <see cref="AtmosChunkWriter.Apply" /> and
-    ///         <see cref="AtmosChunkWriter.React" /> only. The other methods throw
-    ///         <see cref="NotSupportedException" />. The threading, channel-order, and one-writer rules of
-    ///         <see cref="AtmosSolverChunk.BeginWrite" /> apply.
-    ///     </para>
+    ///     A page writer accepts only the range <see cref="AtmosChunkWriter.Apply" /> and
+    ///     <see cref="AtmosChunkWriter.React" />. The other methods throw <see cref="NotSupportedException" />. The
+    ///     threading, channel-order, and one-writer rules of <see cref="AtmosSolverChunk.BeginWrite" /> apply. The
+    ///     writer's active-air list contains the allocated cells, in increasing cell order.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">A gas ID is negative.</exception>
     /// <exception cref="InvalidOperationException">
@@ -450,10 +408,8 @@ public readonly struct AtmosSolverGasMixturePage
 ///         solver that wants them reads them here.
 ///     </para>
 ///     <para>
-///         The list is fixed for the tick, since a solver callback cannot allocate a mixture. It is available when the
-///         world has no simulation. Like <see cref="AtmosSolverChunks" />, it is only valid until its tick ends,
-///         never takes a lock, and throws <see cref="InvalidOperationException" /> when used after the tick or as
-///         <see langword="default" />.
+///         The list is available when the world has no simulation. As with <see cref="AtmosSolverChunks" />, you can
+///         use it until its tick ends.
 ///     </para>
 /// </remarks>
 /// <example>
@@ -531,13 +487,9 @@ public readonly struct AtmosSolverGasMixtures : IReadOnlyList<AtmosSolverGasMixt
     /// <param name="page">The page view when found, otherwise <see langword="default" />.</param>
     /// <returns>
     ///     <see langword="true" /> when <paramref name="cell" /> names a live mixture. The result is
-    ///     <see langword="false" /> for a grid cell, a free slot, a slot that a later mixture took, and an address
-    ///     outside the pool. The cell index in the page is <see cref="AtmosCellRef.LocalVoxelIndex" />.
+    ///     <see langword="false" /> for a grid cell, a disposed mixture, and an address outside the pool. The cell
+    ///     index in the page is <see cref="AtmosCellRef.LocalVoxelIndex" />.
     /// </returns>
-    /// <remarks>
-    ///     The reference carries the slot generation. After a mixture is disposed, its old reference finds nothing,
-    ///     also after a new mixture takes the slot.
-    /// </remarks>
     /// <exception cref="InvalidOperationException">The list is default or its tick has ended.</exception>
     /// <example>
     ///     <code>

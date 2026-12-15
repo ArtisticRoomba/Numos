@@ -275,10 +275,9 @@ public sealed record SetAtmosWorldSolverLayoutOperation : AtmosWorldOperation
 /// <param name="Name">The stable registered solver name.</param>
 /// <param name="State">The solver's complete state payload, in the same encoding as its checkpoint entry.</param>
 /// <remarks>
-///     Numos records this on its own. It compares a hash of each stateful solver with the one it took at the end of
-///     the last tick. When they differ, it records the new state. That happens at the next boundary (before a tick,
-///     a checkpoint capture, or the recording being stopped or copied), so the operation lands after any other
-///     operations from the same idle window.
+///     Numos records a host edit to solver state after the operations since the previous boundary and before the
+///     next boundary. A boundary occurs at the start of a tick, checkpoint capture, or solver command, or when you
+///     stop or copy the recording.
 /// </remarks>
 public sealed record SetAtmosWorldSolverStateOperation(string Name, ReadOnlyMemory<byte> State) : AtmosWorldOperation
 {
@@ -336,23 +335,14 @@ public sealed record InvokeAtmosSolverCommandOperation(string Solver, int Comman
 /// </param>
 /// <remarks>
 ///     <para>
-///         The host calls that <c>Apply{Name}</c> made before it threw stay applied. Numos records the call, so replay
-///         does these host calls again. The first three fields and their wire encoding are the same as in <see
-///         cref="InvokeAtmosSolverCommandOperation" />.
+///         The host calls that <c>Apply{Name}</c> made before it threw stay applied, and replay makes them again.
 ///     </para>
 ///     <para>
-///         Replay runs <c>Apply{Name}</c> again, and the call must throw an exception of the same type. Replay then
-///         hashes the world at the same point and compares the digest, so a body that throws at a different point also
-///         stops the replay. If the call returns, throws a different exception type, or gives a different digest,
-///         replay throws <see cref="AtmosReplayCommandDivergedException" />. The hash captures all of the world on the
-///         two sides, so each command that throws causes one checkpoint capture in the recorded run and one in replay.
-///         A missing stage, a stage without commands, an unknown id, or a payload that replay cannot decode causes the
-///         same exceptions as for <see cref="InvokeAtmosSolverCommandOperation" />.
-///     </para>
-///     <para>
-///         When <see cref="StateDigest" /> is <see langword="null" />, replay examines only that the call threw and the
-///         exception type, and makes no capture. So replay cannot then find a body that throws the same type at a
-///         different point.
+///         Replay runs <c>Apply{Name}</c> again. The call must throw an exception of the same type, and the world
+///         digest after the throw must agree with <see cref="StateDigest" />. If one of these conditions is not true,
+///         replay throws <see cref="AtmosReplayCommandDivergedException" />. A <see langword="null" /> digest checks
+///         only the exception type. For the other replay failures, refer to
+///         <see cref="InvokeAtmosSolverCommandOperation" />.
 ///     </para>
 /// </remarks>
 public sealed record InvokeAtmosSolverCommandThrownOperation(
@@ -423,8 +413,7 @@ public sealed record RemoveAtmosSimulationComponentOperation(AtmosSimulationId S
 /// <param name="Volume">The container volume, in cubic metres.</param>
 /// <param name="Temperature">The initial temperature, in kelvins.</param>
 /// <remarks>
-///     The pool hands out the lowest free slot, so replay allocates the same slot. Replay throws
-///     <see cref="InvalidOperationException" /> when the pool returns a different slot or generation.
+///     Replay throws <see cref="InvalidOperationException" /> when the pool returns a different slot or generation.
 /// </remarks>
 public sealed record CreateGasMixtureOperation(int Slot, uint Generation, float Volume, float Temperature)
     : AtmosWorldOperation
@@ -615,13 +604,13 @@ public sealed class AtmosWorldRecording
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         The value is <see cref="AtmosWorld.UnrecordedAccessCount" /> at the moment of capture or stop. It
-    ///         counts views handed out, not writes, so a read-only use also counts.
+    ///         A capture or stop from the world gives its <see cref="AtmosWorld.UnrecordedAccessCount" /> at that
+    ///         time. Each view that Numos gives the host increases the count, also for a read-only operation.
     ///     </para>
     ///     <para>
-    ///         A nonzero value means replay of this recording may not match the original run. A recording loaded from
-    ///         a file reports 0, because the archive format does not store the count. The count is not part of
-    ///         equality or any state hash.
+    ///         If the value is nonzero, the original run and replay can give different results. Timeline captures
+    ///         have a count of 0. So do recordings from files because the archive format does not store the count.
+    ///         Equality and state hashes ignore the count.
     ///     </para>
     /// </remarks>
     public int UnrecordedAccessCount { get; }
@@ -653,8 +642,7 @@ public sealed class AtmosWorldRecording
         AtmosWorldRecordedOperation[] owned,
         AtmosWorldStateHash[]? hashes = null)
     {
-        return new AtmosWorldRecording(
-            start, head, new ReadOnlyCollection<AtmosWorldRecordedOperation>(owned), 0, hashes);
+        return new AtmosWorldRecording(start, head, new ReadOnlyCollection<AtmosWorldRecordedOperation>(owned), 0, hashes);
     }
 
     /// <summary>
@@ -663,8 +651,7 @@ public sealed class AtmosWorldRecording
     /// </summary>
     internal AtmosWorldRecording WithHashes(AtmosWorldStateHash[] hashes)
     {
-        return new AtmosWorldRecording(
-            Start, Head, _operations, UnrecordedAccessCount, hashes);
+        return new AtmosWorldRecording(Start, Head, _operations, UnrecordedAccessCount, hashes);
     }
 }
 

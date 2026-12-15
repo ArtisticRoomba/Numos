@@ -52,9 +52,6 @@ internal enum RestoreMode
     /// </summary>
     None,
 
-    /// <summary>
-    ///     Assigns the value.
-    /// </summary>
     Assign,
 
     /// <summary>
@@ -72,9 +69,6 @@ internal enum RestoreMode
     /// </summary>
     CopyInPlace,
 
-    /// <summary>
-    ///     Restores the nested live object through its own snapshot.
-    /// </summary>
     Nested,
 }
 

@@ -11,10 +11,6 @@ public sealed class AdvectionParallelDeterminismTests
     /// <summary>
     ///     Requires four runs of advection profile 2 to produce one digest, then checks it against the baseline.
     /// </summary>
-    /// <remarks>
-    ///     Regenerate the baseline only for a deliberate physics or digest-format change, and confirm the new digest is
-    ///     stable across worker counts before committing it. It is a grid-only checkpoint digest.
-    /// </remarks>
     [Test]
     public void Advection_ParallelPhasesMatchGoldenHash()
     {

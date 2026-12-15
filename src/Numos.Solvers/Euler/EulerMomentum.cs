@@ -19,15 +19,14 @@ namespace Numos.Solvers.Euler;
 ///         and its overloads give the velocity.
 ///     </para>
 ///     <para>
-///         A chunk without storage for a field has zero momentum along that axis. The stage makes the storage in a
-///         chunk when it first writes nonzero momentum there. When a voxel becomes a vacuum, its momentum becomes zero.
+///         A chunk without storage for a field has zero momentum along that axis. When a voxel becomes a vacuum, its
+///         momentum becomes zero.
 ///         If a voxel has no gas, or has a momentum component that is not finite, the stage uses zero for its momentum
 ///         and writes zero back.
 ///     </para>
 ///     <para>
-///         Host code writes momentum with the recorded chunk data calls, such as
-///         <see cref="AtmosSimulation.SetChunkData{T}" /> on <see cref="Fields.X" />, so a replay does the same writes
-///         again.
+///         Host code writes momentum with <see cref="AtmosSimulation.SetChunkData{T}" /> on <see cref="Fields.X" />,
+///         <see cref="Fields.Y" />, or <see cref="Fields.Z" />.
 ///     </para>
 /// </remarks>
 [ChunkComponent("numos/euler-flow/momentum", ClearOnVacuum = true)]
@@ -83,8 +82,7 @@ public partial struct EulerMomentum
     ///     <see cref="AtmosSimulation.Config" />. A voxel without gas gives zero.
     /// </returns>
     /// <remarks>
-    ///     The call reads a voxel snapshot and the three momentum fields one after another, each under the
-    ///     simulation's lock, so you must call it between ticks.
+    ///     The call reads the gas and the three momentum fields one after another, so you must call it between ticks.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
@@ -133,8 +131,7 @@ public partial struct EulerMomentum
     /// </returns>
     /// <remarks>
     ///     A momentum field the chunk has no storage for counts as zero. The method calculates the mass of each voxel
-    ///     as <see cref="GetVelocity(AtmosSimulation, AtmosChunkHandle, ushort)" /> does. The call copies each momentum
-    ///     array one time.
+    ///     as <see cref="GetVelocity(AtmosSimulation, AtmosChunkHandle, ushort)" /> does.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">A span is shorter than the snapshot's voxel count.</exception>

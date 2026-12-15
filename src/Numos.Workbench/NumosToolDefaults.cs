@@ -61,17 +61,8 @@ public static class NumosToolDefaults
     ///     Calculates the velocity of each voxel of a chunk snapshot from its <see cref="EulerMomentum" />, with the
     ///     detached configuration of a simulation.
     /// </summary>
-    /// <param name="snapshot">
-    ///     A snapshot that has the <see cref="AtmosChunkSnapshotFields.Gases" /> and
-    ///     <see cref="AtmosChunkSnapshotFields.SolverArrays" /> fields.
-    /// </param>
-    /// <param name="config">The configuration that supplies the voxel volume and the molar masses.</param>
-    /// <param name="velocityX">Receives the X velocity of each voxel, in m/s.</param>
-    /// <param name="velocityY">Receives the Y velocity of each voxel, in m/s.</param>
-    /// <param name="velocityZ">Receives the Z velocity of each voxel, in m/s.</param>
-    /// <returns>
-    ///     <see langword="false" /> when the snapshot does not have the fields. The spans then stay unchanged.
-    /// </returns>
+    /// <inheritdoc cref="TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" path="/param" />
+    /// <inheritdoc cref="TryGetVelocity(in AtmosChunkSnapshot, AtmosConfig, Span{float}, Span{float}, Span{float})" path="/returns" />
     public static bool TryGetVelocity(
         in AtmosChunkSnapshot snapshot, AtmosConfigSnapshot config,
         [ElementQuantity("velocity")] Span<float> velocityX,

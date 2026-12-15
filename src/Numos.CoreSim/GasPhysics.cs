@@ -9,9 +9,9 @@ namespace Numos.CoreSim;
 ///     Gives the heat capacity and temperature rules that the chunk commits use.
 /// </summary>
 /// <remarks>
-///     Each member is a pure function. The accurate arithmetic, with the operation order and the rounding, is part of
-///     each contract. Numos calculates its cached values with these members. A custom stage that calculates a cached
-///     value with them gets the same bits, so the caches agree and replay stays deterministic.
+///     Each member is a pure function, and its operation order and rounding are part of its contract. Numos calculates
+///     its cached values with these members. A custom stage that calculates a cached value must use these members. If
+///     it does not, its own arithmetic can round differently from the chunk writer, and the caches do not agree.
 /// </remarks>
 public static class GasPhysics
 {
@@ -98,7 +98,6 @@ public static class GasPhysics
     /// <param name="fallbackTemperature">
     ///     The configuration's <see cref="AtmosConfigSnapshot.DefaultTemperatureFallback" />, in kelvins (K).
     ///     It must be finite and positive.
-    ///     finite and positive.
     /// </param>
     /// <returns>
     ///     The temperature, in kelvins (K). It is always finite and positive, so you can store it as it is.
