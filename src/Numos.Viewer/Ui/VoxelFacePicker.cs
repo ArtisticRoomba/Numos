@@ -53,7 +53,7 @@ internal static class VoxelFacePicker
     public const int Rows = 3;
 
     // Tab order follows submission order, so the cells go in reading order. Arrow keys use cell positions.
-    private static readonly int[] ReadingOrder = BuildReadingOrder();
+    private readonly static int[] ReadingOrder;
 
     private static readonly Vector4 Pane = ToVector(BlockedFacePaneBuilder.Color);
     private static readonly Vector4 PaneHovered = new(Pane.X * 0.89f, Pane.Y * 0.89f, Pane.Z * 0.89f, Pane.W);
@@ -64,11 +64,17 @@ internal static class VoxelFacePicker
     // one field serves every net.
     private static (uint NetId, bool Value)? s_drag;
 
+    static VoxelFacePicker()
+    {
+        Net = BuildNet();
+        ReadingOrder = BuildReadingOrder();
+    }
+
     /// <summary>
     ///     The six faces in slot order (<see cref="VoxelFaceLabels.Faces" />), each with its cell in the net. Column and
     ///     row count from the top left, from 0.
     /// </summary>
-    public static IReadOnlyList<(VoxelFaces Face, string Label, int Column, int Row)> Net { get; } = BuildNet();
+    public static IReadOnlyList<(VoxelFaces Face, string Label, int Column, int Row)> Net { get; }
 
     /// <summary>
     ///     Returns the faces that <paramref name="faces" /> does not have, within <see cref="VoxelFaces.All" />.

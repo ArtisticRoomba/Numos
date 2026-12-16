@@ -1,4 +1,5 @@
 using System.Text;
+using JetBrains.Annotations;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
@@ -29,6 +30,7 @@ public sealed partial class PipeNetwork
 ///     Adds <see cref="Rate" /> to <see cref="Total" /> every tick, so a host edit to the rate changes everything after it.
 /// </summary>
 [SimulationComponent(Key)]
+[NoReorder]
 public sealed partial class TickTally
 {
     public const string Key = "tests/components/tally";
@@ -36,9 +38,9 @@ public sealed partial class TickTally
     [NumosSerialize]
     public float Rate = 1f;
     [NumosSerialize]
-    public int Ticks;
-    [NumosSerialize]
     public float Total;
+    [NumosSerialize]
+    public int Ticks;
 }
 
 /// <summary>

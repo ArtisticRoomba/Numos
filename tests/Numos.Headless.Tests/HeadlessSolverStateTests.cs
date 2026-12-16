@@ -1,4 +1,5 @@
 using System.Text.Json;
+using JetBrains.Annotations;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
@@ -19,22 +20,23 @@ public enum HeadlessTestMode
 ///     state.
 /// </summary>
 [AtmosSolver(Name, Interval = 1)]
+[NoReorder]
 public sealed partial class HeadlessStateSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-headless-tests/state";
-    [NumosSerialize]
-    public readonly List<int> Log = [];
-    [NumosSerialize]
-    public HeadlessTestMode Mode;
-    [NumosSerialize]
-    public string? Note;
 
     [NumosSerialize]
     public float Rate = 1f;
     [NumosSerialize]
+    public float Total;
+    [NumosSerialize]
+    public HeadlessTestMode Mode;
+    [NumosSerialize]
+    public string? Note;
+    [NumosSerialize]
     public ulong Seed;
     [NumosSerialize]
-    public float Total;
+    public readonly List<int> Log = [];
 
     public void Solve(AtmosWorldSolverContext context) => Total += Rate;
 }
