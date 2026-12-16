@@ -168,11 +168,6 @@ public sealed class WorkbenchField
 
     private WorkbenchRegionComputer? RegionComputer { get; }
 
-    internal void ComputeRegion(in WorkbenchRegionInput input, Span<float> destination)
-    {
-        RegionComputer!(in input, destination);
-    }
-
     /// <summary>
     ///     The unit label.
     /// </summary>
@@ -192,6 +187,11 @@ public sealed class WorkbenchField
     public bool ValueInSolid { get; }
 
     private WorkbenchFieldSampler Sampler { get; }
+
+    internal void ComputeRegion(in WorkbenchRegionInput input, Span<float> destination)
+    {
+        RegionComputer!(in input, destination);
+    }
 
     /// <summary>
     ///     Reads the value for one voxel.
@@ -233,13 +233,32 @@ public sealed class WorkbenchField
 /// </remarks>
 public sealed class WorkbenchFieldRegistry
 {
-    private readonly Dictionary<string, WorkbenchField> _fields = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<Func<string, WorkbenchField?>> _resolvers = [];
-
     /// <summary>
     ///     The name prefix of the per-gas field family.
     /// </summary>
     public const string MolesPrefix = "moles:";
+
+    /// <summary>
+    ///     The name prefix of the schlieren family, such as `schlieren:12`.
+    /// </summary>
+    public const string SchlierenPrefix = "schlieren:";
+
+    /// <summary>
+    ///     The name of the density field.
+    /// </summary>
+    public const string DensityName = "density";
+
+    /// <summary>
+    ///     The name of the gas volume field.
+    /// </summary>
+    public const string GasVolumeName = "gasVolume";
+    private readonly Dictionary<string, WorkbenchField> _fields = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Func<string, WorkbenchField?>> _resolvers = [];
+
+    /// <summary>
+    ///     The names of the fixed fields in registration order. Resolver families such as `moles:N` are not listed.
+    /// </summary>
+    public IReadOnlyCollection<string> Names => _fields.Values.Select(static item => item.Name).ToArray();
 
     /// <summary>
     ///     Creates a registry with the built-in fields.
@@ -247,42 +266,48 @@ public sealed class WorkbenchFieldRegistry
     public static WorkbenchFieldRegistry CreateDefault()
     {
         var registry = new WorkbenchFieldRegistry();
-        registry.Register(new WorkbenchField(
-            "temperature",
-            "K",
-            AtmosChunkSnapshotFields.Temperature,
-            static (in snapshot, index) => snapshot.Temperature[index]));
+        registry.Register(
+            new WorkbenchField(
+                "temperature",
+                "K",
+                AtmosChunkSnapshotFields.Temperature,
+                static (in snapshot, index) => snapshot.Temperature[index]));
 
-        registry.Register(new WorkbenchField(
-            "pressure",
-            "Pa",
-            AtmosChunkSnapshotFields.Pressure,
-            static (in snapshot, index) => snapshot.TotalPressure[index]));
+        registry.Register(
+            new WorkbenchField(
+                "pressure",
+                "Pa",
+                AtmosChunkSnapshotFields.Pressure,
+                static (in snapshot, index) => snapshot.TotalPressure[index]));
 
-        registry.Register(new WorkbenchField(
-            "totalMoles",
-            "mol",
-            AtmosChunkSnapshotFields.Gases,
-            static (in snapshot, index) => SumMoles(in snapshot, index)));
+        registry.Register(
+            new WorkbenchField(
+                "totalMoles",
+                "mol",
+                AtmosChunkSnapshotFields.Gases,
+                static (in snapshot, index) => SumMoles(in snapshot, index)));
 
-        registry.Register(new WorkbenchField(
-            "classification",
-            string.Empty,
-            AtmosChunkSnapshotFields.VoxelClassification,
-            static (in snapshot, index) => snapshot.VoxelRoomMap[index],
-            true));
+        registry.Register(
+            new WorkbenchField(
+                "classification",
+                string.Empty,
+                AtmosChunkSnapshotFields.VoxelClassification,
+                static (in snapshot, index) => snapshot.VoxelRoomMap[index],
+                true));
 
-        registry.Register(new WorkbenchField(
-            "blockedFaces",
-            string.Empty,
-            AtmosChunkSnapshotFields.BlockedFaces,
-            static (in snapshot, index) => (float)snapshot.BlockedFaces[index]));
+        registry.Register(
+            new WorkbenchField(
+                "blockedFaces",
+                string.Empty,
+                AtmosChunkSnapshotFields.BlockedFaces,
+                static (in snapshot, index) => (float)snapshot.BlockedFaces[index]));
 
-        registry.Register(new WorkbenchField(
-            "permeability",
-            string.Empty,
-            AtmosChunkSnapshotFields.Permeability,
-            static (in snapshot, index) => snapshot.Permeability[index]));
+        registry.Register(
+            new WorkbenchField(
+                "permeability",
+                string.Empty,
+                AtmosChunkSnapshotFields.Permeability,
+                static (in snapshot, index) => snapshot.Permeability[index]));
 
         registry.RegisterResolver(static name =>
         {
@@ -305,21 +330,6 @@ public sealed class WorkbenchFieldRegistry
 
         return registry;
     }
-
-    /// <summary>
-    ///     The name prefix of the schlieren family, such as `schlieren:12`.
-    /// </summary>
-    public const string SchlierenPrefix = "schlieren:";
-
-    /// <summary>
-    ///     The name of the density field.
-    /// </summary>
-    public const string DensityName = "density";
-
-    /// <summary>
-    ///     The name of the gas volume field.
-    /// </summary>
-    public const string GasVolumeName = "gasVolume";
 
     /// <summary>
     ///     Adds the gas volume, density, density gradient, schlieren, and velocity fields.
@@ -353,58 +363,65 @@ public sealed class WorkbenchFieldRegistry
     {
         ArgumentNullException.ThrowIfNull(configProvider);
         var velocities = new SnapshotVelocities(configProvider);
-        Register(new WorkbenchField(
-            "velocityX",
-            "m/s",
-            SnapshotVelocities.RequiredFields,
-            (in snapshot, index) => velocities.Get(in snapshot).X[index]));
+        Register(
+            new WorkbenchField(
+                "velocityX",
+                "m/s",
+                SnapshotVelocities.RequiredFields,
+                (in snapshot, index) => velocities.Get(in snapshot).X[index]));
 
-        Register(new WorkbenchField(
-            "velocityY",
-            "m/s",
-            SnapshotVelocities.RequiredFields,
-            (in snapshot, index) => velocities.Get(in snapshot).Y[index]));
+        Register(
+            new WorkbenchField(
+                "velocityY",
+                "m/s",
+                SnapshotVelocities.RequiredFields,
+                (in snapshot, index) => velocities.Get(in snapshot).Y[index]));
 
-        Register(new WorkbenchField(
-            "velocityZ",
-            "m/s",
-            SnapshotVelocities.RequiredFields,
-            (in snapshot, index) => velocities.Get(in snapshot).Z[index]));
+        Register(
+            new WorkbenchField(
+                "velocityZ",
+                "m/s",
+                SnapshotVelocities.RequiredFields,
+                (in snapshot, index) => velocities.Get(in snapshot).Z[index]));
 
-        Register(new WorkbenchField(
-            "speed",
-            "m/s",
-            SnapshotVelocities.RequiredFields,
-            (in snapshot, index) =>
-            {
-                SnapshotVelocities.Field velocity = velocities.Get(in snapshot);
-                return FlowFieldMath.Speed(velocity.X[index], velocity.Y[index], velocity.Z[index]);
-            }));
+        Register(
+            new WorkbenchField(
+                "speed",
+                "m/s",
+                SnapshotVelocities.RequiredFields,
+                (in snapshot, index) =>
+                {
+                    SnapshotVelocities.Field velocity = velocities.Get(in snapshot);
+                    return FlowFieldMath.Speed(velocity.X[index], velocity.Y[index], velocity.Z[index]);
+                }));
 
-        Register(new WorkbenchField(
-            GasVolumeName,
-            "m3",
-            AtmosChunkSnapshotFields.OccupiedVolume,
-            (in snapshot, index) => configProvider().GetGasVolume(in snapshot, index),
-            valueInSolid: true));
+        Register(
+            new WorkbenchField(
+                GasVolumeName,
+                "m3",
+                AtmosChunkSnapshotFields.OccupiedVolume,
+                (in snapshot, index) => configProvider().GetGasVolume(in snapshot, index),
+                valueInSolid: true));
 
-        Register(new WorkbenchField(
-            DensityName,
-            "kg/m3",
-            AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.OccupiedVolume,
-            (in snapshot, index) => snapshot.VoxelRoomMap[index] == VoxelClassification.RoomVoid
-                ? float.NaN
-                : FlowFieldMath.GetDensity(in snapshot, index, configProvider())));
+        Register(
+            new WorkbenchField(
+                DensityName,
+                "kg/m3",
+                AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.OccupiedVolume,
+                (in snapshot, index) => snapshot.VoxelRoomMap[index] == VoxelClassification.RoomVoid
+                    ? float.NaN
+                    : FlowFieldMath.GetDensity(in snapshot, index, configProvider())));
 
-        Register(new WorkbenchField(
-            "densityGradient",
-            "kg/m4",
-            DensityName,
-            static (in input, destination) => FlowFieldMath.ComputeGradientMagnitude(
-                input.Source,
-                input.Size,
-                input.VoxelEdge,
-                destination)));
+        Register(
+            new WorkbenchField(
+                "densityGradient",
+                "kg/m4",
+                DensityName,
+                static (in input, destination) => FlowFieldMath.ComputeGradientMagnitude(
+                    input.Source,
+                    input.Size,
+                    input.VoxelEdge,
+                    destination)));
 
         Register(CreateSchlieren("schlieren", FlowFieldMath.DefaultSchlierenSteepness));
         RegisterResolver(static name =>
@@ -442,11 +459,6 @@ public sealed class WorkbenchFieldRegistry
             },
             true);
     }
-
-    /// <summary>
-    ///     The names of the fixed fields in registration order. Resolver families such as `moles:N` are not listed.
-    /// </summary>
-    public IReadOnlyCollection<string> Names => _fields.Values.Select(static item => item.Name).ToArray();
 
     /// <summary>
     ///     Adds or replaces a fixed field.

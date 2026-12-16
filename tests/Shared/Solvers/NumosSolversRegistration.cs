@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Numos.Solvers;
 
 namespace Numos.Tests;
 
@@ -25,6 +26,6 @@ internal static class NumosSolversRegistration
     internal static void Register()
     {
         AppContext.SetSwitch("Numos.CheckedCommits", true);
-        Numos.Solvers.NumosModule.EnsureRegistered();
+        NumosModule.EnsureRegistered();
     }
 }

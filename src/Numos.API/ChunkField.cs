@@ -147,7 +147,8 @@ public sealed class ChunkField<T>
     ///         ChunkField&lt;int&gt;.Register("my-mod/fire/burn-count", rollback: true, length: 1);
     ///     </code>
     /// </example>
-    public static ChunkField<T> Register(string key, bool rollback = false, int? length = null,
+    public static ChunkField<T> Register(
+        string key, bool rollback = false, int? length = null,
         bool clearOnSleep = false, bool clearOnVacuum = false, bool clearOnWake = false)
     {
         return Wrap(ChunkFieldRegistry.Register<T>(key, rollback, length, clearOnSleep, clearOnVacuum, clearOnWake));

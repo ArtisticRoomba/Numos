@@ -1,5 +1,4 @@
 using Numos.CoreSim;
-using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Solvers;
 using Numos.Solvers.GasReactions;
 
@@ -19,7 +18,10 @@ public static class DefaultGases
             LiquidId = 0,
             MolarMass = 0.002016f
         },
-        0.02f, 0.168f, 20.4f, 904f);
+        0.02f,
+        0.168f,
+        20.4f,
+        904f);
 
     public readonly static GasPreset Oxygen = Preset(
         new GasProperties
@@ -30,7 +32,10 @@ public static class DefaultGases
             LiquidId = 0,
             MolarMass = 0.031998f
         },
-        0.02f, 0.024f, 90.2f, 6_820f);
+        0.02f,
+        0.024f,
+        90.2f,
+        6_820f);
 
     public readonly static GasPreset Nitrogen = Preset(
         new GasProperties
@@ -41,7 +46,10 @@ public static class DefaultGases
             LiquidId = 1,
             MolarMass = 0.028014f
         },
-        0.02f, 0.024f, 77.34f, 5_600f);
+        0.02f,
+        0.024f,
+        77.34f,
+        5_600f);
 
     public readonly static GasPreset CarbonDioxide = Preset(
         new GasProperties
@@ -51,7 +59,10 @@ public static class DefaultGases
             LiquidId = 0,
             MolarMass = 0.04401f
         },
-        0.02f, 0.016f, 194.7f, 9800f);
+        0.02f,
+        0.016f,
+        194.7f,
+        9800f);
 
     public readonly static GasPreset NitrousOxide = Preset(
         new GasProperties
@@ -61,7 +72,10 @@ public static class DefaultGases
             LiquidId = 0,
             MolarMass = 0.044013f
         },
-        0.02f, 0.016f, 184.71f, 16_540f);
+        0.02f,
+        0.016f,
+        184.71f,
+        16_540f);
 
     public readonly static GasPreset Water = Preset(
         new GasProperties
@@ -71,7 +85,10 @@ public static class DefaultGases
             LiquidId = 0,
             MolarMass = 0.018015f
         },
-        0.02f, 0.0245f, 373.15f, 40_657f);
+        0.02f,
+        0.0245f,
+        373.15f,
+        40_657f);
 
 
     /// <summary>
@@ -95,7 +112,7 @@ public static class DefaultGases
     {
         ArgumentNullException.ThrowIfNull(config);
 
-        foreach (GasPreset preset in Presets)
+        foreach (var preset in Presets)
             preset.AddTo(config.GasRegistry);
 
         var hydrogenFire = new StandardGasReaction(
@@ -127,16 +144,18 @@ public static class DefaultGases
         return new GasPreset(
             gas,
             [
-                GasComponentEntry.Create(new GasTransportProperties
-                {
-                    DiffusionCoefficient = diffusionCoefficient, ThermalConductivity = thermalConductivity
-                }),
-                GasComponentEntry.Create(new GasPhaseChange
-                {
-                    BoilingPoint = boilingPoint,
-                    CondensationEnabled = true,
-                    MolarEnthalpyOfVaporization = molarEnthalpyOfVaporization
-                })
+                GasComponentEntry.Create(
+                    new GasTransportProperties
+                    {
+                        DiffusionCoefficient = diffusionCoefficient, ThermalConductivity = thermalConductivity
+                    }),
+                GasComponentEntry.Create(
+                    new GasPhaseChange
+                    {
+                        BoilingPoint = boilingPoint,
+                        CondensationEnabled = true,
+                        MolarEnthalpyOfVaporization = molarEnthalpyOfVaporization
+                    })
             ]);
     }
 }

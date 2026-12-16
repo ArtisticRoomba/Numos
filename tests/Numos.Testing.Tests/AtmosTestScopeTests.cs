@@ -58,7 +58,7 @@ public sealed class AtmosTestScopeTests
         var defaultLayout = AtmosSolverLayoutCatalog.Default;
         Assert.That(defaultLayout, Is.Not.Null, "Numos.Solvers registers a default when the test assembly loads");
 
-        using (new AtmosSolverLayoutCatalogScope(clearDefault: true))
+        using (new AtmosSolverLayoutCatalogScope(true))
         {
             Assert.Multiple(() =>
             {
@@ -115,8 +115,10 @@ public sealed class AtmosTestScopeTests
             Assert.That(failure.Check, Is.EqualTo(AtmosReplayCheckKind.WorkerCount));
             Assert.That(failure.Position.Tick, Is.EqualTo(1UL));
             Assert.That(failure.Message, Does.StartWith("The world limited to 1 worker reaches"));
-            Assert.That(failure.Differences.Select(static difference => difference.Path),
+            Assert.That(
+                failure.Differences.Select(static difference => difference.Path),
                 Has.Some.StartWith("Simulations / 0 / Chunks / (1,0,0)"));
+
             Assert.That(AtmosParallel.WorkerCount, Is.Not.EqualTo(1));
         });
     }
@@ -126,8 +128,10 @@ public sealed class AtmosTestScopeTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(() => new AtmosReplayCheckOptions { WorkerCounts = [2, 0] },
+            Assert.That(
+                () => new AtmosReplayCheckOptions { WorkerCounts = [2, 0] },
                 Throws.TypeOf<ArgumentOutOfRangeException>());
+
             Assert.That(() => new AtmosReplayCheckOptions { WorkerCounts = null! }, Throws.ArgumentNullException);
             Assert.That(new AtmosReplayCheckOptions().WorkerCounts, Is.Empty);
         });

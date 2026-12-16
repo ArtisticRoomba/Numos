@@ -1,5 +1,4 @@
 using System.Globalization;
-using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
@@ -73,6 +72,7 @@ public sealed class WorkbenchGasVolumeTests
                 Is.EqualTo(
                     string.Create(CultureInfo.InvariantCulture, $"Moved {moved:G6} m³ of occupied volume") +
                     " from voxel 1 of chunk (0, 0, 0) to voxel 2 of chunk (0, 0, 0)."));
+
             Assert.That(selfMessage, Does.StartWith("Moved no occupied volume"));
             Assert.That(session.GetVoxelGasVolume(from), Is.EqualTo(VoxelVolume).Within(1e-5f));
             Assert.That(session.GetVoxelGasVolume(to), Is.EqualTo(VoxelVolume - 2f).Within(1e-5f));

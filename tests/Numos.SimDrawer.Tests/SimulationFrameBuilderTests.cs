@@ -146,6 +146,7 @@ public sealed class SimulationFrameBuilderTests
 
         float before = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 1)
             .Chunks[snapshot.GridPosition].GetCell(0).VelocityX;
+
         config.GasRegistry.Replace(0, new GasProperties { Name = "Unit", MolarMass = 2f });
         float after = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 2)
             .Chunks[snapshot.GridPosition].GetCell(0).VelocityX;
@@ -650,8 +651,7 @@ public sealed class SimulationFrameBuilderTests
             return snapshot;
 
         snapshot.Gases = gases ?? [VelocitySnapshots.UnitGas(count)];
-        return VelocitySnapshots.WithVelocity(
-            snapshot, VelocitySnapshots.UnitMassConfig(), velocityX, velocityY, velocityZ);
+        return VelocitySnapshots.WithVelocity(snapshot, VelocitySnapshots.UnitMassConfig(), velocityX, velocityY, velocityZ);
     }
 
     private sealed class RoomVisualization : IVisualizationMethod

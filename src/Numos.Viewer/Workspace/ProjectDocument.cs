@@ -2,7 +2,6 @@ using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering.Viewport;
 using Numos.Viewer.Ui;
@@ -25,16 +24,87 @@ namespace Numos.Viewer.Workspace;
 /// </remarks>
 internal sealed class ProjectDocument : IDisposable
 {
+    public readonly ChunkDraft Chunk = new();
+
+    /// <summary>
+    ///     The editable configuration copy. A callback that ends an apply must use the draft it began on, so a late
+    ///     result from a closed project never counts against this one.
+    /// </summary>
+    public readonly ConfigDraft ConfigDraft = new();
+
+    /// <summary>
+    ///     The error that each Atmos configuration field shows, with the same keys as <see cref="ConfigTextDrafts" />.
+    /// </summary>
+    public readonly Dictionary<string, string> ConfigFieldErrors = [];
+
+    /// <summary>
+    ///     The text that the user typed in an Atmos configuration field and did not commit, with `key/member` as the
+    ///     dictionary key. The key part is the solver configuration key or <see cref="ConfigLabels.AtmosKey" />.
+    /// </summary>
+    public readonly Dictionary<string, string> ConfigTextDrafts = new(StringComparer.Ordinal);
+
+    public readonly GasDraft Gas = new();
+    public readonly NewSimulationDraft NewSimulation = new();
+
+    /// <summary>
+    ///     The viewport pick that fills the endpoints of <see cref="Topology" />.
+    /// </summary>
+    public readonly PortalEndpointCapture PortalCapture = new();
+
+    /// <summary>
+    ///     The one selection.
+    /// </summary>
+    public readonly WorkspaceSelection Selection = new();
+    public readonly SolverAddDraft SolverAdd = new();
+
+    /// <summary>
+    ///     The "Solver state" section of the selected stage.
+    /// </summary>
+    public readonly SolverStateDraft SolverState = new();
     /// <summary>
     ///     One surface per simulation in the frame, sorted by simulation id.
     /// </summary>
     public readonly List<SimulationSurface> Surfaces = [];
+
+    public readonly TopologyDraft Topology = new();
+
+    /// <summary>
+    ///     The simulation tree, refreshed from each frame.
+    /// </summary>
+    public readonly SimulationTree Tree = new();
+
+    /// <summary>
+    ///     The simulation the viewer presents and edits. Every command names its simulation, so the session's active
+    ///     simulation only follows it for the session's own defaults.
+    /// </summary>
+    public AtmosSimulationId? ActiveSimulationId;
+    public FeedbackMessage? ChunkFeedback;
+    public AtmosChunkHandle? ChunkPendingRemoval;
+    public FeedbackMessage? ConfigurationFeedback;
+
+    /// <summary>
+    ///     A form Properties should open, scroll to, and focus the next time it draws the selected node.
+    /// </summary>
+    public PropertiesForm FocusForm;
 
     /// <summary>
     ///     Builder for the UI thread: the visualization list, snapshot field queries, and slices. Background builds
     ///     use one builder per surface, because one builder must not run two builds at once.
     /// </summary>
     public SimulationFrameBuilder? FrameBuilder;
+    public FeedbackMessage? GasRegistryFeedback;
+    public FeedbackMessage? InjectionFeedback;
+    public FeedbackMessage? NewGasFeedback;
+
+    /// <summary>
+    ///     A simulation to activate once a frame lists it, such as one the viewer just asked the host to add.
+    /// </summary>
+    public AtmosSimulationId? PendingActiveSimulationId;
+
+    /// <summary>
+    ///     A scrub target that waits for the host to finish the previous seek.
+    /// </summary>
+    public long? PendingScrubTick;
 
     /// <summary>
     ///     The frame's configuration copy that <see cref="FrameBuilder" /> and the surface builders were made from.
@@ -47,113 +117,32 @@ internal sealed class ProjectDocument : IDisposable
     public long PresentedTimelineRevision = long.MinValue;
 
     /// <summary>
-    ///     The simulation the viewer presents and edits. Every command names its simulation, so the session's active
-    ///     simulation only follows it for the session's own defaults.
-    /// </summary>
-    public AtmosSimulationId? ActiveSimulationId;
-
-    /// <summary>
-    ///     A simulation to activate once a frame lists it, such as one the viewer just asked the host to add.
-    /// </summary>
-    public AtmosSimulationId? PendingActiveSimulationId;
-
-    /// <summary>
-    ///     The editable configuration copy. A callback that ends an apply must use the draft it began on, so a late
-    ///     result from a closed project never counts against this one.
-    /// </summary>
-    public readonly ConfigDraft ConfigDraft = new();
-
-    /// <summary>
-    ///     The text that the user typed in an Atmos configuration field and did not commit, with `key/member` as the
-    ///     dictionary key. The key part is the solver configuration key or <see cref="ConfigLabels.AtmosKey" />.
-    /// </summary>
-    public readonly Dictionary<string, string> ConfigTextDrafts = new(StringComparer.Ordinal);
-
-    /// <summary>
-    ///     The error that each Atmos configuration field shows, with the same keys as <see cref="ConfigTextDrafts" />.
-    /// </summary>
-    public readonly Dictionary<string, string> ConfigFieldErrors = [];
-
-    public readonly TopologyDraft Topology = new();
-
-    /// <summary>
-    ///     The viewport pick that fills the endpoints of <see cref="Topology" />.
-    /// </summary>
-    public readonly PortalEndpointCapture PortalCapture = new();
-
-    public readonly ChunkDraft Chunk = new();
-
-    /// <summary>
     ///     The "Push gas out" checkbox. It applies to all classification edits: the Paint room tool, Set classification
     ///     on the voxel selection, and the Fill and Seal actions of a chunk.
     /// </summary>
     public bool PushGasOut;
-
-    public readonly GasDraft Gas = new();
-
-    /// <summary>
-    ///     Gets what the classification edits do with the gas of air voxels that become solid, from
-    ///     <see cref="PushGasOut" />.
-    /// </summary>
-    public GasDisplacement Displacement => PushGasOut ? GasDisplacement.Displace : GasDisplacement.Delete;
-    public readonly NewSimulationDraft NewSimulation = new();
-    public readonly SolverAddDraft SolverAdd = new();
-
-    /// <summary>
-    ///     The "Solver state" section of the selected stage.
-    /// </summary>
-    public readonly SolverStateDraft SolverState = new();
-
-    /// <summary>
-    ///     The simulation tree, refreshed from each frame.
-    /// </summary>
-    public readonly SimulationTree Tree = new();
-
-    /// <summary>
-    ///     The one selection.
-    /// </summary>
-    public readonly WorkspaceSelection Selection = new();
-
-    /// <summary>
-    ///     A form Properties should open, scroll to, and focus the next time it draws the selected node.
-    /// </summary>
-    public PropertiesForm FocusForm;
+    public bool RemoveChunkModalOpen;
+    public bool RemoveSimulationModalOpen;
+    public bool RemoveTopologyModalOpen;
+    public bool RequestRemoveChunk;
+    public bool RequestRemoveSimulation;
+    public bool RequestRemoveTopology;
+    public bool RequestResetConfiguration;
+    public bool ResetConfigurationModalOpen;
 
     public string? SimulationFeedback;
     public bool SimulationFeedbackIsError;
-    public string? TopologyFeedback;
-    public bool TopologyFeedbackIsError;
-    public FeedbackMessage? ChunkFeedback;
-    public FeedbackMessage? VoxelFeedback;
-    public FeedbackMessage? InjectionFeedback;
-    public FeedbackMessage? GasRegistryFeedback;
-    public FeedbackMessage? NewGasFeedback;
-    public FeedbackMessage? ConfigurationFeedback;
-    public FeedbackMessage? SolverFeedback;
 
     public AtmosSimulationId? SimulationPendingRemoval;
-    public bool RemoveSimulationModalOpen;
-    public bool RequestRemoveSimulation;
-    public ExplicitLinkSetHandle? TopologyPendingRemoval;
-    public bool RemoveTopologyModalOpen;
-    public bool RequestRemoveTopology;
-    public AtmosChunkHandle? ChunkPendingRemoval;
-    public bool RemoveChunkModalOpen;
-    public bool RequestRemoveChunk;
-    public bool ResetConfigurationModalOpen;
-    public bool RequestResetConfiguration;
+    public FeedbackMessage? SolverFeedback;
 
     /// <summary>
-    ///     The recorded operation the Timeline panel shows details for.
+    ///     Tick reached by the last Step press. Cleared by Run and by anything else that moves the world away from that
+    ///     tick, so the "Stepped to" line never describes a state the user is no longer looking at.
     /// </summary>
-    public AtmosWorldRecordedOperation? TimelineOperation;
+    public long? SteppedToTick;
 
     public string? TimelineError;
-
-    /// <summary>
-    ///     A scrub target that waits for the host to finish the previous seek.
-    /// </summary>
-    public long? PendingScrubTick;
 
     /// <summary>
     ///     The first tick the timeline track shows.
@@ -161,10 +150,19 @@ internal sealed class ProjectDocument : IDisposable
     public long TimelineFirstTick;
 
     /// <summary>
-    ///     Tick reached by the last Step press. Cleared by Run and by anything else that moves the world away from that
-    ///     tick, so the "Stepped to" line never describes a state the user is no longer looking at.
+    ///     The recorded operation the Timeline panel shows details for.
     /// </summary>
-    public long? SteppedToTick;
+    public AtmosWorldRecordedOperation? TimelineOperation;
+    public string? TopologyFeedback;
+    public bool TopologyFeedbackIsError;
+    public ExplicitLinkSetHandle? TopologyPendingRemoval;
+    public FeedbackMessage? VoxelFeedback;
+
+    /// <summary>
+    ///     Gets what the classification edits do with the gas of air voxels that become solid, from
+    ///     <see cref="PushGasOut" />.
+    /// </summary>
+    public GasDisplacement Displacement => PushGasOut ? GasDisplacement.Displace : GasDisplacement.Delete;
 
     /// <summary>
     ///     Disposes every surface. Call it on the UI thread, because the surfaces own GPU resources.
@@ -202,20 +200,20 @@ internal readonly record struct FeedbackMessage(string Message, bool IsError);
 /// </summary>
 internal sealed class TopologyDraft
 {
-    public AtmosCellRef? PortalFirst;
-    public AtmosCellRef? PortalSecond;
     public float AreaFraction = 1f;
-    public bool Gas = true;
-    public bool Thermal = true;
-    public int DockFirstSimulation;
     public int DockFirstChunk;
     public int DockFirstFace;
-    public int DockSecondSimulation;
-    public int DockSecondChunk;
-    public int DockSecondFace;
-    public int DockRotation;
+    public int DockFirstSimulation;
     public bool DockFlipU;
     public bool DockFlipV;
+    public int DockRotation;
+    public int DockSecondChunk;
+    public int DockSecondFace;
+    public int DockSecondSimulation;
+    public bool Gas = true;
+    public AtmosCellRef? PortalFirst;
+    public AtmosCellRef? PortalSecond;
+    public bool Thermal = true;
 }
 
 /// <summary>
@@ -224,16 +222,16 @@ internal sealed class TopologyDraft
 /// </summary>
 internal sealed class ChunkDraft
 {
-    public int NewX;
-    public int NewY;
-    public int NewZ;
-    public int NewRoomId = 1;
-    public int ToolClassification;
-    public VoxelFaces ToolBlockedFaces = VoxelFaces.All;
-    public float ToolPermeability = VoxelPermeability.Open;
     public int InjectionX;
     public int InjectionY;
     public int InjectionZ;
+    public int NewRoomId = 1;
+    public int NewX;
+    public int NewY;
+    public int NewZ;
+    public VoxelFaces ToolBlockedFaces = VoxelFaces.All;
+    public int ToolClassification;
+    public float ToolPermeability = VoxelPermeability.Open;
 }
 
 /// <summary>
@@ -245,17 +243,6 @@ internal sealed class ChunkDraft
 /// </remarks>
 internal sealed class GasDraft
 {
-    public string Name = Locale.GetString("simulation-new-gas-name");
-    /// <summary>
-    ///     The molar Cv as the user typed it, in J/(mol·K).
-    /// </summary>
-    public string MolarCvText =
-        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume.ToString("R", CultureInfo.InvariantCulture);
-    public int LiquidId = -1;
-    public float MolarMass;
-
-    public readonly AtmosConfig NewComponents = CreateNewComponents();
-
     /// <summary>
     ///     The component key that the user selected in an add-component combo. The dictionary key is the gas id, as
     ///     invariant text.
@@ -263,15 +250,25 @@ internal sealed class GasDraft
     public readonly Dictionary<string, string> ComponentPicks = new(StringComparer.Ordinal);
 
     /// <summary>
+    ///     The error that each component member field shows, with the same keys as <see cref="TextDrafts" />.
+    /// </summary>
+    public readonly Dictionary<string, string> FieldErrors = new(StringComparer.Ordinal);
+
+    public readonly AtmosConfig NewComponents = CreateNewComponents();
+
+    /// <summary>
     ///     The text that the user typed in a component member field and did not commit, with
     ///     <see cref="GetMemberDraftId" /> as the key.
     /// </summary>
     public readonly Dictionary<string, string> TextDrafts = new(StringComparer.Ordinal);
-
+    public int LiquidId = -1;
     /// <summary>
-    ///     The error that each component member field shows, with the same keys as <see cref="TextDrafts" />.
+    ///     The molar Cv as the user typed it, in J/(mol·K).
     /// </summary>
-    public readonly Dictionary<string, string> FieldErrors = new(StringComparer.Ordinal);
+    public string MolarCvText =
+        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume.ToString("R", CultureInfo.InvariantCulture);
+    public float MolarMass;
+    public string Name = Locale.GetString("simulation-new-gas-name");
 
     /// <summary>
     ///     Builds the key of a component member field: the gas id, the component key, and the member name, with `/`
@@ -292,7 +289,8 @@ internal sealed class GasDraft
     public bool TryGetMolarCv(out float molarCv)
     {
         return float.TryParse(MolarCvText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out molarCv) &&
-               float.IsFinite(molarCv) && molarCv >= 0f;
+               float.IsFinite(molarCv) &&
+               molarCv >= 0f;
     }
 
     private static AtmosConfig CreateNewComponents()
@@ -311,9 +309,9 @@ internal sealed class GasDraft
 /// </summary>
 internal sealed class NewSimulationDraft
 {
-    public int Width = AtmosChunkConstants.DefaultWidth;
-    public int Height = AtmosChunkConstants.DefaultHeight;
     public int Depth = 1;
+    public int Height = AtmosChunkConstants.DefaultHeight;
+    public int Width = AtmosChunkConstants.DefaultWidth;
 }
 
 /// <summary>

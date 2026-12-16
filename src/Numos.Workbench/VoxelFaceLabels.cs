@@ -35,7 +35,7 @@ public static class VoxelFaceLabels
             return none;
 
         var labels = new List<string>(Faces.Count);
-        foreach (var (face, label) in Faces)
+        foreach ((var face, string label) in Faces)
         {
             if ((faces & face) != 0)
                 labels.Add(label);

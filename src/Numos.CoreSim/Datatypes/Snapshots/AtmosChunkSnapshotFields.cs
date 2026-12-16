@@ -49,6 +49,13 @@ public enum AtmosChunkSnapshotFields
     /// <summary>
     ///     Selects every detached field.
     /// </summary>
-    All = Pressure | Temperature | Gases | VoxelClassification | TotalHeatCapacity | SolverArrays | BlockedFaces |
-          Permeability | OccupiedVolume
+    All = Pressure |
+          Temperature |
+          Gases |
+          VoxelClassification |
+          TotalHeatCapacity |
+          SolverArrays |
+          BlockedFaces |
+          Permeability |
+          OccupiedVolume
 }

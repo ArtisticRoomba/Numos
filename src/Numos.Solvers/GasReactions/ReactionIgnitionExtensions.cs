@@ -1,7 +1,6 @@
 using JetBrains.Annotations;
 using Numos.API;
-using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.Maths;
+using Numos.Collections;
 using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.GasReactions;
@@ -35,7 +34,7 @@ public static class ReactionIgnitionExtensions
         this AtmosSimulation simulation, AtmosChunkHandle chunk, int x, int y, int z, float temperature, float volume)
     {
         ArgumentNullException.ThrowIfNull(simulation);
-        Int3 dimensions = simulation.ChunkDimensions;
+        var dimensions = simulation.ChunkDimensions;
         if (x < 0 || x >= dimensions.X)
             throw new ArgumentOutOfRangeException(nameof(x));
 
@@ -102,7 +101,7 @@ public static class ReactionIgnitionExtensions
         float volume)
     {
         ArgumentNullException.ThrowIfNull(simulation);
-        AtmosVoxelSnapshot voxel = simulation.GetVoxelSnapshot(chunk, localVoxelIndex);
+        var voxel = simulation.GetVoxelSnapshot(chunk, localVoxelIndex);
         if (!float.IsFinite(temperature) || temperature < 0f)
         {
             throw new ArgumentOutOfRangeException(
@@ -121,11 +120,11 @@ public static class ReactionIgnitionExtensions
         simulation.WakeChunk(chunk);
 
         Kelvin sourceTemperature = 0f;
-        if (simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.SourceTemperature, out var temperatures))
+        if (simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.SourceTemperature, out ReadOnlyFlatArray<Kelvin> temperatures))
             sourceTemperature = temperatures[localVoxelIndex];
 
         CubicMetre sourceVolume = 0f;
-        if (simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.SourceVolume, out var volumes))
+        if (simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.SourceVolume, out ReadOnlyFlatArray<CubicMetre> volumes))
             sourceVolume = volumes[localVoxelIndex];
 
         simulation.SetChunkData(

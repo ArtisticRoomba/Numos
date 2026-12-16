@@ -1,6 +1,6 @@
 using Numos.CoreSim;
-using Numos.Solvers.GasReactions;
 using Numos.Solvers;
+using Numos.Solvers.GasReactions;
 
 namespace Numos.API.Tests;
 

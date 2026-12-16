@@ -121,7 +121,7 @@ public partial class SimulationViewer
     private void DrawTreeNode(TreeNode node, bool reveal)
     {
         var selection = _document.Selection;
-        var children = _document.Tree.GetChildren(node.Id);
+        IReadOnlyList<TreeNode> children = _document.Tree.GetChildren(node.Id);
         bool selected = selection.Current == node.Id;
         var flags = ImGuiTreeNodeFlags.OpenOnArrow |
                     ImGuiTreeNodeFlags.OpenOnDoubleClick |
@@ -449,7 +449,7 @@ public partial class SimulationViewer
 
     private void DrawSolverStageContextMenu(TreeNode node, bool blocked)
     {
-        var steps = _frame.SolverSteps;
+        IReadOnlyList<AtmosWorldSolverStep> steps = _frame.SolverSteps;
         int index = -1;
         for (int candidate = 0; candidate < steps.Count; candidate++)
         {

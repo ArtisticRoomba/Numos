@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Numos.API;
 using Numos.Collections;
 using Numos.CoreSim.Datatypes.Primitives;
@@ -19,6 +18,19 @@ namespace Numos.Solvers.Transport;
 /// </remarks>
 internal sealed class TransportChunk
 {
+    /// <summary>
+    ///     The chunk's solver view for the current call.
+    /// </summary>
+    // TransportChunkCache binds the view again on each call, before work reads it, so the view does not stay
+    // after its tick.
+#pragma warning disable NUMOSSOLVER004
+    internal AtmosSolverChunk Solver;
+#pragma warning restore NUMOSSOLVER004
+
+    // A view lookup for each chunk and run added approximately 0.3% to the station benchmark, so this class keeps the
+    // storage until Rebind.
+    private FlatArray<int> _sleepTimer;
+
     internal TransportChunk(int denseId, long generation, Int3 gridPosition, Int3 dimensions)
     {
         DenseId = denseId;
@@ -41,6 +53,34 @@ internal sealed class TransportChunk
     /// </summary>
     internal long Generation { get; private set; }
 
+    internal Int3 GridPosition { get; }
+
+    internal Int3 Dimensions { get; }
+
+    internal int Width { get; }
+
+    internal int Height { get; }
+
+    internal int Depth { get; }
+
+    internal int VoxelCount { get; }
+
+    internal bool IsAwake => Solver.IsAwake;
+
+    internal int ActiveGasCount => Solver.ColumnCount;
+
+    internal int ActiveAirCount => Solver.ActiveAirIndices.Length;
+
+    internal AtmosChunkVersion Version => Solver.Version;
+
+    internal long AirTopologyVersion => Solver.AirTopologyVersion;
+
+    /// <summary>
+    ///     Gets the acoustic scaling factor that the last write of the chunk's momentum used. See
+    ///     <see cref="EulerAcoustic.GetScale" />.
+    /// </summary>
+    internal float MomentumScale => EulerAcoustic.GetScale(Solver);
+
     /// <summary>
     ///     Moves the instance to a different incarnation of the chunk at the same dense id, position, and dimensions.
     /// </summary>
@@ -54,10 +94,6 @@ internal sealed class TransportChunk
         Generation = generation;
         _sleepTimer = default;
     }
-
-    // A view lookup for each chunk and run added approximately 0.3% to the station benchmark, so this class keeps the
-    // storage until Rebind.
-    private FlatArray<int> _sleepTimer;
 
     /// <summary>
     ///     Gets the chunk's <see cref="TransportSleep.Timer" />, and makes the storage when the chunk has none.
@@ -83,37 +119,6 @@ internal sealed class TransportChunk
             Solver.MarkChanged();
         }
     }
-
-    internal Int3 GridPosition { get; }
-
-    internal Int3 Dimensions { get; }
-
-    internal int Width { get; }
-
-    internal int Height { get; }
-
-    internal int Depth { get; }
-
-    internal int VoxelCount { get; }
-
-    /// <summary>
-    ///     The chunk's solver view for the current call.
-    /// </summary>
-    // TransportChunkCache binds the view again on each call, before work reads it, so the view does not stay
-    // after its tick.
-#pragma warning disable NUMOSSOLVER004
-    internal AtmosSolverChunk Solver;
-#pragma warning restore NUMOSSOLVER004
-
-    internal bool IsAwake => Solver.IsAwake;
-
-    internal int ActiveGasCount => Solver.ColumnCount;
-
-    internal int ActiveAirCount => Solver.ActiveAirIndices.Length;
-
-    internal AtmosChunkVersion Version => Solver.Version;
-
-    internal long AirTopologyVersion => Solver.AirTopologyVersion;
 
     /// <summary>
     ///     Returns the channel index of a gas, or -1 when the chunk has no channel for it.
@@ -192,12 +197,6 @@ internal sealed class TransportChunk
                (momentumY.Length != 0 && momentumY[voxelIndex] != 0f) ||
                (momentumZ.Length != 0 && momentumZ[voxelIndex] != 0f);
     }
-
-    /// <summary>
-    ///     Gets the acoustic scaling factor that the last write of the chunk's momentum used. See
-    ///     <see cref="EulerAcoustic.GetScale" />.
-    /// </summary>
-    internal float MomentumScale => EulerAcoustic.GetScale(Solver);
 
     /// <summary>
     ///     Sets the acoustic scaling factor. See <see cref="EulerAcoustic.SetScale" />.

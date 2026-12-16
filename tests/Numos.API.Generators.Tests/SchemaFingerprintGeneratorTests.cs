@@ -91,7 +91,9 @@ public sealed class SchemaFingerprintGeneratorTests
         }
 
         var (solver, settings) = Fingerprints(
-            "[NumosSerialize] public int Count; [NumosSerialize] public float[] Weights = [];", settings: true);
+            "[NumosSerialize] public int Count; [NumosSerialize] public float[] Weights = [];",
+            settings: true);
+
         Assert.Multiple(() =>
         {
             Assert.That(solver, Is.EqualTo(expected));
@@ -134,10 +136,13 @@ public sealed class SchemaFingerprintGeneratorTests
         var (otherMode, _) = Fingerprints("[NumosSerialize] public OtherMode Setting;");
         var (plain, _) = Fingerprints("[NumosSerialize] public float Ignition;");
         var (alias, _) = Fingerprints(
-            "[NumosSerialize] public Kelvin Ignition;", "temperature | Kelvin | global::System.Single | temperature=1");
+            "[NumosSerialize] public Kelvin Ignition;",
+            "temperature | Kelvin | global::System.Single | temperature=1");
 
         var (hashSet, _) = Fingerprints("[NumosSerialize] public HashSet<string> Fuels { get; } = [];");
-        var (sortedSet, _) = Fingerprints("[NumosSerialize] public SortedSet<string> Fuels { get; } = new(System.StringComparer.Ordinal);");
+        var (sortedSet, _) = Fingerprints(
+            "[NumosSerialize] public SortedSet<string> Fuels { get; } = new(System.StringComparer.Ordinal);");
+
         var (dictionary, _) = Fingerprints("[NumosSerialize] public Dictionary<int, float> Heat { get; } = new();");
         var (sortedDictionary, _) = Fingerprints("[NumosSerialize] public SortedDictionary<int, float> Heat { get; } = new();");
 
@@ -176,7 +181,9 @@ public sealed class SchemaFingerprintGeneratorTests
 
         Assert.Multiple(() =>
         {
-            const string member = "ulong global::Numos.CoreSim.State.Advanced.INumosStateSchema.SchemaFingerprint => __numosSchemaFingerprint;";
+            const string member =
+                "ulong global::Numos.CoreSim.State.Advanced.INumosStateSchema.SchemaFingerprint => __numosSchemaFingerprint;";
+
             Assert.That(component, Does.Contain(", global::Numos.CoreSim.State.Advanced.INumosStateSchema").And.Contain(member));
             Assert.That(point, Does.Contain(", global::Numos.CoreSim.State.Advanced.INumosStateSchema").And.Contain(member));
             Assert.That(Read(component), Is.EqualTo(14695981039346656037UL), "no fields hash to the offset basis");

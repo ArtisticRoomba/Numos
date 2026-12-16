@@ -9,15 +9,15 @@ namespace Numos.Workbench.Tests;
 [TestFixture]
 public sealed class WorkbenchGasTotalTests
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
-    private static readonly long HalfSecond = Stopwatch.Frequency / 2;
-    private long _now;
-
     [SetUp]
     public void SetUp()
     {
         _now = 0;
     }
+
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+    private static readonly long HalfSecond = Stopwatch.Frequency / 2;
+    private long _now;
 
     private WorkbenchHost CreateHost()
     {
@@ -36,11 +36,13 @@ public sealed class WorkbenchGasTotalTests
     private static void Call(WorkbenchHost host, Action<WorkbenchSession> work)
     {
         HostResult<int>? result = null;
-        host.Submit(session =>
-        {
-            work(session);
-            return 0;
-        }, completed => result = completed);
+        host.Submit(
+            session =>
+            {
+                work(session);
+                return 0;
+            },
+            completed => result = completed);
 
         var watch = Stopwatch.StartNew();
         while (result == null)
@@ -79,6 +81,7 @@ public sealed class WorkbenchGasTotalTests
             Assert.That(
                 without.Snapshots.Values.Select(static s => s.Fields & AtmosChunkSnapshotFields.Gases),
                 Is.All.EqualTo(AtmosChunkSnapshotFields.None));
+
             Assert.That(with.GasTotal, Is.Not.Null);
             Assert.That(with.GasTotal!.Value.Moles, Is.GreaterThanOrEqualTo(40d));
             Assert.That(with.GasTotal.Value.TickCount, Is.EqualTo(with.SnapshotTickCount));

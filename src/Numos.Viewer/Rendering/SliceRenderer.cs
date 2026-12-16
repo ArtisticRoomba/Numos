@@ -70,13 +70,13 @@ public sealed class SliceRenderer : IDisposable
     // Below this many screen pixels per cell the dot and the cross look the same, so the marks are skipped.
     private const float MinSliceAxisMarkZoom = 8f;
     private const int SliceAxisMarkSegments = 32;
-    private readonly static Color CellBorder = new(0f, 0f, 0f, 0.5f);
 
     /// <summary>
     ///     Relative luminance of the drawn cell above which a blocked-face mark turns dark. At about 0.18 the light and
     ///     the dark mark have the same contrast ratio against the cell.
     /// </summary>
     internal const float LightCellLuminance = 0.18f;
+    private readonly static Color CellBorder = new(0f, 0f, 0f, 0.5f);
 
     internal readonly static Color LightMark = SimulationRenderer.ToRaylibColor(BlockedFacePaneBuilder.Color);
     internal readonly static Color DarkMark = SimulationRenderer.ToRaylibColor(ViewerTheme.RecessedSurface);
@@ -92,6 +92,18 @@ public sealed class SliceRenderer : IDisposable
     ///     reused the texture.
     /// </summary>
     public int UploadCount { get; private set; }
+
+    /// <summary>
+    ///     Frees the texture. The renderer cannot draw afterwards.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        ReleaseTexture();
+    }
 
     /// <summary>
     ///     Draws <paramref name="slice" /> in one-unit cells under <paramref name="camera" />, with V flipped so the
@@ -158,18 +170,6 @@ public sealed class SliceRenderer : IDisposable
         {
             Raylib.EndMode2D();
         }
-    }
-
-    /// <summary>
-    ///     Frees the texture. The renderer cannot draw afterwards.
-    /// </summary>
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        ReleaseTexture();
     }
 
     /// <summary>
@@ -484,6 +484,7 @@ public sealed class SliceRenderer : IDisposable
             Blend(cell.G, background.G, alpha),
             Blend(cell.B, background.B, alpha),
             (byte)255);
+
         return GetLuminance(onScreen) > LightCellLuminance ? DarkMark : LightMark;
     }
 

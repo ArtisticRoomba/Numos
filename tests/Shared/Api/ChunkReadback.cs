@@ -86,7 +86,7 @@ internal sealed class ChunkReadback
     /// </summary>
     internal float Moles(int gasId, int voxel)
     {
-        foreach (Channel channel in _channels)
+        foreach (var channel in _channels)
         {
             if (channel.GasId == gasId)
                 return channel.Moles[voxel];
@@ -107,13 +107,13 @@ internal sealed class ChunkReadback
     /// </summary>
     internal (float[] Pressure, float[] HeatCapacity) ExpectedCaches(AtmosConfigSnapshot config)
     {
-        var pressure = new float[VoxelCount];
-        var heatCapacity = new float[VoxelCount];
+        float[] pressure = new float[VoxelCount];
+        float[] heatCapacity = new float[VoxelCount];
         foreach (ushort voxel in ActiveAirIndices)
         {
             float totalMoles = 0f;
             float voxelHeatCapacity = 0f;
-            foreach (Channel channel in _channels)
+            foreach (var channel in _channels)
             {
                 totalMoles += channel.Moles[voxel];
                 voxelHeatCapacity = GasPhysics.AddHeatCapacity(
@@ -154,7 +154,7 @@ internal sealed class ChunkReadback
 
     internal static ChunkReadback Read(AtmosSimulation simulation, AtmosChunkHandle handle)
     {
-        AtmosChunkSnapshot snapshot = simulation.GetChunkSnapshot(handle);
+        var snapshot = simulation.GetChunkSnapshot(handle);
         var channels = new Channel[snapshot.Gases.Length];
         for (int column = 0; column < channels.Length; column++)
             channels[column] = new Channel(snapshot.Gases[column].GasId, snapshot.Gases[column].Moles.ToArray());

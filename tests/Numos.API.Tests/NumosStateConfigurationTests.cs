@@ -153,8 +153,6 @@ public sealed partial class NumosStateConfigurationTests
         [NumosIgnore]
         private int _lookups;
 
-        public string Key => "tests/numos-state-fire";
-
         [NumosSerialize]
         public float IgnitionTemperature { get; } = ignitionTemperature;
 
@@ -163,6 +161,8 @@ public sealed partial class NumosStateConfigurationTests
 
         [NumosSerialize]
         public FireMode Mode { get; init; }
+
+        public string Key => "tests/numos-state-fire";
 
         public void Touch() => _lookups++;
     }
@@ -176,11 +176,12 @@ public sealed partial class NumosStateConfigurationTests
 
     public sealed partial class Validated : IAtmosSolverConfiguration
     {
+        [NumosSerialize]
+        public string GasName { get; set; } = "";
+
+        [NumosIgnore]
+        public int Validations { get; private set; }
         public string Key => "tests/numos-state-validated";
-
-        [NumosSerialize] public string GasName { get; set; } = "";
-
-        [NumosIgnore] public int Validations { get; private set; }
 
         partial void OnSnapshot(IGasRegistry gases)
         {

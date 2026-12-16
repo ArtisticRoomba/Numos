@@ -11,7 +11,7 @@ public partial class LocaleKeyTests
     [Test]
     public void EveryCulture_HasOnlyMessageIdsThatEnglishHas()
     {
-        var english = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> english = LocaleFiles.ReadMessageIds("en");
         var failures = new List<string>();
 
         foreach (string directory in Directory.EnumerateDirectories(Locale.LocaleDirectory))
@@ -20,7 +20,7 @@ public partial class LocaleKeyTests
             if (culture == "en")
                 continue;
 
-            var ids = LocaleFiles.ReadMessageIds(culture);
+            HashSet<string> ids = LocaleFiles.ReadMessageIds(culture);
             string[] extra = ids.Except(english).Order(StringComparer.Ordinal).ToArray();
             if (extra.Length > 0)
                 failures.Add($"{culture} has extra: {string.Join(", ", extra)}");
@@ -32,7 +32,7 @@ public partial class LocaleKeyTests
     [Test]
     public void KeysUsedInCode_ExistInEnglish()
     {
-        var english = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> english = LocaleFiles.ReadMessageIds("en");
         string viewerDirectory = Path.Combine(FindRepoRoot(), "src", "Numos.Viewer");
         char sep = Path.DirectorySeparatorChar;
         var missing = new SortedSet<string>(StringComparer.Ordinal);

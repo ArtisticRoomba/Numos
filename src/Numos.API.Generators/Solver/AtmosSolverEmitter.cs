@@ -38,7 +38,7 @@ internal static class AtmosSolverEmitter
         {
             Literal(model.Name),
             "typeof(" + model.TypeDisplay + ")",
-            "static () => new " + model.TypeDisplay + "()",
+            "static () => new " + model.TypeDisplay + "()"
         };
 
         if (model.After is not null)

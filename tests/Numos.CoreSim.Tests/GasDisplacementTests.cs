@@ -1,3 +1,4 @@
+using System.Text;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
@@ -235,11 +236,13 @@ public sealed class GasDisplacementTests
         double poolHeat = (double)sourceHeavy * HeavyCv + (double)sourceLight * LightCv;
         double poolEnergy = (double)sourceHeavy * HeavyCv * sourceTemperature +
                             (double)sourceLight * LightCv * sourceTemperature;
+
         double inflow = poolEnergy / poolHeat;
         float deltaHeavy = (float)(sourceHeavy * 1d);
         float deltaLight = (float)(sourceLight * 1d);
         double energy = (double)deltaHeavy * HeavyCv * (inflow - oldTemperature) +
                         (double)deltaLight * LightCv * (inflow - oldTemperature);
+
         float newHeavy = oldHeavy + deltaHeavy;
         float newLight = oldLight + deltaLight;
         float heatCapacity = 0f;
@@ -469,7 +472,7 @@ public sealed class GasDisplacementTests
     private static AtmosOperation RoundTrip(AtmosOperation operation)
     {
         using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             AtmosReplayCodec.WriteOperation(writer, operation);
 
         stream.Position = 0;
@@ -482,7 +485,7 @@ public sealed class GasDisplacementTests
     {
         var operation = new SetVoxelClassificationOperation(Int3.Zero, 3, VoxelClassification.RoomSolid, GasDisplacement.Displace);
         using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             AtmosReplayCodec.WriteOperation(writer, operation);
 
         byte[] bytes = stream.ToArray();
@@ -497,8 +500,17 @@ public sealed class GasDisplacementTests
     public void BoxOperation_CarriesTheModeOnlyWithTheClassificationPart()
     {
         var classified = new EditVoxelBoxOperation(
-            Int3.Zero, new Int3(1, 1, 1), AtmosVoxelBoxParts.Classification, VoxelClassification.RoomSolid,
-            VoxelFaces.None, 0f, 0f, 0f, [], GasDisplacement.Displace);
+            Int3.Zero,
+            new Int3(1, 1, 1),
+            AtmosVoxelBoxParts.Classification,
+            VoxelClassification.RoomSolid,
+            VoxelFaces.None,
+            0f,
+            0f,
+            0f,
+            [],
+            GasDisplacement.Displace);
+
         var unclassified = classified with { Parts = AtmosVoxelBoxParts.None, Displacement = GasDisplacement.Delete };
 
         Assert.Multiple(() =>
@@ -512,7 +524,7 @@ public sealed class GasDisplacementTests
     private static byte[] Encode(AtmosOperation operation)
     {
         using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             AtmosReplayCodec.WriteOperation(writer, operation);
 
         return stream.ToArray();
@@ -527,18 +539,27 @@ public sealed class GasDisplacementTests
         FillEverything(kernel);
         ulong before = kernel.CaptureCheckpoint().ComputeStateHash();
         var edit = new EditVoxelBoxOperation(
-            Int3.Zero, new Int3(1, 1, 1), AtmosVoxelBoxParts.Classification, VoxelClassification.RoomSolid,
-            VoxelFaces.None, 0f, 0f, 0f, [], (GasDisplacement)2);
+            Int3.Zero,
+            new Int3(1, 1, 1),
+            AtmosVoxelBoxParts.Classification,
+            VoxelClassification.RoomSolid,
+            VoxelFaces.None,
+            0f,
+            0f,
+            0f,
+            [],
+            (GasDisplacement)2);
 
         Assert.Multiple(() =>
         {
             Assert.Throws<ArgumentException>(() => kernel.EditVoxelBox(edit));
-            Assert.Throws<ArgumentException>(() => kernel.EditVoxelBox(edit with
-            {
-                Parts = AtmosVoxelBoxParts.Temperature,
-                VoxelTemperature = 300f,
-                Displacement = GasDisplacement.Displace
-            }));
+            Assert.Throws<ArgumentException>(() => kernel.EditVoxelBox(
+                edit with
+                {
+                    Parts = AtmosVoxelBoxParts.Temperature,
+                    VoxelTemperature = 300f,
+                    Displacement = GasDisplacement.Displace
+                }));
         });
 
         Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
@@ -553,6 +574,7 @@ public sealed class GasDisplacementTests
 
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             kernel.SetVoxelClassification(Int3.Zero, Index(1, 1, 1), VoxelClassification.RoomSolid, (GasDisplacement)2));
+
         Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
     }
 
@@ -574,18 +596,32 @@ public sealed class GasDisplacementTests
             {
                 Assert.Throws<InvalidOperationException>(() =>
                     kernel.SetVoxelClassification(Int3.Zero, 1, 1, 1, solid, displace));
+
                 Assert.Throws<InvalidOperationException>(() =>
                     kernel.SetVoxelClassification(Int3.Zero, Index(1, 1, 1), solid, displace));
+
                 Assert.Throws<InvalidOperationException>(() =>
                     kernel.SetChunkClassification(Int3.Zero, solid, displace));
+
                 Assert.Throws<InvalidOperationException>(() =>
                     kernel.SetChunkBoundaryClassification(Int3.Zero, solid, displace));
+
                 Assert.Throws<InvalidOperationException>(() =>
                     kernel.SetVoxelSetClassification([new AtmosVoxelAddress(Int3.Zero, Index(1, 1, 1))], solid, displace));
+
                 Assert.Throws<InvalidOperationException>(() =>
-                    kernel.EditVoxelBox(new EditVoxelBoxOperation(
-                        Int3.Zero, Int3.Zero, AtmosVoxelBoxParts.Classification, solid,
-                        VoxelFaces.None, 0f, 0f, 0f, [], displace)));
+                    kernel.EditVoxelBox(
+                        new EditVoxelBoxOperation(
+                            Int3.Zero,
+                            Int3.Zero,
+                            AtmosVoxelBoxParts.Classification,
+                            solid,
+                            VoxelFaces.None,
+                            0f,
+                            0f,
+                            0f,
+                            [],
+                            displace)));
             });
         }
         finally
@@ -615,8 +651,18 @@ public sealed class GasDisplacementTests
             kernel.SetVoxelSetClassification(
                 [new AtmosVoxelAddress(Int3.PosY, 0), new AtmosVoxelAddress(Int3.PosY, 1)],
                 VoxelClassification.RoomSolid);
-            kernel.EditVoxelBox(new EditVoxelBoxOperation(
-                Int3.Zero, Int3.Zero, AtmosVoxelBoxParts.Temperature, default, VoxelFaces.None, 0f, 400f, 0f, []));
+
+            kernel.EditVoxelBox(
+                new EditVoxelBoxOperation(
+                    Int3.Zero,
+                    Int3.Zero,
+                    AtmosVoxelBoxParts.Temperature,
+                    default,
+                    VoxelFaces.None,
+                    0f,
+                    400f,
+                    0f,
+                    []));
         }
         finally
         {
@@ -693,6 +739,7 @@ public sealed class GasDisplacementTests
         Assert.That(
             reversed.CaptureCheckpoint().ComputeStateHash(),
             Is.EqualTo(forward.CaptureCheckpoint().ComputeStateHash()));
+
         AssertConserved(before, forward);
     }
 
@@ -712,9 +759,18 @@ public sealed class GasDisplacementTests
             voxels.Add(new AtmosVoxelAddress(x < Size ? Int3.Zero : Int3.PosX, Index(x % Size, y, z)));
 
         set.SetVoxelSetClassification(voxels, VoxelClassification.RoomSolid, GasDisplacement.Displace);
-        box.EditVoxelBox(new EditVoxelBoxOperation(
-            new Int3(2, 1, 1), new Int3(5, 2, 2), AtmosVoxelBoxParts.Classification, VoxelClassification.RoomSolid,
-            VoxelFaces.None, 0f, 0f, 0f, [], GasDisplacement.Displace));
+        box.EditVoxelBox(
+            new EditVoxelBoxOperation(
+                new Int3(2, 1, 1),
+                new Int3(5, 2, 2),
+                AtmosVoxelBoxParts.Classification,
+                VoxelClassification.RoomSolid,
+                VoxelFaces.None,
+                0f,
+                0f,
+                0f,
+                [],
+                GasDisplacement.Displace));
 
         Assert.That(set.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(box.CaptureCheckpoint().ComputeStateHash()));
     }
@@ -724,7 +780,9 @@ public sealed class GasDisplacementTests
     // AtmosChunk.SetChunkToVacuum. The per-voxel clear skips fixed-length fields, so a voxel set over the same chunk
     // kept it until the set took the whole-chunk path.
     private static readonly ChunkFieldDescriptor<int> ChunkWideVacuumField = ChunkFieldRegistry.Register<int>(
-        $"{typeof(GasDisplacementTests).FullName}/chunk-wide-vacuum", captureForRollback: true, length: 2,
+        $"{typeof(GasDisplacementTests).FullName}/chunk-wide-vacuum",
+        captureForRollback: true,
+        length: 2,
         clearOnVacuum: true);
 
     [TestCase(GasDisplacement.Delete)]
@@ -746,9 +804,18 @@ public sealed class GasDisplacementTests
             voxels.Add(new AtmosVoxelAddress(Int3.Zero, (ushort)index));
 
         set.SetVoxelSetClassification(voxels, VoxelClassification.RoomSolid, displacement);
-        box.EditVoxelBox(new EditVoxelBoxOperation(
-            Int3.Zero, new Int3(Size - 1, Size - 1, Size - 1), AtmosVoxelBoxParts.Classification,
-            VoxelClassification.RoomSolid, VoxelFaces.None, 0f, 0f, 0f, [], displacement));
+        box.EditVoxelBox(
+            new EditVoxelBoxOperation(
+                Int3.Zero,
+                new Int3(Size - 1, Size - 1, Size - 1),
+                AtmosVoxelBoxParts.Classification,
+                VoxelClassification.RoomSolid,
+                VoxelFaces.None,
+                0f,
+                0f,
+                0f,
+                [],
+                displacement));
 
         Assert.Multiple(() =>
         {
@@ -775,9 +842,11 @@ public sealed class GasDisplacementTests
         {
             Assert.Throws<ArgumentException>(() =>
                 kernel.SetVoxelSetClassification(voxels, VoxelClassification.RoomSolid, GasDisplacement.Displace));
+
             Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
             Assert.Throws<ArgumentException>(() =>
                 Encode(new SetVoxelSetClassificationOperation(voxels, VoxelClassification.RoomSolid)));
+
             Assert.That(
                 SetVoxelSetClassificationOperation.CountChunks(voxels[..^1]),
                 Is.EqualTo(SetVoxelSetClassificationOperation.MaxChunkCount));
@@ -788,7 +857,10 @@ public sealed class GasDisplacementTests
     public void VoxelSet_RecordsAndDecodesAReadOnlyVoxelList()
     {
         var operation = new SetVoxelSetClassificationOperation(
-            [.. SpreadSet.Order()], VoxelClassification.RoomSolid, GasDisplacement.Displace);
+            [.. SpreadSet.Order()],
+            VoxelClassification.RoomSolid,
+            GasDisplacement.Displace);
+
         var decoded = (SetVoxelSetClassificationOperation)RoundTrip(operation);
         Assert.That(decoded.Voxels, Is.Not.InstanceOf<AtmosVoxelAddress[]>());
     }
@@ -803,7 +875,10 @@ public sealed class GasDisplacementTests
 
         direct.SetVoxelSetClassification(SpreadSet, VoxelClassification.RoomSolid, GasDisplacement.Displace);
         var operation = new SetVoxelSetClassificationOperation(
-            [.. SpreadSet.Order()], VoxelClassification.RoomSolid, GasDisplacement.Displace);
+            [.. SpreadSet.Order()],
+            VoxelClassification.RoomSolid,
+            GasDisplacement.Displace);
+
         var decoded = (SetVoxelSetClassificationOperation)RoundTrip(operation);
         replayed.ApplyRecordedOperation(decoded);
 
@@ -828,17 +903,18 @@ public sealed class GasDisplacementTests
         AtmosVoxelAddress second = new(Int3.Zero, 5);
         Assert.Multiple(() =>
         {
-            Assert.Throws<ArgumentException>(() => Encode(new SetVoxelSetClassificationOperation(
-                [second, first], VoxelClassification.RoomSolid)));
-            Assert.Throws<ArgumentException>(() => Encode(new SetVoxelSetClassificationOperation(
-                [first, first], VoxelClassification.RoomSolid)));
+            Assert.Throws<ArgumentException>(() =>
+                Encode(new SetVoxelSetClassificationOperation([second, first], VoxelClassification.RoomSolid)));
+
+            Assert.Throws<ArgumentException>(() =>
+                Encode(new SetVoxelSetClassificationOperation([first, first], VoxelClassification.RoomSolid)));
         });
 
         byte[] swappedVoxels = Encode(new SetVoxelSetClassificationOperation([first, second], VoxelClassification.RoomSolid));
         (swappedVoxels[^4], swappedVoxels[^2]) = (swappedVoxels[^2], swappedVoxels[^4]);
 
         using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
         {
             writer.Write(VoxelClassification.RoomSolid);
             writer.Write((byte)GasDisplacement.Delete);
@@ -870,11 +946,18 @@ public sealed class GasDisplacementTests
         Assert.Multiple(() =>
         {
             Assert.Throws<KeyNotFoundException>(() => kernel.SetVoxelSetClassification(
-                [open, new AtmosVoxelAddress(new Int3(5, 5, 5), 0)], VoxelClassification.RoomSolid, GasDisplacement.Displace));
+                [open, new AtmosVoxelAddress(new Int3(5, 5, 5), 0)],
+                VoxelClassification.RoomSolid,
+                GasDisplacement.Displace));
+
             Assert.Throws<ArgumentOutOfRangeException>(() => kernel.SetVoxelSetClassification(
-                [open, new AtmosVoxelAddress(Int3.PosX, Size * Size * Size)], VoxelClassification.RoomSolid));
+                [open, new AtmosVoxelAddress(Int3.PosX, Size * Size * Size)],
+                VoxelClassification.RoomSolid));
+
             Assert.Throws<ArgumentOutOfRangeException>(() => kernel.SetVoxelSetClassification(
-                [open], VoxelClassification.RoomSolid, (GasDisplacement)2));
+                [open],
+                VoxelClassification.RoomSolid,
+                (GasDisplacement)2));
         });
 
         Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
@@ -910,7 +993,15 @@ public sealed class GasDisplacementTests
     public void BoxCodec_RefusesADisplacementWithoutTheClassificationPart()
     {
         var edit = new EditVoxelBoxOperation(
-            Int3.Zero, new Int3(1, 1, 1), AtmosVoxelBoxParts.Temperature, default, VoxelFaces.None, 0f, 300f, 0f, [],
+            Int3.Zero,
+            new Int3(1, 1, 1),
+            AtmosVoxelBoxParts.Temperature,
+            default,
+            VoxelFaces.None,
+            0f,
+            300f,
+            0f,
+            [],
             GasDisplacement.Displace);
 
         Assert.Throws<ArgumentException>(() => Encode(edit));

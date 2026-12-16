@@ -15,13 +15,13 @@ internal static class SolverDependencyEmitter
     public static string Emit(SolverDependencyTypeModel type)
     {
         EquatableArray<SolverDependencyPropertyModel> members = type.Members;
-        DependencyHookModel hook = type.Hook;
+        var hook = type.Hook;
         var writer = new CodeWriter();
         writer.Header();
         writer.OpenNamespace(type.Type);
         writer.OpenTypeChain(type.Type, hook.IsOverride ? "" : " : " + InterfaceType);
 
-        foreach (SolverDependencyPropertyModel model in members)
+        foreach (var model in members)
         {
             string initializer = model.PropertyTypeIsAnnotated ? "" : " = null!";
             writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -30,7 +30,7 @@ internal static class SolverDependencyEmitter
             writer.Line();
         }
 
-        foreach (SolverDependencyPropertyModel model in members)
+        foreach (var model in members)
         {
             string modifiers = model.PropertyModifiers.Length > 0 ? model.PropertyModifiers + " " : "";
             writer.Line(
@@ -80,7 +80,7 @@ internal static class SolverDependencyEmitter
         if (hook.CallsBase)
             writer.Line("base.InjectSolverDependencies(resolver);");
 
-        foreach (SolverDependencyPropertyModel model in members)
+        foreach (var model in members)
             writer.Line(FieldName(model) + " = " + ResolveExpression(model) + ";");
 
         writer.Close();

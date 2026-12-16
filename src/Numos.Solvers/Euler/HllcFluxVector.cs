@@ -85,15 +85,14 @@ internal readonly struct HllcLaneFlux
 internal static class HllcFluxVector
 {
     /// <summary>
-    ///     Number of faces in one vector.
-    /// </summary>
-    internal static int Width => Vector<float>.Count;
-
-    /// <summary>
     ///     Whether the lane kernel runs on vector hardware. When it is <see langword="false" /> the sweep keeps every
     ///     face on the scalar solver. Tests set it to compare both paths.
     /// </summary>
     internal static bool Enabled = Vector.IsHardwareAccelerated && Vector<float>.Count >= 4;
+    /// <summary>
+    ///     Number of faces in one vector.
+    /// </summary>
+    internal static int Width => Vector<float>.Count;
 
     /// <summary>
     ///     Solves one face per lane.
@@ -108,15 +107,14 @@ internal static class HllcFluxVector
         Vector<int> bothVacuum = Vector.Equals(left.Density, zero) & Vector.Equals(right.Density, zero);
 
         // EstimateWaves.
-        Vector<MetrePerSecond> leftSpeed = Vector.Min(
-            left.NormalVelocity - left.SoundSpeed, right.NormalVelocity - right.SoundSpeed);
-        Vector<MetrePerSecond> rightSpeed = Vector.Max(
-            left.NormalVelocity + left.SoundSpeed, right.NormalVelocity + right.SoundSpeed);
+        Vector<MetrePerSecond> leftSpeed = Vector.Min(left.NormalVelocity - left.SoundSpeed, right.NormalVelocity - right.SoundSpeed);
+        Vector<MetrePerSecond> rightSpeed = Vector.Max(left.NormalVelocity + left.SoundSpeed, right.NormalVelocity + right.SoundSpeed);
         Vector<KilogramPerSquareMetreSecond> a = left.Density * (leftSpeed - left.NormalVelocity);
         Vector<KilogramPerSquareMetreSecond> b = right.Density * (rightSpeed - right.NormalVelocity);
         Vector<KilogramPerSquareMetreSecond> impedanceGap = a - b;
         Vector<MetrePerSecond> contactQuotient =
             ((right.Pressure - left.Pressure) + (a * left.NormalVelocity - b * right.NormalVelocity)) / impedanceGap;
+
         Vector<MetrePerSecond> contactSpeed =
             Vector.ConditionalSelect(Vector.Equals(impedanceGap, zero), zero, contactQuotient);
 
@@ -126,6 +124,7 @@ internal static class HllcFluxVector
         Vector<Pascal> centredPressure =
             half * (left.Pressure + right.Pressure) +
             half * impedanceWeight * (left.Pressure - right.Pressure);
+
         Vector<Pascal> jumpPressure = a * b * (right.NormalVelocity - left.NormalVelocity) / (b - a);
         Vector<Pascal> starPressure =
             Vector.ConditionalSelect(Vector.Equals(a, b), zero, centredPressure + jumpPressure);
@@ -139,13 +138,17 @@ internal static class HllcFluxVector
         Vector<KilogramPerCubicMetre> pDensity = Vector.ConditionalSelect(physicalLeft, left.Density, right.Density);
         Vector<MetrePerSecond> pNormalVelocity =
             Vector.ConditionalSelect(physicalLeft, left.NormalVelocity, right.NormalVelocity);
+
         Vector<MetrePerSecond> pTangential1 =
             Vector.ConditionalSelect(physicalLeft, left.TangentialVelocity1, right.TangentialVelocity1);
+
         Vector<MetrePerSecond> pTangential2 =
             Vector.ConditionalSelect(physicalLeft, left.TangentialVelocity2, right.TangentialVelocity2);
+
         Vector<Pascal> pPressure = Vector.ConditionalSelect(physicalLeft, left.Pressure, right.Pressure);
         Vector<JoulePerCubicMetre> pEnergyDensity =
             Vector.ConditionalSelect(physicalLeft, left.EnergyDensity, right.EnergyDensity);
+
         Vector<KilogramPerSquareMetreSecond> physicalMass = pDensity * pNormalVelocity;
         Vector<Pascal> physicalNormal = physicalMass * pNormalVelocity + pPressure;
         Vector<Pascal> physicalTangential1 = physicalMass * pTangential1;
@@ -156,29 +159,41 @@ internal static class HllcFluxVector
         Vector<KilogramPerCubicMetre> sDensity = Vector.ConditionalSelect(starLeft, left.Density, right.Density);
         Vector<MetrePerSecond> sNormalVelocity =
             Vector.ConditionalSelect(starLeft, left.NormalVelocity, right.NormalVelocity);
+
         Vector<MetrePerSecond> sTangential1 =
             Vector.ConditionalSelect(starLeft, left.TangentialVelocity1, right.TangentialVelocity1);
+
         Vector<MetrePerSecond> sTangential2 =
             Vector.ConditionalSelect(starLeft, left.TangentialVelocity2, right.TangentialVelocity2);
+
         Vector<Pascal> sPressure = Vector.ConditionalSelect(starLeft, left.Pressure, right.Pressure);
         Vector<JoulePerCubicMetre> sEnergyDensity =
             Vector.ConditionalSelect(starLeft, left.EnergyDensity, right.EnergyDensity);
+
         Vector<MetrePerSecond> outerSpeed = Vector.ConditionalSelect(starLeft, leftSpeed, rightSpeed);
         Vector<KilogramPerSquareMetreSecond> starMassFlux = sDensity * sNormalVelocity;
         Vector<MetrePerSecond> gap = outerSpeed - contactSpeed;
         Vector<KilogramPerSquareMetreSecond> starMass = contactSpeed * (outerSpeed * sDensity - starMassFlux) / gap;
         Vector<Pascal> starNormal = starPressure +
-                                   contactSpeed *
-                                   (outerSpeed * starMassFlux - (starMassFlux * sNormalVelocity + sPressure) +
-                                    starPressure) / gap;
+                                    contactSpeed *
+                                    (outerSpeed * starMassFlux -
+                                     (starMassFlux * sNormalVelocity + sPressure) +
+                                     starPressure) /
+                                    gap;
+
         Vector<Pascal> starTangential1 = contactSpeed *
-                                        (outerSpeed * (sDensity * sTangential1) - starMassFlux * sTangential1) / gap;
+                                         (outerSpeed * (sDensity * sTangential1) - starMassFlux * sTangential1) /
+                                         gap;
+
         Vector<Pascal> starTangential2 = contactSpeed *
-                                        (outerSpeed * (sDensity * sTangential2) - starMassFlux * sTangential2) / gap;
+                                         (outerSpeed * (sDensity * sTangential2) - starMassFlux * sTangential2) /
+                                         gap;
+
         Vector<WattPerSquareMetre> starEnergy = contactSpeed *
-                                   (outerSpeed * sEnergyDensity -
-                                    sNormalVelocity * (sEnergyDensity + sPressure) +
-                                    outerSpeed * starPressure) / gap;
+                                                (outerSpeed * sEnergyDensity -
+                                                 sNormalVelocity * (sEnergyDensity + sPressure) +
+                                                 outerSpeed * starPressure) /
+                                                gap;
 
         Vector<int> physical = physicalLeft | physicalRight;
         Vector<KilogramPerSquareMetreSecond> mass = Vector.ConditionalSelect(physical, physicalMass, starMass);
@@ -188,10 +203,11 @@ internal static class HllcFluxVector
         Vector<WattPerSquareMetre> energy = Vector.ConditionalSelect(physical, physicalEnergy, starEnergy);
 
         Vector<int> upwindIsLeft = physicalLeft | Vector.AndNot(starLeft, physicalRight);
-        Vector<PerKilogram> upwindInverseMass = Vector.ConditionalSelect(
-            upwindIsLeft, left.InverseMass, right.InverseMass);
+        Vector<PerKilogram> upwindInverseMass = Vector.ConditionalSelect(upwindIsLeft, left.InverseMass, right.InverseMass);
         Vector<PerSquareMetreSecond> speciesWeight = Vector.ConditionalSelect(
-            Vector.Equals(mass, zero), zero, mass * upwindInverseMass);
+            Vector.Equals(mass, zero),
+            zero,
+            mass * upwindInverseMass);
 
         // A vacuum on both sides has no flux, and the left cell is the upwind one.
         Vector<float> keepBits = Vector.AsVectorSingle(~bothVacuum);

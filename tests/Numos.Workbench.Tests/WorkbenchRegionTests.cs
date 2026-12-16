@@ -1,6 +1,7 @@
 using System.Numerics;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
 
@@ -104,7 +105,7 @@ public sealed class WorkbenchRegionTests
             new VoxelBox(new Int3(0, 0, 0), new Int3(3, 1, 0)),
             new RegionEdit(true, 1, false, 300f, [new RegionGas(0, 1f)]));
 
-        var added = session.Log.Snapshot().Skip(before).ToArray();
+        WorkbenchLogEntry[] added = session.Log.Snapshot().Skip(before).ToArray();
         Assert.Multiple(() =>
         {
             Assert.That(added, Has.Length.EqualTo(1));
@@ -124,7 +125,7 @@ public sealed class WorkbenchRegionTests
             new VoxelBox(new Int3(0, 0, 0), new Int3(7, 1, 0)),
             new RegionEdit(false, 1, true, 300f, [new RegionGas(0, 1f)], null, new Vector3(2f, 0f, 0f)));
 
-        var added = session.Timeline.Operations.Skip(before).ToArray();
+        AtmosWorldRecordedOperation[] added = session.Timeline.Operations.Skip(before).ToArray();
         Assert.Multiple(() =>
         {
             Assert.That(result.VoxelsEdited, Is.EqualTo(16));
@@ -135,13 +136,16 @@ public sealed class WorkbenchRegionTests
                 Is.InstanceOf<EditVoxelBoxOperation>());
 
             // Each chunk gets a wake and one write per momentum axis.
-            Assert.That(added.Skip(1).Select(static op => ((AtmosWorldSimulationOperation)op.Operation).Operation.Code),
-                Is.EqualTo(Enumerable.Repeat(
-                    new[]
-                    {
-                        AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField,
-                        AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField
-                    }, 2).SelectMany(static codes => codes)));
+            Assert.That(
+                added.Skip(1).Select(static op => ((AtmosWorldSimulationOperation)op.Operation).Operation.Code),
+                Is.EqualTo(
+                    Enumerable.Repeat(
+                        new[]
+                        {
+                            AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField,
+                            AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField
+                        },
+                        2).SelectMany(static codes => codes)));
         });
     }
 
@@ -240,11 +244,12 @@ public sealed class WorkbenchRegionTests
     public void FieldRegistry_AcceptsCustomFieldsAndUnknownNamesThrow()
     {
         using var session = CreateSession();
-        session.Fields.Register(new WorkbenchField(
-            "answer",
-            "",
-            Numos.CoreSim.Datatypes.Snapshots.AtmosChunkSnapshotFields.None,
-            static (in snapshot, index) => 42f));
+        session.Fields.Register(
+            new WorkbenchField(
+                "answer",
+                "",
+                AtmosChunkSnapshotFields.None,
+                static (in snapshot, index) => 42f));
 
         session.AddChunk(new Int3(0, 0, 0), 1);
         float[] values = session.SampleVoxels([new Int3(0, 0, 0)], ["ANSWER"]);

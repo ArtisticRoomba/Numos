@@ -1,4 +1,5 @@
 # Using Numos
+
 Start with `Numos.API`. It is the supported facade around the simulator. It gives you handles, validated operations, and
 detached snapshots instead of direct access to the kernel's mutable data. Numos has no engine dependencies. An
 integration maps your world onto chunks and drives ticks from your game loop.
@@ -8,6 +9,7 @@ integration maps your world onto chunks and drives ticks from your game loop.
 > `0.x` API surface will keep changing.
 
 ## Packages
+
 Numos has two independently versioned package families:
 
 - The CoreSim family contains `Numos.Maths`, `Numos.Collections`, `Numos.CoreSim`, `Numos.API`, `Numos.API.Dangerous`,
@@ -97,6 +99,7 @@ Built-in stages are catalog stages, the same as a mod's `[AtmosSolver]` stages. 
 `[SolverDependency]` members find them, and you can remove one during recording.
 
 ## Creating a simulation
+
 An `AtmosSimulation` owns its registered chunks and the buffers its solver uses. Dispose it when the game world or
 simulation session ends. The constructor takes fixed chunk dimensions, and every chunk in the simulation has those
 dimensions.
@@ -342,7 +345,8 @@ refills the dips the reset leaves by compression and the air around the object h
 
 The calls throw `InvalidOperationException` inside a tick and on a solid or void voxel. They throw
 `ArgumentOutOfRangeException` on a volume that is not finite, and the move also on a negative volume. A classification
-edit to solid or void sets the occupied volume back to 0. Each change wakes the chunk. Euler flow skips a furnished room at
+edit to solid or void sets the occupied volume back to 0. Each change wakes the chunk. Euler flow skips a furnished room
+at
 rest as it skips an empty one. The
 [technical documentation](atmospherics_technical_documentation.md#38-occupied-volume) gives the temperature and
 pressure rules of each mode and the cost.
@@ -418,7 +422,8 @@ it. A new link wakes the chunks at both ends, so a sleeping peer cannot hide a p
 atmospheric connection.
 
 The default `explicit-gas-transport` and `explicit-thermal-transport` stages handle every active edge with the
-matching flag. Both stages are ordinary pipeline stages. `world.Solvers.SetEnabled` can turn either one off world-wide. A link can
+matching flag. Both stages are ordinary pipeline stages. `world.Solvers.SetEnabled` can turn either one off world-wide.
+A link can
 also carry a host-defined flag bit beyond `GasTransport` and `ThermalTransport`, so that only a host-registered
 solver's selector picks it up. See
 [Extending portal and dock transport](atmospherics_technical_documentation.md#extending-portal-and-dock-transport)
@@ -788,7 +793,8 @@ simulation.IgniteVoxel(chunk, voxel, temperature: 1500f, volume: 0.01f);
 ```
 
 `IgniteVoxel` is an extension method. It wakes the chunk, and the source lasts one gas-reactions pass, so a torch
-calls it before every pass. The stage keeps each voxel's flame fraction and flame temperature in the `ReactionIgnition` chunk
+calls it before every pass. The stage keeps each voxel's flame fraction and flame temperature in the `ReactionIgnition`
+chunk
 component. Host code
 reads them with `simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.Percent, out var percents)`. A chunk that
 goes to sleep and a voxel that turns to vacuum lose their flame state.
@@ -877,7 +883,8 @@ restore matches the live run.
 A component with only scratch fields stays present through a restore, and its fields start at zero again. For such a
 component, `TryGetFire` can allocate, because it creates any scratch storage the chunk lacks.
 
-`chunk.HasFire` gives the same answer as `TryGetFire` without the view. To visit only the chunks that have the component, enumerate `WithFire()`:
+`chunk.HasFire` gives the same answer as `TryGetFire` without the view. To visit only the chunks that have the
+component, enumerate `WithFire()`:
 
 ```csharp
 foreach (var (chunk, fire) in context.Chunks(simulation).WithFire())
@@ -985,13 +992,13 @@ A writer has three steps:
 
 Pick the commit call by what happened to the gas:
 
-| What happened                                                  | Call                                       | Energy argument                         |
-|----------------------------------------------------------------|--------------------------------------------|-----------------------------------------|
-| Gas arrived or left: diffusion, a scrubber, a burn             | `Apply` on a range, `ApplyVoxel` on a voxel | `ΔE′`, relative to the voxel's temperature |
-| Gases reacted inside the voxel                                 | `React`                                    | the reaction heat `Q`                   |
-| Heat moved and the moles stayed                                | `ApplyHeat`                                | the heat                                |
-| The stage computed the whole new state in its own buffers      | `SetState`                                 | the internal energy `U`                 |
-| The voxel must hold no gas                                     | `ClearToVacuum`                            | none                                    |
+| What happened                                             | Call                                        | Energy argument                            |
+|-----------------------------------------------------------|---------------------------------------------|--------------------------------------------|
+| Gas arrived or left: diffusion, a scrubber, a burn        | `Apply` on a range, `ApplyVoxel` on a voxel | `ΔE′`, relative to the voxel's temperature |
+| Gases reacted inside the voxel                            | `React`                                     | the reaction heat `Q`                      |
+| Heat moved and the moles stayed                           | `ApplyHeat`                                 | the heat                                   |
+| The stage computed the whole new state in its own buffers | `SetState`                                  | the internal energy `U`                    |
+| The voxel must hold no gas                                | `ClearToVacuum`                             | none                                       |
 
 Every energy is in joules, as a `double`. The `FireMod` example ([examples/FireSolver](../examples/FireSolver)) is the
 reference for a small stage. A burn there consumes `n` moles of oxidizer and releases `n · ΔH` of heat, in one call:
@@ -1575,14 +1582,14 @@ The attribute is the solver's identity. The name goes into checkpoints and repla
 name, with your mod as the prefix. `Add<T>` can override the placement and the rate with its `before`, `after`, and
 `interval` arguments:
 
-| Setting | Meaning |
-|---|---|
-| `After`, `Before` | The stage the new stage runs right after or before. Without either, `Add` places it by a layout (see below). |
-| `RunsPerSecond` | Converted to an interval at the world's tick rate, like the built-in stages. |
-| `Interval` | A fixed interval in ticks. Set this or `RunsPerSecond`, not both. With neither, the stage runs every tick and the build warns (`NUMOSSOLVER017`). |
-| `Neighbors` | What `context.Topology` holds: `None` (the default), `Cartesian`, `ExplicitLinks`, or `All`. |
-| `SharesIntervalWith` | The stage that hands data to this one within a tick. Numos does not enforce it, but tools warn when the two intervals differ. |
-| `Configurations` | The keys of every solver configuration the stage reads, main one first. Tools show those configurations with the stage, in this order. Several stages can name one key, and Numos does not check that a key is registered. A blank or repeated key fails the build (`NUMOSSOLVER022`). |
+| Setting              | Meaning                                                                                                                                                                                                                                                                                |
+|----------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `After`, `Before`    | The stage the new stage runs right after or before. Without either, `Add` places it by a layout (see below).                                                                                                                                                                           |
+| `RunsPerSecond`      | Converted to an interval at the world's tick rate, like the built-in stages.                                                                                                                                                                                                           |
+| `Interval`           | A fixed interval in ticks. Set this or `RunsPerSecond`, not both. With neither, the stage runs every tick and the build warns (`NUMOSSOLVER017`).                                                                                                                                      |
+| `Neighbors`          | What `context.Topology` holds: `None` (the default), `Cartesian`, `ExplicitLinks`, or `All`.                                                                                                                                                                                           |
+| `SharesIntervalWith` | The stage that hands data to this one within a tick. Numos does not enforce it, but tools warn when the two intervals differ.                                                                                                                                                          |
+| `Configurations`     | The keys of every solver configuration the stage reads, main one first. Tools show those configurations with the stage, in this order. Several stages can name one key, and Numos does not check that a key is registered. A blank or repeated key fails the build (`NUMOSSOLVER022`). |
 
 Without `After` or `Before`, `Add` places the stage where a registered layout puts it, trying the world's own layout
 first. So `thermodynamics` goes back where it was when you remove it and add it again by name. A stage that no layout
@@ -1602,7 +1609,8 @@ A catalog stage belongs to its world. The world creates one instance per stage n
 returns stays valid until the world is disposed. The world then disposes the instance if it is `IDisposable`. Removing
 the stage does not dispose it, and a later `Add<T>`, layout, restore, or replay puts the same instance back with its
 state reset (see the field kinds below). A constructor that sets a `GasProperties` member must name a gas in the
-world's registry, or the checkpoint's registry for a restore. Otherwise the call throws `InvalidDataException`. `Add<T>`,
+world's registry, or the checkpoint's registry for a restore. Otherwise the call throws `InvalidDataException`.
+`Add<T>`,
 `Remove<T>`, and `Unregister` of a catalog stage work while recording, because replay can add and remove the stage the
 same way.
 
@@ -1868,7 +1876,8 @@ if (random.NextSingle() < SpreadChance)
 
 The sequence depends only on `AtmosConfig.RandomSeed`, the tick, the stage's name, and the stream. A replay, a restored
 world, and a second world with the same seed all draw the same numbers. Give each independent draw its own stream. A
-voxel index or a decision number works. Two calls with the same stream in one tick and stage return the same numbers. The call never locks, so
+voxel index or a decision number works. Two calls with the same stream in one tick and stage return the same numbers.
+The call never locks, so
 `Parallel.For` workers can draw per voxel. The result does not depend on which thread runs which voxel.
 
 `AtmosRandom` has `NextUInt64`, `NextUInt32`, `NextInt32(exclusiveMax)`, `NextSingle`, `NextDouble`, and
@@ -1881,7 +1890,8 @@ A worker thread that a stage starts must not call world or simulation members. T
 all stages finish, so the worker waits for a tick that waits for the worker. Workers can read the context (`Config`,
 `TickCount`, `DeltaTime`, `ElapsedTicks`, `Interval`, `Topology`, `Simulations`, chunk and mixture views, `Random`),
 `World.Config`, `simulation.Config`, and `World.Services` lookups, which never lock. Mutations and `GetSolverData` (see
-[Share a `SolverDataKey`](#share-a-solverdatakey)) belong on the callback thread. A configuration change made from the callback applies when the tick ends.
+[Share a `SolverDataKey`](#share-a-solverdatakey)) belong on the callback thread. A configuration change made from the
+callback applies when the tick ends.
 
 `AtmosParallel.Run` runs a phase on the scheduler that the built-in stages use. Prefer it to `Parallel.For` in a custom
 stage. A steady-state phase allocates nothing. `AtmosParallel.WorkerCount` gives its worker limit, which is the
@@ -2244,7 +2254,8 @@ always sees the tick-start configuration through `simulation.Config`.
 The gas law needs no cache of your own. `simulation.Config.MolarHeatCapacitiesAtConstantVolume` is a span of the `Cv`
 of each registered gas, indexed by gas ID. The snapshot builds it once, so a read in a voxel loop costs no registry
 lookup. `simulation.Config.CalculatePressure(moles, temperature)` validates the temperature and applies `P = nRT/V`
-as the built-in stages do, so it matches the pressure they store. A mixture cell has its own volume, so pass its `R / V` to the three-argument overload.
+as the built-in stages do, so it matches the pressure they store. A mixture cell has its own volume, so pass its `R / V`
+to the three-argument overload.
 
 ```csharp
 AtmosConfigSnapshot config = simulation.Config;
@@ -2257,6 +2268,7 @@ The span ends at the last registered gas. For a gas ID that can lie outside the 
 `GetMolarHeatCapacityAtConstantVolume(gasId)`, which falls back to `DefaultMolarHeatCapacityAtConstantVolume`.
 
 ## Reading simulation state with snapshots
+
 The facade returns detached snapshots for presentation, networking, and gameplay decisions. You can keep a snapshot
 after the call, but it is not live. Request another snapshot when a consumer needs newer state.
 
@@ -2335,6 +2347,7 @@ var result = simulation.EditVoxelBox(
 ```
 
 ## Using the viewer
+
 `Numos.Viewer` is the optional desktop viewer, built with raylib and ImGui. Use it to watch a simulation, edit voxels
 and the solver pipeline by hand, and step through a replay file. It draws temperature, pressure, gas composition,
 velocity, density, schlieren, voxel classification, and permeability.

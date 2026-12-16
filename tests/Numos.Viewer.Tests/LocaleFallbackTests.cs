@@ -24,7 +24,7 @@ public sealed class LocaleFallbackTests
 
     private static FluentBundle Build(string culture, string source)
     {
-        (var bundle, var errors) = LinguiniBuilder.Builder()
+        var (bundle, errors) = LinguiniBuilder.Builder()
             .CultureInfo(CultureInfo.GetCultureInfo(culture))
             .AddResource(source, culture + ".ftl")
             .Build();

@@ -18,7 +18,7 @@ internal enum ConfigLabelKind
     /// <summary>
     ///     A gas component, with the prefix `gas-component-`.
     /// </summary>
-    GasComponent,
+    GasComponent
 }
 
 /// <summary>
@@ -158,7 +158,7 @@ internal static class ConfigLabels
             ({ } lowText, { } highText) => Locale.GetString("config-range-between", ("low", lowText), ("high", highText)),
             ({ } only, null) => only,
             (null, { } only) => only,
-            _ => Locale.GetString("config-range-finite"),
+            _ => Locale.GetString("config-range-finite")
         };
     }
 
@@ -187,8 +187,10 @@ internal static class ConfigLabels
         double number = Convert.ToDouble(parsed, CultureInfo.InvariantCulture);
         bool belowMinimum = member.Minimum is { } minimum &&
                             (member.MinimumIsExclusive ? !(number > minimum) : !(number >= minimum));
+
         bool aboveMaximum = member.Maximum is { } maximum &&
                             (member.MaximumIsExclusive ? !(number < maximum) : !(number <= maximum));
+
         if (!belowMinimum && !aboveMaximum)
             return null;
 

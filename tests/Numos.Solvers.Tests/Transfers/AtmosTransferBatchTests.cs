@@ -1,9 +1,8 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.Testing;
 using Numos.Maths;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Transfers;
 
@@ -20,14 +19,14 @@ public sealed class AtmosTransferBatchTests
     public void Moves_KeepEveryGasAndTheEnergyAcrossChunksSimulationsAndPages()
     {
         using var world = CreateWorld(out var first, out var second, out var mixture);
-        Totals before = Measure(world, first, second, mixture);
-        TransferPlan plan = TransferPlan.Random(seed: 7, recordsPerLane: 120, conductShare: 0.0, vents: false);
+        var before = Measure(world, first, second, mixture);
+        var plan = TransferPlan.Random(7, 120, 0.0, false);
         AtmosCommitDiagnostics result = default;
         world.Solvers.Register(StageName, context => result = RunDirect(context, first, second, mixture, plan));
 
         world.Tick();
 
-        Totals after = Measure(world, first, second, mixture);
+        var after = Measure(world, first, second, mixture);
         using (Assert.EnterMultipleScope())
         {
             for (int gas = 0; gas < Totals.GasCount; gas++)
@@ -43,15 +42,15 @@ public sealed class AtmosTransferBatchTests
     public void Conducts_KeepTheEnergyAndEveryMoleBit()
     {
         using var world = CreateWorld(out var first, out var second, out var mixture);
-        Totals before = Measure(world, first, second, mixture);
+        var before = Measure(world, first, second, mixture);
         float[] molesBefore = MoleBits(first, second);
         float[] temperaturesBefore = Temperatures(first, second);
-        TransferPlan plan = TransferPlan.Random(seed: 11, recordsPerLane: 80, conductShare: 1.0);
+        var plan = TransferPlan.Random(11, 80, 1.0);
         world.Solvers.Register(StageName, context => RunDirect(context, first, second, mixture, plan));
 
         world.Tick();
 
-        Totals after = Measure(world, first, second, mixture);
+        var after = Measure(world, first, second, mixture);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(MoleBits(first, second), Is.EqualTo(molesBefore));
@@ -68,8 +67,8 @@ public sealed class AtmosTransferBatchTests
         // order and take appends from a Parallel.For, so neither the open order nor the append thread can leak in.
         // The plan conducts heat out of cells that its moves nearly drain, so commits clamp at 0 K. Checked mode is
         // off, so the clamps count instead of throwing, and they must count the same for every worker count.
-        TransferPlan plan = TransferPlan.Random(seed: 3, recordsPerLane: 200, conductShare: 0.2);
-        AtmosWorldStateHash[] hashes = new AtmosWorldStateHash[3];
+        var plan = TransferPlan.Random(3, 200, 0.2);
+        var hashes = new AtmosWorldStateHash[3];
         int[] workers = [1, 2, 8];
         for (int run = 0; run < workers.Length; run++)
         {
@@ -96,7 +95,7 @@ public sealed class AtmosTransferBatchTests
         // buckets. Thus the two paths must sum each cell's debits, nets, and heat in the same order. The mixture page
         // lacks gas 1 and gets it from a credit, so its channels are out of gas order. The direct path thus copies its
         // nets into channel order.
-        TransferPlan plan = TransferPlan.Random(seed: 13, recordsPerLane: 200, conductShare: 0.2);
+        var plan = TransferPlan.Random(13, 200, 0.2);
         var hashes = new AtmosWorldStateHash[2];
         for (int run = 0; run < hashes.Length; run++)
         {
@@ -131,7 +130,7 @@ public sealed class AtmosTransferBatchTests
         var pairs = new (int From, int To, float[] Moles)[150];
         for (int index = 0; index < pairs.Length; index++)
         {
-            var moles = new float[gasCount];
+            float[] moles = new float[gasCount];
             for (int gasId = 0; gasId < gasCount; gasId++)
             {
                 double draw = random.NextDouble();
@@ -159,7 +158,7 @@ public sealed class AtmosTransferBatchTests
                 context =>
                 {
                     AtmosTransferCell[] cells = Cells(context, first, second, mixture);
-                    AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                    var transfers = context.BeginTransfers(AtmosOverdraw.Share);
                     foreach ((int from, int to, float[] moles) in pairs)
                     {
                         if (spans)
@@ -187,7 +186,7 @@ public sealed class AtmosTransferBatchTests
     {
         // A batch with lanes takes direct conducts. They come first in batch order. Thus the batch gives the bits of a
         // direct batch that appends the conducts, then the lane records lane by lane.
-        TransferPlan plan = TransferPlan.Random(seed: 19, recordsPerLane: 120, conductShare: 0.0);
+        var plan = TransferPlan.Random(19, 120, 0.0);
         var conducts = new (int From, int To, double Heat)[40];
         var random = new Random(23);
         for (int index = 0; index < conducts.Length; index++)
@@ -208,11 +207,11 @@ public sealed class AtmosTransferBatchTests
                 context =>
                 {
                     AtmosTransferCell[] cells = Cells(context, first, second, mixture);
-                    AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                    var transfers = context.BeginTransfers(AtmosOverdraw.Share);
                     var chunkLanes = new AtmosTransferLane[FirstChunks];
                     if (lanes)
                     {
-                        AtmosSolverChunks chunks = context.Chunks(first);
+                        var chunks = context.Chunks(first);
                         for (int chunk = 0; chunk < FirstChunks; chunk++)
                             chunkLanes[chunk] = transfers.Lane(chunks[chunk]);
                     }
@@ -222,10 +221,10 @@ public sealed class AtmosTransferBatchTests
 
                     for (int chunk = 0; chunk < FirstChunks; chunk++)
                     {
-                        foreach (PlannedRecord record in plan.Lanes[chunk])
+                        foreach (var record in plan.Lanes[chunk])
                         {
-                            AtmosTransferCell from = cells[chunk * VoxelsPerChunk + record.From];
-                            AtmosTransferCell to = cells[record.Target];
+                            var from = cells[chunk * VoxelsPerChunk + record.From];
+                            var to = cells[record.Target];
                             if (lanes && record.Vent)
                                 chunkLanes[chunk].Vent(record.From, record.GasId, record.Moles);
                             else if (lanes)
@@ -251,13 +250,13 @@ public sealed class AtmosTransferBatchTests
     public void Lanes_KeepEveryGasAndTheEnergy()
     {
         using var world = CreateWorld(out var first, out var second, out var mixture);
-        Totals before = Measure(world, first, second, mixture);
-        TransferPlan plan = TransferPlan.Random(seed: 5, recordsPerLane: 200, conductShare: 0.0, vents: false);
+        var before = Measure(world, first, second, mixture);
+        var plan = TransferPlan.Random(5, 200, 0.0, false);
         world.Solvers.Register(StageName, context => RunLanes(context, first, second, mixture, plan));
 
         world.Tick();
 
-        Totals after = Measure(world, first, second, mixture);
+        var after = Measure(world, first, second, mixture);
         using (Assert.EnterMultipleScope())
         {
             for (int gas = 0; gas < Totals.GasCount; gas++)
@@ -281,15 +280,15 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
-                AtmosTransferCell from = Cell(context, first, source, sourceVoxel);
+                var transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                var from = Cell(context, first, source, sourceVoxel);
                 for (ushort target = 0; target < 3; target++)
                     transfers.Move(from, Cell(context, second, default, target), 0, 1f);
 
                 result = transfers.Apply();
             });
 
-        var targetsBefore = new float[3];
+        float[] targetsBefore = new float[3];
         for (ushort target = 0; target < 3; target++)
             targetsBefore[target] = Moles(second, default, target, 0);
 
@@ -301,8 +300,7 @@ public sealed class AtmosTransferBatchTests
         {
             for (ushort target = 0; target < 3; target++)
             {
-                Assert.That(
-                    Moles(second, default, target, 0), Is.EqualTo((float)(targetsBefore[target] + (double)share)));
+                Assert.That(Moles(second, default, target, 0), Is.EqualTo((float)(targetsBefore[target] + (double)share)));
             }
 
             Assert.That(Moles(first, source, sourceVoxel, 0), Is.EqualTo((float)(2.0 - 3.0 * share)));
@@ -326,7 +324,7 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch transfers = context.BeginTransfers(overdraw);
+                var transfers = context.BeginTransfers(overdraw);
                 transfers.Move(Cell(context, first, source, 1), Cell(context, second, default, 1), 0, 3f);
                 result = transfers.Apply();
             });
@@ -361,11 +359,11 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosSolverChunks chunks = context.Chunks(first);
-                AtmosTransferBatch transfers = context.BeginTransfers();
-                AtmosTransferLane lane1 = transfers.Lane(chunks[1]);
-                AtmosTransferLane lane0 = transfers.Lane(chunks[0]);
-                AtmosTransferCell target = Cell(context, second, default, 9);
+                var chunks = context.Chunks(first);
+                var transfers = context.BeginTransfers();
+                var lane1 = transfers.Lane(chunks[1]);
+                var lane0 = transfers.Lane(chunks[0]);
+                var target = Cell(context, second, default, 9);
                 lane1.Move(0, target, 6, 0.25f);
                 lane1.Move(0, target, 5, 0.25f);
                 lane0.Move(0, target, 7, 0.25f);
@@ -374,7 +372,7 @@ public sealed class AtmosTransferBatchTests
 
         world.Tick();
 
-        ChunkReadback view = ChunkReadback.Read(second, default);
+        var view = ChunkReadback.Read(second, default);
         int[] order = new int[view.ActiveGasCount];
         for (int column = 0; column < order.Length; column++)
             order[column] = view.GetGasChannel(column).GasId;
@@ -394,18 +392,21 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                Assert.That(context.TryGetTransferCell(mixture.CellRef, out AtmosTransferCell canister), Is.True);
-                AtmosTransferBatch transfers = context.BeginTransfers();
+                Assert.That(context.TryGetTransferCell(mixture.CellRef, out var canister), Is.True);
+                var transfers = context.BeginTransfers();
                 transfers.Move(Cell(context, first, source, 2), canister, 0, 0.5f);
                 transfers.Apply();
             });
 
         world.Tick();
 
-        AtmosConfigSnapshot config = world.Config;
+        var config = world.Config;
         float expectedMoles = mixtureMoles + 0.5f;
         float pressure = config.CalculatePressure(
-            mixture.TotalMoles, mixture.Temperature, AtmosPhysicalConstants.MolarGasConstant / mixture.Volume);
+            mixture.TotalMoles,
+            mixture.Temperature,
+            AtmosPhysicalConstants.MolarGasConstant / mixture.Volume);
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(mixture.TotalMoles, Is.EqualTo(expectedMoles).Within(1e-6f));
@@ -424,9 +425,9 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                Assert.That(context.TryGetTransferCell(mixture.CellRef, out AtmosTransferCell canister), Is.True);
-                Assert.That(context.GasMixtures.TryGetPage(mixture.CellRef, out AtmosSolverGasMixturePage page), Is.True);
-                AtmosTransferBatch transfers = context.BeginTransfers();
+                Assert.That(context.TryGetTransferCell(mixture.CellRef, out var canister), Is.True);
+                Assert.That(context.GasMixtures.TryGetPage(mixture.CellRef, out var page), Is.True);
+                var transfers = context.BeginTransfers();
                 transfers.Lane(page).Move(mixture.CellRef.LocalVoxelIndex, Cell(context, first, default, 4), 2, 0.25f);
                 transfers.Apply();
             });
@@ -444,8 +445,8 @@ public sealed class AtmosTransferBatchTests
     public void SleepingChunk_WakesForAMoveButNotForHeat()
     {
         using var world = CreateWorld(out var first, out var second, out _);
-        AtmosSimulation third = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
-        AtmosChunkHandle heated = SimSetup.CreateOpenChunk(third, Int3.Zero);
+        var third = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
+        var heated = SimSetup.CreateOpenChunk(third, Int3.Zero);
         Fill(third, heated, 0);
         second.SleepChunk(default);
         third.SleepChunk(heated);
@@ -454,11 +455,11 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch transfers = context.BeginTransfers();
-                AtmosTransferCell source = Cell(context, first, default, 3);
+                var transfers = context.BeginTransfers();
+                var source = Cell(context, first, default, 3);
                 transfers.Move(source, Cell(context, second, default, 3), 0, 0.125f);
                 transfers.Conduct(source, Cell(context, third, heated, 3), 100.0);
-                AtmosChunkVersion before = context.Chunks(third)[0].Version;
+                var before = context.Chunks(third)[0].Version;
                 transfers.Apply();
                 changedHeated = context.Chunks(third)[0].Version != before;
             });
@@ -488,13 +489,13 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosSolverChunks chunks = context.Chunks(first);
-                AtmosTransferCell from = Cell(context, first, default, 1);
-                AtmosTransferCell to = Cell(context, second, default, 1);
+                var chunks = context.Chunks(first);
+                var from = Cell(context, first, default, 1);
+                var to = Cell(context, second, default, 1);
 
-                AtmosTransferBatch withLane = context.BeginTransfers();
+                var withLane = context.BeginTransfers();
                 Expect<InvalidOperationException>(failures, "second begin", () => context.BeginTransfers());
-                AtmosTransferLane lane = withLane.Lane(chunks[0]);
+                var lane = withLane.Lane(chunks[0]);
                 Expect<InvalidOperationException>(failures, "second lane", () => withLane.Lane(chunks[0]));
                 Expect<InvalidOperationException>(failures, "direct move after lane", () => withLane.Move(from, to, 0, 0.1f));
                 Expect<ArgumentException>(failures, "default cell", () => lane.Move(1, default, 0, 0.1f));
@@ -505,10 +506,10 @@ public sealed class AtmosTransferBatchTests
                 Expect<InvalidOperationException>(failures, "second apply", () => withLane.Apply());
                 Expect<InvalidOperationException>(failures, "lane after apply", () => lane.Move(1, to, 0, 0.1f));
 
-                AtmosTransferBatch direct = context.BeginTransfers();
+                var direct = context.BeginTransfers();
                 direct.Move(from, to, 0, 0.1f);
                 Expect<InvalidOperationException>(failures, "lane after direct move", () => direct.Lane(chunks[1]));
-                AtmosChunkWriter writer = context.Chunks(second)[0].BeginWrite([]);
+                var writer = context.Chunks(second)[0].BeginWrite([]);
                 Expect<InvalidOperationException>(failures, "open writer on a target", () => direct.Apply());
                 writer.Complete();
 
@@ -540,7 +541,7 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch failing = context.BeginTransfers();
+                var failing = context.BeginTransfers();
                 failing.Conduct(Cell(context, first, default, 1), Cell(context, first, default, 2), 1e9);
                 try
                 {
@@ -551,7 +552,7 @@ public sealed class AtmosTransferBatchTests
                     caught = exception.Message;
                 }
 
-                AtmosTransferBatch transfers = context.BeginTransfers();
+                var transfers = context.BeginTransfers();
                 transfers.Move(Cell(context, first, default, 3), Cell(context, first, default, 2), 0, 0.125f);
                 transfers.Apply();
             });
@@ -582,12 +583,12 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch direct = context.BeginTransfers();
-                Assert.That(context.TryGetTransferCell(mixture.CellRef, out AtmosTransferCell page), Is.True);
+                var direct = context.BeginTransfers();
+                Assert.That(context.TryGetTransferCell(mixture.CellRef, out var page), Is.True);
                 direct.Move(page, Cell(context, second, default, 7), 0, 0.5f);
                 direct.Apply();
 
-                AtmosTransferBatch withLane = context.BeginTransfers();
+                var withLane = context.BeginTransfers();
                 withLane.Lane(context.Chunks(first)[0]).Move(2, Cell(context, second, default, 2), 0, 0.25f);
                 withLane.Apply();
             });
@@ -613,7 +614,7 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch failing = context.BeginTransfers();
+                var failing = context.BeginTransfers();
                 failing.Lane(context.Chunks(first)[0]).Move(4, Cell(context, second, default, 4), 0, 3f);
                 try
                 {
@@ -624,7 +625,7 @@ public sealed class AtmosTransferBatchTests
                     caught = exception.Message;
                 }
 
-                AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                var transfers = context.BeginTransfers(AtmosOverdraw.Share);
                 transfers.Lane(context.Chunks(first)[0]).Move(4, Cell(context, second, default, 4), 0, 0.25f);
                 result = transfers.Apply();
             });
@@ -654,15 +655,15 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosSolverChunks chunks = context.Chunks(first);
-                AtmosTransferCell target = Cell(context, second, default, 10);
-                AtmosTransferCell other = Cell(context, second, default, 11);
+                var chunks = context.Chunks(first);
+                var target = Cell(context, second, default, 10);
+                var other = Cell(context, second, default, 11);
                 temperature = context.Chunks(second)[0].Temperature[10];
                 heatCapacity = context.Chunks(second)[0].HeatCapacity[10];
-                AtmosTransferBatch transfers = context.BeginTransfers();
-                AtmosTransferLane lane2 = transfers.Lane(chunks[2]);
-                AtmosTransferLane lane1 = transfers.Lane(chunks[1]);
-                AtmosTransferLane lane0 = transfers.Lane(chunks[0]);
+                var transfers = context.BeginTransfers();
+                var lane2 = transfers.Lane(chunks[2]);
+                var lane1 = transfers.Lane(chunks[1]);
+                var lane0 = transfers.Lane(chunks[0]);
                 lane2.Conduct(2, target, 1.0);
                 lane1.Conduct(1, target, -huge);
                 lane1.Conduct(1, other, huge);
@@ -673,8 +674,7 @@ public sealed class AtmosTransferBatchTests
 
         world.Tick();
 
-        float expected = GasPhysics.TemperatureAfterHeat(
-            temperature, heatCapacity, 1.0, world.Config.DefaultTemperatureFallback);
+        float expected = GasPhysics.TemperatureAfterHeat(temperature, heatCapacity, 1.0, world.Config.DefaultTemperatureFallback);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(expected, Is.Not.EqualTo(temperature), "1 J must move the temperature, or else the test shows nothing.");
@@ -693,23 +693,25 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                Assert.That(context.GasMixtures.TryGetPage(mixture.CellRef, out AtmosSolverGasMixturePage page), Is.True);
+                Assert.That(context.GasMixtures.TryGetPage(mixture.CellRef, out var page), Is.True);
                 ushort cell = mixture.CellRef.LocalVoxelIndex;
                 temperature = page.Temperature[cell];
                 heatCapacity = page.HeatCapacity[cell];
-                Assert.That(context.TryGetTransferCell(mixture.CellRef, out AtmosTransferCell canister), Is.True);
-                AtmosTransferBatch transfers = context.BeginTransfers();
+                Assert.That(context.TryGetTransferCell(mixture.CellRef, out var canister), Is.True);
+                var transfers = context.BeginTransfers();
                 transfers.Conduct(Cell(context, first, default, 8), canister, 40.0);
                 transfers.Apply();
             });
 
         world.Tick();
 
-        AtmosConfigSnapshot config = world.Config;
-        float expectedTemperature = GasPhysics.TemperatureAfterHeat(
-            temperature, heatCapacity, 40.0, config.DefaultTemperatureFallback);
+        var config = world.Config;
+        float expectedTemperature = GasPhysics.TemperatureAfterHeat(temperature, heatCapacity, 40.0, config.DefaultTemperatureFallback);
         float pressure = config.CalculatePressure(
-            mixture.TotalMoles, expectedTemperature, AtmosPhysicalConstants.MolarGasConstant / mixture.Volume);
+            mixture.TotalMoles,
+            expectedTemperature,
+            AtmosPhysicalConstants.MolarGasConstant / mixture.Volume);
+
         using (Assert.EnterMultipleScope())
         {
             Assert.That(MixtureMoles(mixture), Is.EqualTo(molesBefore));
@@ -722,7 +724,7 @@ public sealed class AtmosTransferBatchTests
     public void Conduct_GivesTheBitsOfTheWritersApplyHeat()
     {
         // A cell that only conducts commits with the arithmetic of ApplyHeat, on the cached heat capacity.
-        var states = new float[2][];
+        float[][] states = new float[2][];
         for (int run = 0; run < states.Length; run++)
         {
             bool viaWriter = run == 1;
@@ -731,25 +733,25 @@ public sealed class AtmosTransferBatchTests
                 StageName,
                 context =>
                 {
-                    AtmosSolverChunk chunk = context.Chunks(first)[1];
+                    var chunk = context.Chunks(first)[1];
                     if (viaWriter)
                     {
-                        var heat = new double[chunk.VoxelCount];
+                        double[] heat = new double[chunk.VoxelCount];
                         heat[12] = -37.5;
                         heat[13] = 37.5;
-                        AtmosChunkWriter writer = chunk.BeginWrite([]);
+                        var writer = chunk.BeginWrite([]);
                         writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
                         writer.Complete();
                         return;
                     }
 
-                    AtmosTransferBatch transfers = context.BeginTransfers();
+                    var transfers = context.BeginTransfers();
                     transfers.Conduct(new AtmosTransferCell(chunk, 12), new AtmosTransferCell(chunk, 13), 37.5);
                     transfers.Apply();
                 });
 
             world.Tick();
-            ChunkReadback view = ChunkReadback.Read(first, new AtmosChunkHandle(new Int3(1, 0, 0)));
+            var view = ChunkReadback.Read(first, new AtmosChunkHandle(new Int3(1, 0, 0)));
             states[run] = [.. view.Temperature, .. view.TotalPressure, .. view.TotalHeatCapacity];
         }
 
@@ -761,7 +763,7 @@ public sealed class AtmosTransferBatchTests
     {
         using var workers = new AtmosWorkerCountScope(1);
         using var world = CreateWorld(out var first, out var second, out var mixture);
-        TransferPlan plan = TransferPlan.Random(seed: 17, recordsPerLane: 100, conductShare: 0.2, vents: false);
+        var plan = TransferPlan.Random(17, 100, 0.2, false);
         long allocated = -1;
         world.Solvers.CheckedCommits = false;
         world.Solvers.Register(
@@ -769,13 +771,13 @@ public sealed class AtmosTransferBatchTests
             context =>
             {
                 AtmosTransferCell[] cells = Cells(context, first, second, mixture);
-                AtmosSolverChunks chunks = context.Chunks(first);
+                var chunks = context.Chunks(first);
                 long before = GC.GetAllocatedBytesForCurrentThread();
-                AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                var transfers = context.BeginTransfers(AtmosOverdraw.Share);
                 for (int chunk = 0; chunk < FirstChunks; chunk++)
                 {
-                    AtmosTransferLane lane = transfers.Lane(chunks[chunk]);
-                    foreach (PlannedRecord record in plan.Lanes[chunk])
+                    var lane = transfers.Lane(chunks[chunk]);
+                    foreach (var record in plan.Lanes[chunk])
                     {
                         if (record.Heat != 0d)
                             lane.Conduct(record.From, cells[record.Target], record.Heat);
@@ -800,8 +802,7 @@ public sealed class AtmosTransferBatchTests
         using var world = CreateWorld(out var first, out var second, out _);
         world.Solvers.Register(
             StageName,
-            context => context.BeginTransfers().Move(
-                Cell(context, first, default, 1), Cell(context, second, default, 1), 0, 0.1f));
+            context => context.BeginTransfers().Move(Cell(context, first, default, 1), Cell(context, second, default, 1), 0, 0.1f));
 
         Assert.That(() => world.Tick(), Throws.InvalidOperationException.With.Message.Contains(StageName));
     }
@@ -822,10 +823,11 @@ public sealed class AtmosTransferBatchTests
             StageName,
             context =>
             {
-                AtmosTransferBatch transfers = context.BeginTransfers();
+                var transfers = context.BeginTransfers();
                 AtmosParallel.Run(
                     FirstChunks,
                     new OpenLaneAndApply(transfers, context.Chunks(first), () => Interlocked.Increment(ref thrown)));
+
                 transfers.Apply();
             });
 
@@ -847,8 +849,7 @@ public sealed class AtmosTransferBatchTests
         int thrown = 0;
         world.Solvers.Register(
             StageName,
-            context => AtmosParallel.Run(
-                FirstChunks, new BeginInAnItem(context, () => Interlocked.Increment(ref thrown))));
+            context => AtmosParallel.Run(FirstChunks, new BeginInAnItem(context, () => Interlocked.Increment(ref thrown))));
 
         world.Tick();
 
@@ -865,13 +866,13 @@ public sealed class AtmosTransferBatchTests
         TransferPlan plan)
     {
         AtmosTransferCell[] cells = Cells(context, first, second, mixture);
-        AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+        var transfers = context.BeginTransfers(AtmosOverdraw.Share);
         foreach (PlannedRecord[] lane in plan.Lanes)
         {
-            foreach (PlannedRecord record in lane)
+            foreach (var record in lane)
             {
-                AtmosTransferCell from = cells[record.SourceChunk * VoxelsPerChunk + record.From];
-                AtmosTransferCell to = cells[record.Target];
+                var from = cells[record.SourceChunk * VoxelsPerChunk + record.From];
+                var to = cells[record.Target];
                 if (record.Heat != 0d)
                     transfers.Conduct(from, to, record.Heat);
                 else if (record.Vent)
@@ -892,26 +893,29 @@ public sealed class AtmosTransferBatchTests
         TransferPlan plan)
     {
         AtmosTransferCell[] cells = Cells(context, first, second, mixture);
-        AtmosSolverChunks chunks = context.Chunks(first);
-        AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+        var chunks = context.Chunks(first);
+        var transfers = context.BeginTransfers(AtmosOverdraw.Share);
         var lanes = new AtmosTransferLane[FirstChunks];
         for (int chunk = FirstChunks - 1; chunk >= 0; chunk--)
             lanes[chunk] = transfers.Lane(chunks[chunk]);
 
-        Parallel.For(0, FirstChunks, chunk =>
-        {
-            AtmosTransferLane lane = lanes[chunk];
-            foreach (PlannedRecord record in plan.Lanes[chunk])
+        Parallel.For(
+            0,
+            FirstChunks,
+            chunk =>
             {
-                AtmosTransferCell to = cells[record.Target];
-                if (record.Heat != 0d)
-                    lane.Conduct(record.From, to, record.Heat);
-                else if (record.Vent)
-                    lane.Vent(record.From, record.GasId, record.Moles);
-                else
-                    lane.Move(record.From, to, record.GasId, record.Moles);
-            }
-        });
+                var lane = lanes[chunk];
+                foreach (var record in plan.Lanes[chunk])
+                {
+                    var to = cells[record.Target];
+                    if (record.Heat != 0d)
+                        lane.Conduct(record.From, to, record.Heat);
+                    else if (record.Vent)
+                        lane.Vent(record.From, record.GasId, record.Moles);
+                    else
+                        lane.Move(record.From, to, record.GasId, record.Moles);
+                }
+            });
 
         return transfers.Apply();
     }
@@ -925,9 +929,9 @@ public sealed class AtmosTransferBatchTests
     {
         var cells = new AtmosTransferCell[TransferPlan.CellCount];
         int index = 0;
-        foreach (AtmosSimulation simulation in new[] { first, second })
+        foreach (var simulation in new[] { first, second })
         {
-            foreach (AtmosSolverChunk chunk in context.Chunks(simulation))
+            foreach (var chunk in context.Chunks(simulation))
             {
                 for (ushort voxel = 0; voxel < VoxelsPerChunk; voxel++)
                 {
@@ -944,7 +948,7 @@ public sealed class AtmosTransferBatchTests
     private static AtmosTransferCell Cell(
         AtmosWorldSolverContext context, AtmosSimulation simulation, AtmosChunkHandle chunk, ushort voxel)
     {
-        Assert.That(context.TryGetTransferCell(simulation.GetCellRef(chunk, voxel), out AtmosTransferCell cell), Is.True);
+        Assert.That(context.TryGetTransferCell(simulation.GetCellRef(chunk, voxel), out var cell), Is.True);
         return cell;
     }
 
@@ -980,7 +984,7 @@ public sealed class AtmosTransferBatchTests
         first = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
         for (int x = 0; x < FirstChunks; x++)
         {
-            AtmosChunkHandle handle = SimSetup.CreateOpenChunk(first, new Int3(x, 0, 0));
+            var handle = SimSetup.CreateOpenChunk(first, new Int3(x, 0, 0));
             Fill(first, handle, x);
         }
 
@@ -1016,7 +1020,7 @@ public sealed class AtmosTransferBatchTests
 
     private static float Moles(AtmosSimulation simulation, AtmosChunkHandle handle, ushort voxel, int gasId)
     {
-        ChunkReadback view = ChunkReadback.Read(simulation, handle);
+        var view = ChunkReadback.Read(simulation, handle);
         for (int column = 0; column < view.ActiveGasCount; column++)
         {
             if (view.GetGasChannel(column).GasId == gasId)
@@ -1028,7 +1032,7 @@ public sealed class AtmosTransferBatchTests
 
     private static float[] MixtureMoles(GasMixture mixture)
     {
-        var moles = new float[Totals.GasCount];
+        float[] moles = new float[Totals.GasCount];
         for (int gasId = 0; gasId < moles.Length; gasId++)
             moles[gasId] = mixture.GetMoles(gasId);
 
@@ -1038,9 +1042,9 @@ public sealed class AtmosTransferBatchTests
     private static float[] Temperatures(params AtmosSimulation[] simulations)
     {
         var values = new List<float>();
-        foreach (AtmosSimulation simulation in simulations)
+        foreach (var simulation in simulations)
         {
-            foreach (AtmosChunkHandle handle in simulation.GetChunkHandles())
+            foreach (var handle in simulation.GetChunkHandles())
                 values.AddRange(ChunkReadback.Read(simulation, handle).Temperature.ToArray());
         }
 
@@ -1050,11 +1054,11 @@ public sealed class AtmosTransferBatchTests
     private static float[] MoleBits(params AtmosSimulation[] simulations)
     {
         var values = new List<float>();
-        foreach (AtmosSimulation simulation in simulations)
+        foreach (var simulation in simulations)
         {
-            foreach (AtmosChunkHandle handle in simulation.GetChunkHandles())
+            foreach (var handle in simulation.GetChunkHandles())
             {
-                ChunkReadback view = ChunkReadback.Read(simulation, handle);
+                var view = ChunkReadback.Read(simulation, handle);
                 for (int column = 0; column < view.ActiveGasCount; column++)
                     values.AddRange(view.GetGasChannel(column).Moles.ToArray());
             }
@@ -1068,13 +1072,13 @@ public sealed class AtmosTransferBatchTests
     /// </summary>
     private static Totals Measure(AtmosWorld world, AtmosSimulation first, AtmosSimulation second, GasMixture mixture)
     {
-        AtmosConfigSnapshot config = world.Config;
+        var config = world.Config;
         var totals = new Totals();
-        foreach (AtmosSimulation simulation in new[] { first, second })
+        foreach (var simulation in new[] { first, second })
         {
-            foreach (AtmosChunkHandle handle in simulation.GetChunkHandles())
+            foreach (var handle in simulation.GetChunkHandles())
             {
-                ChunkReadback view = ChunkReadback.Read(simulation, handle);
+                var view = ChunkReadback.Read(simulation, handle);
                 for (int column = 0; column < view.ActiveGasCount; column++)
                 {
                     int gasId = view.GetGasChannel(column).GasId;
@@ -1082,7 +1086,8 @@ public sealed class AtmosTransferBatchTests
                     for (int voxel = 0; voxel < moles.Length; voxel++)
                     {
                         totals.Moles[gasId] += moles[voxel];
-                        totals.Energy += (double)moles[voxel] * config.GetMolarHeatCapacityAtConstantVolume(gasId) *
+                        totals.Energy += (double)moles[voxel] *
+                                         config.GetMolarHeatCapacityAtConstantVolume(gasId) *
                                          view.Temperature[voxel];
                     }
                 }
@@ -1112,7 +1117,13 @@ public sealed class AtmosTransferBatchTests
     ///     One planned record. <see cref="Target" /> indexes <see cref="Cells" />.
     /// </summary>
     private readonly record struct PlannedRecord(
-        int SourceChunk, ushort From, int Target, int GasId, float Moles, bool Vent, double Heat);
+        int SourceChunk,
+        ushort From,
+        int Target,
+        int GasId,
+        float Moles,
+        bool Vent,
+        double Heat);
 
     /// <summary>
     ///     A fixed set of records per chunk of the first simulation, made before the stage runs.
@@ -1141,7 +1152,7 @@ public sealed class AtmosTransferBatchTests
                 var records = new PlannedRecord[recordsPerLane];
                 for (int index = 0; index < records.Length; index++)
                 {
-                    var from = (ushort)random.Next(0, SolidVoxel);
+                    ushort from = (ushort)random.Next(0, SolidVoxel);
                     int target = random.Next(0, CellCount);
                     if (target % VoxelsPerChunk == SolidVoxel && target != CellCount - 1)
                         target--;
@@ -1183,8 +1194,8 @@ public sealed class AtmosTransferBatchTests
     {
         public void Invoke(int index)
         {
-            AtmosTransferBatch batch = transfers;
-            AtmosSolverChunk chunk = chunks[index];
+            var batch = transfers;
+            var chunk = chunks[index];
             Catch(() => batch.Lane(chunk), onThrow);
             Catch(() => batch.Apply(), onThrow);
         }

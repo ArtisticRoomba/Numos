@@ -21,10 +21,10 @@ internal static partial class Locale
 
     private static readonly ConcurrentDictionary<string, Lazy<LocaleState>>
         BundleCache = new(StringComparer.OrdinalIgnoreCase);
-    
+
     private static readonly FrozenDictionary<string, IFluentType> EmptyCache =
         FrozenDictionary.ToFrozenDictionary<string, IFluentType>([]);
-    
+
     // GetString also runs on the finalizer thread through the unobserved-task handler, so each thread
     // needs its own argument dictionary.
     [ThreadStatic]

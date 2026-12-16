@@ -190,13 +190,13 @@ internal struct EulerPrimitiveLanes
 /// </remarks>
 internal static class EulerCellKernel
 {
-    internal static int Width => Vector<float>.Count;
-
     /// <summary>
     ///     Whether the kernel runs on vector hardware. Tests clear it to compare against the scalar update.
     /// </summary>
-    internal static bool Enabled = Vector.IsHardwareAccelerated && Vector<float>.Count >= 4 &&
+    internal static bool Enabled = Vector.IsHardwareAccelerated &&
+                                   Vector<float>.Count >= 4 &&
                                    Vector<double>.Count * 2 == Vector<float>.Count;
+    internal static int Width => Vector<float>.Count;
 
     /// <summary>
     ///     Updates the air cells <c>[0, count)</c> of a run, one vector at a time.
@@ -236,25 +236,30 @@ internal static class EulerCellKernel
 
             Vector<Second> timeStep = new Vector<float>(run.TimeStep);
             Vector<KilogramMetrePerSecond> normal = new Vector<float>(run.ReadNormal, voxel) -
-                         timeStep * (new Vector<float>(run.FaceNormal, front) -
-                                     new Vector<float>(run.FaceNormalUpper, back));
+                                                    timeStep *
+                                                    (new Vector<float>(run.FaceNormal, front) -
+                                                     new Vector<float>(run.FaceNormalUpper, back));
+
             Vector<KilogramMetrePerSecond> tangential1 = new Vector<float>(run.ReadTangential1, voxel) -
-                              timeStep * (new Vector<float>(run.FaceTangential1, front) -
-                                          new Vector<float>(run.FaceTangential1, back));
+                                                         timeStep *
+                                                         (new Vector<float>(run.FaceTangential1, front) -
+                                                          new Vector<float>(run.FaceTangential1, back));
+
             Vector<KilogramMetrePerSecond> tangential2 = new Vector<float>(run.ReadTangential2, voxel) -
-                              timeStep * (new Vector<float>(run.FaceTangential2, front) -
-                                          new Vector<float>(run.FaceTangential2, back));
+                                                         timeStep *
+                                                         (new Vector<float>(run.FaceTangential2, front) -
+                                                          new Vector<float>(run.FaceTangential2, back));
 
             // Energy difference in double: (double)ahead - behind, scaled by (double)timeStep.
-            Vector.Widen(
-                new Vector<float>(run.FaceEnergy, front), out Vector<Watt64> frontLow, out Vector<Watt64> frontHigh);
-            Vector.Widen(
-                new Vector<float>(run.FaceEnergy, back), out Vector<Watt64> backLow, out Vector<Watt64> backHigh);
+            Vector.Widen(new Vector<float>(run.FaceEnergy, front), out Vector<Watt64> frontLow, out Vector<Watt64> frontHigh);
+            Vector.Widen(new Vector<float>(run.FaceEnergy, back), out Vector<Watt64> backLow, out Vector<Watt64> backHigh);
             Vector<Second64> timeStepDouble = new Vector<double>(run.TimeStep);
             Vector<Joule64> energyLow = new Vector<double>(run.ReadEnergy, voxel) -
-                                       timeStepDouble * (frontLow - backLow);
+                                        timeStepDouble * (frontLow - backLow);
+
             Vector<Joule64> energyHigh = new Vector<double>(run.ReadEnergy, voxel + halfWidth) -
-                                        timeStepDouble * (frontHigh - backHigh);
+                                         timeStepDouble * (frontHigh - backHigh);
+
             energyLow.CopyTo(run.WriteEnergy, voxel);
             energyHigh.CopyTo(run.WriteEnergy, voxel + halfWidth);
 
@@ -311,15 +316,36 @@ internal static class EulerCellKernel
             if (run.GasVolumes == null)
             {
                 ToPrimitive(
-                    mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow,
-                    energyHigh, run.Volume, run.PressurePerMoleKelvin, out primitive);
+                    mass,
+                    inverseMass,
+                    moles,
+                    heatLow,
+                    heatHigh,
+                    momentumX,
+                    momentumY,
+                    momentumZ,
+                    energyLow,
+                    energyHigh,
+                    run.Volume,
+                    run.PressurePerMoleKelvin,
+                    out primitive);
             }
             else
             {
                 ToPrimitive(
-                    mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow,
-                    energyHigh, new Vector<float>(run.GasVolumes, voxel),
-                    new Vector<float>(run.VoxelPressurePerMoleKelvin!, voxel), out primitive);
+                    mass,
+                    inverseMass,
+                    moles,
+                    heatLow,
+                    heatHigh,
+                    momentumX,
+                    momentumY,
+                    momentumZ,
+                    energyLow,
+                    energyHigh,
+                    new Vector<float>(run.GasVolumes, voxel),
+                    new Vector<float>(run.VoxelPressurePerMoleKelvin!, voxel),
+                    out primitive);
             }
 
             Vector<int> gas = Vector.AndNot(primitive.Gas, trace);
@@ -386,8 +412,20 @@ internal static class EulerCellKernel
     {
         Vector<CubicMetre64> volumeDouble = new Vector<double>(volume);
         ToPrimitive(
-            mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow, energyHigh,
-            new Vector<float>(volume), volumeDouble, volumeDouble, new Vector<float>(pressurePerMoleKelvin),
+            mass,
+            inverseMass,
+            moles,
+            heatLow,
+            heatHigh,
+            momentumX,
+            momentumY,
+            momentumZ,
+            energyLow,
+            energyHigh,
+            new Vector<float>(volume),
+            volumeDouble,
+            volumeDouble,
+            new Vector<float>(pressurePerMoleKelvin),
             out lanes);
     }
 
@@ -404,8 +442,21 @@ internal static class EulerCellKernel
     {
         Vector.Widen(volume, out Vector<CubicMetre64> volumeLow, out Vector<CubicMetre64> volumeHigh);
         ToPrimitive(
-            mass, inverseMass, moles, heatLow, heatHigh, momentumX, momentumY, momentumZ, energyLow, energyHigh,
-            volume, volumeLow, volumeHigh, pressurePerMoleKelvin, out lanes);
+            mass,
+            inverseMass,
+            moles,
+            heatLow,
+            heatHigh,
+            momentumX,
+            momentumY,
+            momentumZ,
+            energyLow,
+            energyHigh,
+            volume,
+            volumeLow,
+            volumeHigh,
+            pressurePerMoleKelvin,
+            out lanes);
     }
 
     // The energy density divides by the volume in double. A float widens to double exactly, so a broadcast double
@@ -420,20 +471,19 @@ internal static class EulerCellKernel
         Vector<PascalPerMoleKelvin> pressurePerMoleKelvin, out EulerPrimitiveLanes lanes)
     {
         Vector<float> zero = Vector<float>.Zero;
-        Vector<int> empty = Vector.LessThanOrEqual(mass, zero) | Vector.LessThanOrEqual(moles, zero) |
+        Vector<int> empty = Vector.LessThanOrEqual(mass, zero) |
+                            Vector.LessThanOrEqual(moles, zero) |
                             Vector.Narrow(
                                 Vector.LessThanOrEqual(heatLow, Vector<double>.Zero),
                                 Vector.LessThanOrEqual(heatHigh, Vector<double>.Zero));
+
         Vector<MetrePerSecond> velocityX = momentumX * inverseMass;
         Vector<MetrePerSecond> velocityY = momentumY * inverseMass;
         Vector<MetrePerSecond> velocityZ = momentumZ * inverseMass;
 
-        Vector.Widen(
-            momentumX, out Vector<KilogramMetrePerSecond64> pxLow, out Vector<KilogramMetrePerSecond64> pxHigh);
-        Vector.Widen(
-            momentumY, out Vector<KilogramMetrePerSecond64> pyLow, out Vector<KilogramMetrePerSecond64> pyHigh);
-        Vector.Widen(
-            momentumZ, out Vector<KilogramMetrePerSecond64> pzLow, out Vector<KilogramMetrePerSecond64> pzHigh);
+        Vector.Widen(momentumX, out Vector<KilogramMetrePerSecond64> pxLow, out Vector<KilogramMetrePerSecond64> pxHigh);
+        Vector.Widen(momentumY, out Vector<KilogramMetrePerSecond64> pyLow, out Vector<KilogramMetrePerSecond64> pyHigh);
+        Vector.Widen(momentumZ, out Vector<KilogramMetrePerSecond64> pzLow, out Vector<KilogramMetrePerSecond64> pzHigh);
         Vector.Widen(velocityX, out Vector<MetrePerSecond64> vxLow, out Vector<MetrePerSecond64> vxHigh);
         Vector.Widen(velocityY, out Vector<MetrePerSecond64> vyLow, out Vector<MetrePerSecond64> vyHigh);
         Vector.Widen(velocityZ, out Vector<MetrePerSecond64> vzLow, out Vector<MetrePerSecond64> vzHigh);
@@ -468,6 +518,7 @@ internal static class EulerCellKernel
         lanes.InverseMass = inverseMass;
         lanes.SignalSpeed = Vector.Max(Vector.Max(Vector.Abs(velocityX), Vector.Abs(velocityY)), Vector.Abs(velocityZ)) +
                             soundSpeed;
+
         lanes.Gas = Vector.AndNot(finite, empty);
         lanes.NonFinite = ~(empty | finite);
     }
@@ -587,9 +638,15 @@ internal static class EulerCellKernel
             }
 
             EulerCellKind kind = EulerMixture.ToPrimitive(
-                mass, totalMoles, heatCapacity,
-                momentumX, momentumY, momentumZ,
-                energy, volume, pressurePerMoleKelvin,
+                mass,
+                totalMoles,
+                heatCapacity,
+                momentumX,
+                momentumY,
+                momentumZ,
+                energy,
+                volume,
+                pressurePerMoleKelvin,
                 out EulerCellState cellState);
 
             write.SetCell(voxelIndex, in cellState);

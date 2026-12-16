@@ -22,7 +22,7 @@ public sealed class WorkspaceLocaleKeyTests
     public void TreeKindAndPaneKeys_ExistInEnglish()
     {
         var failures = new List<string>();
-        var ids = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> ids = LocaleFiles.ReadMessageIds("en");
         foreach (string key in TableKeys().Distinct())
         {
             if (!ids.Contains(key))

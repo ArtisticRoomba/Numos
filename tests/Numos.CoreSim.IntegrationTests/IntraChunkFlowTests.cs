@@ -1,6 +1,6 @@
-using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -93,7 +93,7 @@ public sealed class IntraChunkFlowTests
     public void BulkFlowCoefficient_IsCappedAtHalf()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1, 100f);
@@ -301,7 +301,7 @@ public sealed class IntraChunkFlowTests
     public void Diffusion_CounterflowsAgainstTotalPressureWhenBulkFlowIsDisabled()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         config.GasRegistry.SetTransport(SimConfigs.SecondGasId, 0.1f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
@@ -464,7 +464,7 @@ public sealed class IntraChunkFlowTests
     public void Diffusion_MaximumHeatCapacityAvoidsSensibleEnergyOverflow()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         var gas = config.GasRegistry[SimConfigs.FirstGasId];
         gas.MolarHeatCapacityAtConstantVolume = float.MaxValue;
         config.GasRegistry.Replace(SimConfigs.FirstGasId, gas);
@@ -551,7 +551,7 @@ public sealed class IntraChunkFlowTests
     public void VacuumCleanup_UsesStrictPressureThreshold(float initialMoles, float expectedMoles)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { VacuumThreshold = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { VacuumThreshold = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         simulation.SetVoxelTemperature(chunk, 0, 0, 0, 300f);
@@ -569,7 +569,7 @@ public sealed class IntraChunkFlowTests
     public void VacuumCleanup_PreservesSubThresholdExpansionFrontNextToPressurizedVoxel()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { VacuumThreshold = 100f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { VacuumThreshold = 100f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, default);
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);

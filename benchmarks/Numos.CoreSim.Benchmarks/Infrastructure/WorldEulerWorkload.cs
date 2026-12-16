@@ -1,7 +1,7 @@
 using Numos.API;
 using Numos.Maths;
-using Numos.Solvers.Euler;
 using Numos.Solvers;
+using Numos.Solvers.Euler;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 
@@ -32,8 +32,7 @@ internal sealed class WorldEulerWorkload : IDisposable
         _chunks = new AtmosChunkHandle[positions.Length];
         for (int index = 0; index < positions.Length; index++)
         {
-            WorldThermalWorkload.CreateChunk(
-                Simulation, options, positions[index], index, index < options.AwakeChunkCount);
+            WorldThermalWorkload.CreateChunk(Simulation, options, positions[index], index, index < options.AwakeChunkCount);
 
             _chunks[index] = new AtmosChunkHandle(positions[index]);
         }
@@ -92,7 +91,7 @@ internal sealed class WorldEulerWorkload : IDisposable
     /// </summary>
     internal void Inject(int chunkIndex, Int3 voxel, int gas, float moles, float temperature)
     {
-        AtmosChunkHandle chunk = _chunks[chunkIndex];
+        var chunk = _chunks[chunkIndex];
         Simulation.AddGasToVoxel(chunk, voxel.X, voxel.Y, voxel.Z, gas, moles, temperature);
     }
 }

@@ -1,9 +1,7 @@
 using System.Diagnostics;
-using CommunityToolkit.HighPerformance.Helpers;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
-using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
 using Numos.Maths;
 
@@ -60,21 +58,21 @@ internal sealed class AtmosGasMixturePool : IDisposable
 
     private const string StaleMessage =
         "The gas mixture is stale because it was released or a restore dropped it.";
-
-    [NumosIgnore]
-    private AtmosChunk[] _pages = [];
-    [NumosIgnore]
-    private CubicMetre[][] _pageVolumes = [];
-    [NumosIgnore]
-    private uint[] _generations = [];
     [NumosIgnore]
     private bool[] _allocated = [];
     [NumosIgnore]
-    private int _lowestFree;
-    [NumosIgnore]
     private AtmosConfigSnapshot _config = new AtmosConfig().CreateSnapshot();
     [NumosIgnore]
+    private uint[] _generations = [];
+    [NumosIgnore]
     private bool _isTickExecuting;
+    [NumosIgnore]
+    private int _lowestFree;
+    [NumosIgnore]
+    private CubicMetre[][] _pageVolumes = [];
+
+    [NumosIgnore]
+    private AtmosChunk[] _pages = [];
 
     /// <summary>
     ///     Gets the state gate that serializes mixture operations and makes a world tick externally atomic.
@@ -104,6 +102,56 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///     Gets the number of slots in all pages together, allocated or not.
     /// </summary>
     internal int SlotCapacity => _pages.Length * PageSize;
+
+    // The snapshot keeps the array a hand-written getter returns, so the getters below return copies.
+
+    /// <summary>
+    ///     Every page's continuation data, in page order.
+    /// </summary>
+    [NumosSerialize("Pages")]
+    internal AtmosChunk[] CheckpointPages => _pages;
+
+    /// <summary>
+    ///     The volume of every cell, page after page. A free cell has volume zero.
+    /// </summary>
+    [NumosSerialize("Volumes")]
+    internal CubicMetre[] CheckpointVolumes
+    {
+        get
+        {
+            var volumes = new CubicMetre[SlotCapacity];
+            for (int page = 0; page < _pageVolumes.Length; page++)
+                Array.Copy(_pageVolumes[page], 0, volumes, page * PageSize, PageSize);
+
+            return volumes;
+        }
+    }
+
+    /// <summary>
+    ///     The generation of every slot, free ones included, so handles keep their meaning across a restore.
+    /// </summary>
+    [NumosSerialize("Generations")]
+    internal uint[] CheckpointGenerations => _generations.AsSpan().ToArray();
+
+    /// <summary>
+    ///     Whether each slot holds a mixture.
+    /// </summary>
+    [NumosSerialize("Allocated")]
+    internal bool[] CheckpointAllocated => _allocated.AsSpan().ToArray();
+
+    /// <summary>
+    ///     Releases the gas storage of every page.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A tick is executing.</exception>
+    public void Dispose()
+    {
+        lock (StateGate)
+        {
+            ThrowIfTickExecuting("dispose the gas mixture pool");
+            foreach (var page in _pages)
+                page.Release();
+        }
+    }
 
     /// <summary>
     ///     Applies the owning world's detached configuration to later pool operations.
@@ -143,49 +191,12 @@ internal sealed class AtmosGasMixturePool : IDisposable
 
                 AtmosChunk page = _pages[slot / PageSize];
                 ushort cell = (ushort)(slot % PageSize);
-                page.TotalPressure[cell] = AtmosSolverMath.CalculatePressureAtVoxel(
-                    _config, CoefficientOf(slot, cell), page, cell);
+                page.TotalPressure[cell] = AtmosSolverMath.CalculatePressureAtVoxel(_config, CoefficientOf(slot, cell), page, cell);
                 page.TotalHeatCapacity[cell] = AtmosSolverMath.CalculateHeatCapacityAtVoxel(_config, page, cell);
                 page.MarkChanged();
             }
         }
     }
-
-    // The snapshot keeps the array a hand-written getter returns, so the getters below return copies.
-
-    /// <summary>
-    ///     Every page's continuation data, in page order.
-    /// </summary>
-    [NumosSerialize("Pages")]
-    internal AtmosChunk[] CheckpointPages => _pages;
-
-    /// <summary>
-    ///     The volume of every cell, page after page. A free cell has volume zero.
-    /// </summary>
-    [NumosSerialize("Volumes")]
-    internal CubicMetre[] CheckpointVolumes
-    {
-        get
-        {
-            var volumes = new CubicMetre[SlotCapacity];
-            for (int page = 0; page < _pageVolumes.Length; page++)
-                Array.Copy(_pageVolumes[page], 0, volumes, page * PageSize, PageSize);
-
-            return volumes;
-        }
-    }
-
-    /// <summary>
-    ///     The generation of every slot, free ones included, so handles keep their meaning across a restore.
-    /// </summary>
-    [NumosSerialize("Generations")]
-    internal uint[] CheckpointGenerations => _generations.AsSpan().ToArray();
-
-    /// <summary>
-    ///     Whether each slot holds a mixture.
-    /// </summary>
-    [NumosSerialize("Allocated")]
-    internal bool[] CheckpointAllocated => _allocated.AsSpan().ToArray();
 
     /// <summary>
     ///     Gets a page by index.
@@ -218,8 +229,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
 
         if (!float.IsFinite(temperature) || temperature < 0f)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(temperature), temperature, "Temperature must be nonnegative and finite.");
+            throw new ArgumentOutOfRangeException(nameof(temperature), temperature, "Temperature must be nonnegative and finite.");
         }
 
         lock (StateGate)
@@ -797,15 +807,61 @@ internal sealed class AtmosGasMixturePool : IDisposable
         }
     }
 
+    private bool IsLiveCore(int slot, uint generation)
+    {
+        return (uint)slot < (uint)SlotCapacity && _allocated[slot] && _generations[slot] == generation;
+    }
+
+    private static PascalPerMoleKelvin CoefficientOf(CubicMetre volume)
+    {
+        return AtmosPhysicalConstants.MolarGasConstant / volume;
+    }
+
+    // The unit analyzer loses the element quantity through a jagged index, so callers go through a plain array.
+    private CubicMetre[] VolumesOf(int slot)
+    {
+        return _pageVolumes[slot / PageSize];
+    }
+
+    private PascalPerMoleKelvin CoefficientOf(int slot, ushort cell)
+    {
+        return CoefficientOf(VolumesOf(slot)[cell]);
+    }
+
+    private void AppendPage()
+    {
+        int pageIndex = _pages.Length;
+        var page = new AtmosChunk(PageSize, 1, 1);
+        page.InitializeConstructed(new Int3(pageIndex, 0, 0));
+        page.SetChunkClassification(VoxelClassification.RoomSolid);
+        page.Wake();
+
+        Array.Resize(ref _pages, pageIndex + 1);
+        Array.Resize(ref _pageVolumes, pageIndex + 1);
+        _pages[pageIndex] = page;
+        _pageVolumes[pageIndex] = new CubicMetre[PageSize];
+
+        int oldCapacity = _generations.Length;
+        Array.Resize(ref _generations, oldCapacity + PageSize);
+        Array.Resize(ref _allocated, oldCapacity + PageSize);
+        Array.Fill(_generations, 1u, oldCapacity, PageSize);
+    }
+
+    private void ThrowIfTickExecuting(string operation)
+    {
+        if (_isTickExecuting)
+            throw new InvalidOperationException($"A solver callback cannot {operation}.");
+    }
+
     /// <summary>
     ///     A checkpoint's pages and slot arrays, materialized and not yet owned by any pool.
     /// </summary>
     internal sealed class PreparedCheckpoint
     {
-        private AtmosChunk[]? _pages;
-        private CubicMetre[][]? _pageVolumes;
-        private uint[]? _generations;
         private bool[]? _allocated;
+        private uint[]? _generations;
+        private CubicMetre[][]? _pageVolumes;
+        private AtmosChunk[]? _pages;
 
         internal PreparedCheckpoint(
             AtmosChunk[] pages,
@@ -858,65 +914,5 @@ internal sealed class AtmosGasMixturePool : IDisposable
             foreach (var page in pages)
                 page.Release();
         }
-    }
-
-    /// <summary>
-    ///     Releases the gas storage of every page.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">A tick is executing.</exception>
-    public void Dispose()
-    {
-        lock (StateGate)
-        {
-            ThrowIfTickExecuting("dispose the gas mixture pool");
-            foreach (var page in _pages)
-                page.Release();
-        }
-    }
-
-    private bool IsLiveCore(int slot, uint generation)
-    {
-        return (uint)slot < (uint)SlotCapacity && _allocated[slot] && _generations[slot] == generation;
-    }
-
-    private static PascalPerMoleKelvin CoefficientOf(CubicMetre volume)
-    {
-        return AtmosPhysicalConstants.MolarGasConstant / volume;
-    }
-
-    // The unit analyzer loses the element quantity through a jagged index, so callers go through a plain array.
-    private CubicMetre[] VolumesOf(int slot)
-    {
-        return _pageVolumes[slot / PageSize];
-    }
-
-    private PascalPerMoleKelvin CoefficientOf(int slot, ushort cell)
-    {
-        return CoefficientOf(VolumesOf(slot)[cell]);
-    }
-
-    private void AppendPage()
-    {
-        int pageIndex = _pages.Length;
-        var page = new AtmosChunk(PageSize, 1, 1);
-        page.InitializeConstructed(new Int3(pageIndex, 0, 0));
-        page.SetChunkClassification(VoxelClassification.RoomSolid);
-        page.Wake();
-
-        Array.Resize(ref _pages, pageIndex + 1);
-        Array.Resize(ref _pageVolumes, pageIndex + 1);
-        _pages[pageIndex] = page;
-        _pageVolumes[pageIndex] = new CubicMetre[PageSize];
-
-        int oldCapacity = _generations.Length;
-        Array.Resize(ref _generations, oldCapacity + PageSize);
-        Array.Resize(ref _allocated, oldCapacity + PageSize);
-        Array.Fill(_generations, 1u, oldCapacity, PageSize);
-    }
-
-    private void ThrowIfTickExecuting(string operation)
-    {
-        if (_isTickExecuting)
-            throw new InvalidOperationException($"A solver callback cannot {operation}.");
     }
 }

@@ -17,24 +17,6 @@ public abstract class GasComponentEntry
     }
 
     /// <summary>
-    ///     Makes an entry for a component, so a tool can give components of different types to
-    ///     <see cref="GasRegistry.SetComponent(int, GasComponentEntry)" /> in one list.
-    /// </summary>
-    /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
-    /// <param name="component">The component. Numos stores it as given and does not validate it.</param>
-    /// <returns>The entry. It holds a copy of <paramref name="component" />.</returns>
-    /// <example>
-    ///     <code>
-    ///     GasComponentEntry entry = GasComponentEntry.Create(new RadiationGas { AbsorptionCoefficient = 0.3f });
-    ///     config.GasRegistry.SetComponent(plasma, entry);
-    ///     </code>
-    /// </example>
-    public static GasComponentEntry Create<T>(T component) where T : struct, IGasComponent<T>
-    {
-        return new GasComponentEntry<T>(component);
-    }
-
-    /// <summary>
     ///     Gets the component key from the <see cref="GasComponentAttribute" /> of the component type.
     /// </summary>
     public abstract string Key { get; }
@@ -55,6 +37,26 @@ public abstract class GasComponentEntry
     /// </summary>
     public abstract IReadOnlyList<AtmosStateMember> Members { get; }
 
+    internal abstract ulong SchemaFingerprint { get; }
+
+    /// <summary>
+    ///     Makes an entry for a component, so a tool can give components of different types to
+    ///     <see cref="GasRegistry.SetComponent(int, GasComponentEntry)" /> in one list.
+    /// </summary>
+    /// <typeparam name="T">A <see cref="GasComponentAttribute" /> struct.</typeparam>
+    /// <param name="component">The component. Numos stores it as given and does not validate it.</param>
+    /// <returns>The entry. It holds a copy of <paramref name="component" />.</returns>
+    /// <example>
+    ///     <code>
+    ///     GasComponentEntry entry = GasComponentEntry.Create(new RadiationGas { AbsorptionCoefficient = 0.3f });
+    ///     config.GasRegistry.SetComponent(plasma, entry);
+    ///     </code>
+    /// </example>
+    public static GasComponentEntry Create<T>(T component) where T : struct, IGasComponent<T>
+    {
+        return new GasComponentEntry<T>(component);
+    }
+
     /// <summary>
     ///     Returns a new entry with one changed member in its component.
     /// </summary>
@@ -72,8 +74,6 @@ public abstract class GasComponentEntry
     /// </exception>
     /// <exception cref="InvalidCastException"><paramref name="value" /> is not of the member's type.</exception>
     public abstract GasComponentEntry With(AtmosStateMember member, object? value);
-
-    internal abstract ulong SchemaFingerprint { get; }
 
     internal abstract void WriteState<TSink>(ref TSink sink) where TSink : struct, IStateSink;
 
@@ -132,8 +132,7 @@ internal sealed class GasComponentEntry<T> : GasComponentEntry where T : struct,
 
         if (member.WithValue is not { } withValue)
         {
-            throw new ArgumentException(
-                $"Member '{member.Name}' of {typeof(T)} is read-only to tools.", nameof(member));
+            throw new ArgumentException($"Member '{member.Name}' of {typeof(T)} is read-only to tools.", nameof(member));
         }
 
         return new GasComponentEntry<T>((T)withValue(Component, value));
@@ -161,8 +160,7 @@ internal sealed class GasComponentEntry<T> : GasComponentEntry where T : struct,
         {
             if (entry is not GasComponentEntry<T> typed)
             {
-                throw new ArgumentException(
-                    $"Gas component key '{Key}' is held by both {typeof(T)} and {entry.ComponentType}.");
+                throw new ArgumentException($"Gas component key '{Key}' is held by both {typeof(T)} and {entry.ComponentType}.");
             }
 
             values[gasId] = typed.Component;

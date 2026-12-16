@@ -1,8 +1,6 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.Testing.Tests;
 
@@ -21,15 +19,17 @@ internal static class ReplayCheckCommandData
 /// </summary>
 internal sealed partial class VentCommandSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public int Vents;
-    [NumosIgnore] public AtmosWorld? World;
-
-    [SolverCommand]
-    public partial void Vent(AtmosCellRef cell, float moles);
+    [NumosSerialize]
+    public int Vents;
+    [NumosIgnore]
+    public AtmosWorld? World;
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    [SolverCommand]
+    public partial void Vent(AtmosCellRef cell, float moles);
 
     private void ApplyVent(AtmosCellRef cell, float moles)
     {
@@ -50,7 +50,8 @@ internal sealed partial class VentCommandSolver : IAtmosWorldSolver
 [SimulationComponent("tests/replay-check/flare-tally")]
 internal sealed partial class FlareTally
 {
-    [NumosSerialize] public int Count;
+    [NumosSerialize]
+    public int Count;
 }
 
 /// <summary>
@@ -58,15 +59,17 @@ internal sealed partial class FlareTally
 /// </summary>
 internal sealed partial class FlareCommandSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public int Flares;
-    [NumosIgnore] public AtmosWorld? World;
-
-    [SolverCommand]
-    public partial void Flare(AtmosCellRef cell, float moles);
+    [NumosSerialize]
+    public int Flares;
+    [NumosIgnore]
+    public AtmosWorld? World;
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    [SolverCommand]
+    public partial void Flare(AtmosCellRef cell, float moles);
 
     private void ApplyFlare(AtmosCellRef cell, float moles)
     {
@@ -90,15 +93,17 @@ internal sealed partial class PulseCommandSolver : IAtmosWorldSolver
 
     public static bool Fired;
 
-    [NumosSerialize] public int Pulses;
-    [NumosIgnore] public AtmosWorld? World;
-
-    [SolverCommand]
-    public partial void Pulse(AtmosCellRef cell);
+    [NumosSerialize]
+    public int Pulses;
+    [NumosIgnore]
+    public AtmosWorld? World;
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    [SolverCommand]
+    public partial void Pulse(AtmosCellRef cell);
 
     // Each change occurs before the throw, so the two results give the same state. Only the result check finds the
     // difference.
@@ -186,7 +191,8 @@ public sealed class AtmosReplayCheckCommandTests
             Assert.That(result.Skipped, Is.Empty);
             Assert.That(
                 result.Archive!.Recording.Operations.Select(static op => op.Code).Distinct(),
-                Is.EquivalentTo(new[] { AtmosWorldOperationCode.InvokeSolverCommand, AtmosWorldOperationCode.InvokeSolverCommandThrown }));
+                Is.EquivalentTo(
+                    new[] { AtmosWorldOperationCode.InvokeSolverCommand, AtmosWorldOperationCode.InvokeSolverCommandThrown }));
         });
     }
 
@@ -237,6 +243,7 @@ public sealed class AtmosReplayCheckCommandTests
             Assert.That(
                 result.Failures.Select(static failure => failure.Check),
                 Is.EqualTo(new[] { AtmosReplayCheckKind.RecordReplay, AtmosReplayCheckKind.SaveLoad }));
+
             foreach (var failure in result.Failures)
             {
                 Assert.That(failure.Position, Is.EqualTo(pulse.Position));

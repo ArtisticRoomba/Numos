@@ -90,6 +90,7 @@ public sealed class AtmosClassificationTickTests
             () => simulation.SetVoxelClassification(cells, VoxelClassification.RoomSolid, GasDisplacement.Delete),
             () => simulation.SetVoxelClassification(Left, 9, new VoxelClassification(2), GasDisplacement.Displace),
             () => simulation.EditVoxelBox(new Int3(0, 3, 0), new Int3(7, 3, 0), new AtmosVoxelBoxEdit { TemperatureK = 400f }));
+
         simulation.World.Tick();
 
         Assert.Multiple(() =>
@@ -125,6 +126,7 @@ public sealed class AtmosClassificationTickTests
                 new Int3(1, 1, 0),
                 new Int3(5, 2, 0),
                 new AtmosVoxelBoxEdit { Classification = solid, Displacement = GasDisplacement.Displace }));
+
         RegisterEdits(idle);
 
         simulation.World.StartRecording();
@@ -138,8 +140,11 @@ public sealed class AtmosClassificationTickTests
             .Select(static entry => entry.Operation)
             .OfType<AtmosWorldSimulationOperation>()
             .Select(static entry => entry.Operation)
-            .Where(static operation => operation is SetVoxelClassificationOperation or SetVoxelSetClassificationOperation
-                or SetChunkClassificationOperation or SetChunkBoundaryClassificationOperation or EditVoxelBoxOperation);
+            .Where(static operation => operation is SetVoxelClassificationOperation
+                or SetVoxelSetClassificationOperation
+                or SetChunkClassificationOperation
+                or SetChunkBoundaryClassificationOperation
+                or EditVoxelBoxOperation);
 
         Assert.Multiple(() =>
         {

@@ -12,7 +12,7 @@ public sealed class VoxelFaceLabelsTests
     [TestCase((VoxelFaces)0b1100_0010, "+X")]
     public void Format_ListsSetFacesInSlotOrder(VoxelFaces faces, string expected)
     {
-        Assert.That(VoxelFaceLabels.Format(faces, "none"), Is.EqualTo(expected));
+        Assert.That(VoxelFaceLabels.Format(faces), Is.EqualTo(expected));
     }
 
     [Test]

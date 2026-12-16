@@ -1,9 +1,10 @@
 using System.Collections.Frozen;
 using System.Reflection;
-using Numos.Solvers.GasReactions;
+using System.Runtime.CompilerServices;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
+using Numos.Solvers.GasReactions;
 using LinearSpeedFactor = Numos.Solvers.GasReactions.LinearGasReaction.LinearSpeedFactor;
 
 namespace Numos.Solvers.Tests;
@@ -38,7 +39,7 @@ public sealed class GasReactionStateTests
             {
                 bool stores = member switch
                 {
-                    FieldInfo field => !field.IsDefined(typeof(System.Runtime.CompilerServices.CompilerGeneratedAttribute)),
+                    FieldInfo field => !field.IsDefined(typeof(CompilerGeneratedAttribute)),
                     PropertyInfo property => type.GetField($"<{property.Name}>k__BackingField", Instance) is not null,
                     _ => false,
                 };
@@ -291,8 +292,7 @@ public sealed class GasReactionStateTests
             LinearSpeedFactor[] factors => factors.Append(Factor(GasC)).ToArray(),
             IReadOnlyList<LinearGasReaction> reactions => reactions.Take(reactions.Count - 1).ToArray(),
             IReadOnlyList<StandardGasReaction> reactions => reactions.Take(reactions.Count - 1).ToArray(),
-            _ => throw new NotSupportedException(
-                $"Add a candidate for {current.GetType()} so its tagged members are covered.")
+            _ => throw new NotSupportedException($"Add a candidate for {current.GetType()} so its tagged members are covered.")
         };
     }
 

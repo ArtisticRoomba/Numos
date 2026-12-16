@@ -79,13 +79,13 @@ internal sealed class SolverStateDraft
     public readonly Dictionary<string, string> TextDrafts = new(StringComparer.Ordinal);
 
     private double _readAt = double.NegativeInfinity;
-    private SolverStateVersion _readFor;
-    private int _request;
-    private bool _stale = true;
 
     // Whether Feedback holds a read failure, which the next good read clears. An edit failure stays until the next
     // edit or stage change.
     private bool _readFailed;
+    private SolverStateVersion _readFor;
+    private int _request;
+    private bool _stale = true;
 
     /// <summary>
     ///     The stage the members belong to, or <see langword="null" /> before the first read.
@@ -259,7 +259,7 @@ internal sealed class SolverStateDraft
         if (member.TypeName == "bool")
             return SolverStateEditor.Boolean;
 
-        if (member.Value is System.Enum)
+        if (member.Value is Enum)
             return SolverStateEditor.Enum;
 
         return member.TypeName switch
@@ -277,7 +277,7 @@ internal sealed class SolverStateDraft
     public static string[] GetEnumNames(WorkbenchStateMember member)
     {
         ArgumentNullException.ThrowIfNull(member);
-        return member.Value is System.Enum value ? System.Enum.GetNames(value.GetType()) : [];
+        return member.Value is Enum value ? Enum.GetNames(value.GetType()) : [];
     }
 
     /// <summary>

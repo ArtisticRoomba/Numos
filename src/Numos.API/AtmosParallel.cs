@@ -32,6 +32,16 @@ public interface IAtmosParallelAction
 public static class AtmosParallel
 {
     /// <summary>
+    ///     The number of <see cref="Run{TAction}" /> calls open on this thread. A nested phase in an item also counts.
+    /// </summary>
+    /// <remarks>
+    ///     <see cref="AtmosSolverTickScope.IsSerialTickThread" /> compares it with the depth at the start of the tick.
+    ///     While it is higher on the tick thread, an item of the phase can run on a worker at the same time. A wake now
+    ///     or a transfer commit there would then change a chunk that the worker reads.
+    /// </remarks>
+    [ThreadStatic]
+    internal static int PhaseDepth;
+    /// <summary>
     ///     The most threads, the caller included, that a phase uses. It is at least one.
     /// </summary>
     /// <remarks>
@@ -46,17 +56,6 @@ public static class AtmosParallel
     ///     </para>
     /// </remarks>
     public static int WorkerCount => ParallelPhase.WorkerCount;
-
-    /// <summary>
-    ///     The number of <see cref="Run{TAction}" /> calls open on this thread. A nested phase in an item also counts.
-    /// </summary>
-    /// <remarks>
-    ///     <see cref="AtmosSolverTickScope.IsSerialTickThread" /> compares it with the depth at the start of the tick.
-    ///     While it is higher on the tick thread, an item of the phase can run on a worker at the same time. A wake now
-    ///     or a transfer commit there would then change a chunk that the worker reads.
-    /// </remarks>
-    [ThreadStatic]
-    internal static int PhaseDepth;
 
     /// <summary>
     ///     Runs <paramref name="count" /> work items and returns after every one has finished.

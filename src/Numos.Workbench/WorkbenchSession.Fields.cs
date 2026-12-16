@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.SimDrawer;
@@ -16,17 +15,17 @@ namespace Numos.Workbench;
 /// </remarks>
 public sealed class VoxelSampler
 {
-    private readonly WorkbenchSession _session;
-    private readonly AtmosSimulation _simulation;
+    private readonly HashSet<Int3> _existingChunks = [];
     private readonly ChunkGroup[] _groups;
-    private readonly AtmosChunkSnapshotFields _required;
-    private readonly IReadOnlyList<Int3> _points;
-    private readonly WorkbenchFieldOptions _options;
     private readonly float[] _halo = new float[27];
     private readonly float[][] _haloDestinations;
     private readonly WorkbenchField[]?[] _haloSources;
+    private readonly WorkbenchFieldOptions _options;
+    private readonly IReadOnlyList<Int3> _points;
+    private readonly AtmosChunkSnapshotFields _required;
+    private readonly WorkbenchSession _session;
+    private readonly AtmosSimulation _simulation;
     private readonly ChunkSnapshotCache _snapshots;
-    private readonly HashSet<Int3> _existingChunks = [];
     private long _chunkRevision = -1;
 
     internal VoxelSampler(
@@ -213,6 +212,7 @@ public sealed class VoxelSampler
 
 public sealed partial class WorkbenchSession
 {
+    private const int MaximumReadVoxels = 1 << 28;
     /// <summary>
     ///     The fields that sampling, export, and probes can read.
     /// </summary>
@@ -424,7 +424,8 @@ public sealed partial class WorkbenchSession
             {
                 int sourceRow = dimensions.X * (y + dimensions.Y * z);
                 int targetRow = size.X * (originY + y - box.Min.Y + size.Y * (originZ + z - box.Min.Z)) +
-                                originX - box.Min.X;
+                                originX -
+                                box.Min.X;
 
                 for (int x = x0; x <= x1; x++)
                 {
@@ -434,6 +435,4 @@ public sealed partial class WorkbenchSession
             }
         }
     }
-
-    private const int MaximumReadVoxels = 1 << 28;
 }

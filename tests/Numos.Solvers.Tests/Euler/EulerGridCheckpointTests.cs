@@ -1,7 +1,6 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Maths;
-using Numos.Solvers.Euler;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -39,6 +38,7 @@ public sealed class EulerGridCheckpointTests
             Assert.That(
                 checkpoint.SimulationComponents.Select(static entry => entry.Key),
                 Does.Contain("numos/euler-flow/counters"));
+
             Assert.That(SimTestHelpers.Counters(restored), Is.EqualTo(counters));
             Assert.That(restored.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
         });
@@ -49,7 +49,8 @@ public sealed class EulerGridCheckpointTests
             unbroken.World.Tick();
             Assert.That(
                 restored.CaptureCheckpoint().ComputeStateHash(),
-                Is.EqualTo(unbroken.CaptureCheckpoint().ComputeStateHash()), $"grid state hash, tick {tick}");
+                Is.EqualTo(unbroken.CaptureCheckpoint().ComputeStateHash()),
+                $"grid state hash, tick {tick}");
         }
     }
 
@@ -88,6 +89,7 @@ public sealed class EulerGridCheckpointTests
             SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX),
             SimTestHelpers.CreateOpenChunk(simulation, 2 * Int3.PosX)
         ];
+
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         Fill(simulation, chunks[0], 2f * moles);
         Fill(simulation, chunks[1], moles);

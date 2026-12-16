@@ -1,5 +1,5 @@
-using Numos.API;
 using System.Diagnostics;
+using Numos.API;
 using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Euler;
@@ -88,7 +88,7 @@ internal ref struct FaceGasChannels
 
     private void Resolve(int direction, scoped in AtmosSolverChunk neighbor)
     {
-        if ((_resolved & (1 << direction)) != 0)
+        if ((_resolved & 1 << direction) != 0)
             return;
 
         int neighborCount = neighbor.ColumnCount;

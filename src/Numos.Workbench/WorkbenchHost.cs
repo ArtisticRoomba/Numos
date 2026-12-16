@@ -76,16 +76,16 @@ public sealed partial class WorkbenchHost : IDisposable
 
     private readonly Func<long> _clock;
     private readonly ConcurrentQueue<HostCommand> _commands = new();
-    private readonly ConcurrentQueue<Action> _completions = new();
     private readonly ManualResetEventSlim _completionReady = new(false);
+    private readonly ConcurrentQueue<Action> _completions = new();
     private readonly WorkbenchSession _session;
     private readonly Lock _submitGate = new();
     private readonly Thread _thread;
     private readonly AutoResetEvent _wake = new(false);
+    private double _accumulator;
 
     // The host thread owns every field below that is not volatile and not read through Volatile or Interlocked.
     private AdvanceJob? _advance;
-    private double _accumulator;
     private volatile bool _disposed;
     private WorkbenchFrame _frame;
     private int _frameRequested;
@@ -152,6 +152,46 @@ public sealed partial class WorkbenchHost : IDisposable
     public long ProjectEpoch => Interlocked.Read(ref _projectEpoch);
 
     /// <summary>
+    ///     Stops the host thread, waits for it, and disposes the session.
+    /// </summary>
+    /// <remarks>
+    ///     The host finishes the command or tick it is running first. Commands still queued complete as failed with
+    ///     <see cref="ObjectDisposedException" />. Their callbacks run on the next <see cref="DrainCompletions" />.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called from a command on the host thread.</exception>
+    public void Dispose()
+    {
+        if (Thread.CurrentThread == _thread)
+            throw new InvalidOperationException("A host command cannot dispose its own host.");
+
+        lock (_submitGate)
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+        }
+
+        _stopping = true;
+        _wake.Set();
+        _thread.Join();
+
+        var disposed = new ObjectDisposedException(nameof(WorkbenchHost));
+        while (_commands.TryDequeue(out var command))
+            command.Cancel(this, disposed);
+
+        if (_advance != null)
+            FinishAdvance(disposed);
+
+        _session.Dispose();
+
+        // Every setter of _wake holds _submitGate and checks _disposed first, so none can run after the flag is set.
+        // _completionReady stays undisposed on purpose. A front end still calls DrainCompletions and
+        // WaitForCompletions after Dispose to collect the cancelled commands, and a disposed event would throw.
+        _wake.Dispose();
+    }
+
+    /// <summary>
     ///     Queues work for the host thread.
     /// </summary>
     /// <param name="work">
@@ -203,14 +243,15 @@ public sealed partial class WorkbenchHost : IDisposable
     public void Post(Action<WorkbenchSession> work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        Enqueue(new WorkCommand<bool>(
-            (session, _) =>
-            {
-                work(session);
-                return true;
-            },
-            null,
-            null));
+        Enqueue(
+            new WorkCommand<bool>(
+                (session, _) =>
+                {
+                    work(session);
+                    return true;
+                },
+                null,
+                null));
     }
 
     /// <summary>
@@ -311,9 +352,10 @@ public sealed partial class WorkbenchHost : IDisposable
     public void Step(int count = 1, Action<HostResult<long>>? onComplete = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-        Enqueue(new ControlCommand(
-            host => host.StartStep(count, onComplete),
-            (host, reason) => host.CompleteStep(onComplete, new HostResult<long>(0, reason))));
+        Enqueue(
+            new ControlCommand(
+                host => host.StartStep(count, onComplete),
+                (host, reason) => host.CompleteStep(onComplete, new HostResult<long>(0, reason))));
     }
 
     /// <summary>
@@ -361,46 +403,6 @@ public sealed partial class WorkbenchHost : IDisposable
             Interlocked.Exchange(ref _frameRequested, 1);
             _wake.Set();
         }
-    }
-
-    /// <summary>
-    ///     Stops the host thread, waits for it, and disposes the session.
-    /// </summary>
-    /// <remarks>
-    ///     The host finishes the command or tick it is running first. Commands still queued complete as failed with
-    ///     <see cref="ObjectDisposedException" />. Their callbacks run on the next <see cref="DrainCompletions" />.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Called from a command on the host thread.</exception>
-    public void Dispose()
-    {
-        if (Thread.CurrentThread == _thread)
-            throw new InvalidOperationException("A host command cannot dispose its own host.");
-
-        lock (_submitGate)
-        {
-            if (_disposed)
-                return;
-
-            _disposed = true;
-        }
-
-        _stopping = true;
-        _wake.Set();
-        _thread.Join();
-
-        var disposed = new ObjectDisposedException(nameof(WorkbenchHost));
-        while (_commands.TryDequeue(out var command))
-            command.Cancel(this, disposed);
-
-        if (_advance != null)
-            FinishAdvance(disposed);
-
-        _session.Dispose();
-
-        // Every setter of _wake holds _submitGate and checks _disposed first, so none can run after the flag is set.
-        // _completionReady stays undisposed on purpose. A front end still calls DrainCompletions and
-        // WaitForCompletions after Dispose to collect the cancelled commands, and a disposed event would throw.
-        _wake.Dispose();
     }
 
     private void Enqueue(HostCommand command)
@@ -459,6 +461,7 @@ public sealed partial class WorkbenchHost : IDisposable
                 backoff = backoff == TimeSpan.Zero
                     ? MinimumFaultBackoff
                     : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, MaximumFaultBackoff.Ticks));
+
                 if (!_stopping)
                     _wake.WaitOne(backoff);
             }

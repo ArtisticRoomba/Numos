@@ -15,8 +15,8 @@ namespace Numos.Viewer.Ui;
 internal sealed class GasTotalBaselines
 {
     private readonly Dictionary<AtmosSimulationId, WorkbenchGasTotal> _baselines = [];
-    private long _projectEpoch = long.MinValue;
     private int _branchId = int.MinValue;
+    private long _projectEpoch = long.MinValue;
 
     /// <summary>
     ///     Clears every baseline when the project or the selected branch is not the one of the last call.

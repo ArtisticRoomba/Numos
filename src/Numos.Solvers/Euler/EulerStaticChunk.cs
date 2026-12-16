@@ -119,7 +119,7 @@ internal static class EulerStaticChunk
     {
         signalSpeed = 0f;
         pressureSpread = 0f;
-        AtmosSolverChunk view = chunk.Solver;
+        var view = chunk.Solver;
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         if (activeAir.Length == 0)
             return false;
@@ -129,8 +129,8 @@ internal static class EulerStaticChunk
         int stride = view.ColumnCount;
         for (int direction = 0; direction < FaceDirections.Count; direction++)
         {
-            Int3 neighborPosition = chunk.GridPosition + FaceDirections.Offsets[direction];
-            if (!context.TryGetChunk(neighborPosition, out TransportChunk neighbor))
+            var neighborPosition = chunk.GridPosition + FaceDirections.Offsets[direction];
+            if (!context.TryGetChunk(neighborPosition, out var neighbor))
                 continue;
 
             neighbors[direction] = neighbor;
@@ -144,9 +144,9 @@ internal static class EulerStaticChunk
 
         var channels = new FaceGasChannels(view, stride, scratch);
         Span<int> order = stride <= MaximumStackChannelMapLength ? stackalloc int[stride] : new int[stride];
-        TransportConfig config = context.TickConfig;
+        var config = context.TickConfig;
 
-        AtmosChunkVersion version = view.Version;
+        var version = view.Version;
         if (interior.Version != version)
         {
             if (!IsAtRest(chunk, in view, out bool hasMomentum) ||
@@ -201,11 +201,11 @@ internal static class EulerStaticChunk
         Pascal maximum = interior.MaximumPressure;
         for (int direction = 0; direction < FaceDirections.Count; direction++)
         {
-            TransportChunk? across = neighbors[direction];
+            var across = neighbors[direction];
             if (across == null)
                 continue;
 
-            AtmosSolverChunk acrossView = across.Solver;
+            var acrossView = across.Solver;
             if (!FaceMatchesNeighbor(
                     chunk,
                     in view,
@@ -554,14 +554,14 @@ internal static class EulerStaticChunk
         bool restricted = view.HasRestrictedFaces;
         ReadOnlySpan<VoxelFaces> faces = restricted ? view.BlockedFaces : default;
 
-        Int3 last = chunk.Dimensions - new Int3(1, 1, 1);
+        var last = chunk.Dimensions - new Int3(1, 1, 1);
         int rowStride = chunk.Width;
         int slabStride = chunk.Width * chunk.Height;
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         for (int activeIndex = 0; activeIndex < activeAir.Length; activeIndex++)
         {
             ushort voxelIndex = activeAir[activeIndex];
-            Int3 position = chunk.GetXyzInt3(voxelIndex);
+            var position = chunk.GetXyzInt3(voxelIndex);
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 if (EulerFaceTopology.IsOnEdge(position, last, direction))
@@ -638,7 +638,7 @@ internal static class EulerStaticChunk
 
         Span<ushort> cells = stackalloc ushort[FaceBatchLength];
         int count = 0;
-        FacePlane plane = EulerFaceTopology.GetFacePlane(chunk, direction);
+        var plane = EulerFaceTopology.GetFacePlane(chunk, direction);
         for (int outer = 0; outer < plane.OuterCount; outer++)
         {
             for (int inner = 0; inner < plane.InnerCount; inner++)
@@ -651,8 +651,8 @@ internal static class EulerStaticChunk
                 ushort otherIndex = EulerFaceTopology.NeighborIndexAcrossFace(chunk, voxelIndex, direction);
                 int room = neighborRooms[otherIndex];
                 if (room == VoxelClassification.RoomSolid ||
-                    (restricted &&
-                     !EulerFaceTopology.IsFaceOpen(faces, voxelIndex, direction, neighborFaces, otherIndex)))
+                    restricted &&
+                    !EulerFaceTopology.IsFaceOpen(faces, voxelIndex, direction, neighborFaces, otherIndex))
                     continue;
 
                 if (room == VoxelClassification.RoomVoid)
@@ -671,7 +671,7 @@ internal static class EulerStaticChunk
                         neighborToOwn,
                         ref minimumPressure,
                         ref maximumPressure) ||
-                    (!gasOrder.IsEmpty && !NoneTrace(in neighborView, cells, config, gasOrder)))
+                    !gasOrder.IsEmpty && !NoneTrace(in neighborView, cells, config, gasOrder))
                     return false;
 
                 count = 0;

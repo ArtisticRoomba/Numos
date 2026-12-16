@@ -1,6 +1,5 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Replay;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
 namespace Numos.API;
@@ -82,8 +81,9 @@ public sealed partial class AtmosWorld
                 prepared.Sets.Add((grid.Simulation, slots));
                 foreach (var saved in grid.Checkpoint!.Source.SimulationComponents)
                 {
-                    INumosStateTarget? instance =
+                    var instance =
                         grid.IsNew ? null : grid.Simulation.FindPublishedComponent(saved.Key)?.Instance;
+
                     if (instance is not null)
                     {
                         schemas.Check(instance, saved.SchemaFingerprint, saved.Key, true);
@@ -124,7 +124,7 @@ public sealed partial class AtmosWorld
     /// </remarks>
     private void RollBackComponents(PreparedComponents prepared)
     {
-        foreach ((INumosStateTarget instance, byte[] previous, string key) in prepared.Restored)
+        foreach ((var instance, byte[] previous, string key) in prepared.Restored)
         {
             try
             {
@@ -141,7 +141,7 @@ public sealed partial class AtmosWorld
     /// </summary>
     private void ResetComponentScratch()
     {
-        foreach (var simulation in _orderedSimulations)
+        foreach (var simulation in CheckpointSimulations)
             ResetComponentScratch(simulation);
     }
 
@@ -160,7 +160,7 @@ public sealed partial class AtmosWorld
     /// </summary>
     private void RecordComponentEdits(ref StateBinarySink sink, ref bool hasSink)
     {
-        foreach (var simulation in _orderedSimulations)
+        foreach (var simulation in CheckpointSimulations)
         {
             foreach (var slot in simulation.PublishedComponentSlots)
             {
@@ -195,7 +195,7 @@ public sealed partial class AtmosWorld
     /// </summary>
     private void RefreshComponentHashes()
     {
-        foreach (var simulation in _orderedSimulations)
+        foreach (var simulation in CheckpointSimulations)
         {
             foreach (var slot in simulation.PublishedComponentSlots)
             {

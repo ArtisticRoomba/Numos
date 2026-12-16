@@ -17,7 +17,8 @@ public sealed class ConfigStateFieldTests
     {
         return typeof(AtmosConfig)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(static property => property.IsDefined(typeof(NumosSerializeAttribute)) && property.PropertyType != typeof(GasRegistry));
+            .Where(static property =>
+                property.IsDefined(typeof(NumosSerializeAttribute)) && property.PropertyType != typeof(GasRegistry));
     }
 
     private static IEnumerable<TestCaseData> ConfigFields()
@@ -45,8 +46,8 @@ public sealed class ConfigStateFieldTests
     [TestCaseSource(nameof(ConfigFields))]
     public void ConfigField_HasAMatchingSnapshotProperty(string name)
     {
-        PropertyInfo configProperty = typeof(AtmosConfig).GetProperty(name)!;
-        PropertyInfo? snapshotProperty = typeof(AtmosConfigSnapshot).GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+        var configProperty = typeof(AtmosConfig).GetProperty(name)!;
+        var snapshotProperty = typeof(AtmosConfigSnapshot).GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
 
         Assert.That(snapshotProperty, Is.Not.Null, $"AtmosConfigSnapshot has no public '{name}' property.");
         Assert.That(snapshotProperty!.PropertyType, Is.EqualTo(configProperty.PropertyType));
@@ -57,7 +58,7 @@ public sealed class ConfigStateFieldTests
     {
         // Every scalar and gas field moved off its default, so a field the copy constructor forgets shows up here.
         var config = new TestAtmosConfig();
-        foreach (PropertyInfo property in ConfigScalars())
+        foreach (var property in ConfigScalars())
         {
             object value = property.GetValue(config)!;
             property.SetValue(config, Candidates(value).First(candidate => !BitwiseEqual(candidate, value)));
@@ -83,8 +84,8 @@ public sealed class ConfigStateFieldTests
     public void ConfigField_ChangeAloneBreaksEqualityAndHash(string name)
     {
         var baseline = new TestAtmosConfig().CreateSnapshot();
-        PropertyInfo snapshotProperty = typeof(AtmosConfigSnapshot).GetProperty(name)!;
-        PropertyInfo configProperty = typeof(AtmosConfig).GetProperty(name)!;
+        var snapshotProperty = typeof(AtmosConfigSnapshot).GetProperty(name)!;
+        var configProperty = typeof(AtmosConfig).GetProperty(name)!;
         object baselineValue = snapshotProperty.GetValue(baseline)!;
 
         // Normalization can clamp a candidate back to the baseline, so take the first one that survives it.
@@ -108,7 +109,7 @@ public sealed class ConfigStateFieldTests
     [TestCaseSource(nameof(GasFields))]
     public void GasField_ChangeAloneBreaksEqualityAndHash(string name)
     {
-        FieldInfo field = typeof(GasProperties).GetField(name)!;
+        var field = typeof(GasProperties).GetField(name)!;
         var baseline = new TestAtmosConfig().CreateSnapshot();
         object baselineValue = field.GetValue(baseline.GasRegistry[0])!;
 
@@ -166,8 +167,7 @@ public sealed class ConfigStateFieldTests
             ulong => new object[] { 1UL, 0x9E3779B97F4A7C15UL },
             bool value => new object[] { !value },
             string => new object[] { "Perturbed" },
-            _ => throw new NotSupportedException(
-                $"Add candidate values for {baseline.GetType()} so its tagged fields are covered.")
+            _ => throw new NotSupportedException($"Add candidate values for {baseline.GetType()} so its tagged fields are covered.")
         };
     }
 

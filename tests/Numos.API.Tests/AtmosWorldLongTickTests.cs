@@ -1,5 +1,4 @@
 using System.Reflection;
-using Numos.CoreSim;
 using Numos.CoreSim.Replay;
 using Numos.Solvers;
 
@@ -16,7 +15,7 @@ public sealed class AtmosWorldLongTickTests
     {
         using var world = new AtmosWorld();
         world.CreateSimulation(1, 1, 1);
-        world.ReplayTo(ShiftedCheckpoint(world), [], new AtmosTimelinePosition((ulong)GridTick, 0));
+        world.ReplayTo(ShiftedCheckpoint(world), [], new AtmosTimelinePosition(GridTick, 0));
 
         TickMany(world, 300);
 
@@ -36,7 +35,7 @@ public sealed class AtmosWorldLongTickTests
         using var world = new AtmosWorld();
         world.CreateSimulation(1, 1, 1);
         var start = ShiftedCheckpoint(world);
-        world.ReplayTo(start, [], new AtmosTimelinePosition((ulong)GridTick, 0));
+        world.ReplayTo(start, [], new AtmosTimelinePosition(GridTick, 0));
 
         world.StartRecording();
         TickMany(world, 100);
@@ -70,14 +69,15 @@ public sealed class AtmosWorldLongTickTests
         var solvers = typeof(AtmosWorldCheckpoint).GetField("__numosSolvers", flags)!;
 
         var oldPosition = (AtmosTimelinePosition)position.GetValue(checkpoint)!;
-        position.SetValue(checkpoint, oldPosition with { Tick = (ulong)GridTick });
-        var shifted = checkpoint.Solvers
+        position.SetValue(checkpoint, oldPosition with { Tick = GridTick });
+        AtmosWorldSolverCheckpoint[] shifted = checkpoint.Solvers
             .Select(static solver => solver with
             {
                 LastRunTick = solver.LastRunTick + GridTick,
                 NextDueTick = solver.NextDueTick + GridTick
             })
             .ToArray();
+
         solvers.SetValue(checkpoint, shifted);
         return checkpoint;
     }

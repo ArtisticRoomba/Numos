@@ -1,5 +1,3 @@
-using Numos.CoreSim;
-
 namespace Numos.Tests;
 
 internal sealed partial class TestAtmosConfig

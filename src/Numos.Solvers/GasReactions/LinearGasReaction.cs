@@ -72,7 +72,7 @@ public readonly partial record struct LinearGasReaction
         OrderedSpeedFactors =
         [
             .. speedFactors.OrderBy(static factor => factor.Gas.Name, StringComparer.Ordinal)
-                .ThenBy(static factor => factor.OrderKey),
+                .ThenBy(static factor => factor.OrderKey)
         ];
     }
 

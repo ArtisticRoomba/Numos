@@ -1,7 +1,6 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
-using Numos.Solvers.Euler;
 using Numos.Solvers;
 using Numos.Solvers.Transport;
 
@@ -144,7 +143,7 @@ public sealed class AtmosWorldTests
     public void MultiplePortalsFromOneCell_CannotOverdrawAnySpecies()
     {
         var config = CreateConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.5f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0.5f });
         using var world = new AtmosWorld(config);
         var simulation = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(simulation);
@@ -227,7 +226,7 @@ public sealed class AtmosWorldTests
     public void UnsizedPortal_FollowsTheConfiguredDefaultAreaFraction(AtmosTransportModel model)
     {
         var config = CreateConfig();
-        config.WithGasTransport(t => new(t) { DefaultLinkAreaFraction = 0.5f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { DefaultLinkAreaFraction = 0.5f });
         using var world = new AtmosWorld(config, NumosLayouts.Get(model), 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         var defaultSource = CreateOpenChunk(simulation);
@@ -258,7 +257,7 @@ public sealed class AtmosWorldTests
         float Delivered(float fraction)
         {
             var config = CreateConfig();
-            config.WithGasTransport(t => new(t) { DefaultLinkAreaFraction = fraction });
+            config.WithGasTransport(t => new GasTransportConfig(t) { DefaultLinkAreaFraction = fraction });
             using var world = new AtmosWorld(config, NumosLayouts.Legacy, 20);
             var simulation = world.CreateSimulation(1, 1, 1);
             var source = CreateOpenChunk(simulation);
@@ -285,7 +284,7 @@ public sealed class AtmosWorldTests
     public void SeveralHalfAreaPortalsFromOneCell_StillCannotOverdraw()
     {
         var config = CreateConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.5f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0.5f });
         using var world = new AtmosWorld(config);
         var simulation = world.CreateSimulation(1, 1, 1);
         var source = CreateOpenChunk(simulation);
@@ -691,8 +690,8 @@ public sealed class AtmosWorldTests
     public void ThermalOnlyPortal_UsesThermodynamicsCadenceAndConservesEnergy()
     {
         var config = CreateConfig();
-        config.WithThermal(t => new(t) { ThermalConductance = 1f });
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new ThermalConfig(t) { ThermalConductance = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         using var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
@@ -734,8 +733,8 @@ public sealed class AtmosWorldTests
     public void DisabledExplicitThermalTransport_StopsThermalPortalTransport()
     {
         var config = CreateConfig();
-        config.WithThermal(t => new(t) { ThermalConductance = 1f });
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new ThermalConfig(t) { ThermalConductance = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         using var world = new AtmosWorld(config);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
@@ -766,8 +765,8 @@ public sealed class AtmosWorldTests
     public void DisabledThermodynamics_DoesNotStopThermalPortalTransport()
     {
         var config = CreateConfig();
-        config.WithThermal(t => new(t) { ThermalConductance = 1f });
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new ThermalConfig(t) { ThermalConductance = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         using var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);

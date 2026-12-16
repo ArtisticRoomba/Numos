@@ -1,7 +1,5 @@
-using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.Solvers;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -20,21 +18,35 @@ public enum DescribedMode : byte
 public sealed partial class DescribedSolver : IAtmosWorldSolver
 {
     public const string Name = "tests/descriptors/described";
+    [NumosSerialize]
+    public readonly List<int> Log = [];
+    [NumosSerialize]
+    public bool Armed;
+    [NumosSerialize]
+    public int Count;
+    [NumosSerialize(HostEditable = false)]
+    public int Cursor;
+    [NumosSerialize]
+    public string Label = "";
+    [NumosSerialize]
+    public int? Limit;
+    [NumosSerialize]
+    public DescribedMode Mode;
+    [NumosSerialize]
+    public string? Note;
 
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public double Total;
-    [NumosSerialize] public int Count;
-    [NumosSerialize] public ulong Seed;
-    [NumosSerialize] public bool Armed;
-    [NumosSerialize] public string Label = "";
-    [NumosSerialize] public string? Note;
-    [NumosSerialize] public DescribedMode Mode;
-    [NumosSerialize] public int? Limit;
-    [NumosSerialize("OldName")] public short Renamed;
-    [NumosSerialize] public float Hidden { get; private set; }
-    [NumosSerialize] public readonly List<int> Log = [];
-    [NumosSerialize] public float[] Weights = new float[3];
-    [NumosSerialize(HostEditable = false)] public int Cursor;
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosSerialize("OldName")]
+    public short Renamed;
+    [NumosSerialize]
+    public ulong Seed;
+    [NumosSerialize]
+    public double Total;
+    [NumosSerialize]
+    public float[] Weights = new float[3];
+    [NumosSerialize]
+    public float Hidden { get; private set; }
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -80,11 +92,12 @@ public sealed class StateMemberDescriptorTests
             Assert.That(found, Is.SameAs(solver));
             Assert.That(
                 members.Select(static member => member.Name),
-                Is.EqualTo(new[]
-                {
-                    "Rate", "Total", "Count", "Seed", "Armed", "Label", "Note", "Mode", "Limit", "Renamed", "Hidden", "Log",
-                    "Weights", "Cursor",
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        "Rate", "Total", "Count", "Seed", "Armed", "Label", "Note", "Mode", "Limit", "Renamed", "Hidden", "Log",
+                        "Weights", "Cursor",
+                    }));
 
             Assert.That(Member(members, "Rate").ValueType, Is.EqualTo(typeof(float)));
             Assert.That(Member(members, "Note").ValueType, Is.EqualTo(typeof(string)));

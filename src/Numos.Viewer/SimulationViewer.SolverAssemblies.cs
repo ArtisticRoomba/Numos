@@ -16,9 +16,9 @@ public partial class SimulationViewer
     private readonly SolverAssemblyLoader _solverLoader = new();
 
     private bool _requestSolverAssemblyModal;
+    private FeedbackLines? _solverAssemblyFeedback;
     private bool _solverAssemblyLoadPending;
     private string _solverAssemblyPath = string.Empty;
-    private FeedbackLines? _solverAssemblyFeedback;
 
     /// <summary>
     ///     Writes the reports of the `--solvers` paths that loaded before the window opened to Messages.
@@ -97,8 +97,7 @@ public partial class SimulationViewer
             ImGui.PopTextWrapPos();
         }
 
-        ImGui.BeginDisabled(
-            string.IsNullOrWhiteSpace(_solverAssemblyPath) || _solverAssemblyLoadPending || !_solverLoader.IsSupported);
+        ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_solverAssemblyPath) || _solverAssemblyLoadPending || !_solverLoader.IsSupported);
 
         if (ImGui.Button(Locale.GetString("load-solvers-button"), new Vector2(120f, 0f)))
             StartSolverAssemblyLoad(_solverAssemblyPath);
@@ -124,6 +123,7 @@ public partial class SimulationViewer
             var result = folder
                 ? FileDialogs.PickFolder(out path, initialDirectory)
                 : FileDialogs.OpenFile(out path, Locale.GetString("load-solvers-filter-name"), "dll", initialDirectory);
+
             if (result == NfdStatus.Cancelled)
                 return;
 

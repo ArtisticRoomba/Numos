@@ -16,7 +16,7 @@ namespace Numos.API.Generators.Chunks;
 ///     CS0649 or CS0169, and a project that treats warnings as errors fails to build. An unmarked field keeps its
 ///     warnings, because <c>NUMOSCOMPONENT004</c> already reports it.
 /// </remarks>
-[DiagnosticAnalyzer(Microsoft.CodeAnalysis.LanguageNames.CSharp)]
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ChunkComponentFieldSuppressor : DiagnosticSuppressor
 {
     private const string ComponentAttributeMetadataName = "Numos.API.ChunkComponentAttribute";

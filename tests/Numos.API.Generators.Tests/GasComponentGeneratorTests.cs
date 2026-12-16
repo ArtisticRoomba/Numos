@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Numos.API.Generators.State;
 
@@ -44,7 +45,7 @@ public sealed class GasComponentGeneratorTests
             [NumosSerialize] public Int3 Offset;
             """);
 
-        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        var result = GeneratorHarness.RunState(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
 
@@ -74,7 +75,7 @@ public sealed class GasComponentGeneratorTests
                                temperature | Kelvin | global::System.Single | temperature=1
                                """;
 
-        GeneratorHarness.RunState(out _, out var diagnostics, catalog, source);
+        GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, catalog, source);
 
         Assert.That(diagnostics, Is.Empty);
     }
@@ -83,8 +84,11 @@ public sealed class GasComponentGeneratorTests
     [TestCase("public ref partial struct Radiation", "must be a record struct")]
     public void WrongShape_ReportsNumosState045(string declaration, string reason)
     {
-        GeneratorRunResult result = GeneratorHarness.RunState(
-            out _, out var diagnostics, null, Component("[NumosSerialize] public float Absorption;", declaration));
+        var result = GeneratorHarness.RunState(
+            out _,
+            out ImmutableArray<Diagnostic> diagnostics,
+            null,
+            Component("[NumosSerialize] public float Absorption;", declaration));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Does.Contain("NUMOSSTATE045"));
         Assert.That(diagnostics.First(static d => d.Id == "NUMOSSTATE045").GetMessage(), Does.Contain(reason));
@@ -109,7 +113,7 @@ public sealed class GasComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunState(out _, out var diagnostics, null, source);
+        GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, null, source);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE045" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("module initializer can't register it"));
@@ -119,7 +123,9 @@ public sealed class GasComponentGeneratorTests
     public void ComponentThatIsNotPartial_ReportsNumosState001()
     {
         GeneratorHarness.RunState(
-            out _, out var diagnostics, null,
+            out _,
+            out ImmutableArray<Diagnostic> diagnostics,
+            null,
             Component("[NumosSerialize] public float Absorption;", "public record struct Radiation"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE001" }));
@@ -129,8 +135,11 @@ public sealed class GasComponentGeneratorTests
     [TestCase("\"  \"")]
     public void BlankKey_ReportsNumosState046(string key)
     {
-        GeneratorRunResult result = GeneratorHarness.RunState(
-            out _, out var diagnostics, null, Component("[NumosSerialize] public float Absorption;", key: key));
+        var result = GeneratorHarness.RunState(
+            out _,
+            out ImmutableArray<Diagnostic> diagnostics,
+            null,
+            Component("[NumosSerialize] public float Absorption;", key: key));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE046" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -141,8 +150,11 @@ public sealed class GasComponentGeneratorTests
     [TestCase("public GasProperties Partner;", "GasProperties")]
     public void MemberTypeOutsideTheRule_ReportsNumosState047(string member, string type)
     {
-        GeneratorRunResult result = GeneratorHarness.RunState(
-            out _, out var diagnostics, null, Component("[NumosSerialize] " + member));
+        var result = GeneratorHarness.RunState(
+            out _,
+            out ImmutableArray<Diagnostic> diagnostics,
+            null,
+            Component("[NumosSerialize] " + member));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE047" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain(type));
@@ -169,7 +181,7 @@ public sealed class GasComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunState(out _, out var diagnostics, null, source);
+        GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, null, source);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE047" }));
     }
@@ -177,7 +189,7 @@ public sealed class GasComponentGeneratorTests
     [Test]
     public void ComponentWithoutMarkedMembers_ReportsNumosState048()
     {
-        GeneratorRunResult result = GeneratorHarness.RunState(out _, out var diagnostics, null, Component(""));
+        var result = GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, null, Component(""));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE048" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -204,7 +216,7 @@ public sealed class GasComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunState(out _, out var diagnostics, null, source);
+        GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, null, source);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE049" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("MyMod.Beta").And.Contain("MyMod.Alpha"));

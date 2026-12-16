@@ -63,7 +63,7 @@ internal sealed class FlowFieldSet
             if (scope != null && !scope.Contains(snapshot.GridPosition))
                 continue;
 
-            if (!set._density.TryGetValue(snapshot.GridPosition, out var density))
+            if (!set._density.TryGetValue(snapshot.GridPosition, out float[]? density))
                 continue;
 
             var size = snapshot.Dimensions;
@@ -101,7 +101,7 @@ internal sealed class FlowFieldSet
     /// </summary>
     public void IncludeDensityRange(IReadOnlySet<Int3>? scope, ref float minimum, ref float maximum)
     {
-        foreach (var (position, density) in _density)
+        foreach ((var position, float[] density) in _density)
         {
             if (scope == null || scope.Contains(position))
                 FiniteRange.Include(density, ref minimum, ref maximum);
@@ -114,7 +114,7 @@ internal sealed class FlowFieldSet
     public float GetMaximumGradient()
     {
         float maximum = 0f;
-        foreach (var gradient in _gradient.Values)
+        foreach (float[] gradient in _gradient.Values)
             maximum = Math.Max(maximum, FlowFieldMath.MaximumFinite(gradient));
 
         return maximum;
@@ -158,7 +158,7 @@ internal sealed class FlowFieldSet
         foreach (var offset in Int3.CardinalOffsets)
         {
             var neighborPosition = new Int3(position.X + offset.X, position.Y + offset.Y, position.Z + offset.Z);
-            if (TryGetNeighbor(neighborPosition, size, out var neighbor))
+            if (TryGetNeighbor(neighborPosition, size, out float[] neighbor))
                 CopyHaloFace(neighbor, offset, size, padded);
         }
     }

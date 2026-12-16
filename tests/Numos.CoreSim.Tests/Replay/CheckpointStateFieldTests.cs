@@ -1,6 +1,6 @@
 using Numos.CoreSim.Replay;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
+using Numos.Maths;
 
 namespace Numos.CoreSim.Tests.Replay;
 
@@ -130,7 +130,7 @@ public sealed class CheckpointStateFieldTests
     public void ChunkCheckpoint_RestoresIntoAnExistingChunkInPlace()
     {
         var source = new AtmosChunk(2, 1, 1);
-        source.GridPosition = new Numos.Maths.Int3(3, 0, 0);
+        source.GridPosition = new Int3(3, 0, 0);
         source.VoxelRoomMap[1] = 7;
         source.Temperature[0] = 301f;
         source.TotalPressure[0] = 100f;
@@ -153,7 +153,7 @@ public sealed class CheckpointStateFieldTests
         Assert.Multiple(() =>
         {
             Assert.That(NumosState.ComputeHash(AtmosChunkCheckpoint.Capture(target)), Is.EqualTo(NumosState.ComputeHash(checkpoint)));
-            Assert.That(target.GridPosition, Is.EqualTo(new Numos.Maths.Int3(3, 0, 0)));
+            Assert.That(target.GridPosition, Is.EqualTo(new Int3(3, 0, 0)));
             Assert.That(target.ActiveGasCount, Is.EqualTo(1));
             Assert.That(target.ActiveGases[0].GasId, Is.EqualTo(2));
             Assert.That(target.ActiveAirCount, Is.EqualTo(1));
@@ -169,7 +169,7 @@ public sealed class CheckpointStateFieldTests
     public void ChunkCheckpoint_MaterializeCreatesAChunkMissingFromTheTarget()
     {
         var source = new AtmosChunk(2, 1, 1);
-        source.GridPosition = new Numos.Maths.Int3(0, 5, 0);
+        source.GridPosition = new Int3(0, 5, 0);
         source.ActiveGases[source.GetOrCreateGasChannel(1)].Moles[0] = 2f;
         var checkpoint = AtmosChunkCheckpoint.Capture(source);
 
@@ -179,7 +179,7 @@ public sealed class CheckpointStateFieldTests
         {
             Assert.That(created, Is.Not.SameAs(source));
             Assert.That(created.Version.Generation, Is.Not.EqualTo(source.Version.Generation));
-            Assert.That(created.GridPosition, Is.EqualTo(new Numos.Maths.Int3(0, 5, 0)));
+            Assert.That(created.GridPosition, Is.EqualTo(new Int3(0, 5, 0)));
             Assert.That(NumosState.ComputeHash(AtmosChunkCheckpoint.Capture(created)), Is.EqualTo(NumosState.ComputeHash(checkpoint)));
         });
     }
@@ -274,6 +274,7 @@ public sealed class CheckpointStateFieldTests
     {
         ulong baseline =
             NumosState.ComputeHash(new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20f });
+
         ulong changed =
             NumosState.ComputeHash(new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 25f });
 

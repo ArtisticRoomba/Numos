@@ -7,7 +7,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.State;
 using Numos.CoreSim.State.Advanced;
-using Numos.Tests.Roslyn;
 
 namespace Numos.API.Generators.Tests;
 
@@ -54,7 +53,10 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     private static Dictionary<string, ulong> Constants(params string[] sources)
     {
         GeneratorRunResult result = GeneratorHarness.RunState(
-            out Compilation output, out var diagnostics, null, Prelude + string.Join("\n\n", sources));
+            out Compilation output,
+            out var diagnostics,
+            null,
+            Prelude + string.Join("\n\n", sources));
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
@@ -256,7 +258,9 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     {
         CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
         CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
-            parseOptions, Prelude + Solver("[NumosSerialize] public List<Inner> Value = [];"), Prelude + InnerV1);
+            parseOptions,
+            Prelude + Solver("[NumosSerialize] public List<Inner> Value = [];"),
+            Prelude + InnerV1);
 
         GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, generator: new StateGenerator());
         driver = driver.RunGenerators(compilation);
@@ -285,7 +289,9 @@ public sealed class NestedSchemaFingerprintGeneratorTests
         ulong Snapshot(string inner)
         {
             GeneratorRunResult[] results = GeneratorHarness.RunSnapshots(
-                out Compilation output, out var diagnostics, Prelude + live + "\n" + inner);
+                out Compilation output,
+                out var diagnostics,
+                Prelude + live + "\n" + inner);
 
             Assert.That(diagnostics, Is.Empty);
             Assert.That(GeneratorHarness.Errors(output), Is.Empty);
@@ -325,7 +331,9 @@ public sealed class NestedSchemaFingerprintGeneratorTests
     {
         CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
         CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
-            parseOptions, [MetadataReference.CreateFromImage(library)], Prelude + source);
+            parseOptions,
+            [MetadataReference.CreateFromImage(library)],
+            Prelude + source);
 
         GeneratorRunResult result = CSharpGeneratorDriver.Create([new StateGenerator().AsSourceGenerator()], parseOptions: parseOptions)
             .RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics)

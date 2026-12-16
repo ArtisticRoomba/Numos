@@ -18,13 +18,13 @@ public partial class SimulationViewer
 
     private readonly GasTotalBaselines _gasTotalBaselines = new();
     private readonly List<WorldSimulationRow> _worldSimulationRows = [];
+    private bool _showPropertiesPanel = true;
 
     /// <summary>
     ///     The simulation list of the frame that <see cref="DrawWorldSimulationsSection" /> last drew. The host keeps
     ///     the same list instance while no simulation changes.
     /// </summary>
     private IReadOnlyList<WorkbenchSimulationFrame>? _worldOverviewSimulations;
-    private bool _showPropertiesPanel = true;
 
     /// <summary>
     ///     Draws the Properties pane for the selected tree node: a header, the inspection notice, then one section per
@@ -195,9 +195,10 @@ public partial class SimulationViewer
 
         var style = ImGui.GetStyle();
         float indent = ImGui.GetFrameHeight() + style.ItemInnerSpacing.X;
-        float labelWidth = indent + Math.Max(
-            ImGui.CalcTextSize(pressure).X,
-            Math.Max(ImGui.CalcTextSize(temperature).X, ImGui.CalcTextSize(speed).X));
+        float labelWidth = indent +
+                           Math.Max(
+                               ImGui.CalcTextSize(pressure).X,
+                               Math.Max(ImGui.CalcTextSize(temperature).X, ImGui.CalcTextSize(speed).X));
 
         float toWidth = ImGui.CalcTextSize(to).X;
         float unitWidth = Math.Max(
@@ -401,8 +402,7 @@ public partial class SimulationViewer
         double factor = _frame.RealtimeFactor;
         if (_frame.RunState == WorkbenchRunState.Running && factor > 0d)
         {
-            ImGui.TextUnformatted(
-                Locale.GetString("properties-speed-value", ("factor", FormatRealtimeFactor(factor, out bool slow))));
+            ImGui.TextUnformatted(Locale.GetString("properties-speed-value", ("factor", FormatRealtimeFactor(factor, out bool slow))));
 
             ImGuiExtensions.ItemTooltip(Locale.GetString("toolbar-realtime-tooltip"));
             if (slow)
@@ -502,7 +502,8 @@ public partial class SimulationViewer
 
         // An edit to a paused world changes the gas and not the tick, so the tick test below does not see it. The host
         // sums again when its interval ends, so the viewer keeps drawing until then.
-        if (settled && _worldOverviewSimulations != null &&
+        if (settled &&
+            _worldOverviewSimulations != null &&
             !ReferenceEquals(_worldOverviewSimulations, _frame.Simulations))
         {
             RequestRenderingFor(GasTotalRefreshDuration);
@@ -558,8 +559,12 @@ public partial class SimulationViewer
             warningsWidth);
 
         int columns = 3 + (showAwake ? 1 : 0) + (showChange ? 1 : 0);
-        float tableWidth = nameWidth + (showAwake ? awakeWidth : 0f) + totalWidth + (showChange ? changeWidth : 0f) +
-            warningsWidth + (columns - 1) * spacing;
+        float tableWidth = nameWidth +
+                           (showAwake ? awakeWidth : 0f) +
+                           totalWidth +
+                           (showChange ? changeWidth : 0f) +
+                           warningsWidth +
+                           (columns - 1) * spacing;
 
         var outerSize = new Vector2(tableWidth > available ? tableWidth : 0f, 0f);
         using (var table = ImGuiExtensions.BeginTable(
@@ -632,21 +637,6 @@ public partial class SimulationViewer
         ImGui.PopID();
         ImGui.PopID();
     }
-
-    /// <summary>
-    ///     One formatted row of the World overview's simulation table.
-    /// </summary>
-    /// <param name="Simulation">The simulation the row shows.</param>
-    /// <param name="AwakeChunks">The awake and total chunk counts.</param>
-    /// <param name="TotalGas">The total gas, or a placeholder while it is pending.</param>
-    /// <param name="Change">The change since the baseline, or null while the total gas is pending.</param>
-    /// <param name="Warnings">The warning count, or null when the simulation has no warnings.</param>
-    private readonly record struct WorldSimulationRow(
-        WorkbenchSimulationFrame Simulation,
-        string AwakeChunks,
-        string TotalGas,
-        string? Change,
-        string? Warnings);
 
     /// <summary>
     ///     Draws every warning diagnostic of every simulation with its stage. It draws nothing when no stage warns.
@@ -1107,4 +1097,19 @@ public partial class SimulationViewer
         ImGui.SetScrollHereY(0f);
         ImGui.SetKeyboardFocusHere();
     }
+
+    /// <summary>
+    ///     One formatted row of the World overview's simulation table.
+    /// </summary>
+    /// <param name="Simulation">The simulation the row shows.</param>
+    /// <param name="AwakeChunks">The awake and total chunk counts.</param>
+    /// <param name="TotalGas">The total gas, or a placeholder while it is pending.</param>
+    /// <param name="Change">The change since the baseline, or null while the total gas is pending.</param>
+    /// <param name="Warnings">The warning count, or null when the simulation has no warnings.</param>
+    private readonly record struct WorldSimulationRow(
+        WorkbenchSimulationFrame Simulation,
+        string AwakeChunks,
+        string TotalGas,
+        string? Change,
+        string? Warnings);
 }

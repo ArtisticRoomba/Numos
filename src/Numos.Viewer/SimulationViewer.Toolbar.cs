@@ -11,7 +11,6 @@ public partial class SimulationViewer
 {
     private const float ToolbarGroupSpacing = 12f;
     private const float BusyBarSpacing = 6f;
-    private readonly static Vector2 BusyBarSize = new(60f, 4f);
 
     /// <summary>
     ///     The number of icon buttons that <see cref="RenderToolbarRightGroup" /> draws. The group width uses it.
@@ -23,6 +22,7 @@ public partial class SimulationViewer
     ///     an odd button size, so the icon lands on whole pixels.
     /// </summary>
     private const float ToolbarIconPadding = 5f;
+    private readonly static Vector2 BusyBarSize = new(60f, 4f);
 
     private readonly static Vector2 ToolbarPadding = new(8f, 4f);
 
@@ -70,6 +70,7 @@ public partial class SimulationViewer
         ImGui.PushStyleVar(
             ImGuiStyleVar.FramePadding,
             new Vector2(style.FramePadding.X, (buttonSize - ImGui.GetTextLineHeight()) * 0.5f));
+
         ImGui.AlignTextToFramePadding();
         ImGui.PopStyleVar();
 
@@ -150,11 +151,13 @@ public partial class SimulationViewer
         ImGui.BeginDisabled(!paused);
         if (ImGui.Button($"{Icons.StepForward} {Locale.GetString("step")}##toolbar-step", new Vector2(0f, buttonSize)))
         {
-            _host.Step(1, result =>
-            {
-                if (result.Succeeded)
-                    _document.SteppedToTick = result.Value;
-            });
+            _host.Step(
+                1,
+                result =>
+                {
+                    if (result.Succeeded)
+                        _document.SteppedToTick = result.Value;
+                });
 
             RequestNextFrame();
         }
@@ -420,6 +423,7 @@ public partial class SimulationViewer
                     ref _voxelBlockedFacesDraft,
                     ref _blockedFacesEditMode,
                     _selectedFaceSummarySource ??= GetSelectedFaceSummary);
+
                 break;
             case VoxelEditTool.PaintPermeability:
                 changed |= DrawPermeabilityDraft("toolbar-permeability", ref _voxelPermeabilityDraft, fieldWidth * 1.6f);

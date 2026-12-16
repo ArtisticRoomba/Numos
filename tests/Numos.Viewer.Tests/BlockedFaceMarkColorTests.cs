@@ -39,6 +39,7 @@ public sealed class BlockedFaceMarkColorTests
             Assert.That(
                 SliceRenderer.GetBlockedFaceMarkColor(white, 1f, SimulationRenderer.ToRaylibColor(ViewerTheme.ViewportBackground)),
                 Is.EqualTo(SliceRenderer.LightMark));
+
             Assert.That(
                 SliceRenderer.GetBlockedFaceMarkColor(white, 1f, new Color(255, 255, 255, 255)),
                 Is.EqualTo(SliceRenderer.DarkMark));

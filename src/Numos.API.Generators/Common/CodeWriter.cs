@@ -9,11 +9,6 @@ namespace Numos.API.Generators.Common;
 /// </summary>
 internal sealed class CodeWriter
 {
-    public static readonly string GeneratedCodeAttribute =
-        "[global::System.CodeDom.Compiler.GeneratedCode(\"Numos.API.Generators\", \"" +
-        typeof(CodeWriter).Assembly.GetName().Version +
-        "\")]";
-
     /// <summary>
     ///     Hides a generated type from IntelliSense.
     /// </summary>
@@ -25,6 +20,10 @@ internal sealed class CodeWriter
     /// </summary>
     public const string DebuggerBrowsableNeverAttribute =
         "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]";
+    public static readonly string GeneratedCodeAttribute =
+        "[global::System.CodeDom.Compiler.GeneratedCode(\"Numos.API.Generators\", \"" +
+        typeof(CodeWriter).Assembly.GetName().Version +
+        "\")]";
 
     private readonly StringBuilder _builder = new();
     private int _indent;
@@ -93,7 +92,10 @@ internal sealed class CodeWriter
         Line("[global::System.Runtime.CompilerServices.ModuleInitializer]");
         Line(
             "[global::System.Diagnostics.CodeAnalysis.SuppressMessage(\"Usage\", \"CA2255\", " +
-            "Justification = \"" + justification + "\")]");
+            "Justification = \"" +
+            justification +
+            "\")]");
+
         Line("internal static void " + methodName + "()");
         Open();
     }

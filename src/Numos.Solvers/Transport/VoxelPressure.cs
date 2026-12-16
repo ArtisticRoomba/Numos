@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Numos.CoreSim;
-using Numos.Maths;
 
 namespace Numos.Solvers.Transport;
 

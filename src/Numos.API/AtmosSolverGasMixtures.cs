@@ -278,7 +278,7 @@ public readonly struct AtmosSolverGasMixturePage
     {
         get
         {
-            AtmosChunk chunk = Chunk;
+            var chunk = Chunk;
             return chunk.ActiveAirIndices.AsSpan(0, chunk.ActiveAirCount);
         }
     }
@@ -301,7 +301,7 @@ public readonly struct AtmosSolverGasMixturePage
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public int GetColumnGasId(int column)
     {
-        AtmosChunk chunk = Chunk;
+        var chunk = Chunk;
         if ((uint)column >= (uint)chunk.ActiveGasCount)
             throw new ArgumentOutOfRangeException(nameof(column), column, "The column is outside the page's columns.");
 
@@ -322,7 +322,7 @@ public readonly struct AtmosSolverGasMixturePage
     [return: ElementQuantity("amount")]
     public ReadOnlySpan<float> ColumnMoles(int column)
     {
-        AtmosChunk chunk = Chunk;
+        var chunk = Chunk;
         if ((uint)column >= (uint)chunk.ActiveGasCount)
             throw new ArgumentOutOfRangeException(nameof(column), column, "The column is outside the page's columns.");
 
@@ -370,7 +370,7 @@ public readonly struct AtmosSolverGasMixturePage
     public AtmosChunkWriter BeginWrite(ReadOnlySpan<int> gasIdsNeedingChannels)
     {
         var scope = OpenScope;
-        AtmosGasMixturePool pool = scope.World.GasMixtures;
+        var pool = scope.World.GasMixtures;
         return AtmosChunkWriter.Begin(scope, pool.GetPage(_index), pool.GetPageVolumes(_index), gasIdsNeedingChannels);
     }
 
@@ -403,7 +403,8 @@ public readonly struct AtmosSolverGasMixturePage
 /// <remarks>
 ///     <para>
 ///         Standalone <see cref="GasMixture" /> instances are cells of these pages. They belong to no simulation, so
-///         <see cref="AtmosWorldSolverContext.Chunks" /> never lists a page and <see cref="AtmosWorldSolverContext.TryGetChunk" />
+///         <see cref="AtmosWorldSolverContext.Chunks" /> never lists a page and
+///         <see cref="AtmosWorldSolverContext.TryGetChunk" />
 ///         returns <see langword="false" /> for a mixture cell. A transport solver can therefore ignore mixtures. A
 ///         solver that wants them reads them here.
 ///     </para>

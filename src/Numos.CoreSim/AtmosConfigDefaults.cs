@@ -54,5 +54,4 @@ public static class AtmosConfigDefaults
     ///     Default for <see cref="AtmosConfig.RandomSeed" />.
     /// </summary>
     public const ulong RandomSeed = 0;
-
 }

@@ -25,7 +25,8 @@ namespace Numos.Solvers;
     Description = "Thermal diffusion and phase changes inside each chunk.")]
 internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
 {
-    [NumosIgnore] private TransportConfig? _gases;
+    [NumosIgnore]
+    private TransportConfig? _gases;
 
     public void Solve(AtmosWorldSolverContext context)
     {

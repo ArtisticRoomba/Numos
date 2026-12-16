@@ -15,7 +15,7 @@ namespace Numos.API.Generators.Tests;
 internal static class AnalyzerHarness
 {
     /// <summary>
-    ///     Runs <see cref="SolverAuthoringAnalyzer"/> and returns its diagnostics in source order. The test fails if the
+    ///     Runs <see cref="SolverAuthoringAnalyzer" /> and returns its diagnostics in source order. The test fails if the
     ///     sources do not compile.
     /// </summary>
     public static ImmutableArray<Diagnostic> RunAuthoring(params string[] sources)
@@ -24,7 +24,7 @@ internal static class AnalyzerHarness
     }
 
     /// <summary>
-    ///     Runs <see cref="SolverAuthoringAnalyzer"/> in a compilation that leaves out the named Numos assemblies.
+    ///     Runs <see cref="SolverAuthoringAnalyzer" /> in a compilation that leaves out the named Numos assemblies.
     /// </summary>
     public static ImmutableArray<Diagnostic> RunAuthoringWithout(
         IReadOnlyCollection<string> excludedAssemblies, params string[] sources)
@@ -40,33 +40,33 @@ internal static class AnalyzerHarness
     }
 
     /// <summary>
-    ///     Runs the state, command, dependency, and solver generators, then runs <see cref="StateOrderAnalyzer"/> on
+    ///     Runs the state, command, dependency, and solver generators, then runs <see cref="StateOrderAnalyzer" /> on
     ///     the result. So the compilation contains the generated code, as in a usual build. An assertion stops the test
     ///     if a generator gives a diagnostic or if the result does not compile.
     /// </summary>
     public static ImmutableArray<Diagnostic> RunStateOrder(
         IEnumerable<MetadataReference> extraReferences, params string[] sources)
     {
-        Compilation output = Generate(extraReferences, sources);
+        var output = Generate(extraReferences, sources);
         return Analyze(output, new StateOrderAnalyzer());
     }
 
     /// <summary>
-    ///     Runs the generators that <see cref="RunStateOrder"/> runs, and returns the compilation with their output.
+    ///     Runs the generators that <see cref="RunStateOrder" /> runs, and returns the compilation with their output.
     /// </summary>
     public static Compilation Generate(IEnumerable<MetadataReference> extraReferences, params string[] sources)
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, extraReferences, sources);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, extraReferences, sources);
         CSharpGeneratorDriver.Create(
                 [
                     new SolverCommandGenerator().AsSourceGenerator(),
                     new StateGenerator().AsSourceGenerator(),
                     new SolverDependencyGenerator().AsSourceGenerator(),
-                    new AtmosSolverGenerator().AsSourceGenerator(),
+                    new AtmosSolverGenerator().AsSourceGenerator()
                 ],
                 parseOptions: parseOptions)
-            .RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics);
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out ImmutableArray<Diagnostic> diagnostics);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
@@ -78,17 +78,24 @@ internal static class AnalyzerHarness
         IEnumerable<MetadataReference> extraReferences, IReadOnlyCollection<string> excludedAssemblies,
         params string[] sources)
     {
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
-            GeneratorHarness.ParseOptions(), extraReferences, excludedAssemblies, sources);
+        var compilation = GeneratorHarness.CreateCompilation(
+            GeneratorHarness.ParseOptions(),
+            extraReferences,
+            excludedAssemblies,
+            sources);
+
         Assert.That(GeneratorHarness.Errors(compilation), Is.Empty);
         return Analyze(compilation, analyzer);
     }
 
     private static ImmutableArray<Diagnostic> Analyze(Compilation compilation, DiagnosticAnalyzer analyzer)
     {
-        CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers([analyzer]);
-        return [..withAnalyzers.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
-            .OrderBy(static diagnostic => diagnostic.Location.SourceSpan.Start)];
+        var withAnalyzers = compilation.WithAnalyzers([analyzer]);
+        return
+        [
+            .. withAnalyzers.GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult()
+                .OrderBy(static diagnostic => diagnostic.Location.SourceSpan.Start)
+        ];
     }
 
     /// <summary>

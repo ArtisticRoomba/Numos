@@ -1,11 +1,9 @@
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Serialization;
 using Numos.Solvers;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -115,6 +113,7 @@ public sealed class SolverStateTests
         using var world = CreateWorld(out var solver);
         var builtIns = NumosLayouts.Get(AtmosTransportModel.Euler).Stages
             .Select(static name => new AtmosWorldSolverLayoutEntry(name, true));
+
         var counterFirst = new[] { new AtmosWorldSolverLayoutEntry(Name, true) }.Concat(builtIns).ToArray();
         var counterLast = builtIns.Append(new AtmosWorldSolverLayoutEntry(Name, true)).ToArray();
 
@@ -165,6 +164,7 @@ public sealed class SolverStateTests
                 step.Name != NumosStages.GasReactions,
                 step.Interval))
             .ToArray();
+
         source.Solvers.SetLayout(sourceLayout);
         sourceSolver.Limit = -1f;
         for (int tick = 0; tick < 3; tick++)
@@ -231,12 +231,13 @@ public sealed class SolverStateTests
         float total = solver.Total;
         Assert.That(
             recording.Operations.Select(static op => op.Code),
-            Is.EqualTo(new[]
-            {
-                AtmosWorldOperationCode.SimulationOperation,
-                AtmosWorldOperationCode.SetSolverState,
-                AtmosWorldOperationCode.SetSolverState,
-            }));
+            Is.EqualTo(
+                new[]
+                {
+                    AtmosWorldOperationCode.SimulationOperation,
+                    AtmosWorldOperationCode.SetSolverState,
+                    AtmosWorldOperationCode.SetSolverState,
+                }));
 
         solver.Rate = 100f;
         world.ReplayTo(start, recording.Operations, recording.Head);
@@ -459,6 +460,7 @@ public sealed class SolverStateTests
             Assert.That(
                 solver.Heat.OrderBy(static entry => entry.Key, StringComparer.Ordinal),
                 Is.EqualTo(new[] { KeyValuePair.Create("east", 2f) }));
+
             Assert.That(solver.Weights, Is.EqualTo(new[] { 2f, 0f, 0f }));
             Assert.That(solver.Events, Is.EqualTo(new[] { new IgnitionEvent(0, 300f), new IgnitionEvent(1, 301f) }));
         });
@@ -561,7 +563,9 @@ public sealed class SolverStateTests
     {
         using var mutable = new AtmosWorld(new TestAtmosConfig());
         mutable.CreateSimulation(1, 1, 1);
-        mutable.Solvers.Register(CollectionsName, new MutableListSolver { Cells = { 4, 8, 15 }, Events = { new IgnitionEvent(1, 2f) } });
+        mutable.Solvers.Register(
+            CollectionsName,
+            new MutableListSolver { Cells = { 4, 8, 15 }, Events = { new IgnitionEvent(1, 2f) } });
 
         using var readOnly = new AtmosWorld(new TestAtmosConfig());
         readOnly.CreateSimulation(1, 1, 1);
@@ -569,7 +573,8 @@ public sealed class SolverStateTests
 
         Assert.That(
             mutable.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray(),
-            Is.EqualTo(readOnly.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray()));
+            Is.EqualTo(
+                readOnly.CaptureCheckpoint().SolverStates.Single(static entry => entry.Name == CollectionsName).State.ToArray()));
     }
 
     [Test]
@@ -656,14 +661,21 @@ public sealed class SolverStateTests
 /// </summary>
 public sealed partial class CounterSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public float Total;
-    [NumosSerialize] public int Ticks { get; private set; }
-    [NumosSerialize] public string Label { get; set; } = "";
+    [NumosIgnore]
+    public string? LabelSeenByOnRestored;
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosIgnore]
+    public float RateSeenByOnRestored = float.NaN;
 
-    [NumosIgnore] public int Scratch;
-    [NumosIgnore] public float RateSeenByOnRestored = float.NaN;
-    [NumosIgnore] public string? LabelSeenByOnRestored;
+    [NumosIgnore]
+    public int Scratch;
+    [NumosSerialize]
+    public float Total;
+    [NumosSerialize]
+    public int Ticks { get; private set; }
+    [NumosSerialize]
+    public string Label { get; set; } = "";
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -685,11 +697,16 @@ public sealed partial class CounterSolver : IAtmosWorldSolver
 /// </summary>
 public sealed partial class CollectionSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] private readonly List<int> _log = [];
-    [NumosSerialize] public Dictionary<string, float> Heat { get; } = new();
-    [NumosSerialize] public HashSet<int> Seen { get; } = [];
-    [NumosSerialize] public float[] Weights = new float[3];
-    [NumosSerialize] public List<IgnitionEvent> Events = [];
+    [NumosSerialize]
+    private readonly List<int> _log = [];
+    [NumosSerialize]
+    public List<IgnitionEvent> Events = [];
+    [NumosSerialize]
+    public float[] Weights = new float[3];
+    [NumosSerialize]
+    public Dictionary<string, float> Heat { get; } = new();
+    [NumosSerialize]
+    public HashSet<int> Seen { get; } = [];
 
     public List<int> Log => _log;
 
@@ -711,8 +728,10 @@ public sealed partial class SortedCollectionSolver : IAtmosWorldSolver
     public static readonly IComparer<int> Descending =
         Comparer<int>.Create(static (left, right) => right.CompareTo(left));
 
-    [NumosSerialize] public SortedSet<int> Queue { get; } = new(Descending);
-    [NumosSerialize] public SortedDictionary<string, float> Rates { get; } = new(StringComparer.Ordinal);
+    [NumosSerialize]
+    public SortedSet<int> Queue { get; } = new(Descending);
+    [NumosSerialize]
+    public SortedDictionary<string, float> Rates { get; } = new(StringComparer.Ordinal);
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -724,8 +743,10 @@ public sealed partial class SortedCollectionSolver : IAtmosWorldSolver
 /// </summary>
 public sealed partial class HashCollectionSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public HashSet<int> Queue { get; } = [];
-    [NumosSerialize] public Dictionary<string, float> Rates { get; } = new(StringComparer.Ordinal);
+    [NumosSerialize]
+    public HashSet<int> Queue { get; } = [];
+    [NumosSerialize]
+    public Dictionary<string, float> Rates { get; } = new(StringComparer.Ordinal);
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -736,8 +757,10 @@ public readonly partial record struct IgnitionEvent([property: NumosSerialize] i
 
 public sealed partial class MutableListSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public List<int> Cells { get; } = [];
-    [NumosSerialize] public List<IgnitionEvent> Events { get; } = [];
+    [NumosSerialize]
+    public List<int> Cells { get; } = [];
+    [NumosSerialize]
+    public List<IgnitionEvent> Events { get; } = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -746,8 +769,10 @@ public sealed partial class MutableListSolver : IAtmosWorldSolver
 
 public sealed partial class ReadOnlyListSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public IReadOnlyList<int> Cells { get; set; } = [];
-    [NumosSerialize] public IReadOnlyList<IgnitionEvent> Events { get; set; } = [];
+    [NumosSerialize]
+    public IReadOnlyList<int> Cells { get; set; } = [];
+    [NumosSerialize]
+    public IReadOnlyList<IgnitionEvent> Events { get; set; } = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -761,9 +786,13 @@ public sealed partial class ReadOnlyListSolver : IAtmosWorldSolver
 /// </summary>
 public sealed partial class RejectingSolver : IAtmosWorldSolver
 {
-    [NumosIgnore] private float _limit;
+    [NumosIgnore]
+    public bool Reject;
+    [NumosIgnore]
+    private float _limit;
 
-    [NumosSerialize] public int Passes { get; private set; }
+    [NumosSerialize]
+    public int Passes { get; private set; }
 
     [NumosSerialize]
     public float Limit
@@ -777,8 +806,6 @@ public sealed partial class RejectingSolver : IAtmosWorldSolver
             _limit = value;
         }
     }
-
-    [NumosIgnore] public bool Reject;
 
     public void Solve(AtmosWorldSolverContext context)
     {

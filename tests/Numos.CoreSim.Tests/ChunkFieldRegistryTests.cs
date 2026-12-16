@@ -14,8 +14,8 @@ public sealed class ChunkFieldRegistryTests
     [Test]
     public void Register_SameDefinition_ReturnsSameDescriptor()
     {
-        var first = ChunkFieldRegistry.Register<int>(Key("idempotent"), true, null);
-        var second = ChunkFieldRegistry.Register<int>(Key("idempotent"), true, null);
+        ChunkFieldDescriptor<int> first = ChunkFieldRegistry.Register<int>(Key("idempotent"), true);
+        ChunkFieldDescriptor<int> second = ChunkFieldRegistry.Register<int>(Key("idempotent"), true);
 
         Assert.That(second, Is.SameAs(first));
     }
@@ -23,8 +23,8 @@ public sealed class ChunkFieldRegistryTests
     [Test]
     public void Register_DistinctKeys_GetDistinctSlots()
     {
-        var left = ChunkFieldRegistry.Register<int>(Key("distinct-left"), false, null);
-        var right = ChunkFieldRegistry.Register<int>(Key("distinct-right"), false, null);
+        ChunkFieldDescriptor<int> left = ChunkFieldRegistry.Register<int>(Key("distinct-left"));
+        ChunkFieldDescriptor<int> right = ChunkFieldRegistry.Register<int>(Key("distinct-right"));
 
         Assert.That(right.Slot, Is.Not.EqualTo(left.Slot));
     }
@@ -32,10 +32,10 @@ public sealed class ChunkFieldRegistryTests
     [Test]
     public void Register_ConflictingElementType_ThrowsNamingBothDefinitions()
     {
-        ChunkFieldRegistry.Register<int>(Key("conflict-type"), false, null);
+        ChunkFieldRegistry.Register<int>(Key("conflict-type"));
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            ChunkFieldRegistry.Register<float>(Key("conflict-type"), false, null));
+            ChunkFieldRegistry.Register<float>(Key("conflict-type")));
 
         Assert.That(exception!.Message, Does.Contain(typeof(int).FullName).And.Contain(typeof(float).FullName));
     }
@@ -51,17 +51,17 @@ public sealed class ChunkFieldRegistryTests
                 ChunkFieldRegistry.Register<int>(Key("conflict-length"), false, 5));
 
             Assert.Throws<InvalidOperationException>(() =>
-                ChunkFieldRegistry.Register<int>(Key("conflict-length"), false, null));
+                ChunkFieldRegistry.Register<int>(Key("conflict-length")));
         });
     }
 
     [Test]
     public void Register_ConflictingRollback_Throws()
     {
-        ChunkFieldRegistry.Register<int>(Key("conflict-rollback"), false, null);
+        ChunkFieldRegistry.Register<int>(Key("conflict-rollback"));
 
         Assert.Throws<InvalidOperationException>(() =>
-            ChunkFieldRegistry.Register<int>(Key("conflict-rollback"), true, null));
+            ChunkFieldRegistry.Register<int>(Key("conflict-rollback"), true));
     }
 
     [Test]
@@ -70,20 +70,20 @@ public sealed class ChunkFieldRegistryTests
         Assert.Multiple(() =>
         {
             Assert.Throws<ArgumentException>(() =>
-                ChunkFieldRegistry.Register<string>(Key("rollback-string"), true, null));
+                ChunkFieldRegistry.Register<string>(Key("rollback-string"), true));
 
             Assert.Throws<ArgumentException>(() =>
-                ChunkFieldRegistry.Register<ReferenceHolder>(Key("rollback-holder"), true, null));
+                ChunkFieldRegistry.Register<ReferenceHolder>(Key("rollback-holder"), true));
         });
 
         // A rejected registration must not claim the key.
-        Assert.That(ChunkFieldRegistry.Register<string>(Key("rollback-string"), false, null).CaptureForRollback, Is.False);
+        Assert.That(ChunkFieldRegistry.Register<string>(Key("rollback-string")).CaptureForRollback, Is.False);
     }
 
     [Test]
     public void Register_TransientWithReferences_IsAllowed()
     {
-        var field = ChunkFieldRegistry.Register<string>(Key("transient-string"), false, null);
+        ChunkFieldDescriptor<string> field = ChunkFieldRegistry.Register<string>(Key("transient-string"));
 
         Assert.That(field.CaptureForRollback, Is.False);
     }
@@ -92,7 +92,7 @@ public sealed class ChunkFieldRegistryTests
     [TestCase("   ")]
     public void Register_BlankKey_Throws(string key)
     {
-        Assert.Throws<ArgumentException>(() => ChunkFieldRegistry.Register<int>(key, false, null));
+        Assert.Throws<ArgumentException>(() => ChunkFieldRegistry.Register<int>(key));
     }
 
     [Test]
@@ -105,7 +105,7 @@ public sealed class ChunkFieldRegistryTests
     [Test]
     public void PublicHandle_FirstPublisherWins()
     {
-        var field = ChunkFieldRegistry.Register<int>(Key("public-handle"), false, null);
+        ChunkFieldDescriptor<int> field = ChunkFieldRegistry.Register<int>(Key("public-handle"));
         object first = new();
         object second = new();
 

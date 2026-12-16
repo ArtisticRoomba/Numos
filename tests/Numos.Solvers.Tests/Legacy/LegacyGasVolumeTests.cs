@@ -1,7 +1,6 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Tests.Euler;
 using Numos.Solvers.Transport;
@@ -43,9 +42,9 @@ public sealed class LegacyGasVolumeTests
     [TestCase(true)]
     public void EqualConcentrationsInUnequalVolumes_ExchangeNothing(bool acrossChunks)
     {
-        using var world = CreateWorld(bulkFlowCoefficient: 0.125f, diffusivity: 0.5f, out AtmosConfig config);
+        using var world = CreateWorld(0.125f, 0.5f, out var config);
         var pair = CreatePair(world, acrossChunks);
-        foreach ((AtmosChunkHandle chunk, ushort voxel) in new[] { pair.A, pair.B })
+        foreach ((var chunk, ushort voxel) in new[] { pair.A, pair.B })
         {
             pair.Simulation.AddGasToVoxel(chunk, voxel, First, 30f, Temperature);
             pair.Simulation.AddGasToVoxel(chunk, voxel, Second, 10f, Temperature);
@@ -93,9 +92,9 @@ public sealed class LegacyGasVolumeTests
     [TestCase(true)]
     public void EqualConcentrationsWithTheCapEngaged_ExchangeNothing(bool acrossChunks)
     {
-        using var world = CreateWorld(bulkFlowCoefficient: 0.125f, diffusivity: 5f, out AtmosConfig config);
+        using var world = CreateWorld(0.125f, 5f, out var config);
         var pair = CreatePair(world, acrossChunks);
-        foreach ((AtmosChunkHandle chunk, ushort voxel) in new[] { pair.A, pair.B })
+        foreach ((var chunk, ushort voxel) in new[] { pair.A, pair.B })
         {
             pair.Simulation.AddGasToVoxel(chunk, voxel, First, 3f, Temperature);
             pair.Simulation.AddGasToVoxel(chunk, voxel, Second, 1f, Temperature);
@@ -136,7 +135,7 @@ public sealed class LegacyGasVolumeTests
         if (!acrossChunks)
             expected *= PairLimiter(coefficient, shareA, shareB);
 
-        float[] gaps = PressureGaps(acrossChunks, coefficient, shareA, shareB, excess: 0.01f, steps: 1, out _);
+        float[] gaps = PressureGaps(acrossChunks, coefficient, shareA, shareB, 0.01f, 1, out _);
         float closed = 1f - gaps[1] / gaps[0];
         TestContext.Out.WriteLine($"closed {closed:F5} of {gaps[0]:F2} Pa, expected {expected:F5}");
         Assert.That(closed, Is.EqualTo(expected).Within(1e-3f));
@@ -149,8 +148,8 @@ public sealed class LegacyGasVolumeTests
     [Test]
     public void AUniformlyFurnishedRoom_SettlesAtTheFullVoxelRate()
     {
-        float[] full = RoomPressureChanges(share: 1f);
-        float[] furnished = RoomPressureChanges(share: 0.3f);
+        float[] full = RoomPressureChanges(1f);
+        float[] furnished = RoomPressureChanges(0.3f);
         float largest = 0f;
         for (int voxel = 0; voxel < full.Length; voxel++)
             largest = MathF.Max(largest, MathF.Abs(furnished[voxel] - full[voxel]));
@@ -158,6 +157,7 @@ public sealed class LegacyGasVolumeTests
         TestContext.Out.WriteLine(
             $"centre change {full[RoomCentre]:F5} of the step at s = 1, {furnished[RoomCentre]:F5} at s = 0.3; " +
             $"largest difference {largest:E2}");
+
         Assert.Multiple(() =>
         {
             Assert.That(full[RoomCentre], Is.LessThan(-0.1f), "the centre voxel drains");
@@ -175,12 +175,11 @@ public sealed class LegacyGasVolumeTests
     [TestCase(true, 0.25f)]
     public void CompressedVoxel_ClosesTheFaceVolumeShareWithoutOvershoot(bool acrossChunks, float remaining)
     {
-        using var world = CreateWorld(bulkFlowCoefficient: 0.5f, diffusivity: 0f, out AtmosConfig config);
+        using var world = CreateWorld(0.5f, 0f, out var config);
         var pair = CreatePair(world, acrossChunks);
         pair.Simulation.AddGasToVoxel(pair.A.Chunk, pair.A.Voxel, First, 40f, Temperature);
         pair.Simulation.AddGasToVoxel(pair.B.Chunk, pair.B.Voxel, First, 40f, Temperature);
-        pair.Simulation.ChangeVoxelGasVolume(
-            pair.A.Chunk, pair.A.Voxel, -0.5f * config.VoxelVolume, GasVolumeMode.Compress);
+        pair.Simulation.ChangeVoxelGasVolume(pair.A.Chunk, pair.A.Voxel, -0.5f * config.VoxelVolume, GasVolumeMode.Compress);
 
         float before = Pressure(pair, pair.A) - Pressure(pair, pair.B);
         Assert.That(before, Is.GreaterThan(0f), "the squeeze raises the pressure");
@@ -206,7 +205,7 @@ public sealed class LegacyGasVolumeTests
     [TestCase(true)]
     public void AnOccupiedPair_SettlesWithoutOvershootAndConservesMoles(bool acrossChunks)
     {
-        float[] gaps = PressureGaps(acrossChunks, 0.5f, 0.1f, 1f, excess: 1f, steps: 30, out float[] totals);
+        float[] gaps = PressureGaps(acrossChunks, 0.5f, 0.1f, 1f, 1f, 30, out float[] totals);
         float tolerance = 1e-4f * gaps[0];
         TestContext.Out.WriteLine($"Δp {gaps[0]:F1} -> {gaps[1]:F2} -> {gaps[2]:F2} ... {gaps[^1]:E2} Pa");
         Assert.Multiple(() =>
@@ -236,15 +235,16 @@ public sealed class LegacyGasVolumeTests
     [Test]
     public void AFurnishedPair_SettlesAtTheRelativeRateOfEuler()
     {
-        float legacyFull = HalvingSteps(PressureGaps(false, 0.02f, 1f, 1f, excess: 0.01f, steps: 200, out _));
-        float legacyFurnished = HalvingSteps(PressureGaps(false, 0.02f, 0.1f, 1f, excess: 0.01f, steps: 200, out _));
-        float eulerFull = HalvingSteps(EulerPressureGaps(1f, steps: 400));
-        float eulerFurnished = HalvingSteps(EulerPressureGaps(0.1f, steps: 400));
+        float legacyFull = HalvingSteps(PressureGaps(false, 0.02f, 1f, 1f, 0.01f, 200, out _));
+        float legacyFurnished = HalvingSteps(PressureGaps(false, 0.02f, 0.1f, 1f, 0.01f, 200, out _));
+        float eulerFull = HalvingSteps(EulerPressureGaps(1f, 400));
+        float eulerFurnished = HalvingSteps(EulerPressureGaps(0.1f, 400));
         float legacy = legacyFurnished / legacyFull;
         float euler = eulerFurnished / eulerFull;
         TestContext.Out.WriteLine(
             $"steps to halve: legacy {legacyFull:F2} full, {legacyFurnished:F2} furnished ({legacy:F3}); " +
             $"Euler {eulerFull:F2} full, {eulerFurnished:F2} furnished ({euler:F3})");
+
         Assert.That(legacy / euler, Is.InRange(1f / 1.5f, 1.5f), "legacy ratio over the Euler ratio");
     }
 
@@ -256,7 +256,7 @@ public sealed class LegacyGasVolumeTests
     [TestCase(true)]
     public void SpeciesGradientInUnequalVolumes_RelaxesToEqualConcentration(bool acrossChunks)
     {
-        using var world = CreateWorld(bulkFlowCoefficient: 0.125f, diffusivity: 0.5f, out AtmosConfig config);
+        using var world = CreateWorld(0.125f, 0.5f, out var config);
         var pair = CreatePair(world, acrossChunks);
         pair.Simulation.AddGasToVoxel(pair.A.Chunk, pair.A.Voxel, First, 40f, Temperature);
         pair.Simulation.AddGasToVoxel(pair.B.Chunk, pair.B.Voxel, Second, 40f, Temperature);
@@ -276,15 +276,19 @@ public sealed class LegacyGasVolumeTests
         TestContext.Out.WriteLine(
             $"x_first A {Fraction(pair, pair.A):F5}, B {Fraction(pair, pair.B):F5}; " +
             $"p A {Pressure(pair, pair.A):F2}, B {Pressure(pair, pair.B):F2}");
+
         Assert.Multiple(() =>
         {
             Assert.That(gap, Is.LessThan(1e-3f), "equal mole fractions");
             Assert.That(Pressure(pair, pair.B), Is.EqualTo(Pressure(pair, pair.A)).Within(1e-3).Percent, "pressure");
             Assert.That(
-                Moles(pair, pair.A, First) + Moles(pair, pair.B, First), Is.EqualTo(firstTotal).Within(1e-4).Percent,
+                Moles(pair, pair.A, First) + Moles(pair, pair.B, First),
+                Is.EqualTo(firstTotal).Within(1e-4).Percent,
                 "first gas");
+
             Assert.That(
-                Moles(pair, pair.A, Second) + Moles(pair, pair.B, Second), Is.EqualTo(secondTotal).Within(1e-4).Percent,
+                Moles(pair, pair.A, Second) + Moles(pair, pair.B, Second),
+                Is.EqualTo(secondTotal).Within(1e-4).Percent,
                 "second gas");
         });
     }
@@ -300,9 +304,11 @@ public sealed class LegacyGasVolumeTests
     {
         const float firstMolarMass = 0.004f;
         float open = DiffusedFirstGas(false, 1f, firstMolarMass);
-        float restricted = DiffusedFirstGas(false, 0.5f, firstMolarMass, permeability: 0.5f);
+        float restricted = DiffusedFirstGas(false, 0.5f, firstMolarMass, 0.5f);
         float effective = TransportPhysics.EffectiveFaceFactor(
-            0.5f, TransportPhysics.GrahamFactor(firstMolarMass, AtmosConfigDefaults.ReferenceMolarMass));
+            0.5f,
+            TransportPhysics.GrahamFactor(firstMolarMass, AtmosConfigDefaults.ReferenceMolarMass));
+
         TestContext.Out.WriteLine($"first gas into B: {open:E4} mol open, {restricted:E4} mol, k_eff = {effective}");
 
         Assert.Multiple(() =>
@@ -321,12 +327,11 @@ public sealed class LegacyGasVolumeTests
     public void RestrictedFacesOfOccupiedVoxels_AtLargeDiffusivity_ConserveMolesAndStayNonNegative()
     {
         const float firstMolarMass = 0.004f;
-        using var world = CreateWorld(
-            bulkFlowCoefficient: 0.125f, diffusivity: 50f, out AtmosConfig config, firstMolarMass);
-        var pair = CreatePair(world, acrossChunks: false);
+        using var world = CreateWorld(0.125f, 50f, out var config, firstMolarMass);
+        var pair = CreatePair(world, false);
         pair.Simulation.AddGasToVoxel(pair.A.Chunk, pair.A.Voxel, First, 40f, Temperature);
         pair.Simulation.AddGasToVoxel(pair.B.Chunk, pair.B.Voxel, Second, 40f, Temperature);
-        foreach ((AtmosChunkHandle chunk, ushort voxel) in new[] { pair.A, pair.B })
+        foreach ((var chunk, ushort voxel) in new[] { pair.A, pair.B })
         {
             pair.Simulation.SetVoxelPermeability(chunk, voxel, 0.5f);
             pair.Simulation.SetVoxelGasVolume(chunk, voxel, 0.5f * config.VoxelVolume, GasVolumeMode.Delete);
@@ -334,7 +339,7 @@ public sealed class LegacyGasVolumeTests
 
         float firstTotal = Moles(pair, pair.A, First) + Moles(pair, pair.B, First);
         float secondTotal = Moles(pair, pair.A, Second) + Moles(pair, pair.B, Second);
-        var minimum = float.PositiveInfinity;
+        float minimum = float.PositiveInfinity;
         for (int step = 0; step < 8; step++)
         {
             world.Tick(GasInterval);
@@ -350,10 +355,13 @@ public sealed class LegacyGasVolumeTests
             Assert.That(minimum, Is.GreaterThanOrEqualTo(0f), "no voxel goes below 0");
             Assert.That(Moles(pair, pair.B, First), Is.GreaterThan(0f), "the first gas reaches B");
             Assert.That(
-                Moles(pair, pair.A, First) + Moles(pair, pair.B, First), Is.EqualTo(firstTotal).Within(1e-4).Percent,
+                Moles(pair, pair.A, First) + Moles(pair, pair.B, First),
+                Is.EqualTo(firstTotal).Within(1e-4).Percent,
                 "first gas");
+
             Assert.That(
-                Moles(pair, pair.A, Second) + Moles(pair, pair.B, Second), Is.EqualTo(secondTotal).Within(1e-4).Percent,
+                Moles(pair, pair.A, Second) + Moles(pair, pair.B, Second),
+                Is.EqualTo(secondTotal).Within(1e-4).Percent,
                 "second gas");
         });
     }
@@ -361,8 +369,7 @@ public sealed class LegacyGasVolumeTests
     private static float DiffusedFirstGas(
         bool acrossChunks, float share, float firstMolarMass = 0.029f, float permeability = 1f)
     {
-        using var world = CreateWorld(
-            bulkFlowCoefficient: 0.125f, diffusivity: 0.5f, out AtmosConfig config, firstMolarMass);
+        using var world = CreateWorld(0.125f, 0.5f, out var config, firstMolarMass);
         var pair = CreatePair(world, acrossChunks);
         pair.Simulation.AddGasToVoxel(pair.A.Chunk, pair.A.Voxel, First, 40f, Temperature);
         pair.Simulation.AddGasToVoxel(pair.B.Chunk, pair.B.Voxel, Second, 40f, Temperature);
@@ -407,20 +414,19 @@ public sealed class LegacyGasVolumeTests
         bool acrossChunks, float coefficient, float shareA, float shareB, float excess, int steps,
         out float[] totals)
     {
-        using var world = CreateWorld(coefficient, diffusivity: 0f, out AtmosConfig config);
+        using var world = CreateWorld(coefficient, 0f, out var config);
         var pair = CreatePair(world, acrossChunks);
         pair.Simulation.AddGasToVoxel(pair.A.Chunk, pair.A.Voxel, First, 40f * (1f + excess), Temperature);
         pair.Simulation.AddGasToVoxel(pair.B.Chunk, pair.B.Voxel, First, 40f, Temperature);
-        foreach (var (cell, share) in new[] { (pair.A, shareA), (pair.B, shareB) })
+        foreach ((var cell, float share) in new[] { (pair.A, shareA), (pair.B, shareB) })
         {
             if (share < 1f)
             {
-                pair.Simulation.SetVoxelGasVolume(
-                    cell.Chunk, cell.Voxel, share * config.VoxelVolume, GasVolumeMode.Delete);
+                pair.Simulation.SetVoxelGasVolume(cell.Chunk, cell.Voxel, share * config.VoxelVolume, GasVolumeMode.Delete);
             }
         }
 
-        var gaps = new float[steps + 1];
+        float[] gaps = new float[steps + 1];
         totals = new float[steps + 1];
         for (int step = 0; step <= steps; step++)
         {
@@ -440,9 +446,9 @@ public sealed class LegacyGasVolumeTests
     /// </summary>
     private static float[] RoomPressureChanges(float share)
     {
-        using var world = CreateWorld(bulkFlowCoefficient: 0.25f, diffusivity: 0f, out AtmosConfig config);
-        AtmosSimulation simulation = world.CreateSimulation(3, 3, 3);
-        AtmosChunkHandle chunk = simulation.CreateAndRegisterChunk(default);
+        using var world = CreateWorld(0.25f, 0f, out var config);
+        var simulation = world.CreateSimulation(3, 3, 3);
+        var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(1));
         const int voxelCount = 27;
         for (ushort voxel = 0; voxel < voxelCount; voxel++)
@@ -456,7 +462,7 @@ public sealed class LegacyGasVolumeTests
         float step = before[RoomCentre] - before[0];
         world.Tick(3 * GasInterval);
         float[] after = simulation.GetChunkSnapshot(chunk).TotalPressure;
-        var changes = new float[voxelCount];
+        float[] changes = new float[voxelCount];
         for (int voxel = 0; voxel < voxelCount; voxel++)
             changes[voxel] = (after[voxel] - before[voxel]) / step;
 
@@ -470,17 +476,16 @@ public sealed class LegacyGasVolumeTests
     private static float[] EulerPressureGaps(float share, int steps)
     {
         const float eulerTemperature = 293f;
-        AtmosConfig config = SimTestHelpers.CreateEulerConfig();
+        var config = SimTestHelpers.CreateEulerConfig();
         config.VoxelVolume = 500f * 500f * 500f;
-        using AtmosSimulation simulation = SimTestHelpers.CreateEulerSimulation(config, 2, 1, 1, out var chunk);
-        float moles = SimTestHelpers.MolesFor(
-            config, AtmosPhysicalConstants.StandardAtmosphericPressure, eulerTemperature);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, 2, 1, 1, out var chunk);
+        float moles = SimTestHelpers.MolesFor(config, AtmosPhysicalConstants.StandardAtmosphericPressure, eulerTemperature);
         simulation.AddGasToVoxel(chunk, 0, SimTestHelpers.EulerAirGasName, 1.01f * moles, eulerTemperature);
         simulation.AddGasToVoxel(chunk, 1, SimTestHelpers.EulerAirGasName, moles, eulerTemperature);
         if (share < 1f)
             simulation.SetVoxelGasVolume(chunk, 0, share * config.VoxelVolume, GasVolumeMode.Delete);
 
-        var gaps = new float[steps + 1];
+        float[] gaps = new float[steps + 1];
         for (int step = 0; step <= steps; step++)
         {
             if (step > 0)
@@ -536,8 +541,7 @@ public sealed class LegacyGasVolumeTests
         var world = new AtmosWorld(config, NumosLayouts.Legacy, TickRate);
         foreach (var step in world.Solvers.Steps)
         {
-            world.Solvers.SetEnabled(
-                step.Name, step.Name is NumosStages.Advection or NumosStages.BoundaryFlow);
+            world.Solvers.SetEnabled(step.Name, step.Name is NumosStages.Advection or NumosStages.BoundaryFlow);
         }
 
         return world;
@@ -548,9 +552,9 @@ public sealed class LegacyGasVolumeTests
     /// </summary>
     private static Pair CreatePair(AtmosWorld world, bool acrossChunks)
     {
-        AtmosSimulation simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
-        AtmosChunkHandle a = simulation.CreateAndRegisterChunk(default);
-        AtmosChunkHandle b = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : a;
+        var simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
+        var a = simulation.CreateAndRegisterChunk(default);
+        var b = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : a;
         simulation.SetChunkClassification(a, new VoxelClassification(1));
         simulation.SetChunkClassification(b, new VoxelClassification(1));
         return new Pair(simulation, (a, 0), (b, acrossChunks ? (ushort)0 : (ushort)1));
@@ -563,7 +567,7 @@ public sealed class LegacyGasVolumeTests
 
     private static float Moles(Pair pair, (AtmosChunkHandle Chunk, ushort Voxel) cell, int gasId)
     {
-        AtmosChunkSnapshot snapshot = pair.Simulation.GetChunkSnapshot(cell.Chunk);
+        var snapshot = pair.Simulation.GetChunkSnapshot(cell.Chunk);
         foreach (var gas in snapshot.Gases)
         {
             if (gas.GasId == gasId)

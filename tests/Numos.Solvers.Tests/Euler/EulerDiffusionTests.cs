@@ -1,9 +1,9 @@
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.Testing;
 using Numos.Maths;
 using Numos.Solvers.Euler;
+using Numos.Solvers.Transport;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -34,7 +34,7 @@ public sealed class EulerDiffusionTests
         var config = CreateDiffusingConfig();
         using var euler = SimTestHelpers.CreateEulerSimulation(config, width, height, 1, out var eulerChunk);
         using var legacy = CreateLegacySimulation(config, width, height, 1, out var legacyChunk);
-        using var control = CreateLegacySimulation(CreateDiffusingConfig(diffusivity: 0f), width, height, 1, out var controlChunk);
+        using var control = CreateLegacySimulation(CreateDiffusingConfig(0f), width, height, 1, out var controlChunk);
         FillSplit(euler, config, eulerChunk, width, height);
         FillSplit(legacy, config, legacyChunk, width, height);
         FillSplit(control, config, controlChunk, width, height);
@@ -53,6 +53,7 @@ public sealed class EulerDiffusionTests
         var unmoved = control.GetChunkSnapshot(controlChunk);
         TestContext.Out.WriteLine(
             $"{euler.GetLastFlowDiagnostics()}; unit gas at (0,0): {SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, 0):E3} mol");
+
         Assert.That(euler.GetLastFlowDiagnostics().Substeps, Is.GreaterThan(0), "the Euler stage ran");
         Assert.Multiple(() =>
         {
@@ -116,10 +117,26 @@ public sealed class EulerDiffusionTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(SimTestHelpers.Moles(leftSnapshot, SimTestHelpers.EulerUnitGasId, leftFace), Is.GreaterThan(0f), "unit gas crossed into the left chunk");
-            Assert.That(SimTestHelpers.Moles(rightSnapshot, SimTestHelpers.EulerAirGasId, 0), Is.GreaterThan(0f), "air crossed into the right chunk");
-            Assert.That(TotalMoles(simulation, SimTestHelpers.EulerAirGasId, left, right), Is.EqualTo(initialAir).Within(1e-4).Percent, "air");
-            Assert.That(TotalMoles(simulation, SimTestHelpers.EulerUnitGasId, left, right), Is.EqualTo(initialUnit).Within(1e-4).Percent, "unit");
+            Assert.That(
+                SimTestHelpers.Moles(leftSnapshot, SimTestHelpers.EulerUnitGasId, leftFace),
+                Is.GreaterThan(0f),
+                "unit gas crossed into the left chunk");
+
+            Assert.That(
+                SimTestHelpers.Moles(rightSnapshot, SimTestHelpers.EulerAirGasId, 0),
+                Is.GreaterThan(0f),
+                "air crossed into the right chunk");
+
+            Assert.That(
+                TotalMoles(simulation, SimTestHelpers.EulerAirGasId, left, right),
+                Is.EqualTo(initialAir).Within(1e-4).Percent,
+                "air");
+
+            Assert.That(
+                TotalMoles(simulation, SimTestHelpers.EulerUnitGasId, left, right),
+                Is.EqualTo(initialUnit).Within(1e-4).Percent,
+                "unit");
+
             foreach (var snapshot in new[] { leftSnapshot, rightSnapshot })
             {
                 for (int index = 0; index < snapshot.Temperature.Length; index++)
@@ -178,7 +195,8 @@ public sealed class EulerDiffusionTests
 
                 Assert.That(
                     BitConverter.SingleToInt32Bits(actual.Temperature[m % width]),
-                    Is.EqualTo(BitConverter.SingleToInt32Bits(expected.Temperature[x % width])), $"temperature at {x}");
+                    Is.EqualTo(BitConverter.SingleToInt32Bits(expected.Temperature[x % width])),
+                    $"temperature at {x}");
             }
         });
     }
@@ -194,7 +212,7 @@ public sealed class EulerDiffusionTests
         const int length = 24;
         const float threshold = 20f;
         var config = SimTestHelpers.CreateEulerConfig();
-        config.WithGasTransport(t => new(t) { VacuumThreshold = threshold });
+        config.WithGasTransport(t => new GasTransportConfig(t) { VacuumThreshold = threshold });
         var reference = SimTestHelpers.CreateEulerConfig();
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, length, 1, 1, out var chunk);
         using var unclean = SimTestHelpers.CreateEulerSimulation(reference, length, 1, 1, out var uncleanChunk);
@@ -218,7 +236,10 @@ public sealed class EulerDiffusionTests
                 bool rightBelow = x == length - 1 || field.TotalPressure[x + 1] < threshold;
                 float actual = SimTestHelpers.Moles(cleaned, SimTestHelpers.EulerAirGasId, x);
                 float untouched = SimTestHelpers.Moles(field, SimTestHelpers.EulerAirGasId, x);
-                Assert.That(float.IsFinite(actual) && float.IsFinite(cleaned.Temperature[x]) && float.IsFinite(cleaned.Velocity().X[x]), $"finite at {x}");
+                Assert.That(
+                    float.IsFinite(actual) && float.IsFinite(cleaned.Temperature[x]) && float.IsFinite(cleaned.Velocity().X[x]),
+                    $"finite at {x}");
+
                 if (below && leftBelow && rightBelow)
                 {
                     emptied++;
@@ -233,13 +254,15 @@ public sealed class EulerDiffusionTests
 
                     Assert.That(
                         BitConverter.SingleToInt32Bits(actual),
-                        Is.EqualTo(BitConverter.SingleToInt32Bits(untouched)), $"moles at {x}");
+                        Is.EqualTo(BitConverter.SingleToInt32Bits(untouched)),
+                        $"moles at {x}");
                 }
             }
         });
 
         TestContext.Out.WriteLine(
             $"{simulation.GetLastFlowDiagnostics()}; emptied {emptied}, kept {survivedBelowThreshold} below {threshold} Pa next to pressurised gas");
+
         Assert.That(emptied, Is.GreaterThan(0), "nothing was cleaned up");
         Assert.That(survivedBelowThreshold, Is.GreaterThan(0), "no sub-threshold front survived next to pressurised gas");
     }
@@ -282,8 +305,13 @@ public sealed class EulerDiffusionTests
         for (int x = 0; x < width; x++)
         {
             simulation.AddGasToVoxel(
-                chunk, x, y, 0, x < width / 2 ? SimTestHelpers.EulerAirGasName : SimTestHelpers.EulerUnitGasName,
-                moles, Temperature);
+                chunk,
+                x,
+                y,
+                0,
+                x < width / 2 ? SimTestHelpers.EulerAirGasName : SimTestHelpers.EulerUnitGasName,
+                moles,
+                Temperature);
         }
     }
 
@@ -302,7 +330,7 @@ public sealed class EulerDiffusionTests
         double total = 0d;
         foreach (var chunk in chunks)
         {
-            AtmosChunkSnapshot snapshot = simulation.GetChunkSnapshot(chunk);
+            var snapshot = simulation.GetChunkSnapshot(chunk);
             for (int index = 0; index < snapshot.Temperature.Length; index++)
                 total += SimTestHelpers.Moles(snapshot, gasId, index);
         }

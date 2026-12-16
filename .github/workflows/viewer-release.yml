@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-14]
+        os: [ ubuntu-latest, windows-latest, macos-14 ]
 
     steps:
       - name: Check out tagged source
@@ -91,7 +91,7 @@ jobs:
 
   publish:
     name: Publish (${{ matrix.rid }})
-    needs: [verify, test]
+    needs: [ verify, test ]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -161,7 +161,7 @@ jobs:
 
   create_draft:
     name: Create GitHub Release draft
-    needs: [verify, publish]
+    needs: [ verify, publish ]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

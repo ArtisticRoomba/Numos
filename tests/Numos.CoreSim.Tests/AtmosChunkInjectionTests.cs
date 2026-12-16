@@ -6,10 +6,6 @@ namespace Numos.CoreSim.Tests;
 [TestFixture]
 public sealed class AtmosChunkInjectionTests
 {
-    private static readonly ChunkFieldDescriptor<int> WakeCleared =
-        ChunkFieldRegistry.Register<int>($"{typeof(AtmosChunkInjectionTests).FullName}/wake-cleared", true, 1,
-            clearOnWake: true);
-
     [TearDown]
     public void TearDown()
     {
@@ -18,6 +14,13 @@ public sealed class AtmosChunkInjectionTests
 
         _chunks.Clear();
     }
+
+    private static readonly ChunkFieldDescriptor<int> WakeCleared =
+        ChunkFieldRegistry.Register<int>(
+            $"{typeof(AtmosChunkInjectionTests).FullName}/wake-cleared",
+            true,
+            1,
+            clearOnWake: true);
 
     private readonly List<AtmosChunk> _chunks = [];
 

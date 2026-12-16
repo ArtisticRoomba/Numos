@@ -89,11 +89,12 @@ public sealed class EulerOccupiedFaceTests
         foreach (float leftVelocity in velocities)
         foreach (float rightVelocity in velocities)
         {
-            EulerFaceState left = Gas(1.2f, leftVelocity, pressure);
-            EulerFaceState right = Gas(1.2f * ratio, rightVelocity, pressure);
-            HllcFlux.Solve(in left, in right, allMach, out EulerFaceFlux flux);
+            var left = Gas(1.2f, leftVelocity, pressure);
+            var right = Gas(1.2f * ratio, rightVelocity, pressure);
+            HllcFlux.Solve(in left, in right, allMach, out var flux);
             Assert.That(
-                BitConverter.SingleToInt32Bits(flux.NormalMomentum), Is.EqualTo(BitConverter.SingleToInt32Bits(pressure)),
+                BitConverter.SingleToInt32Bits(flux.NormalMomentum),
+                Is.EqualTo(BitConverter.SingleToInt32Bits(pressure)),
                 $"the open flux at rest is p = {pressure}, density ratio {ratio}");
 
             foreach (float volume in volumes)
@@ -103,7 +104,7 @@ public sealed class EulerOccupiedFaceTests
                 int expected = BitConverter.SingleToInt32Bits(pressure * area);
                 foreach (float lowerScale in scales)
                 {
-                    HllcFlux.SolveWall(in left, wallIsOnRight: true, out EulerFaceFlux wall);
+                    HllcFlux.SolveWall(in left, true, out var wall);
                     Check(EulerSweep.WallNormalMomentum(wall.NormalMomentum, pressure, lowerScale, area), $"wall, s = {lowerScale}");
                     foreach (float upperScale in scales)
                     foreach (float factor in factors)
@@ -113,11 +114,26 @@ public sealed class EulerOccupiedFaceTests
                         string where = $"s = ({lowerScale}, {upperScale}), k = {factor}";
                         Check(
                             EulerSweep.SideNormalMomentum(
-                                flux.NormalMomentum, in left, true, factor, lowerScale, openFraction, area, openArea),
+                                flux.NormalMomentum,
+                                in left,
+                                true,
+                                factor,
+                                lowerScale,
+                                openFraction,
+                                area,
+                                openArea),
                             $"lower side, {where}");
+
                         Check(
                             EulerSweep.SideNormalMomentum(
-                                flux.NormalMomentum, in right, false, factor, upperScale, openFraction, area, openArea),
+                                flux.NormalMomentum,
+                                in right,
+                                false,
+                                factor,
+                                upperScale,
+                                openFraction,
+                                area,
+                                openArea),
                             $"upper side, {where}");
                     }
                 }
@@ -148,13 +164,13 @@ public sealed class EulerOccupiedFaceTests
         const int half = 4;
         const int cross = 8;
         var config = SimTestHelpers.CreateEulerConfig();
-        Int3 singleSize = Along(axis, 2 * half, cross, cross);
-        Int3 halfSize = Along(axis, half, cross, cross);
+        var singleSize = Along(axis, 2 * half, cross, cross);
+        var halfSize = Along(axis, half, cross, cross);
         using var single = SimTestHelpers.CreateEulerSimulation(config, singleSize.X, singleSize.Y, singleSize.Z, out var whole);
         using var split = SimTestHelpers.CreateEulerSimulation(config, halfSize.X, halfSize.Y, halfSize.Z, out var lower);
         var upper = SimTestHelpers.CreateOpenChunk(split, Along(axis, 1, 0, 0));
 
-        foreach ((AtmosSimulation simulation, bool isSplit) in new[] { (single, false), (split, true) })
+        foreach ((var simulation, bool isSplit) in new[] { (single, false), (split, true) })
         {
             (AtmosChunkHandle Chunk, Int3 Local) Locate(int along, int first, int second)
             {
@@ -168,17 +184,27 @@ public sealed class EulerOccupiedFaceTests
             for (int second = 0; second < cross; second++)
             for (int first = 0; first < cross; first++)
             {
-                (AtmosChunkHandle chunk, Int3 local) = Locate(along, first, second);
+                var (chunk, local) = Locate(along, first, second);
                 float pressure = along < 2 ? 2f * Atmosphere : Atmosphere;
                 simulation.AddGasToVoxel(
-                    chunk, local.X, local.Y, local.Z, SimTestHelpers.EulerAirGasName,
-                    SimTestHelpers.MolesFor(config, pressure, Temperature), Temperature);
+                    chunk,
+                    local.X,
+                    local.Y,
+                    local.Z,
+                    SimTestHelpers.EulerAirGasName,
+                    SimTestHelpers.MolesFor(config, pressure, Temperature),
+                    Temperature);
 
                 if (along >= half && (first + second) % 3 == 0)
                 {
                     simulation.AddGasToVoxel(
-                        chunk, local.X, local.Y, local.Z, SimTestHelpers.EulerUnitGasName,
-                        SimTestHelpers.MolesFor(config, 0.1f * Atmosphere, Temperature), Temperature);
+                        chunk,
+                        local.X,
+                        local.Y,
+                        local.Z,
+                        SimTestHelpers.EulerUnitGasName,
+                        SimTestHelpers.MolesFor(config, 0.1f * Atmosphere, Temperature),
+                        Temperature);
                 }
             }
 
@@ -198,10 +224,9 @@ public sealed class EulerOccupiedFaceTests
                 if (!occupied || !(atFace || interior) || (first + 2 * second + along) % 4 == 0)
                     continue;
 
-                (AtmosChunkHandle chunk, Int3 local) = Locate(along, first, second);
+                var (chunk, local) = Locate(along, first, second);
                 float scale = 0.25f + 0.125f * ((first + 3 * second + along) % 6);
-                simulation.SetVoxelGasVolume(
-                    chunk, local.X, local.Y, local.Z, scale * config.VoxelVolume, GasVolumeMode.Delete);
+                simulation.SetVoxelGasVolume(chunk, local.X, local.Y, local.Z, scale * config.VoxelVolume, GasVolumeMode.Delete);
             }
 
             if (!porous)
@@ -212,7 +237,7 @@ public sealed class EulerOccupiedFaceTests
             {
                 foreach (int along in new[] { half - 1, half })
                 {
-                    (AtmosChunkHandle chunk, Int3 local) = Locate(along, first, second);
+                    var (chunk, local) = Locate(along, first, second);
                     simulation.SetVoxelPermeability(chunk, local.X, local.Y, local.Z, 0.5f);
                 }
             }
@@ -226,22 +251,22 @@ public sealed class EulerOccupiedFaceTests
                 continue;
 
             Assert.That(split.GetLastFlowDiagnostics(), Is.EqualTo(single.GetLastFlowDiagnostics()), $"diagnostics after tick {tick}");
-            AtmosChunkSnapshot expected = single.GetChunkSnapshot(whole);
+            var expected = single.GetChunkSnapshot(whole);
             AtmosChunkSnapshot[] actual = [split.GetChunkSnapshot(lower), split.GetChunkSnapshot(upper)];
-            var expectedVelocity = expected.Velocity();
-            var lowerVelocity = actual[0].Velocity();
-            var upperVelocity = actual[1].Velocity();
+            (float[] X, float[] Y, float[] Z) expectedVelocity = expected.Velocity();
+            (float[] X, float[] Y, float[] Z) lowerVelocity = actual[0].Velocity();
+            (float[] X, float[] Y, float[] Z) upperVelocity = actual[1].Velocity();
             string? failure = null;
             for (int along = 0; along < 2 * half && failure == null; along++)
             for (int second = 0; second < cross; second++)
             for (int first = 0; first < cross; first++)
             {
-                Int3 position = Along(axis, along, first, second);
-                Int3 local = Along(axis, along % half, first, second);
+                var position = Along(axis, along, first, second);
+                var local = Along(axis, along % half, first, second);
                 int expectedIndex = SimTestHelpers.Index(position.X, position.Y, position.Z, singleSize.X, singleSize.Y);
                 int actualIndex = SimTestHelpers.Index(local.X, local.Y, local.Z, halfSize.X, halfSize.Y);
-                AtmosChunkSnapshot side = actual[along < half ? 0 : 1];
-                var sideVelocity = along < half ? lowerVelocity : upperVelocity;
+                var side = actual[along < half ? 0 : 1];
+                (float[] X, float[] Y, float[] Z) sideVelocity = along < half ? lowerVelocity : upperVelocity;
                 float[] values =
                 [
                     SimTestHelpers.Moles(expected, SimTestHelpers.EulerAirGasId, expectedIndex),
@@ -259,7 +284,9 @@ public sealed class EulerOccupiedFaceTests
                 {
                     if (!SameBits(values[field], values[field + 1]))
                     {
-                        failure = $"field {field / 2} at {position} after tick {tick}: expected {values[field]:R}, actual {values[field + 1]:R}";
+                        failure =
+                            $"field {field / 2} at {position} after tick {tick}: expected {values[field]:R}, actual {values[field + 1]:R}";
+
                         break;
                     }
                 }
@@ -281,21 +308,22 @@ public sealed class EulerOccupiedFaceTests
         Int3 size = new(8, 6, 6);
         Int3 sealedAt = new(4, 3, 3);
         int sealedVoxel = SimTestHelpers.Index(sealedAt.X, sealedAt.Y, sealedAt.Z, size.X, size.Y);
-        using var plainSimulation = CreateSealedScene(size, sealedAt, occupied: false, out var plainChunk);
-        using var occupiedSimulation = CreateSealedScene(size, sealedAt, occupied: true, out var occupiedChunk);
+        using var plainSimulation = CreateSealedScene(size, sealedAt, false, out var plainChunk);
+        using var occupiedSimulation = CreateSealedScene(size, sealedAt, true, out var occupiedChunk);
         for (int tick = 1; tick <= 3; tick++)
         {
             plainSimulation.Tick();
             occupiedSimulation.Tick();
             Assert.That(
-                occupiedSimulation.GetLastFlowDiagnostics(), Is.EqualTo(plainSimulation.GetLastFlowDiagnostics()),
+                occupiedSimulation.GetLastFlowDiagnostics(),
+                Is.EqualTo(plainSimulation.GetLastFlowDiagnostics()),
                 $"diagnostics after tick {tick}");
         }
 
-        AtmosChunkSnapshot plain = plainSimulation.GetChunkSnapshot(plainChunk);
-        AtmosChunkSnapshot occupied = occupiedSimulation.GetChunkSnapshot(occupiedChunk);
-        var plainMomentum = plain.Momentum();
-        var occupiedMomentum = occupied.Momentum();
+        var plain = plainSimulation.GetChunkSnapshot(plainChunk);
+        var occupied = occupiedSimulation.GetChunkSnapshot(occupiedChunk);
+        (float[] X, float[] Y, float[] Z) plainMomentum = plain.Momentum();
+        (float[] X, float[] Y, float[] Z) occupiedMomentum = occupied.Momentum();
         string? failure = null;
         for (int voxel = 0; voxel < size.X * size.Y * size.Z && failure == null; voxel++)
         {
@@ -336,7 +364,7 @@ public sealed class EulerOccupiedFaceTests
         var config = SimTestHelpers.CreateEulerConfig();
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, size, size, size, out var source);
         var target = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
-        foreach (AtmosChunkHandle chunk in new[] { source, target })
+        foreach (var chunk in new[] { source, target })
         {
             for (int z = 0; z < size; z++)
             for (int y = 0; y < size; y++)
@@ -344,8 +372,13 @@ public sealed class EulerOccupiedFaceTests
             {
                 float pressure = chunk == source && x == 0 ? 3f * Atmosphere : Atmosphere;
                 simulation.AddGasToVoxel(
-                    chunk, x, y, z, SimTestHelpers.EulerAirGasName,
-                    SimTestHelpers.MolesFor(config, pressure, Temperature), Temperature);
+                    chunk,
+                    x,
+                    y,
+                    z,
+                    SimTestHelpers.EulerAirGasName,
+                    SimTestHelpers.MolesFor(config, pressure, Temperature),
+                    Temperature);
             }
         }
 
@@ -369,8 +402,10 @@ public sealed class EulerOccupiedFaceTests
         double energy = TotalEnergy(config, simulation, source, target);
         simulation.Tick();
 
-        AtmosChunkSnapshot after = simulation.GetChunkSnapshot(target);
-        TestContext.Out.WriteLine($"target: {targetMoles:F5} -> {SimTestHelpers.TotalMoles(after):F5} mol, {simulation.GetLastFlowDiagnostics()}");
+        var after = simulation.GetChunkSnapshot(target);
+        TestContext.Out.WriteLine(
+            $"target: {targetMoles:F5} -> {SimTestHelpers.TotalMoles(after):F5} mol, {simulation.GetLastFlowDiagnostics()}");
+
         Assert.Multiple(() =>
         {
             Assert.That(after.IsAwake, Is.True, "the neighbour is awake");
@@ -400,6 +435,7 @@ public sealed class EulerOccupiedFaceTests
         AtmosChunkHandle[] chunks = face == FaceAhead.SleepingNeighbour
             ? [chunk, SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX)]
             : [chunk];
+
         int occupied = face == FaceAhead.SleepingNeighbour ? length - 1 : 2;
         if (face == FaceAhead.SolidWalls)
         {
@@ -410,11 +446,12 @@ public sealed class EulerOccupiedFaceTests
             simulation.SetVoxelClassification(chunk, occupied + 1, 0, 0, new VoxelClassification(VoxelClassification.RoomVoid));
 
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        foreach (AtmosChunkHandle handle in chunks)
+        foreach (var handle in chunks)
         {
             for (int x = 0; x < length; x++)
             {
-                if (simulation.GetVoxelSnapshot(handle, (ushort)x).RoomId is VoxelClassification.RoomSolid or VoxelClassification.RoomVoid)
+                if (simulation.GetVoxelSnapshot(handle, (ushort)x).RoomId is VoxelClassification.RoomSolid
+                    or VoxelClassification.RoomVoid)
                     continue;
 
                 simulation.AddGasToVoxel(handle, x, 0, 0, SimTestHelpers.EulerAirGasName, moles, Temperature);
@@ -429,6 +466,7 @@ public sealed class EulerOccupiedFaceTests
 
         float mass = SimTestHelpers.Moles(simulation.GetChunkSnapshot(chunk), SimTestHelpers.EulerAirGasId, occupied) *
                      SimTestHelpers.EulerAirMolarMass;
+
         EulerSetup.SetMomentum(simulation, chunk, occupied, 0, 0, speed * mass, 0f, 0f);
         if (face == FaceAhead.SleepingNeighbour)
         {
@@ -443,9 +481,12 @@ public sealed class EulerOccupiedFaceTests
         for (int tick = 0; tick < ticks; tick++)
         {
             simulation.Tick();
-            AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
-            repairs += flow.ClampedVelocityCount + flow.NegativeInternalEnergyCount + flow.NegativeMolesCount +
+            var flow = simulation.GetLastFlowDiagnostics();
+            repairs += flow.ClampedVelocityCount +
+                       flow.NegativeInternalEnergyCount +
+                       flow.NegativeMolesCount +
                        flow.NonFiniteCellCount;
+
             substeps += flow.Substeps;
             largestCourant = MathF.Max(largestCourant, flow.MaxCourantNumber);
             if (tick is 0 or 19)
@@ -457,9 +498,9 @@ public sealed class EulerOccupiedFaceTests
         {
             Assert.That(repairs, Is.Zero, "repairs");
             Assert.That(LargestSpeed(simulation, chunks), Is.LessThan(new EulerFlowConfig().VelocityFloor), "speed");
-            foreach (AtmosChunkHandle handle in chunks)
+            foreach (var handle in chunks)
             {
-                AtmosChunkSnapshot after = simulation.GetChunkSnapshot(handle);
+                var after = simulation.GetChunkSnapshot(handle);
                 for (int x = 0; x < length; x++)
                 {
                     float gas = SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, x);
@@ -487,38 +528,47 @@ public sealed class EulerOccupiedFaceTests
         const int cross = 8;
         var config = SimTestHelpers.CreateEulerConfig();
         config.VoxelVolume = 2.5f;
-        Int3 size = Along(axis, length, cross, cross);
+        var size = Along(axis, length, cross, cross);
         using var vector = SimTestHelpers.CreateEulerSimulation(config, size.X, size.Y, size.Z, out var vectorLower);
         using var scalar = SimTestHelpers.CreateEulerSimulation(config, size.X, size.Y, size.Z, out var scalarLower);
         var vectorUpper = SimTestHelpers.CreateOpenChunk(vector, Along(axis, 1, 0, 0));
         var scalarUpper = SimTestHelpers.CreateOpenChunk(scalar, Along(axis, 1, 0, 0));
-        foreach ((AtmosSimulation simulation, AtmosChunkHandle lower, AtmosChunkHandle upper) in
+        foreach (var (simulation, lower, upper) in
                  new[] { (vector, vectorLower, vectorUpper), (scalar, scalarLower, scalarUpper) })
         {
             for (int along = 0; along < 2 * length; along++)
             for (int second = 0; second < cross; second++)
             for (int first = 0; first < cross; first++)
             {
-                AtmosChunkHandle chunk = along < length ? lower : upper;
-                Int3 local = Along(axis, along % length, first, second);
+                var chunk = along < length ? lower : upper;
+                var local = Along(axis, along % length, first, second);
                 float pressure = Atmosphere * (along < 3 ? 2f : 1f) * (1f + 0.125f * ((first + 2 * second) % 3));
                 simulation.AddGasToVoxel(
-                    chunk, local.X, local.Y, local.Z, SimTestHelpers.EulerAirGasName,
-                    SimTestHelpers.MolesFor(config, pressure, Temperature), Temperature);
+                    chunk,
+                    local.X,
+                    local.Y,
+                    local.Z,
+                    SimTestHelpers.EulerAirGasName,
+                    SimTestHelpers.MolesFor(config, pressure, Temperature),
+                    Temperature);
 
                 if ((first + second + along) % 4 == 1)
                 {
                     simulation.AddGasToVoxel(
-                        chunk, local.X, local.Y, local.Z, SimTestHelpers.EulerUnitGasName,
-                        SimTestHelpers.MolesFor(config, 0.2f * Atmosphere, Temperature), 1.5f * Temperature);
+                        chunk,
+                        local.X,
+                        local.Y,
+                        local.Z,
+                        SimTestHelpers.EulerUnitGasName,
+                        SimTestHelpers.MolesFor(config, 0.2f * Atmosphere, Temperature),
+                        1.5f * Temperature);
                 }
 
                 if (!IsOccupied(scene, along, first, second))
                     continue;
 
                 float scale = 0.25f + 0.125f * ((first + 3 * second + along) % 6);
-                simulation.SetVoxelGasVolume(
-                    chunk, local.X, local.Y, local.Z, scale * config.VoxelVolume, GasVolumeMode.Delete);
+                simulation.SetVoxelGasVolume(chunk, local.X, local.Y, local.Z, scale * config.VoxelVolume, GasVolumeMode.Delete);
             }
         }
 
@@ -532,15 +582,18 @@ public sealed class EulerOccupiedFaceTests
                 HllcFluxVector.Enabled = false;
                 scalar.Tick();
                 Assert.That(
-                    vector.GetLastFlowDiagnostics(), Is.EqualTo(scalar.GetLastFlowDiagnostics()),
+                    vector.GetLastFlowDiagnostics(),
+                    Is.EqualTo(scalar.GetLastFlowDiagnostics()),
                     $"diagnostics after tick {tick}");
+
                 Assert.That(scalar.GetLastFlowDiagnostics().Substeps, Is.GreaterThan(0), "the stage sweeps");
-                foreach ((AtmosChunkHandle vectorChunk, AtmosChunkHandle scalarChunk) in
+                foreach (var (vectorChunk, scalarChunk) in
                          new[] { (vectorLower, scalarLower), (vectorUpper, scalarUpper) })
                 {
                     Assert.That(
                         FirstDifference(vector.GetChunkSnapshot(vectorChunk), scalar.GetChunkSnapshot(scalarChunk)),
-                        Is.Null, $"tick {tick}");
+                        Is.Null,
+                        $"tick {tick}");
                 }
             }
         }
@@ -576,8 +629,8 @@ public sealed class EulerOccupiedFaceTests
 
     private static string? FirstDifference(AtmosChunkSnapshot expected, AtmosChunkSnapshot actual)
     {
-        var expectedMomentum = expected.Momentum();
-        var actualMomentum = actual.Momentum();
+        (float[] X, float[] Y, float[] Z) expectedMomentum = expected.Momentum();
+        (float[] X, float[] Y, float[] Z) actualMomentum = actual.Momentum();
         for (int voxel = 0; voxel < expected.Temperature.Length; voxel++)
         {
             float[] values =
@@ -605,14 +658,16 @@ public sealed class EulerOccupiedFaceTests
     private static float LargestSpeed(AtmosSimulation simulation, AtmosChunkHandle[] chunks)
     {
         float largest = 0f;
-        foreach (AtmosChunkHandle handle in chunks)
+        foreach (var handle in chunks)
         {
-            var velocity = simulation.GetChunkSnapshot(handle).Velocity();
+            (float[] X, float[] Y, float[] Z) velocity = simulation.GetChunkSnapshot(handle).Velocity();
             for (int index = 0; index < velocity.X.Length; index++)
             {
                 float speed = MathF.Sqrt(
-                    velocity.X[index] * velocity.X[index] + velocity.Y[index] * velocity.Y[index] +
+                    velocity.X[index] * velocity.X[index] +
+                    velocity.Y[index] * velocity.Y[index] +
                     velocity.Z[index] * velocity.Z[index]);
+
                 largest = float.IsFinite(speed) ? MathF.Max(largest, speed) : float.PositiveInfinity;
             }
         }
@@ -627,12 +682,13 @@ public sealed class EulerOccupiedFaceTests
         // would keep its bits. Another face area makes that mistake visible.
         var config = SimTestHelpers.CreateEulerConfig();
         config.VoxelVolume = 2.5f;
-        AtmosSimulation simulation = SimTestHelpers.CreateEulerSimulation(config, size.X, size.Y, size.Z, out handle);
-        foreach (Int3 offset in new[] { Int3.PosX, Int3.NegX, Int3.PosY, Int3.NegY, Int3.PosZ, Int3.NegZ })
+        var simulation = SimTestHelpers.CreateEulerSimulation(config, size.X, size.Y, size.Z, out handle);
+        foreach (var offset in new[] { Int3.PosX, Int3.NegX, Int3.PosY, Int3.NegY, Int3.PosZ, Int3.NegZ })
         {
-            Int3 wall = sealedAt + offset;
+            var wall = sealedAt + offset;
             simulation.SetVoxelClassification(
-                handle, (ushort)SimTestHelpers.Index(wall.X, wall.Y, wall.Z, size.X, size.Y),
+                handle,
+                (ushort)SimTestHelpers.Index(wall.X, wall.Y, wall.Z, size.X, size.Y),
                 new VoxelClassification(VoxelClassification.RoomSolid));
         }
 
@@ -642,14 +698,18 @@ public sealed class EulerOccupiedFaceTests
         {
             float pressure = Atmosphere * (1f + 0.5f * x / size.X + 0.125f * ((y + z) % 3));
             simulation.AddGasToVoxel(
-                handle, x, y, z, SimTestHelpers.EulerAirGasName,
-                SimTestHelpers.MolesFor(config, pressure, Temperature), Temperature);
+                handle,
+                x,
+                y,
+                z,
+                SimTestHelpers.EulerAirGasName,
+                SimTestHelpers.MolesFor(config, pressure, Temperature),
+                Temperature);
         }
 
         if (occupied)
         {
-            simulation.SetVoxelGasVolume(
-                handle, sealedAt.X, sealedAt.Y, sealedAt.Z, 0.4f * config.VoxelVolume, GasVolumeMode.Delete);
+            simulation.SetVoxelGasVolume(handle, sealedAt.X, sealedAt.Y, sealedAt.Z, 0.4f * config.VoxelVolume, GasVolumeMode.Delete);
         }
 
         return simulation;
@@ -684,14 +744,14 @@ public sealed class EulerOccupiedFaceTests
 
     private static bool SameBits(float expected, float actual)
     {
-        return (expected == 0f && actual == 0f) ||
+        return expected == 0f && actual == 0f ||
                BitConverter.SingleToInt32Bits(expected) == BitConverter.SingleToInt32Bits(actual);
     }
 
     private static double TotalMoles(AtmosSimulation simulation, params AtmosChunkHandle[] chunks)
     {
         double total = 0d;
-        foreach (AtmosChunkHandle chunk in chunks)
+        foreach (var chunk in chunks)
             total += SimTestHelpers.TotalMoles(simulation.GetChunkSnapshot(chunk));
 
         return total;
@@ -700,7 +760,7 @@ public sealed class EulerOccupiedFaceTests
     private static double TotalEnergy(AtmosConfig config, AtmosSimulation simulation, params AtmosChunkHandle[] chunks)
     {
         double total = 0d;
-        foreach (AtmosChunkHandle chunk in chunks)
+        foreach (var chunk in chunks)
             total += SimTestHelpers.TotalEulerEnergy(config, simulation.GetChunkSnapshot(chunk));
 
         return total;

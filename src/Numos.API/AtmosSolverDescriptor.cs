@@ -243,5 +243,5 @@ public interface IAtmosSolverDefinition<TSelf>
     /// <summary>
     ///     Gets the descriptor of <typeparamref name="TSelf" />.
     /// </summary>
-    static abstract AtmosSolverDescriptor Descriptor { get; }
+    abstract static AtmosSolverDescriptor Descriptor { get; }
 }

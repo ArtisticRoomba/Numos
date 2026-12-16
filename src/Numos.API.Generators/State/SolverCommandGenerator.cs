@@ -86,24 +86,25 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             return null;
 
         var syntax = (MethodDeclarationSyntax)context.TargetNode;
-        INamedTypeSymbol type = method.ContainingType;
-        AttributeData attribute = context.Attributes[0];
+        var type = method.ContainingType;
+        var attribute = context.Attributes[0];
         string typeDisplayName = type.ToDisplayString();
         string displayName = typeDisplayName + "." + method.Name;
-        LocationInfo? location = LocationInfo.From(syntax.Identifier.GetLocation());
-        LocationInfo? typeLocation = syntax.Parent is BaseTypeDeclarationSyntax declaration
+        var location = LocationInfo.From(syntax.Identifier.GetLocation());
+        var typeLocation = syntax.Parent is BaseTypeDeclarationSyntax declaration
             ? LocationInfo.From(declaration.Identifier.GetLocation())
             : location;
 
         var diagnostics = new List<DiagnosticInfo>();
         var typeDiagnostics = new List<DiagnosticInfo>();
+
         void TypeProblem(string containing, string reason)
         {
             typeDiagnostics.Add(
                 DiagnosticInfo.Create(SolverCommandDiagnostics.NotSolverClass, typeLocation, displayName, containing, reason));
         }
 
-        foreach ((INamedTypeSymbol containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
+        foreach ((var containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
         {
             if (containing.IsFileLocal)
                 TypeProblem(containing.ToDisplayString(), "is file-local, so generated code cannot reopen it");
@@ -123,14 +124,13 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             !method.IsPartialDefinition ||
             method.PartialImplementationPart is not null)
         {
-            diagnostics.Add(
-                DiagnosticInfo.Create(SolverCommandDiagnostics.NotPartialDefinition, location, displayName, method.Name));
+            diagnostics.Add(DiagnosticInfo.Create(SolverCommandDiagnostics.NotPartialDefinition, location, displayName, method.Name));
         }
 
         string wireName = GetWireName(method, attribute);
         if (string.IsNullOrWhiteSpace(wireName))
         {
-            LocationInfo? attributeLocation =
+            var attributeLocation =
                 LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken)) ?? location;
 
             diagnostics.Add(DiagnosticInfo.Create(SolverCommandDiagnostics.BlankWireName, attributeLocation, displayName));
@@ -138,9 +138,9 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
 
         var parameters = new List<SolverCommandParameterDeclaration>();
         var ids = new Dictionary<int, string>();
-        foreach (IParameterSymbol parameter in method.Parameters)
+        foreach (var parameter in method.Parameters)
         {
-            LocationInfo? parameterLocation = LocationInfo.From(parameter.Locations.FirstOrDefault()) ?? location;
+            var parameterLocation = LocationInfo.From(parameter.Locations.FirstOrDefault()) ?? location;
             string? reason = null;
             int id = FieldIds.Compute(parameter.Name);
             if (parameter.RefKind != RefKind.None)
@@ -155,7 +155,11 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             {
                 diagnostics.Add(
                     DiagnosticInfo.Create(
-                        SolverCommandDiagnostics.UnsupportedParameter, parameterLocation, parameter.Name, displayName, reason));
+                        SolverCommandDiagnostics.UnsupportedParameter,
+                        parameterLocation,
+                        parameter.Name,
+                        displayName,
+                        reason));
 
                 continue;
             }
@@ -186,7 +190,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
         }
 
         bool failed = diagnostics.Count > 0;
-        SolverCommandModel? command = failed
+        var command = failed
             ? null
             : new SolverCommandModel(
                 CodeWriter.Escape(method.Name),
@@ -197,7 +201,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 passesWorld == true,
                 EquatableArray<SolverCommandParameterModel>.Empty);
 
-        (SolverCommandHookModel hook, EquatableArray<SolverCommandBaseCommand> baseCommands) =
+        (var hook, EquatableArray<SolverCommandBaseCommand> baseCommands) =
             AnalyzeBases(type, attribute.AttributeClass);
 
         return new SolverCommandDeclaration(
@@ -227,12 +231,12 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     {
         SolverCommandHookModel? hook = null;
         var commands = new List<SolverCommandBaseCommand>();
-        for (INamedTypeSymbol? current = type.TypeKind == TypeKind.Class ? type.BaseType : null;
+        for (var current = type.TypeKind == TypeKind.Class ? type.BaseType : null;
              current is not null && current.SpecialType != SpecialType.System_Object;
              current = current.BaseType)
         {
             bool hasCommands = false;
-            foreach (ISymbol member in current.GetMembers())
+            foreach (var member in current.GetMembers())
             {
                 if (member is not IMethodSymbol method || method.FindAttribute(attributeType) is not { } command)
                     continue;
@@ -242,7 +246,8 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
 
                 // A blank name is the base's own NUMOSCOMMAND006.
                 if (!string.IsNullOrWhiteSpace(wireName))
-                    commands.Add(new SolverCommandBaseCommand(FieldIds.Compute(wireName), current.ToDisplayString() + "." + method.Name));
+                    commands.Add(
+                        new SolverCommandBaseCommand(FieldIds.Compute(wireName), current.ToDisplayString() + "." + method.Name));
             }
 
             if (hook is not null)
@@ -268,7 +273,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
 
     private static IMethodSymbol? FindOverridableHook(INamedTypeSymbol baseType, INamedTypeSymbol derived)
     {
-        foreach (ISymbol member in baseType.GetMembers(SolverCommandEmitter.HookName))
+        foreach (var member in baseType.GetMembers(SolverCommandEmitter.HookName))
         {
             if (member is not IMethodSymbol
                 {
@@ -276,7 +281,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                     IsSealed: false,
                     IsGenericMethod: false,
                     Parameters.Length: 4,
-                    ReturnType.SpecialType: SpecialType.System_Boolean,
+                    ReturnType.SpecialType: SpecialType.System_Boolean
                 } method ||
                 method.Parameters[3].RefKind != RefKind.Out ||
                 !(method.IsVirtual || method.IsOverride || method.IsAbstract))
@@ -307,7 +312,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     private static bool? FindApply(INamedTypeSymbol type, string name, ImmutableArray<IParameterSymbol> parameters)
     {
         bool? found = null;
-        foreach (ISymbol member in type.GetMembers(name))
+        foreach (var member in type.GetMembers(name))
         {
             if (member is not IMethodSymbol { IsStatic: false, MethodKind: MethodKind.Ordinary, IsGenericMethod: false } apply)
                 continue;
@@ -315,7 +320,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             int offset = apply.Parameters.Length - parameters.Length;
             if (offset == 1)
             {
-                IParameterSymbol world = apply.Parameters[0];
+                var world = apply.Parameters[0];
                 if (world.RefKind != RefKind.None ||
                     world.Type is not INamedTypeSymbol worldType ||
                     PartialTypeModel.GetMetadataName(worldType) != WorldMetadataName)
@@ -331,7 +336,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             bool matches = true;
             for (int index = 0; index < parameters.Length && matches; index++)
             {
-                IParameterSymbol candidate = apply.Parameters[offset + index];
+                var candidate = apply.Parameters[offset + index];
                 matches = candidate.RefKind == RefKind.None && SameType(candidate.Type, parameters[index].Type);
             }
 
@@ -379,9 +384,9 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             var reportedTypeDiagnostics = new HashSet<(DiagnosticDescriptor, string, string)>();
             bool typeHasErrors = false;
             var valid = new List<(SolverCommandModel Command, SolverCommandDeclaration Declaration)>();
-            foreach (SolverCommandDeclaration declaration in members)
+            foreach (var declaration in members)
             {
-                foreach (DiagnosticInfo diagnostic in declaration.TypeDiagnostics)
+                foreach (var diagnostic in declaration.TypeDiagnostics)
                 {
                     typeHasErrors = true;
 
@@ -396,9 +401,9 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
 
                 var parameters = new List<SolverCommandParameterModel>();
                 bool resolved = true;
-                foreach (SolverCommandParameterDeclaration parameter in declaration.Parameters)
+                foreach (var parameter in declaration.Parameters)
                 {
-                    StateShape shape = parameter.Parameter.Shape.Resolve(aliases);
+                    var shape = parameter.Parameter.Shape.Resolve(aliases);
                     if (shape.FindUnsupported() is { } unsupported)
                     {
                         diagnostics.Add(
@@ -436,7 +441,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 if (clash is null)
                     continue;
 
-                SolverCommandDeclaration declaration = valid[index].Declaration;
+                var declaration = valid[index].Declaration;
                 diagnostics.Add(
                     DiagnosticInfo.Create(
                         SolverCommandDiagnostics.DuplicateId,

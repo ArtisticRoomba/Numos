@@ -45,10 +45,10 @@ public sealed class EulerOccupiedDiffusionTests
     [TestCase(true)]
     public void EqualConcentrationsWithTheCapEngaged_ExchangeNothing(bool acrossChunks)
     {
-        var config = CreateConfig(diffusivity: 0.5f);
+        var config = CreateConfig(0.5f);
         using var simulation = CreatePair(config, acrossChunks, out var a, out var b);
         float moles = SimTestHelpers.MolesFor(config, 0.01f * Atmosphere, Temperature);
-        foreach ((AtmosChunkHandle chunk, ushort voxel) in new[] { a, b })
+        foreach ((var chunk, ushort voxel) in new[] { a, b })
         {
             simulation.AddGasToVoxel(chunk, voxel, SimTestHelpers.EulerAirGasName, 0.75f * moles, Temperature);
             simulation.AddGasToVoxel(chunk, voxel, SimTestHelpers.EulerUnitGasName, 0.25f * moles, Temperature);
@@ -82,14 +82,15 @@ public sealed class EulerOccupiedDiffusionTests
     [Test]
     public void NarrowVoxelAtLargeDiffusivity_StaysNonNegativeAndConservesMoles()
     {
-        AtmosChunkSnapshot[] diffused = RunNarrowVoxel(diffusivity: 50f, out float diffusedTotal);
-        AtmosChunkSnapshot[] swept = RunNarrowVoxel(diffusivity: 0f, out float sweptTotal);
+        AtmosChunkSnapshot[] diffused = RunNarrowVoxel(50f, out float diffusedTotal);
+        AtmosChunkSnapshot[] swept = RunNarrowVoxel(0f, out float sweptTotal);
         int p = Index(3, 1, 1);
         float drained = (SimTestHelpers.Moles(swept[0], SimTestHelpers.EulerAirGasId, p) +
-                         SimTestHelpers.Moles(swept[0], SimTestHelpers.EulerUnitGasId, p)) / 7f;
+                         SimTestHelpers.Moles(swept[0], SimTestHelpers.EulerUnitGasId, p)) /
+                        7f;
 
         float least = float.PositiveInfinity;
-        foreach (AtmosChunkSnapshot snapshot in diffused)
+        foreach (var snapshot in diffused)
         {
             foreach (int gasId in new[] { SimTestHelpers.EulerAirGasId, SimTestHelpers.EulerUnitGasId })
             {
@@ -112,7 +113,7 @@ public sealed class EulerOccupiedDiffusionTests
 
     private static float DiffusedAir(bool acrossChunks, float share)
     {
-        var config = CreateConfig(diffusivity: 0.5f);
+        var config = CreateConfig(0.5f);
         using var simulation = CreatePair(config, acrossChunks, out var a, out var b);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         simulation.AddGasToVoxel(a.Chunk, a.Voxel, SimTestHelpers.EulerAirGasName, moles, Temperature);
@@ -140,7 +141,7 @@ public sealed class EulerOccupiedDiffusionTests
 
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         ushort p = Index(3, 1, 1);
-        foreach (AtmosChunkHandle chunk in new[] { left, right })
+        foreach (var chunk in new[] { left, right })
         {
             for (ushort index = 0; index < size * size * size; index++)
             {
@@ -175,7 +176,7 @@ public sealed class EulerOccupiedDiffusionTests
         AtmosConfig config, bool acrossChunks, out (AtmosChunkHandle Chunk, ushort Voxel) a,
         out (AtmosChunkHandle Chunk, ushort Voxel) b)
     {
-        AtmosSimulation simulation = SimTestHelpers.CreateEulerSimulation(config, acrossChunks ? 1 : 2, 1, 1, out var first);
+        var simulation = SimTestHelpers.CreateEulerSimulation(config, acrossChunks ? 1 : 2, 1, 1, out var first);
         a = (first, 0);
         b = acrossChunks ? (SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX), (ushort)0) : (first, (ushort)1);
         return simulation;

@@ -1,7 +1,6 @@
 using System.Numerics;
 using ImGuiNET;
 using Numos.API;
-using Numos.CoreSim;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
 using Numos.Workbench;
@@ -18,7 +17,7 @@ public partial class SimulationViewer
     /// <param name="focusAddStage">Whether to scroll to the add-stage form and focus it.</param>
     private void RenderSolverPipelineSection(bool inspecting, bool focusAddStage = false)
     {
-        var steps = _frame.SolverSteps;
+        IReadOnlyList<AtmosWorldSolverStep> steps = _frame.SolverSteps;
         string? selectedStage = GetSelectedSolverStage();
         DrawFeedback(_document.SolverFeedback);
 
@@ -62,7 +61,9 @@ public partial class SimulationViewer
 
                     ImGui.TableSetColumnIndex(1);
                     var rowStart = ImGui.GetCursorPos();
-                    if (ImGui.Selectable("##select", step.Name == selectedStage,
+                    if (ImGui.Selectable(
+                            "##select",
+                            step.Name == selectedStage,
                             ImGuiSelectableFlags.AllowOverlap))
                         SelectTreeNode(TreeNodeId.ForSolverStage(step.Name));
 
@@ -118,6 +119,7 @@ public partial class SimulationViewer
                         catalog
                             ? Locale.GetString("remove-stage")
                             : Locale.GetString("host-stage-removal-unavailable"));
+
                     ImGui.PopStyleVar();
 
                     ImGui.PopID();
@@ -182,7 +184,7 @@ public partial class SimulationViewer
         ImGui.SameLine();
         RenderLoadSolversButton();
 
-        var addable = SolverPipelineEditor.GetAddableCatalogSolvers(steps);
+        IReadOnlyList<string> addable = SolverPipelineEditor.GetAddableCatalogSolvers(steps);
         if (addable.Count == 0)
         {
             ImGuiExtensions.TextDisabledUnformatted(
@@ -229,7 +231,8 @@ public partial class SimulationViewer
 
         string rate = descriptor switch
         {
-            { RunsPerSecond: > 0 } => Locale.GetString("catalog-solver-runs-per-second",
+            { RunsPerSecond: > 0 } => Locale.GetString(
+                "catalog-solver-runs-per-second",
                 ("rate", descriptor.RunsPerSecond)),
             { Interval: > 0 } => Locale.GetString("catalog-solver-interval", ("interval", descriptor.Interval)),
             _ => Locale.GetString("catalog-solver-every-tick")
@@ -249,7 +252,7 @@ public partial class SimulationViewer
         if (draft.TryBeginRefresh(stage, SolverStateVersion.From(_frame), ImGui.GetTime(), out int request))
         {
             Send(
-                session => (session.TryGetSolverState(stage, out var members), members),
+                session => (session.TryGetSolverState(stage, out IReadOnlyList<WorkbenchStateMember> members), members),
                 result =>
                 {
                     if (result.Exception is { } exception)
@@ -295,8 +298,7 @@ public partial class SimulationViewer
             ImGui.TableSetColumnIndex(0);
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(member.Name);
-            ImGuiExtensions.ItemTooltip(
-                member.Unit is { } unit ? $"{member.TypeName} ({unit})" : member.TypeName);
+            ImGuiExtensions.ItemTooltip(member.Unit is { } unit ? $"{member.TypeName} ({unit})" : member.TypeName);
 
             ImGui.TableSetColumnIndex(1);
             ImGui.SetNextItemWidth(-1f);
@@ -338,7 +340,7 @@ public partial class SimulationViewer
 
     private void RenderSolverAddStage(IReadOnlyList<AtmosWorldSolverStep> steps, bool inspecting, bool focus)
     {
-        var addable = SolverPipelineEditor.GetAddableStages(steps);
+        IReadOnlyList<string> addable = SolverPipelineEditor.GetAddableStages(steps);
         if (_document.SolverAdd.StageName != null && !addable.Contains(_document.SolverAdd.StageName))
             _document.SolverAdd.StageName = null;
 
@@ -351,7 +353,8 @@ public partial class SimulationViewer
         var style = ImGui.GetStyle();
         float addWidth = ImGui.CalcTextSize(Locale.GetString("common-add")).X + style.FramePadding.X * 2f;
         float markerWidth = ImGui.CalcTextSize("(?)").X + style.ItemSpacing.X * 3f;
-        float comboWidth = MathF.Max(80f,
+        float comboWidth = MathF.Max(
+            80f,
             ImGui.GetContentRegionAvail().X - addWidth - markerWidth - style.ItemSpacing.X);
 
         ImGui.BeginDisabled(inspecting);

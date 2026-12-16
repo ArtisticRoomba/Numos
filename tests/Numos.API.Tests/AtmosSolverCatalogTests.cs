@@ -142,33 +142,43 @@ public sealed class AtmosSolverCatalogTests
             Assert.That(
                 () => new AtmosSolverDescriptor("x", typeof(CatalogGenericSolver<int>), static () => new CatalogGenericSolver<int>()),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("solverType"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, description: ""),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("description"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, description: " "),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("description"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, sharesIntervalWith: "\t"),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("sharesIntervalWith"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, sharesIntervalWith: "x"),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("sharesIntervalWith"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, configurations: ["my-mod/fire", " "]),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("configurations"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, configurations: [null!]),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("configurations"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, configurations: ["my-mod/fire", "my-mod/fire"]),
                 Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("configurations"));
+
             Assert.That(
                 () => new AtmosSolverDescriptor("x", type, create, description: "Does x.", sharesIntervalWith: "y"),
                 Throws.Nothing);
+
             Assert.That(
                 new AtmosSolverDescriptor("x", type, create, configurations: ["my-mod/fire", "my-mod/fuel"]).Configurations,
                 Is.EqualTo(new[] { "my-mod/fire", "my-mod/fuel" }));
+
             Assert.That(new AtmosSolverDescriptor("x", type, create).Configurations, Is.Empty);
         });
     }
@@ -196,14 +206,14 @@ internal sealed partial class CatalogPortalSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-tests/catalog/portal";
 
+    public void Solve(AtmosWorldSolverContext context)
+    {
+    }
+
     [SolverNeighborSelector("numos-tests/catalog/portal#gas-links")]
     private static bool SelectGasLinks(AtmosExplicitLinkInfo link)
     {
         return (link.Flags & ExplicitLinkFlags.GasTransport) != 0;
-    }
-
-    public void Solve(AtmosWorldSolverContext context)
-    {
     }
 }
 

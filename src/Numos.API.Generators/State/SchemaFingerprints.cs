@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using Numos.API.Generators.Common;
 
 namespace Numos.API.Generators.State;
 
@@ -52,7 +51,7 @@ internal static class SchemaFingerprints
     public static ulong Compute(IEnumerable<SchemaEntry> entries)
     {
         ulong hash = OffsetBasis;
-        foreach (SchemaEntry entry in entries.OrderBy(static entry => entry.Id))
+        foreach (var entry in entries.OrderBy(static entry => entry.Id))
         {
             hash = Add(hash, entry.WireName);
             hash = Add(hash, entry.Description);
@@ -76,7 +75,7 @@ internal static class SchemaFingerprints
     public static string Format(IEnumerable<SchemaEntry> entries)
     {
         var text = new StringBuilder();
-        foreach (SchemaEntry entry in entries.OrderBy(static entry => entry.Id))
+        foreach (var entry in entries.OrderBy(static entry => entry.Id))
             text.Append(entry.WireName).Append('\0').Append(entry.Description).Append('\0');
 
         return text.ToString();
@@ -130,7 +129,7 @@ internal static class SchemaFingerprints
             StateShapeKind.NullableReference or StateShapeKind.NullableValue =>
                 "Nullable(" + Describe(shape.Arguments[0]) + ")",
             StateShapeKind.Custom => "Custom(" + shape.Codec + ")",
-            _ => shape.Kind.ToString(),
+            _ => shape.Kind.ToString()
         };
     }
 
@@ -171,7 +170,7 @@ internal static class SchemaFingerprints
         if (shape.Kind == StateShapeKind.Custom)
             return;
 
-        foreach (StateShape argument in shape.Arguments)
+        foreach (var argument in shape.Arguments)
             AddNestedTypes(argument, types);
     }
 

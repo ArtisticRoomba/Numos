@@ -38,6 +38,7 @@ public sealed class AtmosWorldSchedulingTests
             Assert.That(
                 () => new AtmosWorld(new AtmosConfig(), NumosLayouts.Euler, tickRate),
                 Throws.TypeOf<ArgumentOutOfRangeException>());
+
             Assert.That(() => new AtmosSimulation(tickRate: tickRate), Throws.TypeOf<ArgumentOutOfRangeException>());
         });
     }
@@ -117,9 +118,11 @@ public sealed class AtmosWorldSchedulingTests
         const int Ticks = 2 * Rate;
         string[] stages = [NumosStages.EulerFlow, .. NumosLayouts.Legacy.Stages];
         using var world = new AtmosWorld(new AtmosConfig(), NumosLayouts.Legacy, Rate);
-        world.Solvers.SetLayout(stages
-            .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
-            .ToArray());
+        world.Solvers.SetLayout(
+            stages
+                .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
+                .ToArray());
+
         world.CreateSimulation(1, 1, 1);
         var seen = new List<(int Interval, float DeltaTime)>();
         foreach (int interval in new[] { 1, 5, 10 })
@@ -206,6 +209,7 @@ public sealed class AtmosWorldSchedulingTests
             "custom/slow",
             context => calls.Add((context.TickCount, context.Interval, context.DeltaTime)),
             interval: 3);
+
         for (int tick = 0; tick < 9; tick++)
             world.Tick();
 
@@ -229,6 +233,7 @@ public sealed class AtmosWorldSchedulingTests
             "custom/slow",
             context => calls.Add((context.TickCount, context.Interval, context.ElapsedTicks, context.DeltaTime)),
             interval: 3);
+
         for (int tick = 0; tick < 6; tick++)
             world.Tick();
 
@@ -270,7 +275,10 @@ public sealed class AtmosWorldSchedulingTests
         Assert.Multiple(() =>
         {
             Assert.That(() => world.Solvers.Register("a", static _ => { }, interval: 0), Throws.TypeOf<ArgumentOutOfRangeException>());
-            Assert.That(() => world.Solvers.Register("b", new DeltaRecorder(), interval: -1), Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(
+                () => world.Solvers.Register("b", new DeltaRecorder(), interval: -1),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+
             Assert.That(() => world.Solvers.SetInterval(NumosStages.Thermodynamics, 0), Throws.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(
                 () => world.Solvers.SetLayout([new AtmosWorldSolverLayoutEntry(NumosStages.EulerFlow, true, -1)]),
@@ -324,6 +332,7 @@ public sealed class AtmosWorldSchedulingTests
         var operation = (SetAtmosWorldSolverLayoutOperation)recording.Operations
             .Select(static recorded => recorded.Operation)
             .Single(static op => op is SetAtmosWorldSolverLayoutOperation);
+
         world.ReplayTo(checkpoint, recording.Operations, recording.Head);
 
         Assert.Multiple(() =>
@@ -435,6 +444,7 @@ public sealed class AtmosWorldSchedulingTests
         world.Solvers.SetEnabled(NumosStages.ThermalBoundary, false);
         for (int tick = 0; tick < 33; tick++)
             world.Tick();
+
         world.Solvers.SetEnabled(NumosStages.ThermalBoundary, true);
         TickAndCompare(world, 400, NumosStages.Thermodynamics, NumosStages.ThermalBoundary);
 
@@ -462,6 +472,7 @@ public sealed class AtmosWorldSchedulingTests
         world.Solvers.SetEnabled(NumosStages.BoundaryFlow, false);
         for (int tick = 0; tick < 17; tick++)
             world.Tick();
+
         world.Solvers.SetEnabled(NumosStages.BoundaryFlow, true);
         TickAndCompare(world, 200, NumosStages.Advection, NumosStages.BoundaryFlow);
 
@@ -539,8 +550,10 @@ public sealed class AtmosWorldSchedulingTests
 
     private sealed class DeltaRecorder : IAtmosWorldSolver
     {
-        [NumosIgnore] public List<float> Deltas { get; } = [];
-        [NumosIgnore] public List<int> Intervals { get; } = [];
+        [NumosIgnore]
+        public List<float> Deltas { get; } = [];
+        [NumosIgnore]
+        public List<int> Intervals { get; } = [];
 
         public void Solve(AtmosWorldSolverContext context)
         {

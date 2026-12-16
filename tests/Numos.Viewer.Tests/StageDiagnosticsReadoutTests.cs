@@ -21,19 +21,23 @@ public sealed class StageDiagnosticsReadoutTests
             new("euler-flow", "mod/widgets", "Widgets", 2, "Widget", true)
         ];
 
-        var rows = StageDiagnosticsReadout.Describe(diagnostics);
+        IReadOnlyList<StageDiagnosticsReadoutRow> rows = StageDiagnosticsReadout.Describe(diagnostics);
 
         Assert.Multiple(() =>
         {
-            Assert.That(rows.Select(static row => (row.Label, row.Value)), Is.EqualTo(new[]
-            {
-                ("Substeps", "3"),
-                ("Simulated time", "0.050 s"),
-                ("Substep cap engaged", "Yes"),
-                ("Max Courant number", "0.450"),
-                ("Max signal speed", "412.500 m/s"),
-                ("Widgets", "2 Widget")
-            }));
+            Assert.That(
+                rows.Select(static row => (row.Label, row.Value)),
+                Is.EqualTo(
+                    new[]
+                    {
+                        ("Substeps", "3"),
+                        ("Simulated time", "0.050 s"),
+                        ("Substep cap engaged", "Yes"),
+                        ("Max Courant number", "0.450"),
+                        ("Max signal speed", "412.500 m/s"),
+                        ("Widgets", "2 Widget")
+                    }));
+
             Assert.That(rows.Select(static row => row.IsWarning), Is.EqualTo(diagnostics.Select(static d => d.IsWarning)));
         });
     }
@@ -52,8 +56,13 @@ public sealed class StageDiagnosticsReadoutTests
         Assert.Multiple(() =>
         {
             Assert.That(StageDiagnosticsReadout.IsEmpty(zero), Is.True);
-            Assert.That(StageDiagnosticsReadout.IsEmpty([.. zero, new("euler-flow", "e", "E", 1, null, true)]), Is.False);
-            Assert.That(StageDiagnosticsReadout.IsEmpty([.. zero, new("euler-flow", "e", "E", true, null, true)]), Is.False);
+            Assert.That(
+                StageDiagnosticsReadout.IsEmpty([.. zero, new WorkbenchStageDiagnostic("euler-flow", "e", "E", 1, null, true)]),
+                Is.False);
+
+            Assert.That(
+                StageDiagnosticsReadout.IsEmpty([.. zero, new WorkbenchStageDiagnostic("euler-flow", "e", "E", true, null, true)]),
+                Is.False);
         });
     }
 
@@ -66,7 +75,7 @@ public sealed class StageDiagnosticsReadoutTests
             .ToArray();
 
         Assert.That(keys, Is.Not.Empty);
-        var ids = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> ids = LocaleFiles.ReadMessageIds("en");
         Assert.That(keys.Where(key => !ids.Contains(key)), Is.Empty);
     }
 }

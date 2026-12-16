@@ -1,3 +1,4 @@
+using System.Text;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
@@ -10,8 +11,10 @@ public sealed class GasVolumeReplayTests
     private static byte[] Write(AtmosOperation operation)
     {
         using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, true))
+        {
             AtmosReplayCodec.WriteOperation(writer, operation);
+        }
 
         return stream.ToArray();
     }

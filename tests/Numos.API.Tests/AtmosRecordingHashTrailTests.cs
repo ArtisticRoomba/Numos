@@ -1,8 +1,5 @@
-using Numos.API.Dangerous;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Replay;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -66,7 +63,10 @@ public sealed class AtmosRecordingHashTrailTests
         Assert.Multiple(() =>
         {
             Assert.That(actual.Head, Is.EqualTo(expected.Head));
-            Assert.That(actual.Operations.Select(static op => op.Position), Is.EqualTo(expected.Operations.Select(static op => op.Position)));
+            Assert.That(
+                actual.Operations.Select(static op => op.Position),
+                Is.EqualTo(expected.Operations.Select(static op => op.Position)));
+
             Assert.That(actual.Operations.Select(static op => op.Code), Is.EqualTo(expected.Operations.Select(static op => op.Code)));
             Assert.That(SolverStates(actual), Is.EqualTo(SolverStates(expected)));
             Assert.That(SolverStates(actual), Has.Count.EqualTo(3));
@@ -146,7 +146,7 @@ public sealed class AtmosRecordingHashTrailTests
                 if (++calls != 8)
                     return;
 
-                context.Chunks(simulation).TryGet(chunk, out AtmosSolverChunk view);
+                context.Chunks(simulation).TryGet(chunk, out var view);
                 SolverWrites.AddMoles(view, 0, 0, 1f);
             });
 
@@ -184,7 +184,7 @@ public sealed class AtmosRecordingHashTrailTests
                 if (++calls != 2)
                     return;
 
-                context.Chunks(simulation).TryGet(chunk, out AtmosSolverChunk view);
+                context.Chunks(simulation).TryGet(chunk, out var view);
                 SolverWrites.AddMoles(view, 0, 0, 1f);
             });
 

@@ -226,8 +226,8 @@ internal sealed class ClassificationDisplacement
         int supplierCount = 0;
         for (int receiver = 0; receiver < _receiverCount; receiver++)
         {
-            Receiver entry = _receivers[receiver];
-            AtmosChunk neighbor = entry.Chunk;
+            var entry = _receivers[receiver];
+            var neighbor = entry.Chunk;
             if (!VoxelClassification.IsAirRoom(neighbor.VoxelRoomMap[entry.Index]) ||
                 neighbor.IsVacuum[entry.Index] ||
                 !(neighbor.TotalPressure[entry.Index] >= lowestPressure))
@@ -245,8 +245,8 @@ internal sealed class ClassificationDisplacement
         Mole64 wanted = SumMoles(chunk, index, gasCount) * ((double)newGasVolume / oldGasVolume - 1d);
         for (int supplier = 0; supplier < supplierCount; supplier++)
         {
-            ref Supplier entry = ref _suppliers[supplier];
-            AtmosChunk neighbor = entry.Chunk;
+            ref var entry = ref _suppliers[supplier];
+            var neighbor = entry.Chunk;
             Mole64 moles = SumMoles(neighbor, entry.Index, gasCount);
             entry.Fraction = moles > 0d ? Math.Min(wanted * entry.Weight / (totalWeight * moles), MaxPullFraction) : 0d;
             Kelvin storedTemperature = neighbor.Temperature[entry.Index];
@@ -256,7 +256,7 @@ internal sealed class ClassificationDisplacement
 
             for (int channel = 0; channel < neighbor.ActiveGasCount; channel++)
             {
-                GasChannel gas = neighbor.ActiveGases[channel];
+                var gas = neighbor.ActiveGases[channel];
                 Mole given = PulledMoles(gas, entry.Index, entry.Fraction, gasCount);
                 if (!(given > 0f))
                     continue;
@@ -318,7 +318,7 @@ internal sealed class ClassificationDisplacement
         EnsureLength(ref _region, sourceCount);
         for (int source = 0; source < sourceCount; source++)
         {
-            Source entry = sources[source];
+            var entry = sources[source];
             GetMarks(entry.Chunk, out int[] slots);
             slots[entry.Index] = source;
             _parent[source] = source;
@@ -329,7 +329,7 @@ internal sealed class ClassificationDisplacement
         // source and receive no gas.
         for (int source = 0; source < sourceCount; source++)
         {
-            Source entry = sources[source];
+            var entry = sources[source];
             for (int slot = 0; slot < 6; slot++)
             {
                 if (!AtmosKernel.TryGetFaceNeighbor(
@@ -395,7 +395,7 @@ internal sealed class ClassificationDisplacement
         int supplier = 0;
         while (supplier < _supplierCount)
         {
-            AtmosChunk chunk = _suppliers[supplier].Chunk;
+            var chunk = _suppliers[supplier].Chunk;
             int end = supplier + 1;
             while (end < _supplierCount && ReferenceEquals(_suppliers[end].Chunk, chunk))
                 end++;
@@ -407,7 +407,7 @@ internal sealed class ClassificationDisplacement
         int receiver = 0;
         while (receiver < _receiverCount)
         {
-            AtmosChunk chunk = _receivers[receiver].Chunk;
+            var chunk = _receivers[receiver].Chunk;
             int end = receiver + 1;
             while (end < _receiverCount && ReferenceEquals(_receivers[end].Chunk, chunk))
                 end++;
@@ -431,8 +431,8 @@ internal sealed class ClassificationDisplacement
 
         for (int source = 0; source < sources.Length; source++)
         {
-            Source entry = sources[source];
-            AtmosChunk chunk = entry.Chunk;
+            var entry = sources[source];
+            var chunk = entry.Chunk;
             int region = _region[source];
             Kelvin storedTemperature = chunk.Temperature[entry.Index];
             Kelvin temperature = FloatMath.IsFinitePositive(storedTemperature)
@@ -441,7 +441,7 @@ internal sealed class ClassificationDisplacement
 
             for (int channel = 0; channel < chunk.ActiveGasCount; channel++)
             {
-                GasChannel gas = chunk.ActiveGases[channel];
+                var gas = chunk.ActiveGases[channel];
                 Mole moles = entry.IsShrinking
                     ? GasPhysics.MolesLeavingVolume(gas.Moles[entry.Index], entry.OldGasVolume, entry.NewGasVolume)
                     : gas.Moles[entry.Index];
@@ -485,10 +485,10 @@ internal sealed class ClassificationDisplacement
         int count = 0;
         for (int contact = 0; contact < contacts.Length; contact++)
         {
-            ref readonly Contact entry = ref contacts[contact];
+            ref readonly var entry = ref contacts[contact];
             if (count > 0)
             {
-                ref Receiver last = ref _receivers[count - 1];
+                ref var last = ref _receivers[count - 1];
                 if (ReferenceEquals(last.Chunk, entry.Chunk) && last.Index == entry.Index && last.Region == entry.Region)
                 {
                     last.Weight += entry.Factor;
@@ -510,7 +510,7 @@ internal sealed class ClassificationDisplacement
         bool any = false;
         for (int receiver = first; receiver < end; receiver++)
         {
-            ref readonly Receiver entry = ref _receivers[receiver];
+            ref readonly var entry = ref _receivers[receiver];
             if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[entry.Index]) ||
                 !(_poolHeatCapacity[entry.Region] > 0d))
             {
@@ -529,20 +529,20 @@ internal sealed class ClassificationDisplacement
         if (!any)
             return;
 
-        ChunkCommit commit = _commit;
+        var commit = _commit;
         if (Interlocked.CompareExchange(ref chunk.OpenWriter, commit, null) != null)
             throw new InvalidOperationException("A writer is open on a chunk that receives displaced gas.");
 
         try
         {
-            commit.Open(chunk, null, config, StageName, isChecked: false);
+            commit.Open(chunk, null, config, StageName, false);
             commit.CaptureColumns();
             int columns = commit.ColumnCount;
             EnsureLength(ref _deltas, columns);
             Span<Mole> deltas = _deltas.AsSpan(0, columns);
             for (int receiver = first; receiver < end; receiver++)
             {
-                ref readonly Receiver entry = ref _receivers[receiver];
+                ref readonly var entry = ref _receivers[receiver];
                 int region = entry.Region;
                 JoulePerKelvin64 poolHeatCapacity = _poolHeatCapacity[region];
                 if (!VoxelClassification.IsAirRoom(chunk.VoxelRoomMap[entry.Index]) || !(poolHeatCapacity > 0d))
@@ -586,20 +586,20 @@ internal sealed class ClassificationDisplacement
 
     private void TakeFromChunk(AtmosChunk chunk, int first, int end, AtmosConfigSnapshot config)
     {
-        ChunkCommit commit = _commit;
+        var commit = _commit;
         if (Interlocked.CompareExchange(ref chunk.OpenWriter, commit, null) != null)
             throw new InvalidOperationException("A writer is open on a chunk that gives gas to a growing voxel.");
 
         try
         {
-            commit.Open(chunk, null, config, StageName, isChecked: false);
+            commit.Open(chunk, null, config, StageName, false);
             commit.CaptureColumns();
             int columns = commit.ColumnCount;
             EnsureLength(ref _deltas, columns);
             Span<Mole> deltas = _deltas.AsSpan(0, columns);
             for (int supplier = first; supplier < end; supplier++)
             {
-                ref readonly Supplier entry = ref _suppliers[supplier];
+                ref readonly var entry = ref _suppliers[supplier];
                 for (int column = 0; column < columns; column++)
                 {
                     Mole given = PulledMoles(chunk.ActiveGases[column], entry.Index, entry.Fraction, _gasCount);
@@ -632,7 +632,7 @@ internal sealed class ClassificationDisplacement
         Mole64 sum = 0d;
         for (int channel = 0; channel < chunk.ActiveGasCount; channel++)
         {
-            GasChannel gas = chunk.ActiveGases[channel];
+            var gas = chunk.ActiveGases[channel];
             Mole moles = gas.Moles[index];
             if (moles > 0f && gas.GasId < gasCount)
                 sum += moles;

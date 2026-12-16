@@ -43,10 +43,10 @@ internal sealed class TransferEngine
     ///     scale causes an exception.
     /// </summary>
     private const double FailScale = 1.0 - ChunkCommit.RelativeTolerance;
+    private readonly Dictionary<AtmosChunk, int> _bucketByStorage = new(ReferenceEqualityComparer.Instance);
+    private readonly Comparison<int> _bucketOrder;
 
     private readonly List<TransferBucket> _buckets = [];
-    private readonly Comparison<int> _bucketOrder;
-    private readonly Dictionary<AtmosChunk, int> _bucketByStorage = new(ReferenceEqualityComparer.Instance);
     private readonly TransferLane _direct = new();
     private readonly DirectTransfers _directs = new();
     private readonly List<TransferLane> _freeLanes = [];
@@ -87,8 +87,7 @@ internal sealed class TransferEngine
     {
         if (_open)
         {
-            throw new InvalidOperationException(
-                "A transfer batch is already open in this stage. Apply it before you begin another.");
+            throw new InvalidOperationException("A transfer batch is already open in this stage. Apply it before you begin another.");
         }
 
         ClearBatch();
@@ -445,8 +444,12 @@ internal sealed class TransferEngine
     private void OrderLanes()
     {
         _lanes.Sort(static (left, right) => CompareStorages(
-            left.IsPageSource, left.SourceOwner, left.Source!.GridPosition,
-            right.IsPageSource, right.SourceOwner, right.Source!.GridPosition));
+            left.IsPageSource,
+            left.SourceOwner,
+            left.Source!.GridPosition,
+            right.IsPageSource,
+            right.SourceOwner,
+            right.Source!.GridPosition));
 
         if (_ordered.Length < _lanes.Count + 1)
             _ordered = new TransferLane[Math.Max(_lanes.Count + 1, _ordered.Length * 2)];
@@ -580,8 +583,11 @@ internal sealed class TransferEngine
                 storage.MarkChanged();
 
             scope.WriterClosed(
-                storage, in counts, wake && !storage.IsAwake,
+                storage,
+                in counts,
+                wake && !storage.IsAwake,
                 AtmosSolverTickScope.IsWrittenAsleep(openedAsleep, changed, in counts));
+
             CommitCounts.AddInterlocked(ref totals, in counts);
         }
     }
@@ -693,8 +699,12 @@ internal sealed class TransferEngine
         TransferBucket first = _buckets[left];
         TransferBucket second = _buckets[right];
         return CompareStorages(
-            first.Volumes != null, first.Owner, first.Storage.GridPosition,
-            second.Volumes != null, second.Owner, second.Storage.GridPosition);
+            first.Volumes != null,
+            first.Owner,
+            first.Storage.GridPosition,
+            second.Volumes != null,
+            second.Owner,
+            second.Storage.GridPosition);
     }
 
     private readonly struct ScatterLaneAction(TransferEngine engine) : IAction
@@ -735,7 +745,13 @@ internal sealed class TransferEngine
 ///     The validated temperature of the source voxel, which the lane read when it appended the record.
 /// </param>
 internal record struct TransferRecord(
-    int SourceSlot, int TargetSlot, ushort From, ushort To, int GasId, double Amount, float FromTemperature);
+    int SourceSlot,
+    int TargetSlot,
+    ushort From,
+    ushort To,
+    int GasId,
+    double Amount,
+    float FromTemperature);
 
 /// <summary>
 ///     One entry of a bucket: a change to one voxel of the bucket's storage.
@@ -746,7 +762,11 @@ internal record struct TransferRecord(
 /// <param name="Amount">The moles of a debit or a credit, or the heat in joules.</param>
 /// <param name="FromTemperature">The temperature at which the gas of a credit goes into the voxel.</param>
 internal readonly record struct TransferEntry(
-    ushort Voxel, TransferEntryKind Kind, int GasId, double Amount, float FromTemperature);
+    ushort Voxel,
+    TransferEntryKind Kind,
+    int GasId,
+    double Amount,
+    float FromTemperature);
 
 internal enum TransferEntryKind : byte
 {
@@ -770,52 +790,14 @@ internal sealed class TransferLane
     ///     When the storage count is more than this limit, <see cref="SlotOf" /> finds slots in a dictionary.
     /// </summary>
     private const int LinearSlotLimit = 8;
-
-    private AtmosChunk? _lastStorage;
-    private int _lastSlot;
-    private AtmosChunk? _previousStorage;
-    private int _previousSlot;
-    private Dictionary<AtmosChunk, int>? _slotByStorage;
-
-    // These fields keep the last source voxel that CheckSourceVoxel accepted, and its validated temperature. Records
-    // usually repeat a voxel for each gas and face, so most append calls do not do the check and the read again.
-    private int _checkedVoxel;
-    private float _checkedTemperature;
-
-    // These fields are overdraw scratch data. The index of _sums is the gas ID, and _sums is zero between runs. _seen
-    // holds the epoch of the lane that last started a run at each source voxel. NoteRun sets _voxelsComeBack when a
-    // voxel starts a second run.
-    private double[] _sums = [];
-    private int[] _seen = [];
-    private int _seenEpoch;
-    private int _runVoxel;
-    private bool _voxelsComeBack;
-    private int[] _sourceColumns = [];
-
-    // These fields are the overdraw scratch data of ScaleByTable. Each (slot, source voxel) pair with a debit in a
-    // record gets a cell. _cellSums holds the sum of each cell and gas at cell · (MaxGasId + 1) + gas, and _recordCells
-    // holds the cell of each record.
-    private Dictionary<long, int>? _cellByKey;
-    private int[] _recordCells = [];
-    private double[] _cellSums = [];
-    private int[] _slotColumns = [];
-
-    internal TransferRecord[] Records = new TransferRecord[16];
     internal int Count;
-    internal int MaxGasId = -1;
 
     /// <summary>
-    ///     The generation of the batch of the lane, or -1 after the stage applied its batch.
+    ///     The next write position of each slot in its bucket, from the reservation.
     /// </summary>
-    internal int Generation = -1;
+    internal int[] Cursors = new int[4];
 
-    internal AtmosChunk? Source;
-    internal float[]? SourceVolumes;
-    internal int SourceOwner;
-
-    internal AtmosChunk?[] Storages = new AtmosChunk?[4];
-    internal float[]?[] StorageVolumes = new float[]?[4];
-    internal int[] StorageOwners = new int[4];
+    internal int DebitsScaled;
 
     /// <summary>
     ///     The number of entries the lane gives each slot's storage.
@@ -823,15 +805,53 @@ internal sealed class TransferLane
     internal int[] EntryCounts = new int[4];
 
     /// <summary>
-    ///     The next write position of each slot in its bucket, from the reservation.
+    ///     The generation of the batch of the lane, or -1 after the stage applied its batch.
     /// </summary>
-    internal int[] Cursors = new int[4];
+    internal int Generation = -1;
+    internal int MaxGasId = -1;
+
+    internal TransferRecord[] Records = new TransferRecord[16];
     internal int[] SlotBuckets = new int[4];
     internal TransferEntry[]?[] SlotEntries = new TransferEntry[]?[4];
-    internal int StorageCount;
-
-    internal int DebitsScaled;
     internal double SmallestScale = 1d;
+
+    internal AtmosChunk? Source;
+    internal int SourceOwner;
+    internal float[]? SourceVolumes;
+    internal int StorageCount;
+    internal int[] StorageOwners = new int[4];
+    internal float[]?[] StorageVolumes = new float[]?[4];
+
+    internal AtmosChunk?[] Storages = new AtmosChunk?[4];
+
+    // These fields are the overdraw scratch data of ScaleByTable. Each (slot, source voxel) pair with a debit in a
+    // record gets a cell. _cellSums holds the sum of each cell and gas at cell · (MaxGasId + 1) + gas, and _recordCells
+    // holds the cell of each record.
+    private Dictionary<long, int>? _cellByKey;
+    private double[] _cellSums = [];
+    private float _checkedTemperature;
+
+    // These fields keep the last source voxel that CheckSourceVoxel accepted, and its validated temperature. Records
+    // usually repeat a voxel for each gas and face, so most append calls do not do the check and the read again.
+    private int _checkedVoxel;
+    private int _lastSlot;
+
+    private AtmosChunk? _lastStorage;
+    private int _previousSlot;
+    private AtmosChunk? _previousStorage;
+    private int[] _recordCells = [];
+    private int _runVoxel;
+    private int[] _seen = [];
+    private int _seenEpoch;
+    private Dictionary<AtmosChunk, int>? _slotByStorage;
+    private int[] _slotColumns = [];
+    private int[] _sourceColumns = [];
+
+    // These fields are overdraw scratch data. The index of _sums is the gas ID, and _sums is zero between runs. _seen
+    // holds the epoch of the lane that last started a run at each source voxel. NoteRun sets _voxelsComeBack when a
+    // voxel starts a second run.
+    private double[] _sums = [];
+    private bool _voxelsComeBack;
 
     internal bool IsPageSource => SourceVolumes != null;
 
@@ -1316,14 +1336,18 @@ internal sealed class TransferLane
                 {
                     Write(
                         record.TargetSlot,
-                        new TransferEntry(
-                            record.To, TransferEntryKind.Credit, record.GasId, record.Amount, record.FromTemperature));
+                        new TransferEntry(record.To, TransferEntryKind.Credit, record.GasId, record.Amount, record.FromTemperature));
                 }
             }
             else
             {
-                Write(record.SourceSlot, new TransferEntry(record.From, TransferEntryKind.Heat, TransferEngine.HeatGas, -record.Amount, 0f));
-                Write(record.TargetSlot, new TransferEntry(record.To, TransferEntryKind.Heat, TransferEngine.HeatGas, record.Amount, 0f));
+                Write(
+                    record.SourceSlot,
+                    new TransferEntry(record.From, TransferEntryKind.Heat, TransferEngine.HeatGas, -record.Amount, 0f));
+
+                Write(
+                    record.TargetSlot,
+                    new TransferEntry(record.To, TransferEntryKind.Heat, TransferEngine.HeatGas, record.Amount, 0f));
             }
         }
     }
@@ -1341,10 +1365,24 @@ internal sealed class TransferLane
 /// </summary>
 internal sealed class TransferBucket
 {
+    internal int Count;
+    internal TransferEntry[] Entries = [];
+
+    /// <summary>
+    ///     <see langword="true" /> if a lane with a gas record reserved entries here. A bucket without such a lane
+    ///     holds only heat entries, so its commit does not prepare channels and mole nets.
+    /// </summary>
+    internal bool HasGas;
+    internal int Owner;
+
+    internal AtmosChunk Storage = null!;
+    internal float[]? Volumes;
+    internal int VoxelsWritten;
+    internal ChunkCommit? Writer;
     private int[] _columnByGasId = [];
-    private int[] _gasByColumn = [];
     private double[] _deltas = [];
     private double[] _energy = [];
+    private int[] _gasByColumn = [];
     private float[] _heatCapacities = [];
     private bool[] _movesGas = [];
 
@@ -1353,27 +1391,13 @@ internal sealed class TransferBucket
     /// </summary>
     private int[] _slotByVoxel = [];
 
-    private float[] _temperatures = [];
-    private ushort[] _voxels = [];
-
     /// <summary>
     ///     The number of slots that the commit uses, so a commit that throws can reset <see cref="_slotByVoxel" />.
     /// </summary>
     private int _slotCount;
 
-    internal AtmosChunk Storage = null!;
-    internal float[]? Volumes;
-    internal int Owner;
-    internal TransferEntry[] Entries = [];
-    internal int Count;
-    internal ChunkCommit? Writer;
-    internal int VoxelsWritten;
-
-    /// <summary>
-    ///     <see langword="true" /> if a lane with a gas record reserved entries here. A bucket without such a lane
-    ///     holds only heat entries, so its commit does not prepare channels and mole nets.
-    /// </summary>
-    internal bool HasGas;
+    private float[] _temperatures = [];
+    private ushort[] _voxels = [];
 
     internal void Open(AtmosChunk storage, float[]? volumes, int owner)
     {
@@ -1516,8 +1540,12 @@ internal sealed class TransferBucket
         }
 
         writer.CommitTransfers(
-            _voxels.AsSpan(0, count), _movesGas.AsSpan(0, count), _deltas.AsSpan(0, count * columns), columns,
-            _energy.AsSpan(0, count), out _);
+            _voxels.AsSpan(0, count),
+            _movesGas.AsSpan(0, count),
+            _deltas.AsSpan(0, count * columns),
+            columns,
+            _energy.AsSpan(0, count),
+            out _);
     }
 
     /// <summary>
@@ -1594,8 +1622,12 @@ internal sealed class TransferBucket
         if (slotCount != 0)
         {
             writer.CommitTransfers(
-                _voxels.AsSpan(0, slotCount), _movesGas.AsSpan(0, slotCount), _deltas.AsSpan(0, slotCount * columns),
-                columns, _energy.AsSpan(0, slotCount), out _);
+                _voxels.AsSpan(0, slotCount),
+                _movesGas.AsSpan(0, slotCount),
+                _deltas.AsSpan(0, slotCount * columns),
+                columns,
+                _energy.AsSpan(0, slotCount),
+                out _);
         }
     }
 
@@ -1661,7 +1693,6 @@ internal sealed class TransferBucket
     }
 }
 
-
 /// <summary>
 ///     One direct record of a transfer batch: a run of movements between two cells, one for each gas, or a heat record.
 /// </summary>
@@ -1726,70 +1757,70 @@ internal sealed class DirectTransfers
     ///     cached storages in a dictionary.
     /// </summary>
     private const int LinearStorageLimit = 8;
+    internal int Count;
+    internal int DebitsScaled;
+    internal int MaxGasId = -1;
+    internal int[] Owners = new int[4];
+    internal double SmallestScale = 1d;
+    internal int StorageCount;
+
+    internal AtmosChunk?[] Storages = new AtmosChunk?[4];
+    internal float[]?[] Volumes = new float[]?[4];
+    private int _amountCount;
+
+    /// <summary>
+    ///     The moles of each gas run, which an overdraw scales where they are.
+    /// </summary>
+    private float[] _amounts = new float[64];
+    private int _cachedIndex0;
+    private int _cachedIndex1;
+    private int[] _cachedRows0 = [];
+    private int[] _cachedRows1 = [];
 
     // These fields keep the last two storages that CellOf found. A link appends its two cells in turn, so the two stay
     // in the cache. A miss replaces the entries in turn.
     private AtmosChunk? _cachedStorage0;
     private AtmosChunk? _cachedStorage1;
-    private int[] _cachedRows0 = [];
-    private int[] _cachedRows1 = [];
-    private int _cachedIndex0;
-    private int _cachedIndex1;
-    private bool _replaceSecond;
+    private DirectDebits[] _debits = [];
+
+    // These fields are the scratch data of Net, by row and gas at row · (MaxGasId + 1) + gas: the mole nets and the
+    // debits.
+    private double[] _deltas = [];
+
+    // These fields are the scratch data of Net, by row: the energy, if the row moves gas, and the temperatures. For a
+    // row that moves gas, the energy is relative to its previous temperature. For one that only conducts, it is the
+    // heat.
+    private double[] _energy = [];
+
+    // These fields are the scratch data of Net: if each storage has a channel of each gas, and the heat capacity of
+    // each gas.
+    private bool[] _hasChannel = [];
+    private float[] _heatCapacities = [];
     private Dictionary<AtmosChunk, int>? _indexByStorage;
+    private bool[] _movesGas = [];
+
+    private DirectRecord[] _records = new DirectRecord[16];
+    private bool _replaceSecond;
 
     /// <summary>
     ///     The row of each voxel of each storage, or -1. Each entry is -1 when no batch is open.
     /// </summary>
     private int[][] _rowByVoxel = new int[4][];
-
-    private int[][] _storageRows = new int[4][];
-    private int[] _storageRowCounts = new int[4];
+    private int _rowCount;
 
     private int[] _rowStorage = new int[16];
     private ushort[] _rowVoxel = new ushort[16];
+    private int[] _sourceRows = [];
 
     /// <summary>
     ///     The validated temperature of each row when a gas record first removed gas from it, or NaN for a row that
     ///     gives no gas.
     /// </summary>
     private float[] _sourceTemperatures = new float[16];
-    private int _rowCount;
+    private int[] _storageRowCounts = new int[4];
 
-    private DirectRecord[] _records = new DirectRecord[16];
-
-    /// <summary>
-    ///     The moles of each gas run, which an overdraw scales where they are.
-    /// </summary>
-    private float[] _amounts = new float[64];
-    private int _amountCount;
-
-    // These fields are the scratch data of Net, by row: the energy, if the row moves gas, and the temperatures. For a
-    // row that moves gas, the energy is relative to its previous temperature. For one that only conducts, it is the
-    // heat.
-    private double[] _energy = [];
-    private bool[] _movesGas = [];
+    private int[][] _storageRows = new int[4][];
     private DirectRowTemperatures[] _temperatures = [];
-    private int[] _sourceRows = [];
-
-    // These fields are the scratch data of Net, by row and gas at row · (MaxGasId + 1) + gas: the mole nets and the
-    // debits.
-    private double[] _deltas = [];
-    private DirectDebits[] _debits = [];
-
-    // These fields are the scratch data of Net: if each storage has a channel of each gas, and the heat capacity of
-    // each gas.
-    private bool[] _hasChannel = [];
-    private float[] _heatCapacities = [];
-
-    internal AtmosChunk?[] Storages = new AtmosChunk?[4];
-    internal float[]?[] Volumes = new float[]?[4];
-    internal int[] Owners = new int[4];
-    internal int StorageCount;
-    internal int Count;
-    internal int MaxGasId = -1;
-    internal int DebitsScaled;
-    internal double SmallestScale = 1d;
 
     /// <summary>
     ///     Returns the row of a cell, and adds a row for a cell that has no row.
@@ -2047,7 +2078,12 @@ internal sealed class DirectTransfers
                 if (amount != 0f)
                 {
                     lane.Add(
-                        sourceSlot, targetSlot, _rowVoxel[from], to, record.GasId + index, amount,
+                        sourceSlot,
+                        targetSlot,
+                        _rowVoxel[from],
+                        to,
+                        record.GasId + index,
+                        amount,
                         _sourceTemperatures[from]);
                 }
             }
@@ -2393,8 +2429,13 @@ internal sealed class DirectTransfers
         }
 
         writer.CommitTransferRows(
-            rows, _rowVoxel.AsSpan(0, _rowCount), _movesGas.AsSpan(0, _rowCount),
-            _deltas.AsSpan(0, _rowCount * stride), stride, _energy.AsSpan(0, _rowCount), out _);
+            rows,
+            _rowVoxel.AsSpan(0, _rowCount),
+            _movesGas.AsSpan(0, _rowCount),
+            _deltas.AsSpan(0, _rowCount * stride),
+            stride,
+            _energy.AsSpan(0, _rowCount),
+            out _);
     }
 
     private static bool ChannelsInGasOrder(AtmosChunk storage, int columns, int stride)

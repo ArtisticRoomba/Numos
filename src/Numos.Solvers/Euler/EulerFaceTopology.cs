@@ -125,6 +125,7 @@ internal static class EulerFaceTopology
                     4 => z == 0,
                     _ => z == chunk.Depth - 1
                 };
+
                 if (!onEdge)
                 {
                     int step = direction switch
@@ -136,6 +137,7 @@ internal static class EulerFaceTopology
                         4 => -slabStride,
                         _ => slabStride
                     };
+
                     neighborFaces = faces;
                     neighborIndex = (ushort)(voxelIndex + step);
                     room = rooms[neighborIndex];

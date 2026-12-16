@@ -15,5 +15,6 @@ public sealed partial class FireLog
     /// <remarks>
     /// Only <see cref="FireSolver"/> adds to the list. Do not change it from the host, or else replay diverges.
     /// </remarks>
-    [NumosSerialize(HostEditable = false)] public readonly List<AtmosCellRef> BurntCells = [];
+    [NumosSerialize(HostEditable = false)]
+    public readonly List<AtmosCellRef> BurntCells = [];
 }

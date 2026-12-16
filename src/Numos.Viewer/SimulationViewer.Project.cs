@@ -1,7 +1,6 @@
 using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
@@ -11,6 +10,12 @@ namespace Numos.Viewer;
 
 public partial class SimulationViewer
 {
+    /// <summary>
+    ///     The gas id that the component editor uses for the add-gas form. The components of the form are on gas 0 of
+    ///     <see cref="GasDraft.NewComponents" />.
+    /// </summary>
+    private const int NewGasId = -1;
+
     private void CreateSimulationProject(
         string projectName,
         int chunkWidth,
@@ -212,12 +217,6 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     The gas id that the component editor uses for the add-gas form. The components of the form are on gas 0 of
-    ///     <see cref="GasDraft.NewComponents" />.
-    /// </summary>
-    private const int NewGasId = -1;
-
-    /// <summary>
     ///     Stores one component member of a gas. The edit runs on the configuration draft first, so a value the
     ///     member rejects stays in the field, with the error below it. A registered gas then gets the same edit from
     ///     the host as one recorded change.
@@ -256,7 +255,10 @@ public partial class SimulationViewer
             return true;
 
         string gas = Gases[gasId].Name;
-        string label = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, key) + ": " + ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, key, member);
+        string label = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, key) +
+                       ": " +
+                       ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, key, member);
+
         SendGasComponentEdit(
             session => session.SetGasComponentMember(gasId, key, member.Name, value),
             Locale.GetString(
@@ -306,7 +308,8 @@ public partial class SimulationViewer
         foreach (string draftId in _document.Gas.TextDrafts.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
             _document.Gas.TextDrafts.Remove(draftId);
 
-        foreach (string draftId in _document.Gas.FieldErrors.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+        foreach (string draftId in _document.Gas.FieldErrors.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                     .ToArray())
             _document.Gas.FieldErrors.Remove(draftId);
 
         if (gasId == NewGasId)

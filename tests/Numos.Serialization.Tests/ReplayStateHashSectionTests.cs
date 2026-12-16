@@ -17,7 +17,7 @@ public sealed class ReplayStateHashSectionTests
     [Test]
     public void RoundTrip_PreservesTheTrail_AndReplayChecksIt()
     {
-        var document = Record(hashInterval: 3);
+        var document = Record(3);
         var restored = NumosWorldReplaySerializer.Deserialize(new MemoryStream(Serialize(document)));
 
         Assert.That(document.Replay.Recording.Hashes, Has.Count.EqualTo(4));
@@ -34,8 +34,8 @@ public sealed class ReplayStateHashSectionTests
     [Test]
     public void Trail_IsAnOptionalSectionAfterTheUnchangedPayload()
     {
-        byte[] plain = Serialize(Record(hashInterval: 0));
-        byte[] trailed = Serialize(Record(hashInterval: 3));
+        byte[] plain = Serialize(Record(0));
+        byte[] trailed = Serialize(Record(3));
         byte[] prefix = trailed[..plain.Length];
         BinaryPrimitives.WriteUInt32LittleEndian(prefix.AsSpan(SectionCountOffset), 3u);
 
@@ -53,8 +53,8 @@ public sealed class ReplayStateHashSectionTests
     [Test]
     public void Deserialize_RejectsATrailThatDoesNotMatchTheRecording()
     {
-        int plainLength = Serialize(Record(hashInterval: 0)).Length;
-        byte[] trailed = Serialize(Record(hashInterval: 3));
+        int plainLength = Serialize(Record(0)).Length;
+        byte[] trailed = Serialize(Record(3));
 
         byte[] wrongSequence = trailed.ToArray();
         int sequence = plainLength + FirstHashSequenceOffset;
@@ -73,6 +73,7 @@ public sealed class ReplayStateHashSectionTests
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(wrongSequence)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("state hashes"));
+
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(wrongCount)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("state hash count"));

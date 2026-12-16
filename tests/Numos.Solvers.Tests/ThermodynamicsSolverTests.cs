@@ -1,6 +1,7 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.State;
 
 namespace Numos.Solvers.Tests;
 
@@ -16,7 +17,7 @@ public sealed class ThermodynamicsSolverTests
     [TestCase(NumosStages.ThermalBoundary)]
     public void TheCatalogEntry_ComesFromNumosSolvers_AtTheThermalRate(string name)
     {
-        Assert.That(AtmosSolverCatalog.TryGet(name, out AtmosSolverDescriptor? descriptor), Is.True);
+        Assert.That(AtmosSolverCatalog.TryGet(name, out var descriptor), Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(descriptor!.SolverType.Assembly.GetName().Name, Is.EqualTo("Numos.Solvers"));
@@ -40,7 +41,7 @@ public sealed class ThermodynamicsSolverTests
             Assert.That(step.Kind, Is.EqualTo(AtmosWorldSolverKind.Catalog));
             Assert.That(step.Interval, Is.EqualTo(ThermalInterval));
             Assert.That(step.NeighborSelectionKey, Is.Null);
-            Assert.That(world.Solvers.TryGetState(name, out _, out var members), Is.True);
+            Assert.That(world.Solvers.TryGetState(name, out _, out IReadOnlyList<AtmosStateMember> members), Is.True);
             Assert.That(members, Is.Empty);
         });
     }
@@ -57,9 +58,9 @@ public sealed class ThermodynamicsSolverTests
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(VoxelClassification.RoomSolid));
         simulation.SetVoxelClassification(chunk, 1, 1, 1, new VoxelClassification(0));
-        IGasMixture voxel = simulation.GetVoxelGasMixture(chunk, 1, 1, 1);
+        var voxel = simulation.GetVoxelGasMixture(chunk, 1, 1, 1);
         using var mixture = world.CreateGasMixture(world.Config.VoxelVolume, 293f);
-        foreach (IGasMixture target in new[] { voxel, mixture })
+        foreach (var target in new[] { voxel, mixture })
         {
             target.AddGas(Water, 9000f / 256f, 293f);
             target.AddGas(Nitrogen, 4f, 293f);
@@ -147,20 +148,27 @@ public sealed class ThermodynamicsSolverTests
     /// </summary>
     private static AtmosWorld CreateWorld(float condensationRateFactor)
     {
-        var config = new AtmosConfig().WithThermal(t => new(t) { CondensationRateFactor = condensationRateFactor });
-        config.GasRegistry.AddGas(new GasProperties
-        {
-            Name = Nitrogen,
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.028014f
-        }, diffusion: 0.02f);
+        var config = new AtmosConfig().WithThermal(t => new ThermalConfig(t) { CondensationRateFactor = condensationRateFactor });
+        config.GasRegistry.AddGas(
+            new GasProperties
+            {
+                Name = Nitrogen,
+                MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+                MolarMass = 0.028014f
+            },
+            0.02f);
 
-        config.GasRegistry.AddGas(new GasProperties
-        {
-            Name = Water,
-            MolarHeatCapacityAtConstantVolume = 28f,
-            MolarMass = 0.018015f
-        }, diffusion: 0.02f, boilingPoint: 373.15f, condensation: true, enthalpy: 40_657f);
+        config.GasRegistry.AddGas(
+            new GasProperties
+            {
+                Name = Water,
+                MolarHeatCapacityAtConstantVolume = 28f,
+                MolarMass = 0.018015f
+            },
+            0.02f,
+            boilingPoint: 373.15f,
+            condensation: true,
+            enthalpy: 40_657f);
 
         var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         foreach (var step in world.Solvers.Steps)

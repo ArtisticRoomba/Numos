@@ -17,17 +17,22 @@ internal sealed partial class EulerFlowStage : IAtmosWorldSolver
 {
     // The dictionary stays across restores and configuration changes. A restore clears the caches of each solver and a
     // configuration change clears its static passes, but the pools stay.
-    [NumosIgnore] private readonly Dictionary<AtmosSimulation, EulerFlowSolver> _solvers = new();
+    [NumosIgnore]
+    private readonly Dictionary<AtmosSimulation, EulerFlowSolver> _solvers = new();
 
     // The solver at each position of the last run's simulation list. A run with the same list does not use the
     // dictionary.
-    [NumosIgnore] private (AtmosSimulation? Simulation, EulerFlowSolver? Solver)[] _byPosition = [];
-    [NumosIgnore] private TransportConfig? _config;
+    [NumosIgnore]
+    private (AtmosSimulation? Simulation, EulerFlowSolver? Solver)[] _byPosition = [];
+    [NumosIgnore]
+    private TransportConfig? _config;
+    [NumosIgnore]
+    private int[] _heatedIndices = [];
 
     // The sleep revision when the stage last examined the sleeping chunks for heat. A restore increases the revision,
     // so the stage examines them again after a restore.
-    [NumosIgnore] private long _sleepRevisionChecked;
-    [NumosIgnore] private int[] _heatedIndices = [];
+    [NumosIgnore]
+    private long _sleepRevisionChecked;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -73,6 +78,12 @@ internal sealed partial class EulerFlowStage : IAtmosWorldSolver
         }
     }
 
+    public void OnRestored()
+    {
+        foreach (EulerFlowSolver solver in _solvers.Values)
+            solver.ClearTransientState();
+    }
+
     /// <summary>
     ///     Runs <see cref="HeatWake.WakeHeatedChunks{TTest}" /> on each simulation, before the first simulation binds
     ///     its chunks.
@@ -81,14 +92,7 @@ internal sealed partial class EulerFlowStage : IAtmosWorldSolver
         AtmosWorldSolverContext context, IReadOnlyList<AtmosSimulation> simulations, Pascal wakeDelta)
     {
         for (int index = 0; index < simulations.Count; index++)
-            HeatWake.WakeHeatedChunks(
-                context.Chunks(simulations[index]), new EulerHeatWakeTest(wakeDelta), ref _heatedIndices);
-    }
-
-    public void OnRestored()
-    {
-        foreach (EulerFlowSolver solver in _solvers.Values)
-            solver.ClearTransientState();
+            HeatWake.WakeHeatedChunks(context.Chunks(simulations[index]), new EulerHeatWakeTest(wakeDelta), ref _heatedIndices);
     }
 
     private EulerFlowSolver GetSolver(AtmosSimulation simulation)

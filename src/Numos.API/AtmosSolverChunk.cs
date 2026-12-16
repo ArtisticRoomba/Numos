@@ -161,7 +161,7 @@ public readonly struct AtmosSolverChunk
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public void RequestSleep()
     {
-        AtmosSolverTickScope scope = OpenScope;
+        var scope = OpenScope;
         scope.RequestSleep(_chunk!);
     }
 
@@ -192,7 +192,7 @@ public readonly struct AtmosSolverChunk
     /// </exception>
     public void Wake()
     {
-        AtmosSolverTickScope scope = OpenScope;
+        var scope = OpenScope;
         scope.Wake(_chunk!);
     }
 
@@ -215,7 +215,7 @@ public readonly struct AtmosSolverChunk
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public void QueueWake()
     {
-        AtmosSolverTickScope scope = OpenScope;
+        var scope = OpenScope;
         scope.QueueWake(_chunk!);
     }
 
@@ -315,7 +315,7 @@ public readonly struct AtmosSolverChunk
     {
         get
         {
-            AtmosChunk chunk = Chunk;
+            var chunk = Chunk;
             return chunk.HasOccupiedVolume
                 ? chunk.GasVolumes!
                 : OpenScope.Config.GetUniformGasVolumes(chunk.VoxelCount);
@@ -344,7 +344,7 @@ public readonly struct AtmosSolverChunk
     {
         get
         {
-            AtmosChunk chunk = Chunk;
+            var chunk = Chunk;
             return chunk.HasOccupiedVolume
                 ? chunk.PressurePerMoleKelvin!
                 : OpenScope.Config.GetUniformPressurePerMoleKelvin(chunk.VoxelCount);
@@ -603,7 +603,7 @@ public readonly struct AtmosSolverChunk
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            AtmosChunk chunk = Chunk;
+            var chunk = Chunk;
             return chunk.ActiveAirIndices.AsSpan(0, chunk.ActiveAirCount);
         }
     }
@@ -659,7 +659,7 @@ public readonly struct AtmosSolverChunk
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int GetColumnGasId(int column)
     {
-        AtmosChunk chunk = Chunk;
+        var chunk = Chunk;
         if ((uint)column >= (uint)chunk.ActiveGasCount)
             ThrowColumnOutOfRange(column);
 
@@ -681,7 +681,7 @@ public readonly struct AtmosSolverChunk
     [return: ElementQuantity("amount")]
     public ReadOnlySpan<float> ColumnMoles(int column)
     {
-        AtmosChunk chunk = Chunk;
+        var chunk = Chunk;
         if ((uint)column >= (uint)chunk.ActiveGasCount)
             ThrowColumnOutOfRange(column);
 
@@ -748,7 +748,8 @@ public readonly struct AtmosSolverChunk
     /// <remarks>
     ///     The counter only increases, so two equal reads show that the classification and the face data did not
     ///     change between them. Geometry built from <see cref="Classification" /> and the face data can use it as a
-    ///     key. A restore replaces the chunk, so such a key must also include <see cref="Version" />.<see cref="AtmosChunkVersion.Generation" />.
+    ///     key. A restore replaces the chunk, so such a key must also include <see cref="Version" />.
+    ///     <see cref="AtmosChunkVersion.Generation" />.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     public long AirTopologyVersion => Chunk.AirTopologyVersion;
@@ -1092,7 +1093,7 @@ public readonly struct AtmosSolverChunks : IReadOnlyList<AtmosSolverChunk>
         int count = 0;
         for (int index = 0; index < chunks.Length; index++)
         {
-            AtmosChunk chunk = chunks[index];
+            var chunk = chunks[index];
             if (chunk.IsAwake ? !includeAwake : chunk.SleepStamp == chunk.ReadFirstInt(slot))
                 continue;
 
@@ -1375,7 +1376,7 @@ internal sealed class AtmosSolverTickScope
     /// </remarks>
     internal void WriterClosed(AtmosChunk chunk, in CommitCounts totals, bool wake, bool writtenAsleep)
     {
-        AtmosWorldSolverPipeline solvers = World.Solvers;
+        var solvers = World.Solvers;
         Interlocked.Decrement(ref solvers.OpenWriters);
         CommitCounts.AddInterlocked(ref solvers.StageCommits, in totals);
         if (writtenAsleep && !chunk.IsAwake)
@@ -1476,7 +1477,7 @@ internal sealed class AtmosSolverTickScope
     /// </remarks>
     internal CommitCounts EndStageWrites(out int leftOpen)
     {
-        AtmosWorldSolverPipeline solvers = World.Solvers;
+        var solvers = World.Solvers;
         leftOpen = Volatile.Read(ref solvers.OpenWriters);
         if ((Volatile.Read(ref _pending) & (QueuedWakes | SleepRequests)) != 0)
         {
@@ -1493,7 +1494,7 @@ internal sealed class AtmosSolverTickScope
                     CloseLeftOpen(chunk);
             }
 
-            AtmosGasMixturePool pool = World.GasMixtures;
+            var pool = World.GasMixtures;
             for (int index = 0; index < pool.PageCount; index++)
                 CloseLeftOpen(pool.GetPage(index));
         }
@@ -1552,7 +1553,7 @@ internal sealed class AtmosSolverTickScope
 
     private void CloseLeftOpen(AtmosChunk chunk)
     {
-        ChunkCommit? commit = chunk.OpenWriter;
+        var commit = chunk.OpenWriter;
         if (commit == null)
             return;
 

@@ -158,7 +158,7 @@ internal static class PhaseChangeSolver
         where TCells : struct, IPhaseChangeCells
     {
         Scalar64 rateFactor = ScaleRateFactor(gases.CondensationRateFactor, stepScale);
-        CellStorage chunk = cells.Open(out _);
+        var chunk = cells.Open(out _);
         int activeAirCount = chunk.ActiveAirIndices.Length;
         if (rateFactor <= 0d || activeAirCount == 0)
             return;
@@ -173,7 +173,7 @@ internal static class PhaseChangeSolver
         {
             for (int gas = 0; gas < gasCount; gas++)
             {
-                if (!gases.TryGetCondensingGas(chunk.GetColumnGasId(gas), out CondensingGasProperties properties))
+                if (!gases.TryGetCondensingGas(chunk.GetColumnGasId(gas), out var properties))
                     continue;
 
                 condensingGases[condensingCount++] = new CondensingGas(
@@ -218,7 +218,7 @@ internal static class PhaseChangeSolver
                     gridLogReferenceMoleKelvins,
                     staging);
 
-                AtmosChunkWriter writer = cells.BeginWrite();
+                var writer = cells.BeginWrite();
 
                 // See the awakeChunkCount doc above. The stride puts the voxels of a run across the full active-air
                 // list, so the parallel branch commits in a second phase, on adjacent ranges.
@@ -282,7 +282,7 @@ internal static class PhaseChangeSolver
         Kelvin temperature, Mole64 saturationMoles, Scalar64 logReferenceMoleKelvins, Span<Mole> deltaRow,
         ref VoxelWalk walk)
     {
-        ref readonly CondensingGas gas = ref condensingGases[position];
+        ref readonly var gas = ref condensingGases[position];
         int gasIndex = gas.GasIndex;
 
         // The count increases also when this gas condenses nothing. Thus, a series of such gases uses the shared
@@ -358,7 +358,7 @@ internal static class PhaseChangeSolver
         }
         else
         {
-            JoulePerKelvin64 newHeatCapacity = otherHeatCapacity + (double)newMoles * molarHeatCapacity;
+            JoulePerKelvin64 newHeatCapacity = otherHeatCapacity + newMoles * molarHeatCapacity;
             if (newHeatCapacity > 0d)
             {
                 walk.Temperature = (float)Math.Max(
@@ -773,7 +773,7 @@ internal static class PhaseChangeSolver
     {
         public void Invoke(int start, int end)
         {
-            CellStorage chunk = cells.Open(out ReadOnlySpan<CubicMetre> cellVolumes);
+            var chunk = cells.Open(out ReadOnlySpan<CubicMetre> cellVolumes);
             ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
             ReadOnlySpan<CondensingGas> condensing = condensingGases.AsSpan(0, condensingCount);
             ReadOnlySpan<Kelvin> temperatures = chunk.Temperature;
@@ -796,7 +796,7 @@ internal static class PhaseChangeSolver
                 var walk = new VoxelWalk { Temperature = temperatures[voxelIndex] };
                 for (int i = 0; i < condensing.Length; i++)
                 {
-                    ref readonly CondensingGas gas = ref condensing[i];
+                    ref readonly var gas = ref condensing[i];
                     Mole gasMoles = voxelMoles[gas.GasIndex];
                     if (gasMoles <= MinimumMolesForCondensation)
                         continue;
@@ -976,7 +976,7 @@ internal static class PhaseChangeSolver
     {
         public void Invoke(int start, int end)
         {
-            CellStorage chunk = cells.Open(out _);
+            var chunk = cells.Open(out _);
             ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices[start..end];
             int gasCount = staging.GasCount;
             Span<Mole> moles = staging.Moles.AsSpan(start * gasCount, activeAir.Length * gasCount);

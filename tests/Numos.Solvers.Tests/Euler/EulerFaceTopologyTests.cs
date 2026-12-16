@@ -1,4 +1,3 @@
-using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
@@ -66,14 +65,14 @@ public class EulerFaceTopologyTests
 
         world.Run(context =>
         {
-            TransportChunk chunk = EulerTestWorld.Chunk(context, default);
+            var chunk = EulerTestWorld.Chunk(context, default);
             byte[] open = new byte[chunk.VoxelCount];
             byte[] voids = new byte[chunk.VoxelCount];
             EulerFaceTopology.Build(chunk, new TransportChunk?[6], open, voids);
 
             foreach (ushort voxelIndex in chunk.Solver.ActiveAirIndices)
             {
-                Int3 position = chunk.GetXyzInt3(voxelIndex);
+                var position = chunk.GetXyzInt3(voxelIndex);
                 for (int direction = 0; direction < FaceDirections.Count; direction++)
                 {
                     if (!EulerFaceTopology.IsOpen(open[voxelIndex], direction))
@@ -81,7 +80,8 @@ public class EulerFaceTopologyTests
 
                     int neighbor = chunk.GetIndexUnsafe(position + FaceDirections.Offsets[direction]);
                     Assert.That(
-                        EulerFaceTopology.IsOpen(open[neighbor], direction ^ 1), Is.True,
+                        EulerFaceTopology.IsOpen(open[neighbor], direction ^ 1),
+                        Is.True,
                         $"voxel {voxelIndex} sees {neighbor} open in slot {direction}, but not the reverse");
                 }
             }
@@ -184,10 +184,10 @@ public class EulerFaceTopologyTests
 
         // Only the east chunk is restricted, so the west chunk must read the east masks.
         world.Simulation.SetVoxelBlockedFaces(east, 0, 1, 0, VoxelFaces.NegX);
-        var first = BuildPair(world);
+        (byte[] WestOpen, byte[] EastOpen) first = BuildPair(world);
 
         world.Simulation.SetVoxelBlockedFaces(west, 1, 0, 0, VoxelFaces.PosX);
-        var second = BuildPair(world);
+        (byte[] WestOpen, byte[] EastOpen) second = BuildPair(world);
 
         Assert.Multiple(() =>
         {
@@ -275,33 +275,37 @@ public class EulerFaceTopologyTests
         var failures = new List<string>();
         world.Run(context =>
         {
-            TransportChunk chunk = EulerTestWorld.Chunk(context, default);
+            var chunk = EulerTestWorld.Chunk(context, default);
             workspace.Bind(chunk, context.TickConfig);
             workspace.NeighborChunks[PosX] = EulerTestWorld.Chunk(context, new Int3(1, 0, 0));
             workspace.NeighborChunks[NegZ] = EulerTestWorld.Chunk(context, new Int3(0, 0, -1));
             workspace.BuildGeometry();
 
-            Int3 last = dimensions - new Int3(1, 1, 1);
-            AtmosSolverChunk view = chunk.Solver;
+            var last = dimensions - new Int3(1, 1, 1);
+            var view = chunk.Solver;
             foreach (ushort voxelIndex in view.ActiveAirIndices)
             {
-                Int3 position = chunk.GetXyzInt3(voxelIndex);
+                var position = chunk.GetXyzInt3(voxelIndex);
                 int faces = workspace.OpenMask[voxelIndex] | workspace.VoidMask[voxelIndex];
                 for (int direction = 0; direction < FaceDirections.Count; direction++)
                 {
                     float cached = workspace.FaceFactors[voxelIndex * FaceDirections.Count + direction];
-                    if ((faces & (1 << direction)) == 0)
+                    if ((faces & 1 << direction) == 0)
                     {
                         if (cached != 0f)
                             failures.Add($"voxel {voxelIndex} slot {direction}: unmarked face holds {cached}");
+
                         continue;
                     }
 
                     float expected = EulerFaceTopology.IsOnEdge(position, last, direction)
                         ? view.GetFaceFactor(
-                            voxelIndex, direction, workspace.NeighborChunks[direction]!.Solver,
+                            voxelIndex,
+                            direction,
+                            workspace.NeighborChunks[direction]!.Solver,
                             EulerFaceTopology.NeighborIndexAcrossFace(chunk, voxelIndex, direction))
                         : view.GetFaceFactor(voxelIndex, direction);
+
                     marked++;
                     if (expected < 1f)
                         partial++;
@@ -345,12 +349,12 @@ public class EulerFaceTopologyTests
 
     private static (byte[] WestOpen, byte[] EastOpen) BuildPair(EulerTestWorld world)
     {
-        var westOpen = new byte[6];
-        var eastOpen = new byte[6];
+        byte[] westOpen = new byte[6];
+        byte[] eastOpen = new byte[6];
         world.Run(context =>
         {
-            TransportChunk west = EulerTestWorld.Chunk(context, default);
-            TransportChunk east = EulerTestWorld.Chunk(context, new Int3(1, 0, 0));
+            var west = EulerTestWorld.Chunk(context, default);
+            var east = EulerTestWorld.Chunk(context, new Int3(1, 0, 0));
             var westNeighbors = new TransportChunk?[6];
             westNeighbors[PosX] = east;
             var eastNeighbors = new TransportChunk?[6];
@@ -368,8 +372,8 @@ public class EulerFaceTopologyTests
         bool fromEast = false;
         world.Run(context =>
         {
-            TransportChunk west = EulerTestWorld.Chunk(context, default);
-            TransportChunk east = EulerTestWorld.Chunk(context, new Int3(1, 0, 0));
+            var west = EulerTestWorld.Chunk(context, default);
+            var east = EulerTestWorld.Chunk(context, new Int3(1, 0, 0));
             fromWest = EulerFaceTopology.HasOpenFace(west, PosX, east);
             fromEast = EulerFaceTopology.HasOpenFace(east, NegX, west);
         });
@@ -384,6 +388,6 @@ public class EulerFaceTopologyTests
 
     private static int[] Bits(byte mask)
     {
-        return Enumerable.Range(0, 6).Where(bit => (mask & (1 << bit)) != 0).ToArray();
+        return Enumerable.Range(0, 6).Where(bit => (mask & 1 << bit) != 0).ToArray();
     }
 }

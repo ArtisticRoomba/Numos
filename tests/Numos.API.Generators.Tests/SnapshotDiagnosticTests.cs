@@ -7,7 +7,8 @@ namespace Numos.API.Generators.Tests;
 [TestFixture]
 public sealed class SnapshotDiagnosticTests
 {
-    private static string Source(string live, string snapshot = "[NumosSnapshotOf(typeof(Tank))] internal sealed partial class TankSnapshot;")
+    private static string Source(
+        string live, string snapshot = "[NumosSnapshotOf(typeof(Tank))] internal sealed partial class TankSnapshot;")
     {
         return $$"""
                  using System.Collections.Generic;
@@ -95,7 +96,9 @@ public sealed class SnapshotDiagnosticTests
     [Test]
     public void LiveTypeWithoutMarkedMembers_ReportsNumosState024()
     {
-        Assert.That(Ids(Source("internal sealed class Tank { public readonly float Pressure; }")), Is.EqualTo(new[] { "NUMOSSTATE024" }));
+        Assert.That(
+            Ids(Source("internal sealed class Tank { public readonly float Pressure; }")),
+            Is.EqualTo(new[] { "NUMOSSTATE024" }));
     }
 
     [Test]
@@ -147,7 +150,10 @@ public sealed class SnapshotDiagnosticTests
     public void HandWrittenMemberWithAGeneratedName_ReportsNumosState027()
     {
         Assert.That(
-            Ids(Source(Tank, "[NumosSnapshotOf(typeof(Tank))] internal sealed partial class TankSnapshot { public float Pressure => 0f; }")),
+            Ids(
+                Source(
+                    Tank,
+                    "[NumosSnapshotOf(typeof(Tank))] internal sealed partial class TankSnapshot { public float Pressure => 0f; }")),
             Is.EqualTo(new[] { "NUMOSSTATE027" }));
     }
 
@@ -155,7 +161,10 @@ public sealed class SnapshotDiagnosticTests
     public void HandWrittenOwnedMember_ReportsNumosState008()
     {
         Assert.That(
-            Ids(Source(Tank, "[NumosSnapshotOf(typeof(Tank))] internal sealed partial class TankSnapshot { internal static void Capture() { } }")),
+            Ids(
+                Source(
+                    Tank,
+                    "[NumosSnapshotOf(typeof(Tank))] internal sealed partial class TankSnapshot { internal static void Capture() { } }")),
             Is.EqualTo(new[] { "NUMOSSTATE008" }));
     }
 
@@ -254,7 +263,9 @@ public sealed class SnapshotDiagnosticTests
     /// </summary>
     private static Diagnostic[] RestoreIntoErrors(string source, string snapshot, string live)
     {
-        string caller = $"internal static class Caller {{ public static void Restore({snapshot} snapshot, {live} live) => snapshot.RestoreInto(live); }}";
+        string caller =
+            $"internal static class Caller {{ public static void Restore({snapshot} snapshot, {live} live) => snapshot.RestoreInto(live); }}";
+
         string[] ids = Ids(source, out Compilation without);
         Assert.That(ids, Is.Empty);
         Assert.That(GeneratorHarness.Errors(without), Is.Empty);
@@ -368,6 +379,7 @@ public sealed class SnapshotDiagnosticTests
             Assert.That(
                 results.SelectMany(static result => result.GeneratedSources).Select(static source => source.HintName),
                 Does.Contain("MyMod.TankSnapshot.NumosSnapshot.g.cs"));
+
             Assert.That(GeneratorHarness.Errors(output), Is.Empty);
         });
     }
@@ -424,7 +436,10 @@ public sealed class SnapshotDiagnosticTests
                       }
                       """;
 
-        string[] ids = Ids(Source(live, "[NumosSnapshotOf(typeof(Grid))] internal sealed partial class GridSnapshot;"), out Compilation output);
+        string[] ids = Ids(
+            Source(live, "[NumosSnapshotOf(typeof(Grid))] internal sealed partial class GridSnapshot;"),
+            out Compilation output);
+
         Assert.Multiple(() =>
         {
             Assert.That(ids, Is.Empty);
@@ -448,7 +463,8 @@ public sealed class SnapshotDiagnosticTests
                       """;
 
         GeneratorRunResult[] results = GeneratorHarness.RunSnapshots(
-            out Compilation output, out var diagnostics,
+            out Compilation output,
+            out var diagnostics,
             Source(live, "[NumosSnapshotOf(typeof(Grid))] internal sealed partial class GridSnapshot;"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.Empty);

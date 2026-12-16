@@ -173,7 +173,7 @@ internal static class EulerSweep
         Second timeStep, SquareMetre faceArea, TransportConfig config)
         where TFaces : struct, IFaceScaling
     {
-        BundleScratch scratch = t_scratch ??= new BundleScratch();
+        var scratch = t_scratch ??= new BundleScratch();
         for (int pencil = firstPencil; pencil < firstPencil + pencilCount; pencil++)
         {
             workspace.PencilCounters[pencil] = default;
@@ -219,7 +219,7 @@ internal static class EulerSweep
         TransportConfig config, BundleScratch scratch, ref EulerSweepCounters counters)
         where TFaces : struct, IFaceScaling
     {
-        TransportChunk chunk = workspace.Chunk;
+        var chunk = workspace.Chunk;
         int width = chunk.Width;
         int height = chunk.Height;
         int baseIndex;
@@ -270,8 +270,8 @@ internal static class EulerSweep
         EulerFaceUpwind[] faceUpwind = scratch.FaceUpwind;
         int[] airRunLength = workspace.AirRunLength;
 
-        EulerFlowConfig settings = config.EulerFlow;
-        EulerChunkState read = workspace.Read;
+        var settings = config.EulerFlow;
+        var read = workspace.Read;
 
         int innerRunCount = alongMarch ? lineCount : marchCount - 1;
         int innerRunLength = alongMarch ? marchCount - 1 : lineCount;
@@ -399,7 +399,7 @@ internal static class EulerSweep
                 if (vectorFace[firstFace + i])
                     continue;
 
-                ref readonly EulerFaceUpwind upwind = ref faceUpwind[firstFace + i];
+                ref readonly var upwind = ref faceUpwind[firstFace + i];
                 int lower = firstLower + i;
                 bool own = upwind.UpwindSide == EulerUpwindSide.Self;
                 if (own && upwind.UpwindIndex == lower)
@@ -425,8 +425,8 @@ internal static class EulerSweep
 
         // Every gas an upwind neighbour cell can hold is in this list (the tick thread merged the axis
         // neighbours' lists before the sweep), so a null upwind row is a gas that side does not have.
-        EulerChunkWorkspace? lowerNeighbor = workspace.NeighborWorkspaces[2 * axis];
-        EulerChunkWorkspace? upperNeighbor = workspace.NeighborWorkspaces[2 * axis + 1];
+        var lowerNeighbor = workspace.NeighborWorkspaces[2 * axis];
+        var upperNeighbor = workspace.NeighborWorkspaces[2 * axis + 1];
         int gasCount = workspace.GasCount;
         EulerSpeciesPass[] passes = scratch.Passes(gasCount);
         for (int present = 0; present < gasCount; present++)
@@ -525,7 +525,7 @@ internal static class EulerSweep
             }
         }
 
-        EulerCellRun cellRun = CreateCellRun<TFaces>(workspace, axis, timeStep, config, scratch);
+        var cellRun = CreateCellRun<TFaces>(workspace, axis, timeStep, config, scratch);
         MetrePerSecond maxSignalSpeed = 0f;
         for (int run = 0; run < runCount; run++)
         {
@@ -591,7 +591,7 @@ internal static class EulerSweep
         bool[] vectorFace = scratch.VectorFace;
         for (int march = 0; march <= marchCount; march++)
         {
-            if ((march == 0 && lowerEdgeDone) || (march == marchCount && upperEdgeDone))
+            if (march == 0 && lowerEdgeDone || march == marchCount && upperEdgeDone)
                 continue;
 
             int lowerRow = march > 0 ? baseIndex + (march - 1) * marchStride : -1;
@@ -695,9 +695,9 @@ internal static class EulerSweep
                 EulerFaceTopology.IsOpen(workspace.OpenMask[upperIndex], 2 * axis),
                 "A chunk without restricted faces opens every face between two of its air voxels.");
 
-            EulerFaceState left = EulerFaceState.FromCell(read, lowerIndex, axis);
-            EulerFaceState right = EulerFaceState.FromCell(read, upperIndex, axis);
-            HllcFlux.Solve(in left, in right, settings.AllMachCorrection, out EulerFaceFlux flux);
+            var left = EulerFaceState.FromCell(read, lowerIndex, axis);
+            var right = EulerFaceState.FromCell(read, upperIndex, axis);
+            HllcFlux.Solve(in left, in right, settings.AllMachCorrection, out var flux);
             Store(in flux, EulerUpwindSide.Self, flux.UpwindIsLeft ? lowerIndex : upperIndex, faceArea, scratch, face);
         }
         else if (lowerAir)
@@ -751,11 +751,11 @@ internal static class EulerSweep
             Scalar faceFactor = FaceFactor<TFaces>(workspace, lowerIndex, 2 * axis + 1);
             Scalar lowerScale = CellScale<TFaces>(workspace, lowerIndex);
             Scalar upperScale = CellScale<TFaces>(workspace, upperIndex);
-            EulerFaceState left = EulerFaceState.FromCell(read, lowerIndex, axis);
-            EulerFaceState right = EulerFaceState.FromCell(read, upperIndex, axis);
+            var left = EulerFaceState.FromCell(read, lowerIndex, axis);
+            var right = EulerFaceState.FromCell(read, upperIndex, axis);
             if (faceFactor > 0f)
             {
-                HllcFlux.Solve(in left, in right, settings.AllMachCorrection, out EulerFaceFlux flux);
+                HllcFlux.Solve(in left, in right, settings.AllMachCorrection, out var flux);
                 Scalar openFraction = MathF.Min(lowerScale, upperScale);
                 SquareMetre openArea = faceFactor * openFraction * faceArea;
                 Store(
@@ -788,8 +788,8 @@ internal static class EulerSweep
             }
             else
             {
-                HllcFlux.SolveWall(in left, wallIsOnRight: true, out EulerFaceFlux lowerWall);
-                HllcFlux.SolveWall(in right, wallIsOnRight: false, out EulerFaceFlux upperWall);
+                HllcFlux.SolveWall(in left, true, out var lowerWall);
+                HllcFlux.SolveWall(in right, false, out var upperWall);
                 StoreNone(scratch, face);
                 scratch.FaceUpwind[face].UpwindIndex = lowerIndex;
                 scratch.FaceNormal[face] =
@@ -863,22 +863,22 @@ internal static class EulerSweep
         where TFaces : struct, IFaceScaling
     {
         bool cellIsLeft = (direction & 1) == 1;
-        EulerFaceState cell = EulerFaceState.FromCell(read, cellIndex, axis);
+        var cell = EulerFaceState.FromCell(read, cellIndex, axis);
         EulerFaceFlux flux;
         if (EulerFaceTopology.IsOpen(workspace.OpenMask[cellIndex], direction))
         {
             ushort neighborIndex = EulerFaceTopology.NeighborIndexAcrossFace(workspace.Chunk, (ushort)cellIndex, direction);
-            EulerChunkWorkspace? neighbor = workspace.NeighborWorkspaces[direction];
+            var neighbor = workspace.NeighborWorkspaces[direction];
             if (neighbor != null)
             {
-                EulerChunkState neighborRead = neighbor.Read;
-                EulerFaceState other = EulerFaceState.FromCell(neighborRead, neighborIndex, axis);
+                var neighborRead = neighbor.Read;
+                var other = EulerFaceState.FromCell(neighborRead, neighborIndex, axis);
                 if (cellIsLeft)
                     HllcFlux.Solve(in cell, in other, settings.AllMachCorrection, out flux);
                 else
                     HllcFlux.Solve(in other, in cell, settings.AllMachCorrection, out flux);
 
-                EulerUpwindSide upwindSide = EulerUpwindSide.Self;
+                var upwindSide = EulerUpwindSide.Self;
                 int upwindIndex = cellIndex;
                 if (flux.UpwindIsLeft != cellIsLeft)
                 {
@@ -1037,11 +1037,11 @@ internal static class EulerSweep
         where TFaces : struct, IFaceScaling
     {
         neighborFirst = 0;
-        TransportChunk chunk = workspace.Chunk;
+        var chunk = workspace.Chunk;
         bool lowerBoundary = march == 0;
         int direction = lowerBoundary ? 2 * axis : 2 * axis + 1;
-        EulerChunkWorkspace? neighbor = workspace.NeighborWorkspaces[direction];
-        if (neighbor == null || (!TFaces.IsOccupied && neighbor.GasVolumeScales != null))
+        var neighbor = workspace.NeighborWorkspaces[direction];
+        if (neighbor == null || !TFaces.IsOccupied && neighbor.GasVolumeScales != null)
             return false;
 
         neighborFirst = EulerFaceTopology.NeighborIndexAcrossFace(chunk, (ushort)selfFirst, direction);
@@ -1056,7 +1056,7 @@ internal static class EulerSweep
                 return false;
         }
 
-        EulerChunkState neighborRead = neighbor.Read;
+        var neighborRead = neighbor.Read;
         int firstFace = march * count;
         if (lowerBoundary)
         {
@@ -1094,13 +1094,13 @@ internal static class EulerSweep
         // The species pass finds the upwind cell of an edge face through its side and index.
         int[] upperMask = scratch.FaceUpperMask;
         EulerFaceUpwind[] faceUpwind = scratch.FaceUpwind;
-        EulerUpwindSide neighborSide = lowerBoundary ? EulerUpwindSide.LowerNeighbor : EulerUpwindSide.UpperNeighbor;
+        var neighborSide = lowerBoundary ? EulerUpwindSide.LowerNeighbor : EulerUpwindSide.UpperNeighbor;
         for (int i = 0; i < count; i++)
         {
             // The mask is set where the upwind cell is the higher-coordinate one. That is this chunk's cell on the
             // lower boundary and the neighbour's cell on the upper one.
-            bool upwindIsSelf = (upperMask[firstFace + i] != 0) == lowerBoundary;
-            ref EulerFaceUpwind upwind = ref faceUpwind[firstFace + i];
+            bool upwindIsSelf = upperMask[firstFace + i] != 0 == lowerBoundary;
+            ref var upwind = ref faceUpwind[firstFace + i];
             upwind.UpwindSide = upwindIsSelf ? EulerUpwindSide.Self : neighborSide;
             upwind.UpwindIndex = upwindIsSelf ? selfFirst + i : neighborFirst + i;
         }
@@ -1169,14 +1169,14 @@ internal static class EulerSweep
         int[] upperMask = scratch.FaceUpperMask;
 
         int width = HllcFluxVector.Width;
-        Vector<SquareMetre> area = new((float)faceArea);
+        Vector<SquareMetre> area = new(faceArea);
         Span<float> spill = stackalloc float[width];
         Span<int> maskSpill = stackalloc int[width];
         for (int first = 0; first < count; first += width)
         {
-            HllcLanes left = lowerFields.Load(firstLower + first);
-            HllcLanes right = upperFields.Load(upperOffset + first);
-            HllcLaneFlux flux = HllcFluxVector.Solve(in left, in right);
+            var left = lowerFields.Load(firstLower + first);
+            var right = upperFields.Load(upperOffset + first);
+            var flux = HllcFluxVector.Solve(in left, in right);
             Vector<SquareMetre> openArea = area;
             Vector<Newton> normal = flux.NormalMomentum * area;
             Vector<Newton> upperNormal = normal;
@@ -1251,7 +1251,7 @@ internal static class EulerSweep
         scratch.FaceTangential1[face] = flux.Tangential1Momentum * faceArea;
         scratch.FaceTangential2[face] = flux.Tangential2Momentum * faceArea;
         scratch.FaceEnergy[face] = flux.Energy * faceArea;
-        ref EulerFaceUpwind upwind = ref scratch.FaceUpwind[face];
+        ref var upwind = ref scratch.FaceUpwind[face];
         upwind.UpwindSide = upwindSide;
         upwind.UpwindIndex = upwindIndex;
     }
@@ -1318,7 +1318,7 @@ internal static class EulerSweep
         if (faceFactor == 1f)
             return openFraction == 1f ? open * faceArea : pressure * faceArea + (open - pressure) * openArea;
 
-        HllcFlux.SolveWall(in cell, cellIsLeft, out EulerFaceFlux wall);
+        HllcFlux.SolveWall(in cell, cellIsLeft, out var wall);
         if (openFraction == 1f)
             return SplitNormalMomentum(open, wall.NormalMomentum, faceArea, openArea);
 
@@ -1387,8 +1387,12 @@ internal static class EulerSweep
     /// <param name="openArea">The open area <c>k·A</c>, as the caller gives it to <see cref="Store" />.</param>
     /// <remarks>
     ///     The sum is <c>wall·A + (open − wall)·k·A</c>. Gas at rest has <c>open = wall = p</c> bitwise, so the
-    ///     second term is 0 and the rate has the bits of an open face, <c>p·A</c>. Do not write it as <c>open·k·A +
-    ///     wall·(1 − k)·A</c>, because each of the two products rounds, and the sum can be one ulp different from
+    ///     second term is 0 and the rate has the bits of an open face, <c>p·A</c>. Do not write it as
+    ///     <c>
+    ///         open·k·A +
+    ///         wall·(1 − k)·A
+    ///     </c>
+    ///     , because each of the two products rounds, and the sum can be one ulp different from
     ///     <c>p·A</c>. That gives momentum to gas at rest, so a chunk with a constant state does not keep its bits.
     /// </remarks>
     internal static Newton SplitNormalMomentum(Pascal open, Pascal wall, SquareMetre faceArea, SquareMetre openArea)
@@ -1415,15 +1419,16 @@ internal static class EulerSweep
     /// <remarks>
     ///     The normal and tangential momentum arrays are picked from the sweep axis here, so the cell loop does not
     ///     branch on the axis to read them. The tangential pair follows
-    ///     <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s cyclic order: <c>(axis + 1) mod 3</c> and <c>(axis + 2) mod 3</c>.
+    ///     <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s cyclic order: <c>(axis + 1) mod 3</c> and
+    ///     <c>(axis + 2) mod 3</c>.
     /// </remarks>
     private static EulerCellRun CreateCellRun<TFaces>(
         EulerChunkWorkspace workspace, int axis, Second timeStep, TransportConfig config,
         BundleScratch scratch)
         where TFaces : struct, IFaceScaling
     {
-        EulerChunkState read = workspace.Read;
-        EulerChunkState write = workspace.Write;
+        var read = workspace.Read;
+        var write = workspace.Write;
         return new EulerCellRun(
             axis,
             timeStep,
@@ -1538,7 +1543,8 @@ internal static class EulerSweep
     ///     The eight cell field arrays the face kernel reads, picked for one sweep axis.
     /// </summary>
     /// <remarks>
-    ///     The normal and tangential velocities follow <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s cyclic order.
+    ///     The normal and tangential velocities follow <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />'s
+    ///     cyclic order.
     /// </remarks>
     private readonly struct CellLanes
     {

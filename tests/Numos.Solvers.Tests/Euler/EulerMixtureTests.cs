@@ -23,11 +23,17 @@ public class EulerMixtureTests
         float heatCapacity = moles * AirMolarHeatCapacity;
         double energy = EulerMixture.TotalEnergy(heatCapacity, temperature, mass, momentumX, momentumY, momentumZ);
 
-        EulerCellKind kind = EulerMixture.ToPrimitive(
-            mass, moles, heatCapacity,
-            momentumX, momentumY, momentumZ,
-            energy, volume,
-            out EulerCellState state);
+        var kind = EulerMixture.ToPrimitive(
+            mass,
+            moles,
+            heatCapacity,
+            momentumX,
+            momentumY,
+            momentumZ,
+            energy,
+            volume,
+            out var state);
+
         Assert.That(kind, Is.EqualTo(EulerCellKind.Gas));
         return state;
     }
@@ -35,7 +41,7 @@ public class EulerMixtureTests
     [Test]
     public void RoomAir_HasTextbookGammaSoundSpeedAndPressure()
     {
-        EulerCellState air = RoomAir();
+        var air = RoomAir();
 
         // γ is not stored, so recover it from c² = γ·p/ρ.
         double gamma = (double)air.SoundSpeed * air.SoundSpeed * air.Density / air.Pressure;
@@ -45,6 +51,7 @@ public class EulerMixtureTests
             air.Pressure,
             Is.EqualTo(AtmosPhysicalConstants.StandardAtmosphericPressure)
                 .Within(1e-3f * AtmosPhysicalConstants.StandardAtmosphericPressure));
+
         Assert.That(air.Density, Is.EqualTo(1.2049f).Within(1e-3f));
         Assert.That(air.Temperature, Is.EqualTo(293f).Within(1e-3f));
         Assert.That(air.VelocityX, Is.Zero);
@@ -61,7 +68,7 @@ public class EulerMixtureTests
         float mass = moles * AirMolarMass;
         float momentum = mass * 10f;
 
-        EulerCellState air = RoomAir(momentum, -momentum, 0.5f * momentum, temperature);
+        var air = RoomAir(momentum, -momentum, 0.5f * momentum);
 
         float ulp = MathF.BitIncrement(temperature) - temperature;
         Assert.That(air.Temperature, Is.EqualTo(temperature).Within(ulp));
@@ -94,11 +101,16 @@ public class EulerMixtureTests
     [TestCase(-1f, 1f, 1f)]
     public void ToPrimitive_VacuumGivesZeroState(float mass, float moles, float heatCapacity)
     {
-        EulerCellKind kind = EulerMixture.ToPrimitive(
-            mass, moles, heatCapacity,
-            3f, 4f, 5f,
-            1000d, 1f,
-            out EulerCellState state);
+        var kind = EulerMixture.ToPrimitive(
+            mass,
+            moles,
+            heatCapacity,
+            3f,
+            4f,
+            5f,
+            1000d,
+            1f,
+            out var state);
 
         Assert.That(kind, Is.EqualTo(EulerCellKind.Empty));
         Assert.That(state.Density, Is.Zero);
@@ -117,11 +129,16 @@ public class EulerMixtureTests
     public void ToPrimitive_ClampsInternalEnergyAtZero()
     {
         // Kinetic energy 25 J against a total of 10 J: the mixture reads as 0 K rather than negative.
-        EulerCellKind kind = EulerMixture.ToPrimitive(
-            2f, 1f, 1000f,
-            6f, 8f, 0f,
-            10d, 1f,
-            out EulerCellState state);
+        var kind = EulerMixture.ToPrimitive(
+            2f,
+            1f,
+            1000f,
+            6f,
+            8f,
+            0f,
+            10d,
+            1f,
+            out var state);
 
         Assert.That(kind, Is.EqualTo(EulerCellKind.Gas));
         Assert.That(state.Temperature, Is.Zero);
@@ -144,9 +161,16 @@ public class EulerMixtureTests
         float mass = 10f * AirMolarMass;
         double energy = EulerMixture.TotalEnergy(heatCapacity, temperature, mass, mass, 0f, 0f);
 
-        EulerCellKind kind = EulerMixture.ToPrimitive(
-            mass, 10f, heatCapacity, mass, 0f, 0f, energy, 1f,
-            out EulerCellState state);
+        var kind = EulerMixture.ToPrimitive(
+            mass,
+            10f,
+            heatCapacity,
+            mass,
+            0f,
+            0f,
+            energy,
+            1f,
+            out var state);
 
         Assert.That(kind, Is.EqualTo(EulerCellKind.Gas));
         Assert.That(state.Temperature, Is.EqualTo(temperature).Within(1e-3f));
@@ -165,9 +189,16 @@ public class EulerMixtureTests
         float mass = AirMolarMass;
         double energy = EulerMixture.TotalEnergy(heatCapacity, 400f, mass, mass, 0f, 0f);
 
-        EulerCellKind kind = EulerMixture.ToPrimitive(
-            mass, 1f, heatCapacity, mass, 0f, 0f, energy, 1f,
-            out EulerCellState state);
+        var kind = EulerMixture.ToPrimitive(
+            mass,
+            1f,
+            heatCapacity,
+            mass,
+            0f,
+            0f,
+            energy,
+            1f,
+            out var state);
 
         Assert.That(kind, Is.EqualTo(EulerCellKind.NonFinite));
         Assert.That(state, Is.EqualTo(default(EulerCellState)));
@@ -183,11 +214,27 @@ public class EulerMixtureTests
         double energy = EulerMixture.TotalEnergy(heatCapacity, 300f, mass, mass, 0f, 0f);
 
         EulerMixture.ToPrimitive(
-            mass, moles, heatCapacity, mass, 0f, 0f, energy, volume,
-            out EulerCellState fromVolume);
+            mass,
+            moles,
+            heatCapacity,
+            mass,
+            0f,
+            0f,
+            energy,
+            volume,
+            out var fromVolume);
+
         EulerMixture.ToPrimitive(
-            mass, moles, heatCapacity, mass, 0f, 0f, energy, volume, GasConstant / volume,
-            out EulerCellState fromCoefficient);
+            mass,
+            moles,
+            heatCapacity,
+            mass,
+            0f,
+            0f,
+            energy,
+            volume,
+            GasConstant / volume,
+            out var fromCoefficient);
 
         Assert.That(fromCoefficient.Pressure, Is.EqualTo(fromVolume.Pressure));
         Assert.That(fromCoefficient.Pressure, Is.EqualTo(moles * GasConstant * 300f / volume).Within(1e-4f).Percent);
@@ -198,18 +245,24 @@ public class EulerMixtureTests
     [Test]
     public void FromCell_PermutesVelocitiesCyclically()
     {
-        EulerCellState cell = RoomAir(1f, 2f, 3f);
+        var cell = RoomAir(1f, 2f, 3f);
 
-        EulerFaceState x = EulerFaceState.FromCell(cell, 0);
-        EulerFaceState y = EulerFaceState.FromCell(cell, 1);
-        EulerFaceState z = EulerFaceState.FromCell(cell, 2);
+        var x = EulerFaceState.FromCell(cell, 0);
+        var y = EulerFaceState.FromCell(cell, 1);
+        var z = EulerFaceState.FromCell(cell, 2);
 
-        Assert.That((x.NormalVelocity, x.TangentialVelocity1, x.TangentialVelocity2),
+        Assert.That(
+            (x.NormalVelocity, x.TangentialVelocity1, x.TangentialVelocity2),
             Is.EqualTo((cell.VelocityX, cell.VelocityY, cell.VelocityZ)));
-        Assert.That((y.NormalVelocity, y.TangentialVelocity1, y.TangentialVelocity2),
+
+        Assert.That(
+            (y.NormalVelocity, y.TangentialVelocity1, y.TangentialVelocity2),
             Is.EqualTo((cell.VelocityY, cell.VelocityZ, cell.VelocityX)));
-        Assert.That((z.NormalVelocity, z.TangentialVelocity1, z.TangentialVelocity2),
+
+        Assert.That(
+            (z.NormalVelocity, z.TangentialVelocity1, z.TangentialVelocity2),
             Is.EqualTo((cell.VelocityZ, cell.VelocityX, cell.VelocityY)));
+
         Assert.That(x.Density, Is.EqualTo(cell.Density));
         Assert.That(x.Pressure, Is.EqualTo(cell.Pressure));
         Assert.That(x.EnergyDensity, Is.EqualTo(cell.EnergyDensity));

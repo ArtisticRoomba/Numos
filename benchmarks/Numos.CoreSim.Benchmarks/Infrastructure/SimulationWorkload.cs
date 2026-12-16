@@ -1,10 +1,9 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
-using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
-using Numos.Solvers.GasReactions;
 using Numos.Solvers;
+using Numos.Solvers.GasReactions;
 using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
@@ -113,7 +112,7 @@ internal sealed class SimulationWorkload : IDisposable
     /// </summary>
     internal void Inject(int chunkIndex, Int3 voxel, int gas, float moles, float temperature)
     {
-        AtmosChunk chunk = Chunks[chunkIndex];
+        var chunk = Chunks[chunkIndex];
         HostGasInjection.Inject(chunk, chunk.GetIndex(voxel), gas, moles, temperature, Config);
     }
 
@@ -127,6 +126,7 @@ internal sealed class SimulationWorkload : IDisposable
                 new ThermalConfig { ThermalConductance = 2f }
             }
         };
+
         for (int gas = 0; gas < options.GasCount; gas++)
         {
             config.GasRegistry.Add(
@@ -316,4 +316,3 @@ internal sealed class SimulationWorkload : IDisposable
         Chunks = Kernel.GetChunkPositions().Select(Kernel.GetChunkForDangerousAccess).ToArray();
     }
 }
-

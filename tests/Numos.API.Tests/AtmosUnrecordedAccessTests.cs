@@ -32,10 +32,7 @@ public sealed class AtmosUnrecordedAccessTests
         var world = simulation.World;
         world.Solvers.Register(
             "unrecorded-access-probe",
-            context =>
-            {
-                _ = simulation.Dangerous().GetChunkField(chunk, Scratch);
-            });
+            context => { _ = simulation.Dangerous().GetChunkField(chunk, Scratch); });
 
         world.StartRecording();
         simulation.Tick();

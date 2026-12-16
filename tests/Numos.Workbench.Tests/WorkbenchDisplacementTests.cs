@@ -146,6 +146,7 @@ public sealed class WorkbenchDisplacementTests
         session.EditRegion(
             box,
             new RegionEdit(Classification: VoxelClassification.RoomSolid, Displacement: GasDisplacement.Displace));
+
         string solid = session.Log.Snapshot().Last().Message;
         session.EditRegion(box, new RegionEdit(Classification: 2, Displacement: GasDisplacement.Displace));
         string air = session.Log.Snapshot().Last().Message;

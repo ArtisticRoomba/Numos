@@ -20,9 +20,11 @@ public sealed class UiTextDumpBuilderTests
         AddText(builder, "Run", 12f, 30f);
         builder.EndList();
 
-        Assert.That(builder.Text.ToString(), Is.EqualTo(
-            "window 10 20 200 40 Toolbar###toolbar\n" +
-            "text 12 30 21 13 Run\n"));
+        Assert.That(
+            builder.Text.ToString(),
+            Is.EqualTo(
+                "window 10 20 200 40 Toolbar###toolbar\n" +
+                "text 12 30 21 13 Run\n"));
     }
 
     [Test]
@@ -40,10 +42,12 @@ public sealed class UiTextDumpBuilderTests
         AddText(builder, "B", 66.5f + 1.5f * Advance + 1f, 0f);
         builder.EndList();
 
-        Assert.That(builder.Text.ToString(), Is.EqualTo(
-            "window 0 0 1000 1000 w\n" +
-            "text 0 0 66 13 New Sim A\n" +
-            "text 78 0 7 13 B\n"));
+        Assert.That(
+            builder.Text.ToString(),
+            Is.EqualTo(
+                "window 0 0 1000 1000 w\n" +
+                "text 0 0 66 13 New Sim A\n" +
+                "text 78 0 7 13 B\n"));
     }
 
     [Test]
@@ -70,10 +74,12 @@ public sealed class UiTextDumpBuilderTests
         AddText(builder, "d", 21f, 15f);
         builder.EndList();
 
-        Assert.That(builder.Text.ToString(), Is.EqualTo(
-            "window 0 0 1000 1000 w\n" +
-            "text 0 0 21 13 abc\n" +
-            "text 21 15 7 13 d\n"));
+        Assert.That(
+            builder.Text.ToString(),
+            Is.EqualTo(
+                "window 0 0 1000 1000 w\n" +
+                "text 0 0 21 13 abc\n" +
+                "text 21 15 7 13 d\n"));
     }
 
     [Test]
@@ -115,10 +121,12 @@ public sealed class UiTextDumpBuilderTests
         AddText(builder, "c", 14f, 0f);
         builder.EndList();
 
-        Assert.That(builder.Text.ToString(), Is.EqualTo(
-            "window 0 0 100 40 w\n" +
-            "text 0 0 14 13 ab\n" +
-            "text 14 0 7 13 c\n"));
+        Assert.That(
+            builder.Text.ToString(),
+            Is.EqualTo(
+                "window 0 0 100 40 w\n" +
+                "text 0 0 14 13 ab\n" +
+                "text 14 0 7 13 c\n"));
     }
 
     [Test]

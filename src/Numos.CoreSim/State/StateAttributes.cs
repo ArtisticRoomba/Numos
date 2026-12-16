@@ -26,7 +26,8 @@ namespace Numos.CoreSim.State;
 ///     <para>
 ///         A field's wire id is a hash of its name, so reordering members does not change ids.
 ///         Renaming a member changes its id. Pass the old name (<c>[NumosSerialize("OldName")]</c>) to keep reading
-///         files written before the rename. A reader skips ids it does not know, so removing a member keeps old files readable.
+///         files written before the rename. A reader skips ids it does not know, so removing a member keeps old files
+///         readable.
 ///         Two names in one type that hash to the same id fail the build.
 ///     </para>
 ///     <para>
@@ -72,7 +73,7 @@ namespace Numos.CoreSim.State;
 ///     }
 ///     </code>
 /// </example>
-[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
 public sealed class NumosSerializeAttribute : Attribute
 {
     /// <summary>
@@ -248,7 +249,7 @@ public sealed class NumosSnapshotOfAttribute(Type liveType) : Attribute
 ///     getter. Anything that changes solver behavior on its own belongs in a <see cref="NumosSerializeAttribute" />
 ///     member instead, or replay will diverge.
 /// </remarks>
-[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
 public sealed class NumosIgnoreAttribute : Attribute;
 
 /// <summary>
@@ -304,5 +305,5 @@ public sealed class NumosIgnoreAttribute : Attribute;
 ///     }
 ///     </code>
 /// </example>
-[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
 public sealed class NumosScratchAttribute : Attribute;

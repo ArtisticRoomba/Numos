@@ -2,9 +2,6 @@ using System.Numerics;
 using ImGuiNET;
 using NativeFileDialogs.Net;
 using Numos.API;
-using Numos.CoreSim;
-using Numos.Serialization;
-using Numos.Serialization.FileSystem;
 using Numos.Viewer.Ui;
 using Numos.Workbench;
 using Raylib_cs;
@@ -25,13 +22,13 @@ public partial class SimulationViewer
 
     private string _replayOpenPath = string.Empty;
     private string _replaySavePath = string.Empty;
-    private int _replaySaveRange;
-    private Task? _replaySaveTask;
 
     /// <summary>
     ///     Whether the host is still capturing the replay for <see cref="_replaySaveTask" />.
     /// </summary>
     private bool _replaySavePreparing;
+    private int _replaySaveRange;
+    private Task? _replaySaveTask;
     private bool _requestOpenReplayModal;
     private bool _requestSaveReplayModal;
 
@@ -58,6 +55,7 @@ public partial class SimulationViewer
                 Locale.GetString("replay-file-filter-name"),
                 "numos",
                 initialDirectory);
+
             if (result == NfdStatus.Cancelled)
                 return;
 
@@ -116,6 +114,7 @@ public partial class SimulationViewer
                 "numos",
                 initialDirectory,
                 suggestedName);
+
             if (result == NfdStatus.Cancelled)
                 return;
 
@@ -169,7 +168,9 @@ public partial class SimulationViewer
 
         DrawReplayFileError();
         ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_replayOpenPath) || _replayLoadPending || IsBusy);
-        if (ImGui.Button(_simulation == null ? Locale.GetString("replay-file-open-button") : Locale.GetString("replay-file-load-replace-button"), new Vector2(150f, 0f)))
+        if (ImGui.Button(
+                _simulation == null ? Locale.GetString("replay-file-open-button") : Locale.GetString("replay-file-load-replace-button"),
+                new Vector2(150f, 0f)))
         {
             StartReplayLoad(_replayOpenPath);
             ImGui.CloseCurrentPopup();
@@ -208,7 +209,9 @@ public partial class SimulationViewer
         {
             ImGuiExtensions.TextColoredUnformatted(
                 ViewerTheme.Caution,
-                Locale.GetString("replay-file-save-selected-branch-warning", ("branchName", GetSelectedBranch()?.Name ?? string.Empty)));
+                Locale.GetString(
+                    "replay-file-save-selected-branch-warning",
+                    ("branchName", GetSelectedBranch()?.Name ?? string.Empty)));
         }
 
         string normalized = ReplayPaths.Normalize(_replaySavePath);
@@ -218,7 +221,9 @@ public partial class SimulationViewer
 
         DrawReplayFileError();
         ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_replaySavePath) || IsReplaySaving() || IsBusy);
-        if (ImGui.Button(overwrite ? Locale.GetString("replay-file-overwrite-button") : Locale.GetString("replay-file-save-button"), new Vector2(120f, 0f)))
+        if (ImGui.Button(
+                overwrite ? Locale.GetString("replay-file-overwrite-button") : Locale.GetString("replay-file-save-button"),
+                new Vector2(120f, 0f)))
         {
             StartReplaySave(normalized, overwrite);
             ImGui.CloseCurrentPopup();

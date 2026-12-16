@@ -94,20 +94,6 @@ internal sealed class AtmosStateDiffer
         _maxDifferences = maxDifferences;
     }
 
-    /// <summary>
-    ///     Which object a field belongs to, for the levels that match items by identity.
-    /// </summary>
-    private enum Scope
-    {
-        Other,
-        World,
-        Simulation,
-        Grid,
-        Chunk,
-        MixturePool,
-        SolverState
-    }
-
     private bool Full => _differences.Count >= _maxDifferences;
 
     /// <summary>
@@ -127,7 +113,9 @@ internal sealed class AtmosStateDiffer
             // Only a hash collision in reverse could get here: equal traces with different digests.
             differ.Add(
                 "StateHash",
-                Hex(left.ComputeStateHash().Digest) + " vs " + Hex(right.ComputeStateHash().Digest) +
+                Hex(left.ComputeStateHash().Digest) +
+                " vs " +
+                Hex(right.ComputeStateHash().Digest) +
                 "; no field difference found");
         }
 
@@ -279,8 +267,10 @@ internal sealed class AtmosStateDiffer
                 return;
             }
 
-            if (left.Count == 2 && right.Count == 2 &&
-                left[1].Kind == StateTraceKind.Elements && right[1].Kind == StateTraceKind.Elements)
+            if (left.Count == 2 &&
+                right.Count == 2 &&
+                left[1].Kind == StateTraceKind.Elements &&
+                right[1].Kind == StateTraceKind.Elements)
             {
                 CompareElements(path, left[1], right[1], left[1].ElementType);
                 return;
@@ -583,7 +573,11 @@ internal sealed class AtmosStateDiffer
 
         Add(
             path + "[" + Number(firstIndex - start) + "]",
-            Pair(left[firstIndex], right[firstIndex]) + "; " + Number(differing) + " of " + Number(left.Count - start) +
+            Pair(left[firstIndex], right[firstIndex]) +
+            "; " +
+            Number(differing) +
+            " of " +
+            Number(left.Count - start) +
             " elements differ");
     }
 
@@ -615,7 +609,9 @@ internal sealed class AtmosStateDiffer
         out List<(string Key, StateTraceObject Value)> objects)
     {
         objects = [];
-        if (values.Count == 0 || values[0].Kind != StateTraceKind.Count || values.Count != (int)values[0].Bits + 1 ||
+        if (values.Count == 0 ||
+            values[0].Kind != StateTraceKind.Count ||
+            values.Count != (int)values[0].Bits + 1 ||
             !AllObjects(values, 1))
             return false;
 
@@ -647,7 +643,9 @@ internal sealed class AtmosStateDiffer
     {
         fields = null!;
         entries = [];
-        if (values.Count < 2 || values[0].Kind != StateTraceKind.Object || values[1].Kind != StateTraceKind.Count ||
+        if (values.Count < 2 ||
+            values[0].Kind != StateTraceKind.Object ||
+            values[1].Kind != StateTraceKind.Count ||
             values.Count != 2 + 2 * (long)(int)values[1].Bits)
             return false;
 
@@ -787,7 +785,9 @@ internal sealed class AtmosStateDiffer
 
         return left.Kind switch
         {
-            StateTraceKind.Single => Floats(BitConverter.UInt32BitsToSingle((uint)left.Bits), BitConverter.UInt32BitsToSingle((uint)right.Bits)),
+            StateTraceKind.Single => Floats(
+                BitConverter.UInt32BitsToSingle((uint)left.Bits),
+                BitConverter.UInt32BitsToSingle((uint)right.Bits)),
             StateTraceKind.Double => Doubles(BitConverter.UInt64BitsToDouble(left.Bits), BitConverter.UInt64BitsToDouble(right.Bits)),
             _ => Describe(left) + " vs " + Describe(right)
         };
@@ -820,8 +820,12 @@ internal sealed class AtmosStateDiffer
         string second = right.ToString("R", CultureInfo.InvariantCulture);
         string text = first + " vs " + second;
         return first == second || left.Equals(right)
-            ? text + " (bits 0x" + BitConverter.SingleToUInt32Bits(left).ToString("X8", CultureInfo.InvariantCulture) + " vs 0x" +
-              BitConverter.SingleToUInt32Bits(right).ToString("X8", CultureInfo.InvariantCulture) + ")"
+            ? text +
+              " (bits 0x" +
+              BitConverter.SingleToUInt32Bits(left).ToString("X8", CultureInfo.InvariantCulture) +
+              " vs 0x" +
+              BitConverter.SingleToUInt32Bits(right).ToString("X8", CultureInfo.InvariantCulture) +
+              ")"
             : text;
     }
 
@@ -831,8 +835,12 @@ internal sealed class AtmosStateDiffer
         string second = right.ToString("R", CultureInfo.InvariantCulture);
         string text = first + " vs " + second;
         return first == second || left.Equals(right)
-            ? text + " (bits 0x" + BitConverter.DoubleToUInt64Bits(left).ToString("X16", CultureInfo.InvariantCulture) + " vs 0x" +
-              BitConverter.DoubleToUInt64Bits(right).ToString("X16", CultureInfo.InvariantCulture) + ")"
+            ? text +
+              " (bits 0x" +
+              BitConverter.DoubleToUInt64Bits(left).ToString("X16", CultureInfo.InvariantCulture) +
+              " vs 0x" +
+              BitConverter.DoubleToUInt64Bits(right).ToString("X16", CultureInfo.InvariantCulture) +
+              ")"
             : text;
     }
 
@@ -843,13 +851,25 @@ internal sealed class AtmosStateDiffer
     {
         return type switch
         {
-            StateTraceElementType.Single when left.Length == 4 => Floats(MemoryMarshal.Read<float>(left), MemoryMarshal.Read<float>(right)),
-            StateTraceElementType.Double when left.Length == 8 => Doubles(MemoryMarshal.Read<double>(left), MemoryMarshal.Read<double>(right)),
+            StateTraceElementType.Single when left.Length == 4 => Floats(
+                MemoryMarshal.Read<float>(left),
+                MemoryMarshal.Read<float>(right)),
+            StateTraceElementType.Double when left.Length == 8 => Doubles(
+                MemoryMarshal.Read<double>(left),
+                MemoryMarshal.Read<double>(right)),
             StateTraceElementType.Int32 when left.Length == 4 => Numbers(MemoryMarshal.Read<int>(left), MemoryMarshal.Read<int>(right)),
-            StateTraceElementType.UInt32 when left.Length == 4 => Numbers(MemoryMarshal.Read<uint>(left), MemoryMarshal.Read<uint>(right)),
-            StateTraceElementType.Int64 when left.Length == 8 => Numbers(MemoryMarshal.Read<long>(left), MemoryMarshal.Read<long>(right)),
-            StateTraceElementType.UInt64 when left.Length == 8 => Numbers(MemoryMarshal.Read<ulong>(left), MemoryMarshal.Read<ulong>(right)),
-            StateTraceElementType.Int16 when left.Length == 2 => Numbers(MemoryMarshal.Read<short>(left), MemoryMarshal.Read<short>(right)),
+            StateTraceElementType.UInt32 when left.Length == 4 => Numbers(
+                MemoryMarshal.Read<uint>(left),
+                MemoryMarshal.Read<uint>(right)),
+            StateTraceElementType.Int64 when left.Length == 8 => Numbers(
+                MemoryMarshal.Read<long>(left),
+                MemoryMarshal.Read<long>(right)),
+            StateTraceElementType.UInt64 when left.Length == 8 => Numbers(
+                MemoryMarshal.Read<ulong>(left),
+                MemoryMarshal.Read<ulong>(right)),
+            StateTraceElementType.Int16 when left.Length == 2 => Numbers(
+                MemoryMarshal.Read<short>(left),
+                MemoryMarshal.Read<short>(right)),
             StateTraceElementType.UInt16 or StateTraceElementType.Char when left.Length == 2 =>
                 Numbers(MemoryMarshal.Read<ushort>(left), MemoryMarshal.Read<ushort>(right)),
             StateTraceElementType.Byte when left.Length == 1 => Numbers(left[0], right[0]),
@@ -896,14 +916,33 @@ internal sealed class AtmosStateDiffer
 
         string text = Number(left.Length) + " vs " + Number(right.Length) + " bytes";
         return index < shared
-            ? text + ", first difference at byte " + Number(index) + ": 0x" + left[index].ToString("X2", CultureInfo.InvariantCulture) +
-              " vs 0x" + right[index].ToString("X2", CultureInfo.InvariantCulture)
+            ? text +
+              ", first difference at byte " +
+              Number(index) +
+              ": 0x" +
+              left[index].ToString("X2", CultureInfo.InvariantCulture) +
+              " vs 0x" +
+              right[index].ToString("X2", CultureInfo.InvariantCulture)
             : text;
     }
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     private static string Hex(ulong value) => "0x" + value.ToString("X16", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    ///     Which object a field belongs to, for the levels that match items by identity.
+    /// </summary>
+    private enum Scope
+    {
+        Other,
+        World,
+        Simulation,
+        Grid,
+        Chunk,
+        MixturePool,
+        SolverState
+    }
 
     private readonly record struct SolverArray(string Key, string TypeName, int Length, StateTraceValue Values);
 }

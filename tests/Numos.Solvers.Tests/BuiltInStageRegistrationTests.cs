@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Reflection;
 using System.Runtime.Loader;
 using Numos.API;
@@ -32,6 +33,7 @@ public sealed class BuiltInStageRegistrationTests
             Assert.That(
                 exception.InnerException!.Message,
                 Does.Contain("default solver layout").And.Contain("NumosModule.EnsureRegistered()"));
+
             Assert.That(
                 context.Assemblies.Select(static assembly => assembly.GetName().Name),
                 Does.Not.Contain("Numos.Solvers"));
@@ -65,9 +67,10 @@ public sealed class BuiltInStageRegistrationTests
             Type worldType = api.GetType(typeof(AtmosWorld).FullName!, throwOnError: true)!;
             using var world = (IDisposable)Activator.CreateInstance(worldType)!;
             object solversPipeline = worldType.GetProperty(nameof(AtmosWorld.Solvers))!.GetValue(world)!;
-            var steps = (System.Collections.IEnumerable)solversPipeline.GetType()
+            var steps = (IEnumerable)solversPipeline.GetType()
                 .GetProperty(nameof(AtmosWorldSolverPipeline.Steps))!
                 .GetValue(solversPipeline)!;
+
             string[] names = steps.Cast<object>()
                 .Select(static step => (string)step.GetType().GetProperty(nameof(AtmosWorldSolverStep.Name))!.GetValue(step)!)
                 .ToArray();

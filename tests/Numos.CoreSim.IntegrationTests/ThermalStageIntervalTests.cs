@@ -135,6 +135,7 @@ public sealed class ThermalStageIntervalTests
                 LiquidId = 12
             }
         ];
+
         config.WithPhaseChange(0, 200f, AtmosPhysicalConstants.MolarGasConstant * 200f + 10f);
 
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1, TickRate);

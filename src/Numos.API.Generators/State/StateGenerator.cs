@@ -211,14 +211,14 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     {
         if (declaration.ParameterList is { } parameters)
         {
-            foreach (ParameterSyntax parameter in parameters.Parameters)
+            foreach (var parameter in parameters.Parameters)
             {
                 if (HasMarkName(parameter.AttributeLists))
                     return true;
             }
         }
 
-        foreach (MemberDeclarationSyntax member in declaration.Members)
+        foreach (var member in declaration.Members)
         {
             if (member is FieldDeclarationSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax &&
                 HasMarkName(member.AttributeLists))
@@ -237,7 +237,9 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         return HasMarkedMemberSyntax(declaration) ||
                HasAttributeName(
                    declaration.AttributeLists,
-                   static name => name is "SimulationComponent" or "SimulationComponentAttribute" or "GasComponent"
+                   static name => name is "SimulationComponent"
+                       or "SimulationComponentAttribute"
+                       or "GasComponent"
                        or "GasComponentAttribute");
     }
 
@@ -250,16 +252,16 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
     private static bool HasAttributeName(SyntaxList<AttributeListSyntax> lists, Func<string, bool> match)
     {
-        foreach (AttributeListSyntax list in lists)
+        foreach (var list in lists)
         {
-            foreach (AttributeSyntax attribute in list.Attributes)
+            foreach (var attribute in list.Attributes)
             {
                 string name = attribute.Name switch
                 {
                     QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
                     AliasQualifiedNameSyntax alias => alias.Name.Identifier.ValueText,
                     SimpleNameSyntax simple => simple.Identifier.ValueText,
-                    _ => "",
+                    _ => ""
                 };
 
                 if (match(name))
@@ -293,12 +295,12 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
         bool hasState = StateSymbols.HasSerializedMembers(type);
         bool hasScratch = StateSymbols.HasScratchMembers(type);
-        AttributeData? componentAttribute = type.FindAttribute(SimulationComponentMetadataName);
-        AttributeData? gasAttribute = type.FindAttribute(GasComponentMetadataName);
+        var componentAttribute = type.FindAttribute(SimulationComponentMetadataName);
+        var gasAttribute = type.FindAttribute(GasComponentMetadataName);
         if (!hasState && !hasScratch && componentAttribute is null && gasAttribute is null && !(derives && isClassSolver))
             return null;
 
-        LocationInfo? typeLocation = LocationInfo.From(syntax.Identifier.GetLocation());
+        var typeLocation = LocationInfo.From(syntax.Identifier.GetLocation());
         string typeDisplayName = type.ToDisplayString();
         var diagnostics = new List<DiagnosticInfo>();
         var ids = new Dictionary<int, string>();
@@ -310,7 +312,12 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         if (componentAttribute is not null)
         {
             componentKey = ReadAttributeKey(
-                componentAttribute, StateDiagnostics.BlankComponentKey, typeDisplayName, typeLocation, diagnostics);
+                componentAttribute,
+                StateDiagnostics.BlankComponentKey,
+                typeDisplayName,
+                typeLocation,
+                diagnostics);
+
             if (componentKey is null)
                 canGenerate = false;
 
@@ -336,14 +343,19 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         if (!hasState && !isClassSolver)
         {
             // Nothing else would be generated, so the type-level rules below have nothing to say.
-            foreach (ISymbol member in type.GetMembers())
+            foreach (var member in type.GetMembers())
             {
-                LocationInfo? location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
+                var location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
                 if (!StateSymbols.ReportUnsupportedMark(member, typeDisplayName, location, diagnostics) &&
-                    member is IFieldSymbol or IPropertySymbol && StateSymbols.IsScratch(member))
+                    member is IFieldSymbol or IPropertySymbol &&
+                    StateSymbols.IsScratch(member))
                 {
                     ScratchMember.ReportMisplaced(
-                        member, StateSymbols.FindSerialize(member), typeDisplayName + "." + member.Name, location, diagnostics);
+                        member,
+                        StateSymbols.FindSerialize(member),
+                        typeDisplayName + "." + member.Name,
+                        location,
+                        diagnostics);
                 }
             }
 
@@ -363,12 +375,22 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             // A solver that marks nothing and whose own plain base classes mark nothing inherits every generated member.
             if (!ownState && !hasScratch && !isComponent && !chain.LevelsHaveContent)
             {
-                ScanMembers(type, typeDisplayName, typeLocation, true, true, context.SemanticModel, ids, diagnostics, cancellationToken);
+                ScanMembers(
+                    type,
+                    typeDisplayName,
+                    typeLocation,
+                    true,
+                    true,
+                    context.SemanticModel,
+                    ids,
+                    diagnostics,
+                    cancellationToken);
+
                 return Skipped(type, diagnostics, chain.ToDeclaration());
             }
         }
 
-        StateChainDeclaration? chainDeclaration = chain?.ToDeclaration();
+        var chainDeclaration = chain?.ToDeclaration();
 
         // When a solver has no marked members, it gets code because of the marks of a base class, so the message names
         // that class.
@@ -392,7 +414,10 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         {
             diagnostics.Add(
                 DiagnosticInfo.Create(
-                    StateDiagnostics.DerivedClass, typeLocation, typeDisplayName, type.BaseType!.ToDisplayString(),
+                    StateDiagnostics.DerivedClass,
+                    typeLocation,
+                    typeDisplayName,
+                    type.BaseType!.ToDisplayString(),
                     StateDiagnostics.DerivedDataTypeReason));
 
             canGenerate = false;
@@ -419,22 +444,24 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         // Numos never builds a type restored in place from data, so its collections can be mutable. A restore refills
         // them. A configuration keeps the read-only rule, because its snapshot must be immutable.
         bool restoresInPlace = inPlace && !isSolverConfiguration;
-        ChainAbove above = chain?.Above ?? new ChainAbove();
+        var above = chain?.Above ?? new ChainAbove();
 
         // A sealed type whose base classes have no hooks keeps everything inline. Any other type restored in place
         // shares the work with its base and derived classes through the hooks.
-        StateHookKind stateHook = restoresInPlace
+        var stateHook = restoresInPlace
             ? HookKind(above.StateHooks, ownState, !type.IsSealed && (ownState || isComponent))
             : StateHookKind.None;
 
-        StateHookKind scratchHook = restoresInPlace
+        var scratchHook = restoresInPlace
             ? HookKind(above.ScratchHooks, hasScratch, !type.IsSealed && hasScratch)
             : StateHookKind.None;
 
         bool chainState = hasState || above.StateHooks;
         bool chainScratch = hasScratch || above.ScratchHooks;
         IEnumerable<string> owned = OwnedMemberNames(
-                isSolverConfiguration, chainState && (isWorldSolver || isComponent), chainScratch && inPlace)
+                isSolverConfiguration,
+                chainState && (isWorldSolver || isComponent),
+                chainScratch && inPlace)
             .Concat(HookNames(stateHook, scratchHook));
 
         if (!ReportHandWritten(type, owned, typeDisplayName, typeLocation, diagnostics))
@@ -444,8 +471,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         string? stateKey = gasKey;
         if (!isGasComponent)
         {
-            stateKey = ReadConstantKey(type, context.SemanticModel, cancellationToken, out IPropertySymbol? keyProperty);
-            LocationInfo? keyLocation = LocationInfo.From(keyProperty?.Locations.FirstOrDefault()) ?? typeLocation;
+            stateKey = ReadConstantKey(type, context.SemanticModel, cancellationToken, out var keyProperty);
+            var keyLocation = LocationInfo.From(keyProperty?.Locations.FirstOrDefault()) ?? typeLocation;
             if (stateKey is not null && string.IsNullOrWhiteSpace(stateKey))
             {
                 diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.BlankKey, keyLocation, typeDisplayName));
@@ -459,14 +486,21 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             }
         }
 
-        MemberScan scan = ScanMembers(
-            type, typeDisplayName, typeLocation, inPlace, restoresInPlace, context.SemanticModel, ids, diagnostics,
+        var scan = ScanMembers(
+            type,
+            typeDisplayName,
+            typeLocation,
+            inPlace,
+            restoresInPlace,
+            context.SemanticModel,
+            ids,
+            diagnostics,
             cancellationToken);
 
         if (scan.Failed)
             canGenerate = false;
 
-        SnapshotKind snapshot = SnapshotKind.None;
+        var snapshot = SnapshotKind.None;
         if (isSolverConfiguration && FindMethod(type, "CreateSnapshot") is null)
             snapshot = scan.Immutable ? SnapshotKind.Self : SnapshotKind.Copy;
 
@@ -476,7 +510,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             if (IsReachableFromAssembly(type))
             {
                 registration = new SolverConfigurationRegistration(
-                    type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), CanCreateFromAssembly(type));
+                    type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
+                    CanCreateFromAssembly(type));
             }
             else
             {
@@ -484,7 +519,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             }
         }
 
-        StateHooksModel? hooks = stateHook == StateHookKind.None
+        var hooks = stateHook == StateHookKind.None
             ? null
             : new StateHooksModel(
                 stateHook,
@@ -510,9 +545,8 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
         // A type that inherits the scratch hook still implements the interface when no base class does.
         bool implementsScratch = chainScratch && !above.ScratchTarget;
-        ScratchTypeModel? scratch = scan.Resets.Count > 0 || (scratchHook == StateHookKind.Inherit && implementsScratch)
-            ? new ScratchTypeModel(
-                PartialTypeModel.From(type), scan.Resets.ToEquatableArray(), scratchHook, implementsScratch)
+        var scratch = scan.Resets.Count > 0 || scratchHook == StateHookKind.Inherit && implementsScratch
+            ? new ScratchTypeModel(PartialTypeModel.From(type), scan.Resets.ToEquatableArray(), scratchHook, implementsScratch)
             : null;
 
         // A restore in place does not use a constructor to build the type. The declaration does not include the
@@ -540,10 +574,11 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     private static IEnumerable<INamedTypeSymbol> WithLocalBases(INamedTypeSymbol type, bool chain)
     {
         yield return type;
+
         if (!chain)
             yield break;
 
-        for (INamedTypeSymbol? current = type.BaseType;
+        for (var current = type.BaseType;
              current is { SpecialType: not SpecialType.System_Object } && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty;
              current = current.BaseType)
         {
@@ -558,7 +593,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     private static TypeDeclarationSyntax? FindSpeaker(INamedTypeSymbol type, CancellationToken cancellationToken)
     {
         TypeDeclarationSyntax? derived = null;
-        foreach (SyntaxReference reference in type.DeclaringSyntaxReferences)
+        foreach (var reference in type.DeclaringSyntaxReferences)
         {
             if (reference.GetSyntax(cancellationToken) is not TypeDeclarationSyntax candidate)
                 continue;
@@ -594,20 +629,26 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         CancellationToken cancellationToken)
     {
         var scan = new MemberScan();
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            LocationInfo? location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
+            var location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
             if (StateSymbols.ReportUnsupportedMark(member, typeDisplayName, location, diagnostics))
                 scan.Failed = true;
 
-            if (!StateSymbols.TryGetMember(type, member, out ITypeSymbol? memberType, out bool hasStorage))
+            if (!StateSymbols.TryGetMember(type, member, out var memberType, out bool hasStorage))
                 continue;
 
             if (StateSymbols.IsScratch(member))
             {
-                ScratchResetModel? reset = ScratchMember.TryParse(
-                    type, member, inPlace, location, semanticModel.Compilation, diagnostics, cancellationToken);
+                var reset = ScratchMember.TryParse(
+                    type,
+                    member,
+                    inPlace,
+                    location,
+                    semanticModel.Compilation,
+                    diagnostics,
+                    cancellationToken);
 
                 if (reset is null)
                     scan.Failed = true;
@@ -617,15 +658,22 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 continue;
             }
 
-            SerializedMember? parsed = SerializedMember.TryParse(
-                member, StateSymbols.FindSerialize(member), hasStorage, typeDisplayName, location, WireNameChecks.None,
-                inPlace, ids, diagnostics);
+            var parsed = SerializedMember.TryParse(
+                member,
+                StateSymbols.FindSerialize(member),
+                hasStorage,
+                typeDisplayName,
+                location,
+                WireNameChecks.None,
+                inPlace,
+                ids,
+                diagnostics);
 
             if (parsed is null)
                 continue;
 
-            ITypeSymbol? codec = parsed.Codec;
-            StateShape shape = StateShape.ForMember(memberType!, codec, restoresInPlace);
+            var codec = parsed.Codec;
+            var shape = StateShape.ForMember(memberType!, codec, restoresInPlace);
             bool refillable = restoresInPlace && RefillsWithoutAssigning(shape);
             if (inPlace && (!parsed.Settable || parsed.InitOnly) && !refillable)
             {
@@ -642,10 +690,10 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (codec is not null || (parsed.Settable && !parsed.InitOnly) || !Immutability.IsImmutable(memberType!))
+            if (codec is not null || parsed.Settable && !parsed.InitOnly || !Immutability.IsImmutable(memberType!))
                 scan.Immutable = false;
 
-            bool hostEditable = !parsed.Attribute.TryGetNamed("HostEditable", out TypedConstant editable) ||
+            bool hostEditable = !parsed.Attribute.TryGetNamed("HostEditable", out var editable) ||
                                 editable.Value is not false;
 
             if (!hostEditable && !restoresInPlace)
@@ -665,8 +713,18 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             }
 
             var field = new StateFieldModel(
-                parsed.Id, CodeWriter.Escape(member.Name), shape, member.Name, parsed.Settable, parsed.InitOnly, parsed.WireName,
-                hostEditable, shape.AliasName, scan.Fields.Count, StateSymbols.FindDescription(member), range);
+                parsed.Id,
+                CodeWriter.Escape(member.Name),
+                shape,
+                member.Name,
+                parsed.Settable,
+                parsed.InitOnly,
+                parsed.WireName,
+                hostEditable,
+                shape.AliasName,
+                scan.Fields.Count,
+                StateSymbols.FindDescription(member),
+                range);
 
             scan.Fields.Add(new StateFieldDeclaration(field, parsed.DisplayName, location));
         }
@@ -680,7 +738,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     /// </summary>
     private static bool IsNumber(StateShape shape)
     {
-        StateShape value = shape.Kind == StateShapeKind.NullableValue ? shape.Arguments[0] : shape;
+        var value = shape.Kind == StateShapeKind.NullableValue ? shape.Arguments[0] : shape;
         return value.Kind == StateShapeKind.Alias || value is { Kind: StateShapeKind.Primitive, Name: not "Boolean" };
     }
 
@@ -716,7 +774,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             return EquatableArray<DiagnosticInfo>.Empty;
         }
 
-        foreach (SyntaxReference reference in type.DeclaringSyntaxReferences)
+        foreach (var reference in type.DeclaringSyntaxReferences)
         {
             if (reference.GetSyntax(cancellationToken) is ClassDeclarationSyntax { BaseList: not null } candidate)
             {
@@ -727,19 +785,18 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             }
         }
 
-        LocationInfo? typeLocation = LocationInfo.From(syntax.Identifier.GetLocation());
+        var typeLocation = LocationInfo.From(syntax.Identifier.GetLocation());
         string typeDisplayName = type.ToDisplayString();
         var diagnostics = new List<DiagnosticInfo>();
         var ids = new Dictionary<int, string>();
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!StateSymbols.TryGetMember(type, member, out _, out bool hasStorage))
                 continue;
 
-            LocationInfo? location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
-            SerializedMember.TryParse(
-                member, null, hasStorage, typeDisplayName, location, WireNameChecks.None, true, ids, diagnostics);
+            var location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
+            SerializedMember.TryParse(member, null, hasStorage, typeDisplayName, location, WireNameChecks.None, true, ids, diagnostics);
         }
 
         return diagnostics.ToEquatableArray();
@@ -804,11 +861,14 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         out IPropertySymbol? keyProperty)
     {
         keyProperty = null;
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
-            if (member is not IPropertySymbol { IsStatic: false, IsIndexer: false, Type.SpecialType: SpecialType.System_String } property ||
+            if (member is not IPropertySymbol
+                {
+                    IsStatic: false, IsIndexer: false, Type.SpecialType: SpecialType.System_String
+                } property ||
                 property.IsImplicitlyDeclared ||
-                (property.Name != "Key" && !property.Name.EndsWith(".Key", StringComparison.Ordinal)))
+                property.Name != "Key" && !property.Name.EndsWith(".Key", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -817,15 +877,15 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             if (property.SetMethod is not null || type.HasBackingField(property))
                 return null;
 
-            foreach (SyntaxReference reference in property.DeclaringSyntaxReferences)
+            foreach (var reference in property.DeclaringSyntaxReferences)
             {
                 if (reference.GetSyntax(cancellationToken) is not PropertyDeclarationSyntax declaration)
                     continue;
 
-                ExpressionSyntax? expression = declaration.ExpressionBody?.Expression;
+                var expression = declaration.ExpressionBody?.Expression;
                 if (expression is null && declaration.AccessorList is { } accessors)
                 {
-                    foreach (AccessorDeclarationSyntax accessor in accessors.Accessors)
+                    foreach (var accessor in accessors.Accessors)
                     {
                         if (!accessor.IsKind(SyntaxKind.GetAccessorDeclaration))
                             continue;
@@ -843,7 +903,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 if (expression is null)
                     return null;
 
-                SemanticModel model = declaration.SyntaxTree == semanticModel.SyntaxTree
+                var model = declaration.SyntaxTree == semanticModel.SyntaxTree
                     ? semanticModel
                     : semanticModel.Compilation.GetSemanticModel(declaration.SyntaxTree);
 
@@ -862,7 +922,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     /// </summary>
     private static bool IsReachableFromAssembly(INamedTypeSymbol type)
     {
-        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        for (var current = type; current is not null; current = current.ContainingType)
         {
             if (!PartialSyntax.IsAccessibleFromNamespace(current.DeclaredAccessibility))
                 return false;
@@ -885,6 +945,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         IMethodSymbol[] reachable = type.InstanceConstructors
             .Where(static candidate => PartialSyntax.IsAccessibleFromNamespace(candidate.DeclaredAccessibility))
             .ToArray();
+
         IMethodSymbol[] parameterless = reachable.Where(static candidate => candidate.Parameters.Length == 0).ToArray();
         IMethodSymbol[] candidates = parameterless.Length > 0
             ? parameterless
@@ -896,14 +957,14 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         if (candidates.Length != 1)
             return false;
 
-        IMethodSymbol constructor = candidates[0];
+        var constructor = candidates[0];
 
         if (constructor.HasAttribute(SetsRequiredMembersMetadataName))
             return true;
 
-        for (INamedTypeSymbol? current = type; current is not null; current = current.BaseType)
+        for (var current = type; current is not null; current = current.BaseType)
         {
-            foreach (ISymbol member in current.GetMembers())
+            foreach (var member in current.GetMembers())
             {
                 if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
                     return false;
@@ -920,7 +981,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     private static EquatableArray<StateConstructorModel> Constructors(INamedTypeSymbol type)
     {
         var constructors = new List<StateConstructorModel>();
-        foreach (IMethodSymbol constructor in type.InstanceConstructors)
+        foreach (var constructor in type.InstanceConstructors)
         {
             if (type.IsRecord &&
                 constructor.Parameters.Length == 1 &&
@@ -954,7 +1015,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             double.NaN => "double.NaN",
             double.PositiveInfinity => "double.PositiveInfinity",
             double.NegativeInfinity => "double.NegativeInfinity",
-            _ => SymbolDisplay.FormatPrimitive(value, true, false) ?? "default",
+            _ => SymbolDisplay.FormatPrimitive(value, true, false) ?? "default"
         };
     }
 
@@ -995,7 +1056,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         List<(INamedTypeSymbol Type, bool IsPartial)> containing = PartialSyntax.GetContainingChain(type, syntax);
         for (int i = containing.Count - 1; i >= 0; i--)
         {
-            (INamedTypeSymbol current, bool isPartial) = containing[i];
+            (var current, bool isPartial) = containing[i];
             if (current.IsFileLocal)
             {
                 // A hint name for this type contains the mangled metadata name, and a generated partial declaration
@@ -1007,8 +1068,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
             if (!isPartial)
             {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(StateDiagnostics.TypeNotPartial, location, current.ToDisplayString(), markedBy));
+                diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.TypeNotPartial, location, current.ToDisplayString(), markedBy));
 
                 passed = false;
             }
@@ -1071,7 +1131,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
 
     private static ISymbol? FindMethod(INamedTypeSymbol type, string name)
     {
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             if (member.IsImplicitlyDeclared ||
                 member is not IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation })
@@ -1101,7 +1161,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         if (attribute.ConstructorArguments[0].Value is string key && key.Trim().Length > 0)
             return key;
 
-        LocationInfo? location = LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax()) ?? typeLocation;
+        var location = LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax()) ?? typeLocation;
         diagnostics.Add(DiagnosticInfo.Create(blankKey, location, typeDisplayName));
         return null;
     }
@@ -1117,8 +1177,11 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         List<DiagnosticInfo> diagnostics)
     {
         int before = diagnostics.Count;
-        void Report(string reason) =>
+
+        void Report(string reason)
+        {
             diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.GasComponentShape, typeLocation, typeDisplayName, reason));
+        }
 
         // C# has no ref record struct, so this check also rejects a ref struct, which a registry cannot store.
         if (type.TypeKind != TypeKind.Struct || !type.IsRecord)
@@ -1143,7 +1206,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         {
             StateShapeKind.Primitive or StateShapeKind.String or StateShapeKind.Enum or StateShapeKind.Int3 => true,
             StateShapeKind.NullableValue or StateShapeKind.NullableReference => IsGasComponentMember(shape.Arguments[0]),
-            _ => false,
+            _ => false
         };
     }
 
@@ -1188,8 +1251,11 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         LocationInfo? typeLocation, List<DiagnosticInfo> diagnostics)
     {
         int before = diagnostics.Count;
-        void Report(string reason) =>
+
+        void Report(string reason)
+        {
             diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.ComponentShape, typeLocation, typeDisplayName, reason));
+        }
 
         if (type.TypeKind != TypeKind.Class || type.IsRecord)
             Report("must be a class and not a record");
@@ -1217,7 +1283,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
     {
         var diagnostics = new List<DiagnosticInfo>(declaration.Diagnostics);
         var fields = new List<StateFieldModel>();
-        foreach (StateFieldDeclaration field in declaration.Fields)
+        foreach (var field in declaration.Fields)
         {
             if (field.Resolve(aliases, diagnostics, true) is not { } resolved)
                 continue;
@@ -1226,7 +1292,9 @@ public sealed partial class StateGenerator : IIncrementalGenerator
             {
                 diagnostics.Add(
                     DiagnosticInfo.Create(
-                        StateDiagnostics.GasComponentMemberType, field.Location, field.DisplayName,
+                        StateDiagnostics.GasComponentMemberType,
+                        field.Location,
+                        field.DisplayName,
                         resolved.Shape.DescribeDeclared()));
             }
 
@@ -1237,15 +1305,15 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         // stops this type from generating.
         var chainEntries = new List<SchemaEntry>();
         var chainFields = new List<StateFieldModel>();
-        EquatableArray<StateLevelOutput> levels = EquatableArray<StateLevelOutput>.Empty;
-        EquatableArray<DiagnosticInfo> levelDiagnostics = EquatableArray<DiagnosticInfo>.Empty;
+        var levels = EquatableArray<StateLevelOutput>.Empty;
+        var levelDiagnostics = EquatableArray<DiagnosticInfo>.Empty;
         bool chainResolved = true;
         if (declaration.Chain is { } chain)
         {
             chainResolved = ResolveLevels(chain, aliases, out levels, out levelDiagnostics);
             chainEntries.AddRange(chain.MetadataSchema);
             var ignored = new List<DiagnosticInfo>();
-            foreach (StateFieldDeclaration field in chain.ChainFields)
+            foreach (var field in chain.ChainFields)
             {
                 if (field.Resolve(aliases, ignored, true) is { } resolved)
                     chainFields.Add(resolved);
@@ -1261,24 +1329,25 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         // A solver with only scratch members has no state, so it gets no state interface and no checkpoint entry.
         if (!declaration.HasState)
         {
-            return new StateTypeResult(
-                null, declaration.Scratch, null, diagnostics.ToEquatableArray(), levels, levelDiagnostics);
+            return new StateTypeResult(null, declaration.Scratch, null, diagnostics.ToEquatableArray(), levels, levelDiagnostics);
         }
 
         // Only checked once the fields themselves are fine, so a bad field type isn't reported twice. A solver is
         // restored in place, so it needs no constructor the reader can call.
         string reason = "";
-        StateReadPlan? plan = declaration.Prototype.RestoresInPlace
+        var plan = declaration.Prototype.RestoresInPlace
             ? StateReadPlan.Empty
             : StateBinding.Bind(declaration.Constructors, fields, aliases, out reason);
 
         if (plan is null)
         {
-            diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.NoConstructor, declaration.Location, declaration.DisplayName, reason));
+            diagnostics.Add(
+                DiagnosticInfo.Create(StateDiagnostics.NoConstructor, declaration.Location, declaration.DisplayName, reason));
+
             return new StateTypeResult(null, null, null, diagnostics.ToEquatableArray(), levels, levelDiagnostics);
         }
 
-        StateTypeModel model = declaration.Prototype with { Fields = fields.ToEquatableArray(), Read = plan };
+        var model = declaration.Prototype with { Fields = fields.ToEquatableArray(), Read = plan };
         var graph = SchemaGraph.From(declaration.Nested, aliases);
         if (model.Hooks is { } hooks)
         {
@@ -1292,7 +1361,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 Hooks = hooks with { SchemaFields = hooks.EmitsSchemaFields ? SchemaFingerprints.Format(chainEntries) : "" },
                 Schema = hooks.EmitsSchemaFields || foldBase is not null
                     ? graph.FoldModel(chainEntries, shapes, foldBase)
-                    : graph.Model(chainEntries, shapes, null),
+                    : graph.Model(chainEntries, shapes, null)
             };
         }
         else
@@ -1303,12 +1372,17 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 Schema = graph.Model(
                     fields.Select(SchemaFingerprints.Entry),
                     fields.Select(static field => (field.Id, field.Shape)),
-                    model.RestoresInPlace ? null : model.TypeName),
+                    model.RestoresInPlace ? null : model.TypeName)
             };
         }
 
         return new StateTypeResult(
-            model, declaration.Scratch, declaration.Registration, diagnostics.ToEquatableArray(), levels, levelDiagnostics);
+            model,
+            declaration.Scratch,
+            declaration.Registration,
+            diagnostics.ToEquatableArray(),
+            levels,
+            levelDiagnostics);
     }
 
     /// <summary>
@@ -1326,18 +1400,19 @@ public sealed partial class StateGenerator : IIncrementalGenerator
         var reported = new List<DiagnosticInfo>(chain.LevelDiagnostics);
         var outputs = new List<StateLevelOutput>();
         bool resolved = true;
-        foreach (StateLevelDeclaration level in chain.Levels)
+        foreach (var level in chain.Levels)
         {
             int before = reported.Count;
             var fields = new List<StateFieldModel>();
-            foreach (StateFieldDeclaration field in level.Fields)
+            foreach (var field in level.Fields)
             {
                 if (field.Resolve(aliases, reported, true) is { } model)
                     fields.Add(model);
             }
 
             bool failed = !level.CanGenerate ||
-                          reported.Skip(before).Any(static diagnostic => diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
+                          reported.Skip(before).Any(static diagnostic =>
+                              diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error);
 
             if (failed)
             {
@@ -1345,7 +1420,7 @@ public sealed partial class StateGenerator : IIncrementalGenerator
                 continue;
             }
 
-            StateTypeModel? state = level.Prototype.Hooks is null ? null : level.Prototype with { Fields = fields.ToEquatableArray() };
+            var state = level.Prototype.Hooks is null ? null : level.Prototype with { Fields = fields.ToEquatableArray() };
             outputs.Add(new StateLevelOutput(state, level.Scratch));
         }
 

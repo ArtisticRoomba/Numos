@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 
 namespace Numos.API.Generators.Tests;
@@ -10,7 +11,7 @@ public sealed class ChunkComponentDiagnosticTests
     [TestCase("file partial struct Fire { [NumosSerialize] public float Exposure; }", "is file-local")]
     public void NotAPartialNonGenericStruct_Reports001(string declaration, string reason)
     {
-        Diagnostic diagnostic = AssertReports("NUMOSCOMPONENT001", DiagnosticSeverity.Error, Component(declaration));
+        var diagnostic = AssertReports("NUMOSCOMPONENT001", DiagnosticSeverity.Error, Component(declaration));
         Assert.That(diagnostic.GetMessage(), Does.Contain(reason));
     }
 
@@ -28,7 +29,7 @@ public sealed class ChunkComponentDiagnosticTests
                               }
                               """;
 
-        Diagnostic diagnostic = AssertReports("NUMOSCOMPONENT001", DiagnosticSeverity.Error, source);
+        var diagnostic = AssertReports("NUMOSCOMPONENT001", DiagnosticSeverity.Error, source);
         Assert.That(diagnostic.GetMessage(), Does.Contain("'Outer' is not partial"));
     }
 
@@ -64,8 +65,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void UnmarkedField_Reports004AndLeavesItOut()
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component("public partial struct Fire { [NumosSerialize] public float Exposure; public float Loose; }"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMPONENT004" }));
@@ -81,8 +82,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void MarkedFieldInitializer_Reports015AndStillGenerates(string declaration, string field)
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component("public partial struct Fire { public Fire() { } " + declaration + " }"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMPONENT015" }));
@@ -90,6 +91,7 @@ public sealed class ChunkComponentDiagnosticTests
         Assert.That(
             diagnostics[0].GetMessage(),
             Does.Contain("'" + field + "'").And.Contain("default value").And.Contain("remove the initializer"));
+
         Assert.That(diagnostics[0].Location.SourceTree!.GetText().ToString(diagnostics[0].Location.SourceSpan), Is.EqualTo(field));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
         Assert.That(GeneratorHarness.GeneratedSource(results[0], "Fire.ChunkComponent.g.cs"), Does.Contain(field));
@@ -100,8 +102,9 @@ public sealed class ChunkComponentDiagnosticTests
     {
         GeneratorHarness.RunComponents(
             out _,
-            out var diagnostics,
-            sources: Component("public partial struct Fire { public Fire() { Exposure = 1f; } [NumosSerialize] public float Exposure; }"));
+            out ImmutableArray<Diagnostic> diagnostics,
+            sources: Component(
+                "public partial struct Fire { public Fire() { Exposure = 1f; } [NumosSerialize] public float Exposure; }"));
 
         Assert.That(diagnostics, Is.Empty);
     }
@@ -110,8 +113,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void StaticAndConstantMembersWithoutMarks_ReportNothing()
     {
         GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component(
                 "public partial struct Fire { [NumosSerialize] public float Exposure; public static int Shared; " +
                 "public const int Limit = 3; public float Twice => Exposure * 2; }"));
@@ -130,7 +133,7 @@ public sealed class ChunkComponentDiagnosticTests
     [TestCase("[NumosSerialize(Count = \"Other\")] public float Exposure;", "NumosSerialize.Count")]
     public void WrongMarkOrMarkedNonField_Reports005(string member, string reason)
     {
-        Diagnostic diagnostic = AssertReports(
+        var diagnostic = AssertReports(
             "NUMOSCOMPONENT005",
             DiagnosticSeverity.Error,
             Component("public partial struct Fire { [NumosScratch] public float Heat; " + member + " }"));
@@ -145,7 +148,7 @@ public sealed class ChunkComponentDiagnosticTests
     [TestCase("string")]
     public void SavedFieldWithUnportableOrManagedType_Reports006(string type)
     {
-        Diagnostic diagnostic = AssertReports(
+        var diagnostic = AssertReports(
             "NUMOSCOMPONENT006",
             DiagnosticSeverity.Error,
             Component($"public partial struct Fire {{ [NumosSerialize] public {type} Exposure; }}"));
@@ -162,12 +165,12 @@ public sealed class ChunkComponentDiagnosticTests
     public void SavedFieldWithPortableType_ReportsNothing(string type)
     {
         GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources:
             [
                 "public enum Mode : short { None }",
-                .. Component($"public partial struct Fire {{ [NumosSerialize] public {type} Exposure; }}"),
+                .. Component($"public partial struct Fire {{ [NumosSerialize] public {type} Exposure; }}")
             ]);
 
         Assert.That(diagnostics, Is.Empty);
@@ -178,8 +181,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void ScratchFieldWithUnmanagedStruct_ReportsNothing()
     {
         GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component("public partial struct Fire { [NumosScratch] public System.Numerics.Vector2 Flow; }"));
 
         Assert.That(diagnostics, Is.Empty);
@@ -203,7 +206,7 @@ public sealed class ChunkComponentDiagnosticTests
         // entry for the alias, the field is not unmanaged and not portable.
         GeneratorHarness.RunComponentsWithCatalog(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             catalog,
             sources: Component(
                 "public partial struct Fire { [NumosSerialize] public Kelvin Saved; [NumosScratch] public Kelvin Heat; }"));
@@ -218,7 +221,7 @@ public sealed class ChunkComponentDiagnosticTests
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponentsWithCatalog(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             "temperature | Kelvin | global::System.Single | temperature=1",
             sources: Component(
                 "public partial struct Fire { [NumosSerialize] public Kelvin Saved; [NumosScratch] public Kelvin Heat; }"));
@@ -236,7 +239,7 @@ public sealed class ChunkComponentDiagnosticTests
         // With the catalog, Kelvin is a float, so the second field agrees with the first and is not an error.
         GeneratorHarness.RunComponentsWithCatalog(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             "temperature | Kelvin | global::System.Single | temperature=1",
             sources:
             [
@@ -247,7 +250,7 @@ public sealed class ChunkComponentDiagnosticTests
 
                 [ChunkComponent("tests/fire")]
                 public partial struct Twin { [NumosSerialize] public float Heat; }
-                """,
+                """
             ]);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK012" }));
@@ -267,8 +270,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void ZeroPerChunkLength_IsAllowed()
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component("public partial struct Fire { [NumosSerialize, PerChunk(Length = 0)] public int Count; }"));
 
         Assert.That(diagnostics, Is.Empty);
@@ -295,8 +298,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void AccessorNamedLikeViewMember_Reports010(string name, string collision)
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component(
                 "public partial struct Fire { [NumosSerialize] public float Exposure; }",
                 arguments: $", AccessorName = \"{name}\""));
@@ -324,7 +327,7 @@ public sealed class ChunkComponentDiagnosticTests
                               public partial struct Second { [NumosSerialize] public float B; }
                               """;
 
-        GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        GeneratorHarness.RunComponents(out var output, out ImmutableArray<Diagnostic> diagnostics, sources: [source]);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMPONENT010" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'Second'").And.Contain("'First'"));
@@ -334,7 +337,7 @@ public sealed class ChunkComponentDiagnosticTests
     [Test]
     public void TwoFieldsWithOneWireName_Report011()
     {
-        Diagnostic diagnostic = AssertReports(
+        var diagnostic = AssertReports(
             "NUMOSCOMPONENT011",
             DiagnosticSeverity.Error,
             Component(
@@ -360,8 +363,8 @@ public sealed class ChunkComponentDiagnosticTests
     public void MemberNamedLikeAGeneratedType_Reports014(string member, string name)
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component("public partial struct Fire { [NumosSerialize] public float Exposure; " + member + " }"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMPONENT014" }));
@@ -388,12 +391,12 @@ public sealed class ChunkComponentDiagnosticTests
     public void PresenceKeyDeclaredElsewhere_Reports016(string other, string otherName)
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources:
             [
                 Component("public partial struct Fire { [NumosScratch] public float Heat; }")[0],
-                "using Numos.API;\nusing Numos.CoreSim.State;\n\n" + other,
+                "using Numos.API;\nusing Numos.CoreSim.State;\n\n" + other
             ]);
 
         Diagnostic[] matching = diagnostics.Where(static d => d.Id == "NUMOSCOMPONENT016").ToArray();
@@ -418,17 +421,18 @@ public sealed class ChunkComponentDiagnosticTests
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources:
             [
-                Component("public partial struct Fire { [NumosScratch] public float Heat; [NumosSerialize] public float Exposure; }")[0],
+                Component(
+                    "public partial struct Fire { [NumosScratch] public float Heat; [NumosSerialize] public float Exposure; }")[0],
                 """
                 using Numos.API;
                 using Numos.CoreSim.State;
 
                 [ChunkComponent("tests")]
                 public partial struct Other { [NumosSerialize("fire#present"), PerChunk] public byte Flag; }
-                """,
+                """
             ]);
 
         Assert.That(diagnostics, Is.Empty);
@@ -450,7 +454,7 @@ public sealed class ChunkComponentDiagnosticTests
                               public partial struct Fine { [NumosSerialize] public float Value; }
                               """;
 
-        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out Compilation output, out _, sources: [source]);
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out var output, out _, sources: [source]);
 
         string[] hints = results[0].GeneratedSources.Select(static generated => generated.HintName).ToArray();
         Assert.That(hints, Does.Contain("Fine.ChunkComponent.g.cs"));
@@ -463,8 +467,8 @@ public sealed class ChunkComponentDiagnosticTests
     {
         // [NumosScratch] outside a class solver is NUMOSSTATE036, but a component field is the other legal place.
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: Component(
                 "public partial struct Fire { [NumosScratch] public float Heat; [NumosSerialize] public float Exposure; " +
                 "[NumosIgnore] public float Ignored; }"));
@@ -484,13 +488,13 @@ public sealed class ChunkComponentDiagnosticTests
 
               [ChunkComponent({{key}}{{arguments}})]
               {{declaration}}
-              """,
+              """
         ];
     }
 
     private static Diagnostic AssertReports(string id, DiagnosticSeverity severity, params string[] sources)
     {
-        GeneratorHarness.RunComponents(out _, out var diagnostics, sources: sources);
+        GeneratorHarness.RunComponents(out _, out ImmutableArray<Diagnostic> diagnostics, sources: sources);
 
         Diagnostic[] matching = diagnostics.Where(diagnostic => diagnostic.Id == id).ToArray();
         Assert.That(matching, Has.Length.EqualTo(1), string.Join("\n", diagnostics));

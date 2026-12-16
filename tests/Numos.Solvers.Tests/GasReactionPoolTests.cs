@@ -1,7 +1,7 @@
 using Numos.API;
+using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
 using Numos.Solvers.GasReactions;
 
 namespace Numos.Solvers.Tests;
@@ -59,13 +59,13 @@ public sealed class GasReactionPoolTests
             true);
 
         var config = new AtmosConfig
-        {
-            GasRegistry = [hydrogen, oxygen, nitrogen, water]
-        }
+            {
+                GasRegistry = [hydrogen, oxygen, nitrogen, water]
+            }
             .WithTransport(0, 0.02f, 0.168f)
-            .WithPhaseChange(0, 20.4f, 904f, condensation: false)
+            .WithPhaseChange(0, 20.4f, 904f, false)
             .WithTransport(1, 0.02f, 0.024f)
-            .WithPhaseChange(1, 90.2f, 6_820f, condensation: false)
+            .WithPhaseChange(1, 90.2f, 6_820f, false)
             .WithTransport(2, 0.02f, 0.024f)
             .WithTransport(3, 0.02f, 0.0245f)
             .WithPhaseChange(3, 373.15f, 40_657f);
@@ -117,14 +117,15 @@ public sealed class GasReactionPoolTests
         {
             for (int index = 0; index < _mixtures.Length; index++)
             {
-                AtmosCellRef cell = _mixtures[index].CellRef;
-                Assert.That(context.GasMixtures.TryGetPage(cell, out AtmosSolverGasMixturePage page), Is.True);
+                var cell = _mixtures[index].CellRef;
+                Assert.That(context.GasMixtures.TryGetPage(cell, out var page), Is.True);
                 ushort voxel = cell.LocalVoxelIndex;
-                Percent[index] = page.TryGet(ReactionIgnition.Fields.Percent, out var percents) ? percents[voxel] : 0f;
+                Percent[index] = page.TryGet(ReactionIgnition.Fields.Percent, out FlatArray<Single> percents) ? percents[voxel] : 0f;
                 IgnitedTemperature[index] =
-                    page.TryGet(ReactionIgnition.Fields.IgnitedVolumeTemperature, out var temperatures)
+                    page.TryGet(ReactionIgnition.Fields.IgnitedVolumeTemperature, out FlatArray<Single> temperatures)
                         ? temperatures[voxel]
                         : 0f;
+
                 Pressure[index] = page.Pressure[voxel];
                 HeatCapacity[index] = page.HeatCapacity[voxel];
             }
@@ -134,7 +135,7 @@ public sealed class GasReactionPoolTests
     [Test]
     public void Tick_WithNoConfigurationDoesNothing()
     {
-        using var world = CreateWorld(CreateConfig(reactions: false));
+        using var world = CreateWorld(CreateConfig(false));
         using var cell = world.CreateGasMixture(1f, 300f);
         for (int tick = 1; tick <= 4; tick++)
             Assert.That(() => world.Tick(), Throws.Nothing);
@@ -189,8 +190,8 @@ public sealed class GasReactionPoolTests
     {
         AssertMatchesIsolatedVoxel(
             [(Hydrogen, 20f, 1500f), (Oxygen, 10f, 1500f), (Nitrogen, 2f, 1500f)],
-            ticks: 50,
-            expectIgnition: true);
+            50,
+            true);
     }
 
     [Test]
@@ -198,8 +199,8 @@ public sealed class GasReactionPoolTests
     {
         AssertMatchesIsolatedVoxel(
             [(Hydrogen, 1f, 900f), (Oxygen, 30f, 900f), (Water, 3f, 900f)],
-            ticks: 50,
-            expectIgnition: null);
+            50,
+            null);
     }
 
     /// <summary>
@@ -219,7 +220,7 @@ public sealed class GasReactionPoolTests
 
         using var cell = world.CreateGasMixture(world.Config.VoxelVolume, mixture[0].Temperature);
         var voxelMixture = simulation.GetVoxelGasMixture(chunk, voxel);
-        foreach (var (gasId, moles, temperature) in mixture)
+        foreach ((int gasId, float moles, float temperature) in mixture)
         {
             voxelMixture.AddGas(gasId, moles, temperature);
             cell.AddGas(gasId, moles, temperature);
@@ -242,8 +243,11 @@ public sealed class GasReactionPoolTests
             }
 
             Assert.That(cell.Temperature, Is.EqualTo(voxelState.Temperature), $"temperature, {at}");
-            Assert.That(probe.Percent[0], Is.EqualTo(ReadVoxel(simulation, chunk, ReactionIgnition.Fields.Percent, voxel)),
+            Assert.That(
+                probe.Percent[0],
+                Is.EqualTo(ReadVoxel(simulation, chunk, ReactionIgnition.Fields.Percent, voxel)),
                 $"ignition percent, {at}");
+
             Assert.That(
                 probe.IgnitedTemperature[0],
                 Is.EqualTo(ReadVoxel(simulation, chunk, ReactionIgnition.Fields.IgnitedVolumeTemperature, voxel)),
@@ -261,13 +265,13 @@ public sealed class GasReactionPoolTests
     private static float ReadVoxel(
         AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field, ushort voxel)
     {
-        return simulation.TryGetChunkField(chunk, field, out var values) ? values[voxel] : 0f;
+        return simulation.TryGetChunkField(chunk, field, out ReadOnlyFlatArray<float> values) ? values[voxel] : 0f;
     }
 
     [Test]
     public void Tick_KeepsTheCachesInSyncWithTheMoles()
     {
-        AtmosConfig config = CreateConfig();
+        var config = CreateConfig();
         using var world = CreateWorld(config);
         using var cell = world.CreateGasMixture(1f, 1500f);
         cell.AddGas(Hydrogen, 20f, 1500f);

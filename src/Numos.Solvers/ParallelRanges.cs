@@ -1,6 +1,5 @@
 using Numos.API;
 
-
 namespace Numos.Solvers;
 
 /// <summary>

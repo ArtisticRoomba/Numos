@@ -29,7 +29,8 @@ public sealed class ReplaySimulationNamesSectionTests
             [Cargo] = "",
         };
 
-        var restored = NumosWorldReplaySerializer.Deserialize(new MemoryStream(Serialize(Document() with { SimulationNames = expected })));
+        var restored =
+            NumosWorldReplaySerializer.Deserialize(new MemoryStream(Serialize(Document() with { SimulationNames = expected })));
 
         Assert.That(restored.SimulationNames, Is.Not.Null);
         Assert.That(restored.SimulationNames, Has.Count.EqualTo(expected.Count));
@@ -40,7 +41,11 @@ public sealed class ReplaySimulationNamesSectionTests
     [Test]
     public void RoundTrip_ThroughANonSeekableDestination_MatchesTheSeekableBytes()
     {
-        var document = Document() with { SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "Deck", [Cargo] = "Cargo" } };
+        var document = Document() with
+        {
+            SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "Deck", [Cargo] = "Cargo" }
+        };
+
         using var inner = new MemoryStream();
         NumosWorldReplaySerializer.Serialize(new NonSeekableStream(inner), document);
 
@@ -78,7 +83,9 @@ public sealed class ReplaySimulationNamesSectionTests
             // A reader that does not know section 5 ignores it, because the serializer does not set the required flag.
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(named.AsSpan(plain.Length)), Is.EqualTo((ushort)5));
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(named.AsSpan(plain.Length + 2)), Is.Zero);
-            Assert.That(BinaryPrimitives.ReadUInt64LittleEndian(named.AsSpan(plain.Length + 4)), Is.EqualTo((ulong)(named.Length - plain.Length - 12)));
+            Assert.That(
+                BinaryPrimitives.ReadUInt64LittleEndian(named.AsSpan(plain.Length + 4)),
+                Is.EqualTo((ulong)(named.Length - plain.Length - 12)));
         });
     }
 
@@ -86,15 +93,17 @@ public sealed class ReplaySimulationNamesSectionTests
     public void Entries_AreWrittenInAscendingIdOrderWhateverTheEnumerationOrder()
     {
         var document = Document();
-        byte[] ascending = Serialize(document with
-        {
-            SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "a", [DeckReused] = "b", [Cargo] = "c" },
-        });
+        byte[] ascending = Serialize(
+            document with
+            {
+                SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "a", [DeckReused] = "b", [Cargo] = "c" },
+            });
 
-        byte[] descending = Serialize(document with
-        {
-            SimulationNames = new Dictionary<AtmosSimulationId, string> { [Cargo] = "c", [DeckReused] = "b", [Deck] = "a" },
-        });
+        byte[] descending = Serialize(
+            document with
+            {
+                SimulationNames = new Dictionary<AtmosSimulationId, string> { [Cargo] = "c", [DeckReused] = "b", [Deck] = "a" },
+            });
 
         Assert.That(descending, Is.EqualTo(ascending));
     }
@@ -147,12 +156,15 @@ public sealed class ReplaySimulationNamesSectionTests
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(unsorted)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("ascending"));
+
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(duplicate)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("ascending"));
+
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(generationZero)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("invalid simulation id"));
+
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(negativeIndex)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("invalid simulation id"));
@@ -176,6 +188,7 @@ public sealed class ReplaySimulationNamesSectionTests
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(tooMany)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("simulation name count"));
+
             Assert.That(
                 () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(tooFew)),
                 Throws.TypeOf<InvalidDataException>().With.Message.Contains("trailing data"));
@@ -187,7 +200,8 @@ public sealed class ReplaySimulationNamesSectionTests
     {
         var options = new NumosReplayReadOptions { MaxStringBytes = 64 };
         byte[] plain = Serialize(Document());
-        byte[] named = Serialize(Document() with { SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = new string('x', 100) } });
+        byte[] named = Serialize(
+            Document() with { SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = new string('x', 100) } });
 
         Assert.Multiple(() =>
         {
@@ -225,7 +239,10 @@ public sealed class ReplaySimulationNamesSectionTests
         foreach (var key in cases)
         {
             using var stream = new MemoryStream();
-            var named = document with { SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "Deck", [key] = "Bad" } };
+            var named = document with
+            {
+                SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "Deck", [key] = "Bad" }
+            };
 
             Assert.That(() => NumosWorldReplaySerializer.Serialize(stream, named), Throws.ArgumentException, key.ToString());
             Assert.That(stream.Length, Is.Zero, key.ToString());

@@ -229,7 +229,7 @@ public static class NumosLayouts
         Justification = "A host that calls NumosModule.EnsureRegistered() needs the default layout before it creates a world.")]
     internal static void RegisterLayouts()
     {
-        AtmosSolverLayoutCatalog.Register(Euler, isDefault: AtmosSolverLayoutCatalog.Default is null);
+        AtmosSolverLayoutCatalog.Register(Euler, AtmosSolverLayoutCatalog.Default is null);
         AtmosSolverLayoutCatalog.Register(Legacy);
     }
 }

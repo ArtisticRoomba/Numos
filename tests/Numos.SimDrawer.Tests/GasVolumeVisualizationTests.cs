@@ -18,12 +18,14 @@ public sealed class GasVolumeVisualizationTests
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.GasVolume),
                 Is.EqualTo(AtmosChunkSnapshotFields.VoxelClassification | AtmosChunkSnapshotFields.OccupiedVolume));
+
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.Density),
                 Is.EqualTo(
                     AtmosChunkSnapshotFields.VoxelClassification |
                     AtmosChunkSnapshotFields.Gases |
                     AtmosChunkSnapshotFields.OccupiedVolume));
+
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.Temperature) &
                 AtmosChunkSnapshotFields.OccupiedVolume,

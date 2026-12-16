@@ -21,7 +21,7 @@ internal static class SolverCommandEmitter
         writer.OpenNamespace(model.Type);
         writer.OpenTypeChain(model.Type, model.Hook.IsOverride ? "" : " : " + CommandsInterface);
 
-        foreach (SolverCommandModel command in model.Commands)
+        foreach (var command in model.Commands)
         {
             EmitCommand(writer, command);
             writer.Line();
@@ -36,6 +36,7 @@ internal static class SolverCommandEmitter
             "RegisterCommandNames",
             "Replay errors print command names, which must be registered before any replay runs.",
             model.Commands.Select(static command => command.WireName).ToArray());
+
         return writer.ToString();
     }
 
@@ -60,7 +61,8 @@ internal static class SolverCommandEmitter
     {
         string modifiers = command.Modifiers.Length == 0 ? "" : command.Modifiers + " ";
         string parameters = string.Join(
-            ", ", command.Parameters.Select(static parameter => parameter.DeclaredType + " " + parameter.Name));
+            ", ",
+            command.Parameters.Select(static parameter => parameter.DeclaredType + " " + parameter.Name));
 
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line(modifiers + "partial void " + command.MethodName + "(" + parameters + ")");
@@ -71,7 +73,7 @@ internal static class SolverCommandEmitter
         writer.Open();
         writer.Line("var __numosSink = new " + Advanced + "StateBinarySink();");
         writer.Line("__numosSink.BeginObject();");
-        foreach (SolverCommandParameterModel parameter in command.Parameters.OrderBy(static parameter => parameter.Id))
+        foreach (var parameter in command.Parameters.OrderBy(static parameter => parameter.Id))
         {
             writer.Line("__numosSink.BeginField(" + parameter.Id + ");");
             writer.Line(parameter.Shape.CodecExpression + ".Write(ref __numosSink, " + parameter.Name + ");");
@@ -118,7 +120,7 @@ internal static class SolverCommandEmitter
             "(int command, global::System.ReadOnlySpan<byte> payload, global::Numos.CoreSim.IGasRegistry gases, " +
             "out global::System.Exception? thrown)";
 
-        SolverCommandHookModel hook = model.Hook;
+        var hook = model.Hook;
         if (!hook.IsOverride)
         {
             writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -137,10 +139,10 @@ internal static class SolverCommandEmitter
             writer.Line(
                 "/// <param name=\"thrown\">The exception that <c>Apply{Name}</c> threw, or <see langword=\"null\" /> " +
                 "when it returned or did not run.</param>");
+
             writer.Line("/// <returns><see langword=\"false\" /> when no command has the id.</returns>");
             writer.Line(CodeWriter.GeneratedCodeAttribute);
-            writer.Line(
-                hook.Accessibility + (hook.Accessibility == "private" ? "" : " virtual") + " bool " + HookName + parameters);
+            writer.Line(hook.Accessibility + (hook.Accessibility == "private" ? "" : " virtual") + " bool " + HookName + parameters);
         }
         else
         {
@@ -152,7 +154,7 @@ internal static class SolverCommandEmitter
         writer.Open();
         writer.Line("switch (command)");
         writer.Open();
-        foreach (SolverCommandModel command in model.Commands)
+        foreach (var command in model.Commands)
         {
             writer.Line("case " + command.Id + ":");
             writer.Open();
@@ -213,7 +215,7 @@ internal static class SolverCommandEmitter
     /// </summary>
     private static void EmitReadArguments(CodeWriter writer, SolverCommandModel command)
     {
-        foreach (SolverCommandParameterModel parameter in command.Parameters)
+        foreach (var parameter in command.Parameters)
             writer.Line(parameter.Shape.TypeExpression + " field" + parameter.Id + " = default!;");
 
         writer.Line("var reader = new " + Advanced + "StateReader(payload);");
@@ -229,7 +231,7 @@ internal static class SolverCommandEmitter
             writer.Open();
             writer.Line("switch (id)");
             writer.Open();
-            foreach (SolverCommandParameterModel parameter in command.Parameters)
+            foreach (var parameter in command.Parameters)
             {
                 writer.Line("case " + parameter.Id + ":");
                 writer.Line("    field" + parameter.Id + " = " + parameter.Shape.CodecExpression + ".Read(ref reader, gases);");

@@ -10,50 +10,6 @@ namespace Numos.Solvers.Tests;
 public class GasReactionTests
 {
     /// <summary>
-    ///     Builds the gas and temperatures of a unit injection: each addition blends the voxel temperature with a molar
-    ///     heat capacity of 1. The scenarios below were written against those values, and the pinned baseline depends
-    ///     on the blended temperatures they give. <see cref="Seed" /> then writes the result into the chunk.
-    /// </summary>
-    private sealed class UnitInjections(int voxelCount, int gasCount)
-    {
-        private readonly float[,] _moles = new float[voxelCount, gasCount];
-        private readonly float[] _temperature = new float[voxelCount];
-        private readonly float[] _heatCapacity = new float[voxelCount];
-
-        internal void Add(int voxel, int gasId, float moles, float temperature)
-        {
-            _moles[voxel, gasId] += moles;
-            float currentHeatCapacity = _heatCapacity[voxel];
-            float incomingHeatCapacity = moles * 1f;
-            float newHeatCapacity = currentHeatCapacity + incomingHeatCapacity;
-            float currentTemperature = _temperature[voxel];
-            _temperature[voxel] = currentHeatCapacity > 0f && newHeatCapacity > 0f
-                ? currentTemperature == temperature
-                    ? currentTemperature
-                    : currentTemperature + (temperature - currentTemperature) * incomingHeatCapacity / newHeatCapacity
-                : temperature;
-
-            _heatCapacity[voxel] = newHeatCapacity;
-        }
-
-        /// <summary>
-        ///     Gives voxels 0 to 63 room IDs 0 to 63, then writes every gas in ID order and each injected voxel's
-        ///     temperature. The other voxels keep the temperature they have.
-        /// </summary>
-        internal void Seed(SingleChunkHarness harness)
-        {
-            for (ushort voxel = 0; voxel < 64; voxel++)
-                harness.Simulation.SetVoxelClassification(harness.Chunk, voxel, new VoxelClassification(voxel));
-
-            float[] stored = harness.Capture().Temperature;
-            harness.Seed(
-                Enumerable.Range(0, gasCount).ToArray(),
-                (voxel, gas) => voxel < voxelCount ? _moles[voxel, gas] : 0f,
-                voxel => voxel < voxelCount && _heatCapacity[voxel] > 0f ? _temperature[voxel] : stored[voxel]);
-        }
-    }
-
-    /// <summary>
     ///     Adds gas at a temperature to voxels 0 to <paramref name="voxelCount" /> - 1 through one writer, as gas that
     ///     arrives from outside.
     /// </summary>
@@ -185,6 +141,7 @@ public class GasReactionTests
         harness.Run((context, chunk) => Assert.That(
             () => solver.ProcessChunk(chunk, ReactionTables.Create(context.Config), 0.1f, feedback),
             Throws.Nothing));
+
         Assert.That(feedback, Is.EqualTo(new[] { 0f }));
     }
 
@@ -291,7 +248,16 @@ public class GasReactionTests
                 float ignitionPercent = 0f;
                 float ignitedVolumeTemp = 0f;
                 float[] feedback = new float[2];
-                ReactionSolver.ProcessVoxel(1f, molarity.Reverse().ToArray(), ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, secondTables, gases.Length);
+                ReactionSolver.ProcessVoxel(
+                    1f,
+                    molarity.Reverse().ToArray(),
+                    ref temperature,
+                    ref ignitionPercent,
+                    ref ignitedVolumeTemp,
+                    feedback,
+                    secondTables,
+                    gases.Length);
+
                 Assert.That(
                     feedback.Select(BitConverter.SingleToInt32Bits),
                     Is.EqualTo(expected.Select(BitConverter.SingleToInt32Bits)));
@@ -395,10 +361,11 @@ public class GasReactionTests
         // The baseline pins the numeric outcome of this fixed-seed scenario, so a change to the material limiter or
         // the reaction-application math that moves results shows up here even when the new result still looks
         // plausible and has no NaNs.
-        Baseline.Verify(new BaselineValues()
-            .Float("totalReactionSum", totalReactionSum, BaselineTolerance.Ulps(4))
-            .Floats("gasMoleSums", gasSums, BaselineTolerance.Ulps(4))
-            .Float("temperature0", temperature0, BaselineTolerance.Ulps(4)));
+        Baseline.Verify(
+            new BaselineValues()
+                .Float("totalReactionSum", totalReactionSum, BaselineTolerance.Ulps(4))
+                .Floats("gasMoleSums", gasSums, BaselineTolerance.Ulps(4))
+                .Float("temperature0", temperature0, BaselineTolerance.Ulps(4)));
     }
 
     [Test]
@@ -669,7 +636,14 @@ public class GasReactionTests
         float ignitedVolumeTemp = 0f;
 
         ReactionSolver.ProcessVoxel(
-            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 4);
+            1f,
+            mixture,
+            ref temperature,
+            ref ignitionPercent,
+            ref ignitedVolumeTemp,
+            feedback,
+            ReactionTables.Create(config),
+            4);
 
         Assert.Multiple(() =>
         {
@@ -721,7 +695,14 @@ public class GasReactionTests
         float ignitedVolumeTemp = 0f;
 
         ReactionSolver.ProcessVoxel(
-            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 3);
+            1f,
+            mixture,
+            ref temperature,
+            ref ignitionPercent,
+            ref ignitedVolumeTemp,
+            feedback,
+            ReactionTables.Create(config),
+            3);
 
         Assert.Multiple(() =>
         {
@@ -762,7 +743,14 @@ public class GasReactionTests
         float ignitionPercent = 0f;
         float ignitedVolumeTemp = 0f;
         ReactionSolver.ProcessVoxel(
-            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 2);
+            1f,
+            mixture,
+            ref temperature,
+            ref ignitionPercent,
+            ref ignitedVolumeTemp,
+            feedback,
+            ReactionTables.Create(config),
+            2);
 
         Assert.Multiple(() =>
         {
@@ -813,7 +801,14 @@ public class GasReactionTests
         float ignitionPercent = 0f;
         float ignitedVolumeTemp = 0f;
         ReactionSolver.ProcessVoxel(
-            1f, mixture, ref temperature, ref ignitionPercent, ref ignitedVolumeTemp, feedback, ReactionTables.Create(config), 1);
+            1f,
+            mixture,
+            ref temperature,
+            ref ignitionPercent,
+            ref ignitedVolumeTemp,
+            feedback,
+            ReactionTables.Create(config),
+            1);
 
         Assert.Multiple(() =>
         {
@@ -1056,5 +1051,49 @@ public class GasReactionTests
             for (int voxel = 0; voxel < 64; voxel++)
                 Assert.That(after.Temperature[voxel], Is.EqualTo(300f), $"voxel {voxel}");
         });
+    }
+
+    /// <summary>
+    ///     Builds the gas and temperatures of a unit injection: each addition blends the voxel temperature with a molar
+    ///     heat capacity of 1. The scenarios below were written against those values, and the pinned baseline depends
+    ///     on the blended temperatures they give. <see cref="Seed" /> then writes the result into the chunk.
+    /// </summary>
+    private sealed class UnitInjections(int voxelCount, int gasCount)
+    {
+        private readonly float[] _heatCapacity = new float[voxelCount];
+        private readonly float[,] _moles = new float[voxelCount, gasCount];
+        private readonly float[] _temperature = new float[voxelCount];
+
+        internal void Add(int voxel, int gasId, float moles, float temperature)
+        {
+            _moles[voxel, gasId] += moles;
+            float currentHeatCapacity = _heatCapacity[voxel];
+            float incomingHeatCapacity = moles * 1f;
+            float newHeatCapacity = currentHeatCapacity + incomingHeatCapacity;
+            float currentTemperature = _temperature[voxel];
+            _temperature[voxel] = currentHeatCapacity > 0f && newHeatCapacity > 0f
+                ? currentTemperature == temperature
+                    ? currentTemperature
+                    : currentTemperature + (temperature - currentTemperature) * incomingHeatCapacity / newHeatCapacity
+                : temperature;
+
+            _heatCapacity[voxel] = newHeatCapacity;
+        }
+
+        /// <summary>
+        ///     Gives voxels 0 to 63 room IDs 0 to 63, then writes every gas in ID order and each injected voxel's
+        ///     temperature. The other voxels keep the temperature they have.
+        /// </summary>
+        internal void Seed(SingleChunkHarness harness)
+        {
+            for (ushort voxel = 0; voxel < 64; voxel++)
+                harness.Simulation.SetVoxelClassification(harness.Chunk, voxel, new VoxelClassification(voxel));
+
+            float[] stored = harness.Capture().Temperature;
+            harness.Seed(
+                Enumerable.Range(0, gasCount).ToArray(),
+                (voxel, gas) => voxel < voxelCount ? _moles[voxel, gas] : 0f,
+                voxel => voxel < voxelCount && _heatCapacity[voxel] > 0f ? _temperature[voxel] : stored[voxel]);
+        }
     }
 }

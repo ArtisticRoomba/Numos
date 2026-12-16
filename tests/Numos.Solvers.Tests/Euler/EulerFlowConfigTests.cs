@@ -1,5 +1,4 @@
 using Numos.CoreSim;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;

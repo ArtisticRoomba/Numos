@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -33,14 +32,20 @@ namespace Numos.Solvers;
     Description = "Heat transport across chunk faces.")]
 internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 {
-    [NumosScratch] private readonly List<ThermalBoundaryConductance> _activeEdges = [];
-    [NumosScratch] private readonly HashSet<ThermalBoundaryEdge> _edges = [];
-    [NumosScratch] private readonly Dictionary<ThermalVoxelAddress, JoulePerKelvin64> _incidentConductances = [];
-    [NumosScratch] private readonly List<ThermalBoundaryEdge> _orderedEdges = [];
+    [NumosScratch]
+    private readonly List<ThermalBoundaryConductance> _activeEdges = [];
+    [NumosScratch]
+    private readonly HashSet<ThermalBoundaryEdge> _edges = [];
+    [NumosScratch]
+    private readonly Dictionary<ThermalVoxelAddress, JoulePerKelvin64> _incidentConductances = [];
+    [NumosScratch]
+    private readonly List<ThermalBoundaryEdge> _orderedEdges = [];
 
-    [NumosScratch] private readonly Dictionary<ThermalVoxelAddress, ThermalBoundaryState> _states = [];
+    [NumosScratch]
+    private readonly Dictionary<ThermalVoxelAddress, ThermalBoundaryState> _states = [];
 
-    [NumosIgnore] private TransportConfig? _gases;
+    [NumosIgnore]
+    private TransportConfig? _gases;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -48,6 +53,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         Scalar stepScale = ThermalConduction.GetStepScale(context.ElapsedTicks, context.World.TickRate);
         JoulePerKelvin thermalConductance =
             ThermalConduction.ScaleThermalConductance(gases.ThermalConductance, stepScale);
+
         if (thermalConductance <= 0f)
             return;
 
@@ -127,14 +133,19 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         // The last argument is the direction slot of AtmosSolverChunk.NeighborDirections.
         if (localPosition.X == 0)
             TryAddEdge(in faces, localPosition + Int3.NegX, Int3.NegX, faces.NegX, 0);
+
         if (localPosition.X == dimensions.X - 1)
             TryAddEdge(in faces, localPosition + Int3.PosX, Int3.PosX, faces.PosX, 1);
+
         if (localPosition.Y == 0)
             TryAddEdge(in faces, localPosition + Int3.NegY, Int3.NegY, faces.NegY, 2);
+
         if (localPosition.Y == dimensions.Y - 1)
             TryAddEdge(in faces, localPosition + Int3.PosY, Int3.PosY, faces.PosY, 3);
+
         if (localPosition.Z == 0)
             TryAddEdge(in faces, localPosition + Int3.NegZ, Int3.NegZ, faces.NegZ, 4);
+
         if (localPosition.Z == dimensions.Z - 1)
             TryAddEdge(in faces, localPosition + Int3.PosZ, Int3.PosZ, faces.PosZ, 5);
     }
@@ -168,8 +179,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
             return;
 
         if ((source.HasRestrictedFaces || neighbor.HasRestrictedFaces) &&
-            VoxelFaceDirections.IsFaceBlocked(
-                source.BlockedFaces[sourceIndex], neighbor.BlockedFaces[neighborIndex], slot))
+            VoxelFaceDirections.IsFaceBlocked(source.BlockedFaces[sourceIndex], neighbor.BlockedFaces[neighborIndex], slot))
             return;
 
         var sourceAddress = new ThermalVoxelAddress(faces.Position, sourceIndex);
@@ -217,8 +227,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
                 secondState.HeatCapacity,
                 _incidentConductances[edge.Second]);
 
-            Joule64 heatTransfer = TransportPhysics.ConductedHeat(
-                scale, conductance, firstState.Temperature, secondState.Temperature);
+            Joule64 heatTransfer = TransportPhysics.ConductedHeat(scale, conductance, firstState.Temperature, secondState.Temperature);
 
             transfers.Conduct(firstState.Cell, secondState.Cell, heatTransfer);
         }
@@ -245,7 +254,10 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
         Kelvin storedTemperature = reads.Temperature[voxelIndex];
         state = new ThermalBoundaryState(
-            new AtmosTransferCell(reads.Chunk, voxelIndex), gases.GetValidatedTemp(storedTemperature), heatCapacity);
+            new AtmosTransferCell(reads.Chunk, voxelIndex),
+            gases.GetValidatedTemp(storedTemperature),
+            heatCapacity);
+
         _states.Add(address, state);
         return true;
     }

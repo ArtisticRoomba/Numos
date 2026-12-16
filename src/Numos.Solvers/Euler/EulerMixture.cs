@@ -5,9 +5,11 @@ namespace Numos.Solvers.Euler;
 
 /// <summary>
 ///     Primitive description of one voxel's gas mixture, derived from its conserved variables by
-///     <see cref="EulerMixture.ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond,
+///     <see
+///         cref="EulerMixture.ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond,
 ///     KilogramMetrePerSecond, KilogramMetrePerSecond, Joule64, CubicMetre, PascalPerMoleKelvin,
-///     out EulerCellState)" />.
+///     out EulerCellState)" />
+///     .
 /// </summary>
 /// <remarks>
 ///     Velocities are along the grid axes. <see cref="EulerFaceState.FromCell(EulerChunkState, int, int)" />
@@ -39,9 +41,12 @@ internal struct EulerCellState
 }
 
 /// <summary>
-///     What <see cref="EulerMixture.ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond,
+///     What
+///     <see
+///         cref="EulerMixture.ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond,
 ///     KilogramMetrePerSecond, KilogramMetrePerSecond, Joule64, CubicMetre, PascalPerMoleKelvin,
-///     out EulerCellState)" /> made of a voxel.
+///     out EulerCellState)" />
+///     made of a voxel.
 /// </summary>
 internal enum EulerCellKind : byte
 {
@@ -72,7 +77,8 @@ internal enum EulerCellKind : byte
 ///         The mixture is an ideal gas with constant per-species heat capacities, so its internal energy is
 ///         <c>U = C·T</c> with <c>C = Σ n_k·Cv_k</c>, its pressure is <c>p = N·R·T / V</c>, and its adiabatic index is
 ///         <c>γ = Cp / Cv = (C + N·R) / C</c>. The sound speed follows from <c>c² = γ·p / ρ</c>.
-///         Substituting <c>pV = NRT</c> and <c>ρ = m / V</c> gives <c>c² = γ·N·R·T / m</c>, the form used here because it reuses the
+///         Substituting <c>pV = NRT</c> and <c>ρ = m / V</c> gives <c>c² = γ·N·R·T / m</c>, the form used here because it
+///         reuses the
 ///         <c>1/m</c> already computed for the velocities and never needs the volume.
 ///     </para>
 ///     <para>
@@ -206,8 +212,10 @@ internal static class EulerMixture
     /// <summary>
     ///     Total energy <c>E = C·T + K</c> of a voxel from its temperature and momentum, the inverse of the
     ///     temperature computed by
-    ///     <see cref="ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond, KilogramMetrePerSecond,
-    ///     KilogramMetrePerSecond, Joule64, CubicMetre, PascalPerMoleKelvin, out EulerCellState)" />.
+    ///     <see
+    ///         cref="ToPrimitive(Kilogram, Mole, JoulePerKelvin64, KilogramMetrePerSecond, KilogramMetrePerSecond,
+    ///     KilogramMetrePerSecond, Joule64, CubicMetre, PascalPerMoleKelvin, out EulerCellState)" />
+    ///     .
     /// </summary>
     /// <remarks>
     ///     The kinetic energy is formed from the same <c>1/m</c> and the same operand order as the forward
