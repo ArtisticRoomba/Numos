@@ -28,7 +28,7 @@ public sealed class FileDialogsTests
     {
         Assert.That(
             Build(LinuxDialogTool.KDialog, LinuxDialogMode.Save),
-            Is.EqualTo(new[] { "--getsavefilename", Directory + "/run.numos", "*.numos|Numos replay" }));
+            Is.EqualTo(new[] { "--getsavefilename", Path.Combine(Directory, "run.numos"), "*.numos|Numos replay" }));
     }
 
     [Test]
@@ -55,7 +55,7 @@ public sealed class FileDialogsTests
             Is.EqualTo(
                 new[]
                 {
-                    "--file-selection", "--save", "--confirm-overwrite", "--filename=" + Directory + "/run.numos",
+                    "--file-selection", "--save", "--confirm-overwrite", "--filename=" + Path.Combine(Directory, "run.numos"),
                     "--file-filter=Numos replay | *.numos"
                 }));
     }

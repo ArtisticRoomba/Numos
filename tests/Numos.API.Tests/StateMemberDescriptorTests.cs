@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Numos.CoreSim.State;
 using Numos.Solvers;
 
@@ -15,38 +16,39 @@ public enum DescribedMode : byte
 ///     <see cref="Total" />, so an edit to the rate changes every later state.
 /// </summary>
 [AtmosSolver(Name, Interval = 1)]
+[NoReorder]
 public sealed partial class DescribedSolver : IAtmosWorldSolver
 {
     public const string Name = "tests/descriptors/described";
-    [NumosSerialize]
-    public readonly List<int> Log = [];
-    [NumosSerialize]
-    public bool Armed;
-    [NumosSerialize]
-    public int Count;
-    [NumosSerialize(HostEditable = false)]
-    public int Cursor;
-    [NumosSerialize]
-    public string Label = "";
-    [NumosSerialize]
-    public int? Limit;
-    [NumosSerialize]
-    public DescribedMode Mode;
-    [NumosSerialize]
-    public string? Note;
 
     [NumosSerialize]
     public float Rate = 1f;
-    [NumosSerialize("OldName")]
-    public short Renamed;
-    [NumosSerialize]
-    public ulong Seed;
     [NumosSerialize]
     public double Total;
     [NumosSerialize]
-    public float[] Weights = new float[3];
+    public int Count;
+    [NumosSerialize]
+    public ulong Seed;
+    [NumosSerialize]
+    public bool Armed;
+    [NumosSerialize]
+    public string Label = "";
+    [NumosSerialize]
+    public string? Note;
+    [NumosSerialize]
+    public DescribedMode Mode;
+    [NumosSerialize]
+    public int? Limit;
+    [NumosSerialize("OldName")]
+    public short Renamed;
     [NumosSerialize]
     public float Hidden { get; private set; }
+    [NumosSerialize]
+    public readonly List<int> Log = [];
+    [NumosSerialize]
+    public float[] Weights = new float[3];
+    [NumosSerialize(HostEditable = false)]
+    public int Cursor;
 
     public void Solve(AtmosWorldSolverContext context)
     {

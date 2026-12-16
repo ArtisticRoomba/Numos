@@ -1,3 +1,4 @@
+using JetBrains.Annotations;
 using Numos.API;
 using Numos.CoreSim.State;
 using Numos.Solvers;
@@ -15,33 +16,35 @@ public enum WorkbenchTestMode
 ///     state.
 /// </summary>
 [AtmosSolver(Name, Interval = 1)]
+[NoReorder]
 public sealed partial class WorkbenchStateSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-workbench-tests/state";
-    [NumosSerialize]
-    public readonly List<int> Log = [];
-    [NumosSerialize]
-    public WorkbenchTestMode Mode;
-    [NumosSerialize]
-    public string? Note;
 
     [NumosSerialize]
     public float Rate = 1f;
     [NumosSerialize]
     public float Total;
+    [NumosSerialize]
+    public WorkbenchTestMode Mode;
+    [NumosSerialize]
+    public string? Note;
+    [NumosSerialize]
+    public readonly List<int> Log = [];
 
     public void Solve(AtmosWorldSolverContext context) => Total += Rate;
 }
 
 [SimulationComponent(Key)]
+[NoReorder]
 public sealed partial class WorkbenchCounter
 {
     public const string Key = "numos-workbench-tests/counter";
-    [NumosSerialize]
-    public readonly List<int> Items = [];
 
     [NumosSerialize]
     public int Count;
+    [NumosSerialize]
+    public readonly List<int> Items = [];
 }
 
 [TestFixture]

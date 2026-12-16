@@ -112,7 +112,7 @@ jobs:
           cat > "$consumer/Program.cs" <<'EOF'
           using Numos.API;
           using Numos.API.Dangerous;
-          using Numos.Collections;
+          using Numos.CoreSim.State;
           using Numos.Serialization;
           using Numos.Serialization.FileSystem;
           using Numos.Testing;
@@ -124,15 +124,14 @@ jobs:
           _ = typeof(NumosReplayFile);
           _ = typeof(AtmosReplayCheck);
 
-          // The ChunkData generator ships inside Numos.API, which this project only references transitively.
+          // The ChunkComponent generator ships inside Numos.API, which this project only references transitively.
           simulation.World.Solvers.Register("consumer/fire", context =>
           {
               foreach (var chunk in context.Chunks(simulation))
               {
-                  FlatArray<float> exposure = chunk.Exposure;
-                  FlatArray<int> burnCount = chunk.BurnCount;
-                  burnCount[0] += exposure.Length;
-                  chunk.Exposure[0] += 1f;
+                  Fire.View fire = chunk.GetFire();
+                  fire.BurnCount[0] += fire.Exposure.Length;
+                  fire.Exposure[0] += 1f;
               }
           });
 
@@ -142,13 +141,11 @@ jobs:
           simulation.World.Solvers.ResolveDependencies();
           simulation.Tick();
 
-          static partial class FireChunkData
+          [ChunkComponent("consumer/fire")]
+          public partial struct Fire
           {
-              [ChunkData("consumer/fire/exposure")]
-              public static partial ChunkField<float> Exposure { get; }
-
-              [ChunkData("consumer/fire/burn-count", Length = 1)]
-              public static partial ChunkField<int> BurnCount { get; }
+              [NumosSerialize] public float Exposure;
+              [NumosSerialize, PerChunk] public int BurnCount;
           }
 
           interface IConsumerClock
