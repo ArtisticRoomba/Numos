@@ -20,7 +20,8 @@ internal readonly struct EulerHeatWakeTest(Pascal wakeDelta) : IHeatWakeTest
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Wakes(int room, Pascal pressure, int otherRoom, Pascal otherPressure)
     {
-        return TransportChunk.IsAirRoom(room) && TransportChunk.IsAirRoom(otherRoom) &&
+        return TransportChunk.IsAirRoom(room) &&
+               TransportChunk.IsAirRoom(otherRoom) &&
                EulerSweep.WakesNeighbor(0f, pressure - otherPressure, 0f, wakeDelta);
     }
 
@@ -30,8 +31,11 @@ internal readonly struct EulerHeatWakeTest(Pascal wakeDelta) : IHeatWakeTest
     {
         var solid = new Vector<int>(VoxelClassification.RoomSolid);
         var vacuum = new Vector<int>(VoxelClassification.RoomVoid);
-        Vector<int> closed = Vector.Equals(room, solid) | Vector.Equals(room, vacuum) |
-                             Vector.Equals(otherRoom, solid) | Vector.Equals(otherRoom, vacuum);
+        Vector<int> closed = Vector.Equals(room, solid) |
+                             Vector.Equals(room, vacuum) |
+                             Vector.Equals(otherRoom, solid) |
+                             Vector.Equals(otherRoom, vacuum);
+
         Vector<int> step = Vector.GreaterThan(Vector.Abs(pressure - otherPressure), new Vector<Pascal>(wakeDelta));
         return Vector.AndNot(step, closed);
     }

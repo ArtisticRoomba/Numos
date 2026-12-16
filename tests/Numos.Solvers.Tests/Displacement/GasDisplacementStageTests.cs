@@ -1,10 +1,10 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Testing;
-using Numos.Tests;
 
 namespace Numos.Solvers.Tests.Displacement;
 
@@ -17,6 +17,12 @@ namespace Numos.Solvers.Tests.Displacement;
 [NonParallelizable]
 public sealed class GasDisplacementStageTests
 {
+    [TearDown]
+    public void RestoreSwitches()
+    {
+        EulerFlowSolver.SkipStaticChunks = true;
+    }
+
     private const int TickRate = 60;
     private const float Temperature = 293f;
     private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
@@ -30,12 +36,6 @@ public sealed class GasDisplacementStageTests
     private static readonly Int3 RoomMax = new(15, 7, 3);
     private const int RoomAir = 14 * 6 * 2;
     private static readonly Int3 Door = new(7, 3, 1);
-
-    [TearDown]
-    public void RestoreSwitches()
-    {
-        EulerFlowSolver.SkipStaticChunks = true;
-    }
 
     public static IEnumerable<TestCaseData> Layouts()
     {
@@ -73,6 +73,7 @@ public sealed class GasDisplacementStageTests
             $"energy drift {displace.EnergyDrift:E2}, kinetic dropped {displace.KineticDropped:E2}, " +
             $"worst edit {displace.WorstEdit:E2}, max pressure {displace.MaxPressure / Atmosphere:F3} atm, " +
             $"repairs {displace.Repairs}; bound {bound:E2}");
+
         TestContext.Out.WriteLine(
             $"{layout.Name} delete: air kept {1d + delete.AirDrift:F4}, unit kept {1d + delete.UnitDrift:F4}, " +
             $"energy kept {1d + delete.EnergyDrift:F4}, max pressure {delete.MaxPressure / Atmosphere:F3} atm, " +
@@ -118,8 +119,7 @@ public sealed class GasDisplacementStageTests
         double sourceEnergy = VoxelEnergy(config, simulation.GetChunkSnapshot(chunk), Index(1, 1));
         var before = Totals(config, simulation, euler: false);
 
-        simulation.SetVoxelClassification(
-            chunk, 1, 1, 0, VoxelClassification.RoomSolid, GasDisplacement.Displace);
+        simulation.SetVoxelClassification(chunk, 1, 1, 0, VoxelClassification.RoomSolid, GasDisplacement.Displace);
 
         var after = Totals(config, simulation, euler: false);
         Assert.Multiple(() =>
@@ -152,7 +152,8 @@ public sealed class GasDisplacementStageTests
         var before = Totals(config, simulation, euler);
 
         simulation.EditVoxelBox(
-            new Int3(1, 1, 0), new Int3(10, 14, 0),
+            new Int3(1, 1, 0),
+            new Int3(10, 14, 0),
             new AtmosVoxelBoxEdit
             {
                 Classification = VoxelClassification.RoomSolid, Displacement = GasDisplacement.Displace
@@ -245,7 +246,8 @@ public sealed class GasDisplacementStageTests
             sweeping.Tick();
             Assert.That(
                 skipping.CaptureCheckpoint().ComputeStateHash(),
-                Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()), $"state hash, tick {tick}");
+                Is.EqualTo(sweeping.CaptureCheckpoint().ComputeStateHash()),
+                $"state hash, tick {tick}");
         }
 
         TestContext.Out.WriteLine($"chunks skipped over 40 ticks: {skippedTotal}");
@@ -361,23 +363,33 @@ public sealed class GasDisplacementStageTests
         {
             case 5:
                 simulation.SetVoxelClassification(
-                    door, Door.X, Door.Y, Door.Z, VoxelClassification.RoomSolid, GasDisplacement.Displace);
+                    door,
+                    Door.X,
+                    Door.Y,
+                    Door.Z,
+                    VoxelClassification.RoomSolid,
+                    GasDisplacement.Displace);
+
                 break;
             case 15:
                 simulation.SetVoxelClassification(door, Door.X, Door.Y, Door.Z, new VoxelClassification(SimSetup.RoomId));
                 break;
             case 20:
                 simulation.EditVoxelBox(
-                    new Int3(6, 2, 1), new Int3(9, 4, 2),
+                    new Int3(6, 2, 1),
+                    new Int3(9, 4, 2),
                     new AtmosVoxelBoxEdit
                     {
                         Classification = VoxelClassification.RoomSolid, Displacement = GasDisplacement.Displace
                     });
+
                 break;
             case 30:
                 simulation.EditVoxelBox(
-                    new Int3(6, 2, 1), new Int3(9, 4, 2),
+                    new Int3(6, 2, 1),
+                    new Int3(9, 4, 2),
                     new AtmosVoxelBoxEdit { Classification = new VoxelClassification(SimSetup.RoomId) });
+
                 break;
         }
     }
@@ -420,14 +432,16 @@ public sealed class GasDisplacementStageTests
     private static long Repairs(AtmosSimulation simulation)
     {
         var flow = simulation.GetLastFlowDiagnostics();
-        return (long)flow.ClampedVelocityCount + flow.NegativeInternalEnergyCount + flow.NegativeMolesCount +
+        return (long)flow.ClampedVelocityCount +
+               flow.NegativeInternalEnergyCount +
+               flow.NegativeMolesCount +
                flow.NonFiniteCellCount;
     }
 
     /// <summary>
     ///     The pressure of the air voxels of a chunk: the mean, the maximum, and <c>(max - min) / mean</c>.
     /// </summary>
-    private static (double Mean, float Max, double Spread) Spread(in CoreSim.Datatypes.Snapshots.AtmosChunkSnapshot snapshot)
+    private static (double Mean, float Max, double Spread) Spread(in AtmosChunkSnapshot snapshot)
     {
         float min = float.PositiveInfinity;
         float max = 0f;
@@ -482,18 +496,19 @@ public sealed class GasDisplacementStageTests
         return (air, unit, thermal, energy);
     }
 
-    private static double Moles(in CoreSim.Datatypes.Snapshots.AtmosChunkSnapshot snapshot, int gasId, int voxel)
+    private static double Moles(in AtmosChunkSnapshot snapshot, int gasId, int voxel)
     {
         return SimMetrics.Moles(snapshot, gasId, voxel);
     }
 
     private static double VoxelEnergy(
-        AtmosConfig config, in CoreSim.Datatypes.Snapshots.AtmosChunkSnapshot snapshot, int voxel)
+        AtmosConfig config, in AtmosChunkSnapshot snapshot, int voxel)
     {
         double energy = 0d;
         foreach (var gas in snapshot.Gases)
         {
-            energy += (double)gas.Moles[voxel] * config.GasRegistry[gas.GasId].MolarHeatCapacityAtConstantVolume *
+            energy += (double)gas.Moles[voxel] *
+                      config.GasRegistry[gas.GasId].MolarHeatCapacityAtConstantVolume *
                       snapshot.Temperature[voxel];
         }
 

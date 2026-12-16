@@ -26,7 +26,7 @@ internal static class SnapshotEmitter
         writer.OpenNamespace(model.Type);
         writer.OpenTypeChain(model.Type, " : " + stateInterface + ", " + StateEmitter.SchemaInterface);
 
-        foreach (SnapshotMemberModel member in model.Members)
+        foreach (var member in model.Members)
         {
             EmitMember(writer, model, member);
             writer.Line();
@@ -154,7 +154,7 @@ internal static class SnapshotEmitter
         writer.Open();
         writer.Line("global::System.ArgumentNullException.ThrowIfNull(live);");
         writer.Line("var snapshot = new " + model.TypeName + "();");
-        foreach (SnapshotMemberModel member in model.Members)
+        foreach (var member in model.Members)
         {
             string source = "live." + member.LiveName;
             switch (member.Kind)
@@ -235,7 +235,7 @@ internal static class SnapshotEmitter
         writer.Open();
         for (int index = 0; index < arrays.Length; index++)
         {
-            SnapshotMemberModel member = arrays[index];
+            var member = arrays[index];
             string label = member.Name.TrimStart('@');
             writer.Line("if (" + member.Name + ".Count != expected)");
             writer.Line("    throw new global::System.IO.InvalidDataException(");
@@ -256,7 +256,7 @@ internal static class SnapshotEmitter
         writer.Line("internal long FlatArrayPayloadBytes =>");
         for (int index = 0; index < arrays.Length; index++)
         {
-            SnapshotMemberModel member = arrays[index];
+            var member = arrays[index];
             string term = "(long)" +
                           member.Name +
                           ".Count * global::System.Runtime.CompilerServices.Unsafe.SizeOf<" +
@@ -315,7 +315,7 @@ internal static class SnapshotEmitter
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("internal void CheckRestoreInto(" + live + " live)");
         writer.Open();
-        foreach (SnapshotMemberModel member in model.Members)
+        foreach (var member in model.Members)
         {
             string source = "live." + member.LiveName;
             string label = member.Name.TrimStart('@');
@@ -362,7 +362,7 @@ internal static class SnapshotEmitter
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("internal void ApplyRestoreInto(" + live + " live)");
         writer.Open();
-        foreach (SnapshotMemberModel member in model.Members)
+        foreach (var member in model.Members)
         {
             string target = "live." + member.LiveName;
             switch (member.Restore)
@@ -430,7 +430,7 @@ internal static class SnapshotEmitter
         {
             writer.Line("var result = new " + model.TypeName + "()");
             writer.Open();
-            foreach (StateFieldModel field in initOnly)
+            foreach (var field in initOnly)
             {
                 writer.Line(
                     field.MemberName +
@@ -450,13 +450,13 @@ internal static class SnapshotEmitter
             writer.Close(";");
         }
 
-        foreach (StateFieldModel field in model.State.Fields)
+        foreach (var field in model.State.Fields)
         {
             if (field.InitOnly)
                 continue;
 
             writer.Line("if (has" + field.Id + ")");
-            SnapshotMemberModel? generated = model.Members.FirstOrDefault(member => member.Name == field.MemberName);
+            var generated = model.Members.FirstOrDefault(member => member.Name == field.MemberName);
             if (generated is null)
             {
                 writer.Line("    result." + field.MemberName + " = field" + field.Id + ";");

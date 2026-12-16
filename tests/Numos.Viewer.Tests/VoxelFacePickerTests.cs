@@ -11,13 +11,13 @@ public sealed class VoxelFacePickerTests
     [SetUp]
     public void SetUp()
     {
-        Locale.SetCulture("en");
+        Locale.SetCulture();
     }
 
     [Test]
     public void Net_HasEachFaceOnceInSlotOrder_InDistinctCellsInsideTheGrid()
     {
-        var net = VoxelFacePicker.Net;
+        IReadOnlyList<(VoxelFaces Face, string Label, int Column, int Row)> net = VoxelFacePicker.Net;
 
         Assert.That(net.Select(entry => (entry.Face, entry.Label)), Is.EqualTo(VoxelFaceLabels.Faces));
         Assert.That(net.Select(entry => (entry.Column, entry.Row)), Is.Unique);
@@ -31,7 +31,7 @@ public sealed class VoxelFacePickerTests
     public void Net_NeverPutsOppositeFacesSideBySide()
     {
         // Opposite faces are slots 2k and 2k + 1. On a cube net they never share an edge, or the net would not fold.
-        var net = VoxelFacePicker.Net;
+        IReadOnlyList<(VoxelFaces Face, string Label, int Column, int Row)> net = VoxelFacePicker.Net;
         for (int a = 0; a < net.Count; a++)
         {
             int b = a ^ 1;
@@ -79,10 +79,13 @@ public sealed class VoxelFacePickerTests
         var summary = FaceSelectionSummary.From(
             [VoxelFaces.NegX | VoxelFaces.PosZ, VoxelFaces.NegX, VoxelFaces.NegX | VoxelFaces.PosY]);
 
-        Assert.That(summary, Is.EqualTo(new FaceSelectionSummary(
-            VoxelFaces.NegX,
-            VoxelFaces.NegX | VoxelFaces.PosY | VoxelFaces.PosZ,
-            3)));
+        Assert.That(
+            summary,
+            Is.EqualTo(
+                new FaceSelectionSummary(
+                    VoxelFaces.NegX,
+                    VoxelFaces.NegX | VoxelFaces.PosY | VoxelFaces.PosZ,
+                    3)));
     }
 
     [Test]

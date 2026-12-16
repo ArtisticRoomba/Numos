@@ -65,23 +65,23 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
             return null;
 
         var syntax = (PropertyDeclarationSyntax)context.TargetNode;
-        AttributeData attribute = context.Attributes[0];
-        INamedTypeSymbol type = property.ContainingType;
+        var attribute = context.Attributes[0];
+        var type = property.ContainingType;
         var diagnostics = new List<DiagnosticInfo>();
         var typeDiagnostics = new List<DiagnosticInfo>();
 
-        LocationInfo? location = LocationInfo.From(syntax.Identifier.GetLocation());
-        LocationInfo? attributeLocation =
+        var location = LocationInfo.From(syntax.Identifier.GetLocation());
+        var attributeLocation =
             LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken)) ?? location;
 
-        LocationInfo? typeLocation = syntax.Parent is BaseTypeDeclarationSyntax declaration
+        var typeLocation = syntax.Parent is BaseTypeDeclarationSyntax declaration
             ? LocationInfo.From(declaration.Identifier.GetLocation())
             : location;
 
         string typeDisplayName = type.ToDisplayString();
         string displayName = typeDisplayName + "." + property.Name;
 
-        foreach ((INamedTypeSymbol containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
+        foreach ((var containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
         {
             if (containing.IsFileLocal)
             {
@@ -150,7 +150,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
         }
 
         // Oblivious (nullable disabled) types say nothing either way, so only an explicit annotation can disagree.
-        NullableAnnotation annotation = property.NullableAnnotation;
+        var annotation = property.NullableAnnotation;
         if (optional && annotation == NullableAnnotation.NotAnnotated)
         {
             diagnostics.Add(
@@ -170,7 +170,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                     "has a nullable type but is required; set Optional = true or remove the '?'"));
         }
 
-        DependencyHookModel hook = AnalyzeType(
+        var hook = AnalyzeType(
             type,
             context.SemanticModel.Compilation,
             attribute.AttributeClass,
@@ -204,22 +204,20 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
         if (type.TypeKind != TypeKind.Class)
             return new DependencyHookModel(false, "private", false);
 
-        INamedTypeSymbol? dependenciesInterface = compilation.GetTypeByMetadataName(DependenciesInterfaceMetadataName);
-        INamedTypeSymbol? worldSolver = compilation.GetTypeByMetadataName(WorldSolverMetadataName);
-        INamedTypeSymbol? resolver = compilation.GetTypeByMetadataName(ResolverMetadataName);
+        var dependenciesInterface = compilation.GetTypeByMetadataName(DependenciesInterfaceMetadataName);
+        var worldSolver = compilation.GetTypeByMetadataName(WorldSolverMetadataName);
+        var resolver = compilation.GetTypeByMetadataName(ResolverMetadataName);
 
         if (!type.IsAbstract &&
             worldSolver is not null &&
             !type.AllInterfaces.Contains(worldSolver, SymbolEqualityComparer.Default))
         {
-            typeDiagnostics.Add(
-                DiagnosticInfo.Create(SolverDependencyDiagnostics.NotWorldSolver, typeLocation, typeDisplayName));
+            typeDiagnostics.Add(DiagnosticInfo.Create(SolverDependencyDiagnostics.NotWorldSolver, typeLocation, typeDisplayName));
         }
 
         if (dependenciesInterface is not null && DeclaresOwnInjection(type, dependenciesInterface))
         {
-            typeDiagnostics.Add(
-                DiagnosticInfo.Create(SolverDependencyDiagnostics.AlreadyImplemented, typeLocation, typeDisplayName));
+            typeDiagnostics.Add(DiagnosticInfo.Create(SolverDependencyDiagnostics.AlreadyImplemented, typeLocation, typeDisplayName));
         }
 
         return FindHook(
@@ -258,11 +256,11 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
             return new DependencyHookModel(true, "protected", false);
         }
 
-        for (INamedTypeSymbol? current = type.BaseType;
+        for (var current = type.BaseType;
              current is not null && current.SpecialType != SpecialType.System_Object;
              current = current.BaseType)
         {
-            IMethodSymbol? method = FindOverridableHook(current, type, resolver);
+            var method = FindOverridableHook(current, type, resolver);
             if (method is not null)
                 return new DependencyHookModel(true, method.OverrideAccessibility(type), !method.IsAbstract);
 
@@ -293,7 +291,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
         INamedTypeSymbol baseType, INamedTypeSymbol derived,
         INamedTypeSymbol? resolver)
     {
-        foreach (ISymbol member in baseType.GetMembers(HookName))
+        foreach (var member in baseType.GetMembers(HookName))
         {
             if (member is not IMethodSymbol { IsStatic: false, ReturnsVoid: true, Parameters.Length: 1 } method ||
                 method.IsSealed ||
@@ -321,7 +319,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
         if (type.DeclaringSyntaxReferences.IsDefaultOrEmpty)
             return false;
 
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             if (member is IPropertySymbol { IsStatic: false } property && property.HasAttribute(attributeType))
                 return true;
@@ -338,9 +336,9 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
         if (!type.AllInterfaces.Contains(dependenciesInterface, SymbolEqualityComparer.Default))
             return false;
 
-        foreach (ISymbol member in dependenciesInterface.GetMembers())
+        foreach (var member in dependenciesInterface.GetMembers())
         {
-            ISymbol? implementation = type.FindImplementationForInterfaceMember(member);
+            var implementation = type.FindImplementationForInterfaceMember(member);
             if (implementation is not null &&
                 SymbolEqualityComparer.Default.Equals(implementation.ContainingType, type))
             {
@@ -371,9 +369,9 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
             var reportedTypeDiagnostics = new HashSet<(DiagnosticDescriptor, EquatableArray<string>)>();
             bool typeHasErrors = false;
             var valid = new List<SolverDependencyPropertyModel>();
-            foreach (SolverDependencyDeclaration declaration in members)
+            foreach (var declaration in members)
             {
-                foreach (DiagnosticInfo diagnostic in declaration.TypeDiagnostics)
+                foreach (var diagnostic in declaration.TypeDiagnostics)
                 {
                     if (!reportedTypeDiagnostics.Add((diagnostic.Descriptor, diagnostic.Arguments)))
                         continue;
@@ -383,7 +381,7 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
                 }
 
                 bool propertyHasErrors = false;
-                foreach (DiagnosticInfo diagnostic in declaration.Diagnostics)
+                foreach (var diagnostic in declaration.Diagnostics)
                 {
                     diagnostics.Add(diagnostic);
                     propertyHasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;

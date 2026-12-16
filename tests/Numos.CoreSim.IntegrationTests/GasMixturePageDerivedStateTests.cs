@@ -20,8 +20,11 @@ public sealed class GasMixturePageDerivedStateTests
 
     private static IEnumerable<TestCaseData> ConfigChanges()
     {
-        yield return Case("heat capacity", static config =>
-            config.GasRegistry.Replace(Air, config.GasRegistry[Air] with { MolarHeatCapacityAtConstantVolume = 41.5f }));
+        yield return Case(
+            "heat capacity",
+            static config =>
+                config.GasRegistry.Replace(Air, config.GasRegistry[Air] with { MolarHeatCapacityAtConstantVolume = 41.5f }));
+
         yield return Case("temperature fallback", static config => config.DefaultTemperatureFallback = 410f);
         yield return Case("voxel volume", static config => config.VoxelVolume = 3.7f);
     }
@@ -51,7 +54,7 @@ public sealed class GasMixturePageDerivedStateTests
     [Test]
     public void CellVolumeChange_LeavesPageCachesAsAFreshSum()
     {
-        using var world = CreateWorld(out var tanks);
+        using var world = CreateWorld(out GasMixture[] tanks);
         foreach (var tank in tanks)
             tank.Volume *= 2.3f;
 
@@ -160,11 +163,11 @@ public sealed class GasMixturePageDerivedStateTests
     // Σ C·T over the tanks, with C summed from the moles under the world's present configuration.
     private static double Energy(AtmosWorld world, GasMixture[] tanks)
     {
-        AtmosConfigSnapshot config = world.CheckpointConfig;
+        var config = world.CheckpointConfig;
         double energy = 0d;
         foreach (var tank in tanks)
         {
-            var (page, cell) = world.GasMixtures.Resolve(tank.Slot, tank.Generation);
+            (var page, ushort cell) = world.GasMixtures.Resolve(tank.Slot, tank.Generation);
             energy += (double)AtmosSolverMath.CalculateHeatCapacityAtVoxel(config, page, cell) * page.Temperature[cell];
         }
 
@@ -174,11 +177,11 @@ public sealed class GasMixturePageDerivedStateTests
     private static void AssertPagesMatchFreshSum(AtmosWorld world, string when)
     {
         var pool = world.GasMixtures;
-        AtmosConfigSnapshot config = world.CheckpointConfig;
+        var config = world.CheckpointConfig;
         var mismatches = new List<string>();
         foreach ((int slot, uint generation) in pool.GetAllocatedSlots())
         {
-            var (page, cell) = pool.Resolve(slot, generation);
+            (var page, ushort cell) = pool.Resolve(slot, generation);
             float coefficient = AtmosPhysicalConstants.MolarGasConstant / pool.GetVolume(slot, generation);
             float totalMoles = AtmosSolverMath.GetTotalMoles(page, cell);
             float heatCapacity = AtmosSolverMath.CalculateHeatCapacityAtVoxel(config, page, cell);

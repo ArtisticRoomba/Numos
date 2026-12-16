@@ -30,11 +30,11 @@ internal sealed class ChunkMeshCache : IDisposable
     private const int ParallelThreshold = 4;
     private readonly List<Entry> _drawList = [];
     private readonly Dictionary<Int3, Entry> _entries = [];
-    private readonly List<Work> _work = [];
     private readonly List<Int3> _evicted = [];
-    private Material _material;
-    private bool _hasMaterial;
+    private readonly List<Work> _work = [];
     private bool _disposed;
+    private bool _hasMaterial;
+    private Material _material;
 
     /// <summary>
     ///     Gets whether the last <see cref="Draw" /> left chunks unbuilt because of the vertex budget. The caller
@@ -57,6 +57,29 @@ internal sealed class ChunkMeshCache : IDisposable
             }
 
             return count;
+        }
+    }
+
+    /// <summary>
+    ///     Frees every mesh and the material. Call it before the raylib window closes.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        foreach (var entry in _entries.Values)
+        {
+            entry.Mesh?.Dispose();
+            entry.PaneMesh?.Dispose();
+        }
+
+        _entries.Clear();
+        if (_hasMaterial)
+        {
+            Raylib.UnloadMaterial(_material);
+            _hasMaterial = false;
         }
     }
 
@@ -194,29 +217,6 @@ internal sealed class ChunkMeshCache : IDisposable
     }
 
     /// <summary>
-    ///     Frees every mesh and the material. Call it before the raylib window closes.
-    /// </summary>
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        foreach (var entry in _entries.Values)
-        {
-            entry.Mesh?.Dispose();
-            entry.PaneMesh?.Dispose();
-        }
-
-        _entries.Clear();
-        if (_hasMaterial)
-        {
-            Raylib.UnloadMaterial(_material);
-            _hasMaterial = false;
-        }
-    }
-
-    /// <summary>
     ///     Fills the position and color arrays of every work item. The items touch different entries, so they run in
     ///     parallel.
     /// </summary>
@@ -350,14 +350,14 @@ internal sealed class ChunkMeshCache : IDisposable
         ///     Vertex colors as last uploaded. Keeping them lets a worker refill the array without an allocation.
         /// </summary>
         public byte[]? Colors;
-        public bool IsBuilt;
         public ChunkIdentity Identity;
+        public bool IsBuilt;
         public GpuMesh? Mesh;
-        public bool PanesBuilt;
-        public ChunkIdentity PaneIdentity;
         public VisualizationDataRequirements PaneFaceData;
         public ulong PaneFaceDataVersion;
+        public ChunkIdentity PaneIdentity;
         public GpuMesh? PaneMesh;
+        public bool PanesBuilt;
         public ulong StyleVersion;
         public ulong TopologyVersion;
         public bool Transparent;

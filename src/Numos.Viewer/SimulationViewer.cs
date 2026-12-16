@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using ImGuiNET;
 using Numos.API;
 using Numos.CoreSim;
@@ -38,25 +37,20 @@ public partial class SimulationViewer : IDisposable
     private readonly Action<VisualizationRegistry>? _configureVisualizations;
     private readonly List<VoxelGasSnapshot> _gasMakeupRows = [];
     private readonly List<VoxelHighlight> _highlights = [];
-    private readonly HashSet<VoxelAddress> _paintedCells = [];
-    private readonly HashSet<VoxelAddress> _selectedCells = [];
     private readonly HashSet<Int3> _liveChunkPositions = [];
     private readonly NormalRanges _normalRanges = new();
-    private readonly VoxelRates _voxelRates = new();
+    private readonly HashSet<VoxelAddress> _paintedCells = [];
 
     /// <summary>
     ///     The tick pattern offset of each rate tape, by <see cref="NormalRangeQuantity" />. A tape keeps its offset
     ///     when its speed changes, so the ticks do not jump.
     /// </summary>
     private readonly float[] _rateTapePhases = new float[3];
+    private readonly HashSet<VoxelAddress> _selectedCells = [];
 
     private readonly UiTextDump? _uiTextDump = UiTextDump.FromEnvironment();
-
-    /// <summary>
-    ///     Chunk handles of the active simulation, from the latest frame. <see cref="_liveChunkPositions" /> holds the
-    ///     same positions for lookups.
-    /// </summary>
-    private IReadOnlyList<AtmosChunkHandle> _liveChunkHandles = [];
+    private readonly VoxelRates _voxelRates = new();
+    private bool _animateRateBars = true;
     private int _appliedTargetFps = -1;
     private Camera2D _camera2D = new()
     {
@@ -103,6 +97,12 @@ public partial class SimulationViewer : IDisposable
     private bool _limitFpsWhenUnfocused = true;
 
     /// <summary>
+    ///     Chunk handles of the active simulation, from the latest frame. <see cref="_liveChunkPositions" /> holds the
+    ///     same positions for lookups.
+    /// </summary>
+    private IReadOnlyList<AtmosChunkHandle> _liveChunkHandles = [];
+
+    /// <summary>
     ///     Mesh cache of the surface being drawn. <see cref="RenderSimulationViewports" /> points it at each surface in
     ///     turn, like <see cref="_drawData" />.
     /// </summary>
@@ -128,7 +128,6 @@ public partial class SimulationViewer : IDisposable
     private bool _showSliceViewport = true;
 
     private bool _showViewportBranding = true;
-    private bool _animateRateBars = true;
 
     /// <summary>
     ///     The frame entry of the simulation being presented. <see cref="RenderSimulationViewports" /> points it at
@@ -444,6 +443,7 @@ public partial class SimulationViewer : IDisposable
                         ("height", height),
                         ("actualWidth", sheet.Width),
                         ("actualHeight", sheet.Height)));
+
                 return;
             }
 
@@ -662,6 +662,7 @@ public partial class SimulationViewer : IDisposable
                 chunk.ChunkPosition.X * chunk.Dimensions.X,
                 chunk.ChunkPosition.Y * chunk.Dimensions.Y,
                 chunk.ChunkPosition.Z * chunk.Dimensions.Z);
+
             min = Vector3.Min(min, origin);
             max = Vector3.Max(max, origin + new Vector3(chunk.Dimensions.X, chunk.Dimensions.Y, chunk.Dimensions.Z));
         }
@@ -1222,6 +1223,7 @@ public partial class SimulationViewer : IDisposable
     {
         var fields = _document.FrameBuilder?.GetRequiredSnapshotFields(_currentVisualizationId, GetOverlayData()) ??
                      AtmosChunkSnapshotFields.All;
+
         if (_show3DVelocityArrows || _show2DVelocityArrows)
             fields |= SimulationFrameBuilder.VelocitySnapshotFields;
 

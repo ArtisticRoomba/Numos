@@ -1,5 +1,4 @@
 using System.Numerics;
-using Numos.CoreSim;
 using Numos.Solvers.Euler;
 
 namespace Numos.Solvers.Tests.Euler;
@@ -53,6 +52,7 @@ public class HllcFluxVectorTests
         float speedSquared = state.NormalVelocity * state.NormalVelocity +
                              state.TangentialVelocity1 * state.TangentialVelocity1 +
                              state.TangentialVelocity2 * state.TangentialVelocity2;
+
         state.EnergyDensity = pressure / (gamma - 1f) + 0.5f * density * speedSquared;
         state.SoundSpeed = sound;
         state.InverseMass = 1f / (density * LogUniform(random, 0.01, 100));
@@ -136,6 +136,7 @@ public class HllcFluxVectorTests
                 right = default;
                 if (random.Next(2) == 0)
                     (left, right) = (right, left);
+
                 break;
             case 3:
                 // Same pressure, different density, both at rest.
@@ -176,9 +177,14 @@ public class HllcFluxVectorTests
         }
 
         return new HllcLanes(
-            new Vector<float>(density), new Vector<float>(normal), new Vector<float>(tangential1),
-            new Vector<float>(tangential2), new Vector<float>(pressure), new Vector<float>(energy),
-            new Vector<float>(sound), new Vector<float>(inverseMass));
+            new Vector<float>(density),
+            new Vector<float>(normal),
+            new Vector<float>(tangential1),
+            new Vector<float>(tangential2),
+            new Vector<float>(pressure),
+            new Vector<float>(energy),
+            new Vector<float>(sound),
+            new Vector<float>(inverseMass));
     }
 
     /// <summary>
@@ -233,6 +239,7 @@ public class HllcFluxVectorTests
                              Same(expected.Energy, energy[lane]) &&
                              Same(expected.SpeciesWeight, species[lane]) &&
                              expected.UpwindIsLeft == (upwind[lane] != 0);
+
                 if (!match && failures++ < 5)
                 {
                     TestContext.Out.WriteLine(
@@ -326,6 +333,7 @@ public class HllcFluxVectorTests
                 bool same = double.IsNaN(expected)
                     ? double.IsNaN(high[lane])
                     : BitConverter.DoubleToInt64Bits(expected) == BitConverter.DoubleToInt64Bits(high[lane]);
+
                 Assert.That(same, Is.True, $"max({a[lane]}, {b[lane]})");
             }
         }

@@ -13,7 +13,7 @@ internal enum LiveCollection
     /// <summary>
     ///     Anything indexable with a <c>Count</c>, such as <c>List&lt;T&gt;</c> or <c>IReadOnlyList&lt;T&gt;</c>.
     /// </summary>
-    List,
+    List
 }
 
 /// <summary>
@@ -39,7 +39,7 @@ internal enum SnapshotMemberKind
     /// <summary>
     ///     An array or list of live objects with a snapshot of their own.
     /// </summary>
-    NestedList,
+    NestedList
 }
 
 /// <summary>
@@ -69,7 +69,7 @@ internal enum RestoreMode
     /// </summary>
     CopyInPlace,
 
-    Nested,
+    Nested
 }
 
 /// <summary>

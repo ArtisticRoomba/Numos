@@ -1,4 +1,5 @@
 using Numos.API;
+using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
@@ -23,7 +24,7 @@ public sealed class ReactionIgnitionTests
 
     private static float Read(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field, int voxel)
     {
-        return simulation.TryGetChunkField(chunk, field, out var values) ? values[voxel] : 0f;
+        return simulation.TryGetChunkField(chunk, field, out ReadOnlyFlatArray<float> values) ? values[voxel] : 0f;
     }
 
     /// <summary>
@@ -60,7 +61,7 @@ public sealed class ReactionIgnitionTests
             "tests/transfer-ignition",
             context =>
             {
-                AtmosSolverChunks chunks = context.Chunks(simulation);
+                var chunks = context.Chunks(simulation);
                 int index = 0;
                 while (chunks[index].Position != receiver.Position)
                     index++;
@@ -98,7 +99,7 @@ public sealed class ReactionIgnitionTests
         var (world, simulation, chunk) = CreateWorld();
         using var _ = world;
         world.StartRecording();
-        AtmosWorldStateHash before = world.ComputeStateHash();
+        var before = world.ComputeStateHash();
 
         simulation.IgniteVoxel(chunk, 3, 900f, 0.01f);
 
@@ -135,18 +136,19 @@ public sealed class ReactionIgnitionTests
         simulation.IgniteVoxel(chunk, 1, 900f, 0.02f);
         world.Tick();
         simulation.IgniteVoxel(chunk, 2, 1200f, 0.01f);
-        AtmosWorldStateHash expected = world.ComputeStateHash();
+        var expected = world.ComputeStateHash();
         var recording = world.StopRecording();
 
         Assert.That(
             recording.Operations.Select(static op => op.Operation)
                 .OfType<AtmosWorldSimulationOperation>()
                 .Select(static op => op.Operation.Code),
-            Is.EqualTo(new[]
-            {
-                AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField,
-                AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField
-            }));
+            Is.EqualTo(
+                new[]
+                {
+                    AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField,
+                    AtmosOperationCode.WakeChunk, AtmosOperationCode.WriteChunkField, AtmosOperationCode.WriteChunkField
+                }));
 
         world.ReplayTo(checkpoint, recording);
         Assert.That(world.ComputeStateHash(), Is.EqualTo(expected));

@@ -1,7 +1,5 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.Solvers.Tests.Legacy;
 
@@ -42,8 +40,8 @@ public sealed class LegacyChunksTests
     [Test]
     public void DisposeSimulation_AfterTicks_MatchesADisposeBeforeAnyTick()
     {
-        using var world = CreateTwoSimulationWorld(out AtmosSimulation removedLater);
-        using var reference = CreateTwoSimulationWorld(out AtmosSimulation removedFirst);
+        using var world = CreateTwoSimulationWorld(out var removedLater);
+        using var reference = CreateTwoSimulationWorld(out var removedFirst);
         removedFirst.Dispose();
 
         // These ticks give both stages an instance for the simulation that the world drops next.
@@ -105,8 +103,7 @@ public sealed class LegacyChunksTests
         internal Scene()
         {
             var config = new TestAtmosConfig();
-            Simulation = new AtmosSimulation(
-                config, ChunkSize, ChunkSize, ChunkSize, NumosLayouts.Legacy, PinnedTickRate);
+            Simulation = new AtmosSimulation(config, ChunkSize, ChunkSize, ChunkSize, NumosLayouts.Legacy, PinnedTickRate);
 
             var origin = SimSetup.CreateOpenChunk(Simulation, default);
             var east = SimSetup.CreateOpenChunk(Simulation, Int3.PosX);
@@ -130,6 +127,5 @@ public sealed class LegacyChunksTests
         {
             Simulation.Dispose();
         }
-
     }
 }

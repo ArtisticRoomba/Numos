@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -72,10 +74,11 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
 
     private static INamedTypeSymbol? LiveTypeOf(AttributeData attribute)
     {
-        return attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is INamedTypeSymbol
-        {
-            TypeKind: not TypeKind.Error,
-        } live
+        return attribute.ConstructorArguments.Length == 1 &&
+               attribute.ConstructorArguments[0].Value is INamedTypeSymbol
+               {
+                   TypeKind: not TypeKind.Error,
+               } live
             ? live
             : null;
     }
@@ -114,8 +117,12 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             genericChain |= current.TypeParameters.Length > 0;
         }
 
-        if (snapshot.TypeKind != TypeKind.Class || snapshot.IsStatic || snapshot.IsAbstract || snapshot.IsRecord ||
-            genericChain || snapshot.BaseType is not { SpecialType: SpecialType.System_Object })
+        if (snapshot.TypeKind != TypeKind.Class ||
+            snapshot.IsStatic ||
+            snapshot.IsAbstract ||
+            snapshot.IsRecord ||
+            genericChain ||
+            snapshot.BaseType is not { SpecialType: SpecialType.System_Object })
         {
             diagnostics.Add(DiagnosticInfo.Create(StateDiagnostics.SnapshotShape, location, displayName));
             canGenerate = false;
@@ -161,7 +168,8 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
         var countMembers = new HashSet<string>(StringComparer.Ordinal);
         foreach (ISymbol member in live.GetMembers())
         {
-            if (member is IFieldSymbol or IPropertySymbol && StateSymbols.FindSerialize(member) is { } marked &&
+            if (member is IFieldSymbol or IPropertySymbol &&
+                StateSymbols.FindSerialize(member) is { } marked &&
                 StateSymbols.NamedString(marked, "Count") is { } countName)
             {
                 countMembers.Add(countName);
@@ -192,7 +200,14 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                     StateSymbols.TryGetMember(live, member, out _, out bool hasStorage))
                 {
                     SerializedMember.TryParse(
-                        member, null, hasStorage, liveDisplay, memberLocation, WireNameChecks.Identifier, false, ids,
+                        member,
+                        null,
+                        hasStorage,
+                        liveDisplay,
+                        memberLocation,
+                        WireNameChecks.Identifier,
+                        false,
+                        ids,
                         diagnostics);
                 }
 
@@ -201,7 +216,16 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
 
             anyMarked = true;
             LiveMemberDeclaration? declaration = ParseLiveMember(
-                compilation, snapshot, live, member, serialize, declared, ids, diagnostics, location, cancellationToken);
+                compilation,
+                snapshot,
+                live,
+                member,
+                serialize,
+                declared,
+                ids,
+                diagnostics,
+                location,
+                cancellationToken);
 
             if (declaration is null)
                 canGenerate = false;
@@ -227,7 +251,8 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             if (member.IsImplicitlyDeclared)
                 continue;
 
-            if (member is IPropertySymbol { IsPartialDefinition: true } partial && !declaredWithSetter.Contains(partial.Name) &&
+            if (member is IPropertySymbol { IsPartialDefinition: true } partial &&
+                !declaredWithSetter.Contains(partial.Name) &&
                 members.Any(live => live.Name == partial.Name))
             {
                 continue;
@@ -260,7 +285,11 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             {
                 diagnostics.Add(
                     DiagnosticInfo.Create(
-                        StateDiagnostics.SnapshotNameClash, member.Location, displayName, member.Name, member.DisplayName));
+                        StateDiagnostics.SnapshotNameClash,
+                        member.Location,
+                        displayName,
+                        member.Name,
+                        member.DisplayName));
 
                 canGenerate = false;
             }
@@ -308,8 +337,15 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
     {
         LocationInfo? location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? typeLocation;
         SerializedMember? parsed = SerializedMember.TryParse(
-            member, serialize, hasStorage: false, live.ToDisplayString(), location, WireNameChecks.Identifier, false,
-            ids, diagnostics);
+            member,
+            serialize,
+            hasStorage: false,
+            live.ToDisplayString(),
+            location,
+            WireNameChecks.Identifier,
+            false,
+            ids,
+            diagnostics);
 
         if (parsed is null)
             return null;
@@ -336,6 +372,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                 readable = property.GetMethod is { } getter && compilation.IsSymbolAccessibleWithin(getter, snapshot);
                 assignable = property.SetMethod is { IsInitOnly: false } setter &&
                              compilation.IsSymbolAccessibleWithin(setter, snapshot);
+
                 break;
             default:
                 return null;
@@ -461,8 +498,15 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             return null;
 
         SerializedMember? parsed = SerializedMember.TryParse(
-            member, StateSymbols.FindSerialize(member), hasStorage, snapshot.ToDisplayString(), location,
-            WireNameChecks.NullIsMemberName, false, ids, diagnostics);
+            member,
+            StateSymbols.FindSerialize(member),
+            hasStorage,
+            snapshot.ToDisplayString(),
+            location,
+            WireNameChecks.NullIsMemberName,
+            false,
+            ids,
+            diagnostics);
 
         if (parsed is null)
             return null;
@@ -475,12 +519,19 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
 
         StateShape shape = StateShape.ForMember(type!, parsed.Codec);
         var field = new StateFieldModel(
-            parsed.Id, CodeWriter.Escape(member.Name), shape, member.Name, true, parsed.InitOnly, parsed.WireName);
+            parsed.Id,
+            CodeWriter.Escape(member.Name),
+            shape,
+            member.Name,
+            true,
+            parsed.InitOnly,
+            parsed.WireName);
+
         return new StateFieldDeclaration(field, parsed.DisplayName, location);
     }
 
     private static GeneratorOutput<SnapshotModel> Resolve(
-        System.Collections.Immutable.ImmutableArray<SnapshotDeclaration> declarations, EquatableArray<QuantityAlias> aliases)
+        ImmutableArray<SnapshotDeclaration> declarations, EquatableArray<QuantityAlias> aliases)
     {
         if (declarations.IsEmpty)
             return GeneratorOutput<SnapshotModel>.Empty;
@@ -566,6 +617,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
 
         var states = new List<(
             SnapshotDeclaration Declaration, StateTypeModel State, string? CaptureOnlyReason, List<SnapshotMemberModel> Members)>();
+
         foreach (var plan in plans.Values.OrderBy(static plan => plan.Declaration.TypeName, StringComparer.Ordinal))
         {
             SnapshotDeclaration declaration = plan.Declaration;
@@ -677,6 +729,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
         List<DiagnosticInfo> diagnostics)
     {
         string name = CodeWriter.Escape(member.Name);
+
         SnapshotMemberModel Model(
             SnapshotMemberKind kind, StateShape shape, string elementType, bool isReference, string nested, RestoreMode restore) =>
             new(
@@ -721,8 +774,10 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
                     RestoreMode.Nested));
         }
 
-        if (!member.HasCodec && member.ElementTypeName is { } elementName &&
-            member.Collection != LiveCollection.None && byLive.TryGetValue(elementName, out SnapshotDeclaration? elementSnapshot))
+        if (!member.HasCodec &&
+            member.ElementTypeName is { } elementName &&
+            member.Collection != LiveCollection.None &&
+            byLive.TryGetValue(elementName, out SnapshotDeclaration? elementSnapshot))
         {
             // The owner has to create or drop live children, so a list of them is captured but not restored.
             return Model(
@@ -756,17 +811,18 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
             if (shape.Kind == StateShapeKind.List && shape.Name == StateShape.ReadOnlyList(shape.Arguments[0]).Name)
             {
                 // Held in a list the snapshot owns, so a caller can't keep a mutable alias to what the getter returned.
-                return Checked(
-                    Model(SnapshotMemberKind.Value, shape, shape.Arguments[0].TypeExpression, true, "", restore));
+                return Checked(Model(SnapshotMemberKind.Value, shape, shape.Arguments[0].TypeExpression, true, "", restore));
             }
 
             bool isReference = shape.Kind == StateShapeKind.String ||
                                (!member.ValueType && shape.Kind != StateShapeKind.NullableReference);
+
             return Checked(Model(SnapshotMemberKind.Value, shape, "", isReference, "", restore));
         }
 
         diagnostics.Add(
             DiagnosticInfo.Create(StateDiagnostics.LiveMemberUnsupported, member.Location, member.DisplayName, member.TypeDisplay));
+
         return null;
     }
 
@@ -807,7 +863,7 @@ public sealed class SnapshotGenerator : IIncrementalGenerator
 
             return lines.ToEquatableArray();
         }
-        catch (System.Xml.XmlException)
+        catch (XmlException)
         {
             return EquatableArray<string>.Empty;
         }

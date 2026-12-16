@@ -19,5 +19,6 @@ public partial struct TransportHeatCheck
     ///     The chunk's <see cref="AtmosSolverChunk.SleepStamp" /> when a transport stage last looked at it and left it
     ///     asleep.
     /// </summary>
-    [NumosSerialize, PerChunk] public int SleepStamp;
+    [NumosSerialize, PerChunk]
+    public int SleepStamp;
 }

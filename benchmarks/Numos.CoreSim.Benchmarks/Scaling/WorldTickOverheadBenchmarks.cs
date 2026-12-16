@@ -1,6 +1,5 @@
 using BenchmarkDotNet.Attributes;
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Solvers;
@@ -13,8 +12,8 @@ namespace Numos.CoreSim.Benchmarks.Scaling;
 [BenchmarkCategory("PR", "TickOverhead")]
 public class WorldTickOverheadBenchmarks
 {
-    private AtmosWorld _idle = null!;
     private AtmosWorld _eulerOnly = null!;
+    private AtmosWorld _idle = null!;
 
     /// <summary>
     ///     Builds a world with every stage disabled and a world that runs only the Euler stage, with its interval set to 1 so it is due every tick.
@@ -70,6 +69,7 @@ public class WorldTickOverheadBenchmarks
         {
             GasRegistry = [new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = 20.8f }]
         };
+
         var world = new AtmosWorld(config, NumosLayouts.Euler, 960);
         var simulation = world.CreateSimulation(8, 8, 8);
         for (int x = 0; x < 4; x++)

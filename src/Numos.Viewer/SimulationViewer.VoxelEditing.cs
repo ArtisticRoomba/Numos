@@ -1,6 +1,5 @@
 using System.Numerics;
 using ImGuiNET;
-using Numos.Workbench;
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
@@ -9,16 +8,17 @@ using Numos.SimDrawer;
 using Numos.Viewer.Rendering.Viewport;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
+using Numos.Workbench;
 using Raylib_cs;
 
 namespace Numos.Viewer;
 
 public partial class SimulationViewer
 {
-    private float _contextInjectionMoles = 1f;
     private BlockedFacesEditMode _blockedFacesEditMode = BlockedFacesEditMode.Set;
-    private VoxelFaces _voxelBlockedFacesDraft = VoxelFaces.All;
-    private float _voxelPermeabilityDraft = VoxelPermeability.Open;
+    private float _contextInjectionMoles = 1f;
+    private VoxelFaceState? _faceState;
+    private bool _faceStateInFlight;
 
     /// <summary>
     ///     The voxel, simulation and chunk version of the last face state that the host returned, and that state.
@@ -30,9 +30,9 @@ public partial class SimulationViewer
     ///     boundary, and the readout then shows the previous value until this chunk also changes.
     /// </remarks>
     private (VoxelAddress Address, AtmosSimulationId Simulation, AtmosChunkVersion Version)? _faceStateKey;
-    private VoxelFaceState? _faceState;
-    private bool _faceStateInFlight;
     private Func<FaceSelectionSummary?>? _selectedFaceSummarySource;
+    private VoxelFaces _voxelBlockedFacesDraft = VoxelFaces.All;
+    private float _voxelPermeabilityDraft = VoxelPermeability.Open;
 
     private void Update3DPicking()
     {
@@ -744,7 +744,10 @@ public partial class SimulationViewer
 
         ImGui.Separator();
         if (_document.Topology.PortalFirst.HasValue)
-            ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("portal-first-endpoint", ("cell", FormatCell(_document.Topology.PortalFirst.Value).Replace('\n', ' '))));
+            ImGuiExtensions.TextDisabledUnformatted(
+                Locale.GetString(
+                    "portal-first-endpoint",
+                    ("cell", FormatCell(_document.Topology.PortalFirst.Value).Replace('\n', ' '))));
         else
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("portal-first-endpoint-instruction"));
 
@@ -780,7 +783,9 @@ public partial class SimulationViewer
                     "%.2f mol",
                     ImGuiSliderFlags.Logarithmic);
 
-                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("temperature-kelvin", ("temperature", _injectionTemperature.ToString("F1"))));
+                ImGuiExtensions.TextDisabledUnformatted(
+                    Locale.GetString("temperature-kelvin", ("temperature", _injectionTemperature.ToString("F1"))));
+
                 if (ImGui.Button(Locale.GetString("inject-context-confirm"), new Vector2(140f, 0f)))
                 {
                     ApplyGasInjection(

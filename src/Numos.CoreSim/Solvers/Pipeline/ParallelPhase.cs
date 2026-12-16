@@ -28,6 +28,11 @@ internal static class ParallelPhase
     internal static int? WorkerCountOverride;
 
     /// <summary>
+    ///     Target number of grains per participant. A larger value balances load better and claims more often.
+    /// </summary>
+    internal static int GrainsPerWorker = 4;
+
+    /// <summary>
     ///     The participant limit of a phase: <see cref="WorkerCountOverride" /> when set, otherwise
     ///     <see cref="Environment.ProcessorCount" />, and never below one.
     /// </summary>
@@ -35,11 +40,6 @@ internal static class ParallelPhase
     ///     Solvers size their schedules from this value, so a test override moves both the phase and the schedule.
     /// </remarks>
     internal static int WorkerCount => Math.Max(1, WorkerCountOverride ?? Environment.ProcessorCount);
-
-    /// <summary>
-    ///     Target number of grains per participant. A larger value balances load better and claims more often.
-    /// </summary>
-    internal static int GrainsPerWorker = 4;
 
     /// <summary>
     ///     Runs one parallel phase, returning only after every work item has completed.
@@ -64,6 +64,7 @@ internal static class ParallelPhase
         {
             for (int i = 0; i < workItemCount; i++)
                 action.Invoke(i);
+
             return;
         }
 
@@ -122,18 +123,23 @@ internal static class ParallelPhase
         private static readonly Phase<TAction>?[] Pool = new Phase<TAction>?[16];
 
         private TAction _action;
+
+        /// <summary>
+        ///     The helpers that have started and not yet left <see cref="IThreadPoolWorkItem.Execute" />.
+        /// </summary>
+        private int _active;
         private int _count;
-        private int _grain;
-        private int _next;
-        private int _maxHelpers;
-        private Exception? _error;
 
         private int _done;
+        private Exception? _error;
+        private int _grain;
 
         /// <summary>
         ///     1 while a phase runs on this object, otherwise 0. <see cref="Start" /> sets it after all other fields.
         /// </summary>
         private int _live;
+        private int _maxHelpers;
+        private int _next;
 
         /// <summary>
         ///     The helpers queued on the thread pool that have not started. The count persists across phases.
@@ -141,14 +147,24 @@ internal static class ParallelPhase
         private int _queued;
 
         /// <summary>
-        ///     The helpers that have started and not yet left <see cref="IThreadPoolWorkItem.Execute" />.
-        /// </summary>
-        private int _active;
-
-        /// <summary>
         ///     The number of items that finished, failed, or were abandoned after a failure.
         /// </summary>
         internal ref int Done => ref _done;
+
+        void IThreadPoolWorkItem.Execute()
+        {
+            Interlocked.Decrement(ref _queued);
+            Interlocked.Increment(ref _active);
+            if (Volatile.Read(ref _live) == 1)
+            {
+                if (Volatile.Read(ref _next) < _count)
+                    SpawnHelpers();
+
+                Work();
+            }
+
+            Interlocked.Decrement(ref _active);
+        }
 
         /// <summary>
         ///     Takes a pooled phase object, or creates one when the pool is empty.
@@ -200,21 +216,6 @@ internal static class ParallelPhase
 
                 ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
             }
-        }
-
-        void IThreadPoolWorkItem.Execute()
-        {
-            Interlocked.Decrement(ref _queued);
-            Interlocked.Increment(ref _active);
-            if (Volatile.Read(ref _live) == 1)
-            {
-                if (Volatile.Read(ref _next) < _count)
-                    SpawnHelpers();
-
-                Work();
-            }
-
-            Interlocked.Decrement(ref _active);
         }
 
         /// <summary>

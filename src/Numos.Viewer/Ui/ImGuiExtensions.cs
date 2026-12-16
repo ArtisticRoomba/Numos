@@ -161,14 +161,14 @@ internal static class ImGuiExtensions
         const string glyph = "(?)";
         const float horizontalPadding = 4f;
 
-        var previousItemHeight = ImGui.GetItemRectSize().Y;
+        float previousItemHeight = ImGui.GetItemRectSize().Y;
         float previousItemMinY = ImGui.GetItemRectMin().Y;
 
         ImGui.SameLine();
         ImGui.PushID(tooltip);
 
         var glyphSize = ImGui.CalcTextSize(glyph);
-        var frameHeight = ImGui.GetFrameHeight();
+        float frameHeight = ImGui.GetFrameHeight();
 
         float buttonHeight;
         if (previousItemHeight < frameHeight)
@@ -487,5 +487,5 @@ internal enum ValueState
     /// <summary>
     ///     A value that is not valid, with <see cref="Icons.CircleX" /> in <see cref="ViewerTheme.Error" />.
     /// </summary>
-    Error,
+    Error
 }

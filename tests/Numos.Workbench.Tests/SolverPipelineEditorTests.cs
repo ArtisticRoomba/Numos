@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.Solvers;
 
 namespace Numos.Workbench.Tests;
@@ -30,10 +29,10 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void MoveUp_And_MoveDown_SwapNeighbours_AndKeepEnabledFlags()
     {
-        var steps = new[] { Step("a", false, host: true), Step("b"), Step("c") };
+        AtmosWorldSolverStep[] steps = new[] { Step("a", false, true), Step("b"), Step("c") };
 
-        var up = SolverPipelineEditor.MoveUp(steps, 1)!;
-        var down = SolverPipelineEditor.MoveDown(steps, 0)!;
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> up = SolverPipelineEditor.MoveUp(steps, 1)!;
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> down = SolverPipelineEditor.MoveDown(steps, 0)!;
 
         Assert.Multiple(() =>
         {
@@ -46,7 +45,7 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void Move_ReturnsNullAtTheEdges()
     {
-        var steps = new[] { Step("a"), Step("b") };
+        AtmosWorldSolverStep[] steps = new[] { Step("a"), Step("b") };
 
         Assert.Multiple(() =>
         {
@@ -60,7 +59,7 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void Remove_DropsCatalogStages_AndRefusesHostOnes()
     {
-        var steps = new[] { Step(NumosStages.Thermodynamics), Step("mine", true, host: true) };
+        AtmosWorldSolverStep[] steps = new[] { Step(NumosStages.Thermodynamics), Step("mine", true, true) };
 
         Assert.Multiple(() =>
         {
@@ -73,8 +72,8 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void GetAddableStages_ListsEveryCatalogStageThePipelineLacks_InCatalogOrder()
     {
-        var steps = EulerSteps();
-        var addable = SolverPipelineEditor.GetAddableStages(steps);
+        AtmosWorldSolverStep[] steps = EulerSteps();
+        IReadOnlyList<string> addable = SolverPipelineEditor.GetAddableStages(steps);
 
         Assert.Multiple(() =>
         {
@@ -89,32 +88,33 @@ public sealed class SolverPipelineEditorTests
     public void Add_InsertsAtCanonicalPosition_IgnoringCustomStages()
     {
         var steps = new List<AtmosWorldSolverStep>(EulerSteps());
-        steps.Insert(1, Step("mine", true, host: true));
+        steps.Insert(1, Step("mine", true, true));
 
-        var layout = SolverPipelineEditor.Add(steps, NumosStages.BoundaryFlow)!;
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> layout = SolverPipelineEditor.Add(steps, NumosStages.BoundaryFlow)!;
 
         Assert.That(
             Names(layout),
-            Is.EqualTo(new[]
-            {
-                NumosStages.EulerFlow,
-                "mine",
-                NumosStages.VacuumCleanup,
-                NumosStages.ExplicitGasTransport,
-                NumosStages.BoundaryFlow,
-                NumosStages.Thermodynamics,
-                NumosStages.ExplicitThermalTransport,
-                NumosStages.ThermalBoundary,
-                NumosStages.GasReactions
-            }));
+            Is.EqualTo(
+                new[]
+                {
+                    NumosStages.EulerFlow,
+                    "mine",
+                    NumosStages.VacuumCleanup,
+                    NumosStages.ExplicitGasTransport,
+                    NumosStages.BoundaryFlow,
+                    NumosStages.Thermodynamics,
+                    NumosStages.ExplicitThermalTransport,
+                    NumosStages.ThermalBoundary,
+                    NumosStages.GasReactions
+                }));
     }
 
     [Test]
     public void Add_AppendsWhenNothingFollows_AndRejectsPresentOrUnknownNames()
     {
-        var steps = new[] { Step(NumosStages.Thermodynamics) };
+        AtmosWorldSolverStep[] steps = new[] { Step(NumosStages.Thermodynamics) };
 
-        var layout = SolverPipelineEditor.Add(steps, NumosStages.GasReactions)!;
+        IReadOnlyList<AtmosWorldSolverLayoutEntry> layout = SolverPipelineEditor.Add(steps, NumosStages.GasReactions)!;
 
         Assert.Multiple(() =>
         {
@@ -132,12 +132,12 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void GetWarnings_FlagsTransportProblems_ButNotOrder()
     {
-        var legacy = NumosLayouts.Get(AtmosTransportModel.Legacy).Stages.Select(name => Step(name)).ToArray();
-        var reordered = EulerSteps().Reverse().ToArray();
-        var modTransport = new[] { Step("numos-workbench-tests/mod-transport"), Step(NumosStages.Thermodynamics) };
-        var both = EulerSteps().Append(Step(NumosStages.Advection)).ToArray();
-        var orphanBoundary = EulerSteps().Append(Step(NumosStages.BoundaryFlow)).ToArray();
-        var disabled = new[] { Step(NumosStages.EulerFlow, false) };
+        AtmosWorldSolverStep[] legacy = NumosLayouts.Get(AtmosTransportModel.Legacy).Stages.Select(name => Step(name)).ToArray();
+        AtmosWorldSolverStep[] reordered = EulerSteps().Reverse().ToArray();
+        AtmosWorldSolverStep[] modTransport = new[] { Step("numos-workbench-tests/mod-transport"), Step(NumosStages.Thermodynamics) };
+        AtmosWorldSolverStep[] both = EulerSteps().Append(Step(NumosStages.Advection)).ToArray();
+        AtmosWorldSolverStep[] orphanBoundary = EulerSteps().Append(Step(NumosStages.BoundaryFlow)).ToArray();
+        AtmosWorldSolverStep[] disabled = new[] { Step(NumosStages.EulerFlow, false) };
 
         Assert.Multiple(() =>
         {
@@ -166,16 +166,19 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void GetWarnings_FlagsMismatchedIntervalsOfPairedStages()
     {
-        var legacy = NumosLayouts.Get(AtmosTransportModel.Legacy).Stages
+        AtmosWorldSolverStep[] legacy = NumosLayouts.Get(AtmosTransportModel.Legacy).Stages
             .Select(name => Step(name))
             .ToArray();
-        var advectionSlow = legacy
+
+        AtmosWorldSolverStep[] advectionSlow = legacy
             .Select(step => step.Name == NumosStages.Advection ? step with { Interval = 4 } : step)
             .ToArray();
-        var thermalSlow = legacy
+
+        AtmosWorldSolverStep[] thermalSlow = legacy
             .Select(step => step.Name == NumosStages.ThermalBoundary ? step with { Interval = 3 } : step)
             .ToArray();
-        var boundaryDisabled = advectionSlow
+
+        AtmosWorldSolverStep[] boundaryDisabled = advectionSlow
             .Select(step => step.Name == NumosStages.BoundaryFlow ? step with { IsEnabled = false } : step)
             .ToArray();
 
@@ -184,7 +187,10 @@ public sealed class SolverPipelineEditorTests
             Assert.That(SolverPipelineEditor.GetWarnings(advectionSlow), Has.Count.EqualTo(1));
             Assert.That(SolverPipelineEditor.GetWarnings(advectionSlow)[0], Does.Contain("advection").And.Contain("boundary-flow"));
             Assert.That(SolverPipelineEditor.GetWarnings(thermalSlow), Has.Count.EqualTo(1));
-            Assert.That(SolverPipelineEditor.GetWarnings(thermalSlow)[0], Does.Contain("thermodynamics").And.Contain("thermal-boundary"));
+            Assert.That(
+                SolverPipelineEditor.GetWarnings(thermalSlow)[0],
+                Does.Contain("thermodynamics").And.Contain("thermal-boundary"));
+
             Assert.That(SolverPipelineEditor.GetWarnings(boundaryDisabled).Any(warning => warning.Contains("every")), Is.False);
         });
     }
@@ -197,8 +203,8 @@ public sealed class SolverPipelineEditorTests
     [Test]
     public void GetAddableCatalogSolvers_ListsCatalogNamesThePipelineLacks_InCatalogOrder_WithoutNumosStages()
     {
-        var steps = EulerSteps().Append(Step("mod/b")).ToArray();
-        var withoutVacuum = steps.Where(step => step.Name != NumosStages.VacuumCleanup).ToArray();
+        AtmosWorldSolverStep[] steps = EulerSteps().Append(Step("mod/b")).ToArray();
+        AtmosWorldSolverStep[] withoutVacuum = steps.Where(step => step.Name != NumosStages.VacuumCleanup).ToArray();
         string[] catalog = ["mod/c", "mod/b", NumosStages.VacuumCleanup, "mod/a"];
 
         Assert.Multiple(() =>
@@ -206,21 +212,26 @@ public sealed class SolverPipelineEditorTests
             Assert.That(
                 SolverPipelineEditor.GetAddableCatalogSolvers(withoutVacuum, catalog),
                 Is.EqualTo(new[] { "mod/c", "mod/a" }));
+
             Assert.That(SolverPipelineEditor.GetAddableCatalogSolvers(steps, catalog), Is.EqualTo(new[] { "mod/c", "mod/a" }));
             Assert.That(SolverPipelineEditor.GetAddableCatalogSolvers(steps, []), Is.Empty);
             Assert.That(
                 SolverPipelineEditor.GetAddableCatalogSolvers(withoutVacuum),
                 Does.Contain(WorkbenchStateSolver.Name).And.Not.Contain(NumosStages.VacuumCleanup),
                 "the overload without a catalog reads AtmosSolverCatalog");
-            Assert.That(SolverPipelineEditor.GetAddableCatalogSolvers([]).Intersect(NumosLayouts.Euler.Stages.Union(NumosLayouts.Legacy.Stages)), Is.Empty);
+
+            Assert.That(
+                SolverPipelineEditor.GetAddableCatalogSolvers([])
+                    .Intersect(NumosLayouts.Euler.Stages.Union(NumosLayouts.Legacy.Stages)),
+                Is.Empty);
         });
     }
 
     [Test]
     public void GetWarnings_SkipsAHostStageUnderANumosName()
     {
-        var legacy = NumosLayouts.Get(AtmosTransportModel.Legacy).Stages.Select(name => Step(name)).ToArray();
-        var hostBoundary = legacy
+        AtmosWorldSolverStep[] legacy = NumosLayouts.Get(AtmosTransportModel.Legacy).Stages.Select(name => Step(name)).ToArray();
+        AtmosWorldSolverStep[] hostBoundary = legacy
             .Select(step => step.Name == NumosStages.ThermalBoundary ? Step(step.Name, host: true) with { Interval = 3 } : step)
             .ToArray();
 

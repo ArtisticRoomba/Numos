@@ -6,10 +6,10 @@ using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
+using Numos.Solvers;
 using Numos.Solvers.Euler;
 using Numos.Solvers.GasReactions;
 using Numos.Solvers.Transport;
-using Numos.Solvers;
 
 namespace Numos.Serialization.Tests;
 
@@ -76,7 +76,11 @@ public sealed class ReplayWireFormatGoldenTests
 
     // Process-wide registrations. The keys are part of the pinned bytes.
     private static readonly ChunkField<float> GoldenHeat = ChunkField<float>.Register("golden/chunk-field/heat", rollback: true);
-    private static readonly ChunkField<int> GoldenCounts = ChunkField<int>.Register("golden/chunk-field/counts", rollback: true, length: 3);
+    private static readonly ChunkField<int> GoldenCounts = ChunkField<int>.Register(
+        "golden/chunk-field/counts",
+        rollback: true,
+        length: 3);
+
     [Test]
     public void LegacySimReplay_IsRejectedAsUnsupportedContent()
     {
@@ -103,7 +107,8 @@ public sealed class ReplayWireFormatGoldenTests
         Assert.That(new[] { GoldenHeat.Rollback, GoldenCounts.Rollback }, Is.All.True);
         var bytes = Convert.FromBase64String(GoldenWorldReplayBase64);
         var restored = NumosWorldReplaySerializer.Deserialize(new MemoryStream(bytes));
-        var solverState = NumosWorldReplaySerializer.Deserialize(new MemoryStream(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
+        var solverState =
+            NumosWorldReplaySerializer.Deserialize(new MemoryStream(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
 
         // Solver state needs a custom solver, which would keep the main fixture from importing, so it has its own.
         Assert.That(
@@ -151,11 +156,13 @@ public sealed class ReplayWireFormatGoldenTests
         {
             Assert.That(
                 componentKeys,
-                Is.EqualTo(new[]
-                {
-                    EulerMomentum.Fields.X.Key, EulerMomentum.Fields.Y.Key, EulerMomentum.Fields.Z.Key,
-                    ReactionIgnition.Fields.SourceTemperature.Key, ReactionIgnition.Fields.SourceVolume.Key
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        EulerMomentum.Fields.X.Key, EulerMomentum.Fields.Y.Key, EulerMomentum.Fields.Z.Key,
+                        ReactionIgnition.Fields.SourceTemperature.Key, ReactionIgnition.Fields.SourceVolume.Key
+                    }));
+
             Assert.That(write.Position, Is.EqualTo(new Int3(1, 2, 0)));
             Assert.That(write.Key, Is.EqualTo(GoldenCounts.Key));
             Assert.That(write.ElementSize, Is.EqualTo(sizeof(int)));
@@ -261,7 +268,9 @@ public sealed class ReplayWireFormatGoldenTests
     [Test]
     public void SolverStateReplay_GoldenBytesRestoreTheSolver()
     {
-        var restored = NumosWorldReplaySerializer.Deserialize(new MemoryStream(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
+        var restored =
+            NumosWorldReplaySerializer.Deserialize(new MemoryStream(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
+
         var state = restored.Replay.Recording.Operations
             .Select(static op => op.Operation)
             .OfType<SetAtmosWorldSolverStateOperation>()
@@ -269,11 +278,16 @@ public sealed class ReplayWireFormatGoldenTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(restored.Replay.InitialCheckpoint.SolverStates.Select(static entry => entry.Name), Has.Member(GoldenSolver.Name));
+            Assert.That(
+                restored.Replay.InitialCheckpoint.SolverStates.Select(static entry => entry.Name),
+                Has.Member(GoldenSolver.Name));
+
             Assert.That(state.Name, Is.EqualTo(GoldenSolver.Name));
             Assert.That(
-                restored.Replay.InitialCheckpoint.SolverStates.Single(static entry => entry.Name == GoldenSolver.Name).SchemaFingerprint,
+                restored.Replay.InitialCheckpoint.SolverStates.Single(static entry => entry.Name == GoldenSolver.Name)
+                    .SchemaFingerprint,
                 Is.EqualTo(((INumosStateSchema)new GoldenSolver()).SchemaFingerprint));
+
             Assert.That(
                 restored.Replay.InitialCheckpoint.SimulationComponents.Single().SchemaFingerprint,
                 Is.EqualTo(((INumosStateSchema)new GoldenComponent()).SchemaFingerprint));
@@ -294,6 +308,7 @@ public sealed class ReplayWireFormatGoldenTests
             Assert.That(
                 restored.Replay.InitialCheckpoint.SimulationComponents.Select(static entry => entry.Key),
                 Is.EqualTo(new[] { GoldenComponent.Key }));
+
             Assert.That(replayWorld.Simulations.Single().TryGetComponent<GoldenComponent>(out _), Is.False);
         });
 
@@ -304,7 +319,9 @@ public sealed class ReplayWireFormatGoldenTests
     [Test]
     public void SolverStateReplay_GoldenBytesDecodeTheCommand()
     {
-        var restored = NumosWorldReplaySerializer.Deserialize(new MemoryStream(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
+        var restored =
+            NumosWorldReplaySerializer.Deserialize(new MemoryStream(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
+
         var operations = restored.Replay.Recording.Operations;
         var invokeOperation = operations.Single(static op => op.Operation is InvokeAtmosSolverCommandOperation);
         var invoke = (InvokeAtmosSolverCommandOperation)invokeOperation.Operation;
@@ -327,14 +344,18 @@ public sealed class ReplayWireFormatGoldenTests
         reader.EndObject();
         Assert.Multiple(() =>
         {
-            Assert.That(operations.Select(static op => op.Code), Is.EqualTo(new[]
-            {
-                AtmosWorldOperationCode.SetSolverState,
-                AtmosWorldOperationCode.InvokeSolverCommand,
-                AtmosWorldOperationCode.SetSimulationComponentState,
-                AtmosWorldOperationCode.RemoveSimulationComponent,
-                AtmosWorldOperationCode.InvokeSolverCommandThrown
-            }));
+            Assert.That(
+                operations.Select(static op => op.Code),
+                Is.EqualTo(
+                    new[]
+                    {
+                        AtmosWorldOperationCode.SetSolverState,
+                        AtmosWorldOperationCode.InvokeSolverCommand,
+                        AtmosWorldOperationCode.SetSimulationComponentState,
+                        AtmosWorldOperationCode.RemoveSimulationComponent,
+                        AtmosWorldOperationCode.InvokeSolverCommandThrown
+                    }));
+
             Assert.That(invokeOperation.AfterTick, Is.EqualTo(2UL));
             Assert.That(((SetAtmosSimulationComponentStateOperation)operations[2].Operation).Key, Is.EqualTo(GoldenComponent.Key));
             Assert.That(((RemoveAtmosSimulationComponentOperation)operations[3].Operation).Key, Is.EqualTo(GoldenComponent.Key));
@@ -342,9 +363,11 @@ public sealed class ReplayWireFormatGoldenTests
             Assert.That(
                 ((InvokeAtmosSolverCommandThrownOperation)operations[4].Operation).Command,
                 Is.EqualTo(NumosState.FieldId(nameof(GoldenSolver.Reject))));
+
             Assert.That(
                 ((InvokeAtmosSolverCommandThrownOperation)operations[4].Operation).ExceptionType,
                 Is.EqualTo(typeof(ArgumentOutOfRangeException).FullName));
+
             Assert.That(invoke.Solver, Is.EqualTo(GoldenSolver.Name));
             Assert.That(invoke.Command, Is.EqualTo(NumosState.FieldId(nameof(GoldenSolver.Retune))));
             Assert.That(threshold, Is.EqualTo(3.75f));
@@ -550,6 +573,7 @@ public sealed class ReplayWireFormatGoldenTests
             new AtmosWorldSolverLayoutEntry(NumosStages.ExplicitThermalTransport, true),
             new AtmosWorldSolverLayoutEntry(NumosStages.ThermalBoundary, false)
         ]);
+
         world.SetAtmosConfig(new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.45f }));
         world.Tick();
         world.DestroyPortal(portal);
@@ -560,7 +584,7 @@ public sealed class ReplayWireFormatGoldenTests
         EulerSetup.SetMomentum(first, firstChunk, 3, 7.5f, 8.5f, 9.5f);
         first.IgniteVoxel(firstChunk, 3, 900f, 0.01f);
         first.VentGasToVoxel(firstChunk, 3, 1, 1f, 310f);
-       first.EditVoxelBox(
+        first.EditVoxelBox(
             new Int3(1, 0, 0),
             new Int3(2, 1, 0),
             new AtmosVoxelBoxEdit
@@ -595,11 +619,13 @@ public sealed class ReplayWireFormatGoldenTests
             new Int3(2, 6, 0),
             new Int3(2, 8, 0),
             new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.PosX | VoxelFaces.NegZ });
+
         first.SetVoxelPermeability(firstChunk, 4, 0.25f);
         first.EditVoxelBox(
             new Int3(2, 6, 0),
             new Int3(2, 8, 0),
             new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.NegX, Permeability = 0.5f });
+
         // Each displacing classification edit pins its displacement byte at Displace.
         first.SetVoxelClassification(firstChunk, 3, VoxelClassification.RoomSolid, GasDisplacement.Displace);
         first.SetChunkBoundaryClassification(firstChunk, VoxelClassification.RoomSolid, GasDisplacement.Displace);
@@ -613,11 +639,13 @@ public sealed class ReplayWireFormatGoldenTests
                 Classification = VoxelClassification.RoomSolid,
                 Displacement = GasDisplacement.Displace
             });
+
         // Opcode 21. The voxels are listed out of order, so the bytes pin the canonical order on the wire.
         first.SetVoxelClassification(
             [first.GetCellRef(firstChunk, 5), first.GetCellRef(firstChunk, 1)],
             new VoxelClassification(8),
             GasDisplacement.Displace);
+
         // In opcode 22, Displace pins a mode byte that is not 0.
         first.ChangeVoxelGasVolume(firstChunk, 5, -0.1f, GasVolumeMode.Displace);
         // Opcode 23 needs the host occupied volume that opcode 22 gives voxel 5.
@@ -681,8 +709,10 @@ public sealed partial class GoldenComponent
 {
     public const string Key = "golden/component";
 
-    [NumosSerialize] public int Count;
-    [NumosSerialize] public string Label = "initial";
+    [NumosSerialize]
+    public int Count;
+    [NumosSerialize]
+    public string Label = "initial";
 }
 
 /// <summary>
@@ -692,18 +722,21 @@ public sealed partial class GoldenComponent
 public sealed partial class GoldenSolver : IAtmosWorldSolver
 {
     public const string Name = "golden/solver";
+    [NumosSerialize]
+    public string Mode = "initial";
 
-    [NumosSerialize] public float Threshold = 1f;
-    [NumosSerialize] public string Mode = "initial";
-    [NumosSerialize] public int Ticks;
+    [NumosSerialize]
+    public float Threshold = 1f;
+    [NumosSerialize]
+    public int Ticks;
+
+    public void Solve(AtmosWorldSolverContext context) => Ticks++;
 
     [SolverCommand]
     public partial void Retune(float threshold, string mode);
 
     [SolverCommand]
     public partial void Reject(float threshold);
-
-    public void Solve(AtmosWorldSolverContext context) => Ticks++;
 
     private void ApplyRetune(float threshold, string mode)
     {

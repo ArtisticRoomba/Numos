@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
@@ -6,7 +7,6 @@ using Numos.CoreSim.Replay;
 using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering;
-using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
 using Numos.Workbench;
 
@@ -15,14 +15,14 @@ namespace Numos.Viewer.Tests;
 [TestFixture]
 public sealed class VoxelFaceToolsTests
 {
-    private static readonly Int3 Dimensions = new(4, 1, 1);
-
     [SetUp]
     public void SetUp()
     {
         // Describe reads the locale, and the fixture must not depend on another fixture setting it first.
         Locale.SetCulture("en");
     }
+
+    private static readonly Int3 Dimensions = new(4, 1, 1);
 
     private static WorkbenchSession CreateSession()
     {
@@ -98,6 +98,7 @@ public sealed class VoxelFaceToolsTests
             Assert.That(
                 ((AtmosWorldSimulationOperation)added[0].Operation).Operation,
                 Is.InstanceOf<EditVoxelBoxOperation>());
+
             Assert.That(result, Is.EqualTo(new VoxelFaceEditResult(3, 1)));
             Assert.That(session.GetVoxelFaceData(cells[3]).BlockedFaces, Is.EqualTo(VoxelFaces.PosY));
         });
@@ -223,8 +224,7 @@ public sealed class VoxelFaceToolsTests
         // The session stops at the first solid voxel, so without the air filter the edit would change nothing.
         var set = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Set, 0.5f, GasVolumeMode.Delete, null);
         float afterSet = session.GetVoxelGasVolume(first);
-        var change = VoxelGasVolumeEdits.Apply(
-            session, cells, GasVolumeEditKind.Change, -0.25f, GasVolumeMode.Compress, null);
+        var change = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Change, -0.25f, GasVolumeMode.Compress, null);
         float afterChange = session.GetVoxelGasVolume(second);
         var reset = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Reset, 0f, GasVolumeMode.Displace, null);
 
@@ -295,6 +295,7 @@ public sealed class VoxelFaceToolsTests
             Assert.That(
                 session.GetVoxelFaceState(session.GetCell(new Int3(-1, 0, 0), 3, 0, 0, null)).BlockedFaces,
                 Is.EqualTo(VoxelFaces.PosY));
+
             // The neighbouring chunk is outside the box.
             Assert.That(
                 session.GetVoxelFaceState(session.GetCell(Int3.Zero, 0, 0, 0, null)).BlockedFaces,
@@ -349,7 +350,7 @@ public sealed class VoxelFaceToolsTests
         var builder = new SimulationFrameBuilder(new AtmosConfig());
         var plain = new DrawBuildInputs(
             builder,
-            System.Collections.Immutable.ImmutableDictionary<Int3, AtmosChunkSnapshot>.Empty,
+            ImmutableDictionary<Int3, AtmosChunkSnapshot>.Empty,
             [],
             1,
             0,

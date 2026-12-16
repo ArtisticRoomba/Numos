@@ -1,11 +1,9 @@
 using System.Text;
-using Numos.CoreSim;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 using Numos.Serialization;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -16,11 +14,15 @@ namespace Numos.API.Tests;
 public sealed partial class PipeNetwork
 {
     public const string Key = "tests/components/pipes";
+    [NumosSerialize(HostEditable = false)]
+    public readonly List<int> Nodes = [];
+    [NumosScratch]
+    public readonly List<int> Scratch = [];
 
-    [NumosSerialize] public int NextId;
-    [NumosSerialize] public float Pressure = 1f;
-    [NumosSerialize(HostEditable = false)] public readonly List<int> Nodes = [];
-    [NumosScratch] public readonly List<int> Scratch = [];
+    [NumosSerialize]
+    public int NextId;
+    [NumosSerialize]
+    public float Pressure = 1f;
 }
 
 /// <summary>
@@ -31,9 +33,12 @@ public sealed partial class TickTally
 {
     public const string Key = "tests/components/tally";
 
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public float Total;
-    [NumosSerialize] public int Ticks;
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosSerialize]
+    public int Ticks;
+    [NumosSerialize]
+    public float Total;
 }
 
 /// <summary>
@@ -45,9 +50,11 @@ public sealed partial class VetoedSetting
 {
     public const string Key = "tests/components/vetoed";
 
-    [NumosIgnore] private float _limit;
+    [NumosIgnore]
+    public bool Reject;
 
-    [NumosIgnore] public bool Reject;
+    [NumosIgnore]
+    private float _limit;
 
     [NumosSerialize]
     public float Limit
@@ -240,12 +247,13 @@ public sealed class SimulationComponentTests
 
         Assert.That(
             recording.Operations.Select(static operation => operation.Code),
-            Is.EqualTo(new[]
-            {
-                AtmosWorldOperationCode.SetSimulationComponentState,
-                AtmosWorldOperationCode.RemoveSimulationComponent,
-                AtmosWorldOperationCode.SetSimulationComponentState
-            }));
+            Is.EqualTo(
+                new[]
+                {
+                    AtmosWorldOperationCode.SetSimulationComponentState,
+                    AtmosWorldOperationCode.RemoveSimulationComponent,
+                    AtmosWorldOperationCode.SetSimulationComponentState
+                }));
 
         world.ReplayTo(start, recording);
         Assert.Multiple(() =>
@@ -313,6 +321,7 @@ public sealed class SimulationComponentTests
             Assert.That(
                 checkpoint.SimulationComponents.Select(static entry => entry.Key),
                 Is.EqualTo(new[] { PipeNetwork.Key, TickTally.Key }));
+
             Assert.That(simulation.GetComponent<TickTally>(), Is.SameAs(tally));
             Assert.That(simulation.GetComponent<PipeNetwork>(), Is.SameAs(pipes));
             Assert.That(tally.Ticks, Is.EqualTo(2));
@@ -386,6 +395,7 @@ public sealed class SimulationComponentTests
         Assert.That(
             () => simulation.RestoreCheckpoint(checkpoint),
             Throws.ArgumentException.With.Message.Contains(unknown));
+
         Assert.Multiple(() =>
         {
             Assert.That(pipes.NextId, Is.EqualTo(2));
@@ -447,9 +457,11 @@ public sealed class SimulationComponentTests
             Assert.That(
                 archive.InitialCheckpoint.SimulationComponents.Select(static entry => entry.Key),
                 Is.EqualTo(new[] { TickTally.Key }));
+
             Assert.That(
                 archive.Recording.Operations.Select(static operation => operation.Code),
                 Does.Contain(AtmosWorldOperationCode.RemoveSimulationComponent));
+
             Assert.That(archive.RequiredSimulationComponents, Is.EqualTo(new[] { PipeNetwork.Key, TickTally.Key }));
             Assert.That(archive.UnsupportedFeatures, Is.Empty);
         });
@@ -511,7 +523,8 @@ public sealed class SimulationComponentTests
             static context => Parallel.For(
                 0,
                 context.Simulations.Count * 8,
-                index => Interlocked.Increment(ref context.Get<TickTally>(context.Simulations[index % context.Simulations.Count]).Ticks)));
+                index => Interlocked.Increment(
+                    ref context.Get<TickTally>(context.Simulations[index % context.Simulations.Count]).Ticks)));
 
         world.Tick();
 

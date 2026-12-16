@@ -37,10 +37,10 @@ public sealed class TransferStoredAmountTests
         foreach (var step in world.Solvers.Steps.ToArray())
             world.Solvers.SetEnabled(step.Name, false);
 
-        AtmosSimulation first = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
-        AtmosSimulation second = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
-        AtmosChunkHandle source = SimSetup.CreateOpenChunk(first, Int3.Zero);
-        AtmosChunkHandle target = SimSetup.CreateOpenChunk(second, Int3.Zero);
+        var first = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
+        var second = world.CreateSimulation(ChunkSide, ChunkSide, ChunkSide);
+        var source = SimSetup.CreateOpenChunk(first, Int3.Zero);
+        var target = SimSetup.CreateOpenChunk(second, Int3.Zero);
         first.AddGasToVoxel(source, SourceVoxel, 0, 1f, 300f);
         second.AddGasToVoxel(target, SourceVoxel, 0, 2f, 300f);
         second.AddGasToVoxel(target, SourceVoxel + 1, 0, 2f, 300f);
@@ -52,13 +52,13 @@ public sealed class TransferStoredAmountTests
             StageName,
             context =>
             {
-                AtmosSolverChunk chunk = context.Chunks(first)[0];
-                AtmosChunk storage = chunk.Chunk;
+                var chunk = context.Chunks(first)[0];
+                var storage = chunk.Chunk;
                 storage.ActiveGases[storage.FindGasChannel(0)].Moles[SourceVoxel] = -1f;
-                AtmosTransferCell from = Cell(context, first, source, SourceVoxel);
-                AtmosTransferCell to = Cell(context, second, target, SourceVoxel);
-                AtmosTransferCell other = Cell(context, second, target, SourceVoxel + 1);
-                AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                var from = Cell(context, first, source, SourceVoxel);
+                var to = Cell(context, second, target, SourceVoxel);
+                var other = Cell(context, second, target, SourceVoxel + 1);
+                var transfers = context.BeginTransfers(AtmosOverdraw.Share);
                 switch (form)
                 {
                     case MoveForm.PerGas:
@@ -66,7 +66,7 @@ public sealed class TransferStoredAmountTests
                         transfers.Move(from, other, MissingGas, 0.5f);
                         break;
                     case MoveForm.Lane:
-                        AtmosTransferLane lane = transfers.Lane(chunk);
+                        var lane = transfers.Lane(chunk);
                         lane.Move(SourceVoxel, to, 0, 0.5f);
                         lane.Move(SourceVoxel, other, MissingGas, 0.5f);
                         break;
@@ -80,7 +80,7 @@ public sealed class TransferStoredAmountTests
 
         world.Tick();
 
-        ChunkReadback after = ChunkReadback.Read(second, target);
+        var after = ChunkReadback.Read(second, target);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(Moles(after, SourceVoxel, 0), Is.EqualTo(2f));
@@ -95,7 +95,7 @@ public sealed class TransferStoredAmountTests
     private static AtmosTransferCell Cell(
         AtmosWorldSolverContext context, AtmosSimulation simulation, AtmosChunkHandle chunk, ushort voxel)
     {
-        Assert.That(context.TryGetTransferCell(simulation.GetCellRef(chunk, voxel), out AtmosTransferCell cell), Is.True);
+        Assert.That(context.TryGetTransferCell(simulation.GetCellRef(chunk, voxel), out var cell), Is.True);
         return cell;
     }
 

@@ -16,13 +16,15 @@ internal sealed partial class EulerFlowCounters
     /// <summary>
     ///     The number of ticks since the last settle pass of the stage. It is not negative.
     /// </summary>
-    [NumosSerialize] public int SettleTicks;
+    [NumosSerialize]
+    public int SettleTicks;
 
     /// <summary>
     ///     The position in the six-order sweep cycle of the stage, in [0, 6). The stage moves it forward by one for
     ///     each substep.
     /// </summary>
-    [NumosSerialize] public int SweepPhase;
+    [NumosSerialize]
+    public int SweepPhase;
 
     /// <summary>
     ///     Throws when a counter is out of range, which a restore or a host edit can cause.

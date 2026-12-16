@@ -112,6 +112,7 @@ public sealed class AtmosSolverLayoutCatalogTests
             Assert.That(
                 () => AtmosSolverLayoutCatalog.Register(other),
                 Throws.InvalidOperationException.With.Message.Contains(ThermalOnly.Name));
+
             Assert.That(AtmosSolverLayoutCatalog.TryGet(ThermalOnly.Name, out var found) ? found : null, Is.SameAs(ThermalOnly));
             Assert.That(AtmosSolverLayoutCatalog.Names, Contains.Item(ThermalOnly.Name));
             Assert.That(AtmosSolverLayoutCatalog.Names, Is.Ordered.Using((IComparer<string>)StringComparer.Ordinal));
@@ -132,10 +133,12 @@ public sealed class AtmosSolverLayoutCatalogTests
             Assert.That(
                 () => AtmosSolverLayoutCatalog.Register(second, isDefault: true),
                 Throws.InvalidOperationException.With.Message.Contains("euler").And.Message.Contains(second.Name));
+
             Assert.That(AtmosSolverLayoutCatalog.TryGet(second.Name, out _), Is.False);
             Assert.That(
                 () => AtmosSolverLayoutCatalog.Register(new AtmosSolverLayout("euler", NumosLayouts.Euler.Stages), true),
                 Throws.Nothing);
+
             Assert.That(AtmosSolverLayoutCatalog.Default, Is.SameAs(NumosLayouts.Euler));
         });
     }
@@ -151,9 +154,11 @@ public sealed class AtmosSolverLayoutCatalogTests
         world.Solvers.ResetToDefaults();
         var defaults = world.Solvers.Steps.Select(static step => step.Name).ToArray();
 
-        world.Solvers.SetLayout(ThermalOnly.Stages
-            .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
-            .ToArray());
+        world.Solvers.SetLayout(
+            ThermalOnly.Stages
+                .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
+                .ToArray());
+
         var set = world.Solvers.Steps.Select(static step => step.Name).ToArray();
 
         world.Solvers.ResetToLayout(NumosLayouts.Legacy);
@@ -183,6 +188,7 @@ public sealed class AtmosSolverLayoutCatalogTests
                 Throws.InvalidOperationException
                     .With.Message.Contains("'numos-api-tests/none'")
                     .And.Message.Contains("'numos-api-tests/unknown'"));
+
             Assert.That(() => world.Solvers.ResetToLayout(unknown), Throws.InvalidOperationException);
             Assert.That(world.Solvers.Steps, Is.EqualTo(before));
         });

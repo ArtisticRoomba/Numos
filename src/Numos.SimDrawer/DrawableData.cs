@@ -613,7 +613,6 @@ public sealed class SimulationDrawData
     }
 }
 
-
 /// <summary>
 ///     One cell of a two-dimensional slice, with its presentation data resolved.
 /// </summary>

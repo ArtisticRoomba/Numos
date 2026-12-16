@@ -1,9 +1,8 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
-
-using Numos.Solvers.Euler;
 using Numos.Solvers;
+using Numos.Solvers.Euler;
 
 namespace Numos.API.Dangerous.Tests;
 

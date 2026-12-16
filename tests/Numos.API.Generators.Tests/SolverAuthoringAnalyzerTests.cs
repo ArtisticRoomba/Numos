@@ -3,7 +3,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Numos.API.Generators.Authoring;
-using Numos.Tests.Roslyn;
 
 namespace Numos.API.Generators.Tests;
 
@@ -81,14 +80,15 @@ public sealed class SolverAuthoringAnalyzerTests
     [TestCase("(count, _) = (1, 2);", "count")]
     public void CapturedLocalWrite_ReportsNumosSolver001AtTheVariable(string statement, string variable)
     {
-        string source = Setup($$"""
-                                int count = 0;
-                                int? maybe = null;
-                                solvers.Register("my-mod/count", context =>
-                                {
-                                    {{statement}}
-                                });
-                                """);
+        string source = Setup(
+            $$"""
+              int count = 0;
+              int? maybe = null;
+              solvers.Register("my-mod/count", context =>
+              {
+                  {{statement}}
+              });
+              """);
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
 
@@ -100,11 +100,12 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void DeconstructionIntoTwoCapturedLocals_ReportsEach()
     {
-        string source = Setup("""
-                              int first = 0;
-                              int second = 0;
-                              solvers.Register("my-mod/pair", context => (first, second) = (1, 2));
-                              """);
+        string source = Setup(
+            """
+            int first = 0;
+            int second = 0;
+            solvers.Register("my-mod/pair", context => (first, second) = (1, 2));
+            """);
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
 
@@ -128,14 +129,15 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void WriteInsideLambdaNestedInSolverLambda_ReportsNumosSolver001()
     {
-        string source = Setup("""
-                              int total = 0;
-                              solvers.Register("my-mod/nested", context =>
-                              {
-                                  Action add = () => total += 1;
-                                  add();
-                              });
-                              """);
+        string source = Setup(
+            """
+            int total = 0;
+            solvers.Register("my-mod/nested", context =>
+            {
+                Action add = () => total += 1;
+                add();
+            });
+            """);
 
         Assert.That(Ids(Run(source)), Is.EqualTo(new[] { "NUMOSSOLVER001" }));
     }
@@ -143,10 +145,11 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void AnonymousMethodWrite_ReportsNumosSolver001()
     {
-        string source = Setup("""
-                              int count = 0;
-                              solvers.Register("my-mod/count", delegate (AtmosWorldSolverContext context) { count++; });
-                              """);
+        string source = Setup(
+            """
+            int count = 0;
+            solvers.Register("my-mod/count", delegate (AtmosWorldSolverContext context) { count++; });
+            """);
 
         Assert.That(Ids(Run(source)), Is.EqualTo(new[] { "NUMOSSOLVER001" }));
     }
@@ -154,16 +157,17 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void CapturedReadsAndCallsOnCapturedObjects_ReportNothing()
     {
-        string source = Setup("""
-                              int limit = 4;
-                              var seen = new List<long>();
-                              solvers.Register("my-mod/observe", context =>
-                              {
-                                  if (limit > 0)
-                                      seen.Add(context.TickCount);
-                                  Read(in limit);
-                              });
-                              """);
+        string source = Setup(
+            """
+            int limit = 4;
+            var seen = new List<long>();
+            solvers.Register("my-mod/observe", context =>
+            {
+                if (limit > 0)
+                    seen.Add(context.TickCount);
+                Read(in limit);
+            });
+            """);
 
         Assert.That(Run(source), Is.Empty);
     }
@@ -171,16 +175,17 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void LambdaOwnLocalsAndParameters_ReportNothing()
     {
-        string source = Setup("""
-                              solvers.Register("my-mod/locals", context =>
-                              {
-                                  int local = 0;
-                                  local++;
-                                  Action bump = () => local += 1;
-                                  bump();
-                                  context = null!;
-                              });
-                              """);
+        string source = Setup(
+            """
+            solvers.Register("my-mod/locals", context =>
+            {
+                int local = 0;
+                local++;
+                Action bump = () => local += 1;
+                bump();
+                context = null!;
+            });
+            """);
 
         Assert.That(Run(source), Is.Empty);
     }
@@ -188,13 +193,14 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void CapturedWriteOutsideRegisterLambda_ReportsNothing()
     {
-        string source = Setup("""
-                              int count = 0;
-                              AtmosWorldSolver solver = context => count++;
-                              solvers.Register("my-mod/held", solver);
-                              Action other = () => count++;
-                              other();
-                              """);
+        string source = Setup(
+            """
+            int count = 0;
+            AtmosWorldSolver solver = context => count++;
+            solvers.Register("my-mod/held", solver);
+            Action other = () => count++;
+            other();
+            """);
 
         Assert.That(Run(source), Is.Empty);
     }
@@ -206,12 +212,13 @@ public sealed class SolverAuthoringAnalyzerTests
     [TestCase(", null")]
     public void TopologyWithoutNeighbors_ReportsNumosSolver002AtTheAccess(string arguments)
     {
-        string source = Setup($$"""
-                                solvers.Register("my-mod/topology", context =>
-                                {
-                                    _ = context.Topology;
-                                }{{arguments}});
-                                """);
+        string source = Setup(
+            $$"""
+              solvers.Register("my-mod/topology", context =>
+              {
+                  _ = context.Topology;
+              }{{arguments}});
+              """);
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
 
@@ -222,14 +229,15 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void TopologyWithNeighbors_ReportsNothing()
     {
-        string source = Setup("""
-                              var selection = new AtmosNeighborSelection("my-mod/v1", true, static _ => true);
-                              solvers.Register("my-mod/topology", context =>
-                              {
-                                  _ = context.Topology;
-                              }, neighbors: selection);
-                              solvers.Register("my-mod/topology-2", context => _ = context.Topology, selection);
-                              """);
+        string source = Setup(
+            """
+            var selection = new AtmosNeighborSelection("my-mod/v1", true, static _ => true);
+            solvers.Register("my-mod/topology", context =>
+            {
+                _ = context.Topology;
+            }, neighbors: selection);
+            solvers.Register("my-mod/topology-2", context => _ = context.Topology, selection);
+            """);
 
         Assert.That(Run(source), Is.Empty);
     }
@@ -312,12 +320,13 @@ public sealed class SolverAuthoringAnalyzerTests
     [TestCase("_ = \"key\".GetHashCode();", "string.GetHashCode")]
     public void NondeterministicApiInClassSolver_ReportsNumosSolver003(string statement, string display)
     {
-        string source = ClassSolver($$"""
-                                      public void Solve(AtmosWorldSolverContext context)
-                                      {
-                                          {{statement}}
-                                      }
-                                      """);
+        string source = ClassSolver(
+            $$"""
+              public void Solve(AtmosWorldSolverContext context)
+              {
+                  {{statement}}
+              }
+              """);
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
 
@@ -328,14 +337,15 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void HashCodeInstance_ReportsEachMember()
     {
-        string source = ClassSolver("""
-                                    public void Solve(AtmosWorldSolverContext context)
-                                    {
-                                        var hash = new HashCode();
-                                        hash.Add(1);
-                                        _ = hash.ToHashCode();
-                                    }
-                                    """);
+        string source = ClassSolver(
+            """
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                var hash = new HashCode();
+                hash.Add(1);
+                _ = hash.ToHashCode();
+            }
+            """);
 
         Assert.That(Ids(Run(source)), Is.EqualTo(new[] { "NUMOSSOLVER003", "NUMOSSOLVER003", "NUMOSSOLVER003" }));
     }
@@ -343,17 +353,18 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void NondeterministicApiInSolverMembers_ReportsInPropertiesHelpersAndLambdas()
     {
-        string source = ClassSolver("""
-                                    private long Stamp => DateTime.UtcNow.Ticks;
+        string source = ClassSolver(
+            """
+            private long Stamp => DateTime.UtcNow.Ticks;
 
-                                    public void Solve(AtmosWorldSolverContext context)
-                                    {
-                                        Func<int> roll = () => Random.Shared.Next();
-                                        _ = roll();
-                                    }
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                Func<int> roll = () => Random.Shared.Next();
+                _ = roll();
+            }
 
-                                    private static Guid Helper() => Guid.NewGuid();
-                                    """);
+            private static Guid Helper() => Guid.NewGuid();
+            """);
 
         Assert.That(
             AnalyzerHarness.Spans(Run(source)),
@@ -363,14 +374,15 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void NondeterministicApiInRegisterLambda_ReportsNumosSolver003()
     {
-        string source = Setup("""
-                              solvers.Register("my-mod/clock", context =>
-                              {
-                                  _ = DateTime.Now;
-                                  Action nested = () => _ = Environment.TickCount64;
-                                  nested();
-                              });
-                              """);
+        string source = Setup(
+            """
+            solvers.Register("my-mod/clock", context =>
+            {
+                _ = DateTime.Now;
+                Action nested = () => _ = Environment.TickCount64;
+                nested();
+            });
+            """);
 
         Assert.That(
             AnalyzerHarness.Spans(Run(source)),
@@ -380,14 +392,16 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void Stopwatch_ReportsNothing()
     {
-        string solver = ClassSolver("""
-                                    public void Solve(AtmosWorldSolverContext context)
-                                    {
-                                        var watch = Stopwatch.StartNew();
-                                        _ = watch.Elapsed;
-                                        _ = Stopwatch.GetTimestamp();
-                                    }
-                                    """);
+        string solver = ClassSolver(
+            """
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                var watch = Stopwatch.StartNew();
+                _ = watch.Elapsed;
+                _ = Stopwatch.GetTimestamp();
+            }
+            """);
+
         string lambda = Setup("""solvers.Register("my-mod/timed", context => _ = Stopwatch.GetTimestamp());""");
 
         Assert.That(Run(solver, lambda), Is.Empty);
@@ -396,13 +410,14 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void ContextRandom_ReportsNothing()
     {
-        string solver = ClassSolver("""
-                                    public void Solve(AtmosWorldSolverContext context)
-                                    {
-                                        AtmosRandom random = context.Random(stream: 3);
-                                        _ = random.NextSingle();
-                                    }
-                                    """);
+        string solver = ClassSolver(
+            """
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                AtmosRandom random = context.Random(stream: 3);
+                _ = random.NextSingle();
+            }
+            """);
 
         Assert.That(Run(solver), Is.Empty);
     }
@@ -410,12 +425,14 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void NondeterministicApiOutsideSolverCode_ReportsNothing()
     {
-        string host = Setup("""
-                            _ = DateTime.Now;
-                            solvers.Register("my-mod/helper", context => Helper.Roll());
-                            AtmosWorldSolver held = context => _ = Guid.NewGuid();
-                            solvers.Register("my-mod/held", held);
-                            """);
+        string host = Setup(
+            """
+            _ = DateTime.Now;
+            solvers.Register("my-mod/helper", context => Helper.Roll());
+            AtmosWorldSolver held = context => _ = Guid.NewGuid();
+            solvers.Register("my-mod/held", held);
+            """);
+
         string helper = """
                         namespace MyMod;
 
@@ -464,12 +481,14 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void GeneratedCode_ReportsNothing()
     {
-        string source = "// <auto-generated/>\n" + ClassSolver("""
-                                                                public void Solve(AtmosWorldSolverContext context)
-                                                                {
-                                                                    _ = DateTime.Now;
-                                                                }
-                                                                """);
+        string source = "// <auto-generated/>\n" +
+                        ClassSolver(
+                            """
+                            public void Solve(AtmosWorldSolverContext context)
+                            {
+                                _ = DateTime.Now;
+                            }
+                            """);
 
         Assert.That(Run(source), Is.Empty);
     }
@@ -484,13 +503,14 @@ public sealed class SolverAuthoringAnalyzerTests
     [TestCase("AtmosSolverChunk?", "AtmosSolverChunk")]
     public void ViewField_ReportsNumosSolver004AtTheField(string type, string display)
     {
-        string source = ClassSolver($$"""
-                                      private {{type}} _view;
+        string source = ClassSolver(
+            $$"""
+              private {{type}} _view;
 
-                                      public void Solve(AtmosWorldSolverContext context)
-                                      {
-                                      }
-                                      """,
+              public void Solve(AtmosWorldSolverContext context)
+              {
+              }
+              """,
             "public sealed class Holder");
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
@@ -503,10 +523,11 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void ViewAutoProperty_ReportsNumosSolver004AtTheProperty()
     {
-        string source = ClassSolver("""
-                                    public AtmosWorldSolverContext? Last { get; set; }
-                                    public static AtmosSolverChunks Shared { get; } = default;
-                                    """,
+        string source = ClassSolver(
+            """
+            public AtmosWorldSolverContext? Last { get; set; }
+            public static AtmosSolverChunks Shared { get; } = default;
+            """,
             "public sealed class Holder");
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
@@ -518,30 +539,31 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void ViewInStructInstanceField_ReportsNothing()
     {
-        string source = ClassSolver("""
-                                    public readonly struct Action
-                                    {
-                                        private readonly AtmosSolverChunk _chunk;
-                                        private readonly AtmosSolverChunks _chunks;
+        string source = ClassSolver(
+            """
+            public readonly struct Action
+            {
+                private readonly AtmosSolverChunk _chunk;
+                private readonly AtmosSolverChunks _chunks;
 
-                                        public Action(AtmosSolverChunk chunk, AtmosSolverChunks chunks)
-                                        {
-                                            _chunk = chunk;
-                                            _chunks = chunks;
-                                        }
-                                    }
+                public Action(AtmosSolverChunk chunk, AtmosSolverChunks chunks)
+                {
+                    _chunk = chunk;
+                    _chunks = chunks;
+                }
+            }
 
-                                    public struct PrimaryConstructor(AtmosSolverChunk chunk)
-                                    {
-                                        private AtmosSolverChunk _chunk = chunk;
-                                    }
+            public struct PrimaryConstructor(AtmosSolverChunk chunk)
+            {
+                private AtmosSolverChunk _chunk = chunk;
+            }
 
-                                    public struct PerCall
-                                    {
-                                        public AtmosWorldSolverContext? Context;
-                                        public AtmosSolverChunk Chunk { get; set; }
-                                    }
-                                    """,
+            public struct PerCall
+            {
+                public AtmosWorldSolverContext? Context;
+                public AtmosSolverChunk Chunk { get; set; }
+            }
+            """,
             "public sealed class Holder");
 
         Assert.That(Run(source), Is.Empty);
@@ -550,17 +572,18 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void ViewInStaticStructFieldOrClassField_ReportsNumosSolver004()
     {
-        string source = ClassSolver("""
-                                    public struct Holder
-                                    {
-                                        private static AtmosSolverChunk s_chunk;
-                                    }
+        string source = ClassSolver(
+            """
+            public struct Holder
+            {
+                private static AtmosSolverChunk s_chunk;
+            }
 
-                                    public sealed class Box
-                                    {
-                                        private AtmosSolverChunk _chunk;
-                                    }
-                                    """,
+            public sealed class Box
+            {
+                private AtmosSolverChunk _chunk;
+            }
+            """,
             "public sealed class Outer");
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
@@ -572,26 +595,29 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void ViewInLocalParameterComputedPropertyOrRefStruct_ReportsNothing()
     {
-        string solver = ClassSolver("""
-                                    private readonly AtmosSolverChunks[] _unrelated = [];
+        string solver = ClassSolver(
+            """
+            private readonly AtmosSolverChunks[] _unrelated = [];
 
-                                    public AtmosSolverChunk First => default;
+            public AtmosSolverChunk First => default;
 
-                                    public void Solve(AtmosWorldSolverContext context)
-                                    {
-                                        AtmosWorldSolverContext local = context;
-                                        foreach (var simulation in local.Simulations)
-                                        {
-                                            AtmosSolverChunks chunks = local.Chunks(simulation);
-                                            _ = chunks.Count;
-                                        }
-                                    }
-                                    """);
-        string refStruct = ClassSolver("""
-                                       private readonly AtmosWorldSolverContext _context;
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                AtmosWorldSolverContext local = context;
+                foreach (var simulation in local.Simulations)
+                {
+                    AtmosSolverChunks chunks = local.Chunks(simulation);
+                    _ = chunks.Count;
+                }
+            }
+            """);
 
-                                       public Scope(AtmosWorldSolverContext context) => _context = context;
-                                       """,
+        string refStruct = ClassSolver(
+            """
+            private readonly AtmosWorldSolverContext _context;
+
+            public Scope(AtmosWorldSolverContext context) => _context = context;
+            """,
             "public readonly ref struct Scope");
 
         Assert.That(Run(solver, refStruct.Replace("namespace MyMod;", "namespace MyMod.Scopes;")), Is.Empty);
@@ -617,14 +643,15 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void DangerousFieldFromHostCode_ReportsNumosSolver005AtTheCall()
     {
-        string source = DangerousHost("""
-                                      public static void Seed(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
-                                      {
-                                          simulation.Dangerous().GetChunkField(chunk, field)[0] = 1f;
-                                          AtmosDangerousApi api = simulation.Dangerous();
-                                          _ = api.GetChunkField(chunk, field);
-                                      }
-                                      """);
+        string source = DangerousHost(
+            """
+            public static void Seed(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
+            {
+                simulation.Dangerous().GetChunkField(chunk, field)[0] = 1f;
+                AtmosDangerousApi api = simulation.Dangerous();
+                _ = api.GetChunkField(chunk, field);
+            }
+            """);
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
 
@@ -643,29 +670,32 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void DangerousFieldInSolverCode_ReportsNothing()
     {
-        string host = DangerousHost("""
-                                    public static void Run(AtmosWorldSolverPipeline solvers, AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
-                                    {
-                                        solvers.Register("my-mod/seed", context => _ = simulation.Dangerous().GetChunkField(chunk, field));
-                                    }
-                                    """);
-        string solver = DangerousHost("""
-                                      private readonly AtmosSimulation _simulation;
-                                      private readonly AtmosChunkHandle _chunk;
-                                      private readonly ChunkField<float> _field;
+        string host = DangerousHost(
+            """
+            public static void Run(AtmosWorldSolverPipeline solvers, AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
+            {
+                solvers.Register("my-mod/seed", context => _ = simulation.Dangerous().GetChunkField(chunk, field));
+            }
+            """);
 
-                                      public Solver(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
-                                      {
-                                          _simulation = simulation;
-                                          _chunk = chunk;
-                                          _field = field;
-                                      }
+        string solver = DangerousHost(
+            """
+            private readonly AtmosSimulation _simulation;
+            private readonly AtmosChunkHandle _chunk;
+            private readonly ChunkField<float> _field;
 
-                                      public void Solve(AtmosWorldSolverContext context)
-                                      {
-                                          _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
-                                      }
-                                      """,
+            public Solver(AtmosSimulation simulation, AtmosChunkHandle chunk, ChunkField<float> field)
+            {
+                _simulation = simulation;
+                _chunk = chunk;
+                _field = field;
+            }
+
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
+            }
+            """,
             "public sealed class Solver : IAtmosWorldSolver");
 
         Assert.That(Run(host, solver.Replace("namespace MyMod;", "namespace MyMod.Solvers;")), Is.Empty);
@@ -675,24 +705,25 @@ public sealed class SolverAuthoringAnalyzerTests
     public void DangerousFieldInCommandApply_ReportsNothingButOtherMethodsReport()
     {
         // The class isn't a solver, so only the Apply{Name} rule keeps ApplyIgnite quiet.
-        string source = DangerousHost("""
-                                      private AtmosSimulation _simulation = null!;
-                                      private AtmosChunkHandle _chunk;
-                                      private ChunkField<float> _field = null!;
+        string source = DangerousHost(
+            """
+            private AtmosSimulation _simulation = null!;
+            private AtmosChunkHandle _chunk;
+            private ChunkField<float> _field = null!;
 
-                                      [SolverCommand]
-                                      partial void Ignite(int strength);
+            [SolverCommand]
+            partial void Ignite(int strength);
 
-                                      private void ApplyIgnite(int strength)
-                                      {
-                                          _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
-                                      }
+            private void ApplyIgnite(int strength)
+            {
+                _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
+            }
 
-                                      private void ApplyQuench(int strength)
-                                      {
-                                          _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
-                                      }
-                                      """,
+            private void ApplyQuench(int strength)
+            {
+                _ = _simulation.Dangerous().GetChunkField(_chunk, _field);
+            }
+            """,
             "public sealed partial class Commands");
 
         ImmutableArray<Diagnostic> diagnostics = Run(source);
@@ -706,12 +737,13 @@ public sealed class SolverAuthoringAnalyzerTests
     [Test]
     public void NoDangerousReference_StillRunsTheOtherRules()
     {
-        string source = ClassSolver("""
-                                    public void Solve(AtmosWorldSolverContext context)
-                                    {
-                                        _ = DateTime.Now;
-                                    }
-                                    """);
+        string source = ClassSolver(
+            """
+            public void Solve(AtmosWorldSolverContext context)
+            {
+                _ = DateTime.Now;
+            }
+            """);
 
         ImmutableArray<Diagnostic> diagnostics = AnalyzerHarness.RunAuthoringWithout(["Numos.API.Dangerous"], source);
 

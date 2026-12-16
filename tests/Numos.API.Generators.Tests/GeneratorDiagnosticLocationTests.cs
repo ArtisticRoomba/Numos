@@ -107,10 +107,10 @@ public sealed class GeneratorDiagnosticLocationTests
     [TestCaseSource(nameof(Warnings))]
     public void Warning_IsReportedInTheDeclaringSyntaxTree(string id, string generator, string source)
     {
-        ImmutableArray<Diagnostic> diagnostics = Run(generator, out Compilation output, Strip(source));
+        ImmutableArray<Diagnostic> diagnostics = Run(generator, out var output, Strip(source));
 
-        Diagnostic diagnostic = diagnostics.Single(diagnostic => diagnostic.Id == id);
-        SyntaxTree declaring = output.SyntaxTrees.Single(static tree => tree.FilePath == "Source0.cs");
+        var diagnostic = diagnostics.Single(diagnostic => diagnostic.Id == id);
+        var declaring = output.SyntaxTrees.Single(static tree => tree.FilePath == "Source0.cs");
         Assert.That(diagnostic.Location.SourceTree, Is.SameAs(declaring));
         Assert.That(diagnostic.IsSuppressed, Is.False);
     }
@@ -145,20 +145,20 @@ public sealed class GeneratorDiagnosticLocationTests
                               }
                               """;
 
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, source);
-        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true, generator: new StateGenerator());
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, source);
+        var driver = GeneratorHarness.CreateDriver(parseOptions, true, new StateGenerator());
         driver = driver.RunGenerators(compilation);
 
-        CSharpCompilation edited = compilation.AddSyntaxTrees(
+        var edited = compilation.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText(
                 "namespace Other; internal static class Unrelated { }",
                 parseOptions,
-                path: "Unrelated.cs"));
+                "Unrelated.cs"));
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         Assert.That(GeneratorHarness.Ids(result.Diagnostics), Is.EqualTo(new[] { "NUMOSSTATE016" }));
         Assert.That(result.GeneratedSources, Has.Length.EqualTo(1));
         Assert.That(

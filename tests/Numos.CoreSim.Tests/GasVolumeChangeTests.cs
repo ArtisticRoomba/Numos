@@ -28,6 +28,7 @@ public sealed class GasVolumeChangeTests
             VoxelVolume = VoxelVolume,
             MinimumGasVolumeFraction = minimumGasVolumeFraction
         };
+
         config.GasRegistry.Add(new GasProperties { Name = "Air", MolarHeatCapacityAtConstantVolume = AirCv });
         config.GasRegistry.Add(new GasProperties { Name = "Light", MolarHeatCapacityAtConstantVolume = LightCv });
         return config.CreateSnapshot();
@@ -176,6 +177,7 @@ public sealed class GasVolumeChangeTests
         float host = Chunk(kernel, Int3.Zero).HostOccupiedVolume[index];
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             kernel.ChangeVoxelGasVolume(Int3.Zero, index, float.MaxValue, GasVolumeMode.Delete));
+
         Assert.That(Chunk(kernel, Int3.Zero).HostOccupiedVolume[index], Is.EqualTo(host));
     }
 
@@ -284,6 +286,7 @@ public sealed class GasVolumeChangeTests
             Assert.That(
                 Moles(kernel, Int3.NegX, Index(Size - 1, 1, 2), 0),
                 Is.EqualTo(across + air * 0.6f / 6f).Within(1e-5f));
+
             Assert.That(Chunk(kernel, Int3.Zero).IsAwake, Is.True);
             Assert.That(Chunk(kernel, Int3.NegX).IsAwake, Is.True);
             Assert.That(Chunk(kernel, Int3.PosY).IsAwake, Is.False);
@@ -531,6 +534,7 @@ public sealed class GasVolumeChangeTests
             (Int3.Zero, Index(0, 1, 2)), (Int3.Zero, Index(1, 1, 2)), (Int3.Zero, Index(2, 1, 2)),
             (Int3.Zero, Index(3, 1, 2)), (Int3.PosX, Index(0, 1, 2)), (Int3.PosX, Index(1, 1, 2))
         ];
+
         const float tank = 0.6f * VoxelVolume;
         var before = Totals(kernel);
         float roomPressure = Chunk(kernel, Int3.Zero).TotalPressure[Index(2, 2, 2)];
@@ -606,10 +610,8 @@ public sealed class GasVolumeChangeTests
         {
             foreach (var (_, neighbor) in ring)
             {
-                Assert.That(
-                    Moles(kernel, Int3.Zero, (ushort)neighbor, 0), Is.EqualTo(0.75f * RoomAir).Within(RoomAir * 1e-6f));
-                Assert.That(
-                    Moles(kernel, Int3.Zero, (ushort)neighbor, 1), Is.EqualTo(0.75f * RoomLight).Within(RoomLight * 1e-6f));
+                Assert.That(Moles(kernel, Int3.Zero, (ushort)neighbor, 0), Is.EqualTo(0.75f * RoomAir).Within(RoomAir * 1e-6f));
+                Assert.That(Moles(kernel, Int3.Zero, (ushort)neighbor, 1), Is.EqualTo(0.75f * RoomLight).Within(RoomLight * 1e-6f));
             }
 
             Assert.That(Moles(kernel, Int3.Zero, index, 0), Is.EqualTo(0.85f * RoomAir).Within(RoomAir * 1e-5f));
@@ -706,6 +708,7 @@ public sealed class GasVolumeChangeTests
 
         float displacedChange =
             displaced.ChangeVoxelGasVolume(Int3.Zero, index, VoxelVolume * 1e-7f, GasVolumeMode.Displace);
+
         float deletedChange = deleted.ChangeVoxelGasVolume(Int3.Zero, index, VoxelVolume * 1e-7f, GasVolumeMode.Delete);
 
         Assert.Multiple(() =>
@@ -715,6 +718,7 @@ public sealed class GasVolumeChangeTests
             Assert.That(
                 displaced.CaptureCheckpoint().ComputeStateHash(),
                 Is.EqualTo(deleted.CaptureCheckpoint().ComputeStateHash()));
+
             foreach (var position in AllChunks)
             {
                 Assert.That(Chunk(displaced, position).IsAwake, Is.EqualTo(Chunk(deleted, position).IsAwake));
@@ -769,8 +773,10 @@ public sealed class GasVolumeChangeTests
                 {
                     Assert.Throws<InvalidOperationException>(() =>
                         kernel.ChangeVoxelGasVolume(Int3.Zero, index, -1f, mode));
+
                     Assert.Throws<InvalidOperationException>(() =>
                         kernel.SetVoxelGasVolume(Int3.Zero, index, 1f, mode));
+
                     Assert.Throws<InvalidOperationException>(() =>
                         kernel.ResetVoxelGasVolume(Int3.Zero, index, mode));
                 }
@@ -795,12 +801,16 @@ public sealed class GasVolumeChangeTests
         {
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.ChangeVoxelGasVolume(Int3.Zero, index, float.NaN, GasVolumeMode.Delete));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.SetVoxelGasVolume(Int3.Zero, index, float.PositiveInfinity, GasVolumeMode.Delete));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.ResetVoxelGasVolume(Int3.Zero, index, (GasVolumeMode)3));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.ResetVoxelGasVolume(Int3.Zero, (ushort)(Size * Size * Size), GasVolumeMode.Delete));
+
             Assert.That(Chunk(kernel, Int3.Zero).HasOccupiedVolume, Is.False);
         });
 
@@ -809,6 +819,7 @@ public sealed class GasVolumeChangeTests
         float host = Chunk(kernel, Int3.Zero).HostOccupiedVolume[index];
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             kernel.ChangeVoxelGasVolume(Int3.Zero, index, float.MaxValue, GasVolumeMode.Delete));
+
         Assert.That(Chunk(kernel, Int3.Zero).HostOccupiedVolume[index], Is.EqualTo(host));
     }
 
@@ -1077,18 +1088,25 @@ public sealed class GasVolumeChangeTests
         {
             Assert.Throws<InvalidOperationException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, from, Int3.Zero, solid, 1f));
+
             Assert.Throws<InvalidOperationException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, hole, Int3.Zero, to, 1f));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, from, Int3.Zero, to, -0.5f));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, from, Int3.Zero, to, float.NaN));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, from, Int3.Zero, to, float.PositiveInfinity));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, from, Int3.Zero, (ushort)(Size * Size * Size), 1f));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, 1, 1, 1, Int3.Zero, Size, 1, 1, 1f));
+
             Assert.Throws<KeyNotFoundException>(() =>
                 kernel.MoveVoxelOccupiedVolume(Int3.Zero, from, Int3.PosX, to, 1f));
         });

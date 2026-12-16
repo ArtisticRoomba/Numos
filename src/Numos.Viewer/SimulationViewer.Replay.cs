@@ -41,9 +41,9 @@ public partial class SimulationViewer
     private bool _showBranchHistory;
     private bool _showTimelinePanel = true;
     private bool _simulateWhileScrubbing = true;
-    private long _timelineVisibleTicks = TimelineTiming.MinimumVisibleTicks;
-    private float _timelineVisibleSeconds = TimelineTiming.DefaultVisibleSeconds;
     private int _timelineStepMilliseconds = TimelineTiming.DefaultStepMilliseconds;
+    private float _timelineVisibleSeconds = TimelineTiming.DefaultVisibleSeconds;
+    private long _timelineVisibleTicks = TimelineTiming.MinimumVisibleTicks;
 
     private void RenderTimelinePanel()
     {
@@ -98,6 +98,7 @@ public partial class SimulationViewer
             float maximumSeconds = MathF.Max(
                 TimelineTiming.DefaultVisibleSeconds,
                 (float)GetTimelineTime(timeline.MaximumHeadTick));
+
             _timelineVisibleSeconds = Math.Clamp(_timelineVisibleSeconds, 0.01f, maximumSeconds);
             ImGui.SliderFloat(
                 "##timeline-visible-seconds",
@@ -255,7 +256,8 @@ public partial class SimulationViewer
     {
         ImGuiExtensions.TextDisabledUnformatted(label);
         ImGui.TextUnformatted(Locale.GetString("timeline-tick", ("tick", position.Tick)));
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-through-operation", ("sequence", position.OperationSequence)));
+        ImGuiExtensions.TextDisabledUnformatted(
+            Locale.GetString("timeline-through-operation", ("sequence", position.OperationSequence)));
     }
 
     private void DrawTimelineTransport(WorkbenchTimelineFrame timeline)
@@ -471,7 +473,8 @@ public partial class SimulationViewer
 
             // The cell is rounded for reading; replay compares the exact recorded value.
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.ForTooltip))
-                ImGuiExtensions.TooltipUnformatted(Locale.GetString("timeline-recorded-amount", ("amount", FormatRecordedFloat(gas.Moles))));
+                ImGuiExtensions.TooltipUnformatted(
+                    Locale.GetString("timeline-recorded-amount", ("amount", FormatRecordedFloat(gas.Moles))));
         }
     }
 

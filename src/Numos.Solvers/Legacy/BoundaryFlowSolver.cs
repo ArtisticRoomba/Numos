@@ -1,6 +1,5 @@
 using System.Buffers;
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -46,15 +45,19 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     // The channel count up to which the per-channel tables of the compute pass live on the stack.
     private const int StackGasLimit = 64;
 
-    [NumosIgnore] private TransportConfig? _config;
-
     // This dictionary stays across restores, which discard only the chunk views (see OnRestored).
-    [NumosIgnore] private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
+    [NumosIgnore]
+    private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
 
     // These lists hold chunk references from the latest run only. OnRestored clears them, because a restore replaces
     // all chunks.
-    [NumosIgnore] private readonly List<ChunkBoundaryEvents.Batch> _orderedBatches = [];
-    [NumosIgnore] private readonly List<PendingTransferBuffer> _pendingBuffers = [];
+    [NumosIgnore]
+    private readonly List<ChunkBoundaryEvents.Batch> _orderedBatches = [];
+    [NumosIgnore]
+    private readonly List<PendingTransferBuffer> _pendingBuffers = [];
+
+    [NumosIgnore]
+    private TransportConfig? _config;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -100,8 +103,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
         PreparePendingBuffers(chunks, batchCount, transfers);
 
-        var inputs = new FlowInputs(
-            config, context.DeltaTime, SpeciesDiffusionKernel.GetVoxelEdge(config.VoxelVolume));
+        var inputs = new FlowInputs(config, context.DeltaTime, SpeciesDiffusionKernel.GetVoxelEdge(config.VoxelVolume));
 
         int workerCount = AtmosParallel.WorkerCount;
         if (batchCount > 1 && batchCount >= workerCount)
@@ -191,6 +193,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         ReadOnlySpan<CubicMetre> sourceGasVolumes = sourceOccupied ? sourceView.GasVolume : default;
         ReadOnlySpan<PascalPerMoleKelvin> sourcePressurePerMoleKelvin =
             sourceOccupied ? sourceView.PressurePerMoleKelvin : default;
+
         ReadOnlySpan<Int3> offsets = FaceDirections.Offsets;
         Int3 dimensions = source.Dimensions;
         int gasCount = sourceView.ColumnCount;
@@ -282,7 +285,11 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                         sourceTemperature = config.GetValidatedTemp(sourceTemperatures[sourceIndex]);
                         sourcePressure = sourcePressures[sourceIndex];
                         environmentFactor = SpeciesDiffusionKernel.EnvironmentFactor(
-                            config, sourcePressure, sourceTemperature, inputs.VoxelEdge);
+                            config,
+                            sourcePressure,
+                            sourceTemperature,
+                            inputs.VoxelEdge);
+
                         if (sourceOccupied)
                         {
                             CubicMetre gasVolume = sourceGasVolumes[sourceIndex];
@@ -304,7 +311,13 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                 if (occupiedFace)
                 {
                     pressurePerMoleKelvin = FacePressurePerMoleKelvin(
-                        config, sourcePressurePerMoleKelvin, sourceIndex, neighborView, neighborIndex, isVoid);
+                        config,
+                        sourcePressurePerMoleKelvin,
+                        sourceIndex,
+                        neighborView,
+                        neighborIndex,
+                        isVoid);
+
                     openFraction = isVoid || !neighborView.HasOccupiedVolume
                         ? sourceShare
                         : MathF.Min(
@@ -319,11 +332,20 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
                     pressurePerMoleKelvin);
 
                 var edge = new BoundaryEdge(
-                    sourceIndex, neighbor, neighborIndex, direction, isVoid, totalMoles, advectedMoles,
-                    environmentFactor, faceFactor, occupiedFace, volumeRatio, openFraction);
+                    sourceIndex,
+                    neighbor,
+                    neighborIndex,
+                    direction,
+                    isVoid,
+                    totalMoles,
+                    advectedMoles,
+                    environmentFactor,
+                    faceFactor,
+                    occupiedFace,
+                    volumeRatio,
+                    openFraction);
 
-                RequestSpecies(
-                    in edge, sourceMoles, gasIds, diffusivities, grahamFactors, inputs.DeltaTime, requests);
+                RequestSpecies(in edge, sourceMoles, gasIds, diffusivities, grahamFactors, inputs.DeltaTime, requests);
                 QueueTransfers(in edge, gasIds, requests, pending);
             }
         }
@@ -410,6 +432,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
                 Scalar faceScale =
                     SpeciesDiffusionKernel.FaceScale(edge.FaceFactor, grahamFactors[gas], edge.OpenFraction);
+
                 molesDiffused = molesDiffused * edge.VolumeRatio * faceScale;
             }
             else if (edge.FaceFactor < 1f)
@@ -421,8 +444,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
             // The channel search on the neighbor runs only for a deposit that the suppression test can discard.
             if (molesDiffused < TransportSchedule.MinimumTrackedMoles &&
-                SpeciesDiffusionKernel.IsSuppressed(
-                    molesDiffused, GetGasMoles(edge.Neighbor.Solver, edge.NeighborIndex, gasIds[gas])))
+                SpeciesDiffusionKernel.IsSuppressed(molesDiffused, GetGasMoles(edge.Neighbor.Solver, edge.NeighborIndex, gasIds[gas])))
                 molesDiffused = 0;
 
             requests[gas] = MathF.Min(moles, molesAdvected + molesDiffused);
@@ -550,10 +572,9 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         internal readonly TransportChunk?[] Neighbors = new TransportChunk?[FaceDirections.Count];
 
         /// <summary>
-        ///     The chunk whose batch this buffer computes, or <see langword="null" /> when no chunk is registered at
-        ///     the batch's position.
+        ///     One bit per face direction whose neighbor gets gas from the source in this run.
         /// </summary>
-        internal TransportChunk? Source;
+        internal int CreditedDirections;
 
         /// <summary>
         ///     The lane of <see cref="Source" />, or <see langword="default" /> when it is <see langword="null" />.
@@ -566,9 +587,10 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         internal bool MovedGas;
 
         /// <summary>
-        ///     One bit per face direction whose neighbor gets gas from the source in this run.
+        ///     The chunk whose batch this buffer computes, or <see langword="null" /> when no chunk is registered at
+        ///     the batch's position.
         /// </summary>
-        internal int CreditedDirections;
+        internal TransportChunk? Source;
 
         internal void Clear()
         {

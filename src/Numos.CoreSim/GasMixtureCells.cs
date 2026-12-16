@@ -140,14 +140,18 @@ internal static class GasMixtureCells
 
             totalMoles += moles;
             totalHeatCapacity = GasPhysics.AddHeatCapacity(
-                totalHeatCapacity, moles, config.GetMolarHeatCapacityAtConstantVolume(gasId));
+                totalHeatCapacity,
+                moles,
+                config.GetMolarHeatCapacityAtConstantVolume(gasId));
         }
 
         if (!foundOverride && overrideGasId >= 0 && overrideMoles > 0f)
         {
             totalMoles += overrideMoles;
             totalHeatCapacity = GasPhysics.AddHeatCapacity(
-                totalHeatCapacity, overrideMoles, config.GetMolarHeatCapacityAtConstantVolume(overrideGasId));
+                totalHeatCapacity,
+                overrideMoles,
+                config.GetMolarHeatCapacityAtConstantVolume(overrideGasId));
         }
 
         if (!float.IsFinite(totalMoles))

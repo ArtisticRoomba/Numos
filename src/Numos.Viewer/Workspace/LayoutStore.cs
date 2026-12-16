@@ -71,6 +71,6 @@ internal sealed class LayoutStore
 
         string temporaryPath = FilePath + ".tmp";
         File.WriteAllText(temporaryPath, ini);
-        File.Move(temporaryPath, FilePath, overwrite: true);
+        File.Move(temporaryPath, FilePath, true);
     }
 }

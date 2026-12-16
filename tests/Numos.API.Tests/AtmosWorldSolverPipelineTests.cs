@@ -2,6 +2,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -28,9 +29,14 @@ public sealed class AtmosWorldSolverPipelineTests
                     taskReads[1] = context.World.Config;
                     taskReads[2] = simulation.Config;
                 });
+
                 taskCompleted = task.Wait(TimeSpan.FromSeconds(5));
 
-                var parallel = Task.Run(() => Parallel.For(0, parallelReads.Length, i => parallelReads[i] = context.Config));
+                Task<ParallelLoopResult> parallel = Task.Run(() => Parallel.For(
+                    0,
+                    parallelReads.Length,
+                    i => parallelReads[i] = context.Config));
+
                 parallelCompleted = parallel.Wait(TimeSpan.FromSeconds(5));
             });
 
@@ -315,7 +321,7 @@ public sealed class AtmosWorldSolverPipelineTests
             "owned-edge-order",
             context =>
             {
-                foreach (AtmosNeighborEdge edge in context.Topology.GetOwnedEdges())
+                foreach (var edge in context.Topology.GetOwnedEdges())
                     edges.Add((edge.First, edge.Second, edge.Kind));
             },
             AtmosNeighborSelection.All("tests/owned-edge-order-v1"));
@@ -359,14 +365,14 @@ public sealed class AtmosWorldSolverPipelineTests
             context =>
             {
                 // The first walk warms up the JIT, which allocates on this thread.
-                foreach (AtmosNeighborEdge _ in context.Topology.GetOwnedEdges())
+                foreach (var _ in context.Topology.GetOwnedEdges())
                 {
                 }
 
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 for (int pass = 0; pass < 100; pass++)
                 {
-                    foreach (AtmosNeighborEdge _ in context.Topology.GetOwnedEdges())
+                    foreach (var _ in context.Topology.GetOwnedEdges())
                         count++;
                 }
 
@@ -442,7 +448,7 @@ public sealed class AtmosWorldSolverPipelineTests
     public void HostDefinedFlagBit_IsInvisibleToBuiltInTransportButVisibleToCustomSelector()
     {
         var config = SimConfigs.CreateNoTransportConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.25f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0.25f });
         using var world = new AtmosWorld(config);
         var first = world.CreateSimulation(1, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);
@@ -519,7 +525,7 @@ public sealed class AtmosWorldSolverPipelineTests
     private static AtmosWorld CreateDeterministicPortalWorld(bool reversePortal)
     {
         var config = SimConfigs.CreateNoTransportConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.25f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0.25f });
         var world = new AtmosWorld(config);
         var first = world.CreateSimulation(2, 1, 1);
         var second = world.CreateSimulation(1, 1, 1);

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;
 
@@ -8,6 +7,11 @@ namespace Numos.CoreSim.Solvers;
 /// </summary>
 internal static class AtmosSolverMath
 {
+    /// <summary>
+    ///     Gas count up to which a per-channel molar-mass table lives on the stack. A larger table goes on the heap.
+    /// </summary>
+    internal const int MolarMassStackLimit = 64;
+
     /// <summary>
     ///     Ideal-gas pressure <c>P = nRT/V</c>, using the validated temperature.
     /// </summary>
@@ -56,8 +60,7 @@ internal static class AtmosSolverMath
         AtmosConfigSnapshot config, AtmosChunk chunk,
         ushort localVoxelIndex)
     {
-        return CalculatePressureAtVoxel(
-            config, GetVoxelPressurePerMoleKelvin(config, chunk, localVoxelIndex), chunk, localVoxelIndex);
+        return CalculatePressureAtVoxel(config, GetVoxelPressurePerMoleKelvin(config, chunk, localVoxelIndex), chunk, localVoxelIndex);
     }
 
     /// <summary>
@@ -101,7 +104,9 @@ internal static class AtmosSolverMath
 
         chunk.IsVacuum[localVoxelIndex] = false;
         return CalculatePressure(
-            config, totalMoles, chunk.Temperature[localVoxelIndex],
+            config,
+            totalMoles,
+            chunk.Temperature[localVoxelIndex],
             GetVoxelPressurePerMoleKelvin(config, chunk, localVoxelIndex));
     }
 
@@ -125,11 +130,6 @@ internal static class AtmosSolverMath
 
         return totalHeatCapacity;
     }
-
-    /// <summary>
-    ///     Gas count up to which a per-channel molar-mass table lives on the stack. A larger table goes on the heap.
-    /// </summary>
-    internal const int MolarMassStackLimit = 64;
 
     /// <summary>
     ///     Returns the sum of all gas moles in a voxel.

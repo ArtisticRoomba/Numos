@@ -6,7 +6,6 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Headless.Diagnostics;
 using Numos.Headless.Protocol;
-using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Workbench;
 
@@ -24,33 +23,25 @@ internal sealed partial class HeadlessOperations
     private const int MaximumSamplePoints = 100_000;
     private const int VoxelClassificationUnassigned = 0;
 
-    private readonly WorkbenchSession _session;
+    // Project and simulations.
 
-    internal HeadlessOperations(WorkbenchSession session)
-    {
-        _session = session;
-    }
+    private const int DefaultLogEntries = 200;
+    private const int MaximumLogEntries = 5000;
 
-    /// <summary>
-    ///     The name, the project condition, the request properties, and the handler of one protocol operation.
-    /// </summary>
-    /// <param name="Name">The `op` value that selects the operation.</param>
-    /// <param name="NeedsProject">
-    ///     <see langword="true" /> if the operation cannot run without an open project.
-    /// </param>
-    /// <param name="Properties">
-    ///     The request properties that the handler reads, other than `protocolVersion`, `id`, and `op`.
-    /// </param>
-    /// <param name="Handler">The delegate that runs the operation.</param>
-    private sealed record Command(string Name, bool NeedsProject, string[] Properties, CommandHandler Handler);
-
-    private delegate CommandExecution CommandHandler(HeadlessOperations operations, HeadlessRequest request);
+    private const int MaximumInlineValues = 65_536;
 
     /// <summary>
     ///     The operations, with the operation name as the key. Each handler is a static delegate, so the dispatch uses
     ///     no reflection.
     /// </summary>
     private static readonly Dictionary<string, Command> Commands = CreateCommands();
+
+    private readonly WorkbenchSession _session;
+
+    internal HeadlessOperations(WorkbenchSession session)
+    {
+        _session = session;
+    }
 
     /// <summary>
     ///     Gets the names of all operations in the command table.
@@ -150,6 +141,7 @@ internal sealed partial class HeadlessOperations
             "createProject",
             ["name", "chunkDimensions", "includeDefaultGases", "config", "solverConfig", "gases", "layout", "tickRate"],
             static (o, r) => o.CreateProject(r));
+
         Add("listLayouts", [], static (_, _) => ListLayouts());
         Add("closeProject", [], static (o, _) => o.CloseProject());
         Add("loadReplay", ["path", "atHead"], static (o, r) => o.LoadReplay(r));
@@ -167,47 +159,59 @@ internal sealed partial class HeadlessOperations
         AddProject("sleepChunk", ["simulation", "position"], static (o, r) => o.SleepChunk(r));
         AddProject(
             "fillChunk",
-            ["simulation", "position", "classification", "displacement"], static (o, r) => o.FillChunk(r));
+            ["simulation", "position", "classification", "displacement"],
+            static (o, r) => o.FillChunk(r));
+
         AddProject(
             "setVoxelClassification",
             ["simulation", "position", "voxel", "classification", "displacement"],
             static (o, r) => o.SetVoxelClassification(r));
+
         AddProject(
             "setVoxelBlockedFaces",
             ["simulation", "position", "voxel", "blockedFaces"],
             static (o, r) => o.SetVoxelBlockedFaces(r));
+
         AddProject(
             "setVoxelPermeability",
             ["simulation", "position", "voxel", "permeability"],
             static (o, r) => o.SetVoxelPermeability(r));
+
         AddProject(
             "changeGasVolume",
             ["simulation", "position", "voxel", "gasVolumeChangeM3", "mode"],
             static (o, r) => o.ChangeGasVolume(r));
+
         AddProject(
             "setGasVolume",
             ["simulation", "position", "voxel", "gasVolumeM3", "mode"],
             static (o, r) => o.SetGasVolume(r));
+
         AddProject(
             "resetGasVolume",
             ["simulation", "position", "voxel", "mode"],
             static (o, r) => o.ResetGasVolume(r));
+
         AddProject(
             "moveOccupiedVolume",
             ["simulation", "from", "to", "volumeM3"],
             static (o, r) => o.MoveOccupiedVolume(r));
+
         AddProject(
             "setVoxelTemperature",
             ["simulation", "position", "voxel", "temperatureK"],
             static (o, r) => o.SetVoxelTemperature(r));
+
         AddProject(
             "setChunkField",
             ["simulation", "position", "key", "voxel", "index", "value"],
             static (o, r) => o.SetChunkField(r));
+
         AddProject(
             "injectGas",
             ["simulation", "position", "voxel", "gasId", "moles", "temperatureK", "vent"],
             static (o, r) => o.InjectGas(r));
+
         AddProject("clearVoxelGas", ["simulation", "position", "voxel"], static (o, r) => o.ClearVoxelGas(r));
         AddProject(
             "editRegion",
@@ -216,18 +220,22 @@ internal sealed partial class HeadlessOperations
                 "clearGas", "temperatureK", "gas", "gasTemperatureK", "velocity", "displacement"
             ],
             static (o, r) => o.EditRegion(r));
+
         AddProject(
             "sampleVoxels",
             ["simulation", "points", "fields", "schlierenReference"],
             static (o, r) => o.SampleVoxels(r));
+
         AddProject(
             "exportField",
             ["simulation", "fields", "region", "slice", "path", "format", "schlierenReference"],
             static (o, r) => o.ExportField(r));
+
         AddProject(
             "renderSlice",
             ["simulation", "axis", "index", "path", "visualization", "scale", "range", "levels", "schlierenReference"],
             static (o, r) => o.RenderSlice(r));
+
         AddProject("addGas", ["gas"], static (o, r) => o.AddGas(r));
         AddProject("removeGas", ["gasId"], static (o, r) => o.RemoveGas(r));
         AddProject("updateGas", ["gasId", "components", "removeComponents"], static (o, r) => o.UpdateGas(r));
@@ -252,17 +260,20 @@ internal sealed partial class HeadlessOperations
             "setSimulationComponentState",
             ["simulation", "key", "member", "value"],
             static (o, r) => o.SetSimulationComponentState(r));
+
         AddProject("createPortal", ["first", "second", "flags", "areaFraction"], static (o, r) => o.CreatePortal(r));
         AddProject(
             "createDock",
             ["first", "second", "flags", "areaFraction", "rotation", "flipU", "flipV"],
             static (o, r) => o.CreateDock(r));
+
         AddProject("destroyLinkSet", ["linkSet"], static (o, r) => o.DestroyLinkSet(r));
         AddProject("listLinkSets", [], static (o, _) => o.ListLinkSets());
         AddProject(
             "tick",
             ["count", "seconds", "progressInterval", "probes", "simulation"],
             static (o, r) => o.Tick(r));
+
         AddProject("stepForward", [], static (o, _) => o.StepForward());
         AddProject("seekTick", ["tick"], static (o, r) => o.SeekTick(r));
         AddProject("returnToHead", [], static (o, _) => o.ReturnToHead());
@@ -302,11 +313,6 @@ internal sealed partial class HeadlessOperations
         };
     }
 
-    // Project and simulations.
-
-    private const int DefaultLogEntries = 200;
-    private const int MaximumLogEntries = 5000;
-
     private CommandExecution GetLog(HeadlessRequest request)
     {
         long after = request.AfterSequence ?? 0;
@@ -345,40 +351,43 @@ internal sealed partial class HeadlessOperations
                 break;
             }
 
-            entries.Add(new LogEntryInfo
-            {
-                Sequence = entry.Sequence,
-                Timestamp = entry.Timestamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture),
-                Level = entry.Level.ToString().ToLowerInvariant(),
-                Tick = entry.Tick,
-                Source = entry.Source,
-                Message = entry.Message
-            });
+            entries.Add(
+                new LogEntryInfo
+                {
+                    Sequence = entry.Sequence,
+                    Timestamp = entry.Timestamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", CultureInfo.InvariantCulture),
+                    Level = entry.Level.ToString().ToLowerInvariant(),
+                    Tick = entry.Tick,
+                    Source = entry.Source,
+                    Message = entry.Message
+                });
         }
 
-        return Result(new CommandResult
-        {
-            Log = new LogInfo
+        return Result(
+            new CommandResult
             {
-                Entries = [.. entries],
-                LatestSequence = snapshot.Length == 0 ? 0 : snapshot[^1].Sequence,
-                More = more
-            }
-        });
+                Log = new LogInfo
+                {
+                    Entries = [.. entries],
+                    LatestSequence = snapshot.Length == 0 ? 0 : snapshot[^1].Sequence,
+                    More = more
+                }
+            });
     }
 
     private CommandExecution Hello()
     {
-        return Result(new CommandResult
-        {
-            Hello = new HelloInfo
+        return Result(
+            new CommandResult
             {
-                Protocol = HeadlessCommandHost.ProtocolVersion,
-                Host = _session.Host.Name,
-                HostVersion = _session.Host.Version,
-                CoreSimVersion = CoreSimBuildInfo.PackageVersion
-            }
-        });
+                Hello = new HelloInfo
+                {
+                    Protocol = HeadlessCommandHost.ProtocolVersion,
+                    Host = _session.Host.Name,
+                    HostVersion = _session.Host.Version,
+                    CoreSimVersion = CoreSimBuildInfo.PackageVersion
+                }
+            });
     }
 
     private CommandExecution CreateProject(HeadlessRequest request)
@@ -452,11 +461,12 @@ internal sealed partial class HeadlessOperations
 
     private static CommandExecution ListLayouts()
     {
-        return Result(new CommandResult
-        {
-            Layouts = [..AtmosSolverLayoutCatalog.Names],
-            DefaultLayout = AtmosSolverLayoutCatalog.Default?.Name
-        });
+        return Result(
+            new CommandResult
+            {
+                Layouts = [.. AtmosSolverLayoutCatalog.Names],
+                DefaultLayout = AtmosSolverLayoutCatalog.Default?.Name
+            });
     }
 
     private CommandExecution CloseProject()
@@ -475,11 +485,12 @@ internal sealed partial class HeadlessOperations
             request.Name,
             request.Activate ?? true);
 
-        return Result(new CommandResult
-        {
-            SimulationId = simulation.Id.Index,
-            SimulationName = _session.GetSimulationName(simulation.Id)
-        });
+        return Result(
+            new CommandResult
+            {
+                SimulationId = simulation.Id.Index,
+                SimulationName = _session.GetSimulationName(simulation.Id)
+            });
     }
 
     private CommandExecution RemoveSimulation(HeadlessRequest request)
@@ -493,11 +504,12 @@ internal sealed partial class HeadlessOperations
     {
         var id = RequireSimulationId(request.Simulation);
         _session.SetActiveSimulation(id);
-        return Result(new CommandResult
-        {
-            SimulationId = id.Index,
-            SimulationName = _session.GetSimulationName(id)
-        });
+        return Result(
+            new CommandResult
+            {
+                SimulationId = id.Index,
+                SimulationName = _session.GetSimulationName(id)
+            });
     }
 
     private CommandExecution ListSimulations()
@@ -543,6 +555,7 @@ internal sealed partial class HeadlessOperations
             position.ToInt3(),
             ResolveSimulation(request.Simulation),
             ParseDisplacement(request.Displacement));
+
         return Result(new CommandResult { Position = position });
     }
 
@@ -567,6 +580,7 @@ internal sealed partial class HeadlessOperations
             classification,
             ResolveSimulation(request.Simulation),
             ParseDisplacement(request.Displacement));
+
         return Result(new CommandResult { Position = position });
     }
 
@@ -590,6 +604,7 @@ internal sealed partial class HeadlessOperations
             Require(request.Classification, "classification"),
             ResolveSimulation(request.Simulation),
             ParseDisplacement(request.Displacement));
+
         return new CommandExecution();
     }
 
@@ -621,11 +636,12 @@ internal sealed partial class HeadlessOperations
         var simulation = ResolveSimulation(request.Simulation);
         RequireAirVoxel(cell, simulation);
         float applied = _session.ChangeVoxelGasVolume(cell, change, mode, simulation);
-        return Result(new CommandResult
-        {
-            GasVolumeChangeM3 = applied,
-            GasVolumeM3 = _session.GetVoxelGasVolume(cell, simulation)
-        });
+        return Result(
+            new CommandResult
+            {
+                GasVolumeChangeM3 = applied,
+                GasVolumeM3 = _session.GetVoxelGasVolume(cell, simulation)
+            });
     }
 
     private CommandExecution SetGasVolume(HeadlessRequest request)
@@ -836,19 +852,20 @@ internal sealed partial class HeadlessOperations
             displacement);
 
         var result = _session.EditRegion(box, edit, ResolveSimulation(request.Simulation));
-        return Result(new CommandResult
-        {
-            Region = new RegionEditInfo
+        return Result(
+            new CommandResult
             {
-                VoxelsEdited = result.VoxelsEdited,
-                VoxelsSkipped = result.VoxelsSkipped,
-                ChunksTouched = result.ChunksTouched,
-                ChunksCreated = result.ChunksCreated,
-                MolesPerVoxel = result.MolesPerVoxel.ToArray(),
-                VelocityVoxels = result.VelocityVoxels,
-                SolidOrVoidVoxelsSkipped = result.SolidOrVoidVoxelsSkipped
-            }
-        });
+                Region = new RegionEditInfo
+                {
+                    VoxelsEdited = result.VoxelsEdited,
+                    VoxelsSkipped = result.VoxelsSkipped,
+                    ChunksTouched = result.ChunksTouched,
+                    ChunksCreated = result.ChunksCreated,
+                    MolesPerVoxel = result.MolesPerVoxel.ToArray(),
+                    VelocityVoxels = result.VelocityVoxels,
+                    SolidOrVoidVoxelsSkipped = result.SolidOrVoidVoxelsSkipped
+                }
+            });
     }
 
     private static Vector3? ParseVelocity(VelocityRequest? velocity)
@@ -898,10 +915,11 @@ internal sealed partial class HeadlessOperations
         for (int row = 0; row < rows.Length; row++)
             rows[row] = flat.AsSpan(row * fields.Length, fields.Length).ToArray();
 
-        return Result(new CommandResult
-        {
-            Samples = new SampleInfo { Fields = fields, Points = points, Values = rows }
-        });
+        return Result(
+            new CommandResult
+            {
+                Samples = new SampleInfo { Fields = fields, Points = points, Values = rows }
+            });
     }
 
     private string[] RequireFields(HeadlessRequest request)
@@ -927,8 +945,6 @@ internal sealed partial class HeadlessOperations
 
         return fields;
     }
-
-    private const int MaximumInlineValues = 65_536;
 
     private static SliceAxis ParseAxis(string? text, string property)
     {
@@ -988,25 +1004,26 @@ internal sealed partial class HeadlessOperations
             }
         }
 
-        return Result(new CommandResult
-        {
-            Export = new ExportInfo
+        return Result(
+            new CommandResult
             {
-                Format = format,
-                Files = exports
-                    .Select(export => new ExportFileInfo
-                    {
-                        Field = export.Field,
-                        Unit = export.Unit,
-                        Path = export.Path,
-                        Shape = export.Shape,
-                        Min = export.Minimum,
-                        Max = export.Maximum,
-                        Values = format == "json" ? export.Values : null
-                    })
-                    .ToArray()
-            }
-        });
+                Export = new ExportInfo
+                {
+                    Format = format,
+                    Files = exports
+                        .Select(export => new ExportFileInfo
+                        {
+                            Field = export.Field,
+                            Unit = export.Unit,
+                            Path = export.Path,
+                            Shape = export.Shape,
+                            Min = export.Minimum,
+                            Max = export.Maximum,
+                            Values = format == "json" ? export.Values : null
+                        })
+                        .ToArray()
+                }
+            });
     }
 
     private static void CheckInlineSize(string format, long voxelCount)
@@ -1049,19 +1066,20 @@ internal sealed partial class HeadlessOperations
             ResolveSimulation(request.Simulation),
             ParseFieldOptions(request.SchlierenReference, "schlierenReference"));
 
-        string fullPath = System.IO.Path.GetFullPath(path);
+        string fullPath = Path.GetFullPath(path);
         PngEncoder.WriteFile(fullPath, image.Width, image.Height, image.Rgba);
-        return Result(new CommandResult
-        {
-            Render = new RenderInfo
+        return Result(
+            new CommandResult
             {
-                Path = fullPath,
-                Width = image.Width,
-                Height = image.Height,
-                RangeMin = image.RangeMinimum,
-                RangeMax = image.RangeMaximum
-            }
-        });
+                Render = new RenderInfo
+                {
+                    Path = fullPath,
+                    Width = image.Width,
+                    Height = image.Height,
+                    RangeMin = image.RangeMinimum,
+                    RangeMax = image.RangeMaximum
+                }
+            });
     }
 
     // Gases and configuration.
@@ -1269,9 +1287,10 @@ internal sealed partial class HeadlessOperations
     private CommandExecution DestroyLinkSet(HeadlessRequest request)
     {
         var handle = Require(request.LinkSet, "linkSet");
-        _session.DestroyLinkSet(new ExplicitLinkSetHandle(
-            Require(handle.Index, "linkSet.index"),
-            Require(handle.Generation, "linkSet.generation")));
+        _session.DestroyLinkSet(
+            new ExplicitLinkSetHandle(
+                Require(handle.Index, "linkSet.index"),
+                Require(handle.Generation, "linkSet.generation")));
 
         return new CommandExecution();
     }
@@ -1373,16 +1392,17 @@ internal sealed partial class HeadlessOperations
                     recorder.Record();
             });
 
-        return Result(new CommandResult
-        {
-            TicksExecuted = count,
-            Probes = new ProbeInfo
+        return Result(
+            new CommandResult
             {
-                Path = recorder.Path,
-                Rows = recorder.Rows,
-                Columns = 2 + points.Length * fields.Length
-            }
-        });
+                TicksExecuted = count,
+                Probes = new ProbeInfo
+                {
+                    Path = recorder.Path,
+                    Rows = recorder.Rows,
+                    Columns = 2 + points.Length * fields.Length
+                }
+            });
     }
 
     private CommandExecution StepForward()
@@ -1490,25 +1510,26 @@ internal sealed partial class HeadlessOperations
         }
 
         var report = _session.VerifyDeterminism(ticks);
-        return Result(new CommandResult
-        {
-            TicksExecuted = ticks,
-            Determinism = new DeterminismInfo
+        return Result(
+            new CommandResult
             {
-                Deterministic = report.IsDeterministic,
-                StartTick = report.Start.Tick,
-                EndTick = report.End.Tick,
-                FirstHash = FormatHash(report.FirstRun.Digest),
-                SecondHash = FormatHash(report.SecondRun.Digest),
-                Differences = report.Differences
-                    .Select(static difference => new StateDifferenceInfo
-                    {
-                        Path = difference.Path,
-                        Detail = difference.Detail
-                    })
-                    .ToArray()
-            }
-        });
+                TicksExecuted = ticks,
+                Determinism = new DeterminismInfo
+                {
+                    Deterministic = report.IsDeterministic,
+                    StartTick = report.Start.Tick,
+                    EndTick = report.End.Tick,
+                    FirstHash = FormatHash(report.FirstRun.Digest),
+                    SecondHash = FormatHash(report.SecondRun.Digest),
+                    Differences = report.Differences
+                        .Select(static difference => new StateDifferenceInfo
+                        {
+                            Path = difference.Path,
+                            Detail = difference.Detail
+                        })
+                        .ToArray()
+                }
+            });
     }
 
     private static string FormatHash(ulong digest)
@@ -1650,6 +1671,21 @@ internal sealed partial class HeadlessOperations
     {
         return new HeadlessRequestException("missingProperty", $"The '{property}' property is required.");
     }
+
+    /// <summary>
+    ///     The name, the project condition, the request properties, and the handler of one protocol operation.
+    /// </summary>
+    /// <param name="Name">The `op` value that selects the operation.</param>
+    /// <param name="NeedsProject">
+    ///     <see langword="true" /> if the operation cannot run without an open project.
+    /// </param>
+    /// <param name="Properties">
+    ///     The request properties that the handler reads, other than `protocolVersion`, `id`, and `op`.
+    /// </param>
+    /// <param name="Handler">The delegate that runs the operation.</param>
+    private sealed record Command(string Name, bool NeedsProject, string[] Properties, CommandHandler Handler);
+
+    private delegate CommandExecution CommandHandler(HeadlessOperations operations, HeadlessRequest request);
 }
 
 internal sealed record CommandExecution(

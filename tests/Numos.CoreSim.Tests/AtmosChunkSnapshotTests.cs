@@ -1,7 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.CoreSim.Tests;
 

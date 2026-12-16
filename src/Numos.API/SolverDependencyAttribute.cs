@@ -46,7 +46,7 @@ namespace Numos.API;
 ///     </code>
 /// </example>
 [PublicAPI]
-[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+[AttributeUsage(AttributeTargets.Property)]
 public sealed class SolverDependencyAttribute : Attribute
 {
     /// <summary>

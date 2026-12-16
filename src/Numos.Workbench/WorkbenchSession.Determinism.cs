@@ -82,7 +82,7 @@ public sealed partial class WorkbenchSession
                 {
                     // Seeking to the head stops recording and keeps the first run as the head checkpoint.
                     timeline.SeekPosition(first.Position);
-                    var operations = timeline.Operations
+                    AtmosWorldRecordedOperation[] operations = timeline.Operations
                         .Where(operation =>
                             operation.Sequence > start.Position.OperationSequence &&
                             operation.Sequence <= first.Position.OperationSequence)

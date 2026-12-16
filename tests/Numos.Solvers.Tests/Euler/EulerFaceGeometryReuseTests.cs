@@ -1,10 +1,10 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Testing;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -16,15 +16,15 @@ namespace Numos.Solvers.Tests.Euler;
 [NonParallelizable]
 public sealed class EulerFaceGeometryReuseTests
 {
-    private const int ChunkSize = 4;
-    private const float Temperature = 293f;
-    private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
-
     [TearDown]
     public void RestoreSwitches()
     {
         EulerFlowSolver.ReuseFaceGeometry = true;
     }
+
+    private const int ChunkSize = 4;
+    private const float Temperature = 293f;
+    private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
 
     [TestCase(1)]
     [TestCase(null)]
@@ -47,10 +47,15 @@ public sealed class EulerFaceGeometryReuseTests
                 rebuilding.Tick();
                 Assert.Multiple(() =>
                 {
-                    Assert.That(reusing.GetLastFlowDiagnostics(), Is.EqualTo(rebuilding.GetLastFlowDiagnostics()), $"diagnostics, tick {step}");
+                    Assert.That(
+                        reusing.GetLastFlowDiagnostics(),
+                        Is.EqualTo(rebuilding.GetLastFlowDiagnostics()),
+                        $"diagnostics, tick {step}");
+
                     Assert.That(
                         reusing.CaptureCheckpoint().ComputeStateHash(),
-                        Is.EqualTo(rebuilding.CaptureCheckpoint().ComputeStateHash()), $"state hash, tick {step}");
+                        Is.EqualTo(rebuilding.CaptureCheckpoint().ComputeStateHash()),
+                        $"state hash, tick {step}");
                 });
             }
         }
@@ -85,6 +90,7 @@ public sealed class EulerFaceGeometryReuseTests
             chunks[2] = SimTestHelpers.CreateOpenChunk(simulation, 2 * Int3.PosX);
             Fill(simulation, chunks[2], 0.25f * SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
         });
+
         TickBoth(3);
 
         // A restore replaces every chunk.
@@ -160,7 +166,11 @@ public sealed class EulerFaceGeometryReuseTests
     private static AtmosSimulation CreateRow(AtmosConfig config, out AtmosChunkHandle[] chunks)
     {
         var simulation = SimTestHelpers.CreateEulerSimulation(config, ChunkSize, ChunkSize, ChunkSize, out var first);
-        chunks = [first, SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX), SimTestHelpers.CreateOpenChunk(simulation, 2 * Int3.PosX)];
+        chunks =
+        [
+            first, SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX), SimTestHelpers.CreateOpenChunk(simulation, 2 * Int3.PosX)
+        ];
+
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         Fill(simulation, chunks[0], 2f * moles);
         Fill(simulation, chunks[1], moles);

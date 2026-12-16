@@ -169,7 +169,7 @@ public static class SimulationRenderer
 
                     var start = GetCellCenter(chunk, localIndex);
                     var tip = start + shaft;
-                    (Vector3 left, Vector3 right) = VelocityArrows.GetHead(tip, shaft);
+                    var (left, right) = VelocityArrows.GetHead(tip, shaft);
                     Raylib.DrawLine3D(start, tip, color);
                     Raylib.DrawLine3D(tip, left, color);
                     Raylib.DrawLine3D(tip, right, color);

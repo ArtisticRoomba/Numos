@@ -85,7 +85,7 @@ public static class VoxelFaceDirections
     public static bool IsFaceBlocked(VoxelFaces voxel, VoxelFaces neighbor, int slot)
     {
         ThrowIfInvalidSlot(slot);
-        return (((int)voxel >> slot) & 1) != 0 || (((int)neighbor >> (slot ^ 1)) & 1) != 0;
+        return ((int)voxel >> slot & 1) != 0 || ((int)neighbor >> (slot ^ 1) & 1) != 0;
     }
 
     internal static void ThrowIfInvalid(VoxelFaces faces, string parameterName)

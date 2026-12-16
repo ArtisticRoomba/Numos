@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Numos.API;
 
 /// <summary>
@@ -71,7 +69,7 @@ public struct AtmosRandom
     {
         ulong hash = 14695981039346656037UL;
         Span<byte> utf8 = stackalloc byte[4];
-        foreach (Rune rune in name.EnumerateRunes())
+        foreach (var rune in name.EnumerateRunes())
         {
             int length = rune.EncodeToUtf8(utf8);
             for (int index = 0; index < length; index++)
@@ -173,8 +171,8 @@ public struct AtmosRandom
     // The SplitMix64 output function (Stafford's "Mix13" variant). It is a bijection on 64-bit values.
     private static ulong Mix(ulong value)
     {
-        value = unchecked((value ^ (value >> 30)) * 0xBF58476D1CE4E5B9UL);
-        value = unchecked((value ^ (value >> 27)) * 0x94D049BB133111EBUL);
-        return value ^ (value >> 31);
+        value = unchecked((value ^ value >> 30) * 0xBF58476D1CE4E5B9UL);
+        value = unchecked((value ^ value >> 27) * 0x94D049BB133111EBUL);
+        return value ^ value >> 31;
     }
 }

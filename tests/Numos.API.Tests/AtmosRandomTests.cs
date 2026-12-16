@@ -137,20 +137,25 @@ public sealed class AtmosRandomTests
         using var world = new AtmosWorld(new AtmosConfig { RandomSeed = 77 });
         world.CreateSimulation(1, 1, 1);
         var drawn = new List<(long Tick, ulong Value)>();
-        world.Solvers.Register(Stage, context =>
-        {
-            AtmosRandom random = context.Random(stream: 3);
-            drawn.Add((context.TickCount, random.NextUInt64()));
-        });
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                var random = context.Random(3);
+                drawn.Add((context.TickCount, random.NextUInt64()));
+            });
 
         world.Tick();
         world.Tick();
 
-        Assert.That(drawn, Is.EqualTo(new[]
-        {
-            (1L, new AtmosRandom(77, 1, Stage, 3).NextUInt64()),
-            (2L, new AtmosRandom(77, 2, Stage, 3).NextUInt64())
-        }));
+        Assert.That(
+            drawn,
+            Is.EqualTo(
+                new[]
+                {
+                    (1L, new AtmosRandom(77, 1, Stage, 3).NextUInt64()),
+                    (2L, new AtmosRandom(77, 2, Stage, 3).NextUInt64())
+                }));
     }
 
     [Test]
@@ -158,17 +163,17 @@ public sealed class AtmosRandomTests
     {
         using var world = new AtmosWorld(new AtmosConfig());
         world.CreateSimulation(1, 1, 1);
-        var values = new ulong[64];
-        world.Solvers.Register(Stage, context =>
-        {
-            Parallel.For(0, values.Length, index => values[index] = context.Random((ulong)index).NextUInt64());
-        });
+        ulong[] values = new ulong[64];
+        world.Solvers.Register(
+            Stage,
+            context => { Parallel.For(0, values.Length, index => values[index] = context.Random((ulong)index).NextUInt64()); });
 
         world.Tick();
 
         Assert.That(
             values,
-            Is.EqualTo(Enumerable.Range(0, values.Length).Select(static index => new AtmosRandom(0, 1, Stage, (ulong)index).NextUInt64())));
+            Is.EqualTo(
+                Enumerable.Range(0, values.Length).Select(static index => new AtmosRandom(0, 1, Stage, (ulong)index).NextUInt64())));
     }
 
     [Test]
@@ -187,7 +192,7 @@ public sealed class AtmosRandomTests
     [Test]
     public void SolverThatDraws_ReplaysToTheSameHash_WithASeedChangeMidRecording()
     {
-        using var world = CreateDrawingWorld(seed: 11);
+        using var world = CreateDrawingWorld(11);
         var start = world.CaptureCheckpoint();
         world.StartRecording();
         for (int tick = 0; tick < 20; tick++)
@@ -205,7 +210,7 @@ public sealed class AtmosRandomTests
         var head = world.ComputeStateHash();
 
         // The same run without the seed change ends somewhere else, so the recorded change carries the draws.
-        using var unchanged = CreateDrawingWorld(seed: 11);
+        using var unchanged = CreateDrawingWorld(11);
         for (int tick = 0; tick < 20; tick++)
             unchanged.Tick();
 
@@ -222,41 +227,48 @@ public sealed class AtmosRandomTests
     // Heats each voxel by a random amount, drawn on worker threads with one stream per voxel.
     private static AtmosWorld CreateDrawingWorld(ulong seed)
     {
-        var world = new AtmosWorld(new AtmosConfig
-        {
-            RandomSeed = seed,
-            GasRegistry = [new GasProperties { Name = "Air" }]
-        }.WithTransport(0, 0.02f));
+        var world = new AtmosWorld(
+            new AtmosConfig
+            {
+                RandomSeed = seed,
+                GasRegistry = [new GasProperties { Name = "Air" }]
+            }.WithTransport(0, 0.02f));
+
         var simulation = world.CreateSimulation(4, 4, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, Int3.Zero);
         for (ushort voxel = 0; voxel < 16; voxel++)
             simulation.AddGasToVoxel(chunk, voxel, 0, 1f, 300f);
 
-        world.Solvers.Register(Stage, context =>
-        {
-            foreach (var running in context.Simulations)
+        world.Solvers.Register(
+            Stage,
+            context =>
             {
-                var chunks = context.Chunks(running);
-                Parallel.For(0, chunks.Count, index =>
+                foreach (var running in context.Simulations)
                 {
-                    AtmosSolverChunk chunk = chunks[index];
-                    var heat = new double[chunk.VoxelCount];
-                    for (int voxel = 0; voxel < heat.Length; voxel++)
-                        heat[voxel] = 100.0 * context.Random((ulong)voxel).NextSingle();
+                    var chunks = context.Chunks(running);
+                    Parallel.For(
+                        0,
+                        chunks.Count,
+                        index =>
+                        {
+                            var chunk = chunks[index];
+                            double[] heat = new double[chunk.VoxelCount];
+                            for (int voxel = 0; voxel < heat.Length; voxel++)
+                                heat[voxel] = 100.0 * context.Random((ulong)voxel).NextSingle();
 
-                    AtmosChunkWriter writer = chunk.BeginWrite([]);
-                    writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
-                    writer.Complete();
-                });
-            }
-        });
+                            var writer = chunk.BeginWrite([]);
+                            writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
+                            writer.Complete();
+                        });
+                }
+            });
 
         return world;
     }
 
     private static ulong[] Draw(ref AtmosRandom random, int count)
     {
-        var values = new ulong[count];
+        ulong[] values = new ulong[count];
         for (int index = 0; index < count; index++)
             values[index] = random.NextUInt64();
 

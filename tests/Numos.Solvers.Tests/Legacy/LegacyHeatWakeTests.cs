@@ -1,11 +1,10 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Testing;
 using Numos.Maths;
 using Numos.Solvers.GasReactions;
-using Numos.Solvers.Legacy;
 using Numos.Solvers.Transport;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Legacy;
 
@@ -197,7 +196,14 @@ public sealed class LegacyHeatWakeTests
         var reaction = new LinearGasReaction(
             new Dictionary<GasProperties, float> { [fuel] = 1f, [oxidizer] = 1f },
             new Dictionary<GasProperties, float> { [product] = 2f },
-            energy, 100f, 2000f, speed, speed, false, false, new HashSet<LinearGasReaction.LinearSpeedFactor>());
+            energy,
+            100f,
+            2000f,
+            speed,
+            speed,
+            false,
+            false,
+            new HashSet<LinearGasReaction.LinearSpeedFactor>());
 
         var config = new AtmosConfig
         {
@@ -322,7 +328,8 @@ public sealed class LegacyHeatWakeTests
                     new ThermalConfig { ThermalConductance = conductance }
                 }
             },
-            NumosLayouts.Legacy, TickRate);
+            NumosLayouts.Legacy,
+            TickRate);
 
         simulation = world.CreateSimulation(Width, Height, Depth);
         CreateChunkAtOneAtmosphere(world, simulation, Hot.Position, HotTemperature);
@@ -348,7 +355,8 @@ public sealed class LegacyHeatWakeTests
                     new ThermalConfig { ThermalConductance = 100f * DefaultConductance }
                 }
             },
-            NumosLayouts.Legacy, TickRate);
+            NumosLayouts.Legacy,
+            TickRate);
 
         simulation = world.CreateSimulation(Width, Height, Depth);
         AtmosChunkHandle source = CreateChunkAtOneAtmosphere(world, simulation, Hot.Position, HotTemperature);
@@ -357,7 +365,8 @@ public sealed class LegacyHeatWakeTests
             CreateChunkAtOneAtmosphere(world, simulation, new Int3(4, 0, 0), ColdTemperature);
 
         world.CreatePortal(
-            simulation.GetCellRef(source, 0), simulation.GetCellRef(Heated, HeatedCell),
+            simulation.GetCellRef(source, 0),
+            simulation.GetCellRef(Heated, HeatedCell),
             ExplicitLinkFlags.ThermalTransport);
 
         // A new portal wakes both ends at the next tick boundary.
@@ -392,9 +401,9 @@ public sealed class LegacyHeatWakeTests
     /// </summary>
     private sealed class HeatWakeProbe
     {
-        private float[]? _temperatureBefore;
-        private float[]? _molesBefore;
         private bool _asleepBefore;
+        private float[]? _molesBefore;
+        private float[]? _temperatureBefore;
 
         /// <summary>
         ///     The tick of the first thermal run that changed the chunk's temperature, or -1.
@@ -436,7 +445,9 @@ public sealed class LegacyHeatWakeTests
                 context =>
                 {
                     if (!context.Chunks(simulation).TryGet(handle, out AtmosSolverChunk chunk) ||
-                        probe.WakeTick >= 0 || !probe._asleepBefore || !chunk.IsAwake)
+                        probe.WakeTick >= 0 ||
+                        !probe._asleepBefore ||
+                        !chunk.IsAwake)
                         return;
 
                     probe.WakeTick = context.TickCount;
@@ -452,7 +463,8 @@ public sealed class LegacyHeatWakeTests
                         return;
 
                     float[] temperature = chunk.Temperature.ToArray();
-                    if (probe.FirstHeatTick < 0 && probe._temperatureBefore != null &&
+                    if (probe.FirstHeatTick < 0 &&
+                        probe._temperatureBefore != null &&
                         !temperature.SequenceEqual(probe._temperatureBefore))
                         probe.FirstHeatTick = context.TickCount;
 

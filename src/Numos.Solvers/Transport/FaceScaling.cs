@@ -15,13 +15,13 @@ internal interface IFaceScaling
     /// <summary>
     ///     Gets <see langword="true" /> if the phase reads face factors.
     /// </summary>
-    static abstract bool IsRestricted { get; }
+    abstract static bool IsRestricted { get; }
 
     /// <summary>
     ///     Gets <see langword="true" /> if the phase also scales each face by its open fraction and each source by
     ///     <c>V / V_i</c>.
     /// </summary>
-    static abstract bool IsOccupied { get; }
+    abstract static bool IsOccupied { get; }
 }
 
 /// <summary>

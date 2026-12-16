@@ -348,7 +348,7 @@ public sealed partial class AtmosGasChannelCheckpoint
     internal AtmosGasChannelCheckpoint(GasChannel channel, int voxelCount)
     {
         GasId = channel.GasId;
-        Moles = StateArray.Copy<float>(channel.Moles.AsSpan(0, voxelCount));
+        Moles = StateArray.Copy(channel.Moles.AsSpan(0, voxelCount));
     }
 
     // For the generated reader.

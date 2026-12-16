@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
@@ -63,8 +64,8 @@ public sealed class ChunkComponentGeneratorTests
     public void Fire_GeneratesFieldsViewAndAccessorsThatCompile()
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: [FireSource, FireUsageSource]);
 
         Assert.That(diagnostics, Is.Empty);
@@ -138,7 +139,10 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
+            sources: [source]);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -178,7 +182,10 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
+            sources: [source]);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -243,7 +250,10 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorRunResult[] results = GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        GeneratorRunResult[] results = GeneratorHarness.RunComponents(
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
+            sources: [source]);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -260,8 +270,7 @@ public sealed class ChunkComponentGeneratorTests
 
             Assert.That(
                 generated,
-                Does.Contain(
-                    "RunClassConstructor(typeof(global::MyMod.SparkComponentPresence).TypeHandle);"));
+                Does.Contain("RunClassConstructor(typeof(global::MyMod.SparkComponentPresence).TypeHandle);"));
 
             Assert.That(generated, Does.Contain("chunk.Get(global::MyMod.SparkComponentPresence.Marker);"));
             Assert.That(generated, Does.Contain("page.Get(global::MyMod.SparkComponentPresence.Marker);"));
@@ -275,13 +284,13 @@ public sealed class ChunkComponentGeneratorTests
         var emit = output.Emit(stream);
         Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
 
-        var context = new AssemblyLoadContext("ChunkComponentAllScratch", isCollectible: true);
+        var context = new AssemblyLoadContext("ChunkComponentAllScratch", true);
         try
         {
             stream.Position = 0;
-            Assembly assembly = context.LoadFromStream(stream);
-            var seen = (float[])assembly.GetType("MyMod.Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, null)!;
-            Type fields = assembly.GetType("MyMod.Spark+Fields", throwOnError: true)!;
+            var assembly = context.LoadFromStream(stream);
+            float[] seen = (float[])assembly.GetType("MyMod.Probe", true)!.GetMethod("Run")!.Invoke(null, null)!;
+            var fields = assembly.GetType("MyMod.Spark+Fields", true)!;
 
             Assert.Multiple(() =>
             {
@@ -304,10 +313,10 @@ public sealed class ChunkComponentGeneratorTests
     public void OldLanguageVersion_ReportsOnceAndStillGeneratesFieldsAndView()
     {
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
-            version: LanguageVersion.CSharp13,
-            sources: [FireSource]);
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
+            LanguageVersion.CSharp13,
+            FireSource);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMPONENT012" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("C# 13"));
@@ -340,12 +349,12 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions()
+        var parseOptions = GeneratorHarness.ParseOptions()
             .WithDocumentationMode(DocumentationMode.Diagnose);
 
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, source);
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, source);
         GeneratorHarness.CreateDriver(parseOptions)
-            .RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics);
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out ImmutableArray<Diagnostic> diagnostics);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(output.GetDiagnostics().Where(static d => d.Severity >= DiagnosticSeverity.Warning), Is.Empty);
@@ -363,8 +372,8 @@ public sealed class ChunkComponentGeneratorTests
                                  """;
 
         GeneratorRunResult[] results = GeneratorHarness.RunComponents(
-            out Compilation output,
-            out var diagnostics,
+            out var output,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: [FireSource, identical]);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK012" }));
@@ -386,7 +395,9 @@ public sealed class ChunkComponentGeneratorTests
         results = GeneratorHarness.RunComponents(out _, out diagnostics, sources: [FireSource, conflicting]);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCHUNK011", "NUMOSCHUNK011" }));
         Assert.That(diagnostics.All(static d => d.Severity == DiagnosticSeverity.Error), Is.True);
-        Assert.That(results[0].GeneratedSources.Select(static source => source.HintName), Has.None.EqualTo("MyMod.Fire.ChunkComponent.g.cs"));
+        Assert.That(
+            results[0].GeneratedSources.Select(static source => source.HintName),
+            Has.None.EqualTo("MyMod.Fire.ChunkComponent.g.cs"));
     }
 
     [Test]
@@ -407,7 +418,7 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunComponents(out Compilation output, out _, sources: [source]);
+        GeneratorHarness.RunComponents(out var output, out _, sources: [source]);
 
         Diagnostic[] before = output.GetDiagnostics()
             .Where(static d => d.Id is "CS0649" or "CS0169")
@@ -441,7 +452,7 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunComponents(out _, out var diagnostics, sources: [source]);
+        GeneratorHarness.RunComponents(out _, out ImmutableArray<Diagnostic> diagnostics, sources: [source]);
 
         Diagnostic[] matching = diagnostics.Where(static d => d.Id == "NUMOSCOMPONENT001").ToArray();
         Assert.That(matching, Has.Length.EqualTo(1), string.Join("\n", diagnostics));
@@ -451,25 +462,25 @@ public sealed class ChunkComponentGeneratorTests
     [Test]
     public void UnrelatedEdit_LeavesComponentStepsCached()
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, FireSource);
-        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, FireSource);
+        var driver = GeneratorHarness.CreateDriver(parseOptions, true);
         driver = driver.RunGenerators(compilation);
 
-        CSharpCompilation edited = compilation.AddSyntaxTrees(
+        var edited = compilation.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText(
                 "namespace Other; internal static class Unrelated { }",
                 parseOptions,
-                path: "Unrelated.cs"));
+                "Unrelated.cs"));
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         string[] steps =
         [
             ChunkComponentGenerator.ComponentDeclarationsStepName,
             ChunkComponentGenerator.LanguageVersionStepName,
-            ChunkComponentGenerator.ViewInfoStepName,
+            ChunkComponentGenerator.ViewInfoStepName
         ];
 
         foreach (string step in steps)
@@ -493,19 +504,19 @@ public sealed class ChunkComponentGeneratorTests
     {
         // C# 13 so the compilation also gets a located diagnostic, which has to follow the declaration while the
         // file itself stays cached.
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions(LanguageVersion.CSharp13);
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, FireSource);
-        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true);
+        var parseOptions = GeneratorHarness.ParseOptions(LanguageVersion.CSharp13);
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, FireSource);
+        var driver = GeneratorHarness.CreateDriver(parseOptions, true);
         driver = driver.RunGenerators(compilation);
 
-        SyntaxTree tree = compilation.SyntaxTrees.Single();
-        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+        var tree = compilation.SyntaxTrees.Single();
+        var edited = compilation.ReplaceSyntaxTree(
             tree,
-            CSharpSyntaxTree.ParseText("// moved\n\n" + FireSource, parseOptions, path: tree.FilePath));
+            CSharpSyntaxTree.ParseText("// moved\n\n" + FireSource, parseOptions, tree.FilePath));
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         Assert.That(
             GeneratorHarness.StepReasons(result, ChunkComponentGenerator.ComponentDeclarationsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Modified));
@@ -515,16 +526,16 @@ public sealed class ChunkComponentGeneratorTests
             Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
-        Diagnostic languageVersion = result.Diagnostics.Single(static diagnostic => diagnostic.Id == "NUMOSCOMPONENT012");
+        var languageVersion = result.Diagnostics.Single(static diagnostic => diagnostic.Id == "NUMOSCOMPONENT012");
         Assert.That(languageVersion.Location.GetLineSpan().StartLinePosition.Line, Is.EqualTo(8));
     }
 
     [Test]
     public void NoComponents_EmitsNoModuleInitializer()
     {
-        GeneratorRunResult result = GeneratorHarness.Run(
+        var result = GeneratorHarness.Run(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             sources: ["namespace MyMod; internal static class Plain { }"]);
 
         Assert.That(diagnostics, Is.Empty);
@@ -561,23 +572,23 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        GeneratorHarness.RunComponents(out var output, out ImmutableArray<Diagnostic> diagnostics, sources: [source]);
         Assert.That(diagnostics, Is.Empty);
 
         using var stream = new MemoryStream();
         var emit = output.Emit(stream);
         Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
 
-        var context = new AssemblyLoadContext("ChunkComponentSmoke", isCollectible: true);
+        var context = new AssemblyLoadContext("ChunkComponentSmoke", true);
         try
         {
             stream.Position = 0;
-            Assembly assembly = context.LoadFromStream(stream);
-            assembly.GetType("Smoke.Other", throwOnError: true)!.GetMethod("Touch")!.Invoke(null, null);
+            var assembly = context.LoadFromStream(stream);
+            assembly.GetType("Smoke.Other", true)!.GetMethod("Touch")!.Invoke(null, null);
 
             // The module initializer registered the fields, so a different definition under the key conflicts.
             Assert.That(
-                () => ChunkField<float>.Register("generator-tests/component-smoke/Density", rollback: true, length: 4),
+                () => ChunkField<float>.Register("generator-tests/component-smoke/Density", true, 4),
                 Throws.InvalidOperationException.With.Message.Contains("already registered"));
 
             // The module initializer also registers the presence marker of an all-scratch component, so a file that
@@ -586,7 +597,7 @@ public sealed class ChunkComponentGeneratorTests
                 () => ChunkField<byte>.Register("generator-tests/component-smoke-soot#present"),
                 Throws.InvalidOperationException.With.Message.Contains("already registered"));
 
-            Type fields = assembly.GetType("Smoke.Smoke+Fields", throwOnError: true)!;
+            var fields = assembly.GetType("Smoke.Smoke+Fields", true)!;
             var density = (ChunkField<float>)fields.GetProperty("Density")!.GetValue(null)!;
             var scratch = (ChunkField<int>)fields.GetProperty("Scratch")!.GetValue(null)!;
             Assert.Multiple(() =>
@@ -598,7 +609,7 @@ public sealed class ChunkComponentGeneratorTests
                 Assert.That(scratch.Rollback, Is.False);
                 Assert.That(scratch.Length, Is.EqualTo(2));
                 Assert.That(
-                    ChunkField<float>.Register("generator-tests/component-smoke/Density", rollback: true),
+                    ChunkField<float>.Register("generator-tests/component-smoke/Density", true),
                     Is.SameAs(density));
             });
         }
@@ -611,7 +622,7 @@ public sealed class ChunkComponentGeneratorTests
     [Test]
     public void ConflictingRegistration_ReportsTheComponentFromTheModuleInitializer()
     {
-        ChunkField<int>.Register("generator-tests/conflict/Taken", rollback: true);
+        ChunkField<int>.Register("generator-tests/conflict/Taken", true);
         const string source = """
                               using Numos.API;
                               using Numos.CoreSim.State;
@@ -632,25 +643,25 @@ public sealed class ChunkComponentGeneratorTests
                               }
                               """;
 
-        GeneratorHarness.RunComponents(out Compilation output, out var diagnostics, sources: [source]);
+        GeneratorHarness.RunComponents(out var output, out ImmutableArray<Diagnostic> diagnostics, sources: [source]);
         Assert.That(diagnostics, Is.Empty);
 
         using var stream = new MemoryStream();
         var emit = output.Emit(stream);
         Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
 
-        var context = new AssemblyLoadContext("ChunkComponentConflict", isCollectible: true);
+        var context = new AssemblyLoadContext("ChunkComponentConflict", true);
         try
         {
             stream.Position = 0;
-            Assembly assembly = context.LoadFromStream(stream);
-            MethodInfo touch = assembly.GetType("Conflict.Other", throwOnError: true)!.GetMethod("Touch")!;
+            var assembly = context.LoadFromStream(stream);
+            var touch = assembly.GetType("Conflict.Other", true)!.GetMethod("Touch")!;
 
             // The runtime wraps a module initializer failure in a TypeInitializationException for <Module>. The
             // generated code puts the component and the reason of the registry in the inner exception.
             var thrown = Assert.Throws<TargetInvocationException>(() => touch.Invoke(null, null));
             Assert.That(thrown!.InnerException, Is.TypeOf<TypeInitializationException>());
-            Exception? inner = thrown.InnerException!.InnerException;
+            var inner = thrown.InnerException!.InnerException;
             Assert.That(inner, Is.TypeOf<InvalidOperationException>());
             Assert.That(
                 inner!.Message,

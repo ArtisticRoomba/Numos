@@ -1,6 +1,5 @@
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Solvers.Euler;
 
 namespace Numos.Solvers.Tests.Euler;
@@ -36,13 +35,12 @@ public sealed class EulerShockTubeTests
         int tickRate, int ticks, int eulerInterval, double molesTolerancePercent)
     {
         var config = SimTestHelpers.CreateEulerConfig();
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Length, 1, 1, out var chunk, tickRate: tickRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var chunk, tickRate: tickRate);
         if (eulerInterval > 0)
             simulation.World.Solvers.SetInterval(NumosStages.EulerFlow, eulerInterval);
 
         int interval = simulation.World.Solvers.Steps.Single(static step => step.Name == NumosStages.EulerFlow).Interval;
-        FillSod(simulation, chunk, (x, y, z) => (x, y, z), mirrored: false);
+        FillSod(simulation, chunk, (x, y, z) => (x, y, z), false);
         var initial = simulation.GetChunkSnapshot(chunk);
         double initialMoles = SimTestHelpers.TotalMoles(initial);
         double initialEnergy = SimTestHelpers.TotalEulerEnergy(config, initial);
@@ -52,7 +50,7 @@ public sealed class EulerShockTubeTests
         for (int tick = 0; tick < ticks; tick++)
         {
             simulation.Tick();
-            AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
+            var flow = simulation.GetLastFlowDiagnostics();
             // The diagnostics stay from the stage's last run until it runs again.
             if (simulation.TickCount % interval == 0)
                 time += flow.SimulatedSeconds;
@@ -87,7 +85,7 @@ public sealed class EulerShockTubeTests
         for (int x = 0; x < Length; x++)
         {
             double centre = x + 0.5d;
-            var (density, velocity, pressure) = exact.Sample((centre - Diaphragm) / time);
+            (double density, double velocity, double pressure) = exact.Sample((centre - Diaphragm) / time);
             float moles = SimTestHelpers.Moles(snapshot, SimTestHelpers.EulerUnitGasId, x);
             densityError += Math.Abs(moles - density);
             TestContext.Out.WriteLine(
@@ -105,7 +103,7 @@ public sealed class EulerShockTubeTests
             for (int x = 0; x < Length; x++)
             {
                 double centre = x + 0.5d;
-                var (_, velocity, pressure) = exact.Sample((centre - Diaphragm) / time);
+                (_, double velocity, double pressure) = exact.Sample((centre - Diaphragm) / time);
                 float moles = SimTestHelpers.Moles(snapshot, SimTestHelpers.EulerUnitGasId, x);
 
                 if (centre > tail + waveMargin && centre < shock - waveMargin)
@@ -149,13 +147,17 @@ public sealed class EulerShockTubeTests
     {
         var config = SimTestHelpers.CreateEulerConfig();
         using var reference = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var referenceChunk);
-        FillSod(reference, referenceChunk, (x, y, z) => (x, y, z), mirrored: false);
+        FillSod(reference, referenceChunk, (x, y, z) => (x, y, z), false);
 
-        (int, int, int) dimensions = axis == 1 ? (1, Length, 1) : (1, 1, Length);
+        var dimensions = axis == 1 ? (1, Length, 1) : (1, 1, Length);
         using var rotated = SimTestHelpers.CreateEulerSimulation(
-            config, dimensions.Item1, dimensions.Item2, dimensions.Item3, out var rotatedChunk);
+            config,
+            dimensions.Item1,
+            dimensions.Item2,
+            dimensions.Item3,
+            out var rotatedChunk);
 
-        FillSod(rotated, rotatedChunk, (x, y, z) => axis == 1 ? (y, x, z) : (z, y, x), mirrored: false);
+        FillSod(rotated, rotatedChunk, (x, y, z) => axis == 1 ? (y, x, z) : (z, y, x), false);
 
         for (int tick = 0; tick < Ticks; tick++)
         {
@@ -173,12 +175,16 @@ public sealed class EulerShockTubeTests
                 // A pencil along Y or Z has the same flat index sequence as one along X.
                 AssertSameBits(
                     SimTestHelpers.Moles(expected, SimTestHelpers.EulerUnitGasId, i),
-                    SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, i), $"moles at {i}");
+                    SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, i),
+                    $"moles at {i}");
+
                 AssertSameBits(expected.TotalPressure[i], actual.TotalPressure[i], $"pressure at {i}");
                 AssertSameBits(expected.Temperature[i], actual.Temperature[i], $"temperature at {i}");
                 AssertSameBits(
                     expected.Velocity().X[i],
-                    axis == 1 ? actual.Velocity().Y[i] : actual.Velocity().Z[i], $"normal velocity at {i}");
+                    axis == 1 ? actual.Velocity().Y[i] : actual.Velocity().Z[i],
+                    $"normal velocity at {i}");
+
                 Assert.That(actual.Velocity().X[i], Is.Zero, $"tangential velocity at {i}");
             }
         });
@@ -189,9 +195,9 @@ public sealed class EulerShockTubeTests
     {
         var config = SimTestHelpers.CreateEulerConfig();
         using var forward = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var forwardChunk);
-        FillSod(forward, forwardChunk, (x, y, z) => (x, y, z), mirrored: false);
+        FillSod(forward, forwardChunk, (x, y, z) => (x, y, z), false);
         using var mirrored = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var mirroredChunk);
-        FillSod(mirrored, mirroredChunk, (x, y, z) => (x, y, z), mirrored: true);
+        FillSod(mirrored, mirroredChunk, (x, y, z) => (x, y, z), true);
 
         for (int tick = 0; tick < Ticks; tick++)
         {
@@ -208,7 +214,9 @@ public sealed class EulerShockTubeTests
                 int m = Length - 1 - x;
                 AssertSameBits(
                     SimTestHelpers.Moles(expected, SimTestHelpers.EulerUnitGasId, x),
-                    SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, m), $"moles at {x}");
+                    SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, m),
+                    $"moles at {x}");
+
                 AssertSameBits(expected.TotalPressure[x], actual.TotalPressure[m], $"pressure at {x}");
                 AssertSameBits(expected.Temperature[x], actual.Temperature[m], $"temperature at {x}");
                 AssertSameBits(expected.Velocity().X[x], -actual.Velocity().X[m], $"velocity at {x}");
@@ -221,11 +229,11 @@ public sealed class EulerShockTubeTests
     {
         var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 40 });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var chunk);
-        FillSod(simulation, chunk, (x, y, z) => (x, y, z), mirrored: false);
+        FillSod(simulation, chunk, (x, y, z) => (x, y, z), false);
 
         simulation.Tick();
 
-        AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
+        var flow = simulation.GetLastFlowDiagnostics();
         TestContext.Out.WriteLine($"capped: {flow}");
         Assert.Multiple(() =>
         {
@@ -240,12 +248,12 @@ public sealed class EulerShockTubeTests
     {
         var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 0, CourantNumber = 0.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var chunk);
-        FillSod(simulation, chunk, (x, y, z) => (x, y, z), mirrored: false);
+        FillSod(simulation, chunk, (x, y, z) => (x, y, z), false);
 
         simulation.Tick();
-        AtmosFlowDiagnostics first = simulation.GetLastFlowDiagnostics();
+        var first = simulation.GetLastFlowDiagnostics();
         simulation.Tick();
-        AtmosFlowDiagnostics second = simulation.GetLastFlowDiagnostics();
+        var second = simulation.GetLastFlowDiagnostics();
         TestContext.Out.WriteLine($"first: {first}");
         TestContext.Out.WriteLine($"second: {second}");
 
@@ -277,9 +285,13 @@ public sealed class EulerShockTubeTests
         {
             int tubeX = mirrored ? Length - 1 - i : i;
             bool left = tubeX < Diaphragm;
-            var (x, y, z) = map(i, 0, 0);
+            (int x, int y, int z) = map(i, 0, 0);
             simulation.AddGasToVoxel(
-                chunk, x, y, z, SimTestHelpers.EulerUnitGasName,
+                chunk,
+                x,
+                y,
+                z,
+                SimTestHelpers.EulerUnitGasName,
                 left ? LeftDensity : RightDensity,
                 left ? leftTemperature : rightTemperature);
         }

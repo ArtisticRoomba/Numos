@@ -1,7 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Solvers.GasReactions;
 using Numos.Maths;
+using Numos.Solvers.GasReactions;
 
 namespace Numos.API.Tests;
 

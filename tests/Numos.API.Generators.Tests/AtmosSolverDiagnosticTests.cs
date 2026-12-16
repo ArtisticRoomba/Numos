@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 
 namespace Numos.API.Generators.Tests;
@@ -29,8 +30,8 @@ public sealed class AtmosSolverDiagnosticTests
 
     private static (string[] Ids, GeneratorRunResult Result, Diagnostic[] Diagnostics) Run(params string[] sources)
     {
-        GeneratorRunResult result = AtmosSolverGeneratorTests.RunSolvers(out _, out var diagnostics, sources);
-        return (GeneratorHarness.Ids(diagnostics), result, [..diagnostics]);
+        var result = AtmosSolverGeneratorTests.RunSolvers(out _, out ImmutableArray<Diagnostic> diagnostics, sources);
+        return (GeneratorHarness.Ids(diagnostics), result, [.. diagnostics]);
     }
 
     private static string GeneratedFor(GeneratorRunResult result, string typeHintName)
@@ -45,7 +46,7 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void NonPartialClass_ReportsNumosSolver010AndGeneratesNothing()
     {
-        var (ids, result, _) = Run(Solver(declaration: "public sealed class Solver : IAtmosWorldSolver"));
+        (string[] ids, var result, _) = Run(Solver(declaration: "public sealed class Solver : IAtmosWorldSolver"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER010" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -71,7 +72,7 @@ public sealed class AtmosSolverDiagnosticTests
                               }
                               """;
 
-        var (ids, result, diagnostics) = Run(source);
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(source);
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER010" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'MyMod.Outer'"));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -82,7 +83,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("file sealed partial class Solver : IAtmosWorldSolver", "is file-local")]
     public void InvalidShape_ReportsNumosSolver011(string declaration, string reason)
     {
-        var (ids, result, diagnostics) = Run(Solver(declaration: declaration));
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(Solver(declaration: declaration));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER011" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain(reason));
@@ -103,7 +104,7 @@ public sealed class AtmosSolverDiagnosticTests
                               }
                               """;
 
-        var (ids, _, diagnostics) = Run(source);
+        (string[] ids, _, Diagnostic[] diagnostics) = Run(source);
 
         Assert.That(ids, Does.Contain("NUMOSSOLVER011"));
         Assert.That(diagnostics.Single(static d => d.Id == "NUMOSSOLVER011").GetMessage(), Does.Contain("is static"));
@@ -131,7 +132,7 @@ public sealed class AtmosSolverDiagnosticTests
                           }
                           """;
 
-        var (ids, result, diagnostics) = Run(source);
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(source);
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER011" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain(reason));
@@ -141,7 +142,7 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void NotWorldSolver_ReportsNumosSolver012()
     {
-        var (ids, result, _) = Run(Solver(declaration: "public sealed partial class Solver"));
+        (string[] ids, var result, _) = Run(Solver(declaration: "public sealed partial class Solver"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER012" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -152,7 +153,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("protected Solver() { }")]
     public void NoCallableConstructor_ReportsNumosSolver013(string constructor)
     {
-        var (ids, result, _) = Run(Solver(members: constructor));
+        (string[] ids, var result, _) = Run(Solver(members: constructor));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER013" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -162,7 +163,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("public Solver() { }\n    public Solver(int seed) { }")]
     public void CallableConstructor_IsAccepted(string constructor)
     {
-        var (ids, _, _) = Run(Solver(members: constructor));
+        (string[] ids, _, _) = Run(Solver(members: constructor));
 
         Assert.That(ids, Is.Empty);
     }
@@ -171,7 +172,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("\"  \"")]
     public void BlankName_ReportsNumosSolver014(string name)
     {
-        var (ids, result, _) = Run(Solver(attribute: "[AtmosSolver(" + name + ", RunsPerSecond = 20)]"));
+        (string[] ids, var result, _) = Run(Solver("[AtmosSolver(" + name + ", RunsPerSecond = 20)]"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER014" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -190,8 +191,8 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("Configurations = new[] { \"my-mod/a\", \"my-mod/a\" }", "'my-mod/a' more than once")]
     public void InvalidMetadata_ReportsNumosSolver022(string arguments, string reason)
     {
-        var (ids, result, diagnostics) = Run(
-            Solver(attribute: "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, " + arguments + ")]"));
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(
+            Solver("[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, " + arguments + ")]"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER022" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain(reason));
@@ -201,10 +202,10 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void ValidMetadata_ReportsNothing()
     {
-        var (ids, _, _) = Run(
+        (string[] ids, _, _) = Run(
             Solver(
-                attribute: "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Description = \"Burns.\", " +
-                           "SharesIntervalWith = \"my-mod/fuel\")]"));
+                "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Description = \"Burns.\", " +
+                "SharesIntervalWith = \"my-mod/fuel\")]"));
 
         Assert.That(ids, Is.Empty);
     }
@@ -212,8 +213,7 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void AfterAndBefore_ReportsNumosSolver015()
     {
-        var (ids, _, _) = Run(
-            Solver(attribute: "[AtmosSolver(\"my-mod/fire\", After = \"a\", Before = \"b\", RunsPerSecond = 20)]"));
+        (string[] ids, _, _) = Run(Solver("[AtmosSolver(\"my-mod/fire\", After = \"a\", Before = \"b\", RunsPerSecond = 20)]"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER015" }));
     }
@@ -223,7 +223,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("Interval = -3", "negative Interval")]
     public void InvalidRate_ReportsNumosSolver016(string arguments, string reason)
     {
-        var (ids, result, diagnostics) = Run(Solver(attribute: "[AtmosSolver(\"my-mod/fire\", " + arguments + ")]"));
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(Solver("[AtmosSolver(\"my-mod/fire\", " + arguments + ")]"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER016" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain(reason));
@@ -234,7 +234,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase(", Interval = 0")]
     public void NoRate_ReportsNumosSolver017WarningAndStillGenerates(string arguments)
     {
-        var (ids, result, diagnostics) = Run(Solver(attribute: "[AtmosSolver(\"my-mod/fire\"" + arguments + ")]"));
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(Solver("[AtmosSolver(\"my-mod/fire\"" + arguments + ")]"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER017" }));
         Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Warning));
@@ -247,7 +247,7 @@ public sealed class AtmosSolverDiagnosticTests
         string first = Solver();
         string second = Solver(declaration: "public sealed partial class Other : IAtmosWorldSolver");
 
-        var (ids, result, diagnostics) = Run(first, second);
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(first, second);
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER018", "NUMOSSOLVER018" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'MyMod.Solver'").And.Contain("'MyMod.Other'"));
@@ -263,7 +263,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("private static bool Select<T>(AtmosExplicitLinkInfo link) => true;", "must have the signature")]
     public void BadSelectorSignature_ReportsNumosSolver019(string method, string reason)
     {
-        var (ids, result, diagnostics) = Run(
+        (string[] ids, var result, Diagnostic[] diagnostics) = Run(
             Solver(members: "[SolverNeighborSelector(\"my-mod/fire#links\")]\n    " + method));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER019" }));
@@ -274,7 +274,7 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void BlankSelectorKey_ReportsNumosSolver019()
     {
-        var (ids, _, diagnostics) = Run(
+        (string[] ids, _, Diagnostic[] diagnostics) = Run(
             Solver(members: "[SolverNeighborSelector(\" \")] private static bool Select(AtmosExplicitLinkInfo link) => true;"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER019" }));
@@ -289,7 +289,7 @@ public sealed class AtmosSolverDiagnosticTests
                                    [SolverNeighborSelector("my-mod/fire#b")] private static bool B(AtmosExplicitLinkInfo link) => true;
                                """;
 
-        var (ids, _, diagnostics) = Run(Solver(members: members));
+        (string[] ids, _, Diagnostic[] diagnostics) = Run(Solver(members: members));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER019" }));
         Assert.That(diagnostics[0].GetMessage(), Does.StartWith("'MyMod.Solver.B'"));
@@ -298,9 +298,9 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void SelectorAndNeighbors_ReportsNumosSolver019()
     {
-        var (ids, _, diagnostics) = Run(
+        (string[] ids, _, Diagnostic[] diagnostics) = Run(
             Solver(
-                attribute: "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Neighbors = AtmosSolverNeighbors.All)]",
+                "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Neighbors = AtmosSolverNeighbors.All)]",
                 members: "[SolverNeighborSelector(\"my-mod/fire#a\")] private static bool A(AtmosExplicitLinkInfo link) => true;"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER019" }));
@@ -310,8 +310,7 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void UndefinedNeighborsValue_ReportsNumosSolver019()
     {
-        var (ids, _, _) = Run(
-            Solver(attribute: "[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Neighbors = (AtmosSolverNeighbors)9)]"));
+        (string[] ids, _, _) = Run(Solver("[AtmosSolver(\"my-mod/fire\", RunsPerSecond = 20, Neighbors = (AtmosSolverNeighbors)9)]"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER019" }));
     }
@@ -328,7 +327,7 @@ public sealed class AtmosSolverDiagnosticTests
                                    }
                                """;
 
-        var (ids, _, diagnostics) = Run(Solver(members: members));
+        (string[] ids, _, Diagnostic[] diagnostics) = Run(Solver(members: members));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER019" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("local function"));
@@ -338,7 +337,7 @@ public sealed class AtmosSolverDiagnosticTests
     [TestCase("private static int Descriptor;")]
     public void OwnDescriptor_ReportsNumosSolver020(string member)
     {
-        var (ids, result, _) = Run(Solver(members: member));
+        (string[] ids, var result, _) = Run(Solver(members: member));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER020" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -347,7 +346,7 @@ public sealed class AtmosSolverDiagnosticTests
     [Test]
     public void HandWrittenDefinitionInterface_ReportsNumosSolver020()
     {
-        var (ids, _, _) = Run(
+        (string[] ids, _, _) = Run(
             Solver(declaration: "public sealed partial class Solver : IAtmosWorldSolver, IAtmosSolverDefinition<Solver>"));
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER020" }));
@@ -368,7 +367,7 @@ public sealed class AtmosSolverDiagnosticTests
                               }
                               """;
 
-        var (ids, _, diagnostics) = Run(source);
+        (string[] ids, _, Diagnostic[] diagnostics) = Run(source);
 
         Assert.That(ids, Is.EqualTo(new[] { "NUMOSSOLVER021" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'MyMod.Selectors.Select'"));

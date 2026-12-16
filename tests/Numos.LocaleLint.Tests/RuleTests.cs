@@ -325,7 +325,7 @@ internal class RuleTests
         using var tree = new LocaleTree();
         tree.Write("ru/b.ftl", "# empty\n");
         tree.Replace("ru/a.ftl", "    .tooltip = Приветствует { $name }.\n", "");
-        var findings = tree.Run().Findings;
+        IReadOnlyList<Finding> findings = tree.Run().Findings;
         Assert.That(findings.Select(static f => f.Rule), Is.EqualTo(new[] { "LOC003", "LOC003" }));
         Assert.That(findings.Select(static f => f.Severity), Is.All.EqualTo(Severity.Warning));
     }

@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Workbench;
@@ -122,7 +121,7 @@ internal static class VoxelFaceEdits
             boxes = EditChunkBoxes(session, distinct, chunkDimensions, edit, simulation, out rest);
         }
 
-        var data = session.GetVoxelFaceData(rest, simulation);
+        VoxelFaceData[] data = session.GetVoxelFaceData(rest, simulation);
         var groups = new Dictionary<VoxelFaces, List<VoxelCell>>();
         int skipped = 0;
         for (int index = 0; index < rest.Count; index++)
@@ -134,7 +133,7 @@ internal static class VoxelFaceEdits
             }
 
             var mask = Combine(data[index].BlockedFaces, draft, mode);
-            if (!groups.TryGetValue(mask, out var group))
+            if (!groups.TryGetValue(mask, out List<VoxelCell>? group))
             {
                 group = [];
                 groups.Add(mask, group);
@@ -144,7 +143,7 @@ internal static class VoxelFaceEdits
         }
 
         int edited = 0;
-        foreach (var (mask, group) in groups.OrderBy(static pair => pair.Key))
+        foreach ((var mask, List<VoxelCell> group) in groups.OrderBy(static pair => pair.Key))
             edited += session.SetVoxelBlockedFaces(group, mask, simulation);
 
         return new VoxelFaceEditResult(boxes.Edited + edited, boxes.SolidOrVoidSkipped + skipped);
@@ -189,9 +188,9 @@ internal static class VoxelFaceEdits
             chunkDimensions,
             new RegionEdit(Permeability: permeability),
             simulation,
-            out var rest);
+            out IReadOnlyList<VoxelCell> rest);
 
-        var data = session.GetVoxelFaceData(rest, simulation);
+        VoxelFaceData[] data = session.GetVoxelFaceData(rest, simulation);
         var air = new List<VoxelCell>();
         for (int index = 0; index < rest.Count; index++)
         {
@@ -226,9 +225,9 @@ internal static class VoxelFaceEdits
         var remaining = new List<VoxelCell>();
         long edited = 0;
         long skipped = 0;
-        foreach (var chunk in cells.GroupBy(static cell => cell.ChunkPosition))
+        foreach (IGrouping<Int3, VoxelCell> chunk in cells.GroupBy(static cell => cell.ChunkPosition))
         {
-            var chunkCells = chunk.ToArray();
+            VoxelCell[] chunkCells = chunk.ToArray();
             if (chunkCells.Length < 2 || !TryGetFilledBox(chunk.Key, chunkCells, chunkDimensions, out var box))
             {
                 remaining.AddRange(chunkCells);

@@ -54,10 +54,11 @@ public sealed class ConfigLabelsTests
         foreach (var configuration in AtmosConfigEditor.GetSolverConfigurations(config))
             keys.Add(ConfigLabels.GetSectionKey(ConfigLabelKind.Config, configuration.Key));
 
-        keys.AddRange(GetConfigurationMembers()
-            .Select(entry => ConfigLabels.GetMemberKey(ConfigLabelKind.Config, entry.Key, entry.Member.Name)));
+        keys.AddRange(
+            GetConfigurationMembers()
+                .Select(entry => ConfigLabels.GetMemberKey(ConfigLabelKind.Config, entry.Key, entry.Member.Name)));
 
-        var ids = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> ids = LocaleFiles.ReadMessageIds("en");
         Assert.That(keys.Where(key => !ids.Contains(key)), Is.Empty);
     }
 
@@ -65,13 +66,13 @@ public sealed class ConfigLabelsTests
     public void EveryRegisteredGasComponentMember_HasALabelInEnglish()
     {
         var keys = new List<string>();
-        foreach (var (key, members) in GetGasComponentMembers())
+        foreach ((string key, IReadOnlyList<WorkbenchStateMember> members) in GetGasComponentMembers())
         {
             keys.Add(ConfigLabels.GetSectionKey(ConfigLabelKind.GasComponent, key));
             keys.AddRange(members.Select(member => ConfigLabels.GetMemberKey(ConfigLabelKind.GasComponent, key, member.Name)));
         }
 
-        var ids = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> ids = LocaleFiles.ReadMessageIds("en");
         Assert.That(keys.Where(key => !ids.Contains(key)), Is.Empty);
     }
 
@@ -84,7 +85,7 @@ public sealed class ConfigLabelsTests
         foreach (var configuration in AtmosConfigEditor.GetSolverConfigurations(config))
             members.AddRange(configuration.Members);
 
-        foreach (var (_, componentMembers) in GetGasComponentMembers())
+        foreach ((string _, IReadOnlyList<WorkbenchStateMember> componentMembers) in GetGasComponentMembers())
             members.AddRange(componentMembers);
 
         string[] keys = members
@@ -96,7 +97,7 @@ public sealed class ConfigLabelsTests
             .ToArray();
 
         Assert.That(keys, Is.Not.Empty);
-        var ids = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> ids = LocaleFiles.ReadMessageIds("en");
         string[] missing = keys.Where(key => !ids.Contains(key)).ToArray();
         Assert.That(missing, Is.Empty, $"en is missing: {string.Join(", ", missing)}");
     }
@@ -111,8 +112,8 @@ public sealed class ConfigLabelsTests
     [Test]
     public void DescribeRange_WritesAnOpenBoundInWords()
     {
-        Locale.SetCulture("en");
-        var open = Member(0f, 0d, double.MaxValue, minimumIsExclusive: true);
+        Locale.SetCulture();
+        var open = Member(0f, 0d, double.MaxValue, true);
         var closed = Member(0.5f, 0d, 1d);
 
         Assert.Multiple(() =>
@@ -126,15 +127,21 @@ public sealed class ConfigLabelsTests
     [Test]
     public void AMemberWithoutALocaleLabel_ShowsItsNameAsTheLabelAndItsDescriptionAsTheTooltip()
     {
-        Locale.SetCulture("en");
+        Locale.SetCulture();
         var member = new WorkbenchStateMember(
-            "MaxSubstepsPerSecond", "MaxSubstepsPerSecond", "float", null, true, true, 1f, "1",
-            Description: "The most substeps one second of simulation may take.");
+            "MaxSubstepsPerSecond",
+            "MaxSubstepsPerSecond",
+            "float",
+            null,
+            true,
+            true,
+            1f,
+            "1",
+            "The most substeps one second of simulation may take.");
 
         Assert.Multiple(() =>
         {
-            Assert.That(
-                ConfigLabels.GetLabel(ConfigLabelKind.Config, "tests", member), Is.EqualTo("Max substeps per second"));
+            Assert.That(ConfigLabels.GetLabel(ConfigLabelKind.Config, "tests", member), Is.EqualTo("Max substeps per second"));
             Assert.That(ConfigLabels.GetTooltip(ConfigLabelKind.Config, "tests", member), Is.EqualTo(member.Description));
         });
     }
@@ -147,8 +154,8 @@ public sealed class ConfigLabelsTests
     [TestCase("abc", true)]
     public void Validate_RejectsUnparseableAndOutOfRangeText(string text, bool rejected)
     {
-        Locale.SetCulture("en");
-        var member = Member(1f, 0d, double.MaxValue, minimumIsExclusive: true);
+        Locale.SetCulture();
+        var member = Member(1f, 0d, double.MaxValue, true);
         string? message = ConfigLabels.Validate(ConfigLabelKind.Config, "tests", member, text);
 
         Assert.That(message, rejected ? Does.StartWith("Strength") : Is.Null);
@@ -158,7 +165,16 @@ public sealed class ConfigLabelsTests
         float value, double? minimum, double? maximum, bool minimumIsExclusive = false)
     {
         return new WorkbenchStateMember(
-            "Strength", "Strength", "float", null, true, true, value, "1", Minimum: minimum, Maximum: maximum,
+            "Strength",
+            "Strength",
+            "float",
+            null,
+            true,
+            true,
+            value,
+            "1",
+            Minimum: minimum,
+            Maximum: maximum,
             MinimumIsExclusive: minimumIsExclusive);
     }
 
@@ -166,18 +182,19 @@ public sealed class ConfigLabelsTests
     [Test]
     public void EveryEnglishTooltip_EqualsTheMemberDescription()
     {
-        var members = GetConfigurationMembers()
+        (ConfigLabelKind, string Key, WorkbenchStateMember)[] members = GetConfigurationMembers()
             .Select(entry => (ConfigLabelKind.Config, entry.Key, entry.Member))
-            .Concat(GetGasComponentMembers()
-                .SelectMany(entry => entry.Members.Select(member => (ConfigLabelKind.GasComponent, entry.Key, member))))
+            .Concat(
+                GetGasComponentMembers()
+                    .SelectMany(entry => entry.Members.Select(member => (ConfigLabelKind.GasComponent, entry.Key, member))))
             .Where(entry => !string.IsNullOrWhiteSpace(entry.Item3.Description))
             .ToArray();
 
-        Locale.SetCulture("en");
+        Locale.SetCulture();
         int compared = 0;
         Assert.Multiple(() =>
         {
-            foreach (var (kind, key, member) in members)
+            foreach ((var kind, string key, var member) in members)
             {
                 string id = ConfigLabels.GetMemberKey(kind, key, member.Name) + ".tooltip";
                 if (!Locale.TryGetString(id, out string? tooltip))

@@ -18,12 +18,11 @@ namespace Numos.Solvers.Transport;
 /// </remarks>
 internal sealed class TransportConfig
 {
-    private readonly KilogramPerMole[] _molarMasses;
-    private readonly Scalar[] _grahamFactors;
-    private readonly SquareMetrePerSecond[] _diffusionCoefficients;
-
     // The array index is the gas ID. A gas that does not condense has the default value.
     private readonly CondensingGasProperties[] _condensingGases;
+    private readonly SquareMetrePerSecond[] _diffusionCoefficients;
+    private readonly Scalar[] _grahamFactors;
+    private readonly KilogramPerMole[] _molarMasses;
 
     private TransportConfig(AtmosConfigSnapshot config)
     {

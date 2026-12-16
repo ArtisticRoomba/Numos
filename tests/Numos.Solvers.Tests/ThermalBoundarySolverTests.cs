@@ -1,7 +1,7 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests;
 
@@ -104,7 +104,7 @@ public sealed class ThermalBoundarySolverTests
         // The first thermal run is on the last of these ticks, after that tick's euler-flow run.
         world.Tick(ThermalInterval);
 
-        ChunkReadback view = ChunkReadback.Read(simulation, cold);
+        var view = ChunkReadback.Read(simulation, cold);
         Assert.That(view.IsAwake, Is.False);
         Assert.That(FaceTemperature(simulation, cold), Is.GreaterThan(ColdTemperature));
         for (int voxel = 0; voxel < view.VoxelCount; voxel++)
@@ -113,8 +113,7 @@ public sealed class ThermalBoundarySolverTests
             for (int channel = 0; channel < view.ActiveGasCount; channel++)
                 moles += view.GetGasChannel(channel).Moles[voxel];
 
-            Assert.That(
-                view.TotalPressure[voxel], Is.EqualTo(world.Config.CalculatePressure(moles, view.Temperature[voxel])));
+            Assert.That(view.TotalPressure[voxel], Is.EqualTo(world.Config.CalculatePressure(moles, view.Temperature[voxel])));
         }
 
         while (wakeTick < 0 && world.TickCount < MaxEulerWakeTicks)
@@ -176,7 +175,11 @@ public sealed class ThermalBoundarySolverTests
     /// </summary>
     private static AtmosWorld CreateWorld(out AtmosSimulation simulation, out AtmosChunkHandle cold)
     {
-        var world = new AtmosWorld(new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f }), NumosLayouts.Euler, TickRate);
+        var world = new AtmosWorld(
+            new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.5f }),
+            NumosLayouts.Euler,
+            TickRate);
+
         foreach (var step in world.Solvers.Steps)
         {
             world.Solvers.SetEnabled(
@@ -199,7 +202,8 @@ public sealed class ThermalBoundarySolverTests
     private static AtmosWorld CreateEulerWorld(out AtmosSimulation simulation, out AtmosChunkHandle cold)
     {
         var world = new AtmosWorld(
-            new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.05f }).WithGasTransport(t => new(t) { SleepDelay = 1e6f }),
+            new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.05f })
+                .WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 1e6f }),
             NumosLayouts.Euler,
             TickRate);
 

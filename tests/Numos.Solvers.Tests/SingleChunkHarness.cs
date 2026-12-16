@@ -60,8 +60,10 @@ internal sealed class SingleChunkHarness : IDisposable
     /// <summary>
     ///     Fills the chunk with gas and temperatures through supported writes.
     /// </summary>
-    /// <param name="channelGasIds">The gases, in the channel order the chunk gets.
-    ///     The chunk has no channel yet.</param>
+    /// <param name="channelGasIds">
+    ///     The gases, in the channel order the chunk gets.
+    ///     The chunk has no channel yet.
+    /// </param>
     /// <param name="moles">The moles of a voxel and a position in <paramref name="channelGasIds" />.</param>
     /// <param name="temperature">The temperature of a voxel, in kelvins.</param>
     /// <remarks>
@@ -70,18 +72,22 @@ internal sealed class SingleChunkHarness : IDisposable
     /// </remarks>
     internal void Seed(int[] channelGasIds, Func<int, int, float> moles, Func<int, float> temperature)
     {
-        for (int voxel = 0; voxel < Simulation.ChunkDimensions.X * Simulation.ChunkDimensions.Y *
-                 Simulation.ChunkDimensions.Z; voxel++)
+        for (int voxel = 0;
+             voxel <
+             Simulation.ChunkDimensions.X *
+             Simulation.ChunkDimensions.Y *
+             Simulation.ChunkDimensions.Z;
+             voxel++)
         {
             Simulation.SetVoxelTemperature(Chunk, (ushort)voxel, temperature(voxel));
         }
 
         Run((_, chunk) =>
         {
-            AtmosChunkWriter writer = chunk.BeginWrite(channelGasIds);
+            var writer = chunk.BeginWrite(channelGasIds);
             ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
             int columns = chunk.ColumnCount;
-            var deltas = new float[activeAir.Length * columns];
+            float[] deltas = new float[activeAir.Length * columns];
             for (int index = 0; index < channelGasIds.Length; index++)
             {
                 int column = chunk.ColumnOf(channelGasIds[index]);
@@ -89,8 +95,7 @@ internal sealed class SingleChunkHarness : IDisposable
                     deltas[position * columns + column] = moles(activeAir[position], index);
             }
 
-            writer.Apply(
-                0, activeAir.Length, GasRows.Interleaved(deltas, columns, GasKey.Column), new double[activeAir.Length]);
+            writer.Apply(0, activeAir.Length, GasRows.Interleaved(deltas, columns, GasKey.Column), new double[activeAir.Length]);
 
             writer.Complete();
         });
@@ -122,8 +127,8 @@ internal sealed record ChunkState(
 
     internal static ChunkState Capture(AtmosSolverChunk chunk)
     {
-        var gasIds = new int[chunk.ColumnCount];
-        var moles = new float[chunk.ColumnCount][];
+        int[] gasIds = new int[chunk.ColumnCount];
+        float[][] moles = new float[chunk.ColumnCount][];
         for (int channel = 0; channel < gasIds.Length; channel++)
         {
             gasIds[channel] = chunk.GetColumnGasId(channel);

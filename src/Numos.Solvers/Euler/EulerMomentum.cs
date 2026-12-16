@@ -4,7 +4,6 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.State;
-using Numos.Maths;
 
 namespace Numos.Solvers.Euler;
 
@@ -35,17 +34,20 @@ public partial struct EulerMomentum
     /// <summary>
     ///     The x-momentum of the voxel's gas, in kilogram metres per second.
     /// </summary>
-    [NumosSerialize] public KilogramMetrePerSecond X;
+    [NumosSerialize]
+    public KilogramMetrePerSecond X;
 
     /// <summary>
     ///     The y-momentum of the voxel's gas, in kilogram metres per second.
     /// </summary>
-    [NumosSerialize] public KilogramMetrePerSecond Y;
+    [NumosSerialize]
+    public KilogramMetrePerSecond Y;
 
     /// <summary>
     ///     The z-momentum of the voxel's gas, in kilogram metres per second.
     /// </summary>
-    [NumosSerialize] public KilogramMetrePerSecond Z;
+    [NumosSerialize]
+    public KilogramMetrePerSecond Z;
 
     /// <summary>
     ///     Gets the bulk velocity of a voxel's gas from its momentum and mass.

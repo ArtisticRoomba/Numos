@@ -1,3 +1,5 @@
+using Numos.Solvers;
+
 /// <summary>
 ///     Registers the built-in Numos stages once for every test in the assembly, because each world needs them.
 /// </summary>
@@ -10,6 +12,6 @@ public sealed class NumosSolversSetUp
     [OneTimeSetUp]
     public void RegisterBuiltInStages()
     {
-        Numos.Solvers.NumosModule.EnsureRegistered();
+        NumosModule.EnsureRegistered();
     }
 }

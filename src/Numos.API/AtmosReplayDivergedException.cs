@@ -8,7 +8,9 @@ namespace Numos.API;
 /// <remarks>
 ///     The divergence occurred after the previous recorded hash and at or before <see cref="Position" />. To find the
 ///     fields that are different, replay to <see cref="Position" /> with
-///     <see cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, IReadOnlyList{AtmosWorldRecordedOperation}, AtmosTimelinePosition)" />,
+///     <see
+///         cref="AtmosWorld.ReplayTo(AtmosWorldCheckpoint, IReadOnlyList{AtmosWorldRecordedOperation}, AtmosTimelinePosition)" />
+///     ,
 ///     which does not check hashes, and compare the result with a checkpoint from the original run.
 /// </remarks>
 public sealed class AtmosReplayDivergedException : InvalidOperationException

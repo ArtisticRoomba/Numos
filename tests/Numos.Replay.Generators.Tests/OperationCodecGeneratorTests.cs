@@ -45,7 +45,7 @@ public sealed class OperationCodecGeneratorTests
     [Test]
     public void ConcreteOperations_GenerateCodecFromTheirOwnDeclarations()
     {
-        Compilation output = RunSim(out var diagnostics, StandardOperations);
+        var output = RunSim(out ImmutableArray<Diagnostic> diagnostics, StandardOperations);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty, string.Join("\n", RoslynTestSupport.Errors(output)));
@@ -96,10 +96,10 @@ public sealed class OperationCodecGeneratorTests
                                amount64 | Mole64 | global::System.Double | amount=1
                                """;
 
-        Compilation output = GeneratorHarness.Run(
+        var output = GeneratorHarness.Run(
             new OperationCodecGenerator(),
             GeneratorHarness.CreateCompilation("Sim", [], Primitives, SimDomain(operation)),
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             GeneratorHarness.Catalog(catalog));
 
         Assert.That(diagnostics, Is.Empty);
@@ -121,13 +121,13 @@ public sealed class OperationCodecGeneratorTests
                                  }
                                  """;
 
-        RunSim(out var diagnostics, operation, members: "CreateChunk = 2");
+        RunSim(out ImmutableArray<Diagnostic> diagnostics, operation, "CreateChunk = 2");
 
         // Guid has no WriteGuid/ReadGuid helper, and Kelvin has no catalog entry in this compilation.
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Has.Exactly(1).EqualTo("NUMOSREPLAYGEN001"));
         Assert.That(diagnostics.Single().GetMessage(), Does.Contain("System.Guid"));
 
-        RunSim(out diagnostics, operation.Replace("System.Guid Id, ", ""), members: "CreateChunk = 2");
+        RunSim(out diagnostics, operation.Replace("System.Guid Id, ", ""), "CreateChunk = 2");
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Is.EqualTo(new[] { "NUMOSREPLAYGEN001" }));
     }
 
@@ -141,7 +141,7 @@ public sealed class OperationCodecGeneratorTests
                                  }
                                  """;
 
-        RunSim(out var diagnostics, StandardOperations + duplicate);
+        RunSim(out ImmutableArray<Diagnostic> diagnostics, StandardOperations + duplicate);
 
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Is.EqualTo(new[] { "NUMOSREPLAYGEN004" }));
     }
@@ -150,9 +150,9 @@ public sealed class OperationCodecGeneratorTests
     public void OpcodeWithoutOperation_ReportsMissingOperation()
     {
         RunSim(
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             StandardOperations,
-            members: "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11, SleepChunk = 10");
+            "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11, SleepChunk = 10");
 
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Is.EqualTo(new[] { "NUMOSREPLAYGEN008" }));
         Assert.That(diagnostics.Single().GetMessage(), Does.Contain("AtmosOperationCode.SleepChunk"));
@@ -170,7 +170,7 @@ public sealed class OperationCodecGeneratorTests
                                 }
                                 """;
 
-        RunSim(out var diagnostics, computed, members: "CreateChunk = 2");
+        RunSim(out ImmutableArray<Diagnostic> diagnostics, computed, "CreateChunk = 2");
 
         // The opcode stays unclaimed too, so the enum member is reported as well.
         Assert.That(
@@ -189,7 +189,7 @@ public sealed class OperationCodecGeneratorTests
                                         System.IO.BinaryReader reader) => null!;
                                     """;
 
-        Compilation output = RunSim(out var diagnostics, StandardOperations, codecMembers: codecMembers);
+        var output = RunSim(out ImmutableArray<Diagnostic> diagnostics, StandardOperations, codecMembers: codecMembers);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty, string.Join("\n", RoslynTestSupport.Errors(output)));
@@ -214,7 +214,7 @@ public sealed class OperationCodecGeneratorTests
                                         System.IO.BinaryReader reader, string unexpected) => null!;
                                     """;
 
-        RunSim(out var diagnostics, StandardOperations, codecMembers: codecMembers);
+        RunSim(out ImmutableArray<Diagnostic> diagnostics, StandardOperations, codecMembers: codecMembers);
 
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Is.EqualTo(new[] { "NUMOSREPLAYGEN007" }));
         Assert.That(diagnostics.Single().GetMessage(), Does.Contain("ReadSetVoxelClassificationOperation"));
@@ -232,7 +232,7 @@ public sealed class OperationCodecGeneratorTests
                                  }
                                  """;
 
-        RunSim(out var diagnostics, operation, members: "CreateChunk = 2");
+        RunSim(out ImmutableArray<Diagnostic> diagnostics, operation, "CreateChunk = 2");
 
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Is.EqualTo(new[] { "NUMOSREPLAYGEN002" }));
     }
@@ -241,16 +241,16 @@ public sealed class OperationCodecGeneratorTests
     public void WorldFamily_UsesSimulationCodecHelpersAcrossAssemblies()
     {
         // Numos.CoreSim is compiled first and referenced as metadata, the way Numos.API sees it.
-        CSharpCompilation sim = GeneratorHarness.CreateCompilation(
+        var sim = GeneratorHarness.CreateCompilation(
             "Sim",
             [],
             "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"World\")]",
             Primitives,
             SimDomain(StandardOperations));
 
-        Compilation simOutput = GeneratorHarness.Run(new OperationCodecGenerator(), sim, out var simDiagnostics);
+        var simOutput = GeneratorHarness.Run(new OperationCodecGenerator(), sim, out ImmutableArray<Diagnostic> simDiagnostics);
         Assert.That(simDiagnostics, Is.Empty);
-        MetadataReference simReference = RoslynTestSupport.EmitToReference(simOutput);
+        var simReference = RoslynTestSupport.EmitToReference(simOutput);
 
         const string world = """
                              namespace Numos.API
@@ -289,10 +289,10 @@ public sealed class OperationCodecGeneratorTests
                              }
                              """;
 
-        Compilation output = GeneratorHarness.Run(
+        var output = GeneratorHarness.Run(
             new OperationCodecGenerator(),
             GeneratorHarness.CreateCompilation("World", [simReference], world),
-            out var diagnostics);
+            out ImmutableArray<Diagnostic> diagnostics);
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty, string.Join("\n", RoslynTestSupport.Errors(output)));
@@ -312,10 +312,10 @@ public sealed class OperationCodecGeneratorTests
 
     private static GeneratorDriver RunCached(CSharpCompilation compilation)
     {
-        GeneratorDriver driver = GeneratorHarness.CreateTrackingDriver(new OperationCodecGenerator());
+        var driver = GeneratorHarness.CreateTrackingDriver(new OperationCodecGenerator());
         driver = driver.RunGenerators(compilation);
 
-        GeneratorRunResult first = driver.GetRunResult().Results.Single();
+        var first = driver.GetRunResult().Results.Single();
         Assert.That(first.Diagnostics, Is.Empty);
         Assert.That(first.GeneratedSources.Select(static source => source.HintName), Is.EqualTo(new[] { SimHint }));
         return driver;
@@ -324,22 +324,22 @@ public sealed class OperationCodecGeneratorTests
     [Test]
     public void UnrelatedEdit_LeavesTheCodecCached()
     {
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
+        var compilation = GeneratorHarness.CreateCompilation(
             "ReplayGeneratorTest",
             [],
             Primitives,
             SimDomain(StandardOperations));
 
-        GeneratorDriver driver = RunCached(compilation);
+        var driver = RunCached(compilation);
 
-        CSharpCompilation edited = compilation.AddSyntaxTrees(
+        var edited = compilation.AddSyntaxTrees(
             GeneratorHarness.ParseText("namespace Other; internal static class Unrelated { }", "Unrelated.cs"));
 
         driver = driver.RunGenerators(edited);
 
         // The syntax provider and CollectCodes run again after each edit. If the plan is cached, the two gave equal
         // models.
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         Assert.That(
             GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached),
@@ -353,23 +353,23 @@ public sealed class OperationCodecGeneratorTests
     [Test]
     public void ShiftedDeclaration_LeavesTheCodecFileCached()
     {
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(
+        var compilation = GeneratorHarness.CreateCompilation(
             "ReplayGeneratorTest",
             [],
             Primitives,
             SimDomain(StandardOperations));
 
-        GeneratorDriver driver = RunCached(compilation);
+        var driver = RunCached(compilation);
 
         // This tree holds the operations and the opcode enum. CollectCodes keeps the locations of the enum members.
-        SyntaxTree tree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source1.cs");
-        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+        var tree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source1.cs");
+        var edited = compilation.ReplaceSyntaxTree(
             tree,
             GeneratorHarness.ParseText("// moved\n\n" + SimDomain(StandardOperations), tree.FilePath));
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         Assert.That(
             GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Unchanged),

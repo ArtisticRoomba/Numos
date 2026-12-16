@@ -1,7 +1,8 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.State;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests;
 
@@ -13,7 +14,7 @@ public sealed class VacuumCleanupSolverTests
     [Test]
     public void TheCatalogEntry_ComesFromNumosSolvers_AtTheGasRate()
     {
-        Assert.That(AtmosSolverCatalog.TryGet(NumosStages.VacuumCleanup, out AtmosSolverDescriptor? descriptor), Is.True);
+        Assert.That(AtmosSolverCatalog.TryGet(NumosStages.VacuumCleanup, out var descriptor), Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(descriptor!.SolverType.Assembly.GetName().Name, Is.EqualTo("Numos.Solvers"));
@@ -43,7 +44,10 @@ public sealed class VacuumCleanupSolverTests
             Assert.That(saved.Kind, Is.EqualTo(AtmosWorldSolverKind.Catalog));
             Assert.That(saved.SolverType, Is.EqualTo(typeof(VacuumCleanupSolver).FullName));
             Assert.That(saved.NeighborSelectionKey, Is.Null);
-            Assert.That(world.Solvers.TryGetState(NumosStages.VacuumCleanup, out _, out var members), Is.True);
+            Assert.That(
+                world.Solvers.TryGetState(NumosStages.VacuumCleanup, out _, out IReadOnlyList<AtmosStateMember> members),
+                Is.True);
+
             Assert.That(members, Is.Empty);
         });
     }
@@ -97,10 +101,12 @@ public sealed class VacuumCleanupSolverTests
     [TestCase(true, "partial")]
     public void AFullNeighbourBehindABlockedFace_DoesNotKeepTheGas(bool acrossChunks, string face)
     {
-        var config = new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+        var config = new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+            { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+
         using var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         DisableAllBut(world, NumosStages.VacuumCleanup);
-        AtmosSimulation simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
+        var simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
         var thin = simulation.CreateAndRegisterChunk(default);
         var full = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : thin;
         ushort thinVoxel = 0;
@@ -230,7 +236,7 @@ public sealed class VacuumCleanupSolverTests
         using var first = CreateCoolingWorld(out var simulation, out _);
         first.Tick(CoolingTick);
         float afterCooling = simulation.GetChunkSnapshot(cooled).TotalPressure[0];
-        AtmosWorldCheckpoint checkpoint = first.CaptureCheckpoint();
+        var checkpoint = first.CaptureCheckpoint();
         using var moved = CreateCoolingWorld(out var movedSimulation, out _);
         moved.RestoreCheckpoint(checkpoint);
         moved.Tick(96 - CoolingTick);
@@ -254,18 +260,23 @@ public sealed class VacuumCleanupSolverTests
     [Test]
     public void ARaisedThreshold_ReachesASettledSleepingChunk_OnlyAfterItWakes()
     {
-        var oldConfig = new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 10f, SleepDelay = float.MaxValue });
+        var oldConfig = new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+            { VacuumThreshold = 10f, SleepDelay = float.MaxValue });
+
         using var world = new AtmosWorld(oldConfig, NumosLayouts.Euler, TickRate);
         DisableAllBut(world, NumosStages.VacuumCleanup);
-        AtmosSimulation simulation = world.CreateSimulation(1, 1, 1);
-        AtmosChunkHandle thin = simulation.CreateAndRegisterChunk(default);
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var thin = simulation.CreateAndRegisterChunk(default);
         simulation.SetVoxelTemperature(thin, 0, 0, 0, 300f);
         simulation.AddGasToVoxel(thin, 0, "TestGas0", 0.01f, 300f);
         simulation.SleepChunk(thin);
         world.Tick(96);
         float settled = simulation.GetChunkSnapshot(thin).TotalPressure[0];
 
-        world.SetAtmosConfig(new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 1000f, SleepDelay = float.MaxValue }));
+        world.SetAtmosConfig(
+            new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+                { VacuumThreshold = 1000f, SleepDelay = float.MaxValue }));
+
         world.Tick(96);
         float afterRaise = simulation.GetChunkSnapshot(thin).TotalPressure[0];
 
@@ -287,11 +298,13 @@ public sealed class VacuumCleanupSolverTests
     [Test]
     public void AThresholdChangeOnASettledSleepingChunk_ReplaysToTheRecordedState()
     {
-        var oldConfig = new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 10f, SleepDelay = float.MaxValue });
+        var oldConfig = new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+            { VacuumThreshold = 10f, SleepDelay = float.MaxValue });
+
         using var world = new AtmosWorld(oldConfig, NumosLayouts.Euler, TickRate);
         DisableAllBut(world, NumosStages.VacuumCleanup);
-        AtmosSimulation simulation = world.CreateSimulation(1, 1, 1);
-        AtmosChunkHandle thin = simulation.CreateAndRegisterChunk(default);
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var thin = simulation.CreateAndRegisterChunk(default);
         simulation.SetVoxelTemperature(thin, 0, 0, 0, 300f);
         simulation.AddGasToVoxel(thin, 0, "TestGas0", 0.01f, 300f);
         simulation.SleepChunk(thin);
@@ -299,11 +312,14 @@ public sealed class VacuumCleanupSolverTests
 
         var checkpoint = world.CaptureCheckpoint();
         world.StartRecording();
-        world.SetAtmosConfig(new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 1000f, SleepDelay = float.MaxValue }));
+        world.SetAtmosConfig(
+            new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+                { VacuumThreshold = 1000f, SleepDelay = float.MaxValue }));
+
         world.Tick(96);
         simulation.AddGasToVoxel(thin, 0, "TestGas0", 0.001f, 300f);
         world.Tick(48);
-        AtmosWorldStateHash expected = world.ComputeStateHash();
+        var expected = world.ComputeStateHash();
         var recording = world.StopRecording();
 
         world.ReplayTo(checkpoint, recording);
@@ -323,27 +339,31 @@ public sealed class VacuumCleanupSolverTests
     /// </summary>
     private static AtmosWorld CreateCoolingWorld(out AtmosSimulation simulation, out AtmosChunkHandle chunk)
     {
-        var config = new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+        var config = new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+            { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+
         var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         DisableAllBut(world, NumosStages.VacuumCleanup);
         simulation = world.CreateSimulation(1, 1, 1);
-        AtmosChunkHandle handle = simulation.CreateAndRegisterChunk(default);
+        var handle = simulation.CreateAndRegisterChunk(default);
         simulation.SetVoxelTemperature(handle, 0, 0, 0, 300f);
         float moles = 1100f / (world.Config.PressurePerMoleKelvin * 300f);
         simulation.AddGasToVoxel(handle, 0, "TestGas0", moles, 300f);
         simulation.SleepChunk(handle);
 
-        AtmosSimulation owner = simulation;
+        var owner = simulation;
         double heat = (double)moles * world.Config.GetMolarHeatCapacityAtConstantVolume(0) * (250.0 - 300.0);
-        world.Solvers.Register("numos-tests/cool", context =>
-        {
-            if (context.TickCount != CoolingTick || !context.Chunks(owner).TryGet(handle, out AtmosSolverChunk view))
-                return;
+        world.Solvers.Register(
+            "numos-tests/cool",
+            context =>
+            {
+                if (context.TickCount != CoolingTick || !context.Chunks(owner).TryGet(handle, out var view))
+                    return;
 
-            AtmosChunkWriter writer = view.BeginWrite([]);
-            writer.ApplyHeat(0, 1, [heat]);
-            writer.Complete();
-        });
+                var writer = view.BeginWrite([]);
+                writer.ApplyHeat(0, 1, [heat]);
+                writer.Complete();
+            });
 
         chunk = handle;
         return world;
@@ -352,7 +372,9 @@ public sealed class VacuumCleanupSolverTests
     private static AtmosWorld CreateWorld(
         out AtmosSimulation simulation, out AtmosChunkHandle thin, out AtmosChunkHandle full)
     {
-        var config = new TestAtmosConfig().WithGasTransport(t => new(t) { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+        var config = new TestAtmosConfig().WithGasTransport(t => new GasTransportConfig(t)
+            { VacuumThreshold = 1000f, SleepDelay = float.MaxValue });
+
         var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         DisableAllBut(world, NumosStages.VacuumCleanup);
         simulation = world.CreateSimulation(1, 1, 1);

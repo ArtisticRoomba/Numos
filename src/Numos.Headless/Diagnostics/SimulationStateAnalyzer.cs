@@ -98,8 +98,7 @@ public static class SimulationStateAnalyzer
                                            (!options.OnlyGasBearingVoxels || voxel.IsGasBearing);
 
                 if (explicitlySelected || includeFromFullScan)
-                    voxelReports.Add(
-                        CreateVoxelReport(simulation, snapshot, velocity, localIndex, localPosition, voxel, config));
+                    voxelReports.Add(CreateVoxelReport(simulation, snapshot, velocity, localIndex, localPosition, voxel, config));
             }
 
             chunkReports[chunkIndex] = new ChunkStateReport(
@@ -300,13 +299,6 @@ public static class SimulationStateAnalyzer
             gases);
     }
 
-    /// <summary>
-    ///     The velocity of each voxel of one chunk, in metres per second, from
-    ///     <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfigSnapshot, Span{float},
-    ///     Span{float}, Span{float})" />.
-    /// </summary>
-    private sealed record Velocity(float[] X, float[] Y, float[] Z);
-
     private static string? GetGasName(AtmosConfig config, int gasId)
     {
         return gasId >= 0 && gasId < config.GasRegistry.Count
@@ -351,6 +343,13 @@ public static class SimulationStateAnalyzer
         float configured = config.GasRegistry[gasId].MolarHeatCapacityAtConstantVolume;
         return float.IsFinite(configured) && configured > 0f ? configured : fallback;
     }
+
+    /// <summary>
+    ///     The velocity of each voxel of one chunk, in metres per second, from
+    ///     <see cref="NumosToolDefaults.TryGetVelocity(in AtmosChunkSnapshot, AtmosConfigSnapshot, Span{float},
+    ///     Span{float}, Span{float})" />.
+    /// </summary>
+    private sealed record Velocity(float[] X, float[] Y, float[] Z);
 
     private sealed class SummaryAccumulator(AtmosConfig config)
     {

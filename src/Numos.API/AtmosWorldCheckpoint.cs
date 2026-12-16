@@ -231,7 +231,7 @@ public sealed partial class AtmosWorldCheckpoint
                 components.Add(
                     new AtmosSimulationComponentCheckpoint(simulation.Simulation, component.Key, component.State)
                     {
-                        SchemaFingerprint = component.SchemaFingerprint,
+                        SchemaFingerprint = component.SchemaFingerprint
                     });
             }
         }

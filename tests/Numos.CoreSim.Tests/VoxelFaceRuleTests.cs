@@ -117,9 +117,9 @@ public sealed class VoxelFaceRuleTests
         Span<NeighborKind> kinds = stackalloc NeighborKind[6];
 
         int fromLeft = NeighborResolution.ResolveNeighbors(chunk, new Int3(1, 0, 0), indices, kinds, 0);
-        var leftKinds = kinds.ToArray();
+        NeighborKind[] leftKinds = kinds.ToArray();
         int fromRight = NeighborResolution.ResolveNeighbors(chunk, new Int3(2, 0, 0), indices, kinds, 0);
-        var rightKinds = kinds.ToArray();
+        NeighborKind[] rightKinds = kinds.ToArray();
 
         Assert.Multiple(() =>
         {

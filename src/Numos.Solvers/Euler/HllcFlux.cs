@@ -187,9 +187,12 @@ internal static class HllcFlux
             return;
 
         EstimateWaves(
-            left, right,
-            out MetrePerSecond leftSpeed, out MetrePerSecond rightSpeed,
-            out KilogramPerSquareMetreSecond a, out KilogramPerSquareMetreSecond b,
+            left,
+            right,
+            out MetrePerSecond leftSpeed,
+            out MetrePerSecond rightSpeed,
+            out KilogramPerSquareMetreSecond a,
+            out KilogramPerSquareMetreSecond b,
             out MetrePerSecond contactSpeed);
 
         if (leftSpeed >= 0f)
@@ -204,8 +207,13 @@ internal static class HllcFlux
         else
         {
             StarPressures(
-                left, right, a, b, allMach,
-                out Pascal starPressure, out Pascal momentumStarPressure);
+                left,
+                right,
+                a,
+                b,
+                allMach,
+                out Pascal starPressure,
+                out Pascal momentumStarPressure);
 
             if (contactSpeed >= 0f)
             {
@@ -269,11 +277,15 @@ internal static class HllcFlux
         out MetrePerSecond contactSpeed, out Pascal starPressure)
     {
         EstimateWaves(
-            left, right,
-            out leftSpeed, out rightSpeed,
-            out KilogramPerSquareMetreSecond a, out KilogramPerSquareMetreSecond b,
+            left,
+            right,
+            out leftSpeed,
+            out rightSpeed,
+            out KilogramPerSquareMetreSecond a,
+            out KilogramPerSquareMetreSecond b,
             out contactSpeed);
-        StarPressures(left, right, a, b, allMach: false, out starPressure, out _);
+
+        StarPressures(left, right, a, b, false, out starPressure, out _);
     }
 
     private static void EstimateWaves(
@@ -292,8 +304,10 @@ internal static class HllcFlux
         KilogramPerSquareMetreSecond impedanceGap = a - b;
         contactSpeed = impedanceGap == 0f
             ? 0f
-            : ((right.Pressure - left.Pressure) +
-               (a * left.NormalVelocity - b * right.NormalVelocity)) / impedanceGap;
+            : (right.Pressure -
+               left.Pressure +
+               (a * left.NormalVelocity - b * right.NormalVelocity)) /
+              impedanceGap;
     }
 
     /// <summary>
@@ -322,6 +336,7 @@ internal static class HllcFlux
         Pascal centredPressure =
             0.5f * (left.Pressure + right.Pressure) +
             0.5f * impedanceWeight * (left.Pressure - right.Pressure);
+
         Pascal jumpPressure = a * b * (right.NormalVelocity - left.NormalVelocity) / (b - a);
         starPressure = centredPressure + jumpPressure;
 
@@ -369,17 +384,25 @@ internal static class HllcFlux
         flux.Mass = contactSpeed * (outerSpeed * state.Density - massFlux) / gap;
         flux.NormalMomentum = momentumStarPressure +
                               contactSpeed *
-                              (outerSpeed * massFlux - (massFlux * state.NormalVelocity + state.Pressure) +
-                               momentumStarPressure) / gap;
+                              (outerSpeed * massFlux -
+                               (massFlux * state.NormalVelocity + state.Pressure) +
+                               momentumStarPressure) /
+                              gap;
+
         flux.Tangential1Momentum = contactSpeed *
                                    (outerSpeed * (state.Density * state.TangentialVelocity1) -
-                                    massFlux * state.TangentialVelocity1) / gap;
+                                    massFlux * state.TangentialVelocity1) /
+                                   gap;
+
         flux.Tangential2Momentum = contactSpeed *
                                    (outerSpeed * (state.Density * state.TangentialVelocity2) -
-                                    massFlux * state.TangentialVelocity2) / gap;
+                                    massFlux * state.TangentialVelocity2) /
+                                   gap;
+
         flux.Energy = contactSpeed *
                       (outerSpeed * state.EnergyDensity -
                        state.NormalVelocity * (state.EnergyDensity + state.Pressure) +
-                       outerSpeed * starPressure) / gap;
+                       outerSpeed * starPressure) /
+                      gap;
     }
 }

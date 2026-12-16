@@ -12,7 +12,7 @@ internal static class SolverWrites
     /// </summary>
     internal static AtmosCommitDiagnostics AddMoles(AtmosSolverChunk chunk, ushort voxel, int gasId, float moles)
     {
-        AtmosChunkWriter writer = chunk.BeginWrite([gasId]);
+        var writer = chunk.BeginWrite([gasId]);
         writer.ApplyVoxel(voxel, gasId, moles, 0d);
         return writer.Complete();
     }
@@ -22,9 +22,9 @@ internal static class SolverWrites
     /// </summary>
     internal static AtmosCommitDiagnostics AddHeat(AtmosSolverChunk chunk, ushort voxel, double joules)
     {
-        var heat = new double[chunk.VoxelCount];
+        double[] heat = new double[chunk.VoxelCount];
         heat[voxel] = joules;
-        AtmosChunkWriter writer = chunk.BeginWrite([]);
+        var writer = chunk.BeginWrite([]);
         writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
         return writer.Complete();
     }

@@ -172,8 +172,10 @@ public static class WorkbenchStateValues
         double number = convertible.ToDouble(CultureInfo.InvariantCulture);
         bool belowMinimum = member.Minimum is { } minimum &&
                             (member.MinimumIsExclusive ? !(number > minimum) : !(number >= minimum));
+
         bool aboveMaximum = member.Maximum is { } maximum &&
                             (member.MaximumIsExclusive ? !(number < maximum) : !(number <= maximum));
+
         if (!belowMinimum && !aboveMaximum)
             return null;
 
@@ -207,11 +209,13 @@ public static class WorkbenchStateValues
     public static bool IsScalar(Type type)
     {
         ArgumentNullException.ThrowIfNull(type);
-        Type underlying = Nullable.GetUnderlyingType(type) ?? type;
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
         if (underlying == typeof(string) || underlying.IsEnum)
             return true;
 
-        return underlying.IsPrimitive && underlying != typeof(char) && underlying != typeof(IntPtr) &&
+        return underlying.IsPrimitive &&
+               underlying != typeof(char) &&
+               underlying != typeof(IntPtr) &&
                underlying != typeof(UIntPtr);
     }
 
@@ -233,7 +237,7 @@ public static class WorkbenchStateValues
             IFormattable formattable when !value.GetType().IsEnum =>
                 formattable.ToString(null, CultureInfo.InvariantCulture),
             IEnumerable sequence => FormatCount(sequence),
-            _ => value.ToString() ?? "",
+            _ => value.ToString() ?? ""
         };
     }
 
@@ -256,8 +260,8 @@ public static class WorkbenchStateValues
         ArgumentNullException.ThrowIfNull(type);
         value = null;
         error = null;
-        Type? nullableOf = Nullable.GetUnderlyingType(type);
-        Type target = nullableOf ?? type;
+        var nullableOf = Nullable.GetUnderlyingType(type);
+        var target = nullableOf ?? type;
         if (text is null)
         {
             if (nullableOf != null || target == typeof(string))
@@ -302,7 +306,7 @@ public static class WorkbenchStateValues
             TypeCode.UInt64 => Box(ulong.TryParse(text, integer, culture, out ulong ul), ul, out value),
             TypeCode.Single => Box(float.TryParse(text, real, culture, out float f), f, out value),
             TypeCode.Double => Box(double.TryParse(text, real, culture, out double d), d, out value),
-            _ => Unsupported(target, out value, out error),
+            _ => Unsupported(target, out value, out error)
         };
 
         if (!parsed && error == null)
@@ -340,7 +344,7 @@ public static class WorkbenchStateValues
             TypeCode.Single => "float",
             TypeCode.Double => "double",
             TypeCode.String => "string",
-            _ => null,
+            _ => null
         };
 
         if (keyword != null)

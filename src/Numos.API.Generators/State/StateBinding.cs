@@ -106,8 +106,15 @@ internal static class StateBinding
             string? value = target.FindUnsupported() is null ? Convert(field.Shape, target, local) : null;
             if (value is null)
             {
-                failure = "constructor parameter '" + parameter.Name + "' has type '" + parameter.TypeDisplay +
-                          "', which can't take '" + field.Name + "' of type '" + field.Shape.DescribeDeclared() + "'";
+                failure = "constructor parameter '" +
+                          parameter.Name +
+                          "' has type '" +
+                          parameter.TypeDisplay +
+                          "', which can't take '" +
+                          field.Name +
+                          "' of type '" +
+                          field.Shape.DescribeDeclared() +
+                          "'";
 
                 return null;
             }
@@ -232,13 +239,19 @@ internal static class StateBinding
         if (field == parameter)
             return true;
 
-        return IsCollection(field) && IsCollection(parameter) && field.Arguments.Equals(parameter.Arguments) &&
-               Implements.TryGetValue(ContainerName(field), out string[]? direct) && direct.Contains(ContainerName(parameter));
+        return IsCollection(field) &&
+               IsCollection(parameter) &&
+               field.Arguments.Equals(parameter.Arguments) &&
+               Implements.TryGetValue(ContainerName(field), out string[]? direct) &&
+               direct.Contains(ContainerName(parameter));
     }
 
     private static bool IsCollection(StateShape shape)
     {
-        return shape.Kind is StateShapeKind.List or StateShapeKind.Array or StateShapeKind.Set or StateShapeKind.Dictionary
+        return shape.Kind is StateShapeKind.List
+            or StateShapeKind.Array
+            or StateShapeKind.Set
+            or StateShapeKind.Dictionary
             or StateShapeKind.Container;
     }
 
@@ -263,6 +276,10 @@ internal static class StateBinding
 
     private static string DefaultValue(StateShape shape)
     {
-        return "global::Numos.CoreSim.State.Advanced.StateCodecs.DefaultValue<" + shape.TypeExpression + ", " + shape.CodecExpression + ">()";
+        return "global::Numos.CoreSim.State.Advanced.StateCodecs.DefaultValue<" +
+               shape.TypeExpression +
+               ", " +
+               shape.CodecExpression +
+               ">()";
     }
 }

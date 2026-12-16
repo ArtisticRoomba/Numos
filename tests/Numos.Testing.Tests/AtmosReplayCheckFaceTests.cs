@@ -37,6 +37,7 @@ public sealed class AtmosReplayCheckFaceTests
                     new Int3(0, 1, 0),
                     new Int3(5, 1, 0),
                     new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.NegY, Permeability = 0.6f });
+
                 break;
             case 70:
                 simulation.SetVoxelBlockedFaces(left, 3, VoxelFaces.None);

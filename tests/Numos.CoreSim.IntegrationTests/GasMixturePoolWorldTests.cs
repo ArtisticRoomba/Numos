@@ -1,11 +1,10 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Solvers.GasReactions;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State.Advanced;
 using Numos.Solvers;
-using Numos.Tests;
+using Numos.Solvers.GasReactions;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -60,14 +59,14 @@ public sealed class GasMixturePoolWorldTests
             true);
 
         return new AtmosConfig
-        {
-            GasRegistry = [hydrogen, oxygen, nitrogen, water],
-            SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
-        }
+            {
+                GasRegistry = [hydrogen, oxygen, nitrogen, water],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
+            }
             .WithTransport(0, 0.02f, 0.168f)
-            .WithPhaseChange(0, 20.4f, 904f, condensation: false)
+            .WithPhaseChange(0, 20.4f, 904f, false)
             .WithTransport(1, 0.02f, 0.024f)
-            .WithPhaseChange(1, 90.2f, 6_820f, condensation: false)
+            .WithPhaseChange(1, 90.2f, 6_820f, false)
             .WithTransport(2, 0.02f, 0.024f)
             .WithTransport(3, 0.02f, 0.0245f)
             .WithPhaseChange(3, 373.15f, 40_657f);
@@ -91,7 +90,7 @@ public sealed class GasMixturePoolWorldTests
     private static string Describe(AtmosGasMixturePool pool, (int Slot, uint Generation)[] handles)
     {
         var lines = new List<string> { $"allocated={pool.AllocatedCount} pages={pool.PageCount}" };
-        foreach (var (slot, generation) in handles)
+        foreach ((int slot, uint generation) in handles)
         {
             if (!pool.IsLive(slot, generation))
             {
@@ -101,12 +100,11 @@ public sealed class GasMixturePoolWorldTests
 
             string gases = string.Join(
                 ",",
-                new[] { Hydrogen, Oxygen, Nitrogen, Water }.Select(
-                    gas => ((float)pool.GetMoles(slot, generation, gas)).ToString("R")));
+                new[] { Hydrogen, Oxygen, Nitrogen, Water }.Select(gas => pool.GetMoles(slot, generation, gas).ToString("R")));
 
             lines.Add(
-                $"{slot}/{generation}: v={(float)pool.GetVolume(slot, generation):R} " +
-                $"t={(float)pool.GetTemperature(slot, generation):R} p={(float)pool.GetPressure(slot, generation):R} " +
+                $"{slot}/{generation}: v={pool.GetVolume(slot, generation):R} " +
+                $"t={pool.GetTemperature(slot, generation):R} p={pool.GetPressure(slot, generation):R} " +
                 $"n={gases}");
         }
 
@@ -170,6 +168,7 @@ public sealed class GasMixturePoolWorldTests
         Assert.That(
             StageSchedule.IntervalFor(NumosStages.ThermalRunsPerSecond, world.TickRate),
             Is.EqualTo(2));
+
         var pool = world.GasMixtures;
         var cell = pool.Allocate(1f, 330f);
         pool.AddGas(cell.Slot, cell.Generation, Water, 30f, 330f);
@@ -243,7 +242,7 @@ public sealed class GasMixturePoolWorldTests
         var cell = world.GasMixtures.Allocate(1f, 300f);
         world.GasMixtures.AddGas(cell.Slot, cell.Generation, Hydrogen, 1f, 300f);
 
-        var replacement = CreateConfig(hydrogenHeatCapacity: 50f);
+        var replacement = CreateConfig(50f);
         world.Solvers.Register("queue-config", _ => world.SetAtmosConfig(replacement));
 
         Assert.That(world.Tick, Throws.Nothing);
@@ -269,7 +268,7 @@ public sealed class GasMixturePoolWorldTests
         for (int tick = 0; tick < 3; tick++)
             world.Tick();
 
-        var handles = new[] { first, second, third, fourth };
+        (int Slot, uint Generation)[] handles = new[] { first, second, third, fourth };
         string expected = Describe(pool, handles);
         var checkpoint = world.CaptureCheckpoint();
         var expectedHash = world.ComputeStateHash();
@@ -346,7 +345,7 @@ public sealed class GasMixturePoolWorldTests
     {
         using var world = CreateWorld(CreateConfig());
         var checkpoint = world.CaptureCheckpoint();
-        world.SetAtmosConfig(CreateConfig(hydrogenHeatCapacity: 50f));
+        world.SetAtmosConfig(CreateConfig(50f));
         var cell = world.GasMixtures.Allocate(1f, 300f);
         world.GasMixtures.Release(cell.Slot, cell.Generation);
 
@@ -380,7 +379,7 @@ public sealed class GasMixturePoolWorldTests
 
         using var target = CreateWorld(config);
         target.RestoreCheckpoint(decoded);
-        var handles = new[] { first, second, third };
+        (int Slot, uint Generation)[] handles = new[] { first, second, third };
         Assert.That(Describe(target.GasMixtures, handles), Is.EqualTo(Describe(source.GasMixtures, handles)));
         Assert.That(target.ComputeStateHash(), Is.EqualTo(source.ComputeStateHash()));
     }
@@ -401,8 +400,7 @@ public sealed class GasMixturePoolWorldTests
 
         var badVolume = CaptureAfter(static pool => pool.GetPageVolumes(0)[0] = float.NaN);
         var volumeOnFreeCell = CaptureAfter(static pool => pool.GetPageVolumes(0)[1] = 1f);
-        var wrongClassification = CaptureAfter(
-            static pool => pool.GetPage(0).SetVoxelClassification(0, VoxelClassification.RoomSolid));
+        var wrongClassification = CaptureAfter(static pool => pool.GetPage(0).SetVoxelClassification(0, VoxelClassification.RoomSolid));
 
         foreach (var checkpoint in new[] { badVolume, volumeOnFreeCell, wrongClassification })
             Assert.That(() => AtmosGasMixturePool.ValidateCheckpoint(checkpoint), Throws.ArgumentException);
@@ -464,8 +462,8 @@ public sealed class GasMixturePoolWorldTests
         var tick = Task.Run(world.Tick);
         Assert.That(entered.Wait(TimeSpan.FromSeconds(30)), Is.True);
 
-        var read = Task.Run(() => (float)world.GasMixtures.GetTemperature(cell.Slot, cell.Generation));
-        var allocate = Task.Run(() => world.GasMixtures.Allocate(1f, 310f));
+        Task<float> read = Task.Run(() => world.GasMixtures.GetTemperature(cell.Slot, cell.Generation));
+        Task<(int Slot, uint Generation)> allocate = Task.Run(() => world.GasMixtures.Allocate(1f, 310f));
         Assert.That(Task.WaitAny([read, allocate], TimeSpan.FromMilliseconds(300)), Is.EqualTo(-1));
         Assert.That(tick.IsCompleted, Is.False);
 

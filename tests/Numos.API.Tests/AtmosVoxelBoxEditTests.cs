@@ -143,14 +143,12 @@ public sealed class AtmosVoxelBoxEditTests
                 GasTemperatureK = 280f
             }).SetName("GasOverExistingGas");
 
-        yield return new TestCaseData(
-            new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, TemperatureK = 320f })
+        yield return new TestCaseData(new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid, TemperatureK = 320f })
             .SetName("SolidWithTemperature");
 
         yield return new TestCaseData(new AtmosVoxelBoxEdit { ClearGas = true }).SetName("ClearOnly");
         yield return new TestCaseData(new AtmosVoxelBoxEdit { TemperatureK = 100f }).SetName("TemperatureOnly");
-        yield return new TestCaseData(
-            new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(1, 2f)], TemperatureK = 350f })
+        yield return new TestCaseData(new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(1, 2f)], TemperatureK = 350f })
             .SetName("GasDefaultsToVoxelTemperature");
     }
 
@@ -302,41 +300,54 @@ public sealed class AtmosVoxelBoxEditTests
             .SetName("MinAboveMax");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(2, 1f)] })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(2, 1f)] })
             .SetName("UnknownGas");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, 0f)] })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, 0f)] })
             .SetName("ZeroMoles");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, float.NaN)] })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, float.NaN)] })
             .SetName("NonFiniteMoles");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = float.PositiveInfinity })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { TemperatureK = float.PositiveInfinity })
             .SetName("NonFiniteTemperature");
 
-        yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = -1f })
+        yield return new TestCaseData(new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = -1f })
             .SetName("NegativeTemperature");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0),
-            new Int3(1, 1, 0),
-            new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, 1f)], GasTemperatureK = -5f })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(0, 1f)], GasTemperatureK = -5f })
             .SetName("NegativeGasTemperature");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { BlockedFaces = (VoxelFaces)0b1000_0000 })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { BlockedFaces = (VoxelFaces)0b1000_0000 })
             .SetName("ReservedFaceBit");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = 300f, Displacement = (GasDisplacement)2 })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { TemperatureK = 300f, Displacement = (GasDisplacement)2 })
             .SetName("UnknownDisplacement");
 
         yield return new TestCaseData(
-            new Int3(0, 0, 0), new Int3(1, 1, 0), new AtmosVoxelBoxEdit { TemperatureK = 300f, Displacement = GasDisplacement.Displace })
+                new Int3(0, 0, 0),
+                new Int3(1, 1, 0),
+                new AtmosVoxelBoxEdit { TemperatureK = 300f, Displacement = GasDisplacement.Displace })
             .SetName("DisplaceWithoutClassification");
     }
 

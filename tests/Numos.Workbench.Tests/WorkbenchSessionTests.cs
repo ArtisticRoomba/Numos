@@ -12,8 +12,6 @@ namespace Numos.Workbench.Tests;
 [TestFixture]
 public sealed class WorkbenchSessionTests
 {
-    private string _directory = null!;
-
     [SetUp]
     public void SetUp()
     {
@@ -26,6 +24,8 @@ public sealed class WorkbenchSessionTests
     {
         Directory.Delete(_directory, true);
     }
+
+    private string _directory = null!;
 
     private static WorkbenchSession CreateSession(bool includeGases = true)
     {
@@ -298,6 +298,7 @@ public sealed class WorkbenchSessionTests
             AtmosConfigSettings.SetSolverConfiguration(c, new GasTransportConfig { SleepDelay = 1f });
             AtmosConfigSettings.SetSolverConfiguration(c, euler);
         });
+
         var reactions = FindSolverConfiguration<GasReactionConfig>(session.Config!);
 
         session.ResetConfiguration();
@@ -310,6 +311,7 @@ public sealed class WorkbenchSessionTests
             Assert.That(
                 session.World!.Config.TryGetSolverConfiguration(GasTransportConfig.ConfigurationKey, out GasTransportConfig? _),
                 Is.False);
+
             Assert.That(FindSolverConfiguration<EulerFlowConfig>(config), Is.Null);
             Assert.That(reactions, Is.Not.Null);
             Assert.That(
@@ -576,13 +578,14 @@ public sealed class WorkbenchSessionTests
         Assert.That(session.GetSimulationName(second.Id), Is.EqualTo("Shuttle"));
         Assert.That(session.FindSimulation("shuttle"), Is.SameAs(second));
 
-        var dock = session.CreateDock(new DockDefinition(
-            new DockEndpoint(first.Id, default, DockFace.PositiveX),
-            new DockEndpoint(second.Id, default, DockFace.NegativeX),
-            0,
-            false,
-            false,
-            ExplicitLinkFlags.GasTransport));
+        var dock = session.CreateDock(
+            new DockDefinition(
+                new DockEndpoint(first.Id, default, DockFace.PositiveX),
+                new DockEndpoint(second.Id, default, DockFace.NegativeX),
+                0,
+                false,
+                false,
+                ExplicitLinkFlags.GasTransport));
 
         session.Tick();
         Assert.That(session.GetLinkSets(), Has.Count.EqualTo(1));

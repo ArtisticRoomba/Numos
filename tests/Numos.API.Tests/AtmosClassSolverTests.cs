@@ -1,5 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 using Numos.Solvers;
 
@@ -316,7 +317,7 @@ public sealed partial class AtmosClassSolverTests
             Assert.That(solver.SeenOnRestore, Is.EqualTo((0, 0, (string?)null)));
             Assert.That(solver.Hot, Is.Empty);
             Assert.That(checkpoint.SolverStates.Select(static entry => entry.Name), Has.No.Member("scratch"));
-            Assert.That(solver, Is.Not.InstanceOf<Numos.CoreSim.State.Advanced.INumosStateTarget>());
+            Assert.That(solver, Is.Not.InstanceOf<INumosStateTarget>());
         });
     }
 
@@ -344,7 +345,8 @@ public sealed partial class AtmosClassSolverTests
 
     private sealed class NeighborProbe(AtmosCellRef cell) : IAtmosWorldSolver
     {
-        [NumosIgnore] internal AtmosNeighbor[] Neighbors { get; private set; } = [];
+        [NumosIgnore]
+        internal AtmosNeighbor[] Neighbors { get; private set; } = [];
 
         public void Solve(AtmosWorldSolverContext context)
         {
@@ -369,12 +371,16 @@ public sealed partial class AtmosClassSolverTests
     /// </summary>
     private sealed partial class ScratchSolver : IAtmosWorldSolver
     {
-        [NumosScratch] private readonly List<int> _hot = [];
-        [NumosScratch] private int _cursor;
-        [NumosScratch] private string? _last;
+        [NumosScratch]
+        private readonly List<int> _hot = [];
+        [NumosScratch]
+        private int _cursor;
+        [NumosScratch]
+        private string? _last;
 
         internal IReadOnlyList<int> Hot => _hot;
-        [NumosIgnore] internal (int HotCount, int Cursor, string? Last) SeenOnRestore { get; private set; }
+        [NumosIgnore]
+        internal (int HotCount, int Cursor, string? Last) SeenOnRestore { get; private set; }
 
         public void Solve(AtmosWorldSolverContext context)
         {
@@ -394,10 +400,14 @@ public sealed partial class AtmosClassSolverTests
     /// </summary>
     private sealed class TransientSolver : IAtmosWorldSolver
     {
-        [NumosIgnore] internal List<string> Log { get; } = [];
-        [NumosIgnore] internal int Restores { get; private set; }
-        [NumosIgnore] internal int SolvesSinceRestore { get; private set; }
-        [NumosIgnore] internal int ThrowOnReplayedSolve { get; set; }
+        [NumosIgnore]
+        internal List<string> Log { get; } = [];
+        [NumosIgnore]
+        internal int Restores { get; private set; }
+        [NumosIgnore]
+        internal int SolvesSinceRestore { get; private set; }
+        [NumosIgnore]
+        internal int ThrowOnReplayedSolve { get; set; }
 
         public void Solve(AtmosWorldSolverContext context)
         {

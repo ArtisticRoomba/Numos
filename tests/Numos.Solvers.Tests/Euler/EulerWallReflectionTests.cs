@@ -35,7 +35,7 @@ public sealed class EulerWallReflectionTests
         double initialMomentum = TotalMomentum(initial);
 
         simulation.Tick();
-        AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
+        var flow = simulation.GetLastFlowDiagnostics();
         TestContext.Out.WriteLine($"tick 1: {flow}");
         var afterOneTick = simulation.GetChunkSnapshot(chunk);
         double expectedRatio = ReflectedShockPressureRatio(0.1d);
@@ -65,11 +65,12 @@ public sealed class EulerWallReflectionTests
             smallestMomentum = Math.Min(smallestMomentum, Math.Abs(momentum));
             TestContext.Out.WriteLine(
                 $"tick {tick}: momentum={momentum:F2} ({momentum / initialMomentum:P1} of initial) " +
-                $"energy drift={(SimTestHelpers.TotalEulerEnergy(config, snapshot) / initialEnergy - 1d):E2}");
+                $"energy drift={SimTestHelpers.TotalEulerEnergy(config, snapshot) / initialEnergy - 1d:E2}");
 
             Assert.That(
                 SimTestHelpers.TotalEulerEnergy(config, snapshot),
-                Is.EqualTo(initialEnergy).Within(1e-4).Percent, $"energy after tick {tick}");
+                Is.EqualTo(initialEnergy).Within(1e-4).Percent,
+                $"energy after tick {tick}");
         }
 
         Assert.That(smallestMomentum, Is.LessThan(0.2d * Math.Abs(initialMomentum)));

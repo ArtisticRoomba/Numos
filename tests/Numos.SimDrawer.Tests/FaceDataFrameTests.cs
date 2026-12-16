@@ -18,9 +18,11 @@ public sealed class FaceDataFrameTests
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.Temperature),
                 Is.EqualTo(AtmosChunkSnapshotFields.VoxelClassification | AtmosChunkSnapshotFields.Temperature));
+
             Assert.That(
                 builder.GetRequiredSnapshotFields(BuiltInVisualizationIds.Permeability),
                 Is.EqualTo(AtmosChunkSnapshotFields.VoxelClassification | AtmosChunkSnapshotFields.Permeability));
+
             Assert.That(
                 builder.GetRequiredSnapshotFields(
                     BuiltInVisualizationIds.Temperature,
@@ -61,6 +63,7 @@ public sealed class FaceDataFrameTests
             Assert.That(
                 chunk.FaceData,
                 Is.EqualTo(VisualizationDataRequirements.BlockedFaces | VisualizationDataRequirements.Permeability));
+
             Assert.That(chunk.FaceDataVersion, Is.Not.Zero);
             Assert.That(chunk.GetCell(0).BlockedFaces, Is.EqualTo(VoxelFaces.PosX));
             Assert.That(chunk.GetCell(1).Permeability, Is.EqualTo(0.25f));
@@ -128,6 +131,7 @@ public sealed class FaceDataFrameTests
                 [snapshot],
                 BuiltInVisualizationIds.Permeability,
                 1));
+
             Assert.Throws<ArgumentException>(() => builder.BuildSimulation(
                 [snapshot],
                 BuiltInVisualizationIds.Temperature,

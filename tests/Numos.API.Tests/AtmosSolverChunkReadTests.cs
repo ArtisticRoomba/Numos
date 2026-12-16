@@ -1,7 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -19,7 +18,7 @@ public sealed class AtmosSolverChunkReadTests
     /// </summary>
     private static void InTick(AtmosSimulation simulation, AtmosChunkHandle handle, Action<AtmosSolverChunk> read)
     {
-        AtmosWorld world = simulation.World;
+        var world = simulation.World;
         foreach (var step in world.Solvers.Steps.ToArray())
             world.Solvers.SetEnabled(step.Name, false);
 
@@ -29,7 +28,7 @@ public sealed class AtmosSolverChunkReadTests
             stage,
             context =>
             {
-                if (ran || !context.Chunks(simulation).TryGet(handle, out AtmosSolverChunk chunk))
+                if (ran || !context.Chunks(simulation).TryGet(handle, out var chunk))
                     return;
 
                 ran = true;
@@ -57,11 +56,14 @@ public sealed class AtmosSolverChunkReadTests
         simulation.AddGasToVoxel(handle, 6, "TestGas0", 1f, 300f);
         ushort[] activeAir = [];
         bool[] vacuum = [];
-        InTick(simulation, handle, chunk =>
-        {
-            activeAir = chunk.ActiveAirIndices.ToArray();
-            vacuum = chunk.IsVacuum.ToArray();
-        });
+        InTick(
+            simulation,
+            handle,
+            chunk =>
+            {
+                activeAir = chunk.ActiveAirIndices.ToArray();
+                vacuum = chunk.IsVacuum.ToArray();
+            });
 
         using (Assert.EnterMultipleScope())
         {
@@ -85,20 +87,23 @@ public sealed class AtmosSolverChunkReadTests
         int[] columnOf = [];
         float[] moles = [];
         bool[] throws = [];
-        InTick(simulation, handle, chunk =>
-        {
-            count = chunk.ColumnCount;
-            gasIds = [chunk.GetColumnGasId(0), chunk.GetColumnGasId(1)];
-            columnOf = [chunk.ColumnOf(0), chunk.ColumnOf(1), chunk.ColumnOf(2)];
-            moles = [chunk.ColumnMoles(0)[2], chunk.ColumnMoles(1)[3], chunk.ColumnMoles(1)[2]];
-            throws =
-            [
-                ThrowsOf<ArgumentOutOfRangeException>(() => _ = chunk.ColumnMoles(2)),
-                ThrowsOf<ArgumentOutOfRangeException>(() => chunk.GetColumnGasId(-1))
-            ];
+        InTick(
+            simulation,
+            handle,
+            chunk =>
+            {
+                count = chunk.ColumnCount;
+                gasIds = [chunk.GetColumnGasId(0), chunk.GetColumnGasId(1)];
+                columnOf = [chunk.ColumnOf(0), chunk.ColumnOf(1), chunk.ColumnOf(2)];
+                moles = [chunk.ColumnMoles(0)[2], chunk.ColumnMoles(1)[3], chunk.ColumnMoles(1)[2]];
+                throws =
+                [
+                    ThrowsOf<ArgumentOutOfRangeException>(() => _ = chunk.ColumnMoles(2)),
+                    ThrowsOf<ArgumentOutOfRangeException>(() => chunk.GetColumnGasId(-1))
+                ];
 
-            Assert.That(chunk.ColumnMoles(1).ToArray(), Is.EqualTo(chunk.Moles(0).ToArray()));
-        });
+                Assert.That(chunk.ColumnMoles(1).ToArray(), Is.EqualTo(chunk.Moles(0).ToArray()));
+            });
 
         using (Assert.EnterMultipleScope())
         {
@@ -117,11 +122,14 @@ public sealed class AtmosSolverChunkReadTests
         using var owner = simulation;
         AtmosChunkVersion version = default;
         long airTopology = -1;
-        InTick(simulation, handle, chunk =>
-        {
-            version = chunk.Version;
-            airTopology = chunk.AirTopologyVersion;
-        });
+        InTick(
+            simulation,
+            handle,
+            chunk =>
+            {
+                version = chunk.Version;
+                airTopology = chunk.AirTopologyVersion;
+            });
 
         Assert.That(version, Is.EqualTo(simulation.GetChunkSnapshot(handle).Version));
 
@@ -146,7 +154,7 @@ public sealed class AtmosSolverChunkReadTests
         using var owner = simulation;
         simulation.SetVoxelClassification(handle, 2, 1, 1, VoxelClassification.RoomSolid);
         simulation.SetVoxelClassification(handle, 1, 2, 1, VoxelClassification.RoomVoid);
-        var centerIndices = new ushort[AtmosSolverChunk.NeighborDirectionCount];
+        ushort[] centerIndices = new ushort[AtmosSolverChunk.NeighborDirectionCount];
         var centerKinds = new AtmosVoxelNeighborKind[AtmosSolverChunk.NeighborDirectionCount];
         var cornerKinds = new AtmosVoxelNeighborKind[AtmosSolverChunk.NeighborDirectionCount];
         Array.Fill(cornerKinds, AtmosVoxelNeighborKind.Void);
@@ -155,40 +163,47 @@ public sealed class AtmosSolverChunkReadTests
         int expectedVoid = -1;
         bool[] boundary = [];
         bool[] throws = [];
-        InTick(simulation, handle, chunk =>
-        {
-            centerCount = chunk.ResolveNeighbors(new Int3(1, 1, 1), centerIndices, centerKinds);
-            cornerCount = chunk.ResolveNeighbors(default, new ushort[6], cornerKinds);
-            expectedVoid = chunk.GetVoxelIndex(new Int3(1, 2, 1));
-            boundary = [chunk.IsBoundary(new Int3(1, 1, 1)), chunk.IsBoundary(new Int3(0, 1, 1)), chunk.IsBoundary(default)];
-            throws =
-            [
-                ThrowsOf<ArgumentException>(() => chunk.ResolveNeighbors(default, new ushort[5], new AtmosVoxelNeighborKind[6])),
-                ThrowsOf<ArgumentException>(() => chunk.ResolveNeighbors(default, new ushort[6], new AtmosVoxelNeighborKind[5]))
-            ];
-        });
+        InTick(
+            simulation,
+            handle,
+            chunk =>
+            {
+                centerCount = chunk.ResolveNeighbors(new Int3(1, 1, 1), centerIndices, centerKinds);
+                cornerCount = chunk.ResolveNeighbors(default, new ushort[6], cornerKinds);
+                expectedVoid = chunk.GetVoxelIndex(new Int3(1, 2, 1));
+                boundary = [chunk.IsBoundary(new Int3(1, 1, 1)), chunk.IsBoundary(new Int3(0, 1, 1)), chunk.IsBoundary(default)];
+                throws =
+                [
+                    ThrowsOf<ArgumentException>(() => chunk.ResolveNeighbors(default, new ushort[5], new AtmosVoxelNeighborKind[6])),
+                    ThrowsOf<ArgumentException>(() => chunk.ResolveNeighbors(default, new ushort[6], new AtmosVoxelNeighborKind[5]))
+                ];
+            });
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(centerCount, Is.EqualTo(5));
             Assert.That(
                 centerKinds,
-                Is.EqualTo(new[]
-                {
-                    AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Blocked, AtmosVoxelNeighborKind.Air,
-                    AtmosVoxelNeighborKind.Void, AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Air
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Blocked, AtmosVoxelNeighborKind.Air,
+                        AtmosVoxelNeighborKind.Void, AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Air
+                    }));
+
             Assert.That(centerIndices[3], Is.EqualTo((ushort)expectedVoid));
 
             // A corner's outward directions leave the chunk, and every slot is written over the earlier contents.
             Assert.That(cornerCount, Is.EqualTo(3));
             Assert.That(
                 cornerKinds,
-                Is.EqualTo(new[]
-                {
-                    AtmosVoxelNeighborKind.Blocked, AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Blocked,
-                    AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Blocked, AtmosVoxelNeighborKind.Air
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        AtmosVoxelNeighborKind.Blocked, AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Blocked,
+                        AtmosVoxelNeighborKind.Air, AtmosVoxelNeighborKind.Blocked, AtmosVoxelNeighborKind.Air
+                    }));
+
             Assert.That(boundary, Is.EqualTo(new[] { false, true, true }));
             Assert.That(throws, Is.All.True);
         }
@@ -212,7 +227,7 @@ public sealed class AtmosSolverChunkReadTests
             "tests/solver-chunk-read/page",
             context =>
             {
-                Assert.That(context.GasMixtures.TryGetPage(canister.CellRef, out AtmosSolverGasMixturePage page), Is.True);
+                Assert.That(context.GasMixtures.TryGetPage(canister.CellRef, out var page), Is.True);
                 activeAir = page.ActiveAirIndices.ToArray();
                 volume = page.CellVolumes[cell];
                 freeVolume = page.CellVolumes[200];
@@ -270,7 +285,7 @@ public sealed class AtmosSolverChunkReadTests
             context =>
             {
                 foundStale = context.GasMixtures.TryGetPage(staleCell, out _);
-                Assert.That(context.GasMixtures.TryGetPage(replacement.CellRef, out AtmosSolverGasMixturePage page), Is.True);
+                Assert.That(context.GasMixtures.TryGetPage(replacement.CellRef, out var page), Is.True);
                 volume = page.CellVolumes[replacement.CellRef.LocalVoxelIndex];
             });
 

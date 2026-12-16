@@ -23,11 +23,13 @@ public sealed class SimulationConstructorTests
                 Assert.That(
                     () => new AtmosSimulation(shared, false, 0, 1, 1),
                     Throws.TypeOf<ArgumentOutOfRangeException>());
+
                 Assert.That(() => shared.CreateSimulation(1, 1, 1).Dispose(), Throws.Nothing);
 
                 Assert.That(
                     () => new AtmosSimulation(owned, true, 0, 1, 1),
                     Throws.TypeOf<ArgumentOutOfRangeException>());
+
                 Assert.That(() => owned.CreateSimulation(1, 1, 1), Throws.TypeOf<ObjectDisposedException>());
             });
         }

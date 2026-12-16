@@ -1,7 +1,5 @@
 using System.Buffers;
 using System.Numerics.Tensors;
-using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
 
 namespace Numos.CoreSim.Solvers;
 
@@ -171,7 +169,9 @@ internal static class DerivedStateRefresh
                     config.GetMolarHeatCapacityAtConstantVolume(chunk.ActiveGases[gas].GasId);
 
                 GasPhysics.AddHeatCapacity(
-                    chunk.ActiveGases[gas].Moles.AsSpan(runStart, runLength), molarHeatCapacity, heatScratch,
+                    chunk.ActiveGases[gas].Moles.AsSpan(runStart, runLength),
+                    molarHeatCapacity,
+                    heatScratch,
                     heatCapacity);
             }
         }

@@ -12,7 +12,8 @@ public sealed class SimulationComponentGeneratorTests
 {
     private const string Hint = "MyMod.PipeNetwork.NumosState.g.cs";
 
-    private static string Component(string members, string declaration = "public sealed partial class PipeNetwork", string key = "\"my-mod/pipes\"")
+    private static string Component(
+        string members, string declaration = "public sealed partial class PipeNetwork", string key = "\"my-mod/pipes\"")
     {
         return $$"""
                  using System.Collections.Generic;
@@ -68,8 +69,13 @@ public sealed class SimulationComponentGeneratorTests
 
             Assert.That(generated, Does.Contain("this.Nodes.AddRange("));
             Assert.That(generated, Does.Not.Contain("INumosBulkStateTarget"));
-            Assert.That(result.GeneratedSources.Select(static file => file.HintName), Does.Contain("MyMod.PipeNetwork.NumosScratch.g.cs"));
-            Assert.That(registration, Does.Contain("global::Numos.API.SimulationComponentCatalog.Register<global::MyMod.PipeNetwork>();"));
+            Assert.That(
+                result.GeneratedSources.Select(static file => file.HintName),
+                Does.Contain("MyMod.PipeNetwork.NumosScratch.g.cs"));
+
+            Assert.That(
+                registration,
+                Does.Contain("global::Numos.API.SimulationComponentCatalog.Register<global::MyMod.PipeNetwork>();"));
         });
     }
 
@@ -80,7 +86,9 @@ public sealed class SimulationComponentGeneratorTests
 
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
-        Assert.That(GeneratorHarness.GeneratedSource(result, Hint), Does.Contain("ISimulationComponentDefinition<global::MyMod.PipeNetwork>"));
+        Assert.That(
+            GeneratorHarness.GeneratedSource(result, Hint),
+            Does.Contain("ISimulationComponentDefinition<global::MyMod.PipeNetwork>"));
     }
 
     [Test]
@@ -131,7 +139,9 @@ public sealed class SimulationComponentGeneratorTests
         GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
-        Assert.That(GeneratorHarness.GeneratedSource(result, "MyMod.FireSolver.NumosState.g.cs"), Does.Contain("INumosBulkStateTarget"));
+        Assert.That(
+            GeneratorHarness.GeneratedSource(result, "MyMod.FireSolver.NumosState.g.cs"),
+            Does.Contain("INumosBulkStateTarget"));
     }
 
     [Test]

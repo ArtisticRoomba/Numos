@@ -1,3 +1,4 @@
+using System.Globalization;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.Solvers;
@@ -99,6 +100,7 @@ public sealed partial class WorkbenchGasComponentTests
             Assert.That(
                 added.Members.Single(member => member.Name == nameof(GasTransportProperties.DiffusionCoefficient)).Value,
                 Is.EqualTo(GasTransportConfig.Default.DefaultDiffusionCoefficient));
+
             Assert.That(session.Config!.GasRegistry.GetComponents(gasId).Single().Value, Is.EqualTo(form.Value));
         });
     }
@@ -111,8 +113,11 @@ public sealed partial class WorkbenchGasComponentTests
         const string key = GasTransportConfig.ConfigurationKey;
         bool missing = AtmosConfigEditor.DiffersFromDefault(config, key);
         AtmosConfigEditor.SetSolverConfigurationMember(
-            config, key, nameof(GasTransportConfig.BulkFlowCoefficient),
-            GasTransportConfig.Default.BulkFlowCoefficient.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            config,
+            key,
+            nameof(GasTransportConfig.BulkFlowCoefficient),
+            GasTransportConfig.Default.BulkFlowCoefficient.ToString("R", CultureInfo.InvariantCulture));
+
         bool same = AtmosConfigEditor.DiffersFromDefault(config, key);
         AtmosConfigEditor.SetSolverConfigurationMember(config, key, nameof(GasTransportConfig.BulkFlowCoefficient), "0.5");
         bool changed = AtmosConfigEditor.DiffersFromDefault(config, key);
@@ -135,6 +140,7 @@ public sealed partial class WorkbenchGasComponentTests
     [GasComponent("numos-tests/workbench-marker")]
     public partial record struct Marker
     {
-        [NumosSerialize] public float Value;
+        [NumosSerialize]
+        public float Value;
     }
 }

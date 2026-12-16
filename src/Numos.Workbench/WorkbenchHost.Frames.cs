@@ -98,7 +98,7 @@ public sealed partial class WorkbenchHost
     {
         var session = _session;
         var world = session.World;
-        (WorkbenchRunState state, string? label, double? progress) = GetRunState();
+        (var state, string? label, double? progress) = GetRunState();
         if (world == null)
         {
             return new WorkbenchFrame
@@ -212,7 +212,7 @@ public sealed partial class WorkbenchHost
         {
             cache.SimulationRevision = revision;
             cache.SimulationObjects = simulations;
-            var live = simulations.Select(static simulation => simulation.Id).ToHashSet();
+            HashSet<AtmosSimulationId> live = simulations.Select(static simulation => simulation.Id).ToHashSet();
             foreach (var stale in cache.Simulations.Keys.Where(id => !live.Contains(id)).ToArray())
                 cache.Simulations.Remove(stale);
 
@@ -231,11 +231,12 @@ public sealed partial class WorkbenchHost
             long now = _clock();
             gasTotalsDue = cache.GasTotalTimestamp is not { } last ||
                            now - last >= (long)(GasTotalIntervalSeconds * Stopwatch.Frequency);
+
             if (gasTotalsDue)
                 cache.GasTotalTimestamp = now;
         }
 
-        var previous = cache.SimulationFrames;
+        IReadOnlyList<WorkbenchSimulationFrame> previous = cache.SimulationFrames;
         var frames = new WorkbenchSimulationFrame[cache.SimulationObjects.Length];
         bool reused = previous.Count == frames.Length;
         for (int index = 0; index < frames.Length; index++)
@@ -280,11 +281,11 @@ public sealed partial class WorkbenchHost
         if (sumGas)
             fields |= AtmosChunkSnapshotFields.Gases;
 
-        var map = cache.Snapshots;
+        ImmutableDictionary<Int3, AtmosChunkSnapshot> map = cache.Snapshots;
         var requests = new AtmosChunkSnapshotRequest[cache.Handles.Length];
         for (int index = 0; index < requests.Length; index++)
         {
-            Int3 position = cache.Handles[index].Position;
+            var position = cache.Handles[index].Position;
             bool usable = map.TryGetValue(position, out var cached) && cached.HasFields(fields);
             requests[index] = new AtmosChunkSnapshotRequest(position, usable ? cached.Version : default, fields);
         }
@@ -301,14 +302,14 @@ public sealed partial class WorkbenchHost
 
         if (handlesChanged)
         {
-            var live = cache.Handles.Select(static handle => handle.Position).ToHashSet();
+            HashSet<Int3> live = cache.Handles.Select(static handle => handle.Position).ToHashSet();
             Int3[] stale = map.Keys.Where(position => !live.Contains(position)).ToArray();
             if (stale.Length > 0)
                 map = map.RemoveRange(stale);
         }
 
         cache.Snapshots = map;
-        var diagnostics = NumosToolDefaults.GetStageDiagnostics(simulation);
+        IReadOnlyList<WorkbenchStageDiagnostic> diagnostics = NumosToolDefaults.GetStageDiagnostics(simulation);
         if (cache.Frame?.StageDiagnostics is { } previous && previous.SequenceEqual(diagnostics))
             diagnostics = previous;
 
@@ -356,7 +357,7 @@ public sealed partial class WorkbenchHost
         ImmutableDictionary<Int3, AtmosChunkSnapshot> map,
         long tickCount)
     {
-        var chunks = totals.Chunks;
+        Dictionary<Int3, (AtmosChunkVersion Version, double Moles)> chunks = totals.Chunks;
         if (chunks.Count > 0)
         {
             foreach (var stale in chunks.Keys.Where(position => !map.ContainsKey(position)).ToArray())
@@ -364,7 +365,7 @@ public sealed partial class WorkbenchHost
         }
 
         double moles = 0d;
-        foreach ((Int3 position, AtmosChunkSnapshot snapshot) in map)
+        foreach (var (position, snapshot) in map)
         {
             if (!chunks.TryGetValue(position, out var chunk) || chunk.Version != snapshot.Version)
             {
@@ -398,7 +399,7 @@ public sealed partial class WorkbenchHost
         var cache = _cache;
         var timeline = _session.Timeline!;
         var branches = _session.Branches!;
-        var checkpoints = timeline.Checkpoints;
+        IReadOnlyList<AtmosWorldReplayVerificationPoint> checkpoints = timeline.Checkpoints;
         if (checkpoints.Count != cache.Checkpoints.Count)
             cache.Checkpoints = checkpoints.ToArray();
 

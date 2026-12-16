@@ -1,6 +1,5 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
 using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests;
@@ -22,13 +21,13 @@ public sealed class ThermalDiffusionSolverTests
         // A huge global cap keeps every edge's conductance at its own heat-capacity-derived equilibrium value
         // (TransportPhysics.LimitThermalConductance's MathF.Min). Otherwise every edge collapses to the same constant,
         // and summation order stops mattering.
-        var config = new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 1e9f });
+        var config = new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 1e9f });
 
         // The loop below makes the values once, and BuildChunk replays them into both chunks. Calling BuildChunk twice
         // against a shared Random would give each chunk different starting conditions.
         var random = new Random(20260920);
-        var initialTemperatures = new float[64];
-        var initialMoles = new float[64];
+        float[] initialTemperatures = new float[64];
+        float[] initialMoles = new float[64];
         for (int i = 0; i < 64; i++)
         {
             // Wide, irregular magnitudes in temperature and moles (heat capacity) expose a summation-order bug. Values
@@ -50,8 +49,7 @@ public sealed class ThermalDiffusionSolverTests
                     continue;
 
                 int flatIndex = x * 16 + y * 4 + z;
-                harness.Simulation.AddGasToVoxel(
-                    harness.Chunk, x, y, z, 0, initialMoles[flatIndex], initialTemperatures[flatIndex]);
+                harness.Simulation.AddGasToVoxel(harness.Chunk, x, y, z, 0, initialMoles[flatIndex], initialTemperatures[flatIndex]);
             }
         }
 
@@ -60,8 +58,8 @@ public sealed class ThermalDiffusionSolverTests
         BuildChunk(sequential);
         BuildChunk(parallel);
         var initial = sequential.Capture();
-        var sequentialEvents = new ushort[initial.VoxelCount];
-        var parallelEvents = new ushort[initial.VoxelCount];
+        ushort[] sequentialEvents = new ushort[initial.VoxelCount];
+        ushort[] parallelEvents = new ushort[initial.VoxelCount];
 
         int sequentialBoundaryCount = 0;
         int parallelBoundaryCount = 0;
@@ -115,10 +113,12 @@ public sealed class ThermalDiffusionSolverTests
     [TestCase(false, int.MaxValue)]
     public void Solve_UniformTemperature_LeavesChunkUnchangedAndEmitsBoundaries(bool solidVoxel, int awakeChunkCount)
     {
-        using var harness = new SingleChunkHarness(new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f }));
+        using var harness =
+            new SingleChunkHarness(new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.5f }));
+
         BuildUniformChunk(harness, 300f, solidVoxel);
         var before = harness.Capture();
-        var events = new ushort[before.VoxelCount];
+        ushort[] events = new ushort[before.VoxelCount];
         int count = 0;
         int expectedBoundaryCount = 0;
 
@@ -151,13 +151,15 @@ public sealed class ThermalDiffusionSolverTests
     [TestCase(false, int.MaxValue)]
     public void Solve_OneWarmerVoxel_StillDiffuses(bool solidVoxel, int awakeChunkCount)
     {
-        using var harness = new SingleChunkHarness(new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f }));
+        using var harness =
+            new SingleChunkHarness(new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.5f }));
+
         ushort warm = GetIndex(0, 0, 0);
         ushort neighbor = GetIndex(1, 0, 0);
         BuildUniformChunk(harness, 300f, solidVoxel);
         harness.Simulation.SetVoxelTemperature(harness.Chunk, warm, 400f);
 
-        var events = new ushort[16 * 16 * 16];
+        ushort[] events = new ushort[16 * 16 * 16];
         harness.Run((context, chunk) => ThermalDiffusionSolver.Solve(chunk, Tables(context), events, awakeChunkCount, 1f));
 
         var after = harness.Capture();
@@ -173,13 +175,13 @@ public sealed class ThermalDiffusionSolverTests
     public void Solve_BlockedFaceConductsNothing_AndAPartialFaceConductsInFull(
         [Values(0, 1, 2)] int axis, [Values(1, int.MaxValue)] int awakeChunkCount)
     {
-        var config = new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = 0.5f });
+        var config = new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.5f });
         int[] size = [1, 1, 1];
         size[axis] = 2;
 
         // Slot 2 * axis + 1 is the positive face of the axis, and slot 2 * axis its negative face.
-        var positive = (VoxelFaces)(1 << (2 * axis + 1));
-        var negative = (VoxelFaces)(1 << (2 * axis));
+        var positive = (VoxelFaces)(1 << 2 * axis + 1);
+        var negative = (VoxelFaces)(1 << 2 * axis);
         float[] open = SolvePair(_ => { });
         float[] partial = SolvePair(h => h.Simulation.SetVoxelPermeability(h.Chunk, 1, 0.5f));
         float[] maskOnWarm = SolvePair(h => h.Simulation.SetVoxelBlockedFaces(h.Chunk, 0, positive));
@@ -199,7 +201,7 @@ public sealed class ThermalDiffusionSolverTests
             harness.Simulation.AddGasToVoxel(harness.Chunk, 0, 0, 10f, 400f);
             harness.Simulation.AddGasToVoxel(harness.Chunk, 1, 0, 10f, 300f);
             edit(harness);
-            var events = new ushort[2];
+            ushort[] events = new ushort[2];
             harness.Run((context, chunk) =>
                 ThermalDiffusionSolver.Solve(chunk, Tables(context), events, awakeChunkCount, 1f));
 
@@ -209,7 +211,7 @@ public sealed class ThermalDiffusionSolverTests
 
     private static void BuildUniformChunk(SingleChunkHarness harness, float temperature, bool solidVoxel)
     {
-        AtmosSimulation simulation = harness.Simulation;
+        var simulation = harness.Simulation;
         ushort solid = GetIndex(2, 1, 1);
         for (ushort index = 0; index < 16 * 16 * 16; index++)
         {

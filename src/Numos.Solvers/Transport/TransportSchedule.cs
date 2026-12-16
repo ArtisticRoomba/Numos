@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Numos.API;
-using Numos.Maths;
 
 namespace Numos.Solvers.Transport;
 
@@ -119,7 +118,7 @@ internal static class SleepPolicy
     /// </summary>
     internal static void ResetTimer(AtmosSolverChunk chunk)
     {
-        if (chunk.TryGetTransportSleep(out TransportSleep.View sleep) && sleep.Timer[0] != 0)
+        if (chunk.TryGetTransportSleep(out var sleep) && sleep.Timer[0] != 0)
         {
             sleep.Timer[0] = 0;
             chunk.MarkChanged();

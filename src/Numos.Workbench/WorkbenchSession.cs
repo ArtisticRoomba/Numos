@@ -1,7 +1,6 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Maths;
-using Numos.SimDrawer;
 
 namespace Numos.Workbench;
 
@@ -93,9 +92,9 @@ public sealed partial class WorkbenchSession : IDisposable
     // _simulationNames is the selected branch's entry in _branchSimulationNames and is the same instance, so an edit
     // through one shows in the other. Each map holds only explicit names.
     private readonly Dictionary<int, Dictionary<AtmosSimulationId, string>> _branchSimulationNames = [];
-    private Dictionary<AtmosSimulationId, string> _simulationNames = [];
     private Int3 _chunkDimensions;
     private bool _disposed;
+    private Dictionary<AtmosSimulationId, string> _simulationNames = [];
 
     /// <summary>
     ///     Creates a session without a project and writes the startup banner to the log.
@@ -217,6 +216,18 @@ public sealed partial class WorkbenchSession : IDisposable
     internal long FailureCount { get; private set; }
 
     /// <summary>
+    ///     Closes the open project. The session cannot be used afterwards.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        Reset();
+        _disposed = true;
+    }
+
+    /// <summary>
     ///     Raised after a new project is ready and just before the old one is disposed.
     /// </summary>
     /// <remarks>
@@ -251,8 +262,10 @@ public sealed partial class WorkbenchSession : IDisposable
         AtmosWorld? world = null;
         try
         {
-            var layout = ResolveLayout(options.Layout) ?? AtmosSolverLayoutCatalog.Default ??
-                throw new InvalidOperationException("No default solver layout is registered.");
+            var layout = ResolveLayout(options.Layout) ??
+                         AtmosSolverLayoutCatalog.Default ??
+                         throw new InvalidOperationException("No default solver layout is registered.");
+
             world = new AtmosWorld(config, layout, options.TickRate);
             var simulation = world.CreateSimulation(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth);
             if (prepare != null)
@@ -292,18 +305,6 @@ public sealed partial class WorkbenchSession : IDisposable
         string name = ProjectName ?? UntitledProjectName;
         Reset();
         Info($"Closed project '{name}'.");
-    }
-
-    /// <summary>
-    ///     Closes the open project. The session cannot be used afterwards.
-    /// </summary>
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        Reset();
-        _disposed = true;
     }
 
     /// <summary>

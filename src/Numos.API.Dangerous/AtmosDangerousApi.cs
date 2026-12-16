@@ -70,7 +70,7 @@ public readonly struct AtmosDangerousApi
     /// </example>
     public FlatArray<T> GetChunkField<T>(AtmosChunkHandle chunk, ChunkField<T> field)
     {
-        var values = _simulation.GetOrCreateChunkField(chunk, field);
+        FlatArray<T> values = _simulation.GetOrCreateChunkField(chunk, field);
         _simulation.World.NoteDangerousAccess();
         return values;
     }

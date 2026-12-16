@@ -1,7 +1,7 @@
 using Numos.API;
+using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
 using Numos.Solvers.GasReactions;
 
 namespace Numos.Solvers.Tests;
@@ -34,9 +34,9 @@ public sealed class StageGasVolumeTests
         float gasVolume = 0.5f * world.Config.VoxelVolume;
         var (simulation, chunk) = CreateIsolatedVoxel(world);
         simulation.SetVoxelGasVolume(chunk, 1, 1, 1, gasVolume, GasVolumeMode.Delete);
-        IGasMixture voxel = simulation.GetVoxelGasMixture(chunk, 1, 1, 1);
+        var voxel = simulation.GetVoxelGasMixture(chunk, 1, 1, 1);
         using var mixture = world.CreateGasMixture(gasVolume, 293f);
-        foreach (IGasMixture target in new[] { voxel, mixture })
+        foreach (var target in new[] { voxel, mixture })
         {
             target.AddGas(Water, 4500f / 256f, 293f);
             target.AddGas(Nitrogen, 2f, 293f);
@@ -71,8 +71,8 @@ public sealed class StageGasVolumeTests
         var (fullSimulation, fullChunk) = CreateIsolatedVoxel(world);
         var (halfSimulation, halfChunk) = CreateIsolatedVoxel(world);
         halfSimulation.SetVoxelGasVolume(halfChunk, 1, 1, 1, 0.5f * voxelVolume, GasVolumeMode.Delete);
-        IGasMixture full = fullSimulation.GetVoxelGasMixture(fullChunk, 1, 1, 1);
-        IGasMixture half = halfSimulation.GetVoxelGasMixture(halfChunk, 1, 1, 1);
+        var full = fullSimulation.GetVoxelGasMixture(fullChunk, 1, 1, 1);
+        var half = halfSimulation.GetVoxelGasMixture(halfChunk, 1, 1, 1);
         float water = 9000f / 256f * voxelVolume;
         full.AddGas(Water, water, 293f);
         half.AddGas(Water, 0.5f * water, 293f);
@@ -82,8 +82,7 @@ public sealed class StageGasVolumeTests
         for (int run = 1; run <= 20; run++)
         {
             world.Tick(ThermalInterval);
-            Assert.That(
-                half.Temperature, Is.EqualTo(full.Temperature).Within(1e-4f).Percent, $"temperature, run {run}");
+            Assert.That(half.Temperature, Is.EqualTo(full.Temperature).Within(1e-4f).Percent, $"temperature, run {run}");
             Assert.That(half.Pressure, Is.EqualTo(full.Pressure).Within(1e-3f).Percent, $"pressure, run {run}");
             Assert.That(
                 half.GetMoles(Water),
@@ -113,8 +112,8 @@ public sealed class StageGasVolumeTests
         var (fullSimulation, fullChunk) = CreateIsolatedVoxel(world);
         var (occupiedSimulation, occupiedChunk) = CreateIsolatedVoxel(world);
         occupiedSimulation.SetVoxelGasVolume(occupiedChunk, voxelIndex, gasVolume, GasVolumeMode.Delete);
-        IGasMixture full = fullSimulation.GetVoxelGasMixture(fullChunk, voxelIndex);
-        IGasMixture occupied = occupiedSimulation.GetVoxelGasMixture(occupiedChunk, voxelIndex);
+        var full = fullSimulation.GetVoxelGasMixture(fullChunk, voxelIndex);
+        var occupied = occupiedSimulation.GetVoxelGasMixture(occupiedChunk, voxelIndex);
         using var cell = world.CreateGasMixture(gasVolume, 300f);
 
         // The nitrogen keeps the flame cool, so the front grows over about 25 passes instead of filling the voxel in
@@ -122,7 +121,7 @@ public sealed class StageGasVolumeTests
         full.AddGas(Hydrogen, 10f, 300f);
         full.AddGas(Oxygen, 5f, 300f);
         full.AddGas(ReactionNitrogen, 100f, 300f);
-        foreach (IGasMixture target in new[] { occupied, cell })
+        foreach (var target in new[] { occupied, cell })
         {
             target.AddGas(Hydrogen, 10f * gasFraction, 300f);
             target.AddGas(Oxygen, 5f * gasFraction, 300f);
@@ -141,7 +140,7 @@ public sealed class StageGasVolumeTests
                 if (sparked)
                     return;
 
-                Assert.That(context.GasMixtures.TryGetPage(cell.CellRef, out AtmosSolverGasMixturePage page), Is.True);
+                Assert.That(context.GasMixtures.TryGetPage(cell.CellRef, out var page), Is.True);
                 page.Get(ReactionIgnition.Fields.SourceVolume)[cell.CellRef.LocalVoxelIndex] = smallSpark;
                 page.Get(ReactionIgnition.Fields.SourceTemperature)[cell.CellRef.LocalVoxelIndex] = sparkTemperature;
                 sparked = true;
@@ -153,8 +152,8 @@ public sealed class StageGasVolumeTests
             "tests/read-cell",
             context =>
             {
-                context.GasMixtures.TryGetPage(cell.CellRef, out AtmosSolverGasMixturePage page);
-                cellPercent[0] = page.TryGet(ReactionIgnition.Fields.Percent, out var values)
+                context.GasMixtures.TryGetPage(cell.CellRef, out var page);
+                cellPercent[0] = page.TryGet(ReactionIgnition.Fields.Percent, out FlatArray<Single> values)
                     ? values[cell.CellRef.LocalVoxelIndex]
                     : 0f;
             },
@@ -221,8 +220,8 @@ public sealed class StageGasVolumeTests
         var (fullSimulation, fullChunk) = CreateIsolatedVoxel(world);
         var (halfSimulation, halfChunk) = CreateIsolatedVoxel(world);
         halfSimulation.SetVoxelGasVolume(halfChunk, 1, 1, 1, 0.5f * voxelVolume, GasVolumeMode.Delete);
-        IGasMixture full = fullSimulation.GetVoxelGasMixture(fullChunk, 1, 1, 1);
-        IGasMixture half = halfSimulation.GetVoxelGasMixture(halfChunk, 1, 1, 1);
+        var full = fullSimulation.GetVoxelGasMixture(fullChunk, 1, 1, 1);
+        var half = halfSimulation.GetVoxelGasMixture(halfChunk, 1, 1, 1);
         full.AddGas(Hydrogen, 20f, hot);
         full.AddGas(Oxygen, 10f, hot);
         half.AddGas(Hydrogen, 10f, hot);
@@ -252,14 +251,14 @@ public sealed class StageGasVolumeTests
         float gasVolume = 0.5f * world.Config.VoxelVolume;
         var (occupiedSimulation, occupiedChunk) = CreateLinkVoxel(world);
         occupiedSimulation.SetVoxelGasVolume(occupiedChunk, 0, gasVolume, GasVolumeMode.Delete);
-        IGasMixture occupied = occupiedSimulation.GetVoxelGasMixture(occupiedChunk, 0);
-        IGasMixture occupiedPeer = LinkPeer(world, occupiedSimulation.GetCellRef(occupiedChunk, 0));
+        var occupied = occupiedSimulation.GetVoxelGasMixture(occupiedChunk, 0);
+        var occupiedPeer = LinkPeer(world, occupiedSimulation.GetCellRef(occupiedChunk, 0));
         using var cell = world.CreateGasMixture(gasVolume, 300f);
-        IGasMixture cellPeer = LinkPeer(world, cell.CellRef);
-        foreach (IGasMixture source in new[] { occupied, (IGasMixture)cell })
+        var cellPeer = LinkPeer(world, cell.CellRef);
+        foreach (var source in new[] { occupied, cell })
             source.AddGas("TestGas0", 40f, 300f);
 
-        foreach (IGasMixture peer in new[] { occupiedPeer, cellPeer })
+        foreach (var peer in new[] { occupiedPeer, cellPeer })
             peer.AddGas("TestGas0", 10f, 300f);
 
         for (int run = 1; run <= 200; run++)
@@ -291,11 +290,12 @@ public sealed class StageGasVolumeTests
         var (secondSimulation, secondChunk) = CreateLinkVoxel(world);
         firstSimulation.SetVoxelGasVolume(firstChunk, 0, 0.25f * voxelVolume, GasVolumeMode.Delete);
         secondSimulation.SetVoxelGasVolume(secondChunk, 0, 0.5f * voxelVolume, GasVolumeMode.Delete);
-        IGasMixture first = firstSimulation.GetVoxelGasMixture(firstChunk, 0);
-        IGasMixture second = secondSimulation.GetVoxelGasMixture(secondChunk, 0);
+        var first = firstSimulation.GetVoxelGasMixture(firstChunk, 0);
+        var second = secondSimulation.GetVoxelGasMixture(secondChunk, 0);
         first.AddGas("TestGas0", 30f, 300f);
         world.CreatePortal(
-            firstSimulation.GetCellRef(firstChunk, 0), secondSimulation.GetCellRef(secondChunk, 0),
+            firstSimulation.GetCellRef(firstChunk, 0),
+            secondSimulation.GetCellRef(secondChunk, 0),
             ExplicitLinkFlags.GasTransport);
 
         world.Tick(200);
@@ -320,8 +320,8 @@ public sealed class StageGasVolumeTests
         var plainChunk = plain.CreateAndRegisterChunk(default);
         var occupied = world.CreateSimulation(2, 1, 1);
         var occupiedChunk = occupied.CreateAndRegisterChunk(default);
-        var pairs = new[] { (plain, plainChunk), (occupied, occupiedChunk) };
-        foreach ((AtmosSimulation simulation, AtmosChunkHandle chunk) in pairs)
+        (AtmosSimulation, AtmosChunkHandle)[] pairs = new[] { (plain, plainChunk), (occupied, occupiedChunk) };
+        foreach (var (simulation, chunk) in pairs)
         {
             simulation.SetChunkClassification(chunk, new VoxelClassification(1));
             simulation.SetVoxelTemperature(chunk, 0, 300f);
@@ -329,10 +329,10 @@ public sealed class StageGasVolumeTests
         }
 
         occupied.SetVoxelGasVolume(occupiedChunk, 1, 0.5f * world.Config.VoxelVolume, GasVolumeMode.Delete);
-        IGasMixture plainPeer = LinkPeer(world, plain.GetCellRef(plainChunk, 0));
-        IGasMixture occupiedPeer = LinkPeer(world, occupied.GetCellRef(occupiedChunk, 0));
-        IGasMixture plainVoxel = plain.GetVoxelGasMixture(plainChunk, 0);
-        IGasMixture occupiedVoxel = occupied.GetVoxelGasMixture(occupiedChunk, 0);
+        var plainPeer = LinkPeer(world, plain.GetCellRef(plainChunk, 0));
+        var occupiedPeer = LinkPeer(world, occupied.GetCellRef(occupiedChunk, 0));
+        var plainVoxel = plain.GetVoxelGasMixture(plainChunk, 0);
+        var occupiedVoxel = occupied.GetVoxelGasMixture(occupiedChunk, 0);
 
         for (int run = 1; run <= 50; run++)
         {
@@ -350,20 +350,27 @@ public sealed class StageGasVolumeTests
     /// </summary>
     private static AtmosWorld CreateThermodynamicsWorld(float condensationRateFactor)
     {
-        var config = new AtmosConfig().WithThermal(t => new(t) { CondensationRateFactor = condensationRateFactor });
-        config.GasRegistry.AddGas(new GasProperties
-        {
-            Name = Nitrogen,
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.028014f
-        }, diffusion: 0.02f);
+        var config = new AtmosConfig().WithThermal(t => new ThermalConfig(t) { CondensationRateFactor = condensationRateFactor });
+        config.GasRegistry.AddGas(
+            new GasProperties
+            {
+                Name = Nitrogen,
+                MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+                MolarMass = 0.028014f
+            },
+            0.02f);
 
-        config.GasRegistry.AddGas(new GasProperties
-        {
-            Name = Water,
-            MolarHeatCapacityAtConstantVolume = 28f,
-            MolarMass = 0.018015f
-        }, diffusion: 0.02f, boilingPoint: 373.15f, condensation: true, enthalpy: 40_657f);
+        config.GasRegistry.AddGas(
+            new GasProperties
+            {
+                Name = Water,
+                MolarHeatCapacityAtConstantVolume = 28f,
+                MolarMass = 0.018015f
+            },
+            0.02f,
+            boilingPoint: 373.15f,
+            condensation: true,
+            enthalpy: 40_657f);
 
         return CreateWorldWithOnly(config, NumosStages.Thermodynamics, TickRate);
     }
@@ -411,10 +418,10 @@ public sealed class StageGasVolumeTests
             true);
 
         var config = new AtmosConfig
-        {
-            GasRegistry = [hydrogen, oxygen, nitrogen, water],
-            SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
-        }
+            {
+                GasRegistry = [hydrogen, oxygen, nitrogen, water],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
+            }
             .WithTransport(0, 0.02f, 0.168f)
             .WithTransport(1, 0.02f, 0.024f)
             .WithTransport(2, 0.02f, 0.024f)
@@ -428,7 +435,7 @@ public sealed class StageGasVolumeTests
     /// </summary>
     private static AtmosWorld CreateLinkWorld()
     {
-        AtmosWorld world = CreateWorldWithOnly(new TestAtmosConfig(), NumosStages.ExplicitGasTransport, TickRate);
+        var world = CreateWorldWithOnly(new TestAtmosConfig(), NumosStages.ExplicitGasTransport, TickRate);
         world.Solvers.SetInterval(NumosStages.ExplicitGasTransport, 1);
         return world;
     }
@@ -457,7 +464,7 @@ public sealed class StageGasVolumeTests
 
     private static float ReadPercent(AtmosSimulation simulation, AtmosChunkHandle chunk, ushort voxelIndex)
     {
-        return simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.Percent, out var values)
+        return simulation.TryGetChunkField(chunk, ReactionIgnition.Fields.Percent, out ReadOnlyFlatArray<Single> values)
             ? values[voxelIndex]
             : 0f;
     }

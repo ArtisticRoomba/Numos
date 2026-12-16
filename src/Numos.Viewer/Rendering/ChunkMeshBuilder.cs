@@ -81,8 +81,8 @@ public static class ChunkMeshBuilder
     public static ChunkMeshData Build(ChunkDrawData chunk, bool transparent)
     {
         int vertexCount = CountVertices(chunk);
-        var positions = new float[vertexCount * 3];
-        var colors = new byte[vertexCount * 4];
+        float[] positions = new float[vertexCount * 3];
+        byte[] colors = new byte[vertexCount * 4];
         WritePositions(chunk, positions);
         WriteColors(chunk, transparent, colors);
         return new ChunkMeshData(positions, colors, vertexCount);

@@ -101,16 +101,15 @@ public readonly record struct AtmosEventInfo(long Tick, bool IsReplay);
 /// </example>
 public sealed class AtmosWorldEvents
 {
-    private readonly AtmosWorld _world;
+    // One entry per buffered event, in emit order. Numos touches the buffer only under AtmosWorld.Gate.
+    private readonly List<Channel> _pending = [];
 
     // Guards subscription changes. Emit and delivery read the published tables without it.
     private readonly object _subscriptionGate = new();
+    private readonly AtmosWorld _world;
 
     // Copy-on-write, like the services table, because the tick thread reads it while another thread subscribes.
     private Dictionary<Type, Channel> _channels = [];
-
-    // One entry per buffered event, in emit order. Numos touches the buffer only under AtmosWorld.Gate.
-    private readonly List<Channel> _pending = [];
 
     internal AtmosWorldEvents(AtmosWorld world)
     {
@@ -279,11 +278,11 @@ public sealed class AtmosWorldEvents
 
     private sealed class Channel<T> : Channel where T : struct
     {
-        private T[] _items = [];
         private int _count;
+        private volatile bool _hasAlways;
+        private T[] _items = [];
         private int _next;
         private volatile Subscription<T>[] _subscriptions = [];
-        private volatile bool _hasAlways;
 
         internal Subscription<T>[] Subscriptions => _subscriptions;
 
@@ -338,11 +337,20 @@ public sealed class AtmosWorldEvents
         AtmosEventInfoHandler<T>? infoHandler,
         AtmosEventDelivery delivery) : IDisposable where T : struct
     {
-        private AtmosWorldEvents? _owner;
         private Channel<T>? _channel;
         private volatile bool _disposed;
+        private AtmosWorldEvents? _owner;
 
         internal AtmosEventDelivery Delivery { get; } = delivery;
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            _disposed = true;
+            _owner!.Unsubscribe(_channel!, this);
+        }
 
         internal void Attach(AtmosWorldEvents owner, Channel<T> channel)
         {
@@ -360,15 +368,6 @@ public sealed class AtmosWorldEvents
                 handler(in value);
             else
                 infoHandler!(in value, info);
-        }
-
-        public void Dispose()
-        {
-            if (_disposed)
-                return;
-
-            _disposed = true;
-            _owner!.Unsubscribe(_channel!, this);
         }
     }
 }

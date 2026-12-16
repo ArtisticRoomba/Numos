@@ -2,7 +2,6 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 using Numos.Solvers;
@@ -30,77 +29,155 @@ public sealed class HostWriteDerivedStateTests
 
     private static IEnumerable<TestCaseData> Writes()
     {
-        yield return Case("AddGasToVoxel, first channel", static (s, c) => ForEachVoxel(c, v => s.AddGasToVoxel(c, v, Carbon, 0.37f + 0.013f * v, 310f)));
-        yield return Case("AddGasToVoxel, middle channel", static (s, c) => ForEachVoxel(c, v => s.AddGasToVoxel(c, v, Air, 1.9f + 0.07f * v, 290f)));
-        yield return Case("AddGasToVoxel, new channel", static (s, c) => ForEachVoxel(c, v => s.AddGasToVoxel(c, v, 3, 0.11f * (v + 1), 330f)));
+        yield return Case(
+            "AddGasToVoxel, first channel",
+            static (s, c) => ForEachVoxel(c, v => s.AddGasToVoxel(c, v, Carbon, 0.37f + 0.013f * v, 310f)));
+
+        yield return Case(
+            "AddGasToVoxel, middle channel",
+            static (s, c) => ForEachVoxel(c, v => s.AddGasToVoxel(c, v, Air, 1.9f + 0.07f * v, 290f)));
+
+        yield return Case(
+            "AddGasToVoxel, new channel",
+            static (s, c) => ForEachVoxel(c, v => s.AddGasToVoxel(c, v, 3, 0.11f * (v + 1), 330f)));
+
         yield return Case("AddGasToVoxel, 0 K into an empty voxel", static (s, _) => s.AddGasToVoxel(Second(s), Empty, Air, 2f, 0f));
-        yield return Case("VentGasToVoxel", static (s, c) => ForEachVoxel(c, v => s.VentGasToVoxel(c, v, Carbon, 0.29f + 0.011f * v, 305f)));
+        yield return Case(
+            "VentGasToVoxel",
+            static (s, c) => ForEachVoxel(c, v => s.VentGasToVoxel(c, v, Carbon, 0.29f + 0.011f * v, 305f)));
+
         yield return Case("SetVoxelTemperature", static (s, c) => ForEachVoxel(c, v => s.SetVoxelTemperature(c, v, 250f + 7.3f * v)));
         yield return Case("SetVoxelTemperature, empty voxel", static (s, _) => s.SetVoxelTemperature(Second(s), Empty, 410f));
-        yield return Case("SetVoxelClassification, solid", static (s, c) => s.SetVoxelClassification(c, 5, new VoxelClassification(VoxelClassification.RoomSolid)));
-        yield return Case("SetVoxelClassification, solid then air", static (s, c) =>
-        {
-            s.SetVoxelClassification(c, 5, new VoxelClassification(VoxelClassification.RoomSolid));
-            s.SetVoxelClassification(c, 5, new VoxelClassification(1));
-        });
-        yield return Case("SetChunkBoundaryClassification, void", static (s, c) => s.SetChunkBoundaryClassification(c, new VoxelClassification(VoxelClassification.RoomVoid)));
-        yield return Case("EditVoxelBox, gases", static (s, _) => s.EditVoxelBox(
-            new Int3(1, 0, 0), new Int3(Size + 2, Size - 1, Size - 1),
-            new AtmosVoxelBoxEdit { Gases = [new AtmosGasAmount(Carbon, 0.41f), new AtmosGasAmount(Air, 1.3f)], GasTemperatureK = 280f }));
-        yield return Case("EditVoxelBox, temperature", static (s, _) => s.EditVoxelBox(
-            new Int3(1, 0, 0), new Int3(Size + 2, Size - 1, Size - 1), new AtmosVoxelBoxEdit { TemperatureK = 333f }));
-        yield return Case("EditVoxelBox, clear gas", static (s, _) => s.EditVoxelBox(
-            new Int3(1, 0, 0), new Int3(2, 1, 1), new AtmosVoxelBoxEdit { ClearGas = true }));
-        yield return Case("EditVoxelBox, solid", static (s, _) => s.EditVoxelBox(
-            new Int3(1, 0, 0), new Int3(2, 1, 1), new AtmosVoxelBoxEdit { Classification = new VoxelClassification(VoxelClassification.RoomSolid) }));
-        yield return Case("Voxel mixture, temperature", static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).Temperature = 260f + 3.1f * v));
-        yield return Case("Voxel mixture, temperature of an empty voxel", static (s, _) => s.GetVoxelGasMixture(Second(s), Empty).Temperature = 260f);
-        yield return Case("Voxel mixture, SetMoles", static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).SetMoles(Carbon, 0.9f + 0.03f * v)));
-        yield return Case("Voxel mixture, AdjustMoles", static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).AdjustMoles(Air, -0.4f - 0.01f * v)));
-        yield return Case("Voxel mixture, AddGas", static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).AddGas(Carbon, 0.33f + 0.02f * v, 345f)));
+        yield return Case(
+            "SetVoxelClassification, solid",
+            static (s, c) => s.SetVoxelClassification(c, 5, new VoxelClassification(VoxelClassification.RoomSolid)));
+
+        yield return Case(
+            "SetVoxelClassification, solid then air",
+            static (s, c) =>
+            {
+                s.SetVoxelClassification(c, 5, new VoxelClassification(VoxelClassification.RoomSolid));
+                s.SetVoxelClassification(c, 5, new VoxelClassification(1));
+            });
+
+        yield return Case(
+            "SetChunkBoundaryClassification, void",
+            static (s, c) => s.SetChunkBoundaryClassification(c, new VoxelClassification(VoxelClassification.RoomVoid)));
+
+        yield return Case(
+            "EditVoxelBox, gases",
+            static (s, _) => s.EditVoxelBox(
+                new Int3(1, 0, 0),
+                new Int3(Size + 2, Size - 1, Size - 1),
+                new AtmosVoxelBoxEdit
+                    { Gases = [new AtmosGasAmount(Carbon, 0.41f), new AtmosGasAmount(Air, 1.3f)], GasTemperatureK = 280f }));
+
+        yield return Case(
+            "EditVoxelBox, temperature",
+            static (s, _) => s.EditVoxelBox(
+                new Int3(1, 0, 0),
+                new Int3(Size + 2, Size - 1, Size - 1),
+                new AtmosVoxelBoxEdit { TemperatureK = 333f }));
+
+        yield return Case(
+            "EditVoxelBox, clear gas",
+            static (s, _) => s.EditVoxelBox(new Int3(1, 0, 0), new Int3(2, 1, 1), new AtmosVoxelBoxEdit { ClearGas = true }));
+
+        yield return Case(
+            "EditVoxelBox, solid",
+            static (s, _) => s.EditVoxelBox(
+                new Int3(1, 0, 0),
+                new Int3(2, 1, 1),
+                new AtmosVoxelBoxEdit { Classification = new VoxelClassification(VoxelClassification.RoomSolid) }));
+
+        yield return Case(
+            "Voxel mixture, temperature",
+            static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).Temperature = 260f + 3.1f * v));
+
+        yield return Case(
+            "Voxel mixture, temperature of an empty voxel",
+            static (s, _) => s.GetVoxelGasMixture(Second(s), Empty).Temperature = 260f);
+
+        yield return Case(
+            "Voxel mixture, SetMoles",
+            static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).SetMoles(Carbon, 0.9f + 0.03f * v)));
+
+        yield return Case(
+            "Voxel mixture, AdjustMoles",
+            static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).AdjustMoles(Air, -0.4f - 0.01f * v)));
+
+        yield return Case(
+            "Voxel mixture, AddGas",
+            static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).AddGas(Carbon, 0.33f + 0.02f * v, 345f)));
+
         yield return Case("Voxel mixture, Clear", static (s, c) => s.GetVoxelGasMixture(c, 3).Clear());
-        yield return Case("Voxel mixture, Remove", static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).Remove(0.17f + 0.01f * v)));
-        yield return Case("Voxel mixture, RemoveRatio", static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).RemoveRatio(0.37f)));
-        yield return Case("Voxel mixture, TransferTo a pooled mixture", static (s, c) =>
-        {
-            var tank = s.World.CreateGasMixture(0.5f, 300f);
-            ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).TransferTo(tank, 0.21f));
-        });
-        yield return Case("Pooled mixture, TransferTo a voxel", static (s, c) =>
-        {
-            var tank = s.World.CreateGasMixture(0.5f, 300f);
-            tank.AddGas(Oxygen, 30f, 350f);
-            tank.AddGas(Carbon, 20f, 350f);
-            ForEachVoxel(c, v => tank.TransferTo(s.GetVoxelGasMixture(c, v), 0.43f));
-        });
-        yield return Case("Pooled mixture out of ID order, both ways", static (s, c) =>
-        {
-            var tank = s.World.CreateGasMixture(0.5f, 300f);
-            tank.AddGas(Carbon, 20f, 350f);
-            tank.AddGas(Oxygen, 30f, 350f);
-            ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).TransferTo(tank, 0.21f));
-            ForEachVoxel(c, v => tank.TransferTo(s.GetVoxelGasMixture(c, v), 0.43f));
-            tank.Remove(1.7f).Dispose();
-        });
-        yield return Case("SetVoxelGasVolume, each mode", static (s, c) => ForEachVoxel(
-            c, v => s.SetVoxelGasVolume(c, v, 0.3f + 0.01f * v, GasVolumeModes[v % 3])));
-        yield return Case("ChangeVoxelGasVolume, then ResetVoxelGasVolume", static (s, c) =>
-        {
-            ForEachVoxel(c, v => s.ChangeVoxelGasVolume(c, v, -0.55f + 0.002f * v, GasVolumeModes[v % 3]));
-            ForEachVoxel(c, v => s.ResetVoxelGasVolume(c, v, GasVolumeModes[(v + 1) % 3]));
-        });
-        yield return Case("SetAtmosConfig, heat capacity", static (s, _) =>
-        {
-            var config = CreateConfig();
-            config.GasRegistry.Replace(Air, config.GasRegistry[Air] with { MolarHeatCapacityAtConstantVolume = 24.9f });
-            s.World.SetAtmosConfig(config);
-        });
-        yield return Case("SetAtmosConfig, voxel volume", static (s, _) =>
-        {
-            var config = CreateConfig();
-            config.VoxelVolume = 3.7f;
-            s.World.SetAtmosConfig(config);
-        });
+        yield return Case(
+            "Voxel mixture, Remove",
+            static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).Remove(0.17f + 0.01f * v)));
+
+        yield return Case(
+            "Voxel mixture, RemoveRatio",
+            static (s, c) => ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).RemoveRatio(0.37f)));
+
+        yield return Case(
+            "Voxel mixture, TransferTo a pooled mixture",
+            static (s, c) =>
+            {
+                var tank = s.World.CreateGasMixture(0.5f, 300f);
+                ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).TransferTo(tank, 0.21f));
+            });
+
+        yield return Case(
+            "Pooled mixture, TransferTo a voxel",
+            static (s, c) =>
+            {
+                var tank = s.World.CreateGasMixture(0.5f, 300f);
+                tank.AddGas(Oxygen, 30f, 350f);
+                tank.AddGas(Carbon, 20f, 350f);
+                ForEachVoxel(c, v => tank.TransferTo(s.GetVoxelGasMixture(c, v), 0.43f));
+            });
+
+        yield return Case(
+            "Pooled mixture out of ID order, both ways",
+            static (s, c) =>
+            {
+                var tank = s.World.CreateGasMixture(0.5f, 300f);
+                tank.AddGas(Carbon, 20f, 350f);
+                tank.AddGas(Oxygen, 30f, 350f);
+                ForEachVoxel(c, v => s.GetVoxelGasMixture(c, v).TransferTo(tank, 0.21f));
+                ForEachVoxel(c, v => tank.TransferTo(s.GetVoxelGasMixture(c, v), 0.43f));
+                tank.Remove(1.7f).Dispose();
+            });
+
+        yield return Case(
+            "SetVoxelGasVolume, each mode",
+            static (s, c) => ForEachVoxel(c, v => s.SetVoxelGasVolume(c, v, 0.3f + 0.01f * v, GasVolumeModes[v % 3])));
+
+        yield return Case(
+            "ChangeVoxelGasVolume, then ResetVoxelGasVolume",
+            static (s, c) =>
+            {
+                ForEachVoxel(c, v => s.ChangeVoxelGasVolume(c, v, -0.55f + 0.002f * v, GasVolumeModes[v % 3]));
+                ForEachVoxel(c, v => s.ResetVoxelGasVolume(c, v, GasVolumeModes[(v + 1) % 3]));
+            });
+
+        yield return Case(
+            "SetAtmosConfig, heat capacity",
+            static (s, _) =>
+            {
+                var config = CreateConfig();
+                config.GasRegistry.Replace(Air, config.GasRegistry[Air] with { MolarHeatCapacityAtConstantVolume = 24.9f });
+                s.World.SetAtmosConfig(config);
+            });
+
+        yield return Case(
+            "SetAtmosConfig, voxel volume",
+            static (s, _) =>
+            {
+                var config = CreateConfig();
+                config.VoxelVolume = 3.7f;
+                s.World.SetAtmosConfig(config);
+            });
     }
 
     [TestCaseSource(nameof(Writes))]
@@ -185,19 +262,22 @@ public sealed class HostWriteDerivedStateTests
 
         var expected = new List<(float GasVolume, float Pressure)>();
         var actual = new List<(float GasVolume, float Pressure)>();
-        ForEachVoxel(chunk, v =>
-        {
-            var before = simulation.GetVoxelSnapshot(chunk, v);
-            var after = restored.GetVoxelSnapshot(chunk, v);
-            expected.Add((before.GasVolume, before.Pressure));
-            actual.Add((after.GasVolume, after.Pressure));
-        });
+        ForEachVoxel(
+            chunk,
+            v =>
+            {
+                var before = simulation.GetVoxelSnapshot(chunk, v);
+                var after = restored.GetVoxelSnapshot(chunk, v);
+                expected.Add((before.GasVolume, before.Pressure));
+                actual.Add((after.GasVolume, after.Pressure));
+            });
 
         Assert.Multiple(() =>
         {
             Assert.That(actual, Is.EqualTo(expected));
             Assert.That(other.World.ComputeStateHash(), Is.EqualTo(saved.ComputeStateHash()));
         });
+
         AssertCachesMatchRefresh(restored, "restored");
     }
 
@@ -271,10 +351,13 @@ public sealed class HostWriteDerivedStateTests
             for (int voxel = 0; voxel < chunk.VoxelCount; voxel++)
             {
                 if (BitConverter.SingleToInt32Bits(pressures[voxel]) != BitConverter.SingleToInt32Bits(chunk.TotalPressure[voxel]))
-                    mismatches.Add($"{handle.Position} voxel {voxel} pressure {pressures[voxel]:R}, refresh {chunk.TotalPressure[voxel]:R}");
+                    mismatches.Add(
+                        $"{handle.Position} voxel {voxel} pressure {pressures[voxel]:R}, refresh {chunk.TotalPressure[voxel]:R}");
 
-                if (BitConverter.SingleToInt32Bits(heatCapacities[voxel]) != BitConverter.SingleToInt32Bits(chunk.TotalHeatCapacity[voxel]))
-                    mismatches.Add($"{handle.Position} voxel {voxel} heat capacity {heatCapacities[voxel]:R}, refresh {chunk.TotalHeatCapacity[voxel]:R}");
+                if (BitConverter.SingleToInt32Bits(heatCapacities[voxel]) !=
+                    BitConverter.SingleToInt32Bits(chunk.TotalHeatCapacity[voxel]))
+                    mismatches.Add(
+                        $"{handle.Position} voxel {voxel} heat capacity {heatCapacities[voxel]:R}, refresh {chunk.TotalHeatCapacity[voxel]:R}");
 
                 if (vacuum[voxel] != chunk.IsVacuum[voxel])
                     mismatches.Add($"{handle.Position} voxel {voxel} vacuum {vacuum[voxel]}, refresh {chunk.IsVacuum[voxel]}");

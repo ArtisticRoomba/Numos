@@ -2,9 +2,9 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
-using Numos.Solvers;
 
 namespace Numos.CoreSim.IntegrationTests;
 

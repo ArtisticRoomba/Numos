@@ -17,7 +17,7 @@ internal enum ScratchResetKind
     /// <summary>
     ///     Assigns <c>default</c>.
     /// </summary>
-    Default,
+    Default
 }
 
 /// <param name="MemberName">The escaped member to reset.</param>
@@ -90,8 +90,11 @@ internal static class ScratchMember
         List<DiagnosticInfo> diagnostics, CancellationToken cancellationToken)
     {
         string displayName = owner.ToDisplayString() + "." + member.Name;
-        AttributeData? serialize = StateSymbols.FindSerialize(member);
-        if (!classSolver || member.IsStatic || member is IFieldSymbol { IsConst: true } || serialize is not null ||
+        var serialize = StateSymbols.FindSerialize(member);
+        if (!classSolver ||
+            member.IsStatic ||
+            member is IFieldSymbol { IsConst: true } ||
+            serialize is not null ||
             StateSymbols.IsIgnored(member))
         {
             ReportMisplaced(member, serialize, displayName, location, diagnostics);
@@ -99,11 +102,11 @@ internal static class ScratchMember
         }
 
         string memberName = CodeWriter.Escape(member.Name);
-        (bool assignable, ITypeSymbol type) = member switch
+        (bool assignable, var type) = member switch
         {
             IFieldSymbol field => (!field.IsReadOnly, field.Type),
             IPropertySymbol property => (property.SetMethod is { IsInitOnly: false }, property.Type),
-            _ => (false, null!),
+            _ => (false, null!)
         };
 
         if (assignable && HasInitializer(member, cancellationToken))
@@ -124,7 +127,7 @@ internal static class ScratchMember
 
     private static bool HasInitializer(ISymbol member, CancellationToken cancellationToken)
     {
-        foreach (SyntaxReference reference in member.DeclaringSyntaxReferences)
+        foreach (var reference in member.DeclaringSyntaxReferences)
         {
             if (reference.GetSyntax(cancellationToken) is VariableDeclaratorSyntax { Initializer: not null }
                 or PropertyDeclarationSyntax { Initializer: not null })
@@ -149,7 +152,7 @@ internal static class ScratchMember
         if (!type.IsReferenceType || type is ITypeParameterSymbol)
             return false;
 
-        for (ITypeSymbol? current = type; current is not null; current = current.BaseType)
+        for (var current = type; current is not null; current = current.BaseType)
         {
             if (HasOwnClear(current, owner, compilation))
                 return true;
@@ -160,7 +163,7 @@ internal static class ScratchMember
         if (type.TypeKind != TypeKind.Interface)
             return false;
 
-        foreach (INamedTypeSymbol candidate in type.AllInterfaces)
+        foreach (var candidate in type.AllInterfaces)
         {
             if (HasOwnClear(candidate, owner, compilation))
                 return true;
@@ -171,14 +174,14 @@ internal static class ScratchMember
 
     private static bool HasOwnClear(ITypeSymbol type, INamedTypeSymbol owner, Compilation compilation)
     {
-        foreach (ISymbol candidate in type.GetMembers("Clear"))
+        foreach (var candidate in type.GetMembers("Clear"))
         {
             if (candidate is IMethodSymbol
                 {
                     IsStatic: false,
                     MethodKind: MethodKind.Ordinary,
                     Parameters.Length: 0,
-                    TypeParameters.Length: 0,
+                    TypeParameters.Length: 0
                 } method &&
                 compilation.IsSymbolAccessibleWithin(method, owner))
             {

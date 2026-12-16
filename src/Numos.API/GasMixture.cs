@@ -44,9 +44,6 @@ public sealed class GasMixture : IInternalGasMixture, IDisposable
     /// </summary>
     internal bool IsDisposed { get; set; }
 
-    /// <inheritdoc />
-    public AtmosWorld World { get; }
-
     /// <summary>
     ///     Gets the value-only identifier of the allocation that this handle names.
     /// </summary>
@@ -79,6 +76,22 @@ public sealed class GasMixture : IInternalGasMixture, IDisposable
     /// <exception cref="ObjectDisposedException">The mixture or its world has been disposed.</exception>
     /// <exception cref="InvalidOperationException">The handle is stale.</exception>
     public AtmosCellRef CellRef => World.GetMixtureCellRef(this);
+
+    /// <summary>
+    ///     Releases the mixture, destroys the explicit links that use it, and disposes this handle.
+    /// </summary>
+    /// <remarks>
+    ///     A second call, a call after you dispose the world, and a call on a handle that does not operate only mark
+    ///     this handle disposed.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
+    public void Dispose()
+    {
+        World.ReleaseMixture(this);
+    }
+
+    /// <inheritdoc />
+    public AtmosWorld World { get; }
 
     /// <summary>
     ///     The container volume, in cubic metres (m³).
@@ -207,18 +220,5 @@ public sealed class GasMixture : IInternalGasMixture, IDisposable
     public GasMixtureSnapshot GetSnapshot()
     {
         return World.GetMixtureSnapshot(this);
-    }
-
-    /// <summary>
-    ///     Releases the mixture, destroys the explicit links that use it, and disposes this handle.
-    /// </summary>
-    /// <remarks>
-    ///     A second call, a call after you dispose the world, and a call on a handle that does not operate only mark
-    ///     this handle disposed.
-    /// </remarks>
-    /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
-    public void Dispose()
-    {
-        World.ReleaseMixture(this);
     }
 }

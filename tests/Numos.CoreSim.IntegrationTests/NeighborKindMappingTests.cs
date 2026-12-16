@@ -19,7 +19,7 @@ public sealed class NeighborKindMappingTests
                 Enum.GetNames<AtmosVoxelNeighborKind>(),
                 Is.EquivalentTo(Enum.GetNames<NeighborKind>()));
 
-            foreach (var name in Enum.GetNames<NeighborKind>())
+            foreach (string name in Enum.GetNames<NeighborKind>())
             {
                 Assert.That(
                     (byte)Enum.Parse<AtmosVoxelNeighborKind>(name),

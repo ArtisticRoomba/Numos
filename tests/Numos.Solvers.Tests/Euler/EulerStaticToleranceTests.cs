@@ -17,6 +17,12 @@ namespace Numos.Solvers.Tests.Euler;
 [NonParallelizable]
 public sealed class EulerStaticToleranceTests
 {
+    [TearDown]
+    public void RestoreSwitches()
+    {
+        EulerFlowSolver.SkipStaticChunks = true;
+    }
+
     private const float Tau = EulerStaticChunk.RelativeTolerance;
     private const float Temperature = 293f;
     private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
@@ -26,12 +32,6 @@ public sealed class EulerStaticToleranceTests
     private const int FlatGridSize = 6;
     private static readonly Int3 Block = new(5, 2, 2);
 
-    [TearDown]
-    public void RestoreSwitches()
-    {
-        EulerFlowSolver.SkipStaticChunks = true;
-    }
-
     /// <summary>
     ///     One voxel of a two-gas chunk is shifted by a multiple of τ in one quantity. Pressure is <c>c·R·T</c>, so a
     ///     shift of the pressure alone moves the concentrations or the temperature too. The pressure and temperature
@@ -40,7 +40,8 @@ public sealed class EulerStaticToleranceTests
     /// </summary>
     [Test]
     public void OneShiftedQuantity_PassesAtHalfTauAndFailsBeyondTau(
-        [Values("concentration", "pressure", "temperature")] string quantity, [Values(-1, 1)] int sign,
+        [Values("concentration", "pressure", "temperature")]
+        string quantity, [Values(-1, 1)] int sign,
         [Values(false, true)] bool beyond, [Values(5, 18)] int voxel)
     {
         double shift = sign * (beyond ? quantity == "concentration" ? 2.0 : 4.0 / 3.0 : 0.5);
@@ -59,9 +60,19 @@ public sealed class EulerStaticToleranceTests
         {
             bool shifted = index == voxel;
             world.Simulation.AddGasToVoxel(
-                chunk, index, SimTestHelpers.EulerAirGasId, shifted ? Shift(moles, air) : moles, Temperature);
+                chunk,
+                index,
+                SimTestHelpers.EulerAirGasId,
+                shifted ? Shift(moles, air) : moles,
+                Temperature);
+
             world.Simulation.AddGasToVoxel(
-                chunk, index, SimTestHelpers.EulerUnitGasId, shifted ? Shift(moles, unit) : moles, Temperature);
+                chunk,
+                index,
+                SimTestHelpers.EulerUnitGasId,
+                shifted ? Shift(moles, unit) : moles,
+                Temperature);
+
             if (shifted)
                 world.Simulation.SetVoxelTemperature(chunk, index, Shift(Temperature, temperature));
         }
@@ -115,7 +126,9 @@ public sealed class EulerStaticToleranceTests
         {
             Assert.That(
                 BitConverter.SingleToInt32Bits(SimTestHelpers.Moles(snapshot, SimTestHelpers.EulerUnitGasId, 0)),
-                Is.Zero, "the reference holds +0");
+                Is.Zero,
+                "the reference holds +0");
+
             Assert.That(SimTestHelpers.Moles(snapshot, SimTestHelpers.EulerUnitGasId, 7), Is.EqualTo(1e-30f));
         });
 
@@ -189,8 +202,7 @@ public sealed class EulerStaticToleranceTests
 
             if (index != 0)
             {
-                world.Simulation.SetVoxelTemperature(
-                    chunk, index, Shift(Temperature, 0.9 * random.NextDouble() - 0.45));
+                world.Simulation.SetVoxelTemperature(chunk, index, Shift(Temperature, 0.9 * random.NextDouble() - 0.45));
             }
         }
 
@@ -224,10 +236,8 @@ public sealed class EulerStaticToleranceTests
         for (ushort index = 0; index < Block.X * Block.Y * Block.Z; index++)
         {
             bool shifted = index == fast;
-            world.Simulation.AddGasToVoxel(
-                chunk, index, LightGasId, shifted ? Shift(moles, 0.9) : moles, Temperature);
-            world.Simulation.AddGasToVoxel(
-                chunk, index, HeavyGasId, shifted ? Shift(moles, -0.9) : moles, Temperature);
+            world.Simulation.AddGasToVoxel(chunk, index, LightGasId, shifted ? Shift(moles, 0.9) : moles, Temperature);
+            world.Simulation.AddGasToVoxel(chunk, index, HeavyGasId, shifted ? Shift(moles, -0.9) : moles, Temperature);
             if (shifted)
                 world.Simulation.SetVoxelTemperature(chunk, index, Shift(Temperature, 0.8));
         }
@@ -271,12 +281,10 @@ public sealed class EulerStaticToleranceTests
             world.Simulation.SetVoxelGasVolume(right, index, 0.5f * config.VoxelVolume, GasVolumeMode.Delete);
 
         ushort faceCell = (ushort)SimTestHelpers.Index(0, 1, 2, size, size);
-        float held = SimTestHelpers.Moles(
-            world.Simulation.GetChunkSnapshot(right), SimTestHelpers.EulerAirGasId, faceCell);
+        float held = SimTestHelpers.Moles(world.Simulation.GetChunkSnapshot(right), SimTestHelpers.EulerAirGasId, faceCell);
         if (extra > 0)
         {
-            world.Simulation.AddGasToVoxel(
-                right, faceCell, SimTestHelpers.EulerAirGasId, (float)(held * extra * Tau), Temperature);
+            world.Simulation.AddGasToVoxel(right, faceCell, SimTestHelpers.EulerAirGasId, (float)(held * extra * Tau), Temperature);
         }
 
         Assert.That(IsStatic(world, default, out _, out _), Is.EqualTo(expected));
@@ -352,7 +360,8 @@ public sealed class EulerStaticToleranceTests
             EulerFlowSolver.SkipStaticChunks = false;
             sweeping.Tick();
             Assert.That(
-                skipping.GetLastFlowDiagnostics().Substeps, Is.EqualTo(sweeping.GetLastFlowDiagnostics().Substeps),
+                skipping.GetLastFlowDiagnostics().Substeps,
+                Is.EqualTo(sweeping.GetLastFlowDiagnostics().Substeps),
                 $"substeps, tick {tick}");
 
             foreach (var chunk in chunks)
@@ -458,8 +467,7 @@ public sealed class EulerStaticToleranceTests
             reference.Tick();
             skipped += EulerFlowSolver.LastSkippedCount;
             restored.Tick();
-            Assert.That(
-                restored.World.ComputeStateHash(), Is.EqualTo(reference.World.ComputeStateHash()), $"tick {tick}");
+            Assert.That(restored.World.ComputeStateHash(), Is.EqualTo(reference.World.ComputeStateHash()), $"tick {tick}");
         }
 
         Assert.That(skipped, Is.GreaterThan(0), "the run skipped nothing");
@@ -478,8 +486,7 @@ public sealed class EulerStaticToleranceTests
         float[] shares = [0.3f, 0.6f, 0.9f, 0.45f];
         for (int index = 0; index < shares.Length; index++)
         {
-            simulation.SetVoxelGasVolume(
-                chunk, 1 + 2 * index, 3, 1, shares[index] * config.VoxelVolume, GasVolumeMode.Delete);
+            simulation.SetVoxelGasVolume(chunk, 1 + 2 * index, 3, 1, shares[index] * config.VoxelVolume, GasVolumeMode.Delete);
         }
 
         simulation.Tick();
@@ -536,7 +543,12 @@ public sealed class EulerStaticToleranceTests
         float speed = 0f;
         float score = 0f;
         world.Run(context => result = EulerStaticChunk.IsStatic(
-            EulerTestWorld.Chunk(context, position), context, ref interior, out speed, out score));
+            EulerTestWorld.Chunk(context, position),
+            context,
+            ref interior,
+            out speed,
+            out score));
+
         signalSpeed = speed;
         spread = score;
         return result;
@@ -567,6 +579,7 @@ public sealed class EulerStaticToleranceTests
                 Assert.That(
                     EulerChunkWorkspace.TryGetRestSignalSpeed(in view, voxel, context.TickConfig, order, out float each),
                     Is.True);
+
                 largest = MathF.Max(largest, each);
                 if (voxel == 0)
                     reference = each;
@@ -584,18 +597,21 @@ public sealed class EulerStaticToleranceTests
     private static AtmosConfig CreateMixedConfig()
     {
         var config = SimTestHelpers.CreateEulerConfig();
-        config.GasRegistry.Add(new GasProperties
-        {
-            Name = "Light",
-            MolarMass = 0.004f,
-            MolarHeatCapacityAtConstantVolume = 1.5f * AtmosPhysicalConstants.MolarGasConstant
-        });
-        config.GasRegistry.Add(new GasProperties
-        {
-            Name = "Heavy",
-            MolarMass = 0.146f,
-            MolarHeatCapacityAtConstantVolume = 10f * AtmosPhysicalConstants.MolarGasConstant
-        });
+        config.GasRegistry.Add(
+            new GasProperties
+            {
+                Name = "Light",
+                MolarMass = 0.004f,
+                MolarHeatCapacityAtConstantVolume = 1.5f * AtmosPhysicalConstants.MolarGasConstant
+            });
+
+        config.GasRegistry.Add(
+            new GasProperties
+            {
+                Name = "Heavy",
+                MolarMass = 0.146f,
+                MolarHeatCapacityAtConstantVolume = 10f * AtmosPhysicalConstants.MolarGasConstant
+            });
 
         return config;
     }
@@ -638,6 +654,7 @@ public sealed class EulerStaticToleranceTests
     {
         var config = SimTestHelpers.CreateEulerConfig(
             new EulerFlowConfig { MaxSubstepsPerSecond = substepCap * 20, SettlePeriod = 0.05f });
+
         for (int gasId = 0; gasId < config.GasRegistry.Count; gasId++)
             config.GasRegistry.SetTransport(gasId, 0.02f);
 
@@ -651,8 +668,7 @@ public sealed class EulerStaticToleranceTests
     private static AtmosSimulation CreateNoisyGrid(int tickRate)
     {
         var config = CreateConfig(16);
-        var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, FlatSize, FlatSize, 1, out var first, tickRate: tickRate);
+        var simulation = SimTestHelpers.CreateEulerSimulation(config, FlatSize, FlatSize, 1, out var first, tickRate: tickRate);
         float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         for (int gridY = 0; gridY < FlatGridSize; gridY++)
         for (int gridX = 0; gridX < FlatGridSize; gridX++)

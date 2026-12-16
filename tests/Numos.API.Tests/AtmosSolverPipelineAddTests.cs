@@ -5,7 +5,6 @@ using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Serialization;
 using Numos.Solvers;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -115,6 +114,7 @@ public sealed class AtmosSolverPipelineAddTests
             new AtmosSolverLayout(
                 "numos-api-tests/placement",
                 [NumosStages.GasReactions, NumosStages.Thermodynamics, NumosStages.VacuumCleanup]));
+
         Assert.That(world.Solvers.Unregister(NumosStages.Thermodynamics), Is.True);
 
         world.Solvers.Add(NumosStages.Thermodynamics);
@@ -136,6 +136,7 @@ public sealed class AtmosSolverPipelineAddTests
             Throws.TypeOf<KeyNotFoundException>()
                 .With.Message.Contain("numos-tests/pipeline/missing")
                 .And.Message.Contain("[AtmosSolver"));
+
         Assert.That(world.Solvers.Steps, Is.EqualTo(before));
     }
 
@@ -162,9 +163,10 @@ public sealed class AtmosSolverPipelineAddTests
                 Throws.TypeOf<KeyNotFoundException>());
         });
 
-        world.Solvers.SetLayout(world.Solvers.Steps
-            .Select(step => new AtmosWorldSolverLayoutEntry(step.Name, true, world.Solvers.GetDefaultInterval(step.Name)))
-            .ToArray());
+        world.Solvers.SetLayout(
+            world.Solvers.Steps
+                .Select(step => new AtmosWorldSolverLayoutEntry(step.Name, true, world.Solvers.GetDefaultInterval(step.Name)))
+                .ToArray());
 
         Assert.That(StepOf(world, NumosStages.Thermodynamics).Interval, Is.EqualTo(fresh[NumosStages.Thermodynamics]));
     }
@@ -182,6 +184,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(
                 () => world.Solvers.Add<CatalogPortalSolver>(before: "a", after: "b"),
                 Throws.ArgumentException);
+
             Assert.That(() => world.Solvers.Add<CatalogPortalSolver>(interval: -1), Throws.TypeOf<ArgumentOutOfRangeException>());
             Assert.That(() => world.Solvers.Add<CatalogPortalSolver>(after: "missing"), Throws.TypeOf<KeyNotFoundException>());
             Assert.That(world.Solvers.Steps, Is.EqualTo(before));
@@ -300,6 +303,7 @@ public sealed class AtmosSolverPipelineAddTests
         var layout = new AtmosSolverLayout(
             "numos-tests/pipeline/failing",
             [ConstructionProbeSolver.Name, ConstructionFailSolver.Name]);
+
         var created = ConstructionProbeSolver.Created;
         created.Clear();
 
@@ -336,9 +340,11 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(
                 () => new AtmosSimulation(new AtmosConfig(), chunkWidth: 0, layout: layout),
                 Throws.TypeOf<ArgumentOutOfRangeException>());
+
             Assert.That(
                 () => new AtmosSimulation(chunkWidth: 0, layout: layout),
                 Throws.TypeOf<ArgumentOutOfRangeException>());
+
             Assert.That(created, Is.Empty);
         });
     }
@@ -381,6 +387,7 @@ public sealed class AtmosSolverPipelineAddTests
         var layoutOperations = recording.Operations
             .Where(static op => op.Code == AtmosWorldOperationCode.SetSolverLayout)
             .ToArray();
+
         Assert.Multiple(() =>
         {
             Assert.That(layoutOperations, Has.Length.EqualTo(1));
@@ -388,6 +395,7 @@ public sealed class AtmosSolverPipelineAddTests
                 recording.Operations.Select(static op => op.Code),
                 Has.None.EqualTo(AtmosWorldOperationCode.SetSolverState),
                 "the constructor state is the baseline, not a host edit");
+
             Assert.That(layoutOperations[0].AfterTick, Is.EqualTo(1UL));
             Assert.That(counter.Ticks, Is.EqualTo(3));
         });
@@ -422,6 +430,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.SetSolverLayout, AtmosWorldOperationCode.SetSolverState }));
+
             Assert.That(counter.Total, Is.EqualTo(6f));
         });
 
@@ -461,6 +470,7 @@ public sealed class AtmosSolverPipelineAddTests
                 recording.Operations.Select(static op => op.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.SetSolverLayout, AtmosWorldOperationCode.SetSolverLayout }),
                 "an edit to a stage removed before the boundary is not recorded");
+
             Assert.That(fire.DisposeCount, Is.Zero, "the world keeps the instance");
         });
 
@@ -640,6 +650,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(
                 () => second.Solvers.Register(PipelineReuseSolver.Name, solver),
                 Throws.InvalidOperationException.With.Message.Contain("another world"));
+
             Assert.That(() => solver.Bump(1), Throws.InvalidOperationException.With.Message.Contain("not a stage"));
         });
 
@@ -745,6 +756,7 @@ public sealed class AtmosSolverPipelineAddTests
         var stages = world.Solvers.Steps
             .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled, step.Interval))
             .Append(new AtmosWorldSolverLayoutEntry("numos-tests/pipeline/unknown", true, 1));
+
         var position = new AtmosTimelinePosition(start.Position.Tick, start.Position.OperationSequence + 1);
         var operations = new[]
         {
@@ -834,6 +846,7 @@ public sealed class AtmosSolverPipelineAddTests
             Throws.TypeOf<InvalidDataException>()
                 .With.Message.Contain(PipelineFuelSolver.Name)
                 .And.Message.Contain(PipelineFuelSolver.FuelName));
+
         Assert.That(world.Solvers.TryGet(out PipelineFuelSolver? _), Is.False);
 
         world.SetAtmosConfig(CreateFuelConfig());
@@ -929,6 +942,7 @@ public sealed class AtmosSolverPipelineAddTests
             new NumosWorldReplayDocument(
                 new NumosReplayMetadata("Hooks", DateTimeOffset.UnixEpoch, "tests", "1.0.0", "1.0.0"),
                 archive));
+
         file.Position = 0;
         var loaded = NumosWorldReplaySerializer.Deserialize(file).Replay;
         using var fresh = CreateWorld();
@@ -956,8 +970,7 @@ public sealed class AtmosSolverPipelineAddTests
         {
             Assert.That(
                 () => world.Solvers.Add<PipelineHookSolver>(),
-                Throws.InvalidOperationException.With.Message.EqualTo(
-                    "The solver layout cannot change inside OnRestored."));
+                Throws.InvalidOperationException.With.Message.EqualTo("The solver layout cannot change inside OnRestored."));
         }
         finally
         {
@@ -999,6 +1012,7 @@ public sealed class AtmosSolverPipelineAddTests
             Assert.That(
                 thrown!.InnerExceptions.Select(static exception => exception.Message),
                 Is.EqualTo(Enumerable.Repeat("The solver layout cannot change inside OnRestored.", 2)));
+
             Assert.That(LayoutOf(world), Is.EqualTo(layout));
             Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
         });
@@ -1068,10 +1082,12 @@ public sealed class AtmosSolverPipelineAddTests
             world.Solvers.SetInterval(NumosStages.EulerFlow, interval),
             world.Solvers.Unregister("numos-tests/pipeline/missing"),
             world.Solvers.Remove<PipelineReuseSolver>(),
-            world.Solvers.SetLayout(world.Solvers.Steps
-                .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
-                .ToArray()),
+            world.Solvers.SetLayout(
+                world.Solvers.Steps
+                    .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
+                    .ToArray()),
         ];
+
         try
         {
             world.RestoreCheckpoint(start);
@@ -1119,8 +1135,7 @@ public sealed class AtmosSolverPipelineAddTests
     {
         using var world = CreateWorld();
         world.Solvers.Add<PipelineHookSolver>();
-        world.Solvers.Register(
-            "numos-tests/pipeline/throwing-hook", new PipelineThrowingHookSolver(), after: PipelineHookSolver.Name);
+        world.Solvers.Register("numos-tests/pipeline/throwing-hook", new PipelineThrowingHookSolver(), after: PipelineHookSolver.Name);
         var start = world.CaptureCheckpoint();
 
         PipelineHookSolver.Hook = static () => throw new InvalidOperationException("first");
@@ -1173,6 +1188,7 @@ public sealed class AtmosSolverPipelineAddTests
                 thrown!.InnerExceptions.Select(static exception => exception.Message),
                 Is.EqualTo(new[] { "hook call 1", "hook call 2" }),
                 "the replay failure comes first, then the rollback failure");
+
             Assert.That(reuse.RestoredCount, Is.EqualTo(restored + 2), "the later hook runs in both restores");
             Assert.That(LayoutOf(world), Is.EqualTo(layout));
             Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
@@ -1195,10 +1211,12 @@ public sealed class AtmosSolverPipelineAddTests
                     $"This instance is this world's catalog instance of '{PipelineFireSolver.Name}'. Use " +
                     $"Add<{nameof(PipelineFireSolver)}>() to put it back."),
                 "a kept instance");
+
             Assert.That(
                 () => world.Solvers.Register("my-y", world.Solvers.Get<PipelineReuseSolver>()),
                 Throws.InvalidOperationException.With.Message.Contain(PipelineReuseSolver.Name),
                 "an active instance");
+
             Assert.That(IndexOf(world.Solvers.Steps, "my-x"), Is.EqualTo(-1));
             Assert.That(IndexOf(world.Solvers.Steps, "my-y"), Is.EqualTo(-1));
         });
@@ -1217,6 +1235,7 @@ public sealed class AtmosSolverPipelineAddTests
         Assert.That(
             () => world.Solvers.Register("tests/counter-again", solver),
             Throws.InvalidOperationException.With.Message.Contain("tests/counter"));
+
         Assert.That(IndexOf(world.Solvers.Steps, "tests/counter-again"), Is.EqualTo(-1));
     }
 
@@ -1226,8 +1245,7 @@ public sealed class AtmosSolverPipelineAddTests
         {
             Assert.That(
                 () => world.RestoreCheckpoint(checkpoint),
-                Throws.InvalidOperationException.With.Message.EqualTo(
-                    "The solver layout cannot change inside OnRestored."));
+                Throws.InvalidOperationException.With.Message.EqualTo("The solver layout cannot change inside OnRestored."));
         }
         finally
         {
@@ -1257,7 +1275,9 @@ public sealed class AtmosSolverPipelineAddTests
     {
         var config = new TestAtmosConfig();
         config.GasRegistry.AddGas(
-            TestGases.Create(PipelineFuelSolver.FuelName), diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
+            TestGases.Create(PipelineFuelSolver.FuelName),
+            diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
+
         return config;
     }
 
@@ -1295,13 +1315,14 @@ public sealed class AtmosSolverPipelineAddTests
 
     private sealed class HostDisposableSolver : IAtmosWorldSolver, IDisposable
     {
-        [NumosIgnore] public int DisposeCount { get; private set; }
-
-        public void Dispose() => DisposeCount++;
+        [NumosIgnore]
+        public int DisposeCount { get; private set; }
 
         public void Solve(AtmosWorldSolverContext context)
         {
         }
+
+        public void Dispose() => DisposeCount++;
     }
 }
 
@@ -1320,19 +1341,21 @@ public sealed class ConstructionProbeSolver : IAtmosWorldSolver, IDisposable
     public static readonly AtmosSolverDescriptor Descriptor =
         new(Name, typeof(ConstructionProbeSolver), static () => new ConstructionProbeSolver(), interval: 1);
 
-    [ThreadStatic] private static List<ConstructionProbeSolver>? _created;
+    [ThreadStatic]
+    private static List<ConstructionProbeSolver>? _created;
 
     public ConstructionProbeSolver() => Created.Add(this);
 
     public static List<ConstructionProbeSolver> Created => _created ??= [];
 
-    [NumosIgnore] public int DisposeCount { get; private set; }
-
-    public void Dispose() => DisposeCount++;
+    [NumosIgnore]
+    public int DisposeCount { get; private set; }
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    public void Dispose() => DisposeCount++;
 }
 
 /// <summary>
@@ -1346,7 +1369,8 @@ public sealed class ConstructionFailSolver : IAtmosWorldSolver
     public static readonly AtmosSolverDescriptor Descriptor =
         new(Name, typeof(ConstructionFailSolver), static () => new ConstructionFailSolver(), interval: 1);
 
-    [ThreadStatic] public static bool Armed;
+    [ThreadStatic]
+    public static bool Armed;
 
     public ConstructionFailSolver()
     {
@@ -1364,13 +1388,14 @@ public sealed partial class PipelineFireSolver : IAtmosWorldSolver, IDisposable
 {
     public const string Name = "numos-tests/pipeline/fire";
 
-    [NumosIgnore] public int DisposeCount { get; private set; }
-
-    public void Dispose() => DisposeCount++;
+    [NumosIgnore]
+    public int DisposeCount { get; private set; }
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    public void Dispose() => DisposeCount++;
 }
 
 /// <summary>
@@ -1396,19 +1421,21 @@ public sealed class PipelineQuietSolver : IAtmosWorldSolver
 public sealed partial class PipelineReuseSolver : IAtmosWorldSolver, IDisposable
 {
     public const string Name = "numos-tests/pipeline/reuse";
+    [NumosScratch]
+    public readonly List<int> Scratch = [];
+    [NumosIgnore]
+    public string? Note;
 
-    [NumosSerialize] public float Rate = 2f;
-    [NumosSerialize] public int Ticks;
-    [NumosScratch] public readonly List<int> Scratch = [];
-    [NumosIgnore] public string? Note;
-    [NumosIgnore] public int RestoredCount { get; private set; }
-    [NumosIgnore] public (int Ticks, int Scratch) SeenByOnRestored { get; private set; }
-    [NumosIgnore] public int DisposeCount { get; private set; }
-
-    [SolverCommand]
-    public partial void Bump(int amount);
-
-    public void Dispose() => DisposeCount++;
+    [NumosSerialize]
+    public float Rate = 2f;
+    [NumosSerialize]
+    public int Ticks;
+    [NumosIgnore]
+    public int RestoredCount { get; private set; }
+    [NumosIgnore]
+    public (int Ticks, int Scratch) SeenByOnRestored { get; private set; }
+    [NumosIgnore]
+    public int DisposeCount { get; private set; }
 
     public void OnRestored()
     {
@@ -1421,6 +1448,11 @@ public sealed partial class PipelineReuseSolver : IAtmosWorldSolver, IDisposable
         Ticks++;
         Scratch.Add(Ticks);
     }
+
+    public void Dispose() => DisposeCount++;
+
+    [SolverCommand]
+    public partial void Bump(int amount);
 
     private void ApplyBump(int amount)
     {
@@ -1436,9 +1468,12 @@ public sealed partial class PipelineCounterSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-tests/pipeline/counter";
 
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public float Total;
-    [NumosSerialize] public int Ticks { get; private set; }
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosSerialize]
+    public float Total;
+    [NumosSerialize]
+    public int Ticks { get; private set; }
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -1456,7 +1491,8 @@ public sealed partial class PipelineFuelSolver : IAtmosWorldSolver
     public const string Name = "numos-tests/pipeline/fuel";
     public const string FuelName = "numos-tests/late-gas";
 
-    [NumosSerialize] public GasProperties Fuel = TestGases.Create(FuelName);
+    [NumosSerialize]
+    public GasProperties Fuel = TestGases.Create(FuelName);
 
     public void Solve(AtmosWorldSolverContext context)
     {

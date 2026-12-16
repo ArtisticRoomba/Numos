@@ -238,32 +238,6 @@ public static class AtmosConfigEditor
         return EntryReset.Reset;
     }
 
-    /// <summary>
-    ///     Gets the outcome of <see cref="ResetEntry" />.
-    /// </summary>
-    internal enum EntryReset
-    {
-        /// <summary>
-        ///     The key has no registered members or default, and the entry stays.
-        /// </summary>
-        Unregistered,
-
-        /// <summary>
-        ///     Tools can edit every member, so the entry is gone.
-        /// </summary>
-        Removed,
-
-        /// <summary>
-        ///     The entry is a copy with the editable members at their defaults.
-        /// </summary>
-        Reset,
-
-        /// <summary>
-        ///     The editable members already held their defaults, and the entry stays.
-        /// </summary>
-        Unchanged,
-    }
-
     // The generator gives a member of a type built from data a copy function and never a writer, so CanWrite is
     // false on every member of a generated solver configuration.
     private static bool IsToolWritable(AtmosStateMember member) => member.CanWrite || member.WithValue is not null;
@@ -484,5 +458,31 @@ public static class AtmosConfigEditor
     {
         return descriptor.WithValue ??
                throw new InvalidOperationException($"'{descriptor.Name}' of the {owner} is read-only to tools.");
+    }
+
+    /// <summary>
+    ///     Gets the outcome of <see cref="ResetEntry" />.
+    /// </summary>
+    internal enum EntryReset
+    {
+        /// <summary>
+        ///     The key has no registered members or default, and the entry stays.
+        /// </summary>
+        Unregistered,
+
+        /// <summary>
+        ///     Tools can edit every member, so the entry is gone.
+        /// </summary>
+        Removed,
+
+        /// <summary>
+        ///     The entry is a copy with the editable members at their defaults.
+        /// </summary>
+        Reset,
+
+        /// <summary>
+        ///     The editable members already held their defaults, and the entry stays.
+        /// </summary>
+        Unchanged,
     }
 }

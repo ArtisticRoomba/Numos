@@ -16,6 +16,13 @@ namespace Numos.Workbench.Tests;
 [TestFixture]
 public sealed class SolverAssemblyLoaderTests
 {
+    [OneTimeSetUp]
+    public void LoadOnce()
+    {
+        _catalogHadSolverBefore = AtmosSolverCatalog.TryGet(SolverName, out _);
+        _first = new SolverAssemblyLoader().Load(AssemblyPath);
+    }
+
     private const string AssemblyName = "Numos.Tests.SolverAssembly";
     private const string SolverName = "numos-tests/loaded/solver";
     private const string ChunkFieldKey = "numos-tests/loaded/heat/Value";
@@ -27,13 +34,6 @@ public sealed class SolverAssemblyLoaderTests
     private static string Folder => Path.Combine(TestContext.CurrentContext.TestDirectory, "solver-assembly");
 
     private static string AssemblyPath => Path.Combine(Folder, AssemblyName + ".dll");
-
-    [OneTimeSetUp]
-    public void LoadOnce()
-    {
-        _catalogHadSolverBefore = AtmosSolverCatalog.TryGet(SolverName, out _);
-        _first = new SolverAssemblyLoader().Load(AssemblyPath);
-    }
 
     private static string CreateTemporaryFolder()
     {
@@ -64,11 +64,12 @@ public sealed class SolverAssemblyLoaderTests
             Assert.That(SimulationComponentCatalog.Keys, Does.Contain(ComponentKey));
             Assert.That(
                 _first.Describe(),
-                Is.EqualTo(new[]
-                {
-                    $"Loaded {AssemblyName} from '{Path.GetFullPath(AssemblyPath)}': solvers {SolverName}; " +
-                    $"chunk fields {ChunkFieldKey}; components {ComponentKey}."
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        $"Loaded {AssemblyName} from '{Path.GetFullPath(AssemblyPath)}': solvers {SolverName}; " +
+                        $"chunk fields {ChunkFieldKey}; components {ComponentKey}."
+                    }));
         });
     }
 

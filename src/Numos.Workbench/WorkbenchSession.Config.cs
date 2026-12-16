@@ -200,7 +200,7 @@ public sealed partial class WorkbenchSession
                 {
                     int added = c.GasRegistry.Count;
                     c.GasRegistry.Add(gas);
-                    foreach (GasComponentEntry entry in entries)
+                    foreach (var entry in entries)
                         c.GasRegistry.SetComponent(added, entry);
                 },
                 $"add {name}");
@@ -218,7 +218,7 @@ public sealed partial class WorkbenchSession
 
     private static string? FindRangeError(GasComponentEntry[] entries)
     {
-        foreach (GasComponentEntry entry in entries)
+        foreach (var entry in entries)
         {
             ArgumentNullException.ThrowIfNull(entry);
             foreach (var member in entry.Members)

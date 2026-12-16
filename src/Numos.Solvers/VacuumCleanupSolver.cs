@@ -34,21 +34,29 @@ namespace Numos.Solvers;
     Description = "Empties voxels below the vacuum threshold when every air neighbour is below it too.")]
 internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
 {
+    [NumosIgnore]
+    private int[] _activeAirCounts = [];
     // These arrays are scratch data for one simulation at a time. The solver keeps them between runs, so a run with no
     // larger counts allocates no memory. A run writes each entry before it reads it, so a restore can keep the arrays.
-    [NumosIgnore] private AtmosSolverChunk[] _covered = [];
-    [NumosIgnore] private int[] _due = [];
-    [NumosIgnore] private int[] _activeAirCounts = [];
-    [NumosIgnore] private int[] _offsets = [];
-    [NumosIgnore] private ushort[] _marked = [];
-    [NumosIgnore] private int[] _markedCounts = [];
+    [NumosIgnore]
+    private AtmosSolverChunk[] _covered = [];
+    [NumosIgnore]
+    private int[] _due = [];
+    [NumosScratch]
+    private bool _isSettled;
+    [NumosIgnore]
+    private ushort[] _marked = [];
+    [NumosIgnore]
+    private int[] _markedCounts = [];
+    [NumosIgnore]
+    private int[] _offsets = [];
 
     // The sleep revision at the start of the last run that found all chunks asleep. That run examined each chunk
     // with a changed stamp, so a later run with no awake chunk and the same revision has no chunk to examine. A
     // restore can change the coverage component, so a restore resets _isSettled, and the next run examines the
     // chunks again.
-    [NumosIgnore] private long _settledRevision;
-    [NumosScratch] private bool _isSettled;
+    [NumosIgnore]
+    private long _settledRevision;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -234,7 +242,8 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
             if (neighbor.IsWithin(dimensions))
             {
                 int neighborIndex = IndexOf(neighbor, dimensions);
-                if (TransportChunk.IsAirRoom(rooms[neighborIndex]) && pressures[neighborIndex] >= threshold &&
+                if (TransportChunk.IsAirRoom(rooms[neighborIndex]) &&
+                    pressures[neighborIndex] >= threshold &&
                     (!restricted ||
                      !VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxel], blockedFaces[neighborIndex], slot)))
                     return true;
@@ -247,7 +256,8 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
 
             Int3 otherDimensions = other.Dimensions;
             int otherIndex = IndexOf((neighbor + otherDimensions) % otherDimensions, otherDimensions);
-            if (TransportChunk.IsAirRoom(other.Classification[otherIndex]) && other.Pressure[otherIndex] >= threshold &&
+            if (TransportChunk.IsAirRoom(other.Classification[otherIndex]) &&
+                other.Pressure[otherIndex] >= threshold &&
                 ((!restricted && !other.HasRestrictedFaces) ||
                  !VoxelFaceDirections.IsFaceBlocked(chunk.BlockedFaces[voxel], other.BlockedFaces[otherIndex], slot)))
                 return true;
@@ -326,5 +336,6 @@ public partial struct VacuumCleanupCoverage
     /// <summary>
     ///     The chunk's <see cref="AtmosSolverChunk.SleepStamp" /> when the stage last examined it while it was asleep.
     /// </summary>
-    [NumosSerialize, PerChunk] public int SleepStamp;
+    [NumosSerialize, PerChunk]
+    public int SleepStamp;
 }

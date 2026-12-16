@@ -55,6 +55,12 @@ internal readonly struct EulerSpeciesPass
 internal static class EulerSpeciesKernel
 {
     /// <summary>
+    ///     Whether <see cref="EdgeFluxRow" /> handles the chunk-boundary rows. Tests clear it to compare against the
+    ///     scalar fix-up loop.
+    /// </summary>
+    internal static bool EdgeRowsEnabled = Vector.IsHardwareAccelerated;
+
+    /// <summary>
     ///     Computes the species flux of a run of interior faces whose upwind cell is the lower or the upper cell.
     /// </summary>
     /// <param name="rate">The per-face species rates.</param>
@@ -115,12 +121,6 @@ internal static class EulerSpeciesKernel
     }
 
     /// <summary>
-    ///     Whether <see cref="EdgeFluxRow" /> handles the chunk-boundary rows. Tests clear it to compare against the
-    ///     scalar fix-up loop.
-    /// </summary>
-    internal static bool EdgeRowsEnabled = Vector.IsHardwareAccelerated;
-
-    /// <summary>
     ///     Computes the species flux of the faces between a chunk-boundary row and the facing row of the active
     ///     neighbour chunk.
     /// </summary>
@@ -154,10 +154,12 @@ internal static class EulerSpeciesKernel
             Vector<Mole> self = Load(source, selfFirst + start);
             Vector<Mole> neighbor =
                 neighborSource == null ? Vector<float>.Zero : Load(neighborSource, neighborFirst + start);
+
             var mask = Load(upperMask, firstFace + start);
             Vector<Mole> upwind = lowerBoundary
                 ? Vector.ConditionalSelect(mask, self, neighbor)
                 : Vector.ConditionalSelect(mask, neighbor, self);
+
             (Load(rate, firstFace + start) * upwind).StoreAt(flux, firstFace + start);
             if (start + width >= length)
                 return;
@@ -296,8 +298,7 @@ internal static class EulerSpeciesKernel
         {
             for (int gas = 0; gas < gasCount; gas++)
             {
-                UpdateCell(
-                    in passes[gas], firstVoxel + i, firstCell + i, firstBehind + i, firstAhead + i, ref negatives);
+                UpdateCell(in passes[gas], firstVoxel + i, firstCell + i, firstBehind + i, firstAhead + i, ref negatives);
             }
         }
     }

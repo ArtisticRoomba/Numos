@@ -1,3 +1,4 @@
+using System.Numerics;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
@@ -15,10 +16,10 @@ public class EulerMomentumTests
     public void GetVelocity_DividesStoredMomentumByCurrentGasMass()
     {
         var config = new AtmosConfig
-        {
-            ReferenceMolarMass = 0.01f,
-            GasRegistry = [TestGases.Create("Light", molarMass: 0.002f), TestGases.Create("Unset")]
-        }
+            {
+                ReferenceMolarMass = 0.01f,
+                GasRegistry = [TestGases.Create("Light", 0.002f), TestGases.Create("Unset")]
+            }
             .WithTransport(0, NumosGasComponents.DefaultDiffusionCoefficient)
             .WithTransport(1, NumosGasComponents.DefaultDiffusionCoefficient);
 
@@ -36,7 +37,7 @@ public class EulerMomentumTests
             Assert.That(velocity.X, Is.EqualTo(2f).Within(1e-4f));
             Assert.That(velocity.Y, Is.EqualTo(-0.5f).Within(1e-4f));
             Assert.That(velocity.Z, Is.Zero);
-            Assert.That(EulerMomentum.GetVelocity(simulation, chunk, 1), Is.EqualTo(System.Numerics.Vector3.Zero));
+            Assert.That(EulerMomentum.GetVelocity(simulation, chunk, 1), Is.EqualTo(Vector3.Zero));
             Assert.That(() => EulerMomentum.GetVelocity(simulation, chunk, 2), Throws.TypeOf<ArgumentOutOfRangeException>());
         });
 
@@ -46,8 +47,10 @@ public class EulerMomentumTests
 
         Assert.That(
             simulation.TryGetChunkSnapshot(
-                chunk, default, AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays,
-                out AtmosChunkSnapshot snapshot),
+                chunk,
+                default,
+                AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays,
+                out var snapshot),
             Is.True);
 
         float[] x = new float[2];
@@ -59,8 +62,10 @@ public class EulerMomentumTests
             Assert.That(x[0], Is.EqualTo(EulerMomentum.GetVelocity(simulation, chunk, 0).X));
             Assert.That(x[1], Is.Zero);
             Assert.That(
-                EulerMomentum.TryGetVelocity(in snapshot, simulation.Config, x, y, z), Is.True,
+                EulerMomentum.TryGetVelocity(in snapshot, simulation.Config, x, y, z),
+                Is.True,
                 "the captured configuration gives the same molar masses");
+
             Assert.That(x[0], Is.EqualTo(EulerMomentum.GetVelocity(simulation, chunk, 0).X));
         });
     }
@@ -70,7 +75,7 @@ public class EulerMomentumTests
     {
         var config = EulerSetup.CreateConfig();
         using var simulation = EulerSetup.CreateSimulation(config, 2, 1, 1, out var chunk);
-        simulation.TryGetChunkSnapshot(chunk, default, AtmosChunkSnapshotFields.Gases, out AtmosChunkSnapshot snapshot);
+        simulation.TryGetChunkSnapshot(chunk, default, AtmosChunkSnapshotFields.Gases, out var snapshot);
         float[] values = new float[2];
 
         Assert.That(EulerMomentum.TryGetVelocity(in snapshot, config, values, values, values), Is.False);
@@ -81,9 +86,9 @@ public class EulerMomentumTests
     public void TryGetVelocity_IgnoresNonFiniteMolesLikeTheDensity()
     {
         var config = new AtmosConfig
-        {
-            GasRegistry = [TestGases.Create("Light", molarMass: 0.002f), TestGases.Create("Heavy", molarMass: 0.04f)]
-        }
+            {
+                GasRegistry = [TestGases.Create("Light", 0.002f), TestGases.Create("Heavy", 0.04f)]
+            }
             .WithTransport(0, NumosGasComponents.DefaultDiffusionCoefficient)
             .WithTransport(1, NumosGasComponents.DefaultDiffusionCoefficient);
 
@@ -96,8 +101,10 @@ public class EulerMomentumTests
         EulerSetup.SetMomentum(simulation, chunk, 1, 1f, 0f, 0f);
         Assert.That(
             simulation.TryGetChunkSnapshot(
-                chunk, default, AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays,
-                out AtmosChunkSnapshot snapshot),
+                chunk,
+                default,
+                AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays,
+                out var snapshot),
             Is.True);
 
         // Voxel 0 holds NaN of the second gas and voxel 1 holds +Inf of it. Neither adds mass.
@@ -117,7 +124,7 @@ public class EulerMomentumTests
             for (int voxel = 0; voxel < 2; voxel++)
             {
                 float mass = 0f;
-                foreach (GasSnapshot gas in snapshot.Gases)
+                foreach (var gas in snapshot.Gases)
                 {
                     float moles = gas.Moles[voxel];
                     if (float.IsFinite(moles) && moles > 0f)
@@ -146,8 +153,8 @@ public class EulerMomentumTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(EulerSetup.Momentum(simulation, chunk, 0), Is.EqualTo(System.Numerics.Vector3.Zero));
-            Assert.That(EulerSetup.Momentum(simulation, chunk, 1), Is.EqualTo(new System.Numerics.Vector3(1f, 2f, 3f)));
+            Assert.That(EulerSetup.Momentum(simulation, chunk, 0), Is.EqualTo(Vector3.Zero));
+            Assert.That(EulerSetup.Momentum(simulation, chunk, 1), Is.EqualTo(new Vector3(1f, 2f, 3f)));
         });
     }
 
@@ -165,7 +172,7 @@ public class EulerMomentumTests
         simulation.Tick();
 
         var snapshot = simulation.GetChunkSnapshot(chunk);
-        var momentum = snapshot.Momentum();
+        (float[] X, float[] Y, float[] Z) momentum = snapshot.Momentum();
         Assert.Multiple(() =>
         {
             Assert.That(momentum.X, Is.All.Zero, "uniform gas at rest stays at rest");

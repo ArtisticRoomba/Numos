@@ -68,7 +68,7 @@ internal static class ThermalDiffusionSolver
         {
             int boundaryCount;
             int activeAirCount = grid.ActiveAirIndices.Length;
-            AtmosChunkWriter writer = chunk.BeginWrite([]);
+            var writer = chunk.BeginWrite([]);
             if (awakeChunkCount < AtmosParallel.WorkerCount)
             {
                 boundaryCount = DetectBoundaries(in grid, boundaryEvents);

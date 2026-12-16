@@ -1,7 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 
@@ -134,9 +133,18 @@ public sealed class OccupiedVolumeStorageTests
                 kernel.SetChunkBoundaryClassification(Int3.Zero, VoxelClassification.RoomSolid);
                 break;
             default:
-                kernel.EditVoxelBox(new EditVoxelBoxOperation(
-                    Int3.Zero, new Int3(0, Size - 1, Size - 1), AtmosVoxelBoxParts.Classification,
-                    VoxelClassification.RoomSolid, VoxelFaces.None, 0f, 0f, 0f, []));
+                kernel.EditVoxelBox(
+                    new EditVoxelBoxOperation(
+                        Int3.Zero,
+                        new Int3(0, Size - 1, Size - 1),
+                        AtmosVoxelBoxParts.Classification,
+                        VoxelClassification.RoomSolid,
+                        VoxelFaces.None,
+                        0f,
+                        0f,
+                        0f,
+                        []));
+
                 break;
         }
 

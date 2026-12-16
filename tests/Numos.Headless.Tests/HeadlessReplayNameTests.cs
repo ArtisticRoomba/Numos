@@ -5,8 +5,6 @@ namespace Numos.Headless.Tests;
 [TestFixture]
 public sealed class HeadlessReplayNameTests
 {
-    private string _directory = null!;
-
     [SetUp]
     public void SetUp()
     {
@@ -19,6 +17,8 @@ public sealed class HeadlessReplayNameTests
     {
         Directory.Delete(_directory, true);
     }
+
+    private string _directory = null!;
 
     [Test]
     public async Task SimulationName_SurvivesSaveReplayAndLoadReplay()

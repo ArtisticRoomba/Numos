@@ -114,7 +114,7 @@ public partial class SimulationViewer
         ImGuiExtensions.QuestionTooltip(Locale.GetString("chunk-faces-tooltip"));
 
         ImGui.BeginDisabled(inspecting);
-        if (DrawPermeabilityDraft("chunk-permeability", ref draft.ToolPermeability, NumericInputWidth, wrap: true))
+        if (DrawPermeabilityDraft("chunk-permeability", ref draft.ToolPermeability, NumericInputWidth, true))
             _document.ChunkFeedback = null;
 
         if (ImGui.Button(Locale.GetString("fill-chunk-permeability")))
@@ -133,7 +133,7 @@ public partial class SimulationViewer
     /// <returns><see langword="true" /> when the draft changed.</returns>
     private static bool DrawChunkFacesDraft(ref VoxelFaces faces)
     {
-        bool changed = VoxelFacePicker.DrawNet("chunk-faces", ref faces, mode: null);
+        bool changed = VoxelFacePicker.DrawNet("chunk-faces", ref faces, null);
         var style = ImGui.GetStyle();
         float column = 0f;
         foreach (string key in (ReadOnlySpan<string>)["faces-all", "faces-none", "faces-invert"])
@@ -233,9 +233,10 @@ public partial class SimulationViewer
                 string text = success(edited);
                 if (applied.SolidOrVoidVoxelsSkipped > 0)
                 {
-                    text += " " + Locale.GetString(
-                        "face-edit-solid-or-void-skipped",
-                        ("skipped", applied.SolidOrVoidVoxelsSkipped));
+                    text += " " +
+                            Locale.GetString(
+                                "face-edit-solid-or-void-skipped",
+                                ("skipped", applied.SolidOrVoidVoxelsSkipped));
                 }
 
                 _document.ChunkFeedback = new FeedbackMessage(text, false);

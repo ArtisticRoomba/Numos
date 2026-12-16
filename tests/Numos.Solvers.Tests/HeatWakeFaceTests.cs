@@ -58,7 +58,10 @@ public sealed class HeatWakeFaceTests
     /// </summary>
     private static bool EulerReference(int room, float pressure, int otherRoom, float otherPressure, float delta)
     {
-        return room != Solid && room != Void && otherRoom != Solid && otherRoom != Void &&
+        return room != Solid &&
+               room != Void &&
+               otherRoom != Solid &&
+               otherRoom != Void &&
                (MathF.Abs(0f) > 0f || MathF.Abs(pressure - otherPressure) > delta);
     }
 
@@ -215,7 +218,10 @@ public sealed class HeatWakeFaceTests
         const int height = 4;
         const int depth = 2;
         var world = new AtmosWorld(
-            new TestAtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 1e6f }), NumosLayouts.Get(model), tickRate);
+            new TestAtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 1e6f }),
+            NumosLayouts.Get(model),
+            tickRate);
+
         using var _ = world;
         string transport = model == AtmosTransportModel.Euler ? NumosStages.EulerFlow : NumosStages.Advection;
         foreach (var step in world.Solvers.Steps)
@@ -329,8 +335,10 @@ public sealed class HeatWakeFaceTests
     {
         for (; ulps > 0; ulps--)
             value = MathF.BitIncrement(value);
+
         for (; ulps < 0; ulps++)
             value = MathF.BitDecrement(value);
+
         return value;
     }
 
@@ -361,8 +369,11 @@ public sealed class HeatWakeFaceTests
                     faces[(first + lane) % faces.Count];
 
             Vector<int> wakes = test.Wakes(
-                new Vector<int>(rooms), new Vector<float>(pressures), new Vector<int>(otherRooms),
+                new Vector<int>(rooms),
+                new Vector<float>(pressures),
+                new Vector<int>(otherRooms),
                 new Vector<float>(otherPressures));
+
             for (int lane = 0; lane < width; lane++)
             {
                 bool expected = reference(rooms[lane], pressures[lane], otherRooms[lane], otherPressures[lane]);
@@ -381,19 +392,27 @@ public sealed class HeatWakeFaceTests
     private static void AssertScanMatches(
         AdvectionSolver.HeatWakeTest legacy, EulerHeatWakeTest euler, int[] rooms, float[] pressures, Int3 dimensions)
     {
-        Assert.That(HeatWake.HasWakingFace(rooms, pressures, dimensions, legacy),
+        Assert.That(
+            HeatWake.HasWakingFace(rooms, pressures, dimensions, legacy),
             Is.EqualTo(ReferenceScan(rooms, pressures, dimensions, (r, p, o, q) => LegacyReference(r, p, o, q, 3.5f))),
             "legacy");
-        Assert.That(HeatWake.HasWakingFace(rooms, pressures, dimensions, euler),
+
+        Assert.That(
+            HeatWake.HasWakingFace(rooms, pressures, dimensions, euler),
             Is.EqualTo(ReferenceScan(rooms, pressures, dimensions, (r, p, o, q) => EulerReference(r, p, o, q, 50f))),
             "euler");
 
         // With no mask set, the scan for chunks with restricted faces must agree with the vector scan.
         var open = new VoxelFaces[rooms.Length];
-        Assert.That(HeatWake.HasWakingOpenFace(rooms, pressures, open, dimensions, legacy),
-            Is.EqualTo(HeatWake.HasWakingFace(rooms, pressures, dimensions, legacy)), "legacy, restricted scan");
-        Assert.That(HeatWake.HasWakingOpenFace(rooms, pressures, open, dimensions, euler),
-            Is.EqualTo(HeatWake.HasWakingFace(rooms, pressures, dimensions, euler)), "euler, restricted scan");
+        Assert.That(
+            HeatWake.HasWakingOpenFace(rooms, pressures, open, dimensions, legacy),
+            Is.EqualTo(HeatWake.HasWakingFace(rooms, pressures, dimensions, legacy)),
+            "legacy, restricted scan");
+
+        Assert.That(
+            HeatWake.HasWakingOpenFace(rooms, pressures, open, dimensions, euler),
+            Is.EqualTo(HeatWake.HasWakingFace(rooms, pressures, dimensions, euler)),
+            "euler, restricted scan");
     }
 
     /// <summary>

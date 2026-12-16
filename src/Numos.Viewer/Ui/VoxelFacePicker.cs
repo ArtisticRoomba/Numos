@@ -17,6 +17,32 @@ namespace Numos.Viewer.Ui;
 internal static class VoxelFacePicker
 {
     /// <summary>
+    ///     How <see cref="DrawFaceState" /> shows one face.
+    /// </summary>
+    public enum FaceStateLook
+    {
+        /// <summary>
+        ///     The face is open air, or its factor is not known.
+        /// </summary>
+        Open,
+
+        /// <summary>
+        ///     The factor is above 0 and below 1.
+        /// </summary>
+        PartOpen,
+
+        /// <summary>
+        ///     The voxel does not block the face, but the factor is 0. The neighbour blocks it or is not air.
+        /// </summary>
+        BlockedByNeighbour,
+
+        /// <summary>
+        ///     The voxel's own mask blocks the face.
+        /// </summary>
+        Blocked
+    }
+
+    /// <summary>
     ///     The net width in cells.
     /// </summary>
     public const int Columns = 4;
@@ -25,12 +51,6 @@ internal static class VoxelFacePicker
     ///     The net height in cells.
     /// </summary>
     public const int Rows = 3;
-
-    /// <summary>
-    ///     The six faces in slot order (<see cref="VoxelFaceLabels.Faces" />), each with its cell in the net. Column and
-    ///     row count from the top left, from 0.
-    /// </summary>
-    public static IReadOnlyList<(VoxelFaces Face, string Label, int Column, int Row)> Net { get; } = BuildNet();
 
     // Tab order follows submission order, so the cells go in reading order. Arrow keys use cell positions.
     private static readonly int[] ReadingOrder = BuildReadingOrder();
@@ -43,6 +63,12 @@ internal static class VoxelFacePicker
     // The net that a mouse press started a drag on, and the value the drag paints. Only one drag runs at a time, so
     // one field serves every net.
     private static (uint NetId, bool Value)? s_drag;
+
+    /// <summary>
+    ///     The six faces in slot order (<see cref="VoxelFaceLabels.Faces" />), each with its cell in the net. Column and
+    ///     row count from the top left, from 0.
+    /// </summary>
+    public static IReadOnlyList<(VoxelFaces Face, string Label, int Column, int Row)> Net { get; } = BuildNet();
 
     /// <summary>
     ///     Returns the faces that <paramref name="faces" /> does not have, within <see cref="VoxelFaces.All" />.
@@ -115,6 +141,7 @@ internal static class VoxelFacePicker
             unblock ? VoxelFaces.None : faces,
             outlined: unblock ? faces : VoxelFaces.None,
             borders: false);
+
         ImGuiExtensions.ItemTooltip(Locale.GetString("blocked-faces"));
 
         ImGui.SameLine();
@@ -184,8 +211,10 @@ internal static class VoxelFacePicker
                 if (ImGui.IsMouseDown(ImGuiMouseButton.Left))
                     s_drag = (netId, !marked);
             }
-            else if (s_drag is { } drag && drag.NetId == netId && drag.Value != marked
-                     && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
+            else if (s_drag is { } drag &&
+                     drag.NetId == netId &&
+                     drag.Value != marked &&
+                     ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem))
             {
                 paint = drag.Value;
             }
@@ -336,32 +365,6 @@ internal static class VoxelFacePicker
     }
 
     /// <summary>
-    ///     How <see cref="DrawFaceState" /> shows one face.
-    /// </summary>
-    public enum FaceStateLook
-    {
-        /// <summary>
-        ///     The face is open air, or its factor is not known.
-        /// </summary>
-        Open,
-
-        /// <summary>
-        ///     The factor is above 0 and below 1.
-        /// </summary>
-        PartOpen,
-
-        /// <summary>
-        ///     The voxel does not block the face, but the factor is 0. The neighbour blocks it or is not air.
-        /// </summary>
-        BlockedByNeighbour,
-
-        /// <summary>
-        ///     The voxel's own mask blocks the face.
-        /// </summary>
-        Blocked
-    }
-
-    /// <summary>
     ///     Classifies one face for <see cref="DrawFaceState" />.
     /// </summary>
     /// <param name="ownBlocked">Whether the voxel's own mask blocks the face.</param>
@@ -502,6 +505,7 @@ internal static class VoxelFacePicker
     {
         BlockedFacesEditMode[] modes =
             [BlockedFacesEditMode.Set, BlockedFacesEditMode.Block, BlockedFacesEditMode.Unblock];
+
         float padding = ImGui.GetStyle().FramePadding.X;
         float netWidth = Columns * CellSize() + (Columns - 1) * CellGap(Scale());
 
@@ -555,14 +559,6 @@ internal static class VoxelFacePicker
             BlockedFacesEditMode.Unblock => Locale.GetString("faces-mode-unblock-tooltip"),
             _ => Locale.GetString("faces-mode-set-tooltip")
         };
-    }
-
-    private enum CellLook
-    {
-        Open,
-        Blocked,
-        LeftAsIs,
-        Cleared
     }
 
     private static CellLook GetLook(bool marked, BlockedFacesEditMode mode)
@@ -820,5 +816,13 @@ internal static class VoxelFacePicker
             .OrderBy(slot => Net[slot].Row)
             .ThenBy(slot => Net[slot].Column)
             .ToArray();
+    }
+
+    private enum CellLook
+    {
+        Open,
+        Blocked,
+        LeftAsIs,
+        Cleared
     }
 }

@@ -2,7 +2,6 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -33,6 +32,7 @@ public sealed class GasVolumeApiTests
             4,
             4,
             1);
+
         chunk = SimSetup.CreateOpenChunk(simulation, default);
         if (fill)
         {
@@ -64,7 +64,7 @@ public sealed class GasVolumeApiTests
     /// </summary>
     private static void InTick(AtmosSimulation simulation, AtmosChunkHandle handle, Action<AtmosSolverChunk> action)
     {
-        AtmosWorld world = simulation.World;
+        var world = simulation.World;
         foreach (var step in world.Solvers.Steps.ToArray())
             world.Solvers.SetEnabled(step.Name, false);
 
@@ -74,7 +74,7 @@ public sealed class GasVolumeApiTests
             stage,
             context =>
             {
-                if (ran || !context.Chunks(simulation).TryGet(handle, out AtmosSolverChunk chunk))
+                if (ran || !context.Chunks(simulation).TryGet(handle, out var chunk))
                     return;
 
                 ran = true;
@@ -281,16 +281,17 @@ public sealed class GasVolumeApiTests
         simulation.ChangeVoxelGasVolume(chunk, 1, 1, 0, 0.5f, GasVolumeMode.Compress);
         simulation.ResetVoxelGasVolume(chunk, Voxel, GasVolumeMode.Displace);
 
-        var operations = Unwrap(simulation.World.StopRecording());
+        AtmosOperation[] operations = Unwrap(simulation.World.StopRecording());
         float floorHost = V - 0f - simulation.Config.VoxelVolume * simulation.Config.MinimumGasVolumeFraction;
         Assert.That(
             operations,
-            Is.EqualTo(new AtmosOperation[]
-            {
-                new SetVoxelOccupiedVolumeOperation(default, Voxel, V, GasVolumeMode.Delete),
-                new SetVoxelOccupiedVolumeOperation(default, Voxel, floorHost - 0.5f, GasVolumeMode.Compress),
-                new SetVoxelOccupiedVolumeOperation(default, Voxel, 0f, GasVolumeMode.Displace)
-            }));
+            Is.EqualTo(
+                new AtmosOperation[]
+                {
+                    new SetVoxelOccupiedVolumeOperation(default, Voxel, V, GasVolumeMode.Delete),
+                    new SetVoxelOccupiedVolumeOperation(default, Voxel, floorHost - 0.5f, GasVolumeMode.Compress),
+                    new SetVoxelOccupiedVolumeOperation(default, Voxel, 0f, GasVolumeMode.Displace)
+                }));
     }
 
     // The tank is placed under Delete, so both voxels start at the same state. The entered voxel gives half its gas to
@@ -334,7 +335,7 @@ public sealed class GasVolumeApiTests
         simulation.MoveVoxelOccupiedVolume(chunk, 4, chunk, Voxel, 1f);
         float moved = simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 6, 10f);
 
-        var operations = Unwrap(simulation.World.StopRecording());
+        AtmosOperation[] operations = Unwrap(simulation.World.StopRecording());
         Assert.Multiple(() =>
         {
             Assert.That(moved, Is.EqualTo(V / 2f));
@@ -359,13 +360,11 @@ public sealed class GasVolumeApiTests
             Assert.Throws<InvalidOperationException>(() => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 0, 1f));
             Assert.Throws<InvalidOperationException>(() => simulation.MoveVoxelOccupiedVolume(chunk, 1, chunk, 6, 1f));
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 6, -1f));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 6, float.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 6, float.NaN));
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 16, 1f));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => simulation.MoveVoxelOccupiedVolume(chunk, 1, 1, 0, chunk, 4, 1, 0, 1f));
-            Assert.Throws<KeyNotFoundException>(
-                () => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, new AtmosChunkHandle(Int3.PosX), 6, 1f));
+            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.MoveVoxelOccupiedVolume(chunk, 1, 1, 0, chunk, 4, 1, 0, 1f));
+            Assert.Throws<KeyNotFoundException>(() =>
+                simulation.MoveVoxelOccupiedVolume(chunk, Voxel, new AtmosChunkHandle(Int3.PosX), 6, 1f));
         });
 
         var recording = simulation.World.StopRecording();
@@ -391,17 +390,31 @@ public sealed class GasVolumeApiTests
             Assert.Throws<InvalidOperationException>(() => simulation.SetVoxelGasVolume(chunk, 0, 1f, GasVolumeMode.Delete));
             Assert.Throws<InvalidOperationException>(() => simulation.ChangeVoxelGasVolume(chunk, 1, -1f, GasVolumeMode.Compress));
             Assert.Throws<InvalidOperationException>(() => simulation.ResetVoxelGasVolume(chunk, 1, 0, 0, GasVolumeMode.Displace));
-            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelGasVolume(chunk, Voxel, float.NaN, GasVolumeMode.Delete));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => simulation.SetVoxelGasVolume(chunk, Voxel, float.NegativeInfinity, GasVolumeMode.Delete));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => simulation.ChangeVoxelGasVolume(chunk, 1, 1, 0, float.PositiveInfinity, GasVolumeMode.Compress));
+            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelGasVolume(
+                chunk,
+                Voxel,
+                float.NaN,
+                GasVolumeMode.Delete));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelGasVolume(
+                chunk,
+                Voxel,
+                float.NegativeInfinity,
+                GasVolumeMode.Delete));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.ChangeVoxelGasVolume(
+                chunk,
+                1,
+                1,
+                0,
+                float.PositiveInfinity,
+                GasVolumeMode.Compress));
+
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelGasVolume(chunk, Voxel, 1f, undefined));
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.ChangeVoxelGasVolume(chunk, Voxel, -1f, undefined));
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.ResetVoxelGasVolume(chunk, Voxel, undefined));
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelGasVolume(chunk, 16, 1f, GasVolumeMode.Delete));
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => simulation.SetVoxelGasVolume(chunk, 0, 4, 0, 1f, GasVolumeMode.Delete));
+            Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelGasVolume(chunk, 0, 4, 0, 1f, GasVolumeMode.Delete));
         });
 
         var recording = simulation.World.StopRecording();
@@ -419,26 +432,29 @@ public sealed class GasVolumeApiTests
         using var simulation = CreateSimulation(out var chunk);
         var thrown = new List<Type>();
 
-        InTick(simulation, chunk, _ =>
-        {
-            foreach (var call in new Action[]
-                     {
-                         () => simulation.SetVoxelGasVolume(chunk, Voxel, 1f, GasVolumeMode.Compress),
-                         () => simulation.ChangeVoxelGasVolume(chunk, 1, 1, 0, -1f, GasVolumeMode.Displace),
-                         () => simulation.ResetVoxelGasVolume(chunk, Voxel, GasVolumeMode.Delete),
-                         () => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 6, 0f)
-                     })
+        InTick(
+            simulation,
+            chunk,
+            _ =>
             {
-                try
+                foreach (var call in new Action[]
+                         {
+                             () => simulation.SetVoxelGasVolume(chunk, Voxel, 1f, GasVolumeMode.Compress),
+                             () => simulation.ChangeVoxelGasVolume(chunk, 1, 1, 0, -1f, GasVolumeMode.Displace),
+                             () => simulation.ResetVoxelGasVolume(chunk, Voxel, GasVolumeMode.Delete),
+                             () => simulation.MoveVoxelOccupiedVolume(chunk, Voxel, chunk, 6, 0f)
+                         })
                 {
-                    call();
+                    try
+                    {
+                        call();
+                    }
+                    catch (Exception exception)
+                    {
+                        thrown.Add(exception.GetType());
+                    }
                 }
-                catch (Exception exception)
-                {
-                    thrown.Add(exception.GetType());
-                }
-            }
-        });
+            });
 
         Assert.Multiple(() =>
         {
@@ -459,19 +475,26 @@ public sealed class GasVolumeApiTests
         bool openGate = true;
         bool occupiedGate = false;
 
-        InTick(simulation, chunk, solverChunk =>
-        {
-            openGate = solverChunk.HasOccupiedVolume;
-            openVolumes = solverChunk.GasVolume.ToArray();
-            openCoefficients = solverChunk.PressurePerMoleKelvin.ToArray();
-        });
+        InTick(
+            simulation,
+            chunk,
+            solverChunk =>
+            {
+                openGate = solverChunk.HasOccupiedVolume;
+                openVolumes = solverChunk.GasVolume.ToArray();
+                openCoefficients = solverChunk.PressurePerMoleKelvin.ToArray();
+            });
+
         simulation.SetVoxelGasVolume(chunk, Voxel, V / 2f, GasVolumeMode.Compress);
-        InTick(simulation, chunk, solverChunk =>
-        {
-            occupiedGate = solverChunk.HasOccupiedVolume;
-            occupiedVolumes = solverChunk.GasVolume.ToArray();
-            occupiedCoefficients = solverChunk.PressurePerMoleKelvin.ToArray();
-        });
+        InTick(
+            simulation,
+            chunk,
+            solverChunk =>
+            {
+                occupiedGate = solverChunk.HasOccupiedVolume;
+                occupiedVolumes = solverChunk.GasVolume.ToArray();
+                occupiedCoefficients = solverChunk.PressurePerMoleKelvin.ToArray();
+            });
 
         float[] expectedVolumes = Enumerable.Repeat(V, 16).ToArray();
         float[] expectedCoefficients = Enumerable.Repeat(coefficient, 16).ToArray();

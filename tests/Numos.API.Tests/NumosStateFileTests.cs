@@ -1,8 +1,8 @@
 using Numos.CoreSim;
-using Numos.Solvers.GasReactions;
 using Numos.CoreSim.State;
 using Numos.Serialization;
 using Numos.Serialization.FileSystem;
+using Numos.Solvers.GasReactions;
 using static Numos.API.Tests.SolverConfigurationArchiveTests;
 
 namespace Numos.API.Tests;
@@ -51,7 +51,9 @@ public sealed partial class NumosStateFileTests
 
             stream.Position = 0;
             Assert.That(
-                () => NumosStateSerializer.Read<GasReactionConfig>(new MemoryStream(stream.ToArray()[..^1]), new GasRegistry { Air, Fuel }),
+                () => NumosStateSerializer.Read<GasReactionConfig>(
+                    new MemoryStream(stream.ToArray()[..^1]),
+                    new GasRegistry { Air, Fuel }),
                 Throws.TypeOf<InvalidDataException>());
 
             Assert.That(() => NumosStateSerializer.Write(new MemoryStream(), new Unkeyed(1f)), Throws.InvalidOperationException);
@@ -91,11 +93,14 @@ public sealed partial class NumosStateFileTests
         {
             Assert.That(
                 () => NumosStateSerializer.Read<GasHolder>(
-                    new MemoryStream(bytes), options: new NumosReplayReadOptions { GasComponents = null! }),
+                    new MemoryStream(bytes),
+                    options: new NumosReplayReadOptions { GasComponents = null! }),
                 Throws.TypeOf<ArgumentNullException>());
+
             Assert.That(
                 () => NumosStateSerializer.Read<GasHolder>(
-                    new MemoryStream(bytes), options: new NumosReplayReadOptions { SolverConfigurations = null! }),
+                    new MemoryStream(bytes),
+                    options: new NumosReplayReadOptions { SolverConfigurations = null! }),
                 Throws.TypeOf<ArgumentNullException>());
         });
     }
@@ -131,7 +136,8 @@ public sealed partial class NumosStateFileTests
     {
         public string Key => "tests/gas-holder";
 
-        [NumosSerialize] public GasRegistry Gases { get; } = gases;
+        [NumosSerialize]
+        public GasRegistry Gases { get; } = gases;
     }
 
     // Not a solver configuration and no Key, so there's nothing to check a standalone file against.

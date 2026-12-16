@@ -1,7 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 
@@ -91,12 +90,16 @@ public sealed class BlockedFacesTests
         {
             Assert.Throws<InvalidOperationException>(() =>
                 kernel.SetVoxelBlockedFaces(Int3.Zero, 0, 0, 0, VoxelFaces.PosX));
+
             Assert.Throws<InvalidOperationException>(() =>
                 kernel.SetVoxelBlockedFaces(Int3.Zero, 1, 0, 0, VoxelFaces.PosX));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.SetVoxelBlockedFaces(Int3.Zero, 2, 0, 0, (VoxelFaces)0b0100_0000));
+
             Assert.Throws<ArgumentException>(() =>
                 kernel.EditVoxelBox(FacesBox(Int3.Zero, Int3.Zero, (VoxelFaces)0b1000_0000)));
+
             Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
             Assert.That(AwakeChunks(kernel), Is.Empty);
         });
@@ -185,9 +188,18 @@ public sealed class BlockedFacesTests
                 kernel.SetChunkBoundaryClassification(Int3.Zero, VoxelClassification.RoomSolid);
                 break;
             default:
-                kernel.EditVoxelBox(new EditVoxelBoxOperation(
-                    Int3.Zero, new Int3(0, Size - 1, Size - 1), AtmosVoxelBoxParts.Classification,
-                    VoxelClassification.RoomSolid, VoxelFaces.None, 0f, 0f, 0f, []));
+                kernel.EditVoxelBox(
+                    new EditVoxelBoxOperation(
+                        Int3.Zero,
+                        new Int3(0, Size - 1, Size - 1),
+                        AtmosVoxelBoxParts.Classification,
+                        VoxelClassification.RoomSolid,
+                        VoxelFaces.None,
+                        0f,
+                        0f,
+                        0f,
+                        []));
+
                 break;
         }
 
@@ -198,6 +210,7 @@ public sealed class BlockedFacesTests
             Assert.That(
                 chunk.BlockedFaces[chunk.GetIndex(1, 1, 1)],
                 Is.EqualTo(interiorSurvives ? VoxelFaces.PosY : VoxelFaces.None));
+
             Assert.That(chunk.RestrictedVoxelCount, Is.EqualTo(interiorSurvives ? 1 : 0));
             Assert.DoesNotThrow(() => AtmosChunkCheckpoint.Capture(chunk).Materialize().Release());
         });
@@ -230,16 +243,17 @@ public sealed class BlockedFacesTests
         kernel.SetVoxelClassification(Int3.Zero, 2, 0, 0, VoxelClassification.RoomVoid);
 
         // The row runs from x = 0 to x = 4. The voxel at x = 4 lies in the +X neighbour, which is all air.
-        var counts = kernel.EditVoxelBox(new EditVoxelBoxOperation(
-            Int3.Zero,
-            new Int3(Size, 0, 0),
-            AtmosVoxelBoxParts.BlockedFaces,
-            default,
-            VoxelFaces.PosZ,
-            0f,
-            0f,
-            0f,
-            []));
+        var counts = kernel.EditVoxelBox(
+            new EditVoxelBoxOperation(
+                Int3.Zero,
+                new Int3(Size, 0, 0),
+                AtmosVoxelBoxParts.BlockedFaces,
+                default,
+                VoxelFaces.PosZ,
+                0f,
+                0f,
+                0f,
+                []));
 
         Assert.Multiple(() =>
         {
@@ -255,16 +269,17 @@ public sealed class BlockedFacesTests
         // Here the classification part turns (3, 0, 0) back into air before the faces part runs, so nothing is skipped.
         var sequenced = CreateSleepingKernel();
         sequenced.SetVoxelClassification(Int3.Zero, 3, 0, 0, VoxelClassification.RoomSolid);
-        var both = sequenced.EditVoxelBox(new EditVoxelBoxOperation(
-            new Int3(1, 0, 0),
-            new Int3(3, 0, 0),
-            AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.BlockedFaces,
-            new VoxelClassification(2),
-            VoxelFaces.NegY,
-            0f,
-            0f,
-            0f,
-            []));
+        var both = sequenced.EditVoxelBox(
+            new EditVoxelBoxOperation(
+                new Int3(1, 0, 0),
+                new Int3(3, 0, 0),
+                AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.BlockedFaces,
+                new VoxelClassification(2),
+                VoxelFaces.NegY,
+                0f,
+                0f,
+                0f,
+                []));
 
         var sequencedChunk = Origin(sequenced);
         Assert.Multiple(() =>

@@ -18,7 +18,7 @@ namespace Numos.API;
 ///     var timeline = new AtmosWorldReplayTimeline(world, checkpointSpacingSeconds: 2.5);
 ///     world.Tick();
 ///     timeline.ObserveLiveState();
-/// 
+///
 ///     timeline.SeekTick(timeline.Start.Tick);
 ///     timeline.ReturnToHead();
 ///     </code>
@@ -293,7 +293,7 @@ public sealed class AtmosWorldReplayTimeline
     ///     AtmosWorldReplayArchive branch = timeline.CaptureReplay();
     ///     if (world.IsRecording)
     ///         world.StopRecording();
-    /// 
+    ///
     ///     timeline = AtmosWorldReplayTimeline.Restore(world, branch);
     ///     timeline.SeekTick(forkTick);
     ///     </code>
@@ -549,8 +549,8 @@ public sealed class AtmosWorldReplayTimeline
             return;
 
         var position = Position;
-        var prefix = ReplayHistory.TakeThrough(_history!.Operations, position.OperationSequence);
-        var hashes = _history.Hashes.Where(hash => !IsAfter(hash.Position, position)).ToArray();
+        AtmosWorldRecordedOperation[] prefix = ReplayHistory.TakeThrough(_history!.Operations, position.OperationSequence);
+        AtmosWorldStateHash[] hashes = _history.Hashes.Where(hash => !IsAfter(hash.Position, position)).ToArray();
 
         // Before any field changes, so a world that refuses to record leaves the timeline inspecting as it was.
         StartRecording();
@@ -572,12 +572,12 @@ public sealed class AtmosWorldReplayTimeline
     private AtmosWorldReplayArchive CreateArchive(AtmosWorldCheckpoint head)
     {
         var initial = _checkpoints[0].Checkpoint;
-        var operations = ReplayHistory.Slice(
+        AtmosWorldRecordedOperation[] operations = ReplayHistory.Slice(
             Operations,
             initial.Position.OperationSequence,
             head.Position.OperationSequence);
 
-        var hashes = (IsInspecting ? _history!.Hashes : CombineHashes(_committedHashes, _world.CopyRecordedHashes()))
+        AtmosWorldStateHash[] hashes = (IsInspecting ? _history!.Hashes : CombineHashes(_committedHashes, _world.CopyRecordedHashes()))
             .Where(hash => IsAfter(hash.Position, initial.Position) && !IsAfter(hash.Position, head.Position))
             .ToArray();
 
@@ -623,7 +623,7 @@ public sealed class AtmosWorldReplayTimeline
         ulong sequence = _world.TimelinePosition.OperationSequence;
         if (_liveOperations is not { } live || live.Sequence != sequence)
         {
-            var combined = CombineOperations(_committedPrefix, _world.CaptureRecording().Operations);
+            AtmosWorldRecordedOperation[] combined = CombineOperations(_committedPrefix, _world.CaptureRecording().Operations);
             live = (sequence, Array.AsReadOnly(combined));
             _liveOperations = live;
         }

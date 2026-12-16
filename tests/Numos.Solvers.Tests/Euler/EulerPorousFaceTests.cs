@@ -96,7 +96,11 @@ public sealed class EulerPorousFaceTests
                 Assert.Multiple(() =>
                 {
                     Assert.That(tube.TotalMoles(SimTestHelpers.EulerAirGasId), Is.EqualTo(air).Within(1e-4).Percent, $"air, {label}");
-                    Assert.That(tube.TotalMoles(SimTestHelpers.EulerUnitGasId), Is.EqualTo(unit).Within(1e-4).Percent, $"unit gas, {label}");
+                    Assert.That(
+                        tube.TotalMoles(SimTestHelpers.EulerUnitGasId),
+                        Is.EqualTo(unit).Within(1e-4).Percent,
+                        $"unit gas, {label}");
+
                     Assert.That(tube.TotalEnergy(), Is.EqualTo(energy).Within(1e-4).Percent, $"energy, {label}");
                 });
             }
@@ -139,7 +143,8 @@ public sealed class EulerPorousFaceTests
                     for (int gasId = 0; gasId < 2; gasId++)
                     {
                         AssertSameBits(
-                            SimTestHelpers.Moles(expected, gasId, index), SimTestHelpers.Moles(actual, gasId, index),
+                            SimTestHelpers.Moles(expected, gasId, index),
+                            SimTestHelpers.Moles(actual, gasId, index),
                             $"gas {gasId} of chunk {c} at {index}");
                     }
 
@@ -234,8 +239,16 @@ public sealed class EulerPorousFaceTests
                 {
                     float moles = SimTestHelpers.Moles(snapshot, SimTestHelpers.EulerAirGasId, index);
                     Assert.That(float.IsFinite(moles) && moles >= 0f, Is.True, $"moles {moles} at {index}");
-                    Assert.That(float.IsFinite(snapshot.Temperature[index]) && snapshot.Temperature[index] > 0f, Is.True, $"temperature at {index}");
-                    Assert.That(float.IsFinite(snapshot.TotalPressure[index]) && snapshot.TotalPressure[index] >= 0f, Is.True, $"pressure at {index}");
+                    Assert.That(
+                        float.IsFinite(snapshot.Temperature[index]) && snapshot.Temperature[index] > 0f,
+                        Is.True,
+                        $"temperature at {index}");
+
+                    Assert.That(
+                        float.IsFinite(snapshot.TotalPressure[index]) && snapshot.TotalPressure[index] >= 0f,
+                        Is.True,
+                        $"pressure at {index}");
+
                     Assert.That(float.IsFinite(velocity.X[index]), Is.True, $"velocity at {index}");
                 }
             }
@@ -384,7 +397,10 @@ public sealed class EulerPorousFaceTests
 
     private static void AssertSameBits(float expected, float actual, string message)
     {
-        Assert.That(BitConverter.SingleToInt32Bits(actual), Is.EqualTo(BitConverter.SingleToInt32Bits(expected)), $"{message}: {actual} vs {expected}");
+        Assert.That(
+            BitConverter.SingleToInt32Bits(actual),
+            Is.EqualTo(BitConverter.SingleToInt32Bits(expected)),
+            $"{message}: {actual} vs {expected}");
     }
 
     /// <summary>
@@ -393,11 +409,11 @@ public sealed class EulerPorousFaceTests
     /// </summary>
     private sealed class Tube : IDisposable
     {
-        private readonly AtmosConfig _config;
-        private readonly int _axis;
-        private readonly int _length;
-        private readonly int _cross;
         private readonly bool _acrossChunks;
+        private readonly int _axis;
+        private readonly AtmosConfig _config;
+        private readonly int _cross;
+        private readonly int _length;
 
         public Tube(AtmosConfig config, int axis, int length, int cross, bool acrossChunks)
         {
@@ -408,7 +424,11 @@ public sealed class EulerPorousFaceTests
             _acrossChunks = acrossChunks;
             ChunkDimensions = Along(acrossChunks ? length / 2 : length, cross, cross);
             Simulation = SimTestHelpers.CreateEulerSimulation(
-                config, ChunkDimensions.X, ChunkDimensions.Y, ChunkDimensions.Z, out var first);
+                config,
+                ChunkDimensions.X,
+                ChunkDimensions.Y,
+                ChunkDimensions.Z,
+                out var first);
 
             Chunks = acrossChunks ? [first, SimTestHelpers.CreateOpenChunk(Simulation, Along(1, 0, 0))] : [first];
         }
@@ -441,8 +461,10 @@ public sealed class EulerPorousFaceTests
                     continue;
 
                 float moles = MolesFor(_config, pressure, temperature);
-                ForCross(along, (chunk, local) =>
-                    Simulation.AddGasToVoxel(chunk, local.X, local.Y, local.Z, gas, moles, temperature));
+                ForCross(
+                    along,
+                    (chunk, local) =>
+                        Simulation.AddGasToVoxel(chunk, local.X, local.Y, local.Z, gas, moles, temperature));
             }
         }
 
@@ -452,8 +474,7 @@ public sealed class EulerPorousFaceTests
         public void AddLump(string gas, int along, float pressure)
         {
             (AtmosChunkHandle chunk, Int3 local) = Locate(along, 0, 0);
-            Simulation.AddGasToVoxel(
-                chunk, local.X, local.Y, local.Z, gas, MolesFor(_config, pressure), Temperature);
+            Simulation.AddGasToVoxel(chunk, local.X, local.Y, local.Z, gas, MolesFor(_config, pressure), Temperature);
         }
 
         public void BlockFace(bool onUpperSide)
@@ -462,8 +483,10 @@ public sealed class EulerPorousFaceTests
                 ? _axis switch { 0 => VoxelFaces.NegX, 1 => VoxelFaces.NegY, _ => VoxelFaces.NegZ }
                 : _axis switch { 0 => VoxelFaces.PosX, 1 => VoxelFaces.PosY, _ => VoxelFaces.PosZ };
 
-            ForCross(onUpperSide ? _length / 2 : _length / 2 - 1, (chunk, local) =>
-                Simulation.SetVoxelBlockedFaces(chunk, local.X, local.Y, local.Z, face));
+            ForCross(
+                onUpperSide ? _length / 2 : _length / 2 - 1,
+                (chunk, local) =>
+                    Simulation.SetVoxelBlockedFaces(chunk, local.X, local.Y, local.Z, face));
         }
 
         /// <summary>
@@ -473,8 +496,10 @@ public sealed class EulerPorousFaceTests
         {
             foreach (int along in new[] { _length / 2 - 1, _length / 2 })
             {
-                ForCross(along, (chunk, local) =>
-                    Simulation.SetVoxelPermeability(chunk, local.X, local.Y, local.Z, permeability));
+                ForCross(
+                    along,
+                    (chunk, local) =>
+                        Simulation.SetVoxelPermeability(chunk, local.X, local.Y, local.Z, permeability));
             }
         }
 
@@ -484,15 +509,17 @@ public sealed class EulerPorousFaceTests
             int start = upper ? _length / 2 : 0;
             for (int along = start; along < start + _length / 2; along++)
             {
-                ForCross(along, (chunk, local) =>
-                {
-                    var snapshot = Simulation.GetVoxelSnapshot(chunk, Index(local));
-                    foreach (var gas in snapshot.Gases)
+                ForCross(
+                    along,
+                    (chunk, local) =>
                     {
-                        if (gas.GasId == gasId)
-                            total += gas.Moles;
-                    }
-                });
+                        var snapshot = Simulation.GetVoxelSnapshot(chunk, Index(local));
+                        foreach (var gas in snapshot.Gases)
+                        {
+                            if (gas.GasId == gasId)
+                                total += gas.Moles;
+                        }
+                    });
             }
 
             return total;
@@ -504,8 +531,10 @@ public sealed class EulerPorousFaceTests
             int start = upper ? _length / 2 : 0;
             for (int along = start; along < start + _length / 2; along++)
             {
-                ForCross(along, (chunk, local) =>
-                    total += Simulation.GetVoxelSnapshot(chunk, Index(local)).Pressure);
+                ForCross(
+                    along,
+                    (chunk, local) =>
+                        total += Simulation.GetVoxelSnapshot(chunk, Index(local)).Pressure);
             }
 
             return (float)(total / (_length / 2 * _cross * _cross));

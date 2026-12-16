@@ -24,15 +24,27 @@ namespace Numos.API.Generators.State;
 /// <param name="Description">The text of the member's <c>[Description]</c>, or null.</param>
 /// <param name="Range">The member's <c>[Range]</c>, or null when it has none or is not a number.</param>
 internal sealed record StateFieldModel(
-    int Id, string MemberName, StateShape Shape, string Name, bool Settable, bool InitOnly, string WireName,
-    bool HostEditable = true, string? Unit = null, int Order = 0, string? Description = null,
+    int Id,
+    string MemberName,
+    StateShape Shape,
+    string Name,
+    bool Settable,
+    bool InitOnly,
+    string WireName,
+    bool HostEditable = true,
+    string? Unit = null,
+    int Order = 0,
+    string? Description = null,
     StateRangeModel? Range = null);
 
 /// <summary>
 ///     The limits of a <c>System.ComponentModel.DataAnnotations.RangeAttribute</c>, read at build time.
 /// </summary>
 internal sealed record StateRangeModel(
-    double Minimum, double Maximum, bool MinimumIsExclusive, bool MaximumIsExclusive);
+    double Minimum,
+    double Maximum,
+    bool MinimumIsExclusive,
+    bool MaximumIsExclusive);
 
 /// <param name="Name">The parameter name.</param>
 /// <param name="Shape">The parameter type, classified with <see cref="StateShape.FromParameter" />.</param>
@@ -371,8 +383,11 @@ internal sealed record StateLevelOutput(StateTypeModel? Model, ScratchTypeModel?
 ///     them only one time.
 /// </summary>
 internal sealed record StateTypeResult(
-    StateTypeModel? Model, ScratchTypeModel? Scratch, SolverConfigurationRegistration? Registration,
-    EquatableArray<DiagnosticInfo> Diagnostics, EquatableArray<StateLevelOutput> Levels = default,
+    StateTypeModel? Model,
+    ScratchTypeModel? Scratch,
+    SolverConfigurationRegistration? Registration,
+    EquatableArray<DiagnosticInfo> Diagnostics,
+    EquatableArray<StateLevelOutput> Levels = default,
     EquatableArray<DiagnosticInfo> LevelDiagnostics = default);
 
 /// <summary>

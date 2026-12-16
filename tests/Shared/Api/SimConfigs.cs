@@ -61,7 +61,7 @@ internal static class SimConfigs
     ///     Replaces the <see cref="GasTransportConfig" /> entry with an edited copy of it, or of the defaults when the
     ///     configuration has none.
     /// </summary>
-    /// <returns><paramref name="config"/>, so calls can chain.</returns>
+    /// <returns><paramref name="config" />, so calls can chain.</returns>
     internal static AtmosConfig WithGasTransport(
         this AtmosConfig config, Func<GasTransportConfig, GasTransportConfig> edit)
     {
@@ -79,7 +79,7 @@ internal static class SimConfigs
     ///     Replaces the <see cref="ThermalConfig" /> entry with an edited copy of it, or of the defaults when the
     ///     configuration has none.
     /// </summary>
-    /// <returns><paramref name="config"/>, so calls can chain.</returns>
+    /// <returns><paramref name="config" />, so calls can chain.</returns>
     internal static AtmosConfig WithThermal(this AtmosConfig config, Func<ThermalConfig, ThermalConfig> edit)
     {
         int index = config.SolverConfigurations.FindIndex(static entry => entry is ThermalConfig);
@@ -115,7 +115,7 @@ internal static class SimConfigs
     /// <summary>
     ///     Replaces one registered gas with an edited copy, keeping its gas ID.
     /// </summary>
-    /// <returns><paramref name="config"/>, so calls can chain.</returns>
+    /// <returns><paramref name="config" />, so calls can chain.</returns>
     internal static AtmosConfig WithGas(this AtmosConfig config, int gasId, Func<GasProperties, GasProperties> edit)
     {
         config.GasRegistry.Replace(gasId, edit(config.GasRegistry[gasId]));

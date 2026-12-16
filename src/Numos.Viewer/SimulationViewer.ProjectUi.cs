@@ -4,7 +4,6 @@ using System.Text;
 using ImGuiNET;
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
@@ -16,9 +15,9 @@ public partial class SimulationViewer
 {
     private bool _closeCreateProjectModal;
     private bool _closeProjectModalOpen;
-    private bool _createProjectPending;
     private string? _createProjectError;
     private bool _createProjectModalOpen;
+    private bool _createProjectPending;
 
     private float _ignitionTemperature = 2000f;
     private float _ignitionVolume = 1e-3f;
@@ -27,17 +26,17 @@ public partial class SimulationViewer
     private int _injectionGasId;
     private float _injectionMoles = 1f;
     private float _injectionTemperature = AtmosPhysicalConstants.RoomTemperature;
+    private int _newProjectTickRateDraft = AtmosWorld.DefaultTickRate;
 
     private int _projectChunkDepthDraft = 1;
     private int _projectChunkHeightDraft = AtmosChunkConstants.DefaultHeight;
     private int _projectChunkWidthDraft = AtmosChunkConstants.DefaultWidth;
+    private string? _projectLayoutDraft;
 
     private string _projectNameDraft = "Untitled Simulation";
-    private string? _projectLayoutDraft;
     private bool _requestOpenCloseProject;
 
     private bool _requestOpenCreateProject;
-    private int _newProjectTickRateDraft = AtmosWorld.DefaultTickRate;
     private int _voxelClassificationDraft;
 
     /// <summary>
@@ -60,7 +59,8 @@ public partial class SimulationViewer
     private bool DrawPushGasOutCheckboxSameLine(string id)
     {
         var style = ImGui.GetStyle();
-        float width = ImGui.GetFrameHeight() + style.ItemInnerSpacing.X +
+        float width = ImGui.GetFrameHeight() +
+                      style.ItemInnerSpacing.X +
                       ImGui.CalcTextSize(Locale.GetString("push-gas-out")).X;
 
         SameLineIf(FitsOnLine(width));
@@ -74,7 +74,8 @@ public partial class SimulationViewer
             : Locale.GetString("project-name-copy", ("projectName", _frame.ProjectName));
 
         var dimensions = (_simulation ?? (_frame.Simulations.Count > 0 ? _frame.Simulations[0] : null))
-            ?.ChunkDimensions ?? default;
+                         ?.ChunkDimensions ??
+                         default;
 
         _projectChunkWidthDraft = dimensions.X > 0 ? dimensions.X : AtmosChunkConstants.DefaultWidth;
         _projectChunkHeightDraft = dimensions.Y > 0 ? dimensions.Y : AtmosChunkConstants.DefaultHeight;
@@ -201,7 +202,7 @@ public partial class SimulationViewer
     /// </summary>
     private void RenderLayoutCombo()
     {
-        string[] names = [..AtmosSolverLayoutCatalog.Names];
+        string[] names = [.. AtmosSolverLayoutCatalog.Names];
         string[] labels = names.Select(ConfigLabels.GetLayoutLabel).ToArray();
         int index = Array.IndexOf(names, _projectLayoutDraft);
         if (ImGui.Combo(Locale.GetString("solver-layout"), ref index, labels, labels.Length) && index >= 0)
@@ -238,6 +239,7 @@ public partial class SimulationViewer
                 session.CloseProject();
                 return true;
             });
+
             _closeProjectModalOpen = false;
             ImGui.CloseCurrentPopup();
         }
@@ -283,7 +285,8 @@ public partial class SimulationViewer
             return;
         }
 
-        ImGuiExtensions.TextWrappedUnformatted(Locale.GetString("remove-chunk-confirmation", ("chunkPosition", FormatChunkPosition(chunk.Position))));
+        ImGuiExtensions.TextWrappedUnformatted(
+            Locale.GetString("remove-chunk-confirmation", ("chunkPosition", FormatChunkPosition(chunk.Position))));
 
         ImGui.Spacing();
         ImGui.BeginDisabled(IsEditingBlocked);
@@ -495,7 +498,10 @@ public partial class SimulationViewer
         formChanged |= ImGui.InputText(Locale.GetString("new-gas-name"), ref draft.Name, 64);
         ImGui.SetNextItemWidth(NumericInputWidth);
         formChanged |= ImGui.InputText(
-            Locale.GetString("new-gas-molar-cv"), ref draft.MolarCvText, 32, ImGuiInputTextFlags.CharsScientific);
+            Locale.GetString("new-gas-molar-cv"),
+            ref draft.MolarCvText,
+            32,
+            ImGuiInputTextFlags.CharsScientific);
 
         bool cvValid = draft.TryGetMolarCv(out float molarCv);
         ImGuiExtensions.Feedback(cvValid ? null : Locale.GetString("new-gas-molar-cv-error"), true);
@@ -527,7 +533,7 @@ public partial class SimulationViewer
                     LiquidId = draft.LiquidId,
                     MolarMass = draft.MolarMass
                 },
-                [..draft.NewComponents.GasRegistry.GetComponents(0)]);
+                [.. draft.NewComponents.GasRegistry.GetComponents(0)]);
         }
 
         ImGui.EndDisabled();
@@ -599,11 +605,12 @@ public partial class SimulationViewer
     /// </summary>
     private string FormatGasDetails(int gasId, GasProperties gas)
     {
-        var text = new StringBuilder(Locale.GetString(
-            "gas-details",
-            ("name", gas.Name ?? string.Empty),
-            ("liquid-id", gas.LiquidId.ToString(CultureInfo.InvariantCulture)),
-            ("molar-mass", QuantityFormat.Format(gas.MolarMass, "kg/mol", 6))));
+        var text = new StringBuilder(
+            Locale.GetString(
+                "gas-details",
+                ("name", gas.Name ?? string.Empty),
+                ("liquid-id", gas.LiquidId.ToString(CultureInfo.InvariantCulture)),
+                ("molar-mass", QuantityFormat.Format(gas.MolarMass, "kg/mol", 6))));
 
         if (_document.ConfigDraft.Value is not { } config || gasId >= config.GasRegistry.Count)
             return text.ToString();
@@ -613,7 +620,8 @@ public partial class SimulationViewer
             string title = ConfigLabels.GetSectionTitle(ConfigLabelKind.GasComponent, component.Key);
             foreach (var member in component.Members)
             {
-                text.Append('\n').Append(title).Append(": ").Append(ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, component.Key, member))
+                text.Append('\n').Append(title).Append(": ")
+                    .Append(ConfigLabels.GetLabel(ConfigLabelKind.GasComponent, component.Key, member))
                     .Append(" = ").Append(FormatMemberValue(member));
             }
         }
@@ -661,7 +669,13 @@ public partial class SimulationViewer
                 bool rejected = draft.FieldErrors.ContainsKey(draftId);
                 ImGui.SetNextItemWidth(-1f);
                 if (RenderStateMemberEditor(
-                        member, draft.TextDrafts, draftId, inspecting, rejected, out string? value, out bool reverted))
+                        member,
+                        draft.TextDrafts,
+                        draftId,
+                        inspecting,
+                        rejected,
+                        out string? value,
+                        out bool reverted))
                     changed |= SetGasComponentMember(gasId, key, member, draftId, value);
                 else if (reverted)
                     draft.FieldErrors.Remove(draftId);
@@ -676,7 +690,9 @@ public partial class SimulationViewer
         if (components.Count == 0)
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("gas-components-none"));
 
-        string[] missing = AtmosConfigEditor.GetGasComponentKeys().Where(key => components.All(component => component.Key != key)).ToArray();
+        string[] missing = AtmosConfigEditor.GetGasComponentKeys().Where(key => components.All(component => component.Key != key))
+            .ToArray();
+
         if (missing.Length > 0)
         {
             string pickId = gasId.ToString(CultureInfo.InvariantCulture);

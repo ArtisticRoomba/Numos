@@ -137,7 +137,7 @@ public sealed class GasMixtureLinkTests
 
         canister.Dispose();
 
-        var sets = world.GetLinkSets().ToDictionary(static set => set.Handle);
+        Dictionary<ExplicitLinkSetHandle, AtmosWorldLinkSetSnapshot> sets = world.GetLinkSets().ToDictionary(static set => set.Handle);
         Assert.Multiple(() =>
         {
             Assert.That(sets[toVoxel.Links].State, Is.EqualTo(AtmosWorldLinkSetState.PendingRemoval));
@@ -190,7 +190,11 @@ public sealed class GasMixtureLinkTests
         old.Dispose();
         float roomMoles = room.TotalMoles;
         using var replacement = world.CreateGasMixture(1f, Kelvin);
-        Assert.That(replacement.CellRef.LocalVoxelIndex, Is.EqualTo(oldRef.LocalVoxelIndex), "The replacement takes the lowest free slot.");
+        Assert.That(
+            replacement.CellRef.LocalVoxelIndex,
+            Is.EqualTo(oldRef.LocalVoxelIndex),
+            "The replacement takes the lowest free slot.");
+
         Assert.That(replacement.CellRef, Is.Not.EqualTo(oldRef));
 
         for (int tick = 0; tick < 10; tick++)
@@ -229,6 +233,7 @@ public sealed class GasMixtureLinkTests
                     new AtmosCellRef(new AtmosSimulationId(-1, 1), new AtmosChunkHandle(new Int3(0, 1, 0)), 0),
                     voxel),
                 Throws.ArgumentException);
+
             Assert.That(world.GetLinkSets(), Is.Empty);
         });
     }

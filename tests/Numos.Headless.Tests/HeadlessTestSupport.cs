@@ -10,6 +10,23 @@ internal static class HeadlessTestSupport
 {
     internal const string Coordinate0 = "{\"x\":0,\"y\":0,\"z\":0}";
 
+    /// <summary>
+    ///     The deterministic gas transport and thermal settings of <see cref="CreateProject" />, as the members of a
+    ///     <c>solverConfig</c> object.
+    /// </summary>
+    internal const string SolverConfig =
+        "\"numos/gas-transport\":{" +
+        "\"DefaultDiffusionCoefficient\":0," +
+        "\"BulkFlowCoefficient\":0.25," +
+        "\"VacuumThreshold\":0," +
+        "\"SleepDelay\":1e9," +
+        "\"SleepEpsilon\":0" +
+        "}," +
+        "\"numos/thermal\":{" +
+        "\"ThermalConductance\":0.05," +
+        "\"CondensationRateFactor\":0.5" +
+        "}";
+
     internal static string Request(string id, string op, string? payload = null)
     {
         string suffix = string.IsNullOrEmpty(payload) ? string.Empty : $",{payload}";
@@ -51,26 +68,11 @@ internal static class HeadlessTestSupport
             "\"tickRate\":20," +
             $"\"chunkDimensions\":{C(width, height, depth)}," +
             $"\"config\":{{{config}}}," +
-            "\"solverConfig\":{" + SolverConfig + "}," +
+            "\"solverConfig\":{" +
+            SolverConfig +
+            "}," +
             "\"gases\":[{\"name\":\"First\",\"molarHeatCapacityAtConstantVolume\":1}]");
     }
-
-    /// <summary>
-    ///     The deterministic gas transport and thermal settings of <see cref="CreateProject" />, as the members of a
-    ///     <c>solverConfig</c> object.
-    /// </summary>
-    internal const string SolverConfig =
-        "\"numos/gas-transport\":{" +
-        "\"DefaultDiffusionCoefficient\":0," +
-        "\"BulkFlowCoefficient\":0.25," +
-        "\"VacuumThreshold\":0," +
-        "\"SleepDelay\":1e9," +
-        "\"SleepEpsilon\":0" +
-        "}," +
-        "\"numos/thermal\":{" +
-        "\"ThermalConductance\":0.05," +
-        "\"CondensationRateFactor\":0.5" +
-        "}";
 
     internal static Task<RunResult> RunAsync(params string[] requests)
     {
@@ -116,7 +118,6 @@ internal static class HeadlessTestSupport
         Assert.That(response.GetProperty("ok").GetBoolean(), Is.False, response.GetRawText());
         return response.GetProperty("error").GetProperty("code").GetString()!;
     }
-
 }
 
 internal sealed record RunResult(

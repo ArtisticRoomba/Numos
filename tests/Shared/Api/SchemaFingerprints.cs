@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
 namespace Numos.Tests;
@@ -18,7 +17,7 @@ internal static class SchemaFingerprints
     /// <returns>The combined value and each type with its fingerprint, ordered by fingerprint.</returns>
     public static (ulong Combined, (Type Type, ulong Fingerprint)[] Types) Combine(params Assembly[] assemblies)
     {
-        var types = assemblies
+        (Type Type, ulong Fingerprint)[] types = assemblies
             .SelectMany(static assembly => assembly.GetTypes())
             .Where(static type => typeof(INumosStateSchema).IsAssignableFrom(type) && !type.IsInterface)
             .Select(static type => (Type: type, Fingerprint: GeneratedFingerprint(type)))

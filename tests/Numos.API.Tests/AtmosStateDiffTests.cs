@@ -4,9 +4,8 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
-using Numos.Solvers.Euler;
-using Numos.Tests;
 using Numos.Solvers;
+using Numos.Solvers.Euler;
 
 namespace Numos.API.Tests;
 
@@ -20,9 +19,11 @@ internal static class StateDiffData
 
 internal sealed partial class StateDiffFireSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] private int _ticksSinceSpread;
+    [NumosSerialize]
+    private int _ticksSinceSpread;
 
-    [NumosSerialize] public float SpreadRate { get; set; } = 0.5f;
+    [NumosSerialize]
+    public float SpreadRate { get; set; } = 0.5f;
 
     public int TicksSinceSpread
     {
@@ -121,11 +122,18 @@ public sealed class AtmosStateDiffTests
             Assert.That(
                 Capture(config: standard).Diff(Capture(config: slow)),
                 Is.EqualTo(
-                    new[] { new AtmosStateDifference("Config / SolverConfigurations / numos/euler-flow / CourantNumber", "0.5 vs 0.4") }));
+                    new[]
+                    {
+                        new AtmosStateDifference("Config / SolverConfigurations / numos/euler-flow / CourantNumber", "0.5 vs 0.4")
+                    }));
 
             Assert.That(
                 Capture().Diff(Capture(config: slow)),
-                Is.EqualTo(new[] { new AtmosStateDifference("Config / SolverConfigurations / numos/euler-flow", "present only on the right") }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        new AtmosStateDifference("Config / SolverConfigurations / numos/euler-flow", "present only on the right")
+                    }));
         });
     }
 
@@ -279,14 +287,13 @@ public sealed class AtmosStateDiffTests
     public void MaxDifferences_CapsTheList()
     {
         var left = Capture();
-        var right = Capture(
-            static fixture =>
-            {
-                fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 0, 1f);
-                fixture.Simulation.AddGasToVoxel(fixture.Chunk, 1, "TestGas0", 1f, 300f);
-                fixture.Solver.TicksSinceSpread = 3;
-                fixture.World.Solvers.SetEnabled(SolverName, false);
-            });
+        var right = Capture(static fixture =>
+        {
+            fixture.Simulation.SetVoxelTemperature(fixture.Chunk, 0, 1f);
+            fixture.Simulation.AddGasToVoxel(fixture.Chunk, 1, "TestGas0", 1f, 300f);
+            fixture.Solver.TicksSinceSpread = 3;
+            fixture.World.Solvers.SetEnabled(SolverName, false);
+        });
 
         Assert.Multiple(() =>
         {
@@ -324,7 +331,10 @@ public sealed class AtmosStateDiffTests
 
             different++;
             string array = Chunk + " / Temperatures";
-            Assert.That(differences, Is.EqualTo(new[] { new AtmosStateDifference($"{array}[{voxel}]", differences[0].Detail) }), $"Trial {trial}");
+            Assert.That(
+                differences,
+                Is.EqualTo(new[] { new AtmosStateDifference($"{array}[{voxel}]", differences[0].Detail) }),
+                $"Trial {trial}");
         }
 
         Assert.Multiple(() =>
@@ -352,5 +362,9 @@ public sealed class AtmosStateDiffTests
     }
 
     private sealed record Fixture(
-        AtmosWorld World, AtmosSimulation Simulation, AtmosChunkHandle Chunk, StateDiffFireSolver Solver, GasMixture Mixture);
+        AtmosWorld World,
+        AtmosSimulation Simulation,
+        AtmosChunkHandle Chunk,
+        StateDiffFireSolver Solver,
+        GasMixture Mixture);
 }

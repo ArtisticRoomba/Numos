@@ -79,6 +79,7 @@ public sealed class AtmosReplayCheckDisplacementTests
                         Classification = VoxelClassification.RoomSolid,
                         Displacement = GasDisplacement.Displace
                     });
+
                 break;
             case 50:
                 simulation.EditVoxelBox(min, max, new AtmosVoxelBoxEdit { Classification = new VoxelClassification(1) });

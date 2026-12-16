@@ -78,7 +78,7 @@ namespace Numos.API;
 ///     key must not be blank.
 /// </param>
 [PublicAPI]
-[AttributeUsage(AttributeTargets.Struct, Inherited = false)]
+[AttributeUsage(AttributeTargets.Struct)]
 public sealed class ChunkComponentAttribute(string key) : Attribute
 {
     /// <summary>
@@ -158,7 +158,7 @@ public sealed class ChunkComponentAttribute(string key) : Attribute
 ///     On a mixture page it holds <see cref="Length" /> values per page.
 /// </remarks>
 [PublicAPI]
-[AttributeUsage(AttributeTargets.Field, Inherited = false)]
+[AttributeUsage(AttributeTargets.Field)]
 public sealed class PerChunkAttribute : Attribute
 {
     /// <summary>

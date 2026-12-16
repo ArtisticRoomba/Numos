@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.Common;
 
@@ -351,7 +352,9 @@ internal static class StateEmitter
         writer.Line("if (" + BulkNamesField + " is null)");
         writer.Open();
         writer.Line("var names = new global::System.Collections.Generic.List<string>();");
-        writer.Line("this." + StateGenerator.DescribeHookName + "(new global::System.Collections.Generic.List<" + MemberType + ">(), names);");
+        writer.Line(
+            "this." + StateGenerator.DescribeHookName + "(new global::System.Collections.Generic.List<" + MemberType + ">(), names);");
+
         writer.Line(BulkNamesField + " = names.ToArray();");
         writer.Close();
         writer.Line();
@@ -368,7 +371,12 @@ internal static class StateEmitter
         writer.Close();
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line("void " + BulkInterface + ".HashBulkMembers(global::System.Span<ulong> hashes) => this." + StateGenerator.HashHookName + "(hashes);");
+        writer.Line(
+            "void " +
+            BulkInterface +
+            ".HashBulkMembers(global::System.Span<ulong> hashes) => this." +
+            StateGenerator.HashHookName +
+            "(hashes);");
     }
 
     /// <summary>
@@ -427,8 +435,13 @@ internal static class StateEmitter
         writer.Line(CodeWriter.EditorBrowsableNeverAttribute);
         writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line(
-            "protected " + (hooks.HidesSchemaFields ? "new " : "") + "const string " + StateGenerator.SchemaFieldsName + " = " +
-            SymbolDisplay.FormatLiteral(hooks.SchemaFields, true) + ";");
+            "protected " +
+            (hooks.HidesSchemaFields ? "new " : "") +
+            "const string " +
+            StateGenerator.SchemaFieldsName +
+            " = " +
+            SymbolDisplay.FormatLiteral(hooks.SchemaFields, true) +
+            ";");
     }
 
     /// <summary>
@@ -448,13 +461,18 @@ internal static class StateEmitter
     /// </param>
     private static void EmitFoldMethod(CodeWriter writer, SchemaModel schema, bool published, bool hides)
     {
-        string signature = "static " + (hides ? "new " : "") + "ulong " + SchemaFingerprints.FoldMethodName +
+        string signature = "static " +
+                           (hides ? "new " : "") +
+                           "ulong " +
+                           SchemaFingerprints.FoldMethodName +
                            "(ulong fingerprint, int afterId, int throughId)";
 
         if (published)
         {
             writer.Line("/// <summary>");
-            writer.Line("///     Folds the schema fingerprint of each nested state type that a field of this class or its base classes");
+            writer.Line(
+                "///     Folds the schema fingerprint of each nested state type that a field of this class or its base classes");
+
             writer.Line("///     holds into <paramref name=\"fingerprint\" />, for each field whose id is greater than");
             writer.Line("///     <paramref name=\"afterId\" /> and at most <paramref name=\"throughId\" />, in ascending id order.");
             writer.Line("/// </summary>");
@@ -476,12 +494,17 @@ internal static class StateEmitter
         string after = "afterId";
         foreach (SchemaFoldField field in schema.FoldFields)
         {
-            string id = field.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string id = field.Id.ToString(CultureInfo.InvariantCulture);
             if (baseFold.Length > 0)
             {
                 writer.Line(
-                    "fingerprint = " + baseFold + "(fingerprint, " + after + ", global::System.Math.Min(throughId, " +
-                    (field.Id - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "));");
+                    "fingerprint = " +
+                    baseFold +
+                    "(fingerprint, " +
+                    after +
+                    ", global::System.Math.Min(throughId, " +
+                    (field.Id - 1).ToString(CultureInfo.InvariantCulture) +
+                    "));");
             }
 
             writer.Line("if (afterId < " + id + " && " + id + " <= throughId)");
@@ -600,8 +623,13 @@ internal static class StateEmitter
             if (overrides)
             {
                 writer.Line(
-                    "base." + StateGenerator.WriteHookName + "(ref sink, " + after + ", global::System.Math.Min(throughId, " +
-                    (field.Id - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "), hostEditableOnly);");
+                    "base." +
+                    StateGenerator.WriteHookName +
+                    "(ref sink, " +
+                    after +
+                    ", global::System.Math.Min(throughId, " +
+                    (field.Id - 1).ToString(CultureInfo.InvariantCulture) +
+                    "), hostEditableOnly);");
             }
 
             string range = "afterId < " + field.Id + " && " + field.Id + " <= throughId";
@@ -625,7 +653,8 @@ internal static class StateEmitter
         OpenHook(
             writer,
             overrides,
-            "bool " + StateGenerator.ReadHookName +
+            "bool " +
+            StateGenerator.ReadHookName +
             "(ref global::Numos.CoreSim.State.Advanced.StateReader reader, int id, global::Numos.CoreSim.IGasRegistry? gases, ref object? pending)",
             "<summary>",
             "    Decodes the state field <paramref name=\"id\" /> of this class or a base class into",
@@ -635,7 +664,9 @@ internal static class StateEmitter
             "<param name=\"id\">The field id.</param>",
             "<param name=\"gases\">Resolves gas references by name.</param>",
             "<param name=\"pending\">",
-            "    Holds the decoded values until <see cref=\"" + StateGenerator.ApplyHookName + "\" />. Starts as <see langword=\"null\" />.",
+            "    Holds the decoded values until <see cref=\"" +
+            StateGenerator.ApplyHookName +
+            "\" />. Starts as <see langword=\"null\" />.",
             "</param>",
             "<returns>",
             "    <see langword=\"false\" /> when no class in the chain has a field with the id. The reader has then read",
@@ -738,8 +769,11 @@ internal static class StateEmitter
         OpenHook(
             writer,
             overrides,
-            "void " + StateGenerator.DescribeHookName +
-            "(global::System.Collections.Generic.List<" + MemberType + "> members, global::System.Collections.Generic.List<string> bulkMemberNames)",
+            "void " +
+            StateGenerator.DescribeHookName +
+            "(global::System.Collections.Generic.List<" +
+            MemberType +
+            "> members, global::System.Collections.Generic.List<string> bulkMemberNames)",
             "<summary>",
             "    Adds a descriptor for each state field of this class and its base classes, base classes first, and the",
             "    name of each field marked <c>HostEditable = false</c>.",
@@ -771,8 +805,7 @@ internal static class StateEmitter
     {
         string definition = ComponentInterface + "<" + model.TypeName + ">";
         writer.Line(CodeWriter.GeneratedCodeAttribute);
-        writer.Line(
-            "static string " + definition + ".ComponentKey => " + SymbolDisplay.FormatLiteral(model.ComponentKey!, true) + ";");
+        writer.Line("static string " + definition + ".ComponentKey => " + SymbolDisplay.FormatLiteral(model.ComponentKey!, true) + ";");
 
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -788,14 +821,20 @@ internal static class StateEmitter
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line(CodeWriter.DebuggerBrowsableNeverAttribute);
         writer.Line(
-            "private static readonly string[] " + BulkNamesField + " = { " +
-            string.Join(", ", bulk.Select(static field => SymbolDisplay.FormatLiteral(field.Name, true))) + " };");
+            "private static readonly string[] " +
+            BulkNamesField +
+            " = { " +
+            string.Join(", ", bulk.Select(static field => SymbolDisplay.FormatLiteral(field.Name, true))) +
+            " };");
 
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line(
-            "global::System.Collections.Generic.IReadOnlyList<string> " + BulkInterface + ".BulkMemberNames => " +
-            BulkNamesField + ";");
+            "global::System.Collections.Generic.IReadOnlyList<string> " +
+            BulkInterface +
+            ".BulkMemberNames => " +
+            BulkNamesField +
+            ";");
 
         writer.Line();
         writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -808,7 +847,7 @@ internal static class StateEmitter
         writer.Line("void " + BulkInterface + ".HashBulkMembers(global::System.Span<ulong> hashes)");
         writer.Open();
         for (int index = 0; index < bulk.Length; index++)
-            EmitFieldHash(writer, bulk[index], index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            EmitFieldHash(writer, bulk[index], index.ToString(CultureInfo.InvariantCulture));
 
         writer.Close();
     }
@@ -1003,7 +1042,7 @@ internal static class StateEmitter
         if (double.IsNegativeInfinity(value))
             return "double.NegativeInfinity";
 
-        return value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "d";
+        return value.ToString("R", CultureInfo.InvariantCulture) + "d";
     }
 
     /// <summary>
@@ -1042,7 +1081,9 @@ internal static class StateEmitter
     private static string RefillMessage(StateTypeModel model, StateFieldModel field)
     {
         string owner = model.TypeName.Replace("global::", "");
-        return SymbolDisplay.FormatLiteral("'" + owner + "." + field.Name + "' is null, so the restore has no instance to refill.", true);
+        return SymbolDisplay.FormatLiteral(
+            "'" + owner + "." + field.Name + "' is null, so the restore has no instance to refill.",
+            true);
     }
 
     /// <summary>
@@ -1069,8 +1110,13 @@ internal static class StateEmitter
             if (refill == StateRefill.Array)
             {
                 // Arrays are always assignable, because the generator rejects a readonly one.
-                string reuse = member + " is not null && " + (nullable ? local + " is not null && " : "") +
-                               member + ".Length == " + local + ".Length";
+                string reuse = member +
+                               " is not null && " +
+                               (nullable ? local + " is not null && " : "") +
+                               member +
+                               ".Length == " +
+                               local +
+                               ".Length";
 
                 writer.Line("if (" + reuse + ")");
                 writer.Line("    global::System.Array.Copy(" + local + ", " + member + ", " + local + ".Length);");
@@ -1180,9 +1226,10 @@ internal static class StateEmitter
 
         foreach (ScratchResetModel reset in model.Resets)
         {
-            writer.Line(reset.Kind == ScratchResetKind.Clear
-                ? "this." + reset.MemberName + ".Clear();"
-                : "this." + reset.MemberName + " = default!;");
+            writer.Line(
+                reset.Kind == ScratchResetKind.Clear
+                    ? "this." + reset.MemberName + ".Clear();"
+                    : "this." + reset.MemberName + " = default!;");
         }
 
         writer.Close();
@@ -1248,8 +1295,11 @@ internal static class StateEmitter
         StateReadPlan plan = model.Read;
         StateInitializerModel[] inline = plan.Initializers.Where(static initializer => !initializer.AfterConstruction).ToArray();
         StateInitializerModel[] after = plan.Initializers.Where(static initializer => initializer.AfterConstruction).ToArray();
-        string construction = (after.Length == 0 ? "return new " : "var result = new ") + model.TypeName + "(" +
-                              string.Join(", ", plan.Arguments) + ")";
+        string construction = (after.Length == 0 ? "return new " : "var result = new ") +
+                              model.TypeName +
+                              "(" +
+                              string.Join(", ", plan.Arguments) +
+                              ")";
 
         if (inline.Length == 0)
         {
@@ -1361,8 +1411,12 @@ internal static class StateEmitter
         for (int i = 0; i < model.Fields.Count; i++)
         {
             StateFieldModel field = model.Fields[i];
-            string comparison = field.Shape.CodecExpression + ".StateEquals(left." + field.MemberName + ", right." +
-                                field.MemberName + ")";
+            string comparison = field.Shape.CodecExpression +
+                                ".StateEquals(left." +
+                                field.MemberName +
+                                ", right." +
+                                field.MemberName +
+                                ")";
 
             string prefix = i == 0 ? "return " : "    && ";
             string suffix = i == model.Fields.Count - 1 ? ";" : "";
@@ -1392,8 +1446,14 @@ internal static class StateEmitter
 
         foreach (StateFieldModel field in model.Fields)
         {
-            writer.Line("result = " + field.Shape.CodecExpression + ".Compare(left." + field.MemberName + ", right." +
-                        field.MemberName + ");");
+            writer.Line(
+                "result = " +
+                field.Shape.CodecExpression +
+                ".Compare(left." +
+                field.MemberName +
+                ", right." +
+                field.MemberName +
+                ");");
 
             writer.Line("if (result != 0)");
             writer.Line("    return result;");
@@ -1525,8 +1585,11 @@ internal static class StateEmitter
         foreach (SolverConfigurationRegistration type in types)
         {
             writer.Line(
-                "global::Numos.CoreSim.State.SolverConfigurationTypes.RegisterDefault<" + type.Type + ">(" +
-                (type.Creatable ? "static () => new " + type.Type + "()" : "") + ");");
+                "global::Numos.CoreSim.State.SolverConfigurationTypes.RegisterDefault<" +
+                type.Type +
+                ">(" +
+                (type.Creatable ? "static () => new " + type.Type + "()" : "") +
+                ");");
         }
 
         writer.CloseModuleInitializer();

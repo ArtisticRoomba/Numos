@@ -44,7 +44,8 @@ internal sealed partial class AtmosGasMixturePoolCheckpoint
 
                 if (Allocated[slot])
                 {
-                    if (!float.IsFinite(volume) || volume <= 0f ||
+                    if (!float.IsFinite(volume) ||
+                        volume <= 0f ||
                         page.Classifications[cell] != VoxelClassification.RoomUnassigned)
                     {
                         throw new InvalidDataException(

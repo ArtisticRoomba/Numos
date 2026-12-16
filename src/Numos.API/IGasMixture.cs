@@ -176,8 +176,10 @@ public interface IGasMixture
     /// <summary>
     ///     Removes up to the requested total amount in the mixture's current proportions.
     /// </summary>
-    /// <param name="moles">The nonnegative, finite amount to remove, in moles. Amounts at or above
-    /// <see cref="TotalMoles" /> remove everything.</param>
+    /// <param name="moles">
+    ///     The nonnegative, finite amount to remove, in moles. Amounts at or above
+    ///     <see cref="TotalMoles" /> remove everything.
+    /// </param>
     /// <returns>
     ///     A new <see cref="GasMixture" /> that contains the removed gas, with this mixture's volume and temperature.
     ///     The caller must dispose it. It is empty when the call removes no gas, as from a solid or void voxel. A
@@ -210,8 +212,10 @@ public interface IGasMixture
     ///     Removes the gas occupying <paramref name="volume" /> cubic metres of this mixture, that is, the fraction
     ///     <c>volume / Volume</c> of every gas.
     /// </summary>
-    /// <param name="volume">The nonnegative, finite volume to remove, in cubic metres. Values at or above
-    /// <see cref="Volume" /> remove everything.</param>
+    /// <param name="volume">
+    ///     The nonnegative, finite volume to remove, in cubic metres. Values at or above
+    ///     <see cref="Volume" /> remove everything.
+    /// </param>
     /// <returns>
     ///     A new <see cref="GasMixture" /> that contains the removed gas, with the temperature of the source mixture.
     ///     The result has the volume of the source mixture, or the full voxel volume for a solid voxel.
@@ -227,8 +231,10 @@ public interface IGasMixture
     ///     Transfers up to the requested total amount to another mixture in the same world.
     /// </summary>
     /// <param name="destination">A <see cref="GasMixture" /> or voxel mixture in <see cref="World" />.</param>
-    /// <param name="moles">The nonnegative, finite amount to move, in moles. Amounts at or above
-    /// <see cref="TotalMoles" /> move everything.</param>
+    /// <param name="moles">
+    ///     The nonnegative, finite amount to move, in moles. Amounts at or above
+    ///     <see cref="TotalMoles" /> move everything.
+    /// </param>
     /// <returns>
     ///     The amount that the call moved, in moles (mol). It is zero when the destination is this mixture or this
     ///     mixture is a solid or void voxel.

@@ -2,7 +2,6 @@ using System.Numerics;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Solvers;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
@@ -14,6 +13,12 @@ public class EulerSweepVectorTests
 {
     private const float AirMolarHeatCapacity = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume;
     private const float MolarMass = 0.02897f;
+
+    private static readonly float[] Oddities =
+    [
+        0f, -0f, 1f, -1f, 1e-30f, 1e30f, float.MaxValue, float.MinValue, float.Epsilon, float.PositiveInfinity,
+        float.NegativeInfinity, float.NaN
+    ];
 
     private static AtmosConfig CreateConfig(int gasCount = 2)
     {
@@ -28,15 +33,17 @@ public class EulerSweepVectorTests
                 Name = "Heavy", MolarMass = 0.044f, MolarHeatCapacityAtConstantVolume = AirMolarHeatCapacity
             }
         };
+
         for (int gas = 2; gas < gasCount; gas++)
         {
-            registry.Add(new GasProperties
-            {
-                Name = $"Extra{gas}", MolarMass = 0.01f * gas, MolarHeatCapacityAtConstantVolume = AirMolarHeatCapacity
-            });
+            registry.Add(
+                new GasProperties
+                {
+                    Name = $"Extra{gas}", MolarMass = 0.01f * gas, MolarHeatCapacityAtConstantVolume = AirMolarHeatCapacity
+                });
         }
 
-        return new AtmosConfig { VoxelVolume = 1f, GasRegistry = [..registry] };
+        return new AtmosConfig { VoxelVolume = 1f, GasRegistry = [.. registry] };
     }
 
     /// <summary>
@@ -89,6 +96,7 @@ public class EulerSweepVectorTests
         Span<float> momentumZ = world.HostField(handle, EulerMomentum.Fields.Z).AsSpan();
         float standardMoles = AtmosPhysicalConstants.StandardAtmosphericPressure /
                               (AtmosPhysicalConstants.MolarGasConstant * 293f);
+
         ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
         for (int active = 0; active < activeAir.Length; active++)
         {
@@ -100,6 +108,7 @@ public class EulerSweepVectorTests
                 moles = 5e-5f;
             else if (oddity < 6)
                 temperature = 3e35f;
+
             chunk.InjectGas(voxel, 0, moles, temperature);
             if (random.Next(3) == 0)
                 chunk.InjectGas(voxel, 1, moles * 0.3f, temperature);
@@ -118,17 +127,6 @@ public class EulerSweepVectorTests
 
         return handle;
     }
-
-    /// <summary>
-    ///     Changes the room map of a new chunk before its active-air list is built.
-    /// </summary>
-    private delegate void Layout(Span<int> rooms, Int3 dimensions);
-
-    private static readonly float[] Oddities =
-    [
-        0f, -0f, 1f, -1f, 1e-30f, 1e30f, float.MaxValue, float.MinValue, float.Epsilon, float.PositiveInfinity,
-        float.NegativeInfinity, float.NaN
-    ];
 
     /// <summary>
     ///     Replaces a few percent of the fields of the read buffer with zeros, infinities, NaNs, and extremes.
@@ -307,6 +305,7 @@ public class EulerSweepVectorTests
         for (int span = width + 1; span < 2 * width; span++)
         {
             int wallX = span;
+
             void Layout(Span<int> rooms, Int3 dimensions)
             {
                 for (int row = 0; row < dimensions.Y * dimensions.Z; row++)
@@ -329,8 +328,7 @@ public class EulerSweepVectorTests
         var vectorPosition = new Int3(2, 0, 0);
         CreateChunk(world, scalarPosition, seed, solidPercent, speed, layout: layout);
         CreateChunk(world, vectorPosition, seed, solidPercent, speed, layout: layout);
-        world.Run(context => AssertSweepsMatch(
-            context, scalarPosition, vectorPosition, seed, vectorFaces, vectorCells, corrupt));
+        world.Run(context => AssertSweepsMatch(context, scalarPosition, vectorPosition, seed, vectorFaces, vectorCells, corrupt));
     }
 
     private static void AssertSweepsMatch(
@@ -369,10 +367,15 @@ public class EulerSweepVectorTests
                         Same(expected.MomentumZ[voxel], actual.MomentumZ[voxel]) &&
                         Same(expected.Mass[voxel], actual.Mass[voxel]) &&
                         Same(expected.TotalMoles[voxel], actual.TotalMoles[voxel]) &&
-                        Same(e.Density, a.Density) && Same(e.VelocityX, a.VelocityX) &&
-                        Same(e.VelocityY, a.VelocityY) && Same(e.VelocityZ, a.VelocityZ) &&
-                        Same(e.Pressure, a.Pressure) && Same(e.EnergyDensity, a.EnergyDensity) &&
-                        Same(e.SoundSpeed, a.SoundSpeed) && Same(e.InverseMass, a.InverseMass);
+                        Same(e.Density, a.Density) &&
+                        Same(e.VelocityX, a.VelocityX) &&
+                        Same(e.VelocityY, a.VelocityY) &&
+                        Same(e.VelocityZ, a.VelocityZ) &&
+                        Same(e.Pressure, a.Pressure) &&
+                        Same(e.EnergyDensity, a.EnergyDensity) &&
+                        Same(e.SoundSpeed, a.SoundSpeed) &&
+                        Same(e.InverseMass, a.InverseMass);
+
             for (int gas = 0; gas < 2 && same; gas++)
             {
                 if (expected.Species[gas] != null)
@@ -383,7 +386,10 @@ public class EulerSweepVectorTests
                 differences++;
         }
 
-        Assert.That(differences, Is.Zero, $"{differences} cells differ between the scalar and vector sweep (faces {vectorFaces}, cells {vectorCells})");
+        Assert.That(
+            differences,
+            Is.Zero,
+            $"{differences} cells differ between the scalar and vector sweep (faces {vectorFaces}, cells {vectorCells})");
     }
 
     /// <summary>
@@ -443,8 +449,12 @@ public class EulerSweepVectorTests
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 Int3 target = local + FaceDirections.Offsets[direction];
-                if (target.X < 0 || target.Y < 0 || target.Z < 0 ||
-                    target.X >= size.X || target.Y >= size.Y || target.Z >= size.Z)
+                if (target.X < 0 ||
+                    target.Y < 0 ||
+                    target.Z < 0 ||
+                    target.X >= size.X ||
+                    target.Y >= size.Y ||
+                    target.Z >= size.Z)
                     continue;
 
                 own.NeighborChunks[direction] = chunks[Slot(target)];
@@ -554,7 +564,14 @@ public class EulerSweepVectorTests
         foreach (bool corrupt in new[] { false, true })
         {
             AssertGridSweepsMatch(
-                new Int3(2, 3, 3), dimension, solidPercent, inactivePercent, speed, seed, corrupt, gasCount,
+                new Int3(2, 3, 3),
+                dimension,
+                solidPercent,
+                inactivePercent,
+                speed,
+                seed,
+                corrupt,
+                gasCount,
                 scalarEdges: true);
         }
     }
@@ -570,6 +587,7 @@ public class EulerSweepVectorTests
         bool[] scalarActive = CreateGridChunks(world, default, size, seed, solidPercent, speed, inactivePercent, gasCount);
         bool[] vectorActive =
             CreateGridChunks(world, vectorOrigin, size, seed, solidPercent, speed, inactivePercent, gasCount);
+
         world.Run(context =>
         {
             EulerChunkWorkspace[] scalar = BindGrid(context, default, size, scalarActive, seed, corrupt, gasCount);
@@ -582,11 +600,11 @@ public class EulerSweepVectorTests
         TransportConfig tickConfig, EulerChunkWorkspace[] scalar, EulerChunkWorkspace[] vector, int gasCount,
         bool scalarEdges)
     {
-
         // The edge test keeps every other vector kernel on, so only the species fix-up differs.
         var expectedCounts = scalarEdges
             ? SweepGrid(scalar, tickConfig, vectorFaces: true, vectorCells: true, edgeRows: false)
             : SweepGrid(scalar, tickConfig, vectorFaces: false, vectorCells: false);
+
         var actualCounts = SweepGrid(vector, tickConfig, vectorFaces: true, vectorCells: true);
         Assert.That(actualCounts, Is.EqualTo(expectedCounts));
 
@@ -612,9 +630,13 @@ public class EulerSweepVectorTests
                             Same(expected.MomentumZ[voxel], actual.MomentumZ[voxel]) &&
                             Same(expected.Mass[voxel], actual.Mass[voxel]) &&
                             Same(expected.TotalMoles[voxel], actual.TotalMoles[voxel]) &&
-                            Same(e.Density, a.Density) && Same(e.Pressure, a.Pressure) &&
-                            Same(e.VelocityX, a.VelocityX) && Same(e.VelocityY, a.VelocityY) &&
-                            Same(e.VelocityZ, a.VelocityZ) && Same(e.EnergyDensity, a.EnergyDensity);
+                            Same(e.Density, a.Density) &&
+                            Same(e.Pressure, a.Pressure) &&
+                            Same(e.VelocityX, a.VelocityX) &&
+                            Same(e.VelocityY, a.VelocityY) &&
+                            Same(e.VelocityZ, a.VelocityZ) &&
+                            Same(e.EnergyDensity, a.EnergyDensity);
+
                 for (int gas = 0; gas < gasCount && same; gas++)
                 {
                     if (expected.Species[gas] != null)
@@ -681,6 +703,7 @@ public class EulerSweepVectorTests
                 case 0:
                     for (int column = 0; column < chunk.ColumnCount; column++)
                         RawStorage.Writable(chunk.ColumnMoles(column))[voxel] = 0f;
+
                     break;
                 case 1:
                     RawStorage.Writable(chunk.ColumnMoles(0))[voxel] = -1f;
@@ -747,15 +770,18 @@ public class EulerSweepVectorTests
     public void VectorGather_GivesTheSameBitsAsTheScalarGather(int dimension, int wallX, int seed)
     {
         Assume.That(EulerCellKernel.Enabled, "No vector hardware: the gather keeps the scalar loop.");
-        RunOddPair(dimension, wallX, seed, (context, scalarPosition, vectorPosition) =>
-            AssertGathersMatch(
-                GatherOddChunk(context, scalarPosition, vector: false),
-                GatherOddChunk(context, vectorPosition, vector: true)));
+        RunOddPair(
+            dimension,
+            wallX,
+            seed,
+            (context, scalarPosition, vectorPosition) =>
+                AssertGathersMatch(
+                    GatherOddChunk(context, scalarPosition, vector: false),
+                    GatherOddChunk(context, vectorPosition, vector: true)));
     }
 
     private static void AssertGathersMatch(EulerChunkWorkspace scalar, EulerChunkWorkspace vector)
     {
-
         Assert.That(vector.NonFiniteCellsGathered, Is.EqualTo(scalar.NonFiniteCellsGathered));
         Assert.That(Bits(vector.Read.MaxSignalSpeed), Is.EqualTo(Bits(scalar.Read.MaxSignalSpeed)));
         EulerChunkState expected = scalar.Read;
@@ -772,10 +798,15 @@ public class EulerSweepVectorTests
                         Same(expected.MomentumZ[voxel], actual.MomentumZ[voxel]) &&
                         Same(expected.Mass[voxel], actual.Mass[voxel]) &&
                         Same(expected.TotalMoles[voxel], actual.TotalMoles[voxel]) &&
-                        Same(e.Density, a.Density) && Same(e.VelocityX, a.VelocityX) &&
-                        Same(e.VelocityY, a.VelocityY) && Same(e.VelocityZ, a.VelocityZ) &&
-                        Same(e.Pressure, a.Pressure) && Same(e.EnergyDensity, a.EnergyDensity) &&
-                        Same(e.SoundSpeed, a.SoundSpeed) && Same(e.InverseMass, a.InverseMass);
+                        Same(e.Density, a.Density) &&
+                        Same(e.VelocityX, a.VelocityX) &&
+                        Same(e.VelocityY, a.VelocityY) &&
+                        Same(e.VelocityZ, a.VelocityZ) &&
+                        Same(e.Pressure, a.Pressure) &&
+                        Same(e.EnergyDensity, a.EnergyDensity) &&
+                        Same(e.SoundSpeed, a.SoundSpeed) &&
+                        Same(e.InverseMass, a.InverseMass);
+
             for (int gas = 0; gas < 3 && same; gas++)
                 same = Same(expected.Species[gas]![voxel], actual.Species[gas]![voxel]);
 
@@ -805,6 +836,7 @@ public class EulerSweepVectorTests
                 case 0:
                     for (int gas = 0; gas < 3; gas++)
                         read.Species[gas]![voxel] = 0f;
+
                     break;
                 case 1:
                     read.Species[1]![voxel] = -0.5f;
@@ -853,7 +885,10 @@ public class EulerSweepVectorTests
     {
         Assume.That(EulerCellKernel.Enabled, "No vector hardware: the write-back keeps the scalar loop.");
         RunOddPair(
-            dimension, wallX, seed, (context, scalarPosition, vectorPosition) =>
+            dimension,
+            wallX,
+            seed,
+            (context, scalarPosition, vectorPosition) =>
                 AssertWriteBacksMatch(
                     GatherOddChunk(context, scalarPosition, vector: false),
                     GatherOddChunk(context, vectorPosition, vector: false),
@@ -890,6 +925,7 @@ public class EulerSweepVectorTests
                         Same(expectedX[voxel], actualX[voxel]) &&
                         Same(expectedY[voxel], actualY[voxel]) &&
                         Same(expectedZ[voxel], actualZ[voxel]);
+
             for (int channel = 0; channel < expected.ActiveGasCount && same; channel++)
             {
                 same = expected.GetGasChannel(channel).GasId == actual.GetGasChannel(channel).GasId &&
@@ -955,8 +991,18 @@ public class EulerSweepVectorTests
             var energyLow = new Vector<double>(energy, first);
             var energyHigh = new Vector<double>(energy, first + width / 2);
             EulerCellKernel.ToPrimitive(
-                one, one, lanesMoles, heat, heat, Vector<float>.Zero, Vector<float>.Zero, Vector<float>.Zero,
-                energyLow, energyHigh, snapshot.VoxelVolume, snapshot.PressurePerMoleKelvin,
+                one,
+                one,
+                lanesMoles,
+                heat,
+                heat,
+                Vector<float>.Zero,
+                Vector<float>.Zero,
+                Vector<float>.Zero,
+                energyLow,
+                energyHigh,
+                snapshot.VoxelVolume,
+                snapshot.PressurePerMoleKelvin,
                 out EulerPrimitiveLanes lanes);
 
             for (int lane = 0; lane < width; lane++)
@@ -977,6 +1023,7 @@ public class EulerSweepVectorTests
             0f, -0f, -5f, float.NaN, float.PositiveInfinity, float.NegativeInfinity, float.Epsilon, float.MaxValue,
             293.15f
         ];
+
         EulerChunkWorkspace workspace = GatherOddChunk(context, position, vector: false);
         AtmosSolverChunk chunk = workspace.Chunk.Solver;
         Span<float> storedTemperature = RawStorage.Writable(chunk.Temperature);
@@ -1032,4 +1079,9 @@ public class EulerSweepVectorTests
         Assert.That(reached, Has.Count.EqualTo(edges.Length), "Every edge temperature must reach a gas voxel.");
         Assert.That(differences, Is.Zero, $"{differences} written pressures differ from CalculatePressure");
     }
+
+    /// <summary>
+    ///     Changes the room map of a new chunk before its active-air list is built.
+    /// </summary>
+    private delegate void Layout(Span<int> rooms, Int3 dimensions);
 }

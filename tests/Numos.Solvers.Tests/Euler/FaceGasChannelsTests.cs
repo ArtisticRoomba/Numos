@@ -1,4 +1,3 @@
-using Numos.API;
 using Numos.CoreSim;
 using Numos.Maths;
 using Numos.Solvers.Euler;
@@ -18,8 +17,8 @@ public class FaceGasChannelsTests
         int[] neighborToOwn = [];
         world.Run(context =>
         {
-            AtmosSolverChunk own = EulerTestWorld.Chunk(context, new Int3(0, 0, 0)).Solver;
-            AtmosSolverChunk across = EulerTestWorld.Chunk(context, new Int3(0, 1, 0)).Solver;
+            var own = EulerTestWorld.Chunk(context, new Int3(0, 0, 0)).Solver;
+            var across = EulerTestWorld.Chunk(context, new Int3(0, 1, 0)).Solver;
             int stride = Math.Max(own.ColumnCount, across.ColumnCount);
             Span<int> scratch = stackalloc int[FaceGasChannels.GetScratchLength(stride)];
             var channels = new FaceGasChannels(own, stride, scratch);
@@ -49,9 +48,9 @@ public class FaceGasChannelsTests
         int[] westIn = [];
         world.Run(context =>
         {
-            AtmosSolverChunk own = EulerTestWorld.Chunk(context, new Int3(0, 0, 0)).Solver;
-            AtmosSolverChunk eastView = EulerTestWorld.Chunk(context, new Int3(1, 0, 0)).Solver;
-            AtmosSolverChunk westView = EulerTestWorld.Chunk(context, new Int3(-1, 0, 0)).Solver;
+            var own = EulerTestWorld.Chunk(context, new Int3(0, 0, 0)).Solver;
+            var eastView = EulerTestWorld.Chunk(context, new Int3(1, 0, 0)).Solver;
+            var westView = EulerTestWorld.Chunk(context, new Int3(-1, 0, 0)).Solver;
             Span<int> scratch = stackalloc int[FaceGasChannels.GetScratchLength(2)];
             var channels = new FaceGasChannels(own, 2, scratch);
             eastOut = channels.OwnToNeighbor(1, in eastView).ToArray();

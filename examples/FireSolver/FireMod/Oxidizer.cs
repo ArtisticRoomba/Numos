@@ -15,5 +15,6 @@ public partial record struct Oxidizer
     /// <summary>
     /// How much of <see cref="FireSolver.HeatOfCombustion"/> a mole of this gas releases. The value for oxygen is 1.
     /// </summary>
-    [NumosSerialize] public float Strength;
+    [NumosSerialize]
+    public float Strength;
 }

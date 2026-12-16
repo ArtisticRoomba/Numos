@@ -44,7 +44,7 @@ public sealed class EulerRestAndDrainTests
             simulation.Tick();
 
         var after = simulation.GetChunkSnapshot(chunk);
-        AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
+        var flow = simulation.GetLastFlowDiagnostics();
         TestContext.Out.WriteLine($"rest: {flow}");
         Assert.Multiple(() =>
         {
@@ -62,11 +62,13 @@ public sealed class EulerRestAndDrainTests
 
                 Assert.That(
                     BitConverter.SingleToInt32Bits(after.TotalPressure[index]),
-                    Is.EqualTo(BitConverter.SingleToInt32Bits(before.TotalPressure[index])), $"pressure at {index}");
+                    Is.EqualTo(BitConverter.SingleToInt32Bits(before.TotalPressure[index])),
+                    $"pressure at {index}");
 
                 Assert.That(
                     BitConverter.SingleToInt32Bits(after.Temperature[index]),
-                    Is.EqualTo(BitConverter.SingleToInt32Bits(before.Temperature[index])), $"temperature at {index}");
+                    Is.EqualTo(BitConverter.SingleToInt32Bits(before.Temperature[index])),
+                    $"temperature at {index}");
 
                 Assert.That(after.Velocity().X[index], Is.Zero);
                 Assert.That(after.Velocity().Y[index], Is.Zero);
@@ -79,7 +81,7 @@ public sealed class EulerRestAndDrainTests
     public void UniformRoomAtRest_FallsAsleep()
     {
         var config = SimTestHelpers.CreateEulerConfig();
-        config.WithGasTransport(t => new(t) { SleepDelay = 0.25f, SleepEpsilon = 3.5f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.25f, SleepEpsilon = 3.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 4, 4, out var chunk);
         FillRoom(simulation, chunk, 4, 4, 4, SimTestHelpers.MolesFor(config, Pressure, Temperature));
 
@@ -182,7 +184,7 @@ public sealed class EulerRestAndDrainTests
         for (int tick = 0; tick < 10; tick++)
         {
             simulation.Tick();
-            AtmosFlowDiagnostics flow = simulation.GetLastFlowDiagnostics();
+            var flow = simulation.GetLastFlowDiagnostics();
             var snapshot = simulation.GetChunkSnapshot(chunk);
             AssertFinite(snapshot);
             TestContext.Out.WriteLine(

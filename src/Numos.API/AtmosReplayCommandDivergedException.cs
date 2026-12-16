@@ -86,7 +86,7 @@ public sealed class AtmosReplayCommandDivergedException : InvalidOperationExcept
 
     internal static string TypeNameOf(Exception exception)
     {
-        Type type = exception.GetType();
+        var type = exception.GetType();
         return type.FullName ?? type.Name;
     }
 

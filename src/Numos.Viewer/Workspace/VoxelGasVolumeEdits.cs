@@ -56,7 +56,7 @@ internal static class VoxelGasVolumeEdits
         AtmosSimulationId? simulation)
     {
         VoxelCell[] distinct = cells.Distinct().ToArray();
-        var data = session.GetVoxelFaceData(distinct, simulation);
+        VoxelFaceData[] data = session.GetVoxelFaceData(distinct, simulation);
         var air = new List<VoxelCell>(distinct.Length);
         for (int index = 0; index < distinct.Length; index++)
         {

@@ -7,16 +7,16 @@ using Numos.Maths;
 namespace Numos.SimDrawer;
 
 /// <summary>
-/// Derives mass density, its gradient, and numerical schlieren from detached snapshot data.
+///     Derives mass density, its gradient, and numerical schlieren from detached snapshot data.
 /// </summary>
 /// <remarks>
-/// A density array holds NaN for a voxel that has no air (solid, void, or outside every chunk). The gradient treats
-/// NaN as "unavailable" and falls back to a one-sided difference.
+///     A density array holds NaN for a voxel that has no air (solid, void, or outside every chunk). The gradient treats
+///     NaN as "unavailable" and falls back to a one-sided difference.
 /// </remarks>
 public static class FlowFieldMath
 {
     /// <summary>
-    /// The default steepness <c>k</c> of the numerical schlieren transform.
+    ///     The default steepness <c>k</c> of the numerical schlieren transform.
     /// </summary>
     public const float DefaultSchlierenSteepness = 15f;
 
@@ -25,7 +25,7 @@ public static class FlowFieldMath
     private const int MolarMassStackLimit = 64;
 
     /// <summary>
-    /// Gets the edge length of a voxel.
+    ///     Gets the edge length of a voxel.
     /// </summary>
     /// <param name="config">The configuration that supplies the voxel volume.</param>
     /// <returns>The cube root of the voxel volume, the edge length of a cubic voxel.</returns>
@@ -36,14 +36,14 @@ public static class FlowFieldMath
     }
 
     /// <summary>
-    /// Computes the mass density of one voxel.
+    ///     Computes the mass density of one voxel.
     /// </summary>
     /// <param name="gases">The gas channels of a snapshot.</param>
     /// <param name="localIndex">The voxel index inside the chunk.</param>
     /// <param name="config">The configuration that supplies the molar masses and the voxel volume.</param>
     /// <returns>
-    /// The density <c>sum(n_k * M_k) / V</c>. Gases with a non-finite or negative amount do not count. The result is
-    /// zero for a voxel with no gas.
+    ///     The density <c>sum(n_k * M_k) / V</c>. Gases with a non-finite or negative amount do not count. The result is
+    ///     zero for a voxel with no gas.
     /// </returns>
     public static KilogramPerCubicMetre GetDensity(GasSnapshot[] gases, int localIndex, AtmosConfig config)
     {
@@ -52,17 +52,17 @@ public static class FlowFieldMath
     }
 
     /// <summary>
-    /// Computes the mass density of one voxel of a snapshot, with the volume that its gas fills.
+    ///     Computes the mass density of one voxel of a snapshot, with the volume that its gas fills.
     /// </summary>
     /// <param name="snapshot">A snapshot that holds the gas channels.</param>
     /// <param name="localIndex">The voxel index inside the chunk.</param>
     /// <param name="config">The configuration that supplies the molar masses and the voxel volume.</param>
     /// <returns>
-    /// The density <c>sum(n_k * M_k) / V_i</c>, with the gas volume <c>V_i</c> from
-    /// <see cref="AtmosConfig.GetGasVolume" />. A snapshot without
-    /// <see cref="AtmosChunkSnapshotFields.OccupiedVolume" /> uses the voxel volume, as
-    /// <see cref="GetDensity(GasSnapshot[], int, AtmosConfig)" /> does. A solid voxel has gas volume 0 and no gas, so
-    /// it gets NaN.
+    ///     The density <c>sum(n_k * M_k) / V_i</c>, with the gas volume <c>V_i</c> from
+    ///     <see cref="AtmosConfig.GetGasVolume" />. A snapshot without
+    ///     <see cref="AtmosChunkSnapshotFields.OccupiedVolume" /> uses the voxel volume, as
+    ///     <see cref="GetDensity(GasSnapshot[], int, AtmosConfig)" /> does. A solid voxel has gas volume 0 and no gas, so
+    ///     it gets NaN.
     /// </returns>
     public static KilogramPerCubicMetre GetDensity(in AtmosChunkSnapshot snapshot, int localIndex, AtmosConfig config)
     {
@@ -71,14 +71,14 @@ public static class FlowFieldMath
     }
 
     /// <summary>
-    /// Computes the mass density of every voxel of a chunk.
+    ///     Computes the mass density of every voxel of a chunk.
     /// </summary>
     /// <param name="snapshot">A snapshot that holds the voxel classification and the gas channels.</param>
     /// <param name="config">The configuration that supplies the molar masses and the voxel volume.</param>
     /// <param name="destination">Receives one value per voxel. It must hold at least that many entries.</param>
     /// <remarks>
-    /// Each voxel divides by its gas volume, as <see cref="GetDensity(in AtmosChunkSnapshot, int, AtmosConfig)" />
-    /// does. A solid or void voxel gets NaN. A snapshot without gas channels gives NaN everywhere.
+    ///     Each voxel divides by its gas volume, as <see cref="GetDensity(in AtmosChunkSnapshot, int, AtmosConfig)" />
+    ///     does. A solid or void voxel gets NaN. A snapshot without gas channels gives NaN everywhere.
     /// </remarks>
     /// <exception cref="ArgumentException"><paramref name="destination" /> is too short.</exception>
     public static void ComputeDensity(
@@ -113,24 +113,26 @@ public static class FlowFieldMath
             destination[index] = room == VoxelClassification.RoomSolid || room == VoxelClassification.RoomVoid
                 ? float.NaN
                 : GetDensity(
-                    gases, index, molarMasses,
+                    gases,
+                    index,
+                    molarMasses,
                     AtmosConfigSnapshot.GetGasVolume(voxelVolume, minimumGasVolume, in snapshot, index));
         }
     }
 
     /// <summary>
-    /// Computes the density gradient magnitude from a density grid that has a one-voxel halo.
+    ///     Computes the density gradient magnitude from a density grid that has a one-voxel halo.
     /// </summary>
     /// <param name="padded">
-    /// The densities with x changing fastest. The grid is one voxel larger than the interior on every side. NaN marks
-    /// a voxel without air.
+    ///     The densities with x changing fastest. The grid is one voxel larger than the interior on every side. NaN marks
+    ///     a voxel without air.
     /// </param>
     /// <param name="interior">The size of the interior in voxels. The grid holds <c>interior + 2</c> voxels per axis.</param>
     /// <param name="edge">The voxel edge length.</param>
     /// <param name="destination">Receives the interior values with x changing fastest.</param>
     /// <remarks>
-    /// The destination is NaN where the interior density is NaN. The corner and edge cells of the halo are never read,
-    /// so a caller can leave them NaN.
+    ///     The destination is NaN where the interior density is NaN. The corner and edge cells of the halo are never read,
+    ///     so a caller can leave them NaN.
     /// </remarks>
     /// <exception cref="ArgumentException">A span is too short or the interior is not positive.</exception>
     public static void ComputeGradientMagnitude(
@@ -174,7 +176,7 @@ public static class FlowFieldMath
     }
 
     /// <summary>
-    /// Computes the density gradient magnitude at one voxel from its six face neighbors.
+    ///     Computes the density gradient magnitude at one voxel from its six face neighbors.
     /// </summary>
     /// <param name="center">The density of the voxel, or NaN when it has no air.</param>
     /// <param name="minusX">The density of the neighbor at -x, or NaN when it has no air.</param>
@@ -185,12 +187,12 @@ public static class FlowFieldMath
     /// <param name="plusZ">The density of the neighbor at +z, or NaN when it has no air.</param>
     /// <param name="edge">The voxel edge length.</param>
     /// <returns>
-    /// <c>|grad rho|</c>, or NaN when <paramref name="center" /> is NaN.
+    ///     <c>|grad rho|</c>, or NaN when <paramref name="center" /> is NaN.
     /// </returns>
     /// <remarks>
-    /// Each axis uses a central difference <c>(plus - minus) / (2 h)</c> when both neighbors exist. It uses a one-sided
-    /// difference <c>(plus - center) / h</c> or <c>(center - minus) / h</c> when only one exists. It contributes zero
-    /// when neither exists.
+    ///     Each axis uses a central difference <c>(plus - minus) / (2 h)</c> when both neighbors exist. It uses a one-sided
+    ///     difference <c>(plus - center) / h</c> or <c>(center - minus) / h</c> when only one exists. It contributes zero
+    ///     when neither exists.
     /// </remarks>
     [return: Quantity("densityGradient")]
     public static KilogramPerQuarticMetre GradientMagnitude(
@@ -213,18 +215,18 @@ public static class FlowFieldMath
     }
 
     /// <summary>
-    /// Maps a density gradient magnitude to a numerical schlieren brightness.
+    ///     Maps a density gradient magnitude to a numerical schlieren brightness.
     /// </summary>
     /// <param name="gradient">The gradient magnitude <c>|grad rho|</c>.</param>
     /// <param name="reference">The gradient magnitude that maps to the darkest value, usually the maximum in view.</param>
     /// <param name="steepness">The dimensionless steepness <c>k</c>. Values from 10 to 20 are typical.</param>
     /// <returns>
-    /// <c>exp(-k * gradient / reference)</c> in (0, 1]. The result is 1 when <paramref name="reference" /> is not
-    /// positive and finite, and NaN when <paramref name="gradient" /> is NaN.
+    ///     <c>exp(-k * gradient / reference)</c> in (0, 1]. The result is 1 when <paramref name="reference" /> is not
+    ///     positive and finite, and NaN when <paramref name="gradient" /> is NaN.
     /// </returns>
     /// <example>
-    /// A shock with the steepest gradient in the picture maps to <c>exp(-15)</c>, which is nearly black. A uniform
-    /// field maps to 1.
+    ///     A shock with the steepest gradient in the picture maps to <c>exp(-15)</c>, which is nearly black. A uniform
+    ///     field maps to 1.
     /// </example>
     public static float Schlieren(
         [Quantity("densityGradient")] KilogramPerQuarticMetre gradient,
@@ -237,11 +239,11 @@ public static class FlowFieldMath
         if (!float.IsFinite(reference) || reference <= 0f)
             return 1f;
 
-        return MathF.Exp(-steepness * (float)gradient / (float)reference);
+        return MathF.Exp(-steepness * gradient / reference);
     }
 
     /// <summary>
-    /// Computes the magnitude of a velocity vector.
+    ///     Computes the magnitude of a velocity vector.
     /// </summary>
     /// <param name="x">The x-component of the velocity.</param>
     /// <param name="y">The y-component of the velocity.</param>
@@ -257,7 +259,7 @@ public static class FlowFieldMath
     }
 
     /// <summary>
-    /// Finds the largest finite value of a span.
+    ///     Finds the largest finite value of a span.
     /// </summary>
     /// <param name="values">The values to scan.</param>
     /// <returns>The largest finite value, or 0 when none is finite.</returns>

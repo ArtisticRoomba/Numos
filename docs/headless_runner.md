@@ -119,17 +119,17 @@ Every request needs a version, an id, and an operation:
 
 Every response has `protocolVersion`, `ok`, and the request `id` and `op`. When a project is open, `state` describes it:
 
-| Member | Meaning |
-| --- | --- |
-| `project` | The project name. |
-| `simulation`, `simulationId` | The active simulation. |
-| `simulationCount` | Simulations in the world. |
-| `tick` | The world tick. |
-| `tickRate` | Ticks per second of atmospheric time. |
-| `simulatedTime` | Atmospheric time in seconds, the tick count divided by the tick rate. |
-| `chunkCount` | Chunks in the active simulation. |
-| `gasCount` | Gases in the registry. |
-| `inspecting` | `true` while the timeline shows history. |
+| Member                       | Meaning                                                               |
+|------------------------------|-----------------------------------------------------------------------|
+| `project`                    | The project name.                                                     |
+| `simulation`, `simulationId` | The active simulation.                                                |
+| `simulationCount`            | Simulations in the world.                                             |
+| `tick`                       | The world tick.                                                       |
+| `tickRate`                   | Ticks per second of atmospheric time.                                 |
+| `simulatedTime`              | Atmospheric time in seconds, the tick count divided by the tick rate. |
+| `chunkCount`                 | Chunks in the active simulation.                                      |
+| `gasCount`                   | Gases in the registry.                                                |
+| `inspecting`                 | `true` while the timeline shows history.                              |
 
 A successful operation can add `result` or `observation`. A failed one sets `ok` to `false` and adds `error` with
 `code`, `message`, `line`, and sometimes `exceptionType`. The runner continues with the next line. It rejects unknown
@@ -149,34 +149,34 @@ An unreadable script also produces one error response with code `scriptUnavailab
 
 ### Error codes
 
-| Code | Meaning |
-| --- | --- |
-| `invalidJson` | The line is not valid JSON. |
-| `invalidRequest` | The JSON does not match the schema, or it holds a property the operation does not take. |
-| `unsupportedProtocol` | `protocolVersion` is not `3`. |
-| `missingProperty` | A required property is missing. |
-| `unknownOperation` | `op` is not an operation name. |
-| `simulationNotCreated` | The operation needs a project or an active simulation. |
-| `simulationNotFound` | The `simulation` name or id matches nothing. |
-| `invalidGas` | A gas definition is invalid. |
-| `unknownLayout` | No solver layout in the layout catalog has the `layout` name. |
-| `configNotFound` | No solver configuration type is registered under the key. |
-| `gasNotFound` | A gas id is not in the registry. |
-| `fieldNotFound` | A field name is unknown, or `setChunkField` names no registered chunk field with a number or boolean element type. |
-| `invalidRegion` | A region has `max` below `min`. |
-| `invalidTickCount` | `tick` has both or neither of `count` and `seconds`, or the tick count of `tick` or `verifyDeterminism` is outside 1 to 1000000. |
-| `solverNotFound` | No solver stage has that name, or, for the state commands, no stage with that name holds a class solver. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name. |
-| `memberNotFound` | The class solver, simulation component, configuration, or gas component has no state member with that name. |
-| `memberReadOnly` | Tools cannot write that state member. |
-| `invalidValue` | A state member value does not parse for the member's type or is outside its range. A `setChunkField` value does not fit the field's element type. A `blockedFaces` mask or `permeability` is invalid. `displacement` is not `delete` or `displace`, or it is `displace` on an `editRegion` without `classification`. |
-| `invalidProperty` | `getLog` has `maxEntries` outside 1 to 5000, or `minLevel` is not one of the five levels. |
-| `voxelNotAir` | `setVoxelBlockedFaces` or `setVoxelPermeability` names a solid or void voxel. |
-| `componentNotFound` | No simulation component or gas component type has that key. `updateGas` also returns it for a removed component that the gas does not hold. |
-| `branchNotFound` | No branch has that id. |
-| `ioError` | A file operation failed, such as saving over an existing replay. |
-| `operationRejected` | Numos rejected the operation or its arguments. |
-| `internalError` | The operation failed unexpectedly. The exception is on stderr. |
-| `scriptUnavailable` | The script path could not be opened. |
+| Code                   | Meaning                                                                                                                                                                                                                                                                                                              |
+|------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `invalidJson`          | The line is not valid JSON.                                                                                                                                                                                                                                                                                          |
+| `invalidRequest`       | The JSON does not match the schema, or it holds a property the operation does not take.                                                                                                                                                                                                                              |
+| `unsupportedProtocol`  | `protocolVersion` is not `3`.                                                                                                                                                                                                                                                                                        |
+| `missingProperty`      | A required property is missing.                                                                                                                                                                                                                                                                                      |
+| `unknownOperation`     | `op` is not an operation name.                                                                                                                                                                                                                                                                                       |
+| `simulationNotCreated` | The operation needs a project or an active simulation.                                                                                                                                                                                                                                                               |
+| `simulationNotFound`   | The `simulation` name or id matches nothing.                                                                                                                                                                                                                                                                         |
+| `invalidGas`           | A gas definition is invalid.                                                                                                                                                                                                                                                                                         |
+| `unknownLayout`        | No solver layout in the layout catalog has the `layout` name.                                                                                                                                                                                                                                                        |
+| `configNotFound`       | No solver configuration type is registered under the key.                                                                                                                                                                                                                                                            |
+| `gasNotFound`          | A gas id is not in the registry.                                                                                                                                                                                                                                                                                     |
+| `fieldNotFound`        | A field name is unknown, or `setChunkField` names no registered chunk field with a number or boolean element type.                                                                                                                                                                                                   |
+| `invalidRegion`        | A region has `max` below `min`.                                                                                                                                                                                                                                                                                      |
+| `invalidTickCount`     | `tick` has both or neither of `count` and `seconds`, or the tick count of `tick` or `verifyDeterminism` is outside 1 to 1000000.                                                                                                                                                                                     |
+| `solverNotFound`       | No solver stage has that name, or, for the state commands, no stage with that name holds a class solver. For `addSolver` and `removeSolver`, the solver catalog has no solver with that name.                                                                                                                        |
+| `memberNotFound`       | The class solver, simulation component, configuration, or gas component has no state member with that name.                                                                                                                                                                                                          |
+| `memberReadOnly`       | Tools cannot write that state member.                                                                                                                                                                                                                                                                                |
+| `invalidValue`         | A state member value does not parse for the member's type or is outside its range. A `setChunkField` value does not fit the field's element type. A `blockedFaces` mask or `permeability` is invalid. `displacement` is not `delete` or `displace`, or it is `displace` on an `editRegion` without `classification`. |
+| `invalidProperty`      | `getLog` has `maxEntries` outside 1 to 5000, or `minLevel` is not one of the five levels.                                                                                                                                                                                                                            |
+| `voxelNotAir`          | `setVoxelBlockedFaces` or `setVoxelPermeability` names a solid or void voxel.                                                                                                                                                                                                                                        |
+| `componentNotFound`    | No simulation component or gas component type has that key. `updateGas` also returns it for a removed component that the gas does not hold.                                                                                                                                                                          |
+| `branchNotFound`       | No branch has that id.                                                                                                                                                                                                                                                                                               |
+| `ioError`              | A file operation failed, such as saving over an existing replay.                                                                                                                                                                                                                                                     |
+| `operationRejected`    | Numos rejected the operation or its arguments.                                                                                                                                                                                                                                                                       |
+| `internalError`        | The operation failed unexpectedly. The exception is on stderr.                                                                                                                                                                                                                                                       |
+| `scriptUnavailable`    | The script path could not be opened.                                                                                                                                                                                                                                                                                 |
 
 ## Coordinates and units
 
@@ -195,14 +195,14 @@ second and velocity is in metres per second.
 
 ### Session and project
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `hello` | None | Returns the protocol number, the host name and version (with the commit), and the CoreSim version. |
-| `getLog` | optional `afterSequence`, `maxEntries`, `minLevel` | Returns session log entries. |
-| `createProject` | `name`, `chunkDimensions`, `includeDefaultGases` (default `false`), `config`, `solverConfig`, `gases`, `layout`, `tickRate` (default 960) | Replaces the open project with an empty one at tick zero. |
-| `listLayouts` | None | Returns `layouts`, the names in the layout catalog in ordinal order, and `defaultLayout`, the name a new project gets without `layout`. |
-| `closeProject` | None | Closes the project. |
-| `exit` | None | Closes the project, responds, and stops reading input. In socket mode it stops the server. |
+| Operation       | Request data                                                                                                                              | Effect                                                                                                                                  |
+|-----------------|-------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+| `hello`         | None                                                                                                                                      | Returns the protocol number, the host name and version (with the commit), and the CoreSim version.                                      |
+| `getLog`        | optional `afterSequence`, `maxEntries`, `minLevel`                                                                                        | Returns session log entries.                                                                                                            |
+| `createProject` | `name`, `chunkDimensions`, `includeDefaultGases` (default `false`), `config`, `solverConfig`, `gases`, `layout`, `tickRate` (default 960) | Replaces the open project with an empty one at tick zero.                                                                               |
+| `listLayouts`   | None                                                                                                                                      | Returns `layouts`, the names in the layout catalog in ordinal order, and `defaultLayout`, the name a new project gets without `layout`. |
+| `closeProject`  | None                                                                                                                                      | Closes the project.                                                                                                                     |
+| `exit`          | None                                                                                                                                      | Closes the project, responds, and stops reading input. In socket mode it stops the server.                                              |
 
 `createProject` builds the new project first. The old project stays open if a value fails its checks or Numos cannot
 build the new world.
@@ -230,33 +230,33 @@ Each entry has `sequence`, `timestamp`, `level`, `tick` (absent before a project
 
 ### Simulations
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `addSimulation` | `chunkDimensions`, optional `name`, `activate` (default `true`) | Adds a simulation to the world. |
-| `removeSimulation` | `simulation` | Removes a simulation with its chunks and links. |
-| `selectSimulation` | `simulation` | Makes it the active simulation. |
-| `listSimulations` | None | Lists id, name, chunk dimensions, chunk count, and which one is active. |
+| Operation          | Request data                                                    | Effect                                                                  |
+|--------------------|-----------------------------------------------------------------|-------------------------------------------------------------------------|
+| `addSimulation`    | `chunkDimensions`, optional `name`, `activate` (default `true`) | Adds a simulation to the world.                                         |
+| `removeSimulation` | `simulation`                                                    | Removes a simulation with its chunks and links.                         |
+| `selectSimulation` | `simulation`                                                    | Makes it the active simulation.                                         |
+| `listSimulations`  | None                                                            | Lists id, name, chunk dimensions, chunk count, and which one is active. |
 
 ### Chunks and voxels
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `addChunk` | `position`, optional `classification` (default `0`) | Creates a chunk filled with the classification. |
-| `removeChunk` | `position` | Removes a chunk. `result.changed` tells whether it existed. |
-| `sealChunk` | `position`, optional `displacement` | Makes the outer faces solid. |
-| `wakeChunk`, `sleepChunk` | `position` | Wakes a chunk or puts it to sleep. |
-| `fillChunk` | `position`, `classification`, optional `displacement` | Sets every voxel of a chunk. |
-| `setVoxelClassification` | `position`, local `voxel`, `classification`, optional `displacement` | Sets one voxel. |
-| `setVoxelBlockedFaces` | `position`, local `voxel`, `blockedFaces` | Sets the faces an air voxel blocks. |
-| `setVoxelPermeability` | `position`, local `voxel`, `permeability` | Sets the permeability of an air voxel. |
-| `changeGasVolume` | `position`, local `voxel`, `gasVolumeChangeM3`, `mode` | Changes the gas volume of an air voxel by a signed amount. |
-| `setGasVolume` | `position`, local `voxel`, `gasVolumeM3`, `mode` | Sets the gas volume of an air voxel. |
-| `resetGasVolume` | `position`, local `voxel`, `mode` | Clears the host occupied volume of an air voxel. The volume that stages occupy stays. |
-| `moveOccupiedVolume` | `from` and `to`, each with `position` and local `voxel`, and `volumeM3` | Moves occupied volume from one air voxel to another, with the gas that no longer fits. |
-| `setVoxelTemperature` | `position`, local `voxel`, `temperatureK` | Sets the stored temperature. |
-| `setChunkField` | `position`, `key`, local `voxel` or element `index`, `value` | Writes one element or a run of elements of a registered rollback chunk field. |
-| `injectGas` | `position`, local `voxel`, `gasId`, `moles`, `temperatureK`, optional `vent` | Adds gas to an air voxel. |
-| `clearVoxelGas` | `position`, local `voxel` | Removes the gas from one voxel. |
+| Operation                 | Request data                                                                 | Effect                                                                                 |
+|---------------------------|------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
+| `addChunk`                | `position`, optional `classification` (default `0`)                          | Creates a chunk filled with the classification.                                        |
+| `removeChunk`             | `position`                                                                   | Removes a chunk. `result.changed` tells whether it existed.                            |
+| `sealChunk`               | `position`, optional `displacement`                                          | Makes the outer faces solid.                                                           |
+| `wakeChunk`, `sleepChunk` | `position`                                                                   | Wakes a chunk or puts it to sleep.                                                     |
+| `fillChunk`               | `position`, `classification`, optional `displacement`                        | Sets every voxel of a chunk.                                                           |
+| `setVoxelClassification`  | `position`, local `voxel`, `classification`, optional `displacement`         | Sets one voxel.                                                                        |
+| `setVoxelBlockedFaces`    | `position`, local `voxel`, `blockedFaces`                                    | Sets the faces an air voxel blocks.                                                    |
+| `setVoxelPermeability`    | `position`, local `voxel`, `permeability`                                    | Sets the permeability of an air voxel.                                                 |
+| `changeGasVolume`         | `position`, local `voxel`, `gasVolumeChangeM3`, `mode`                       | Changes the gas volume of an air voxel by a signed amount.                             |
+| `setGasVolume`            | `position`, local `voxel`, `gasVolumeM3`, `mode`                             | Sets the gas volume of an air voxel.                                                   |
+| `resetGasVolume`          | `position`, local `voxel`, `mode`                                            | Clears the host occupied volume of an air voxel. The volume that stages occupy stays.  |
+| `moveOccupiedVolume`      | `from` and `to`, each with `position` and local `voxel`, and `volumeM3`      | Moves occupied volume from one air voxel to another, with the gas that no longer fits. |
+| `setVoxelTemperature`     | `position`, local `voxel`, `temperatureK`                                    | Sets the stored temperature.                                                           |
+| `setChunkField`           | `position`, `key`, local `voxel` or element `index`, `value`                 | Writes one element or a run of elements of a registered rollback chunk field.          |
+| `injectGas`               | `position`, local `voxel`, `gasId`, `moles`, `temperatureK`, optional `vent` | Adds gas to an air voxel.                                                              |
+| `clearVoxelGas`           | `position`, local `voxel`                                                    | Removes the gas from one voxel.                                                        |
 
 All of these take the optional `simulation`.
 
@@ -331,10 +331,10 @@ source voxel fed by the default form settles at `temperatureK` divided by gamma.
 
 ### Regions and sampling
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `editRegion` | `min`, `max`, and the edit members below | Edits every voxel in a global box. |
-| `sampleVoxels` | `points` (global voxels), `fields` | Returns field values inline. |
+| Operation      | Request data                             | Effect                             |
+|----------------|------------------------------------------|------------------------------------|
+| `editRegion`   | `min`, `max`, and the edit members below | Edits every voxel in a global box. |
+| `sampleVoxels` | `points` (global voxels), `fields`       | Returns field values inline.       |
 
 `editRegion` is the tool for building a geometry or a flow state. The box is inclusive and global. The edit runs in this
 order:
@@ -360,7 +360,8 @@ edit lowers the velocity of a voxel, because the new gas starts at rest. The run
 `missingProperty` and a non-finite one with `invalidRequest`.
 
 A partial pressure converts to moles with the ideal-gas law, `n = pV / (RT)`. `V` is the gas volume of each voxel and
-`T` is the gas temperature. A gas added at the same temperature as the voxel keeps that temperature. Use `clearGas` when you
+`T` is the gas temperature. A gas added at the same temperature as the voxel keeps that temperature. Use `clearGas` when
+you
 want the pressure you asked for and not the sum with the gas already there.
 
 The result reports `voxelsEdited`, `voxelsSkipped` (inside the box but outside every chunk), `chunksTouched`,
@@ -375,22 +376,22 @@ point `i`. A point outside every chunk is NaN. A solid voxel is NaN for every fi
 
 The built-in fields are:
 
-| Field | Unit | Meaning |
-| --- | --- | --- |
-| `temperature` | K | Stored voxel temperature. |
-| `pressure` | Pa | Total pressure. |
-| `totalMoles` | mol | Sum of all gases. |
-| `moles:<gasId>` | mol | One gas, such as `moles:0`. |
-| `classification` | | The voxel classification. |
-| `blockedFaces` | | The voxel's own face mask as an integer, from 0 to 63. |
-| `permeability` | | The voxel's permeability, in (0, 1]. |
-| `gasVolume` | m3 | The volume that the voxel's gas fills: `VoxelVolume` less the occupied volume. 0 in a solid voxel and `VoxelVolume` in a void voxel. |
-| `density` | kg/m3 | Mass density, the sum of moles times molar mass over the gas volume. |
-| `velocityX`, `velocityY`, `velocityZ` | m/s | One component of the bulk velocity. |
-| `speed` | m/s | The magnitude of the bulk velocity. |
-| `densityGradient` | kg/m4 | The magnitude of the density gradient. |
-| `schlieren` | | Numerical schlieren brightness, from 0 (dark) to 1 (no gradient). |
-| `schlieren:<k>` | | The same, with steepness `k` instead of 15. |
+| Field                                 | Unit  | Meaning                                                                                                                              |
+|---------------------------------------|-------|--------------------------------------------------------------------------------------------------------------------------------------|
+| `temperature`                         | K     | Stored voxel temperature.                                                                                                            |
+| `pressure`                            | Pa    | Total pressure.                                                                                                                      |
+| `totalMoles`                          | mol   | Sum of all gases.                                                                                                                    |
+| `moles:<gasId>`                       | mol   | One gas, such as `moles:0`.                                                                                                          |
+| `classification`                      |       | The voxel classification.                                                                                                            |
+| `blockedFaces`                        |       | The voxel's own face mask as an integer, from 0 to 63.                                                                               |
+| `permeability`                        |       | The voxel's permeability, in (0, 1].                                                                                                 |
+| `gasVolume`                           | m3    | The volume that the voxel's gas fills: `VoxelVolume` less the occupied volume. 0 in a solid voxel and `VoxelVolume` in a void voxel. |
+| `density`                             | kg/m3 | Mass density, the sum of moles times molar mass over the gas volume.                                                                 |
+| `velocityX`, `velocityY`, `velocityZ` | m/s   | One component of the bulk velocity.                                                                                                  |
+| `speed`                               | m/s   | The magnitude of the bulk velocity.                                                                                                  |
+| `densityGradient`                     | kg/m4 | The magnitude of the density gradient.                                                                                               |
+| `schlieren`                           |       | Numerical schlieren brightness, from 0 (dark) to 1 (no gradient).                                                                    |
+| `schlieren:<k>`                       |       | The same, with steepness `k` instead of 15.                                                                                          |
 
 A solver package can register more fields through `WorkbenchSession.Fields`.
 
@@ -416,11 +417,11 @@ Three operations move data out of the simulation. They read detached snapshots, 
 state hash. Output files go to the path you give. The runner creates missing directories and replaces existing files.
 A relative path starts at the working directory, and the response reports the full path.
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `exportField` | `fields`, `region` or `slice`, optional `format` (`npy` or `json`), `path` (for `npy`), optional `schlierenReference` | Writes fields over a box or a slice. |
-| `renderSlice` | `axis`, `index`, `path`, optional `visualization`, `scale`, `range`, `levels`, `schlierenReference` | Writes a PNG of a slice. |
-| `tick` with `probes` | `probes` object, see below | Writes a time series of fields at chosen voxels. |
+| Operation            | Request data                                                                                                          | Effect                                           |
+|----------------------|-----------------------------------------------------------------------------------------------------------------------|--------------------------------------------------|
+| `exportField`        | `fields`, `region` or `slice`, optional `format` (`npy` or `json`), `path` (for `npy`), optional `schlierenReference` | Writes fields over a box or a slice.             |
+| `renderSlice`        | `axis`, `index`, `path`, optional `visualization`, `scale`, `range`, `levels`, `schlierenReference`                   | Writes a PNG of a slice.                         |
+| `tick` with `probes` | `probes` object, see below                                                                                            | Writes a time series of fields at chosen voxels. |
 
 `exportField` takes either a `region` (`{min, max}`, inclusive, global) or a `slice` (`{axis, index}`). The `axis` is
 `x`, `y`, or `z` and `index` is a global voxel index. A slice covers the bounding box of all chunks, so a chunk-sized
@@ -480,16 +481,16 @@ bottom to top. Hidden solid voxels are gray. Voxels without a chunk are black.
 
 ### Gases and configuration
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `addGas` | `gas` definition | Appends a gas. `result.gasId` is its id. |
-| `removeGas` | `gasId` | Removes a gas when no chunk holds it or a later gas. |
-| `updateGas` | `gasId`, `components`, `removeComponents` | Adds, changes, and removes the gas components of a registered gas. |
-| `listGases` | None | Lists the registry. |
-| `updateConfig` | `config`, `solverConfig` | Sets the given members. |
-| `getConfig` | None | Returns the configuration and the registry. |
-| `describeConfig` | None | Lists every configuration member, solver configuration, and gas component type with its members. |
-| `resetSolverConfig` | `key` | Removes one solver configuration entry, so its stages use their defaults. |
+| Operation           | Request data                              | Effect                                                                                           |
+|---------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------|
+| `addGas`            | `gas` definition                          | Appends a gas. `result.gasId` is its id.                                                         |
+| `removeGas`         | `gasId`                                   | Removes a gas when no chunk holds it or a later gas.                                             |
+| `updateGas`         | `gasId`, `components`, `removeComponents` | Adds, changes, and removes the gas components of a registered gas.                               |
+| `listGases`         | None                                      | Lists the registry.                                                                              |
+| `updateConfig`      | `config`, `solverConfig`                  | Sets the given members.                                                                          |
+| `getConfig`         | None                                      | Returns the configuration and the registry.                                                      |
+| `describeConfig`    | None                                      | Lists every configuration member, solver configuration, and gas component type with its members. |
+| `resetSolverConfig` | `key`                                     | Removes one solver configuration entry, so its stages use their defaults.                        |
 
 A configuration has three parts, and a request addresses each part by name. `config` holds `AtmosConfig` members by
 declared name. `solverConfig` holds solver configurations by key, and each one holds members by declared name. A gas
@@ -545,8 +546,8 @@ same defaults and then gets the given members, so `{}` adds the default.
 `getConfig`, `listGases`, and the observation report the configuration in the same shape. `config.members` holds the
 scalar `AtmosConfig` members, and `config.solverConfig` the scalar members of each entry the configuration holds. A key
 without an entry is absent. Each gas lists its `components` by key. `RandomSeed` is the seed of
-`AtmosWorldSolverContext.Random` and takes any unsigned 64-bit integer. `MinimumGasVolumeFraction` takes a value in
-(0, 1].
+`AtmosWorldSolverContext.Random` and takes any unsigned 64-bit integer. `MinimumGasVolumeFraction` takes a value in (0,
+1].
 
 `describeConfig` returns `configMembers`, `solverConfigs`, and `gasComponentTypes`. Each solver configuration has
 `key`, `present`, and `members`, which show the registered default while `present` is `false`. Each gas component type
@@ -559,18 +560,18 @@ Defaults change between versions. Set every member a study depends on.
 
 ### Solvers and topology
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `listSolvers` | None | Lists the stages in execution order. Each entry has `name`, `isEnabled`, `kind` (`"catalog"` or `"host"`), and `interval` in ticks. |
-| `setSolverEnabled` | `solver`, `enabled` | Enables or disables a stage. |
-| `setSolverInterval` | `solver`, `interval` | Sets how many ticks pass between runs of a stage. |
-| `setSolverLayout` | `stages` (array of `name`, `enabled`, optional `interval`) | Sets the order, enabled flags, and intervals of every stage in one step. |
-| `applyTransportPreset` | `layout` (`euler` or `legacy`) | Swaps the transport stages and keeps every other stage as it is. |
-| `resetSolvers` | optional `layout` | Restores the stage defaults of one layout, or of the project's layout. |
-| `createPortal` | `first`, `second`, optional `flags` and `areaFraction` | Links two voxels, possibly in different simulations. |
-| `createDock` | `first`, `second`, optional `rotation`, `flipU`, `flipV`, `flags`, and `areaFraction` | Links two chunk faces voxel by voxel. |
-| `destroyLinkSet` | `linkSet` (`index`, `generation`) | Queues a portal or dock for removal. |
-| `listLinkSets` | None | Lists portals and docks with kind, state, link count, flags, and `areaFraction`. |
+| Operation              | Request data                                                                          | Effect                                                                                                                              |
+|------------------------|---------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|
+| `listSolvers`          | None                                                                                  | Lists the stages in execution order. Each entry has `name`, `isEnabled`, `kind` (`"catalog"` or `"host"`), and `interval` in ticks. |
+| `setSolverEnabled`     | `solver`, `enabled`                                                                   | Enables or disables a stage.                                                                                                        |
+| `setSolverInterval`    | `solver`, `interval`                                                                  | Sets how many ticks pass between runs of a stage.                                                                                   |
+| `setSolverLayout`      | `stages` (array of `name`, `enabled`, optional `interval`)                            | Sets the order, enabled flags, and intervals of every stage in one step.                                                            |
+| `applyTransportPreset` | `layout` (`euler` or `legacy`)                                                        | Swaps the transport stages and keeps every other stage as it is.                                                                    |
+| `resetSolvers`         | optional `layout`                                                                     | Restores the stage defaults of one layout, or of the project's layout.                                                              |
+| `createPortal`         | `first`, `second`, optional `flags` and `areaFraction`                                | Links two voxels, possibly in different simulations.                                                                                |
+| `createDock`           | `first`, `second`, optional `rotation`, `flipU`, `flipV`, `flags`, and `areaFraction` | Links two chunk faces voxel by voxel.                                                                                               |
+| `destroyLinkSet`       | `linkSet` (`index`, `generation`)                                                     | Queues a portal or dock for removal.                                                                                                |
+| `listLinkSets`         | None                                                                                  | Lists portals and docks with kind, state, link count, flags, and `areaFraction`.                                                    |
 
 The built-in stages, in default order, are `euler-flow`, `vacuum-cleanup`, `explicit-gas-transport`,
 `thermodynamics`, `explicit-thermal-transport`, `thermal-boundary`, and `gas-reactions`. The legacy model runs
@@ -614,15 +615,15 @@ assemblies, so the catalog holds only the solvers compiled into the process that
 such a solver by name and then read and edit its `[NumosSerialize]` members. The commands also cover the members of
 simulation components. Each edit goes through the session like any other host edit.
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `listSolverCatalog` | None | Lists the catalog solvers, the built-in stages included, with `name`, `added`, and any declared `before`, `after`, `runsPerSecond`, `interval`, `configurations`, or `description`. |
-| `addSolver` | `name`, optional `before`, `after`, and `interval` | Adds a catalog solver's stage. The world creates the instance the first time and reuses it after `removeSolver`. |
-| `removeSolver` | `name` | Removes a catalog solver's stage. |
-| `getSolverState` | `solver` | Lists the state members of the class solver that a stage holds. |
-| `setSolverState` | `solver`, `member`, `value` | Writes one state member. |
-| `getSimulationComponents` | optional `simulation` | Lists the simulation components of a simulation with their state members. |
-| `setSimulationComponentState` | `key`, `member`, `value`, optional `simulation` | Writes one state member of a simulation component. |
+| Operation                     | Request data                                       | Effect                                                                                                                                                                              |
+|-------------------------------|----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `listSolverCatalog`           | None                                               | Lists the catalog solvers, the built-in stages included, with `name`, `added`, and any declared `before`, `after`, `runsPerSecond`, `interval`, `configurations`, or `description`. |
+| `addSolver`                   | `name`, optional `before`, `after`, and `interval` | Adds a catalog solver's stage. The world creates the instance the first time and reuses it after `removeSolver`.                                                                    |
+| `removeSolver`                | `name`                                             | Removes a catalog solver's stage.                                                                                                                                                   |
+| `getSolverState`              | `solver`                                           | Lists the state members of the class solver that a stage holds.                                                                                                                     |
+| `setSolverState`              | `solver`, `member`, `value`                        | Writes one state member.                                                                                                                                                            |
+| `getSimulationComponents`     | optional `simulation`                              | Lists the simulation components of a simulation with their state members.                                                                                                           |
+| `setSimulationComponentState` | `key`, `member`, `value`, optional `simulation`    | Writes one state member of a simulation component.                                                                                                                                  |
 
 `addSolver` and `removeSolver` return `changed` and the new stage list in `solvers`. Without `before` and `after`, the
 stage goes where `AtmosSolverLayoutCatalog.GetInsertionIndex` puts it. The first registered layout that lists the
@@ -652,18 +653,18 @@ because a host edit of that member does not survive a replay. Change it through 
 
 ### Time and timeline
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `tick` | `count` (1 to 1000000) or `seconds`, optional `progressInterval` and `probes` | Runs fixed ticks, and writes probe samples when `probes` is set. |
-| `stepForward` | None | Ticks one step on the head or seeks one tick in history. |
-| `seekTick` | `tick` | Shows the state at a past tick. The timeline then inspects history. |
-| `returnToHead` | None | Moves to the newest tick. |
-| `createBranch` | None | Forks a branch at the current tick. |
-| `selectBranch` | `branchId`, optional `tick` | Switches to a branch. |
-| `continueBranch` | None | Ends inspection so the branch can tick and take edits. |
-| `listBranches` | None | Lists branches. |
-| `timelineInfo` | None | Returns head, position, their times in seconds (`headTime`, `positionTime`), checkpoints, branches, and the state hash. |
-| `verifyDeterminism` | `ticks` (1 to 1000000) | Runs the same ticks twice from the current state and reports where the two end states differ. |
+| Operation           | Request data                                                                  | Effect                                                                                                                  |
+|---------------------|-------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------|
+| `tick`              | `count` (1 to 1000000) or `seconds`, optional `progressInterval` and `probes` | Runs fixed ticks, and writes probe samples when `probes` is set.                                                        |
+| `stepForward`       | None                                                                          | Ticks one step on the head or seeks one tick in history.                                                                |
+| `seekTick`          | `tick`                                                                        | Shows the state at a past tick. The timeline then inspects history.                                                     |
+| `returnToHead`      | None                                                                          | Moves to the newest tick.                                                                                               |
+| `createBranch`      | None                                                                          | Forks a branch at the current tick.                                                                                     |
+| `selectBranch`      | `branchId`, optional `tick`                                                   | Switches to a branch.                                                                                                   |
+| `continueBranch`    | None                                                                          | Ends inspection so the branch can tick and take edits.                                                                  |
+| `listBranches`      | None                                                                          | Lists branches.                                                                                                         |
+| `timelineInfo`      | None                                                                          | Returns head, position, their times in seconds (`headTime`, `positionTime`), checkpoints, branches, and the state hash. |
+| `verifyDeterminism` | `ticks` (1 to 1000000)                                                        | Runs the same ticks twice from the current state and reports where the two end states differ.                           |
 
 `tick` takes exactly one of `count` and `seconds`. The runner converts `seconds` to `round(seconds × tickRate)` ticks
 at the current rate. The result must be from 1 to 1000000 ticks, which covers over 1000 s at 960 Hz. `tick` writes a
@@ -689,10 +690,10 @@ at most 64 entries. Each entry has a `path`, such as `Simulations / 0 / Chunks /
 
 ### Replay files
 
-| Operation | Request data | Effect |
-| --- | --- | --- |
-| `saveReplay` | `path`, optional `throughCurrentPosition` and `overwrite` (default `false`) | Writes the selected branch to a `.numos` file. |
-| `loadReplay` | `path`, optional `atHead` | Replaces the project with the replay, verified by replaying it. |
+| Operation    | Request data                                                                | Effect                                                          |
+|--------------|-----------------------------------------------------------------------------|-----------------------------------------------------------------|
+| `saveReplay` | `path`, optional `throughCurrentPosition` and `overwrite` (default `false`) | Writes the selected branch to a `.numos` file.                  |
+| `loadReplay` | `path`, optional `atHead`                                                   | Replaces the project with the replay, verified by replaying it. |
 
 `loadReplay` blocks until the replay is verified. It leaves the timeline at the start of the replay in inspection mode,
 like the viewer. Call `returnToHead` to reach the saved final state. Its `timelineInfo.stateHash` equals the hash that
@@ -738,7 +739,8 @@ it. Set `onlyGasBearingVoxels` to keep occupied voxels only. A chunk `position` 
 `maxIssueLocations` caps the coordinate samples on invalid-value diagnostics (default 32, maximum 1024).
 
 Each voxel has a stable local index, local coordinates, a classification, gas-capable and gas-bearing flags, raw
-pressure and temperature, total moles, estimated sensible energy, per-gas moles, `permeability`, and `gasVolumeM3`. `blockedFaces`
+pressure and temperature, total moles, estimated sensible energy, per-gas moles, `permeability`, and `gasVolumeM3`.
+`blockedFaces`
 lists the names of the faces that its own mask blocks. `faceFactors` holds the fraction of an open face that each face
 lets through, in the order `NegX`, `PosX`, `NegY`, `PosY`, `NegZ`, `PosZ`. A face factor counts both voxels of the
 face. It is 0 toward a solid voxel, across a blocked face, and toward a chunk that does not exist. `gasVolumeM3` is 0
@@ -764,17 +766,17 @@ boundaries can remove mass or energy on purpose.
 Each script in [`examples/headless`](../examples/headless) runs with `--script`. `Numos.Headless.Tests` runs
 `blocked-faces`, `door-displacement`, `piston`, `pulse`, and `moving-tank` and checks the results in the table.
 
-| Script | What it shows | Result |
-| --- | --- | --- |
-| [`two-voxel-flow`](../examples/headless/two-voxel-flow.jsonl) | Legacy flow between two voxels after gas goes into the left one. | `observe` before and after 0.05 s of flow. |
-| [`euler-shock-tube`](../examples/headless/euler-shock-tube.jsonl) | An `8 x 1 x 1` Euler tube with the left half at twice the pressure. | The `flow` block and voxel velocities after 0.05 s, 0.25 s, and 1 s. |
-| [`euler-moving-shock`](../examples/headless/euler-moving-shock.jsonl) | A shock in a 400-voxel tube, set up with `velocity` in `editRegion`. | Six exported fields and a schlieren picture at the start and after each of two 0.05 s steps. |
-| [`blocked-faces`](../examples/headless/blocked-faces.jsonl) | A blocked `PosX` face in one row and two voxels with permeability 0.05 in another. | The blocked face holds its pressure difference. The porous strip slows the flow. |
-| [`door-displacement`](../examples/headless/door-displacement.jsonl) | A door voxel that closes and opens ten times with `"displace"`, then ten times with the default delete. | `totalMoles` stays level with `"displace"` and falls with delete. |
-| [`piston`](../examples/headless/piston.jsonl) | One closed voxel squeezed to half its volume with `"compress"`, then released. | 395.85 K and 2.64 times the pressure (the isentrope of air), then back to the start. |
-| [`pulse`](../examples/headless/pulse.jsonl) | One voxel of a 64-voxel tube squeezed for one `euler-flow` run, then reset. | The pressure samples show a wave that leaves the voxel and travels down the tube. |
-| [`moving-tank`](../examples/headless/moving-tank.jsonl) | A 0.6 m³ tank moved along a closed air row with `moveOccupiedVolume`. | Every sample stays at 300 K and 101325 Pa, and the total moles do not change. |
-| [`shock-tube-1d`](../examples/headless/shock-tube-1d.jsonl) | A 2000-voxel tube at 2 atmospheres on the left and 1 on the right, run for 20 s with four probes. | `.npy` slices, a probe CSV, and a pressure PNG in `artifacts/headless/`. |
+| Script                                                                | What it shows                                                                                           | Result                                                                                       |
+|-----------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|
+| [`two-voxel-flow`](../examples/headless/two-voxel-flow.jsonl)         | Legacy flow between two voxels after gas goes into the left one.                                        | `observe` before and after 0.05 s of flow.                                                   |
+| [`euler-shock-tube`](../examples/headless/euler-shock-tube.jsonl)     | An `8 x 1 x 1` Euler tube with the left half at twice the pressure.                                     | The `flow` block and voxel velocities after 0.05 s, 0.25 s, and 1 s.                         |
+| [`euler-moving-shock`](../examples/headless/euler-moving-shock.jsonl) | A shock in a 400-voxel tube, set up with `velocity` in `editRegion`.                                    | Six exported fields and a schlieren picture at the start and after each of two 0.05 s steps. |
+| [`blocked-faces`](../examples/headless/blocked-faces.jsonl)           | A blocked `PosX` face in one row and two voxels with permeability 0.05 in another.                      | The blocked face holds its pressure difference. The porous strip slows the flow.             |
+| [`door-displacement`](../examples/headless/door-displacement.jsonl)   | A door voxel that closes and opens ten times with `"displace"`, then ten times with the default delete. | `totalMoles` stays level with `"displace"` and falls with delete.                            |
+| [`piston`](../examples/headless/piston.jsonl)                         | One closed voxel squeezed to half its volume with `"compress"`, then released.                          | 395.85 K and 2.64 times the pressure (the isentrope of air), then back to the start.         |
+| [`pulse`](../examples/headless/pulse.jsonl)                           | One voxel of a 64-voxel tube squeezed for one `euler-flow` run, then reset.                             | The pressure samples show a wave that leaves the voxel and travels down the tube.            |
+| [`moving-tank`](../examples/headless/moving-tank.jsonl)               | A 0.6 m³ tank moved along a closed air row with `moveOccupiedVolume`.                                   | Every sample stays at 300 K and 101325 Pa, and the total moles do not change.                |
+| [`shock-tube-1d`](../examples/headless/shock-tube-1d.jsonl)           | A 2000-voxel tube at 2 atmospheres on the left and 1 on the right, run for 20 s with four probes.       | `.npy` slices, a probe CSV, and a pressure PNG in `artifacts/headless/`.                     |
 
 Load the `shock-tube-1d` result in Python:
 

@@ -15,9 +15,9 @@ public sealed class TransportConfigTests
     [Test]
     public void GetValidatedTemp_MatchesTheSnapshot()
     {
-        AtmosConfigSnapshot snapshot = new AtmosConfig { DefaultTemperatureFallback = 250f }.CreateSnapshot();
+        var snapshot = new AtmosConfig { DefaultTemperatureFallback = 250f }.CreateSnapshot();
         TransportConfig? cache = null;
-        TransportConfig config = TransportConfig.Get(ref cache, snapshot);
+        var config = TransportConfig.Get(ref cache, snapshot);
         float[] temperatures =
         [
             293.15f, 1e-30f, float.Epsilon, 3e35f, float.MaxValue, 0f, -0f, -5f, float.MinValue, float.NaN,

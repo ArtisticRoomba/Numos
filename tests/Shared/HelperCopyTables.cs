@@ -8,6 +8,15 @@ namespace Numos.Tests;
 internal static class HelperCopyTables
 {
     /// <summary>
+    ///     The run rate of the thermal stages, in runs per second.
+    /// </summary>
+    internal const int ThermalRunsPerSecond = 10;
+
+    /// <summary>
+    ///     The scheduler's default target number of grains per worker.
+    /// </summary>
+    internal const int GrainsPerWorker = 4;
+    /// <summary>
     ///     <c>GapTime(ticks, tickRate)</c> as the bits of the float result.
     /// </summary>
     internal static readonly (long Ticks, int TickRate, int Bits)[] GapTimes =
@@ -33,11 +42,6 @@ internal static class HelperCopyTables
         (123_456_789, 1920, 0x477B2C6A),
         (123_456_789, 1000, 0x47F12065)
     ];
-
-    /// <summary>
-    ///     The run rate of the thermal stages, in runs per second.
-    /// </summary>
-    internal const int ThermalRunsPerSecond = 10;
 
     /// <summary>
     ///     <c>IntervalFor(ThermalRunsPerSecond, tickRate)</c> for each tick rate.
@@ -73,9 +77,4 @@ internal static class HelperCopyTables
         (123_456_789, 65_537, 1_884),
         (123_456_789, 1, 123_456_789)
     ];
-
-    /// <summary>
-    ///     The scheduler's default target number of grains per worker.
-    /// </summary>
-    internal const int GrainsPerWorker = 4;
 }

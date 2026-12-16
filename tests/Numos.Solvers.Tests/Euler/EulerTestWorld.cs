@@ -34,8 +34,7 @@ internal sealed class EulerTestWorld : IDisposable
             "tests/euler-test-world",
             context =>
             {
-                _context.Bind(
-                    context, Simulation, TransportConfig.Get(ref _config, context.Config), new EulerFlowCounters());
+                _context.Bind(context, Simulation, TransportConfig.Get(ref _config, context.Config), new EulerFlowCounters());
                 _body?.Invoke(_context);
             });
     }
@@ -120,8 +119,8 @@ internal sealed class EulerTestWorld : IDisposable
 /// </summary>
 internal sealed class HostChunk
 {
-    private readonly AtmosSimulation _simulation;
     private readonly AtmosChunkHandle _handle;
+    private readonly AtmosSimulation _simulation;
     private readonly int[] _written;
 
     internal HostChunk(AtmosSimulation simulation, AtmosChunkHandle handle)

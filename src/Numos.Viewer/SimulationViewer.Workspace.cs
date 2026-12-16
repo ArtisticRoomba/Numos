@@ -24,13 +24,16 @@ public partial class SimulationViewer
 
     private bool _layoutResetModalOpen;
     private bool _layoutResetPending;
-    private bool _requestOpenLayoutReset;
 
     /// <summary>
     ///     Whether the panes missing from a restored layout got their first-use dock node. It runs once, on the first
     ///     frame.
     /// </summary>
     private bool _newPanesPlaced;
+    private bool _requestOpenLayoutReset;
+
+    // Measured height of the start page block, used to centre it on the next frame.
+    private float _startPageBlockHeight;
 
     /// <summary>
     ///     Progress of selecting the Timeline tab after a default layout build. The build docks Timeline and Messages
@@ -248,14 +251,19 @@ public partial class SimulationViewer
     {
         if (ReferenceEquals(pane, WorkspacePanels.Tree))
             return ref _showTreePanel;
+
         if (ReferenceEquals(pane, WorkspacePanels.Properties))
             return ref _showPropertiesPanel;
+
         if (ReferenceEquals(pane, WorkspacePanels.Legend))
             return ref _showLegendPanel;
+
         if (ReferenceEquals(pane, WorkspacePanels.Timeline))
             return ref _showTimelinePanel;
+
         if (ReferenceEquals(pane, WorkspacePanels.Messages))
             return ref _showMessagesPanel;
+
         if (ReferenceEquals(pane, WorkspacePanels.Slice))
             return ref _showSliceViewport;
 
@@ -327,9 +335,6 @@ public partial class SimulationViewer
         ImGui.PopStyleColor();
     }
 
-    // Measured height of the start page block, used to centre it on the next frame.
-    private float _startPageBlockHeight;
-
     private void DrawStartPageContent()
     {
         var style = ImGui.GetStyle();
@@ -338,6 +343,7 @@ public partial class SimulationViewer
         float blockHeight = _startPageBlockHeight > 0f
             ? _startPageBlockHeight
             : ImGui.GetTextLineHeightWithSpacing() * 9 + ImGui.GetFrameHeightWithSpacing();
+
         // ImGui truncates item positions to whole pixels, so a fractional top changes the measured height by a pixel
         // and the block oscillates between two positions.
         ImGui.SetCursorPosY(startY + MathF.Floor(Math.Max(0f, (availHeight - blockHeight) * 0.5f)));

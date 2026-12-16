@@ -117,7 +117,11 @@ public sealed class StateMemberCopyTests
     {
         Assert.That(
             () => new AtmosStateMember(
-                "Rate", "Rate", typeof(float), static _ => null, setValue: static (_, _) => { },
+                "Rate",
+                "Rate",
+                typeof(float),
+                static _ => null,
+                setValue: static (_, _) => { },
                 withValue: static (target, _) => target),
             Throws.ArgumentException);
     }

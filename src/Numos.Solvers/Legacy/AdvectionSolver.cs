@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -53,15 +52,19 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     // six neighbors.
     private const int MaximumTerms = FaceDirections.Count * 2;
 
-    [NumosIgnore] private TransportConfig? _config;
-
     // This dictionary stays across restores, which discard only the chunk views (see OnRestored).
-    [NumosIgnore] private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
+    [NumosIgnore]
+    private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
+
+    [NumosIgnore]
+    private TransportConfig? _config;
+    [NumosIgnore]
+    private int[] _heatedIndices = [];
 
     // This field holds the sleep revision at the last heat check of the sleeping chunks. A restore increases the
     // revision, so the stage examines the sleeping chunks again after a restore.
-    [NumosIgnore] private long _sleepRevisionChecked;
-    [NumosIgnore] private int[] _heatedIndices = [];
+    [NumosIgnore]
+    private long _sleepRevisionChecked;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -138,8 +141,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                 {
                     // An awake chunk with no gas has no gas to move. Its sleep timer must advance for each run, as
                     // after a usual bulk-flow pass.
-                    SleepPolicy.UpdateSleepState(
-                        legacyChunks.Get(solver), run.Config, 0f, run.Interval, run.SleepDelayTicks);
+                    SleepPolicy.UpdateSleepState(legacyChunks.Get(solver), run.Config, 0f, run.Interval, run.SleepDelayTicks);
 
                     continue;
                 }
@@ -229,8 +231,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ComputeBulkFlow(ref workspace, workItem, config);
         GatherBulkDeltas(ref workspace, workItem, config);
         SpeciesDiffusionKernel.ApplyDeltas(ref workspace.Diffusion, workItem.Start, workItem.Length);
-        SpeciesDiffusionKernel.PrepareDiffusion(
-            ref workspace.Diffusion, workItem.Start, workItem.Length, config, run.DeltaTime);
+        SpeciesDiffusionKernel.PrepareDiffusion(ref workspace.Diffusion, workItem.Start, workItem.Length, config, run.DeltaTime);
 
         DecideSleepBetweenCommits(ref workspace, run);
 
@@ -418,6 +419,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ReadOnlySpan<Kelvin> temperatures = view.Temperature;
         ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin =
             view.HasOccupiedVolume ? view.PressurePerMoleKelvin : default;
+
         MolePerPascal[] edgeConductance = workspace.EdgeConductance;
         MolePerPascal[] capacitance = workspace.Capacitance;
         ushort[] neighborIndices = workspace.Diffusion.NeighborIndices;
@@ -457,8 +459,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 
                 if (TFaces.IsRestricted)
                 {
-                    conductance *= TransportPhysics.EffectiveFaceFactor(
-                        faceFactors[neighborBase + direction], maximumGrahamFactor);
+                    conductance *= TransportPhysics.EffectiveFaceFactor(faceFactors[neighborBase + direction], maximumGrahamFactor);
                 }
 
                 edgeConductance[edgeBase + direction] = conductance;
@@ -487,6 +488,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ReadOnlySpan<Kelvin> temperatures = view.Temperature;
         ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin =
             view.HasOccupiedVolume ? view.PressurePerMoleKelvin : default;
+
         MolePerPascal[] edgeConductance = workspace.EdgeConductance;
         MolePerPascal[] incidentConductance = workspace.IncidentConductance;
         MolePerPascal[] capacitance = workspace.Capacitance;
@@ -550,6 +552,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         ReadOnlySpan<Kelvin> temperatures = view.Temperature;
         ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin =
             view.HasOccupiedVolume ? view.PressurePerMoleKelvin : default;
+
         Scalar[] bulkMoleFractions = workspace.BulkMoleFractions;
         Scalar[] maximumRelativePressureDeltas = workspace.MaximumRelativePressureDeltas;
         bool[] boundaryEligible = workspace.BoundaryEligible;
@@ -842,8 +845,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         for (int activeIndex = 0; activeIndex < activeAirCount; activeIndex++)
             maximumRelativePressureDelta = MathF.Max(maximumRelativePressureDelta, deltas[activeIndex]);
 
-        SleepPolicy.UpdateSleepState(
-            chunk, run.Config, maximumRelativePressureDelta, run.Interval, run.SleepDelayTicks);
+        SleepPolicy.UpdateSleepState(chunk, run.Config, maximumRelativePressureDelta, run.Interval, run.SleepDelayTicks);
     }
 
     /// <summary>
@@ -875,7 +877,10 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// <param name="Interval">The ticks this run spans, added to the sleep timer.</param>
     /// <param name="SleepDelayTicks">The sleep delay in ticks.</param>
     private readonly record struct RunInputs(
-        TransportConfig Config, Second DeltaTime, int Interval, int SleepDelayTicks);
+        TransportConfig Config,
+        Second DeltaTime,
+        int Interval,
+        int SleepDelayTicks);
 
     /// <summary>
     ///     The face test <see cref="HeatWake" /> runs for <c>advection</c>: the pair rule that keeps an awake chunk
@@ -915,12 +920,15 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
             var solid = new Vector<int>(VoxelClassification.RoomSolid);
             var vacuum = new Vector<int>(VoxelClassification.RoomVoid);
             Vector<int> solidFace = Vector.Equals(room, solid) | Vector.Equals(otherRoom, solid);
-            Vector<int> source = Vector.AndNot(
-                Vector.GreaterThan(pressure, Vector<Pascal>.Zero), Vector.Equals(room, vacuum));
+            Vector<int> source = Vector.AndNot(Vector.GreaterThan(pressure, Vector<Pascal>.Zero), Vector.Equals(room, vacuum));
             Vector<int> otherSource = Vector.AndNot(
-                Vector.GreaterThan(otherPressure, Vector<Pascal>.Zero), Vector.Equals(otherRoom, vacuum));
+                Vector.GreaterThan(otherPressure, Vector<Pascal>.Zero),
+                Vector.Equals(otherRoom, vacuum));
+
             Vector<int> step = Vector.GreaterThanOrEqual(
-                SleepPolicy.RelativePressureDelta(pressure, otherPressure), new Vector<Scalar>(sleepEpsilon));
+                SleepPolicy.RelativePressureDelta(pressure, otherPressure),
+                new Vector<Scalar>(sleepEpsilon));
+
             return Vector.AndNot((source | otherSource) & step, solidFace);
         }
     }
@@ -939,5 +947,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     /// </param>
     /// <param name="FaceFactor">The factor of the term's face. It is 1 in an open chunk.</param>
     private readonly record struct BulkTransferTerm(
-        ushort Source, Scalar Fraction, Kelvin64 TemperatureDifference, bool IsDebit, Scalar FaceFactor);
+        ushort Source,
+        Scalar Fraction,
+        Kelvin64 TemperatureDifference,
+        bool IsDebit,
+        Scalar FaceFactor);
 }

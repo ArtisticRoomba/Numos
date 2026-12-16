@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 
 namespace Numos.Workbench.Tests;
 
@@ -9,7 +8,7 @@ public sealed class WorkbenchDeterminismTests
     private static WorkbenchSession CreateSession()
     {
         var session = new WorkbenchSession();
-        session.CreateProject(new WorkbenchProjectOptions("Test", 4, 4, 1, TickRate: 20));
+        session.CreateProject(new WorkbenchProjectOptions("Test", 4, 4, TickRate: 20));
         session.AddChunk(default, 1);
         session.AddVoxelGas(session.GetCell(default, 1, 1, 0), 0, 5f, 300f);
         return session;
@@ -76,8 +75,7 @@ public sealed class WorkbenchDeterminismTests
     [Test]
     public void VerifyDeterminism_ReportsAnUncheckpointedCounterAndKeepsTheFirstRun()
     {
-        AtmosSolverCatalog.Register(
-            new AtmosSolverDescriptor(LeakySolver.Name, typeof(LeakySolver), static () => new LeakySolver()));
+        AtmosSolverCatalog.Register(new AtmosSolverDescriptor(LeakySolver.Name, typeof(LeakySolver), static () => new LeakySolver()));
 
         using var session = CreateSession();
         session.World!.Solvers.Add(LeakySolver.Name);
@@ -130,7 +128,7 @@ public sealed class WorkbenchDeterminismTests
             {
                 foreach (var chunk in context.Chunks(simulation))
                 {
-                    AtmosChunkWriter writer = chunk.BeginWrite([0]);
+                    var writer = chunk.BeginWrite([0]);
                     writer.ApplyVoxel(1, 0, 0.25f * runs, 0d);
                     writer.Complete();
                 }

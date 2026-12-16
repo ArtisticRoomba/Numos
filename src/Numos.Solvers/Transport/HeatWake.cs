@@ -79,10 +79,10 @@ internal static class HeatWake
         if (indices.Length < chunks.Count)
             indices = new int[Math.Max(chunks.Count, indices.Length * 2)];
 
-        int count = chunks.FindSleepStampChanged(TransportHeatCheck.Fields.SleepStamp, indices, includeAwake: false);
+        int count = chunks.FindSleepStampChanged(TransportHeatCheck.Fields.SleepStamp, indices, false);
         foreach (int index in indices.AsSpan(0, count))
         {
-            AtmosSolverChunk chunk = chunks[index];
+            var chunk = chunks[index];
             int stamp = chunk.SleepStamp;
             if ((stamp & 1) != 0 && HasWakingFace(chunk, test))
             {
@@ -133,9 +133,9 @@ internal static class HeatWake
         for (int y = 0; y < dimensions.Y; y++)
         for (int x = 0; x < dimensions.X; x++, voxel++)
         {
-            if ((x + 1 < dimensions.X && WakesOpenFace(rooms, pressures, blockedFaces, voxel, 1, posXSlot, test)) ||
-                (y + 1 < dimensions.Y && WakesOpenFace(rooms, pressures, blockedFaces, voxel, row, posYSlot, test)) ||
-                (z + 1 < dimensions.Z && WakesOpenFace(rooms, pressures, blockedFaces, voxel, slab, posZSlot, test)))
+            if (x + 1 < dimensions.X && WakesOpenFace(rooms, pressures, blockedFaces, voxel, 1, posXSlot, test) ||
+                y + 1 < dimensions.Y && WakesOpenFace(rooms, pressures, blockedFaces, voxel, row, posYSlot, test) ||
+                z + 1 < dimensions.Z && WakesOpenFace(rooms, pressures, blockedFaces, voxel, slab, posZSlot, test))
                 return true;
         }
 

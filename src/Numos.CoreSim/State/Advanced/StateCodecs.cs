@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
@@ -13,6 +14,12 @@ namespace Numos.CoreSim.State.Advanced;
 /// <typeparam name="T">The value type the codec handles.</typeparam>
 public interface IStateCodec<T>
 {
+    /// <summary>
+    ///     Gets the value a field of this type takes when the data doesn't contain it.
+    /// </summary>
+    /// <remarks><c>default</c>, except that strings are empty and collections are empty rather than null.</remarks>
+    static virtual T Default => default!;
+
     /// <summary>
     ///     Writes <paramref name="value" /> into <paramref name="sink" />.
     /// </summary>
@@ -44,12 +51,6 @@ public interface IStateCodec<T>
     /// <param name="gases">Resolves gas references by name. May be <see langword="null" /> when none are expected.</param>
     /// <returns>The value.</returns>
     static abstract T Read(ref StateReader reader, IGasRegistry? gases);
-
-    /// <summary>
-    ///     Gets the value a field of this type takes when the data doesn't contain it.
-    /// </summary>
-    /// <remarks><c>default</c>, except that strings are empty and collections are empty rather than null.</remarks>
-    static virtual T Default => default!;
 }
 
 /// <summary>
@@ -330,10 +331,10 @@ public static class StateCodecs
     /// <summary>
     ///     Codec for <see cref="Numos.Maths.Int3" />, written as X, Y, Z.
     /// </summary>
-    public readonly struct Int3 : IStateCodec<Numos.Maths.Int3>
+    public readonly struct Int3 : IStateCodec<Maths.Int3>
     {
         /// <inheritdoc />
-        public static void Write<TSink>(ref TSink sink, Numos.Maths.Int3 value) where TSink : struct, IStateSink
+        public static void Write<TSink>(ref TSink sink, Maths.Int3 value) where TSink : struct, IStateSink
         {
             sink.WriteInt32(value.X);
             sink.WriteInt32(value.Y);
@@ -341,18 +342,18 @@ public static class StateCodecs
         }
 
         /// <inheritdoc />
-        public static bool StateEquals(Numos.Maths.Int3 left, Numos.Maths.Int3 right) => left.Equals(right);
+        public static bool StateEquals(Maths.Int3 left, Maths.Int3 right) => left.Equals(right);
 
         /// <inheritdoc />
-        public static int Compare(Numos.Maths.Int3 left, Numos.Maths.Int3 right) =>
-            Numos.Maths.Int3.CompareXYZ(left, right);
+        public static int Compare(Maths.Int3 left, Maths.Int3 right) =>
+            Maths.Int3.CompareXYZ(left, right);
 
         /// <inheritdoc />
-        public static Numos.Maths.Int3 Read(ref StateReader reader, IGasRegistry? gases)
+        public static Maths.Int3 Read(ref StateReader reader, IGasRegistry? gases)
         {
             int x = reader.ReadInt32();
             int y = reader.ReadInt32();
-            return new Numos.Maths.Int3(x, y, reader.ReadInt32());
+            return new Maths.Int3(x, y, reader.ReadInt32());
         }
     }
 
@@ -412,10 +413,10 @@ public static class StateCodecs
     ///         the registered type.
     ///     </para>
     /// </remarks>
-    public readonly struct GasRegistry : IStateCodec<Numos.CoreSim.GasRegistry>
+    public readonly struct GasRegistry : IStateCodec<CoreSim.GasRegistry>
     {
         /// <inheritdoc />
-        public static void Write<TSink>(ref TSink sink, Numos.CoreSim.GasRegistry value) where TSink : struct, IStateSink
+        public static void Write<TSink>(ref TSink sink, CoreSim.GasRegistry value) where TSink : struct, IStateSink
         {
             sink.WriteCount(value.Count);
             for (int i = 0; i < value.Count; i++)
@@ -436,10 +437,10 @@ public static class StateCodecs
         }
 
         /// <inheritdoc />
-        public static bool StateEquals(Numos.CoreSim.GasRegistry left, Numos.CoreSim.GasRegistry right) => Compare(left, right) == 0;
+        public static bool StateEquals(CoreSim.GasRegistry left, CoreSim.GasRegistry right) => Compare(left, right) == 0;
 
         /// <inheritdoc />
-        public static int Compare(Numos.CoreSim.GasRegistry left, Numos.CoreSim.GasRegistry right)
+        public static int Compare(CoreSim.GasRegistry left, CoreSim.GasRegistry right)
         {
             int result = left.Count.CompareTo(right.Count);
             for (int i = 0; result == 0 && i < left.Count; i++)
@@ -460,10 +461,10 @@ public static class StateCodecs
         /// <exception cref="InvalidOperationException">
         ///     Two types claim a component key, and no registry selects one.
         /// </exception>
-        public static Numos.CoreSim.GasRegistry Read(ref StateReader reader, IGasRegistry? gases)
+        public static CoreSim.GasRegistry Read(ref StateReader reader, IGasRegistry? gases)
         {
             int count = reader.ReadCount();
-            var registry = new Numos.CoreSim.GasRegistry();
+            var registry = new CoreSim.GasRegistry();
             for (int i = 0; i < count; i++)
             {
                 GasProperties gas = State<GasProperties>.Read(ref reader, gases);
@@ -496,7 +497,7 @@ public static class StateCodecs
         }
 
         /// <inheritdoc />
-        public static Numos.CoreSim.GasRegistry Default => new();
+        public static CoreSim.GasRegistry Default => new();
 
         private static int CompareComponents(IReadOnlyList<GasComponentEntry> left, IReadOnlyList<GasComponentEntry> right)
         {
@@ -718,8 +719,8 @@ public static class StateCodecs
             }
 
             // A member of a type that is restored in place, which may grow the list later.
-            if (typeof(TList) == typeof(System.Collections.Generic.List<T>))
-                return (TList)(object)new System.Collections.Generic.List<T>(elements);
+            if (typeof(TList) == typeof(List<T>))
+                return (TList)(object)new List<T>(elements);
 
             // T[] and IReadOnlyList<T>, the other declared shapes the generator allows.
             return (TList)(object)elements;
@@ -761,7 +762,7 @@ public static class StateCodecs
                 return;
             }
 
-            T[] buffer = System.Buffers.ArrayPool<T>.Shared.Rent(count);
+            T[] buffer = ArrayPool<T>.Shared.Rent(count);
             try
             {
                 for (int i = 0; i < count; i++)
@@ -771,7 +772,7 @@ public static class StateCodecs
             }
             finally
             {
-                System.Buffers.ArrayPool<T>.Shared.Return(buffer);
+                ArrayPool<T>.Shared.Return(buffer);
             }
         }
 
@@ -813,7 +814,7 @@ public static class StateCodecs
                 case StateArray<T> owned:
                     span = owned.Span;
                     return true;
-                case System.Collections.Generic.List<T> list:
+                case List<T> list:
                     span = CollectionsMarshal.AsSpan(list);
                     return true;
                 default:
@@ -994,7 +995,7 @@ public static class StateCodecs
         public static TDictionary Read(ref StateReader reader, IGasRegistry? gases)
         {
             int count = reader.ReadCount();
-            var entries = new System.Collections.Generic.Dictionary<TKey, TValue>(count);
+            var entries = new Dictionary<TKey, TValue>(count);
             for (int i = 0; i < count; i++)
             {
                 TKey key = TKeyCodec.Read(ref reader, gases);
@@ -1006,9 +1007,9 @@ public static class StateCodecs
         }
 
         /// <inheritdoc />
-        public static TDictionary Default => FromDictionary(new System.Collections.Generic.Dictionary<TKey, TValue>());
+        public static TDictionary Default => FromDictionary(new Dictionary<TKey, TValue>());
 
-        private static TDictionary FromDictionary(System.Collections.Generic.Dictionary<TKey, TValue> entries)
+        private static TDictionary FromDictionary(Dictionary<TKey, TValue> entries)
         {
             if (typeof(TDictionary) == typeof(FrozenDictionary<TKey, TValue>))
                 return (TDictionary)(object)entries.ToFrozenDictionary();

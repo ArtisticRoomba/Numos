@@ -22,13 +22,19 @@ public enum HeadlessTestMode
 public sealed partial class HeadlessStateSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-headless-tests/state";
+    [NumosSerialize]
+    public readonly List<int> Log = [];
+    [NumosSerialize]
+    public HeadlessTestMode Mode;
+    [NumosSerialize]
+    public string? Note;
 
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public float Total;
-    [NumosSerialize] public HeadlessTestMode Mode;
-    [NumosSerialize] public string? Note;
-    [NumosSerialize] public ulong Seed;
-    [NumosSerialize] public readonly List<int> Log = [];
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosSerialize]
+    public ulong Seed;
+    [NumosSerialize]
+    public float Total;
 
     public void Solve(AtmosWorldSolverContext context) => Total += Rate;
 }
@@ -55,16 +61,16 @@ public sealed partial class HeadlessCounterSolver : IAtmosWorldSolver
 public sealed partial class HeadlessCounter
 {
     public const string Key = "numos-headless-tests/counter";
+    [NumosSerialize]
+    public int Bonus;
 
-    [NumosSerialize] public int Ticks;
-    [NumosSerialize] public int Bonus;
+    [NumosSerialize]
+    public int Ticks;
 }
 
 [TestFixture]
 public sealed class HeadlessSolverStateTests
 {
-    private string _directory = null!;
-
     [SetUp]
     public void SetUp()
     {
@@ -77,6 +83,8 @@ public sealed class HeadlessSolverStateTests
     {
         Directory.Delete(_directory, true);
     }
+
+    private string _directory = null!;
 
     private static JsonElement Member(JsonElement members, string name)
     {
@@ -110,7 +118,9 @@ public sealed class HeadlessSolverStateTests
         static JsonElement Entry(JsonElement result) => result.GetProperty("solverCatalog").EnumerateArray()
             .Single(entry => entry.GetProperty("name").GetString() == name);
 
-        var added = run.Result("add").GetProperty("solvers").EnumerateArray().Select(static step => step.GetProperty("name").GetString()).ToArray();
+        var added = run.Result("add").GetProperty("solvers").EnumerateArray()
+            .Select(static step => step.GetProperty("name").GetString()).ToArray();
+
         Assert.Multiple(() =>
         {
             Assert.That(Entry(run.Result("catalog")).GetProperty("added").GetBoolean(), Is.False);
@@ -127,6 +137,7 @@ public sealed class HeadlessSolverStateTests
             Assert.That(
                 run.Result("numos").GetProperty("solvers").EnumerateArray().Select(static step => step.GetProperty("kind").GetString()),
                 Is.All.EqualTo("catalog"));
+
             Assert.That(run.Result("remove").GetProperty("changed").GetBoolean(), Is.True);
             Assert.That(run.Result("removeAgain").GetProperty("changed").GetBoolean(), Is.False);
         });
@@ -241,8 +252,14 @@ public sealed class HeadlessSolverStateTests
             Request("empty", "getSimulationComponents"),
             Request("add", "addSolver", $"\"name\":\"{HeadlessCounterSolver.Name}\""),
             Request("warm", "tick", "\"count\":1"),
-            Request("set", "setSimulationComponentState", $"\"simulation\":0,\"key\":\"{HeadlessCounter.Key}\",\"member\":\"Bonus\",\"value\":2"),
-            Request("missing", "setSimulationComponentState", "\"key\":\"numos-headless-tests/missing\",\"member\":\"Bonus\",\"value\":2"),
+            Request(
+                "set",
+                "setSimulationComponentState",
+                $"\"simulation\":0,\"key\":\"{HeadlessCounter.Key}\",\"member\":\"Bonus\",\"value\":2"),
+            Request(
+                "missing",
+                "setSimulationComponentState",
+                "\"key\":\"numos-headless-tests/missing\",\"member\":\"Bonus\",\"value\":2"),
             Request("noKey", "setSimulationComponentState", "\"member\":\"Bonus\",\"value\":2"),
             Request("after", "tick", "\"count\":1"),
             Request("read", "getSimulationComponents", "\"simulation\":0"));

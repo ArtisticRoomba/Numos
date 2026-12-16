@@ -15,7 +15,7 @@ public sealed class ExplicitTransportSolverTests
     [TestCase(NumosStages.ExplicitThermalTransport, 10)]
     public void TheCatalogEntry_ComesFromNumosSolvers_WithExplicitLinksOnly(string name, int runsPerSecond)
     {
-        Assert.That(AtmosSolverCatalog.TryGet(name, out AtmosSolverDescriptor? descriptor), Is.True);
+        Assert.That(AtmosSolverCatalog.TryGet(name, out var descriptor), Is.True);
         Assert.Multiple(() =>
         {
             Assert.That(descriptor!.SolverType.Assembly.GetName().Name, Is.EqualTo("Numos.Solvers"));
@@ -37,7 +37,7 @@ public sealed class ExplicitTransportSolverTests
         AtmosTransportModel model, string name, int position, int interval)
     {
         using var world = new AtmosWorld(new TestAtmosConfig(), NumosLayouts.Get(model), TickRate);
-        Assert.That(AtmosSolverCatalog.TryGet(name, out AtmosSolverDescriptor? descriptor), Is.True);
+        Assert.That(AtmosSolverCatalog.TryGet(name, out var descriptor), Is.True);
 
         var step = world.Solvers.Steps[position];
         var saved = world.CaptureCheckpoint().Solvers[position];
@@ -125,7 +125,7 @@ public sealed class ExplicitTransportSolverTests
     {
         const int air = 0;
         const int trace = 1;
-        using var world = CreateLinkWorld(out AtmosSimulation simulation, out var source, out var target);
+        using var world = CreateLinkWorld(out var simulation, out var source, out var target);
         simulation.AddGasToVoxel(source, 0, air, 1f, 293f);
         simulation.AddGasToVoxel(source, 0, trace, 5e-4f, 293f);
         simulation.AddGasToVoxel(target, 0, air, 1f, 293f);
@@ -134,7 +134,7 @@ public sealed class ExplicitTransportSolverTests
 
         world.Tick(5);
 
-        ChunkReadback targetView = ChunkReadback.Read(simulation, target);
+        var targetView = ChunkReadback.Read(simulation, target);
         float cachedHeatCapacity = targetView.TotalHeatCapacity[0];
         float cachedPressure = targetView.TotalPressure[0];
         double targetTrace = GasAt(targetView, trace, 0);
@@ -160,7 +160,7 @@ public sealed class ExplicitTransportSolverTests
     [Test]
     public void APortalRunBetweenAwakeChunks_KeepsTheAirTopologyVersion()
     {
-        using var world = CreateLinkWorld(out AtmosSimulation simulation, out var source, out var target);
+        using var world = CreateLinkWorld(out var simulation, out var source, out var target);
         simulation.AddGasToVoxel(source, 0, 0, 40f, 293f);
         simulation.AddGasToVoxel(target, 0, 0, 20f, 293f);
         world.CreatePortal(simulation.GetCellRef(source, 0), simulation.GetCellRef(target, 0));
@@ -170,9 +170,9 @@ public sealed class ExplicitTransportSolverTests
             "tests/read-chunks",
             context =>
             {
-                AtmosSolverChunks chunks = context.Chunks(simulation);
-                chunks.TryGet(source, out AtmosSolverChunk sourceChunk);
-                chunks.TryGet(target, out AtmosSolverChunk targetChunk);
+                var chunks = context.Chunks(simulation);
+                chunks.TryGet(source, out var sourceChunk);
+                chunks.TryGet(target, out var targetChunk);
                 sourceView = ChunkReadback.Capture(sourceChunk);
                 targetView = ChunkReadback.Capture(targetChunk);
             });
@@ -233,9 +233,9 @@ public sealed class ExplicitTransportSolverTests
     private static double SumGas(AtmosSimulation simulation, int gasId)
     {
         double sum = 0d;
-        foreach (AtmosChunkHandle handle in simulation.GetChunkHandles())
+        foreach (var handle in simulation.GetChunkHandles())
         {
-            ChunkReadback view = ChunkReadback.Read(simulation, handle);
+            var view = ChunkReadback.Read(simulation, handle);
             for (int voxel = 0; voxel < view.VoxelCount; voxel++)
                 sum += GasAt(view, gasId, voxel);
         }
@@ -294,7 +294,7 @@ public sealed class ExplicitTransportSolverTests
         {
             get
             {
-                AtmosSimulationId id = CellRef.Simulation;
+                var id = CellRef.Simulation;
                 return World.Simulations.Single(simulation => simulation.Id == id)
                     .GetVoxelGasMixture(CellRef.Chunk, CellRef.LocalVoxelIndex);
             }

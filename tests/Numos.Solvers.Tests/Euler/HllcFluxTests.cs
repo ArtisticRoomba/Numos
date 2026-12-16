@@ -37,7 +37,7 @@ public class HllcFluxTests
 
     private static EulerFaceState Mirror(in EulerFaceState state)
     {
-        EulerFaceState mirrored = state;
+        var mirrored = state;
         mirrored.NormalVelocity = -state.NormalVelocity;
         return mirrored;
     }
@@ -89,10 +89,10 @@ public class HllcFluxTests
     [TestCase(343.5f)]
     public void Solve_SupersonicUniformStateReturnsPhysicalFluxBitwise(float normal)
     {
-        EulerFaceState state = Air(normal, 3f, -7f);
-        EulerFaceFlux expected = Physical(state);
+        var state = Air(normal, 3f, -7f);
+        var expected = Physical(state);
 
-        HllcFlux.Solve(state, state, allMach: false, out EulerFaceFlux flux);
+        HllcFlux.Solve(state, state, false, out var flux);
 
         Assert.That(SameBits(flux.Mass, expected.Mass));
         Assert.That(SameBits(flux.NormalMomentum, expected.NormalMomentum));
@@ -106,10 +106,10 @@ public class HllcFluxTests
     [Test]
     public void Solve_UniformStateAtRestIsExactlyStatic()
     {
-        EulerFaceState state = Air(0f, 3f, -7f);
+        var state = Air(0f, 3f, -7f);
 
-        HllcFlux.Solve(state, state, allMach: false, out EulerFaceFlux flux);
-        HllcFlux.Solve(state, state, allMach: true, out EulerFaceFlux allMach);
+        HllcFlux.Solve(state, state, false, out var flux);
+        HllcFlux.Solve(state, state, true, out var allMach);
 
         Assert.That(flux.Mass, Is.Zero);
         Assert.That(SameBits(flux.NormalMomentum, state.Pressure));
@@ -126,10 +126,10 @@ public class HllcFluxTests
     public void Solve_SubsonicUniformStateReturnsPhysicalFluxToRoundoff(float normal)
     {
         // S* is (a·u − b·u)/(a − b) rather than u itself here, so the star flux is F(U) only to a few ulps.
-        EulerFaceState state = Air(normal, 3f, -7f);
-        EulerFaceFlux expected = Physical(state);
+        var state = Air(normal, 3f, -7f);
+        var expected = Physical(state);
 
-        HllcFlux.Solve(state, state, allMach: false, out EulerFaceFlux flux);
+        HllcFlux.Solve(state, state, false, out var flux);
 
         Assert.That(flux.Mass, Is.EqualTo(expected.Mass).Within(1e-3f).Percent);
         Assert.That(flux.NormalMomentum, Is.EqualTo(expected.NormalMomentum).Within(1e-3f).Percent);
@@ -142,13 +142,13 @@ public class HllcFluxTests
     [Test]
     public void Solve_StationaryContactCarriesOnlyPressure()
     {
-        EulerFaceState left = Gas(1.2f, 0f, 5f, 0f, AirPressure, 1.4f);
-        EulerFaceState right = Gas(8f, 0f, -2f, 1f, AirPressure, 1.2f);
+        var left = Gas(1.2f, 0f, 5f, 0f, AirPressure, 1.4f);
+        var right = Gas(8f, 0f, -2f, 1f, AirPressure, 1.2f);
         Assert.That(left.SoundSpeed, Is.Not.EqualTo(right.SoundSpeed));
 
         foreach (bool allMach in new[] { false, true })
         {
-            HllcFlux.Solve(left, right, allMach, out EulerFaceFlux flux);
+            HllcFlux.Solve(left, right, allMach, out var flux);
 
             Assert.That(flux.Mass, Is.Zero);
             Assert.That(flux.Energy, Is.Zero);
@@ -168,14 +168,14 @@ public class HllcFluxTests
 
         for (int sample = 0; sample < 1000; sample++)
         {
-            EulerFaceState left = random.NextSingle() < 0.08f ? default : RandomGas(random);
-            EulerFaceState right = random.NextSingle() < 0.08f ? default : RandomGas(random);
+            var left = random.NextSingle() < 0.08f ? default : RandomGas(random);
+            var right = random.NextSingle() < 0.08f ? default : RandomGas(random);
             if (left.Density == 0f && right.Density == 0f)
                 vacuumPairs++;
 
             bool allMach = (sample & 1) == 0;
-            HllcFlux.Solve(left, right, allMach, out EulerFaceFlux flux);
-            HllcFlux.Solve(Mirror(right), Mirror(left), allMach, out EulerFaceFlux mirrored);
+            HllcFlux.Solve(left, right, allMach, out var flux);
+            HllcFlux.Solve(Mirror(right), Mirror(left), allMach, out var mirrored);
             HllcFlux.EstimateStarState(left, right, out _, out _, out float contactSpeed, out _);
 
             string label = $"sample {sample}";
@@ -186,7 +186,7 @@ public class HllcFluxTests
             Assert.That(SameValue(mirrored.Energy, -flux.Energy), label);
             Assert.That(SameValue(mirrored.SpeciesWeight, -flux.SpeciesWeight), label);
 
-            if (contactSpeed == 0f || (left.Density == 0f && right.Density == 0f))
+            if (contactSpeed == 0f || left.Density == 0f && right.Density == 0f)
             {
                 // Both frames call the left cell upwind here. Nothing is transported, so it does not matter.
                 contactAtRest++;
@@ -207,12 +207,12 @@ public class HllcFluxTests
         double density = AirDensity;
         double soundSpeed = Air(0f).SoundSpeed;
 
-        HllcFlux.SolveWall(Air(1f, 4f, 5f), wallIsOnRight: true, out EulerFaceFlux into);
-        HllcFlux.SolveWall(Air(-1f, 4f, 5f), wallIsOnRight: true, out EulerFaceFlux away);
-        HllcFlux.SolveWall(Air(-1f, 4f, 5f), wallIsOnRight: false, out EulerFaceFlux intoLeftWall);
-        HllcFlux.SolveWall(Air(0f), wallIsOnRight: true, out EulerFaceFlux atRest);
-        HllcFlux.SolveWall(Air(-1000f), wallIsOnRight: true, out EulerFaceFlux fastRecession);
-        HllcFlux.SolveWall(default, wallIsOnRight: true, out EulerFaceFlux vacuum);
+        HllcFlux.SolveWall(Air(1f, 4f, 5f), true, out var into);
+        HllcFlux.SolveWall(Air(-1f, 4f, 5f), true, out var away);
+        HllcFlux.SolveWall(Air(-1f, 4f, 5f), false, out var intoLeftWall);
+        HllcFlux.SolveWall(Air(0f), true, out var atRest);
+        HllcFlux.SolveWall(Air(-1000f), true, out var fastRecession);
+        HllcFlux.SolveWall(default, true, out var vacuum);
 
         double expectedInto = AirPressure + density * 1d * (2d + soundSpeed);
         double expectedAway = AirPressure - density * soundSpeed;
@@ -223,7 +223,7 @@ public class HllcFluxTests
         Assert.That(fastRecession.NormalMomentum, Is.Zero);
         Assert.That(vacuum.NormalMomentum, Is.Zero);
 
-        foreach (EulerFaceFlux flux in new[] { into, away, intoLeftWall, atRest, fastRecession })
+        foreach (var flux in new[] { into, away, intoLeftWall, atRest, fastRecession })
         {
             Assert.That(flux.Mass, Is.Zero);
             Assert.That(flux.Energy, Is.Zero);
@@ -239,11 +239,16 @@ public class HllcFluxTests
     [Test]
     public void Solve_AirIntoVacuumMatchesWorkedExample()
     {
-        EulerFaceState air = Air(0f, 2f, -3f);
+        var air = Air(0f, 2f, -3f);
 
-        HllcFlux.Solve(air, default, allMach: false, out EulerFaceFlux flux);
+        HllcFlux.Solve(air, default, false, out var flux);
         HllcFlux.EstimateStarState(
-            air, default, out float leftSpeed, out float rightSpeed, out float contactSpeed, out float starPressure);
+            air,
+            default,
+            out float leftSpeed,
+            out float rightSpeed,
+            out float contactSpeed,
+            out float starPressure);
 
         double expectedContact = air.SoundSpeed / AirGamma;
         double expectedMassFlux = AirDensity * air.SoundSpeed / (AirGamma + 1f);
@@ -274,7 +279,7 @@ public class HllcFluxTests
     [Test]
     public void Solve_BothVacuumReturnsZeroWithoutNaN()
     {
-        HllcFlux.Solve(default, default, allMach: true, out EulerFaceFlux flux);
+        HllcFlux.Solve(default, default, true, out var flux);
 
         Assert.That(flux.Mass, Is.Zero);
         Assert.That(flux.NormalMomentum, Is.Zero);
@@ -285,7 +290,13 @@ public class HllcFluxTests
         Assert.That(flux.UpwindIsLeft, Is.True);
 
         HllcFlux.EstimateStarState(
-            default, default, out float leftSpeed, out float rightSpeed, out float contact, out float starPressure);
+            default,
+            default,
+            out float leftSpeed,
+            out float rightSpeed,
+            out float contact,
+            out float starPressure);
+
         Assert.That(starPressure, Is.Zero);
         Assert.That(leftSpeed, Is.Zero);
         Assert.That(rightSpeed, Is.Zero);
@@ -295,10 +306,10 @@ public class HllcFluxTests
     [Test]
     public void Solve_VacuumIntoAirIsTheMirroredCase()
     {
-        EulerFaceState air = Air(0f);
+        var air = Air(0f);
 
-        HllcFlux.Solve(air, default, allMach: false, out EulerFaceFlux rightward);
-        HllcFlux.Solve(default, air, allMach: false, out EulerFaceFlux leftward);
+        HllcFlux.Solve(air, default, false, out var rightward);
+        HllcFlux.Solve(default, air, false, out var leftward);
 
         Assert.That(SameValue(leftward.Mass, -rightward.Mass));
         Assert.That(SameValue(leftward.Energy, -rightward.Energy));
@@ -310,12 +321,11 @@ public class HllcFluxTests
     [Test]
     public void Solve_SodStatesGiveRightwardContactInsideTheFan()
     {
-        EulerFaceState left = Gas(1f, 0f, 0f, 0f, 1e5f, 1.4f);
-        EulerFaceState right = Gas(0.125f, 0f, 0f, 0f, 1e4f, 1.4f);
+        var left = Gas(1f, 0f, 0f, 0f, 1e5f, 1.4f);
+        var right = Gas(0.125f, 0f, 0f, 0f, 1e4f, 1.4f);
 
-        HllcFlux.Solve(left, right, allMach: false, out EulerFaceFlux flux);
-        HllcFlux.EstimateStarState(
-            left, right, out float leftSpeed, out float rightSpeed, out float contactSpeed, out _);
+        HllcFlux.Solve(left, right, false, out var flux);
+        HllcFlux.EstimateStarState(left, right, out float leftSpeed, out float rightSpeed, out float contactSpeed, out _);
 
         Assert.That(leftSpeed, Is.Negative);
         Assert.That(rightSpeed, Is.Positive);
@@ -331,16 +341,16 @@ public class HllcFluxTests
     [Test]
     public void Solve_AllMachIsIdentityWhenEitherSideIsSupersonic()
     {
-        EulerFaceState left = Gas(1f, 400f, 1f, 2f, 1e5f, 1.4f);
-        EulerFaceState right = Gas(0.5f, 380f, -1f, 0f, 8e4f, 1.4f);
+        var left = Gas(1f, 400f, 1f, 2f, 1e5f, 1.4f);
+        var right = Gas(0.5f, 380f, -1f, 0f, 8e4f, 1.4f);
         // Both states subsonic in the sense S_L < 0 < S_R would need a smaller u. Here Ma > 1 on both sides so θ = 1
         // and every component must agree bitwise, including the star branch reached by the lower velocity below.
-        EulerFaceState slowRight = Gas(0.5f, 350f, -1f, 0f, 8e4f, 1.4f);
+        var slowRight = Gas(0.5f, 350f, -1f, 0f, 8e4f, 1.4f);
 
-        foreach ((EulerFaceState l, EulerFaceState r) in new[] { (left, right), (left, slowRight), (right, left) })
+        foreach (var (l, r) in new[] { (left, right), (left, slowRight), (right, left) })
         {
-            HllcFlux.Solve(l, r, allMach: false, out EulerFaceFlux standard);
-            HllcFlux.Solve(l, r, allMach: true, out EulerFaceFlux fixedFlux);
+            HllcFlux.Solve(l, r, false, out var standard);
+            HllcFlux.Solve(l, r, true, out var fixedFlux);
 
             Assert.That(SameBits(fixedFlux.Mass, standard.Mass));
             Assert.That(SameBits(fixedFlux.NormalMomentum, standard.NormalMomentum));
@@ -354,13 +364,12 @@ public class HllcFluxTests
     [Test]
     public void Solve_AllMachOnlyRescalesTheMomentumPressureJump()
     {
-        EulerFaceState left = Air(1f, 0.3f, -0.2f);
-        EulerFaceState right = Gas(1.01f * AirDensity, 0.5f, 0.1f, 0.4f, 1.002f * AirPressure, AirGamma);
+        var left = Air(1f, 0.3f, -0.2f);
+        var right = Gas(1.01f * AirDensity, 0.5f, 0.1f, 0.4f, 1.002f * AirPressure, AirGamma);
 
-        HllcFlux.Solve(left, right, allMach: false, out EulerFaceFlux standard);
-        HllcFlux.Solve(left, right, allMach: true, out EulerFaceFlux fixedFlux);
-        HllcFlux.EstimateStarState(
-            left, right, out float leftSpeed, out float rightSpeed, out float contactSpeed, out _);
+        HllcFlux.Solve(left, right, false, out var standard);
+        HllcFlux.Solve(left, right, true, out var fixedFlux);
+        HllcFlux.EstimateStarState(left, right, out float leftSpeed, out float rightSpeed, out float contactSpeed, out _);
 
         Assert.That(SameBits(fixedFlux.Mass, standard.Mass));
         Assert.That(SameBits(fixedFlux.Tangential1Momentum, standard.Tangential1Momentum));
@@ -398,9 +407,9 @@ public class HllcFluxTests
 
         for (int trial = 0; trial < trials; trial++)
         {
-            EulerFaceState lower = random.NextSingle() < 0.1f ? default : RandomGas(random);
-            EulerFaceState cell = RandomGas(random);
-            EulerFaceState upper = random.NextSingle() < 0.1f ? default : RandomGas(random);
+            var lower = random.NextSingle() < 0.1f ? default : RandomGas(random);
+            var cell = RandomGas(random);
+            var upper = random.NextSingle() < 0.1f ? default : RandomGas(random);
             if (lower.Density == 0f || upper.Density == 0f)
                 vacuumNeighbours++;
 
@@ -409,25 +418,31 @@ public class HllcFluxTests
                     MathF.Abs(lower.NormalVelocity) + lower.SoundSpeed,
                     MathF.Abs(cell.NormalVelocity) + cell.SoundSpeed),
                 MathF.Abs(upper.NormalVelocity) + upper.SoundSpeed);
+
             double courant = 0.5d / maxSignal;
 
-            HllcFlux.Solve(lower, cell, allMach, out EulerFaceFlux leftFlux);
-            HllcFlux.Solve(cell, upper, allMach, out EulerFaceFlux rightFlux);
+            HllcFlux.Solve(lower, cell, allMach, out var leftFlux);
+            HllcFlux.Solve(cell, upper, allMach, out var rightFlux);
 
             double density = cell.Density - courant * ((double)rightFlux.Mass - leftFlux.Mass);
             double momentumN = cell.Density * (double)cell.NormalVelocity -
                                courant * ((double)rightFlux.NormalMomentum - leftFlux.NormalMomentum);
+
             double momentumT1 = cell.Density * (double)cell.TangentialVelocity1 -
                                 courant * ((double)rightFlux.Tangential1Momentum - leftFlux.Tangential1Momentum);
+
             double momentumT2 = cell.Density * (double)cell.TangentialVelocity2 -
                                 courant * ((double)rightFlux.Tangential2Momentum - leftFlux.Tangential2Momentum);
+
             double energy = cell.EnergyDensity - courant * ((double)rightFlux.Energy - leftFlux.Energy);
 
             bool positive = density > 0d && double.IsFinite(energy);
             if (positive)
             {
-                double kinetic = 0.5d * (momentumN * momentumN + momentumT1 * momentumT1 + momentumT2 * momentumT2) /
+                double kinetic = 0.5d *
+                                 (momentumN * momentumN + momentumT1 * momentumT1 + momentumT2 * momentumT2) /
                                  density;
+
                 double internalEnergy = energy - kinetic;
                 positive = internalEnergy > 0d;
                 worstInternalFraction = Math.Min(worstInternalFraction, internalEnergy / energy);
@@ -447,6 +462,7 @@ public class HllcFluxTests
         TestContext.Out.WriteLine(
             $"positivity allMach={allMach}: {failures} failures in {trials} trials, " +
             $"{vacuumNeighbours} with a vacuum neighbour, smallest internal fraction {worstInternalFraction:R}");
+
         Assert.That(failures, Is.Zero);
         Assert.That(vacuumNeighbours, Is.GreaterThan(trials / 10));
     }

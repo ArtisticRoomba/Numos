@@ -7,7 +7,8 @@ namespace Numos.API;
 /// </summary>
 /// <remarks>
 ///     <para>
-///         The <c>Numos.API</c> source generator implements this for any class with <see cref="SolverDependencyAttribute" />
+///         The <c>Numos.API</c> source generator implements this for any class with
+///         <see cref="SolverDependencyAttribute" />
 ///         properties, so most solvers never write it by hand. Implement it directly when the generator can't be used,
 ///         or when a dependency needs custom handling.
 ///     </para>
@@ -122,7 +123,7 @@ public sealed class AtmosSolverDependencyResolver
     public T Resolve<T>(string memberName) where T : class
     {
         ArgumentNullException.ThrowIfNull(memberName);
-        T? resolved = ResolveCore<T>(memberName);
+        var resolved = ResolveCore<T>(memberName);
         if (resolved is not null)
             return resolved;
 
@@ -152,7 +153,7 @@ public sealed class AtmosSolverDependencyResolver
         T? match = null;
         List<string>? names = null;
         bool ambiguous = false;
-        foreach ((string name, IAtmosWorldSolver solver) in _solvers)
+        foreach ((string name, var solver) in _solvers)
         {
             if (ReferenceEquals(solver, _requester) || solver is not T candidate)
                 continue;

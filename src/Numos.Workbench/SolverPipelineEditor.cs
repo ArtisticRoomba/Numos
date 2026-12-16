@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 
 namespace Numos.Workbench;
 
@@ -54,7 +53,7 @@ public static class SolverPipelineEditor
         if ((uint)index >= (uint)steps.Count || !IsCatalogStage(steps[index]))
             return null;
 
-        var result = ToLayout(steps);
+        List<AtmosWorldSolverLayoutEntry> result = ToLayout(steps);
         result.RemoveAt(index);
         return result;
     }
@@ -146,8 +145,8 @@ public static class SolverPipelineEditor
         if (!AtmosSolverCatalog.TryGet(name, out _) || steps.Any(step => step.Name == name))
             return null;
 
-        var result = ToLayout(steps);
-        var names = new string[steps.Count];
+        List<AtmosWorldSolverLayoutEntry> result = ToLayout(steps);
+        string[] names = new string[steps.Count];
         for (int index = 0; index < names.Length; index++)
             names[index] = steps[index].Name;
 
@@ -158,6 +157,7 @@ public static class SolverPipelineEditor
         result.Insert(
             AtmosSolverLayoutCatalog.GetInsertionIndex(names, name, preferred),
             new AtmosWorldSolverLayoutEntry(name, true));
+
         return result;
     }
 
@@ -236,7 +236,7 @@ public static class SolverPipelineEditor
         if (first < 0 || second >= steps.Count)
             return null;
 
-        var result = ToLayout(steps);
+        List<AtmosWorldSolverLayoutEntry> result = ToLayout(steps);
         (result[first], result[second]) = (result[second], result[first]);
         return result;
     }

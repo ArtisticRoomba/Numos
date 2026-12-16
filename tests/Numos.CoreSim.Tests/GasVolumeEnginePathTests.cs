@@ -86,8 +86,7 @@ public sealed class GasVolumeEnginePathTests
     {
         float moles = TotalMoles(chunk, voxel);
         float temperature = chunk.Temperature[voxel];
-        float expected = GasLaw.Pressure(
-            moles, temperature, AtmosPhysicalConstants.MolarGasConstant / GasVolume(kernel, voxel));
+        float expected = GasLaw.Pressure(moles, temperature, AtmosPhysicalConstants.MolarGasConstant / GasVolume(kernel, voxel));
 
         if (Occupied.Contains((ushort)voxel))
         {
@@ -144,29 +143,31 @@ public sealed class GasVolumeEnginePathTests
     public void VoxelBoxEdit_TemperatureAndGasFill_UseEachVoxelsGasVolume()
     {
         var (kernel, chunk) = CreateFilledChunk();
-        kernel.EditVoxelBox(new EditVoxelBoxOperation(
-            Int3.Zero,
-            new Int3(Size - 1, Size - 1, Size - 1),
-            AtmosVoxelBoxParts.Temperature,
-            default,
-            VoxelFaces.None,
-            1f,
-            290f,
-            0f,
-            []));
+        kernel.EditVoxelBox(
+            new EditVoxelBoxOperation(
+                Int3.Zero,
+                new Int3(Size - 1, Size - 1, Size - 1),
+                AtmosVoxelBoxParts.Temperature,
+                default,
+                VoxelFaces.None,
+                1f,
+                290f,
+                0f,
+                []));
 
         AssertStoredPressures(kernel, chunk, Probed);
 
-        kernel.EditVoxelBox(new EditVoxelBoxOperation(
-            Int3.Zero,
-            new Int3(Size - 1, Size - 1, Size - 1),
-            AtmosVoxelBoxParts.None,
-            default,
-            VoxelFaces.None,
-            1f,
-            0f,
-            315f,
-            [new AtmosGasAmount(0, 0.4f)]));
+        kernel.EditVoxelBox(
+            new EditVoxelBoxOperation(
+                Int3.Zero,
+                new Int3(Size - 1, Size - 1, Size - 1),
+                AtmosVoxelBoxParts.None,
+                default,
+                VoxelFaces.None,
+                1f,
+                0f,
+                315f,
+                [new AtmosGasAmount(0, 0.4f)]));
 
         AssertStoredPressures(kernel, chunk, Probed);
     }
@@ -198,10 +199,12 @@ public sealed class GasVolumeEnginePathTests
                     Bits(kernel.GetVoxelMixtureVolume(Int3.Zero, generation, voxel)),
                     Is.EqualTo(Bits(volume)),
                     $"voxel {voxel}");
+
                 Assert.That(
                     Bits(kernel.GetVoxelMixturePressure(Int3.Zero, generation, voxel)),
                     Is.EqualTo(Bits(expected)),
                     $"voxel {voxel}");
+
                 Assert.That(Bits(state.Volume), Is.EqualTo(Bits(volume)), $"voxel {voxel}");
                 Assert.That(Bits(state.Pressure), Is.EqualTo(Bits(expected)), $"voxel {voxel}");
             }
@@ -217,24 +220,27 @@ public sealed class GasVolumeEnginePathTests
 
         foreach (ushort voxel in voxels)
             kernel.SetVoxelMixtureMoles(Int3.Zero, generation, voxel, 0, 1.25f + voxel * 0.01f);
+
         AssertStoredPressures(kernel, chunk, voxels);
 
         foreach (ushort voxel in voxels)
             kernel.AdjustVoxelMixtureMoles(Int3.Zero, generation, voxel, 1, -0.125f);
+
         AssertStoredPressures(kernel, chunk, voxels);
 
         foreach (ushort voxel in voxels)
             kernel.AddVoxelMixtureGas(Int3.Zero, generation, voxel, 1, 0.2f, 350f);
+
         AssertStoredPressures(kernel, chunk, voxels);
 
         foreach (ushort voxel in voxels)
             kernel.SetVoxelMixtureTemperature(Int3.Zero, generation, voxel, 275f);
+
         AssertStoredPressures(kernel, chunk, voxels);
 
         foreach (ushort voxel in voxels)
         {
-            kernel.ReplaceVoxelMixture(
-                Int3.Zero, generation, voxel, 320f, [new KeyValuePair<int, float>(0, 0.9f)]);
+            kernel.ReplaceVoxelMixture(Int3.Zero, generation, voxel, 320f, [new KeyValuePair<int, float>(0, 0.9f)]);
         }
 
         AssertStoredPressures(kernel, chunk, voxels);

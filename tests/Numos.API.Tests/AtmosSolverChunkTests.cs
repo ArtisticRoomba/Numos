@@ -358,6 +358,7 @@ public sealed class AtmosSolverChunkTests
             Assert.That(
                 () => simulation.TryGetChunkField<float>(handle, null!, out _),
                 Throws.ArgumentNullException);
+
             Assert.That(
                 () => simulation.TryGetChunkField(new AtmosChunkHandle(Int3.PosY), Exposure, out _),
                 Throws.TypeOf<KeyNotFoundException>());
@@ -416,10 +417,9 @@ public sealed class AtmosSolverChunkTests
         var simulation = world.CreateSimulation(1, 1, 1);
         simulation.CreateAndRegisterChunk(default);
         AtmosSolverChunks.Enumerator retained = default;
-        world.Solvers.Register("tests/solver-chunk/retained-enumerator", context =>
-        {
-            retained = context.Chunks(simulation).GetEnumerator();
-        });
+        world.Solvers.Register(
+            "tests/solver-chunk/retained-enumerator",
+            context => { retained = context.Chunks(simulation).GetEnumerator(); });
 
         world.Tick();
 
@@ -457,6 +457,7 @@ public sealed class AtmosSolverChunkTests
                 found = chunk.TryGet(untouched, out values);
                 has = chunk.Has(untouched);
             });
+
         idle.Solvers.Register("tests/solver-chunk/try-get-untouched", _ => { });
 
         looking.Tick();
@@ -470,6 +471,7 @@ public sealed class AtmosSolverChunkTests
             Assert.That(
                 lookingSimulation.TryGetChunkField(default, untouched, out _),
                 Is.False);
+
             Assert.That(looking.ComputeStateHash(), Is.EqualTo(idle.ComputeStateHash()));
         });
     }

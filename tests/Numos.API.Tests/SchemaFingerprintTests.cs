@@ -1,10 +1,8 @@
 using System.Buffers.Binary;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -13,8 +11,10 @@ namespace Numos.API.Tests;
 /// </summary>
 public sealed partial class SchemaSolverV1 : IAtmosWorldSolver
 {
-    [NumosSerialize] public float Heat;
-    [NumosSerialize] public int Count;
+    [NumosSerialize]
+    public int Count;
+    [NumosSerialize]
+    public float Heat;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -26,8 +26,10 @@ public sealed partial class SchemaSolverV1 : IAtmosWorldSolver
 /// </summary>
 public sealed partial class SchemaSolverRenamed : IAtmosWorldSolver
 {
-    [NumosSerialize("Heat")] public float Temperature;
-    [NumosSerialize] public int Count;
+    [NumosSerialize]
+    public int Count;
+    [NumosSerialize("Heat")]
+    public float Temperature;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -39,8 +41,10 @@ public sealed partial class SchemaSolverRenamed : IAtmosWorldSolver
 /// </summary>
 public sealed partial class SchemaSolverV2 : IAtmosWorldSolver
 {
-    [NumosSerialize] public float Heat;
-    [NumosSerialize] public double Spread;
+    [NumosSerialize]
+    public float Heat;
+    [NumosSerialize]
+    public double Spread;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -67,7 +71,8 @@ public readonly partial record struct SchemaReadingV2([property: NumosSerialize]
 /// </summary>
 public sealed partial class SchemaNestedSolverV1 : IAtmosWorldSolver
 {
-    [NumosSerialize] public List<SchemaReadingV1> Readings = [];
+    [NumosSerialize]
+    public List<SchemaReadingV1> Readings = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -79,7 +84,8 @@ public sealed partial class SchemaNestedSolverV1 : IAtmosWorldSolver
 /// </summary>
 public sealed partial class SchemaNestedSolverRenamed : IAtmosWorldSolver
 {
-    [NumosSerialize] public List<SchemaReadingRenamed> Readings = [];
+    [NumosSerialize]
+    public List<SchemaReadingRenamed> Readings = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -92,7 +98,8 @@ public sealed partial class SchemaNestedSolverRenamed : IAtmosWorldSolver
 /// </summary>
 public sealed partial class SchemaNestedSolverV2 : IAtmosWorldSolver
 {
-    [NumosSerialize] public List<SchemaReadingV2> Readings = [];
+    [NumosSerialize]
+    public List<SchemaReadingV2> Readings = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -124,7 +131,10 @@ public sealed class SchemaFingerprintTests
         var checkpoint = world.CaptureCheckpoint();
         Assert.Multiple(() =>
         {
-            Assert.That(checkpoint.SolverStates.Single(static entry => entry.Name == Name).SchemaFingerprint, Is.EqualTo(FingerprintOf(solver)).And.Not.Zero);
+            Assert.That(
+                checkpoint.SolverStates.Single(static entry => entry.Name == Name).SchemaFingerprint,
+                Is.EqualTo(FingerprintOf(solver)).And.Not.Zero);
+
             Assert.That(checkpoint.SimulationComponents.Single().SchemaFingerprint, Is.EqualTo(FingerprintOf(pipes)).And.Not.Zero);
             Assert.That(FingerprintOf(new SchemaSolverRenamed()), Is.EqualTo(FingerprintOf(solver)));
             Assert.That(FingerprintOf(new SchemaSolverV2()), Is.Not.EqualTo(FingerprintOf(solver)));

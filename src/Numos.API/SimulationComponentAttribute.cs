@@ -132,7 +132,7 @@ public static class SimulationComponentCatalog
                 { key, new Entry(typeof(T), static () => T.CreateComponent()) },
             };
 
-            string[] keys = [..byKey.Keys];
+            string[] keys = [.. byKey.Keys];
             Array.Sort(keys, StringComparer.Ordinal);
             Volatile.Write(ref _byKey, byKey);
             Volatile.Write(ref _keys, Array.AsReadOnly(keys));

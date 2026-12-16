@@ -131,7 +131,8 @@ public sealed partial class StateGenerator
 
         if (target)
         {
-            if (!HasOverridableHook(foreign, WriteHookName) || !HasFoldMethod(foreign) ||
+            if (!HasOverridableHook(foreign, WriteHookName) ||
+                !HasFoldMethod(foreign) ||
                 ReadSchemaFields(foreign) is not { } entries)
             {
                 return StateDiagnostics.OldBaseReason;
@@ -175,7 +176,8 @@ public sealed partial class StateGenerator
             {
                 if (member is IMethodSymbol { IsStatic: false, IsSealed: false } method &&
                     (method.IsVirtual || method.IsOverride || method.IsAbstract) &&
-                    method.DeclaredAccessibility is Accessibility.Protected or Accessibility.ProtectedOrInternal
+                    method.DeclaredAccessibility is Accessibility.Protected
+                        or Accessibility.ProtectedOrInternal
                         or Accessibility.Public)
                 {
                     return true;
@@ -198,7 +200,8 @@ public sealed partial class StateGenerator
             foreach (ISymbol member in current.GetMembers(SchemaFingerprints.FoldMethodName))
             {
                 if (member is IMethodSymbol { IsStatic: true, Parameters.Length: 3 } method &&
-                    method.DeclaredAccessibility is Accessibility.Protected or Accessibility.ProtectedOrInternal
+                    method.DeclaredAccessibility is Accessibility.Protected
+                        or Accessibility.ProtectedOrInternal
                         or Accessibility.Public)
                 {
                     return true;
@@ -262,7 +265,8 @@ public sealed partial class StateGenerator
             HasScratch = StateSymbols.HasScratchMembers(level),
         };
 
-        if ((result.HasState || result.HasScratch || isComponent) && declaration is not null &&
+        if ((result.HasState || result.HasScratch || isComponent) &&
+            declaration is not null &&
             !CheckContainingTypes(level, declaration, displayName, displayName, location, result.Diagnostics, out _))
         {
             result.CanGenerate = false;
@@ -270,7 +274,14 @@ public sealed partial class StateGenerator
 
         bool isSolverConfiguration = level.Implements(SolverConfigurationMetadataName);
         MemberScan scan = ScanMembers(
-            level, displayName, location, true, !isSolverConfiguration, semanticModel, ids, result.Diagnostics,
+            level,
+            displayName,
+            location,
+            true,
+            !isSolverConfiguration,
+            semanticModel,
+            ids,
+            result.Diagnostics,
             cancellationToken);
 
         result.Fields.AddRange(scan.Fields);
@@ -398,8 +409,7 @@ public sealed partial class StateGenerator
                 state ? new StateHooksModel(StateHook, false, false, false, false, false) : null);
 
             ScratchTypeModel? scratchModel = scratch
-                ? new ScratchTypeModel(
-                    PartialTypeModel.From(type), Resets.ToEquatableArray(), ScratchHook, false)
+                ? new ScratchTypeModel(PartialTypeModel.From(type), Resets.ToEquatableArray(), ScratchHook, false)
                 : null;
 
             return new StateLevelDeclaration(

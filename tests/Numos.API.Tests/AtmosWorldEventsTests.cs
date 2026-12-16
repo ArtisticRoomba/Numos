@@ -16,12 +16,14 @@ public sealed class AtmosWorldEventsTests
     {
         using var world = CreateWorld();
         var log = new List<string>();
-        world.Solvers.Register(Stage, context =>
-        {
-            context.Emit(new Spark(1));
-            context.Emit(new Crack(2));
-            context.Emit(new Spark(3));
-        });
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                context.Emit(new Spark(1));
+                context.Emit(new Crack(2));
+                context.Emit(new Spark(3));
+            });
 
         world.Events.Subscribe((in Spark spark) => log.Add($"spark {spark.Value}"));
         world.Events.Subscribe((in Crack crack) => log.Add($"crack {crack.Value}"));
@@ -36,15 +38,17 @@ public sealed class AtmosWorldEventsTests
     {
         using var world = CreateWorld();
         long allocated = -1;
-        world.Solvers.Register(Stage, context =>
-        {
-            context.Emit(new Spark(0));
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int index = 0; index < 100; index++)
-                context.Emit(new Spark(index));
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                context.Emit(new Spark(0));
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int index = 0; index < 100; index++)
+                    context.Emit(new Spark(index));
 
-            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        });
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            });
 
         var cracks = new List<int>();
         world.Events.Subscribe((in Crack crack) => cracks.Add(crack.Value));
@@ -83,10 +87,13 @@ public sealed class AtmosWorldEventsTests
         Assert.Multiple(() =>
         {
             Assert.That(live, Is.EqualTo(new[] { 1, 2, 3 }));
-            Assert.That(always.Select(entry => entry.Info), Is.EqualTo(new[]
-            {
-                new AtmosEventInfo(1, false), new AtmosEventInfo(2, false), new AtmosEventInfo(3, false)
-            }));
+            Assert.That(
+                always.Select(entry => entry.Info),
+                Is.EqualTo(
+                    new[]
+                    {
+                        new AtmosEventInfo(1, false), new AtmosEventInfo(2, false), new AtmosEventInfo(3, false)
+                    }));
         });
 
         live.Clear();
@@ -96,10 +103,13 @@ public sealed class AtmosWorldEventsTests
         Assert.Multiple(() =>
         {
             Assert.That(live, Is.Empty);
-            Assert.That(always, Is.EqualTo(new[]
-            {
-                (1, new AtmosEventInfo(1, true)), (2, new AtmosEventInfo(2, true)), (3, new AtmosEventInfo(3, true))
-            }));
+            Assert.That(
+                always,
+                Is.EqualTo(
+                    new[]
+                    {
+                        (1, new AtmosEventInfo(1, true)), (2, new AtmosEventInfo(2, true)), (3, new AtmosEventInfo(3, true))
+                    }));
         });
     }
 
@@ -149,11 +159,13 @@ public sealed class AtmosWorldEventsTests
         using var world = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
         var simulation = world.CreateSimulation(1, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, Int3.Zero);
-        world.Solvers.Register(Stage, context =>
-        {
-            if (context.TickCount == 2)
-                context.Emit(new Spark(2));
-        });
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                if (context.TickCount == 2)
+                    context.Emit(new Spark(2));
+            });
 
         world.Events.Subscribe((in Spark _) => simulation.AddGasToVoxel(chunk, 0, 0, 1f, 300f));
 
@@ -213,23 +225,26 @@ public sealed class AtmosWorldEventsTests
         using var world = CreateWorld();
         Exception? fromWorker = null;
         AtmosWorldSolverContext? retained = null;
-        world.Solvers.Register(Stage, context =>
-        {
-            retained = context;
-            var worker = new Thread(() =>
+        world.Solvers.Register(
+            Stage,
+            context =>
             {
-                try
+                retained = context;
+                var worker = new Thread(() =>
                 {
-                    context.Emit(new Spark(1));
-                }
-                catch (Exception exception)
-                {
-                    fromWorker = exception;
-                }
+                    try
+                    {
+                        context.Emit(new Spark(1));
+                    }
+                    catch (Exception exception)
+                    {
+                        fromWorker = exception;
+                    }
+                });
+
+                worker.Start();
+                worker.Join();
             });
-            worker.Start();
-            worker.Join();
-        });
 
         var sparks = new List<int>();
         world.Events.Subscribe((in Spark spark) => sparks.Add(spark.Value));
@@ -308,11 +323,13 @@ public sealed class AtmosWorldEventsTests
     public void ThrowingHandler_LeavesTickCompleteAndDropsTheRestOfThatTick()
     {
         using var world = CreateWorld();
-        world.Solvers.Register(Stage, context =>
-        {
-            context.Emit(new Spark(checked((int)context.TickCount * 10 + 1)));
-            context.Emit(new Spark(checked((int)context.TickCount * 10 + 2)));
-        });
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                context.Emit(new Spark(checked((int)context.TickCount * 10 + 1)));
+                context.Emit(new Spark(checked((int)context.TickCount * 10 + 2)));
+            });
 
         var sparks = new List<int>();
         bool thrown = false;
@@ -366,12 +383,14 @@ public sealed class AtmosWorldEventsTests
     {
         using var world = CreateWorld();
         bool fail = true;
-        world.Solvers.Register(Stage, context =>
-        {
-            context.Emit(new Spark(checked((int)context.TickCount)));
-            if (fail)
-                throw new InvalidTimeZoneException("stage failed");
-        });
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                context.Emit(new Spark(checked((int)context.TickCount)));
+                if (fail)
+                    throw new InvalidTimeZoneException("stage failed");
+            });
 
         var start = world.CaptureCheckpoint();
         var sparks = new List<int>();
@@ -426,11 +445,13 @@ public sealed class AtmosWorldEventsTests
     public void RestoreFromAHandler_DropsTheRestOfThatTick()
     {
         using var world = CreateWorld();
-        world.Solvers.Register(Stage, context =>
-        {
-            context.Emit(new Spark(1));
-            context.Emit(new Spark(2));
-        });
+        world.Solvers.Register(
+            Stage,
+            context =>
+            {
+                context.Emit(new Spark(1));
+                context.Emit(new Spark(2));
+            });
 
         var start = world.CaptureCheckpoint();
         var sparks = new List<int>();
@@ -488,8 +509,10 @@ public sealed class AtmosWorldEventsTests
 /// </summary>
 public sealed partial class EmittingCounterSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public float Total;
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosSerialize]
+    public float Total;
 
     public void Solve(AtmosWorldSolverContext context)
     {

@@ -11,7 +11,7 @@ namespace Numos.API.Generators.Chunks;
 ///     A quantity alias such as <c>Kelvin</c> is an error type here (see <see cref="QuantityAliasCatalog" />).
 ///     <see cref="ChunkComponentDeclaration.Resolve" /> discards these diagnostics when the catalog has the alias.
 ///     When the catalog does not have the alias, it adds them to the diagnostics of the component. This record contains
-///     only strings and <see cref="DiagnosticInfo" /> values, so it stays equatable.
+///     only strings and <see cref="Common.DiagnosticInfo" /> values, so it stays equatable.
 /// </remarks>
 /// <param name="Alias">The name of the error type.</param>
 /// <param name="Diagnostics">
@@ -124,7 +124,7 @@ internal sealed record ChunkComponentDeclaration(
 
         var fields = new List<ChunkComponentFieldDeclaration>(Fields.Count);
         var diagnostics = new List<DiagnosticInfo>(Diagnostics);
-        foreach (ChunkComponentFieldDeclaration field in Fields)
+        foreach (var field in Fields)
         {
             if (field.Unresolved is null)
             {
@@ -140,11 +140,12 @@ internal sealed record ChunkComponentDeclaration(
             }
             else
             {
-                fields.Add(field with
-                {
-                    ElementTypeIdentity = QuantityAliasCatalog.PrimitiveKeywords[storage],
-                    Unresolved = null,
-                });
+                fields.Add(
+                    field with
+                    {
+                        ElementTypeIdentity = QuantityAliasCatalog.PrimitiveKeywords[storage],
+                        Unresolved = null
+                    });
             }
         }
 

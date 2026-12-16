@@ -185,15 +185,17 @@ public sealed class FlowFieldVisualizationTests
         var right = CreateSnapshot(new Int3(1, 0, 0), [3f, 4f], version: new AtmosChunkVersion(1, 1));
         var first = builder.BuildSimulation([left, right], BuiltInVisualizationIds.Schlieren, 1, rangeOverride: range);
 
-        var unchanged = builder.BuildSimulation(
-            [left, right], BuiltInVisualizationIds.Schlieren, 2, first, rangeOverride: range);
+        var unchanged = builder.BuildSimulation([left, right], BuiltInVisualizationIds.Schlieren, 2, first, rangeOverride: range);
 
         var changedRight = CreateSnapshot(new Int3(1, 0, 0), [30f, 40f], version: new AtmosChunkVersion(1, 2));
         var neighborChanged = builder.BuildSimulation(
-            [left, changedRight], BuiltInVisualizationIds.Schlieren, 3, first, rangeOverride: range);
+            [left, changedRight],
+            BuiltInVisualizationIds.Schlieren,
+            3,
+            first,
+            rangeOverride: range);
 
-        var neighborGone = builder.BuildSimulation(
-            [left], BuiltInVisualizationIds.Schlieren, 4, first, rangeOverride: range);
+        var neighborGone = builder.BuildSimulation([left], BuiltInVisualizationIds.Schlieren, 4, first, rangeOverride: range);
 
         var leftKey = new Int3(0, 0, 0);
         Assert.Multiple(() =>
@@ -203,6 +205,7 @@ public sealed class FlowFieldVisualizationTests
             Assert.That(
                 Brightness(neighborChanged, leftKey, 1),
                 Is.Not.EqualTo(Brightness(first, leftKey, 1)));
+
             Assert.That(neighborGone.Chunks[leftKey], Is.Not.SameAs(first.Chunks[leftKey]));
         });
     }
@@ -231,8 +234,7 @@ public sealed class FlowFieldVisualizationTests
         var builder = new SimulationFrameBuilder(CreateConfig(), velocityReader: VelocitySnapshots.Reader);
         var snapshot = CreateSnapshot(new Int3(0, 0, 0), [1f, 1f, 1f], velocityX: [-3f, 0f, 1f]);
 
-        var frame = builder.BuildSimulation(
-            [snapshot], BuiltInVisualizationIds.VelocityX, 1, resolution: 257);
+        var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.VelocityX, 1, resolution: 257);
 
         var chunk = frame.Chunks[new Int3(0, 0, 0)];
         var negative = chunk.GetCell(0).Color;
@@ -255,8 +257,7 @@ public sealed class FlowFieldVisualizationTests
         var builder = new SimulationFrameBuilder(CreateConfig(), velocityReader: VelocitySnapshots.Reader);
         var snapshot = CreateSnapshot(new Int3(0, 0, 0), [1f, 1f, 1f], velocityX: [-3f, 0f, 1f]);
 
-        var automatic = builder.BuildSimulation(
-            [snapshot], BuiltInVisualizationIds.VelocityX, 1, resolution: 32);
+        var automatic = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.VelocityX, 1, resolution: 32);
         var fixedRange = builder.BuildSimulation(
             [snapshot],
             BuiltInVisualizationIds.VelocityX,
@@ -285,7 +286,7 @@ public sealed class FlowFieldVisualizationTests
 
         var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Temperature, 1, resolution: 32);
 
-        var entries = frame.Visualization.Legend.Entries;
+        IReadOnlyList<VisualizationLegendEntry> entries = frame.Visualization.Legend.Entries;
         Assert.Multiple(() =>
         {
             Assert.That(frame.Visualization.Range.Resolution, Is.EqualTo(32), "only diverging maps round up");

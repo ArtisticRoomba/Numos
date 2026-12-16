@@ -1,9 +1,7 @@
-using System.Runtime.CompilerServices;
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using Magnitudo;
 using Numos.API;
-using Numos.CoreSim;
-using Numos.Maths;
 
 namespace Numos.Solvers.Transport;
 
@@ -91,7 +89,7 @@ internal struct DiffusionWorkspace
     {
         this = default;
         Chunk = chunk;
-        AtmosSolverChunk view = chunk.Solver;
+        var view = chunk.Solver;
         int voxelCount = chunk.VoxelCount;
         int activeAirCount = view.ActiveAirIndices.Length;
         int slotCount = checked(activeAirCount * FaceDirections.Count);
@@ -169,7 +167,7 @@ internal struct DiffusionWorkspace
     public void InitializeRetained(TransportChunk chunk, bool restrictedFaces = false)
     {
         Chunk = chunk;
-        AtmosSolverChunk view = chunk.Solver;
+        var view = chunk.Solver;
         int voxelCount = chunk.VoxelCount;
         int activeAirCount = view.ActiveAirIndices.Length;
         int slotCount = checked(activeAirCount * FaceDirections.Count);
@@ -284,7 +282,7 @@ internal static class SpeciesDiffusionKernel
         Second deltaTime)
         where TFaces : struct, IFaceScaling
     {
-        AtmosSolverChunk chunk = workspace.Chunk.Solver;
+        var chunk = workspace.Chunk.Solver;
         int gasCount = chunk.ColumnCount;
         ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
         ReadOnlySpan<Pascal> pressures = chunk.Pressure;
@@ -345,14 +343,27 @@ internal static class SpeciesDiffusionKernel
                 if (TFaces.IsOccupied)
                 {
                     StoreOccupiedTransfers(
-                        moles, eligible[..count], environmentFactors[..count], volumeRatios[..count], transfers,
-                        gasCount, gas, diffusionCoefficients[gas], deltaTime);
+                        moles,
+                        eligible[..count],
+                        environmentFactors[..count],
+                        volumeRatios[..count],
+                        transfers,
+                        gasCount,
+                        gas,
+                        diffusionCoefficients[gas],
+                        deltaTime);
                 }
                 else
                 {
                     StoreTransfers(
-                        moles, eligible[..count], environmentFactors[..count], transfers, gasCount, gas,
-                        diffusionCoefficients[gas], deltaTime);
+                        moles,
+                        eligible[..count],
+                        environmentFactors[..count],
+                        transfers,
+                        gasCount,
+                        gas,
+                        diffusionCoefficients[gas],
+                        deltaTime);
                 }
             }
         }
@@ -401,8 +412,8 @@ internal static class SpeciesDiffusionKernel
             Mole sourceMoles = moles[voxelIndex];
             transfers[voxelIndex * gasCount + gas] = sourceMoles <= 0f
                 ? 0f
-                : TransportPhysics.DiffusedMoles(
-                    diffusionCoefficient, environmentFactors[index], sourceMoles, deltaTime) * volumeRatios[index];
+                : TransportPhysics.DiffusedMoles(diffusionCoefficient, environmentFactors[index], sourceMoles, deltaTime) *
+                  volumeRatios[index];
         }
     }
 
@@ -430,7 +441,7 @@ internal static class SpeciesDiffusionKernel
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 int slot = slotBase + direction;
-                AtmosVoxelNeighborKind kind = neighborKinds[slot];
+                var kind = neighborKinds[slot];
                 if (kind == AtmosVoxelNeighborKind.Air)
                 {
                     Scalar neighbor = MathF.Min(1f, gasVolumes[neighborIndices[slot]] / voxelVolume);
@@ -548,7 +559,7 @@ internal static class SpeciesDiffusionKernel
         TransportConfig config)
         where TFaces : struct, IFaceScaling
     {
-        AtmosSolverChunk chunk = workspace.Chunk.Solver;
+        var chunk = workspace.Chunk.Solver;
         int gasCount = chunk.ColumnCount;
         ReadOnlySpan<ushort> activeAir = chunk.ActiveAirIndices;
         ReadOnlySpan<Kelvin> temperatures = chunk.Temperature;
@@ -577,12 +588,15 @@ internal static class SpeciesDiffusionKernel
         Span<Scalar> sourceOpenFractions = TFaces.IsRestricted && TFaces.IsOccupied
             ? stackalloc Scalar[ascendingSlots.Length]
             : default;
+
         Span<Scalar> outgoingOpenFractions = TFaces.IsRestricted && TFaces.IsOccupied
             ? stackalloc Scalar[FaceDirections.Count]
             : default;
+
         Span<Scalar> debitOpenFractions = TFaces.IsRestricted && TFaces.IsOccupied
             ? stackalloc Scalar[FaceDirections.Count]
             : default;
+
         JoulePerMoleKelvin[]? rented = null;
         Span<JoulePerMoleKelvin> heatCapacities = gasCount <= StackGasLimit
             ? stackalloc JoulePerMoleKelvin[StackGasLimit]
@@ -651,7 +665,7 @@ internal static class SpeciesDiffusionKernel
             Scalar debitScale = 0f;
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
-                AtmosVoxelNeighborKind kind = neighborKinds[slotBase + direction];
+                var kind = neighborKinds[slotBase + direction];
                 if (TFaces.IsRestricted && kind != AtmosVoxelNeighborKind.Blocked)
                 {
                     if (TFaces.IsOccupied)
@@ -729,9 +743,15 @@ internal static class SpeciesDiffusionKernel
                     if (TFaces.IsRestricted && TFaces.IsOccupied)
                     {
                         moleDelta = DebitOccupiedRestricted(
-                            moleDelta, molesDiffused, grahamFactors[gas], debitFactors[..debitCount],
-                            debitOpenFractions[..debitCount], outgoingNeighbors[..outgoingCount],
-                            outgoingFactors[..outgoingCount], outgoingOpenFractions[..outgoingCount], voxelMoles,
+                            moleDelta,
+                            molesDiffused,
+                            grahamFactors[gas],
+                            debitFactors[..debitCount],
+                            debitOpenFractions[..debitCount],
+                            outgoingNeighbors[..outgoingCount],
+                            outgoingFactors[..outgoingCount],
+                            outgoingOpenFractions[..outgoingCount],
+                            voxelMoles,
                             columnBase);
 
                         continue;
@@ -740,8 +760,13 @@ internal static class SpeciesDiffusionKernel
                     if (TFaces.IsRestricted)
                     {
                         moleDelta = DebitRestricted(
-                            moleDelta, molesDiffused, grahamFactors[gas], debitFactors[..debitCount],
-                            outgoingNeighbors[..outgoingCount], outgoingFactors[..outgoingCount], voxelMoles,
+                            moleDelta,
+                            molesDiffused,
+                            grahamFactors[gas],
+                            debitFactors[..debitCount],
+                            outgoingNeighbors[..outgoingCount],
+                            outgoingFactors[..outgoingCount],
+                            voxelMoles,
                             columnBase);
 
                         continue;
@@ -750,8 +775,13 @@ internal static class SpeciesDiffusionKernel
                     if (TFaces.IsOccupied)
                     {
                         moleDelta = DebitOccupied(
-                            moleDelta, molesDiffused, debitScale, outgoingNeighbors[..outgoingCount],
-                            outgoingFactors[..outgoingCount], voxelMoles, columnBase);
+                            moleDelta,
+                            molesDiffused,
+                            debitScale,
+                            outgoingNeighbors[..outgoingCount],
+                            outgoingFactors[..outgoingCount],
+                            voxelMoles,
+                            columnBase);
 
                         continue;
                     }
@@ -916,7 +946,7 @@ internal static class SpeciesDiffusionKernel
     /// </remarks>
     internal static void ApplyDeltas(ref DiffusionWorkspace workspace, int start, int length)
     {
-        AtmosChunkWriter writer = workspace.Writer;
+        var writer = workspace.Writer;
         writer.Apply(
             start,
             start + length,

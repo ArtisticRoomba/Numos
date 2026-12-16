@@ -37,8 +37,8 @@ public sealed class SolverCommandGeneratorTests
     private static GeneratorRunResult[] Run(
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics, string? unitsCatalog, params string[] sources)
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, sources);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, sources);
         ImmutableArray<AdditionalText> additionalTexts = unitsCatalog is null
             ? []
             : [new InMemoryAdditionalText("Test.magnitudo", unitsCatalog)];
@@ -59,8 +59,9 @@ public sealed class SolverCommandGeneratorTests
 
     private static string[] CommandIds(params string[] sources)
     {
-        Run(out _, out var diagnostics, null, sources);
-        return GeneratorHarness.Ids(diagnostics.Where(static diagnostic => diagnostic.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal)));
+        Run(out _, out ImmutableArray<Diagnostic> diagnostics, null, sources);
+        return GeneratorHarness.Ids(
+            diagnostics.Where(static diagnostic => diagnostic.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal)));
     }
 
     private static string CommandSource(GeneratorRunResult[] results)
@@ -119,7 +120,7 @@ public sealed class SolverCommandGeneratorTests
                               }
                               """;
 
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         string generated = CommandSource(results);
         Assert.Multiple(() =>
         {
@@ -150,13 +151,16 @@ public sealed class SolverCommandGeneratorTests
                                temperature | Kelvin | global::System.Single | temperature=1
                                """;
 
-        GeneratorRunResult[] results = Run(out _, out var diagnostics, catalog, source);
+        GeneratorRunResult[] results = Run(out _, out ImmutableArray<Diagnostic> diagnostics, catalog, source);
         string generated = CommandSource(results);
         Assert.Multiple(() =>
         {
             Assert.That(diagnostics.Where(static diagnostic => diagnostic.Id.StartsWith("NUMOS", StringComparison.Ordinal)), Is.Empty);
             Assert.That(generated, Does.Contain("public partial void Heat(Kelvin temperature)"));
-            Assert.That(generated, Does.Contain("global::Numos.CoreSim.State.Advanced.StateCodecs.Single.Write(ref __numosSink, temperature);"));
+            Assert.That(
+                generated,
+                Does.Contain("global::Numos.CoreSim.State.Advanced.StateCodecs.Single.Write(ref __numosSink, temperature);"));
+
             Assert.That(generated, Does.Contain("float field" + FieldIds.Compute("temperature") + " = default!;"));
         });
     }
@@ -196,7 +200,7 @@ public sealed class SolverCommandGeneratorTests
                               }
                               """;
 
-        Run(out Compilation output, out var diagnostics, null, source);
+        Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.Multiple(() =>
         {
             Assert.That(diagnostics, Is.Empty);
@@ -209,7 +213,7 @@ public sealed class SolverCommandGeneratorTests
     {
         GeneratorRunResult[] results = Run(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             null,
             Solver(
                 "[SolverCommand] public partial void Go(); private void ApplyGo() { }",
@@ -217,8 +221,10 @@ public sealed class SolverCommandGeneratorTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(GeneratorHarness.Ids(diagnostics.Where(static d => d.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal))),
+            Assert.That(
+                GeneratorHarness.Ids(diagnostics.Where(static d => d.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal))),
                 Is.EqualTo(new[] { "NUMOSCOMMAND001" }));
+
             Assert.That(results[0].GeneratedSources, Is.Empty);
         });
     }
@@ -242,8 +248,8 @@ public sealed class SolverCommandGeneratorTests
                               }
                               """;
 
-        Run(out _, out var diagnostics, null, source);
-        Diagnostic diagnostic = diagnostics.Single(static d => d.Id == "NUMOSCOMMAND001");
+        Run(out _, out ImmutableArray<Diagnostic> diagnostics, null, source);
+        var diagnostic = diagnostics.Single(static d => d.Id == "NUMOSCOMMAND001");
         Assert.That(diagnostic.GetMessage(), Does.Contain("'MyMod.Outer'").And.Contain("not partial"));
     }
 
@@ -292,9 +298,11 @@ public sealed class SolverCommandGeneratorTests
     [TestCase("System.Action value", "state schema")]
     public void UnsupportedParameter_ReportsNumosCommand003WithTheParameterName(string parameter, string reason)
     {
-        string source = Solver($"[SolverCommand] public partial void Go({parameter}); private void ApplyGo({parameter}) {{ value = default!; }}");
-        Run(out _, out var diagnostics, null, source);
-        Diagnostic diagnostic = diagnostics.First(static d => d.Id == "NUMOSCOMMAND003");
+        string source = Solver(
+            $"[SolverCommand] public partial void Go({parameter}); private void ApplyGo({parameter}) {{ value = default!; }}");
+
+        Run(out _, out ImmutableArray<Diagnostic> diagnostics, null, source);
+        var diagnostic = diagnostics.First(static d => d.Id == "NUMOSCOMMAND003");
         Assert.That(diagnostic.GetMessage(), Does.Contain("'value'").And.Contain(reason));
     }
 
@@ -322,8 +330,13 @@ public sealed class SolverCommandGeneratorTests
     [Test]
     public void MissingApply_NamesBothAcceptedShapes()
     {
-        Run(out _, out var diagnostics, null, Solver("[SolverCommand] public partial void Go(int amount, float rate);"));
-        Diagnostic diagnostic = diagnostics.Single(static d => d.Id == "NUMOSCOMMAND004");
+        Run(
+            out _,
+            out ImmutableArray<Diagnostic> diagnostics,
+            null,
+            Solver("[SolverCommand] public partial void Go(int amount, float rate);"));
+
+        var diagnostic = diagnostics.Single(static d => d.Id == "NUMOSCOMMAND004");
         Assert.That(
             diagnostic.GetMessage(),
             Does.Contain("'ApplyGo(int, float)'").And.Contain("'ApplyGo(AtmosWorld, int, float)'"));
@@ -333,7 +346,7 @@ public sealed class SolverCommandGeneratorTests
     public void ApplyWithoutTheWorld_GetsOnlyTheArguments()
     {
         string source = Solver("[SolverCommand] public partial void Go(int amount); private void ApplyGo(int amount) { }");
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         string generated = CommandSource(results);
         Assert.Multiple(() =>
         {
@@ -349,7 +362,7 @@ public sealed class SolverCommandGeneratorTests
     public void ThrowFromApply_IsRecordedAsThrownLiveAndHandedBackOnReplay()
     {
         string source = Solver("[SolverCommand] public partial void Go(int amount); private void ApplyGo(int amount) { }");
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         string generated = Regex.Replace(CommandSource(results), @"\s+", " ");
         int id = FieldIds.Compute("Go");
         string field = "field" + FieldIds.Compute("amount");
@@ -364,16 +377,23 @@ public sealed class SolverCommandGeneratorTests
                 Does.Contain(
                     "__numosPayload = __numosSink.WrittenSpan.ToArray(); } try { this.ApplyGo(amount); } " +
                     "catch (global::System.Exception __numosException) { " +
-                    "__numosScope.CompleteThrown(" + id + ", __numosPayload, __numosException); throw; } " +
-                    "__numosScope.Complete(" + id + ", __numosPayload); }"));
+                    "__numosScope.CompleteThrown(" +
+                    id +
+                    ", __numosPayload, __numosException); throw; } " +
+                    "__numosScope.Complete(" +
+                    id +
+                    ", __numosPayload); }"));
 
             // The dispatch throws on a decode failure. Through the thrown parameter, it returns only the exception
             // that Apply threw.
             Assert.That(
                 generated,
                 Does.Contain(
-                    "has trailing data.\"); thrown = null; try { this.ApplyGo(" + field + "); } " +
+                    "has trailing data.\"); thrown = null; try { this.ApplyGo(" +
+                    field +
+                    "); } " +
                     "catch (global::System.Exception exception) { thrown = exception; } return true; }"));
+
             Assert.That(generated, Does.Contain("default: thrown = null; return false;"));
         });
     }
@@ -389,7 +409,7 @@ public sealed class SolverCommandGeneratorTests
             private void ApplyStop(AtmosWorld world) { }
             """);
 
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         string generated = CommandSource(results);
         Assert.Multiple(() =>
         {
@@ -414,7 +434,7 @@ public sealed class SolverCommandGeneratorTests
             private void ApplyGo(AtmosWorld world, int amount) { }
             """);
 
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.Multiple(() =>
         {
             Assert.That(diagnostics, Is.Empty);
@@ -436,12 +456,14 @@ public sealed class SolverCommandGeneratorTests
             private void ApplyStay() { }
             """);
 
-        GeneratorRunResult[] results = Run(out _, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out _, out ImmutableArray<Diagnostic> diagnostics, null, source);
         string generated = CommandSource(results);
         Assert.Multiple(() =>
         {
-            Assert.That(GeneratorHarness.Ids(diagnostics.Where(static d => d.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal))),
+            Assert.That(
+                GeneratorHarness.Ids(diagnostics.Where(static d => d.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal))),
                 Is.EqualTo(new[] { "NUMOSCOMMAND005" }));
+
             Assert.That(generated, Does.Contain("partial void Stay()"));
             Assert.That(generated, Does.Not.Contain("partial void Go()"));
         });
@@ -489,7 +511,7 @@ public sealed class SolverCommandGeneratorTests
     [Test]
     public void ClassWithoutCommandsInItsBases_ImplementsTheInterfaceAndIntroducesTheHook()
     {
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, BaseSolver);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, BaseSolver);
         string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.BurnerBase.NumosCommands.g.cs");
         Assert.Multiple(() =>
         {
@@ -500,14 +522,19 @@ public sealed class SolverCommandGeneratorTests
             Assert.That(generated, Does.Contain("return false;"));
         });
 
-        GeneratorRunResult[] sealedResults = Run(out _, out _, null, Solver("[SolverCommand] public partial void Go(); private void ApplyGo() { }"));
+        GeneratorRunResult[] sealedResults = Run(
+            out _,
+            out _,
+            null,
+            Solver("[SolverCommand] public partial void Go(); private void ApplyGo() { }"));
+
         Assert.That(CommandSource(sealedResults), Does.Contain("private bool InvokeSolverCommand("));
     }
 
     [Test]
     public void DerivedClassWithCommands_OverridesTheBaseDispatchAndFallsBackToIt()
     {
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, BaseSolver, DerivedSolver);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, BaseSolver, DerivedSolver);
         string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.Burner.NumosCommands.g.cs");
         Assert.Multiple(() =>
         {
@@ -555,7 +582,7 @@ public sealed class SolverCommandGeneratorTests
                               }
                               """;
 
-        GeneratorRunResult[] results = Run(out Compilation output, out var diagnostics, null, source);
+        GeneratorRunResult[] results = Run(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.Burner.NumosCommands.g.cs");
         Assert.Multiple(() =>
         {
@@ -569,22 +596,23 @@ public sealed class SolverCommandGeneratorTests
     [Test]
     public void DerivedFromAReferencedAssembly_OverridesItsGeneratedHook()
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
+        var parseOptions = GeneratorHarness.ParseOptions();
         Compilation library = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver);
         CSharpGeneratorDriver.Create([new SolverCommandGenerator().AsSourceGenerator()], parseOptions: parseOptions)
-            .RunGeneratorsAndUpdateCompilation(library, out library, out var libraryDiagnostics);
+            .RunGeneratorsAndUpdateCompilation(library, out library, out ImmutableArray<Diagnostic> libraryDiagnostics);
+
         Assert.That(libraryDiagnostics, Is.Empty);
-        MetadataReference reference = RoslynTestSupport.EmitToReference(library);
+        var reference = RoslynTestSupport.EmitToReference(library);
 
         GeneratorRunResult RunDerived(string source, out Compilation output, out ImmutableArray<Diagnostic> diagnostics)
         {
-            CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, [reference], source);
+            var compilation = GeneratorHarness.CreateCompilation(parseOptions, [reference], source);
             return CSharpGeneratorDriver.Create([new SolverCommandGenerator().AsSourceGenerator()], parseOptions: parseOptions)
                 .RunGeneratorsAndUpdateCompilation(compilation, out output, out diagnostics)
                 .GetRunResult().Results[0];
         }
 
-        GeneratorRunResult result = RunDerived(DerivedSolver, out Compilation output, out var diagnostics);
+        var result = RunDerived(DerivedSolver, out var output, out ImmutableArray<Diagnostic> diagnostics);
         Assert.Multiple(() =>
         {
             Assert.That(diagnostics, Is.Empty);
@@ -610,7 +638,7 @@ public sealed class SolverCommandGeneratorTests
             "[SolverCommand] public partial void Cool(int amount);",
             "[SolverCommand] public partial void Cool(int amount); [SolverCommand(\"Heat\")] public partial void Warm(); private void ApplyWarm() { }");
 
-        GeneratorRunResult[] results = Run(out _, out var diagnostics, null, BaseSolver, derived);
+        GeneratorRunResult[] results = Run(out _, out ImmutableArray<Diagnostic> diagnostics, null, BaseSolver, derived);
         Diagnostic[] commands = diagnostics.Where(static d => d.Id.StartsWith("NUMOSCOMMAND", StringComparison.Ordinal)).ToArray();
         string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.Burner.NumosCommands.g.cs");
         string baseGenerated = GeneratorHarness.GeneratedSource(results[0], "MyMod.BurnerBase.NumosCommands.g.cs");
@@ -627,14 +655,14 @@ public sealed class SolverCommandGeneratorTests
 
     private static GeneratorDriver RunCached(CSharpParseOptions parseOptions, CSharpCompilation compilation)
     {
-        GeneratorDriver driver = GeneratorHarness.CreateDriver(
+        var driver = GeneratorHarness.CreateDriver(
             parseOptions,
-            trackSteps: true,
-            generator: new SolverCommandGenerator());
+            true,
+            new SolverCommandGenerator());
 
         driver = driver.RunGenerators(compilation);
 
-        GeneratorRunResult first = driver.GetRunResult().Results.Single();
+        var first = driver.GetRunResult().Results.Single();
         Assert.That(first.Diagnostics, Is.Empty);
         Assert.That(
             first.GeneratedSources.Select(static source => source.HintName),
@@ -646,19 +674,19 @@ public sealed class SolverCommandGeneratorTests
     [Test]
     public void UnrelatedEdit_LeavesCommandStepsCached()
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver, DerivedSolver);
-        GeneratorDriver driver = RunCached(parseOptions, compilation);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver, DerivedSolver);
+        var driver = RunCached(parseOptions, compilation);
 
-        CSharpCompilation edited = compilation.AddSyntaxTrees(
+        var edited = compilation.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText(
                 "namespace Other; internal static class Unrelated { }",
                 parseOptions,
-                path: "Unrelated.cs"));
+                "Unrelated.cs"));
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         foreach (string step in new[] { SolverCommandGenerator.MethodsStepName, SolverCommandGenerator.TypesStepName })
         {
             Assert.That(
@@ -676,21 +704,21 @@ public sealed class SolverCommandGeneratorTests
     [Test]
     public void ShiftedDeclaration_LeavesCommandFilesCached()
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver, DerivedSolver);
-        GeneratorDriver driver = RunCached(parseOptions, compilation);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, BaseSolver, DerivedSolver);
+        var driver = RunCached(parseOptions, compilation);
 
-        CSharpCompilation edited = compilation;
-        foreach (SyntaxTree tree in compilation.SyntaxTrees)
+        var edited = compilation;
+        foreach (var tree in compilation.SyntaxTrees)
         {
             edited = edited.ReplaceSyntaxTree(
                 tree,
-                CSharpSyntaxTree.ParseText("// moved\n\n" + tree.GetText(), parseOptions, path: tree.FilePath));
+                CSharpSyntaxTree.ParseText("// moved\n\n" + tree.GetText(), parseOptions, tree.FilePath));
         }
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
         Assert.That(
             GeneratorHarness.StepReasons(result, SolverCommandGenerator.MethodsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Modified));

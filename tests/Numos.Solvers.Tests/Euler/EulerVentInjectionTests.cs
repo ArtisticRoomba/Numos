@@ -1,6 +1,4 @@
-using Numos.API;
 using Numos.CoreSim;
-using Numos.Maths;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -19,7 +17,7 @@ public sealed class EulerVentInjectionTests
     [Test]
     public void VentGasToVoxel_KeepsTheSourceCellAndRoomNearTheIncomingTemperature()
     {
-        var (source, room) = Run(vent: true);
+        (float source, float room) = Run(true);
 
         TestContext.Out.WriteLine($"vent: source {source:F1} K, room mean {room:F1} K");
         Assert.Multiple(() =>
@@ -32,7 +30,7 @@ public sealed class EulerVentInjectionTests
     [Test]
     public void AddGasToVoxel_LetsTheSourceCellRunColdAsContrast()
     {
-        var (source, room) = Run(vent: false);
+        (float source, float room) = Run(false);
 
         TestContext.Out.WriteLine($"add: source {source:F1} K, room mean {room:F1} K");
         Assert.That(source, Is.LessThan(IncomingTemperature * 0.9f));
@@ -41,8 +39,7 @@ public sealed class EulerVentInjectionTests
     private static (float Source, float Room) Run(bool vent)
     {
         var config = SimTestHelpers.CreateEulerConfig();
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Size, Size, 1, out var chunk, exactGasDynamics: false, tickRate: TickRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Size, Size, 1, out var chunk, false);
         float ambient = SimTestHelpers.MolesFor(config, AtmosPhysicalConstants.StandardAtmosphericPressure, IncomingTemperature);
         for (int y = 0; y < Size; y++)
         for (int x = 0; x < Size; x++)
@@ -55,6 +52,7 @@ public sealed class EulerVentInjectionTests
                 simulation.VentGasToVoxel(chunk, 0, 0, 0, SimTestHelpers.EulerAirGasName, perTick, IncomingTemperature);
             else
                 simulation.AddGasToVoxel(chunk, 0, 0, 0, SimTestHelpers.EulerAirGasName, perTick, IncomingTemperature);
+
             simulation.Tick();
         }
 

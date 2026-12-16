@@ -24,25 +24,28 @@ public sealed partial class ChunkComponentGenerator
             return null;
 
         var syntax = (TypeDeclarationSyntax)context.TargetNode;
-        AttributeData attribute = context.Attributes[0];
+        var attribute = context.Attributes[0];
         var diagnostics = new List<DiagnosticInfo>();
 
-        LocationInfo? location = LocationInfo.From(syntax.Identifier.GetLocation());
-        LocationInfo? attributeLocation =
+        var location = LocationInfo.From(syntax.Identifier.GetLocation());
+        var attributeLocation =
             LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken)) ?? location;
 
         List<(INamedTypeSymbol Type, bool IsPartial)> chain = PartialSyntax.GetContainingChain(type, syntax);
         string displayName = string.Join(".", chain.Select(static link => link.Type.Name));
 
         bool accessible = true;
-        foreach ((INamedTypeSymbol link, bool isPartial) in chain)
+        foreach ((var link, bool isPartial) in chain)
         {
             string? problem = SymbolEqualityComparer.Default.Equals(link, type) && type.TypeKind != TypeKind.Struct
                 ? "is not a struct"
-                : link.IsFileLocal ? "is file-local"
-                : !isPartial ? "is not partial"
-                : link.TypeParameters.Length > 0 ? "is generic"
-                : null;
+                : link.IsFileLocal
+                    ? "is file-local"
+                    : !isPartial
+                        ? "is not partial"
+                        : link.TypeParameters.Length > 0
+                            ? "is generic"
+                            : null;
 
             if (problem is not null)
             {
@@ -104,7 +107,7 @@ public sealed partial class ChunkComponentGenerator
 
         var fields = new List<ChunkComponentFieldDeclaration>();
         var fieldByWireName = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             // The generated Fields and View types would collide with the member, and with a field inside themselves.
             if (!member.IsImplicitlyDeclared &&
@@ -120,7 +123,7 @@ public sealed partial class ChunkComponentGenerator
                 continue;
             }
 
-            ChunkComponentFieldDeclaration? field = ReadComponentMember(
+            var field = ReadComponentMember(
                 member,
                 displayName,
                 key ?? "",
@@ -196,13 +199,18 @@ public sealed partial class ChunkComponentGenerator
         out string? wireName)
     {
         wireName = null;
-        LocationInfo? location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? componentLocation;
+        var location = LocationInfo.From(member.Locations.FirstOrDefault()) ?? componentLocation;
 
         // An auto-property's backing field carries a [field: ...] mark. Report it on the property.
         if (member is IFieldSymbol { IsImplicitlyDeclared: true, AssociatedSymbol: IPropertySymbol property })
         {
             if (HasStateMark(member))
-                ReportInvalidMark(diagnostics, location, property.Name, componentName, "is a property; only instance fields can be component fields");
+                ReportInvalidMark(
+                    diagnostics,
+                    location,
+                    property.Name,
+                    componentName,
+                    "is a property; only instance fields can be component fields");
 
             return null;
         }
@@ -213,12 +221,17 @@ public sealed partial class ChunkComponentGenerator
         if (member is not IFieldSymbol field)
         {
             if (member is IPropertySymbol && HasStateMark(member))
-                ReportInvalidMark(diagnostics, location, member.Name, componentName, "is a property; only instance fields can be component fields");
+                ReportInvalidMark(
+                    diagnostics,
+                    location,
+                    member.Name,
+                    componentName,
+                    "is a property; only instance fields can be component fields");
 
             return null;
         }
 
-        AttributeData? serialize = StateSymbols.FindSerialize(field);
+        var serialize = StateSymbols.FindSerialize(field);
         bool scratch = StateSymbols.IsScratch(field);
         bool ignored = StateSymbols.IsIgnored(field);
 
@@ -291,7 +304,7 @@ public sealed partial class ChunkComponentGenerator
         if (field.IsFixedSizeBuffer)
             ReportInvalidMark(diagnostics, location, field.Name, componentName, "is a fixed-size buffer");
 
-        ITypeSymbol elementType = field.Type;
+        var elementType = field.Type;
         string elementDisplay = elementType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
         // An error type can be a quantity alias, so the diagnostics of its type checks wait in Unresolved for the
@@ -327,7 +340,7 @@ public sealed partial class ChunkComponentGenerator
         int? length = null;
         if (field.FindAttribute(PerChunkAttributeMetadataName) is { } perChunk)
         {
-            length = perChunk.TryGetNamed("Length", out TypedConstant lengthArgument) && lengthArgument.Value is int value
+            length = perChunk.TryGetNamed("Length", out var lengthArgument) && lengthArgument.Value is int value
                 ? value
                 : 1;
 
@@ -359,7 +372,7 @@ public sealed partial class ChunkComponentGenerator
 
     private static bool HasInitializer(IFieldSymbol field)
     {
-        foreach (SyntaxReference reference in field.DeclaringSyntaxReferences)
+        foreach (var reference in field.DeclaringSyntaxReferences)
         {
             if (reference.GetSyntax() is VariableDeclaratorSyntax { Initializer: not null })
                 return true;
@@ -377,7 +390,6 @@ public sealed partial class ChunkComponentGenerator
         List<DiagnosticInfo> diagnostics, LocationInfo? location,
         string memberName, string componentName, string problem)
     {
-        diagnostics.Add(
-            DiagnosticInfo.Create(ChunkComponentDiagnostics.InvalidMark, location, memberName, componentName, problem));
+        diagnostics.Add(DiagnosticInfo.Create(ChunkComponentDiagnostics.InvalidMark, location, memberName, componentName, problem));
     }
 }

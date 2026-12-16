@@ -80,12 +80,11 @@ public interface IGasRegistry : IEnumerable<GasProperties>
 /// </remarks>
 public sealed class GasRegistry : IGasRegistry
 {
-    private readonly List<GasProperties> _gases = [];
-    private readonly Dictionary<string, int> _idMap = [];
-
     // The index is the gas ID, as in _gases. A null entry shows that the gas has no components. This class does not
     // change an array after it stores it, so other registries can use the same array.
     private readonly List<GasComponentEntry[]?> _components = [];
+    private readonly List<GasProperties> _gases = [];
+    private readonly Dictionary<string, int> _idMap = [];
 
     /// <summary>
     ///     Makes an empty registry.
@@ -167,6 +166,19 @@ public sealed class GasRegistry : IGasRegistry
     public IReadOnlyList<GasComponentEntry> GetComponents(int gasId)
     {
         return GasComponentEntries.AsView(_components[gasId]);
+    }
+
+    /// <summary>
+    ///     Enumerates gases in gas-ID order.
+    /// </summary>
+    public IEnumerator<GasProperties> GetEnumerator()
+    {
+        return _gases.GetEnumerator();
+    }
+
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        return GetEnumerator();
     }
 
     /// <summary>
@@ -270,19 +282,6 @@ public sealed class GasRegistry : IGasRegistry
     }
 
     /// <summary>
-    ///     Enumerates gases in gas-ID order.
-    /// </summary>
-    public IEnumerator<GasProperties> GetEnumerator()
-    {
-        return _gases.GetEnumerator();
-    }
-
-    IEnumerator IEnumerable.GetEnumerator()
-    {
-        return GetEnumerator();
-    }
-
-    /// <summary>
     ///     Registers a gas with the next gas ID. The gas starts with no components.
     /// </summary>
     /// <param name="gas">The gas to register.</param>
@@ -353,9 +352,9 @@ public sealed class GasRegistry : IGasRegistry
 /// </summary>
 public sealed class GasRegistrySnapshot : IGasRegistry
 {
-    private readonly GasProperties[] _gases;
-    private readonly GasComponentEntry[]?[] _components;
     private readonly IReadOnlyList<GasComponentEntry>[] _componentViews;
+    private readonly GasComponentEntry[]?[] _components;
+    private readonly GasProperties[] _gases;
     private readonly Dictionary<string, int> _idMap;
 
     /// <summary>
@@ -450,6 +449,7 @@ public sealed class GasRegistrySnapshot : IGasRegistry
         return GetEnumerator();
     }
 }
+
 /// <summary>
 ///     Finds and changes the per-gas component arrays. This class keeps each array in ordinal key order and makes a new
 ///     array for each change.
@@ -541,7 +541,6 @@ internal static class GasComponentEntries
 
     private static InvalidOperationException Mismatch(GasComponentEntry held, Type requested)
     {
-        return new InvalidOperationException(
-            $"The gas holds {held.ComponentType} under key '{held.Key}', not {requested}.");
+        return new InvalidOperationException($"The gas holds {held.ComponentType} under key '{held.Key}', not {requested}.");
     }
 }

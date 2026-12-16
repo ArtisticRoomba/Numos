@@ -64,8 +64,9 @@ public sealed class FlowFieldMathTests
                 BitConverter.SingleToInt32Bits(density[2]),
                 Is.EqualTo(BitConverter.SingleToInt32Bits(FlowFieldMath.GetDensity(gases, 2, config))),
                 "a voxel without occupied volume keeps the voxel-volume density");
-            Assert.That((float)FlowFieldMath.GetDensity(in snapshot, 0, config), Is.EqualTo(density[0]));
-            Assert.That((float)FlowFieldMath.GetDensity(in snapshot, 1, config), Is.EqualTo(density[1]));
+
+            Assert.That(FlowFieldMath.GetDensity(in snapshot, 0, config), Is.EqualTo(density[0]));
+            Assert.That(FlowFieldMath.GetDensity(in snapshot, 1, config), Is.EqualTo(density[1]));
         });
     }
 
@@ -122,10 +123,12 @@ public sealed class FlowFieldMathTests
         for (int gas = 0; gas < gasCount; gas++)
         {
             // Every fifth gas has no molar mass, so it weighs the reference.
-            config.GasRegistry.Add(new GasProperties
-            {
-                Name = $"Gas{gas}", MolarMass = gas % 5 == 0 ? 0f : 0.001f * (gas + 1)
-            });
+            config.GasRegistry.Add(
+                new GasProperties
+                {
+                    Name = $"Gas{gas}", MolarMass = gas % 5 == 0 ? 0f : 0.001f * (gas + 1)
+                });
+
             gases[gas] = new GasSnapshot
             {
                 GasId = gas, Moles = [0.5f + gas, gas % 3 == 0 ? float.NaN : 0.25f * gas, -1f, 0f]
@@ -146,7 +149,7 @@ public sealed class FlowFieldMathTests
         Assert.Multiple(() =>
         {
             for (int index = 0; index < density.Length; index++)
-                Assert.That(density[index], Is.EqualTo((float)FlowFieldMath.GetDensity(gases, index, config)));
+                Assert.That(density[index], Is.EqualTo(FlowFieldMath.GetDensity(gases, index, config)));
         });
     }
 
@@ -184,7 +187,7 @@ public sealed class FlowFieldMathTests
         Array.Fill(padded, Nan);
         for (int y = 0; y < interior.Y; y++)
         for (int x = -1; x <= interior.X; x++)
-            padded[(1 * paddedX * paddedY) + (y + 1) * paddedX + x + 1] = 3f * x;
+            padded[1 * paddedX * paddedY + (y + 1) * paddedX + x + 1] = 3f * x;
 
         float[] gradient = new float[6];
         FlowFieldMath.ComputeGradientMagnitude(padded, interior, 0.25f, gradient);

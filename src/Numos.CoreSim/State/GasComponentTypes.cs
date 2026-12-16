@@ -89,8 +89,7 @@ public sealed class GasComponentTypes
 
         if (existing is not null && existing.Type != typeof(T))
         {
-            throw new ArgumentException(
-                $"Gas component key '{entry.Key}' is already registered to {existing.Type}, not {typeof(T)}.");
+            throw new ArgumentException($"Gas component key '{entry.Key}' is already registered to {existing.Type}, not {typeof(T)}.");
         }
 
         _entries[entry.Key] = entry;
@@ -222,6 +221,11 @@ public sealed class GasComponentTypes
     private delegate GasComponentEntry ReadComponent(ref StateReader reader);
 
     private sealed record Entry(
-        string Key, Type Type, Func<ulong> Fingerprint, ReadComponent Read,
-        Func<IReadOnlyList<AtmosStateMember>> Members, Func<GasComponentEntry> CreateDefault, Type? Conflict = null);
+        string Key,
+        Type Type,
+        Func<ulong> Fingerprint,
+        ReadComponent Read,
+        Func<IReadOnlyList<AtmosStateMember>> Members,
+        Func<GasComponentEntry> CreateDefault,
+        Type? Conflict = null);
 }

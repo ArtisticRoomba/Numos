@@ -100,6 +100,7 @@ public sealed class WorkbenchLayoutTests
             Assert.That(
                 () => session.CreateProject(new WorkbenchProjectOptions("Bad", 4, 4, 1, Layout: "no-such-layout")),
                 Throws.ArgumentException.With.Message.Contains("no-such-layout"));
+
             Assert.That(session.World, Is.SameAs(world));
             Assert.That(session.LayoutName, Is.EqualTo(NumosLayouts.Legacy.Name));
         });
@@ -117,6 +118,7 @@ public sealed class WorkbenchLayoutTests
             Assert.That(
                 () => session.ResetSolvers("no-such-layout"),
                 Throws.ArgumentException.With.Message.Contains("no-such-layout"));
+
             Assert.That(session.GetSolverSteps(), Is.EqualTo(before));
         });
     }

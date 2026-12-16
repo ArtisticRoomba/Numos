@@ -13,11 +13,6 @@ namespace Numos.Viewer.Tests;
 [TestFixture]
 public sealed class SimulationTreeTests
 {
-    private const string Culture = "en";
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
-
-    private WorkbenchHost _host = null!;
-
     [SetUp]
     public void SetUp()
     {
@@ -33,6 +28,11 @@ public sealed class SimulationTreeTests
     {
         _host.Dispose();
     }
+
+    private const string Culture = "en";
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+    private WorkbenchHost _host = null!;
 
     /// <summary>
     ///     Runs work on the host thread and waits for its result.
@@ -312,10 +312,13 @@ public sealed class SimulationTreeTests
                 MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
                 LiquidId = -1
             },
-            [GasComponentEntry.Create(new GasTransportProperties
-            {
-                DiffusionCoefficient = GasTransportConfig.Default.DefaultDiffusionCoefficient
-            })]));
+            [
+                GasComponentEntry.Create(
+                    new GasTransportProperties
+                    {
+                        DiffusionCoefficient = GasTransportConfig.Default.DefaultDiffusionCoefficient
+                    })
+            ]));
 
         Run(session => session.SetSolverEnabled(stage, false));
         Assert.That(tree.Refresh(NextFrame(), Culture), Is.True);

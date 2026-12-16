@@ -3,7 +3,6 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Solvers;
 using Numos.Solvers.Transport;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -39,8 +38,8 @@ public sealed class AtmosWorldIdleTickTests
     [Test]
     public void LegacyWorldAt960Hz_MatchesTheFullPath()
     {
-        using var idle = CreateLegacyScene(false, out var idleSimulation, out var idleChunks);
-        using var full = CreateLegacyScene(true, out var fullSimulation, out var fullChunks);
+        using var idle = CreateLegacyScene(false, out var idleSimulation, out AtmosChunkHandle[] idleChunks);
+        using var full = CreateLegacyScene(true, out var fullSimulation, out AtmosChunkHandle[] fullChunks);
 
         for (int tick = 0; tick < 96; tick++)
         {
@@ -147,6 +146,7 @@ public sealed class AtmosWorldIdleTickTests
             simulation.CreateAndRegisterChunk(default),
             simulation.CreateAndRegisterChunk(new Int3(1, 0, 0))
         ];
+
         foreach (var chunk in chunks)
             simulation.SetChunkClassification(chunk, new VoxelClassification(1));
 

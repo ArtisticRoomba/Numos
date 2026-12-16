@@ -4,8 +4,8 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
 using Numos.Serialization.FileSystem;
-using Numos.Solvers.Euler;
 using Numos.Solvers;
+using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
 
 namespace Numos.Serialization.Tests;
@@ -94,7 +94,7 @@ public sealed class NumosReplaySerializerTests
         source.WakeChunk(chunk);
         source.SleepChunk(chunk);
         world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
-        world.SetAtmosConfig(new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.4f }));
+        world.SetAtmosConfig(new AtmosConfig(world.Config).WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.4f }));
         using var canister = world.CreateGasMixture(1f, 330f);
         canister.SetMoles(0, 1f);
         canister.TransferTo(source.GetVoxelGasMixture(chunk, 0), 0.5f);
@@ -202,10 +202,11 @@ public sealed class NumosReplaySerializerTests
         world.CreateSimulation(1, 1, 1);
         var timeline = new AtmosWorldReplayTimeline(world);
         world.Tick();
-        world.SetAtmosConfig(new AtmosConfig(world.Config)
-        {
-            SolverConfigurations = [new EulerFlowConfig(initial) { MaxSubstepsPerSecond = 0 }]
-        });
+        world.SetAtmosConfig(
+            new AtmosConfig(world.Config)
+            {
+                SolverConfigurations = [new EulerFlowConfig(initial) { MaxSubstepsPerSecond = 0 }]
+            });
 
         world.Tick();
         var document = new NumosWorldReplayDocument(

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Numos.API.Generators.State;
@@ -265,7 +266,8 @@ public sealed class StateOrderAnalyzerTests
         Assert.That(compiled.Emit(image).Success, Is.True);
 
         ImmutableArray<Diagnostic> diagnostics = AnalyzerHarness.RunStateOrder(
-            [MetadataReference.CreateFromImage(image.ToArray())], app);
+            [MetadataReference.CreateFromImage(image.ToArray())],
+            app);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE042" }));
         Assert.That(AnalyzerHarness.Spans(diagnostics), Is.EqualTo(new[] { "solver.Seen" }));
@@ -358,13 +360,15 @@ public sealed class StateOrderAnalyzerTests
     [TestCase("public List<HashSet<int>> Value { get; } = [];")]
     public void MemberThatKeepsItsOrderOrIsNotChecked_ReportsNoNumosState044(string member)
     {
-        string source = Holder(member + """
+        string source = Holder(
+            member +
+            """
 
-                                        public sealed class Entry
-                                        {
-                                            [NumosSerialize] public HashSet<int> Cells { get; init; } = [];
-                                        }
-                                        """);
+            public sealed class Entry
+            {
+                [NumosSerialize] public HashSet<int> Cells { get; init; } = [];
+            }
+            """);
 
         Assert.That(AnalyzerHarness.Run(new StateOrderAnalyzer(), [], source), Is.Empty);
     }
@@ -590,23 +594,28 @@ public sealed class StateOrderAnalyzerTests
 
     private static string StringHolder(string use)
     {
-        return Holder($$"""
-                        [NumosSerialize] public HashSet<string> Names { get; } = [];
-                        [NumosSerialize] public Dictionary<string, float> Rates { get; } = new();
-                        [NumosSerialize] public HashSet<int> Cells { get; } = [];
+        return Holder(
+            $$"""
+              [NumosSerialize] public HashSet<string> Names { get; } = [];
+              [NumosSerialize] public Dictionary<string, float> Rates { get; } = new();
+              [NumosSerialize] public HashSet<int> Cells { get; } = [];
 
-                        public void Use()
-                        {
-                            {{use}}
-                        }
-                        """);
+              public void Use()
+              {
+                  {{use}}
+              }
+              """);
     }
 
 
     [TestCase("[NumosSerialize] public SortedSet<string> Names { get; } = new();", "new()")]
     [TestCase("[NumosSerialize] public SortedSet<string> Names { get; } = [];", "[]")]
-    [TestCase("[NumosSerialize] private readonly SortedSet<string> _names = new SortedSet<string>(new[] { \"a\" });", "new SortedSet<string>(new[] { \"a\" })")]
-    [TestCase("[NumosSerialize] public SortedSet<string> Names { get; } = new((IComparer<string>?)null);", "new((IComparer<string>?)null)")]
+    [TestCase(
+        "[NumosSerialize] private readonly SortedSet<string> _names = new SortedSet<string>(new[] { \"a\" });",
+        "new SortedSet<string>(new[] { \"a\" })")]
+    [TestCase(
+        "[NumosSerialize] public SortedSet<string> Names { get; } = new((IComparer<string>?)null);",
+        "new((IComparer<string>?)null)")]
     [TestCase("[NumosSerialize] public SortedDictionary<string, float> Rates { get; } = new();", "new()")]
     public void SortedStringMember_WithoutAComparer_ReportsNumosState043(string member, string creation)
     {
@@ -620,11 +629,12 @@ public sealed class StateOrderAnalyzerTests
     [Test]
     public void SortedStringMember_AssignedWithoutAComparer_ReportsNumosState043()
     {
-        string source = Holder("""
-                               [NumosSerialize] public SortedSet<string> Names { get; set; } = new(StringComparer.Ordinal);
+        string source = Holder(
+            """
+            [NumosSerialize] public SortedSet<string> Names { get; set; } = new(StringComparer.Ordinal);
 
-                               public void Reset() => Names = new SortedSet<string>();
-                               """);
+            public void Reset() => Names = new SortedSet<string>();
+            """);
 
         ImmutableArray<Diagnostic> diagnostics = AnalyzerHarness.Run(new StateOrderAnalyzer(), [], source);
 
@@ -697,7 +707,7 @@ public sealed class StateOrderAnalyzerTests
     private static ImmutableArray<Diagnostic> Analyze(Host host)
     {
         (string set, string dictionary) = Placeholders(host);
-        var body = new System.Text.StringBuilder();
+        var body = new StringBuilder();
         body.AppendLine("var other = new HashSet<int>();");
         for (int index = 0; index < Uses.Length; index++)
         {
@@ -707,14 +717,15 @@ public sealed class StateOrderAnalyzerTests
             string code = Uses[index].Code.Replace("{S}", set, StringComparison.Ordinal)
                 .Replace("{D}", dictionary, StringComparison.Ordinal);
 
-            body.AppendLine($$"""
-                              object? Use{{index}}(out object? sink)
-                              {
-                                  sink = null;
-                                  {{code}}
-                                  return null;
-                              }
-                              """);
+            body.AppendLine(
+                $$"""
+                  object? Use{{index}}(out object? sink)
+                  {
+                      sink = null;
+                      {{code}}
+                      return null;
+                  }
+                  """);
         }
 
         return AnalyzerHarness.RunStateOrder([], Source(host, body.ToString()));

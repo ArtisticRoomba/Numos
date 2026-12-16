@@ -51,9 +51,9 @@ internal static class NestedSchemas
         Compilation compilation, IEnumerable<INamedTypeSymbol> owners, CancellationToken cancellationToken)
     {
         var found = new Dictionary<string, NestedSchema?>(StringComparer.Ordinal);
-        foreach (INamedTypeSymbol owner in owners)
+        foreach (var owner in owners)
         {
-            foreach (ISymbol member in owner.GetMembers())
+            foreach (var member in owner.GetMembers())
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (member.IsStatic ||
@@ -63,11 +63,11 @@ internal static class NestedSchemas
                     continue;
                 }
 
-                ITypeSymbol? type = member switch
+                var type = member switch
                 {
                     IFieldSymbol field => field.Type,
                     IPropertySymbol { IsIndexer: false } property => property.Type,
-                    _ => null,
+                    _ => null
                 };
 
                 if (type is not null)
@@ -106,7 +106,7 @@ internal static class NestedSchemas
                 return;
 
             case INamedTypeSymbol named:
-                foreach (ITypeSymbol argument in named.TypeArguments)
+                foreach (var argument in named.TypeArguments)
                     Visit(compilation, argument, found, cancellationToken);
 
                 return;
@@ -139,22 +139,30 @@ internal static class NestedSchemas
         var fields = new List<NestedSchemaField>();
         var ids = new Dictionary<int, string>();
         var ignored = new List<DiagnosticInfo>();
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!StateSymbols.TryGetMember(type, member, out ITypeSymbol? memberType, out bool hasStorage) ||
+            if (!StateSymbols.TryGetMember(type, member, out var memberType, out bool hasStorage) ||
                 StateSymbols.IsScratch(member))
             {
                 continue;
             }
 
-            SerializedMember? parsed = SerializedMember.TryParse(
-                member, StateSymbols.FindSerialize(member), hasStorage, "", null, WireNameChecks.None, false, ids, ignored);
+            var parsed = SerializedMember.TryParse(
+                member,
+                StateSymbols.FindSerialize(member),
+                hasStorage,
+                "",
+                null,
+                WireNameChecks.None,
+                false,
+                ids,
+                ignored);
 
             if (parsed is null)
                 continue;
 
-            ITypeSymbol? codec = parsed.Codec;
+            var codec = parsed.Codec;
             fields.Add(new NestedSchemaField(parsed.Id, parsed.WireName, StateShape.ForMember(memberType!, codec)));
             if (codec is null)
                 Visit(compilation, memberType!, found, cancellationToken);

@@ -1,9 +1,11 @@
-﻿namespace Numos.Viewer;
+﻿using Linguini.Shared.Types.Bundle;
+
+namespace Numos.Viewer;
 
 internal static partial class Locale
 {
     /// <summary>
-    /// Gets a raw fluent string without any arguments.
+    ///     Gets a raw fluent string without any arguments.
     /// </summary>
     /// <param name="key">The key of the string to get.</param>
     /// <returns>Localized fluent string.</returns>
@@ -12,7 +14,7 @@ internal static partial class Locale
     {
         return Format(key, EmptyCache);
     }
-    
+
     /// <summary>
     ///     Gets a localized string with one argument.
     /// </summary>
@@ -25,12 +27,12 @@ internal static partial class Locale
         string key,
         (string, T1?) arg1)
     {
-        var argumentCache = GetArgumentCache();
+        Dictionary<string, IFluentType> argumentCache = GetArgumentCache();
         argumentCache.Add(arg1.Item1, FluentFromObject(arg1.Item2));
-        
+
         return Format(key, argumentCache);
     }
-    
+
     /// <summary>
     ///     Gets a localized string with two arguments.
     /// </summary>
@@ -46,13 +48,13 @@ internal static partial class Locale
         (string, T1?) arg1,
         (string, T2?) arg2)
     {
-        var argumentCache = GetArgumentCache();
+        Dictionary<string, IFluentType> argumentCache = GetArgumentCache();
         argumentCache.Add(arg1.Item1, FluentFromObject(arg1.Item2));
         argumentCache.Add(arg2.Item1, FluentFromObject(arg2.Item2));
-        
+
         return Format(key, argumentCache);
     }
-    
+
     /// <summary>
     ///     Gets a localized string with three arguments.
     /// </summary>
@@ -71,14 +73,14 @@ internal static partial class Locale
         (string, T2?) arg2,
         (string, T3?) arg3)
     {
-        var argumentCache = GetArgumentCache();
+        Dictionary<string, IFluentType> argumentCache = GetArgumentCache();
         argumentCache.Add(arg1.Item1, FluentFromObject(arg1.Item2));
         argumentCache.Add(arg2.Item1, FluentFromObject(arg2.Item2));
         argumentCache.Add(arg3.Item1, FluentFromObject(arg3.Item2));
-        
+
         return Format(key, argumentCache);
     }
-    
+
     /// <summary>
     ///     Gets a localized string with any number of named arguments.
     /// </summary>
@@ -94,11 +96,12 @@ internal static partial class Locale
         string key,
         params (string, object?)[] args)
     {
-        var argumentCache = GetArgumentCache();
-        foreach (var (name, obj) in args)
+        Dictionary<string, IFluentType> argumentCache = GetArgumentCache();
+        foreach ((string name, object? obj) in args)
         {
             argumentCache.Add(name, FluentFromObject(obj));
         }
+
         return Format(key, argumentCache);
     }
 }

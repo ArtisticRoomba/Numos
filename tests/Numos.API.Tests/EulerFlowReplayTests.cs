@@ -38,7 +38,7 @@ public sealed class EulerFlowReplayTests
         Assert.That(recording.Operations, Has.Count.EqualTo(4));
         Assert.That(expected.Select(static entry => entry.Position).Distinct().Count(), Is.EqualTo(expected.Count));
 
-        foreach ((AtmosTimelinePosition position, AtmosWorldStateHash hash) in expected)
+        foreach (var (position, hash) in expected)
         {
             world.ReplayTo(checkpoint, recording.Operations, position);
             Assert.That(world.ComputeStateHash(), Is.EqualTo(hash), $"replayed to {position}");
@@ -62,7 +62,7 @@ public sealed class EulerFlowReplayTests
         restored.Tick();
 
         var snapshot = restored.CaptureCheckpoint();
-        var velocityAtCheckpoint = restoredSimulation.GetChunkSnapshot(restoredLeft).Velocity(restoredSimulation).X;
+        float[] velocityAtCheckpoint = restoredSimulation.GetChunkSnapshot(restoredLeft).Velocity(restoredSimulation).X;
         Assert.That(velocityAtCheckpoint.Any(static velocity => velocity != 0f), "the checkpoint should hold gas in motion");
 
         for (int tick = 0; tick < 5; tick++)

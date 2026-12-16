@@ -1,10 +1,8 @@
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Testing;
 using Numos.Maths;
-using Numos.Solvers.Euler;
-using Numos.Tests;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -31,10 +29,12 @@ public sealed class EulerParallelDeterminismTests
     [TestCase("walls")]
     public void Schedules_ProduceOneDigest(string profile)
     {
-        ulong whole = Run(profile, workerCount: 1);
-        ulong tiled = Run(profile, workerCount: 1 << 16);
-        ulong pool = Run(profile, workerCount: null);
-        TestContext.Out.WriteLine($"{profile}: whole={whole} tiled={tiled} pool={pool} (DOTNET_PROCESSOR_COUNT={Environment.ProcessorCount})");
+        ulong whole = Run(profile, 1);
+        ulong tiled = Run(profile, 1 << 16);
+        ulong pool = Run(profile, null);
+        TestContext.Out.WriteLine(
+            $"{profile}: whole={whole} tiled={tiled} pool={pool} (DOTNET_PROCESSOR_COUNT={Environment.ProcessorCount})");
+
         Assert.Multiple(() =>
         {
             Assert.That(tiled, Is.EqualTo(whole), "tiled schedule differs from whole-chunk schedule");
@@ -48,7 +48,7 @@ public sealed class EulerParallelDeterminismTests
         ulong? firstDigest = null;
         for (int run = 0; run < 4; run++)
         {
-            ulong digest = Run("blast", workerCount: null);
+            ulong digest = Run("blast", null);
             firstDigest ??= digest;
             Assert.That(
                 digest,
@@ -65,7 +65,7 @@ public sealed class EulerParallelDeterminismTests
         ulong? firstDigest = null;
         for (int run = 0; run < 4; run++)
         {
-            ulong digest = Run("blast", workerCount: null, tickRate: 960);
+            ulong digest = Run("blast", null, 960);
             firstDigest ??= digest;
             Assert.That(
                 digest,
@@ -80,12 +80,13 @@ public sealed class EulerParallelDeterminismTests
     {
         using (new AtmosWorkerCountScope(workerCount))
         {
-            using AtmosSimulation simulation = profile switch
+            using var simulation = profile switch
             {
                 "sod" => CreateTwoChunkSod(),
-                "walls" => CreateBlast(tickRate, walls: true),
+                "walls" => CreateBlast(tickRate, true),
                 _ => CreateBlast(tickRate)
             };
+
             if (profile == "sod")
             {
                 for (int tick = 0; tick < 5; tick++)
@@ -113,8 +114,13 @@ public sealed class EulerParallelDeterminismTests
         {
             bool high = i < half - 1;
             simulation.AddGasToVoxel(
-                i < half ? left : right, i % half, 0, 0, SimTestHelpers.EulerUnitGasName,
-                high ? 1f : 0.125f, high ? leftTemperature : rightTemperature);
+                i < half ? left : right,
+                i % half,
+                0,
+                0,
+                SimTestHelpers.EulerUnitGasName,
+                high ? 1f : 0.125f,
+                high ? leftTemperature : rightTemperature);
         }
 
         return simulation;
@@ -159,8 +165,13 @@ public sealed class EulerParallelDeterminismTests
                 float dz = cz * ChunkSize + z + 0.5f - ChunkSize;
                 bool inside = dx * dx + dy * dy + dz * dz < radius * radius;
                 simulation.AddGasToVoxel(
-                    chunk, x, y, z, SimTestHelpers.EulerAirGasName,
-                    inside ? hot : ambient, inside ? 600f : Temperature);
+                    chunk,
+                    x,
+                    y,
+                    z,
+                    SimTestHelpers.EulerAirGasName,
+                    inside ? hot : ambient,
+                    inside ? 600f : Temperature);
             }
         }
 

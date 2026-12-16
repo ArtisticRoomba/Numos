@@ -1,7 +1,7 @@
 using Numos.API;
 using Numos.Maths;
-using Numos.Solvers.GasReactions;
 using Numos.Solvers;
+using Numos.Solvers.GasReactions;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 
@@ -23,7 +23,7 @@ internal sealed class WorldReactionWorkload : IDisposable
     /// <param name="options">The chunk, gas, and reaction layout.</param>
     internal WorldReactionWorkload(ScalingWorkloadOptions options)
     {
-        AtmosConfig config = WorldThermalWorkload.CreateConfig(options);
+        var config = WorldThermalWorkload.CreateConfig(options);
         if (options.ReactionCount > 0)
             config.SolverConfigurations.Add(new GasReactionConfig(SimulationWorkload.CreateReactions(config, options)));
 
@@ -35,8 +35,7 @@ internal sealed class WorldReactionWorkload : IDisposable
         Int3[] positions = WorldThermalWorkload.CreatePositions(options.RegisteredChunkCount, options.BoundaryTopology);
         for (int index = 0; index < positions.Length; index++)
         {
-            WorldThermalWorkload.CreateChunk(
-                simulation, options, positions[index], index, index < options.AwakeChunkCount);
+            WorldThermalWorkload.CreateChunk(simulation, options, positions[index], index, index < options.AwakeChunkCount);
         }
 
         _initial = World.CaptureCheckpoint();

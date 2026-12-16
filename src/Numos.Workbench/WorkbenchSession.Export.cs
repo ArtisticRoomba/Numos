@@ -67,11 +67,11 @@ public sealed record SliceImage(int Width, int Height, byte[] Rgba, float RangeM
 /// </remarks>
 public sealed class ProbeRecorder : IDisposable
 {
-    private readonly WorkbenchSession _session;
-    private readonly VoxelSampler _sampler;
-    private readonly StreamWriter _writer;
-    private readonly float[] _values;
     private readonly StringBuilder _line = new();
+    private readonly VoxelSampler _sampler;
+    private readonly WorkbenchSession _session;
+    private readonly float[] _values;
+    private readonly StreamWriter _writer;
 
     internal ProbeRecorder(
         WorkbenchSession session,
@@ -114,6 +114,14 @@ public sealed class ProbeRecorder : IDisposable
     public int Rows { get; private set; }
 
     /// <summary>
+    ///     Flushes and closes the file.
+    /// </summary>
+    public void Dispose()
+    {
+        _writer.Dispose();
+    }
+
+    /// <summary>
     ///     Samples the probes at the current world tick and appends one row.
     /// </summary>
     public void Record()
@@ -130,14 +138,6 @@ public sealed class ProbeRecorder : IDisposable
 
         _writer.WriteLine(_line.ToString());
         Rows++;
-    }
-
-    /// <summary>
-    ///     Flushes and closes the file.
-    /// </summary>
-    public void Dispose()
-    {
-        _writer.Dispose();
     }
 }
 
@@ -388,7 +388,7 @@ public sealed partial class WorkbenchSession
             if (pathTemplate != null)
             {
                 string name = field.Name.Replace(':', '_');
-                path = System.IO.Path.GetFullPath(pathTemplate.Replace("{field}", name, StringComparison.Ordinal));
+                path = Path.GetFullPath(pathTemplate.Replace("{field}", name, StringComparison.Ordinal));
                 NpyWriter.WriteFile(path, values[index], shape);
             }
 
@@ -473,8 +473,7 @@ public sealed partial class WorkbenchSession
 
                 if ((long)uSize * scale * vSize * scale > MaximumRenderPixels)
                 {
-                    throw new ArgumentException(
-                        $"The image would hold more than {MaximumRenderPixels} pixels. Lower the scale.");
+                    throw new ArgumentException($"The image would hold more than {MaximumRenderPixels} pixels. Lower the scale.");
                 }
 
                 var builder = new SimulationFrameBuilder(config, velocityReader: NumosToolDefaults.TryGetVelocity);
@@ -499,9 +498,12 @@ public sealed partial class WorkbenchSession
                         target.TryGetChunkSnapshot(new AtmosChunkHandle(position), default, fields, out var snapshot))
                     {
                         snapshots.Add(snapshot);
-                        if (cx >= minChunk.X && cx <= maxChunk.X &&
-                            cy >= minChunk.Y && cy <= maxChunk.Y &&
-                            cz >= minChunk.Z && cz <= maxChunk.Z)
+                        if (cx >= minChunk.X &&
+                            cx <= maxChunk.X &&
+                            cy >= minChunk.Y &&
+                            cy <= maxChunk.Y &&
+                            cz >= minChunk.Z &&
+                            cz <= maxChunk.Z)
                         {
                             scope.Add(position);
                         }

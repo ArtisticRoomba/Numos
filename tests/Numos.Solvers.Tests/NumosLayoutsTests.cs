@@ -103,11 +103,12 @@ public sealed class NumosLayoutsTests
 
         Assert.That(
             shared,
-            Is.EqualTo(new[]
-            {
-                (NumosStages.BoundaryFlow, (string?)NumosStages.Advection),
-                (NumosStages.ThermalBoundary, (string?)NumosStages.Thermodynamics)
-            }));
+            Is.EqualTo(
+                new[]
+                {
+                    (NumosStages.BoundaryFlow, (string?)NumosStages.Advection),
+                    (NumosStages.ThermalBoundary, (string?)NumosStages.Thermodynamics)
+                }));
     }
 
     /// <summary>
@@ -122,19 +123,22 @@ public sealed class NumosLayoutsTests
             Assert.That(NumosLayouts.Euler.Name, Is.EqualTo("euler"));
             Assert.That(
                 NumosLayouts.Euler.Stages,
-                Is.EqualTo(new[]
-                {
-                    "euler-flow", "vacuum-cleanup", "explicit-gas-transport", "thermodynamics",
-                    "explicit-thermal-transport", "thermal-boundary", "gas-reactions"
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        "euler-flow", "vacuum-cleanup", "explicit-gas-transport", "thermodynamics",
+                        "explicit-thermal-transport", "thermal-boundary", "gas-reactions"
+                    }));
+
             Assert.That(NumosLayouts.Legacy.Name, Is.EqualTo("legacy"));
             Assert.That(
                 NumosLayouts.Legacy.Stages,
-                Is.EqualTo(new[]
-                {
-                    "advection", "vacuum-cleanup", "explicit-gas-transport", "boundary-flow", "thermodynamics",
-                    "explicit-thermal-transport", "thermal-boundary", "gas-reactions"
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        "advection", "vacuum-cleanup", "explicit-gas-transport", "boundary-flow", "thermodynamics",
+                        "explicit-thermal-transport", "thermal-boundary", "gas-reactions"
+                    }));
         });
     }
 
@@ -159,9 +163,10 @@ public sealed class NumosLayoutsTests
     public void AWorld_CanInstallEveryStage_WithItsDefaultInterval()
     {
         using var world = new AtmosWorld(new AtmosConfig());
-        world.Solvers.SetLayout(AllStages()
-            .Select(static name => new AtmosWorldSolverLayoutEntry(name, false))
-            .ToArray());
+        world.Solvers.SetLayout(
+            AllStages()
+                .Select(static name => new AtmosWorldSolverLayoutEntry(name, false))
+                .ToArray());
 
         var steps = world.Solvers.Steps;
         Assert.Multiple(() =>
@@ -170,10 +175,15 @@ public sealed class NumosLayoutsTests
             foreach (var step in steps)
             {
                 Assert.That(step.Kind, Is.EqualTo(AtmosWorldSolverKind.Catalog), step.Name);
-                Assert.That(AtmosSolverCatalog.TryGet(step.Name, out AtmosSolverDescriptor? descriptor), Is.True,
+                Assert.That(
+                    AtmosSolverCatalog.TryGet(step.Name, out AtmosSolverDescriptor? descriptor),
+                    Is.True,
                     step.Name);
-                Assert.That(step.Interval,
-                    Is.EqualTo(Math.Max(1, world.TickRate / descriptor!.RunsPerSecond)), step.Name);
+
+                Assert.That(
+                    step.Interval,
+                    Is.EqualTo(Math.Max(1, world.TickRate / descriptor!.RunsPerSecond)),
+                    step.Name);
             }
         });
     }

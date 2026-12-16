@@ -1,6 +1,6 @@
 using Numos.API;
-using Numos.Testing;
 using Numos.Maths;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests;
 
@@ -20,17 +20,19 @@ public sealed class ParallelWakeTests
     public void RunQueuedWakes_WakesTheChunksThatAPhaseChanged(int workerCount)
     {
         using var workers = new AtmosWorkerCountScope(workerCount);
-        using var world = CreateSleepingWorld(out AtmosSimulation simulation, out _);
+        using var world = CreateSleepingWorld(out var simulation, out _);
         int awakeAfterThePhase = -1;
         int awakeAfterTheRun = -1;
-        world.Solvers.Register("numos-tests/parallel-wake", context =>
-        {
-            AtmosSolverChunks chunks = context.Chunks(simulation);
-            AtmosParallel.Run(chunks.Count, new WriteEach(chunks));
-            awakeAfterThePhase = context.AwakeChunkCount;
-            context.RunQueuedWakes();
-            awakeAfterTheRun = context.AwakeChunkCount;
-        });
+        world.Solvers.Register(
+            "numos-tests/parallel-wake",
+            context =>
+            {
+                var chunks = context.Chunks(simulation);
+                AtmosParallel.Run(chunks.Count, new WriteEach(chunks));
+                awakeAfterThePhase = context.AwakeChunkCount;
+                context.RunQueuedWakes();
+                awakeAfterTheRun = context.AwakeChunkCount;
+            });
 
         world.Tick(1);
 
@@ -52,7 +54,7 @@ public sealed class ParallelWakeTests
     public void CompleteInAnItem_WakesTheChunkWhenTheStageReturns(int workerCount)
     {
         using var workers = new AtmosWorkerCountScope(workerCount);
-        using var world = CreateSleepingWorld(out AtmosSimulation simulation, out AtmosChunkHandle[] handles);
+        using var world = CreateSleepingWorld(out var simulation, out AtmosChunkHandle[] handles);
         bool[] awakeInItem = new bool[ChunkCount];
         int awakeAfterThePhase = -1;
         world.Solvers.Register(
@@ -80,7 +82,7 @@ public sealed class ParallelWakeTests
     public void CompleteInAParallelForItem_WakesTheChunkWhenTheStageReturns(int workerCount)
     {
         using var workers = new AtmosWorkerCountScope(workerCount);
-        using var world = CreateSleepingWorld(out AtmosSimulation simulation, out AtmosChunkHandle[] handles);
+        using var world = CreateSleepingWorld(out var simulation, out AtmosChunkHandle[] handles);
         bool[] awakeInItem = new bool[ChunkCount];
         world.Solvers.Register(
             "numos-tests/parallel-for-wake",
@@ -106,7 +108,7 @@ public sealed class ParallelWakeTests
     public void WakeInAnItem_Throws(int workerCount)
     {
         using var workers = new AtmosWorkerCountScope(workerCount);
-        using var world = CreateSleepingWorld(out AtmosSimulation simulation, out AtmosChunkHandle[] handles);
+        using var world = CreateSleepingWorld(out var simulation, out AtmosChunkHandle[] handles);
         int thrown = 0;
         world.Solvers.Register(
             "numos-tests/parallel-wake-now",
@@ -133,10 +135,10 @@ public sealed class ParallelWakeTests
     {
         const int Ticks = 100;
         using var workers = new AtmosWorkerCountScope(workerCount);
-        using AtmosWorld plainFirst = CreateFlowWorld();
-        using AtmosWorld plainSecond = CreateFlowWorld();
-        using AtmosWorld inItemFirst = CreateFlowWorld();
-        using AtmosWorld inItemSecond = CreateFlowWorld();
+        using var plainFirst = CreateFlowWorld();
+        using var plainSecond = CreateFlowWorld();
+        using var inItemFirst = CreateFlowWorld();
+        using var inItemSecond = CreateFlowWorld();
 
         plainFirst.Tick(Ticks);
         plainSecond.Tick(Ticks);
@@ -157,21 +159,23 @@ public sealed class ParallelWakeTests
     private static AtmosWorld CreateFlowWorld()
     {
         var world = new AtmosWorld(new TestAtmosConfig());
-        AtmosSimulation simulation = world.CreateSimulation(4, 4, 4);
-        AtmosChunkHandle first = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
-        AtmosChunkHandle second = SimSetup.CreateOpenChunk(simulation, new Int3(1, 0, 0));
+        var simulation = world.CreateSimulation(4, 4, 4);
+        var first = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
+        var second = SimSetup.CreateOpenChunk(simulation, new Int3(1, 0, 0));
         for (ushort voxel = 0; voxel < 64; voxel++)
         {
             simulation.AddGasToVoxel(first, voxel, 0, 4f, 300f);
             simulation.AddGasToVoxel(second, voxel, 0, 1f, 300f);
         }
 
-        world.Solvers.Register("numos-tests/serial-calls", context =>
-        {
-            context.BeginTransfers().Apply();
-            context.RunQueuedWakes();
-            context.Chunks(simulation)[0].Wake();
-        });
+        world.Solvers.Register(
+            "numos-tests/serial-calls",
+            context =>
+            {
+                context.BeginTransfers().Apply();
+                context.RunQueuedWakes();
+                context.Chunks(simulation)[0].Wake();
+            });
 
         return world;
     }
@@ -191,7 +195,7 @@ public sealed class ParallelWakeTests
         }
 
         // A host write wakes the sleeping neighbours of the chunk, so the chunks sleep after the last write.
-        foreach (AtmosChunkHandle handle in handles)
+        foreach (var handle in handles)
             simulation.SleepChunk(handle);
 
         return world;
@@ -201,7 +205,7 @@ public sealed class ParallelWakeTests
     {
         public void Invoke(int index)
         {
-            AtmosChunkWriter writer = chunks[index].BeginWrite([]);
+            var writer = chunks[index].BeginWrite([]);
             writer.ApplyVoxel(0, [0.5f], 0d);
             writer.Complete();
         }
@@ -211,8 +215,8 @@ public sealed class ParallelWakeTests
     {
         public void Invoke(int index)
         {
-            AtmosSolverChunk chunk = chunks[index];
-            AtmosChunkWriter writer = chunk.BeginWrite([]);
+            var chunk = chunks[index];
+            var writer = chunk.BeginWrite([]);
             writer.ApplyVoxel(0, [0.5f], 0d);
             writer.Complete();
 

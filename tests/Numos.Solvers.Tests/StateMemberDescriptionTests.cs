@@ -8,12 +8,12 @@ namespace Numos.Solvers.Tests;
 public sealed class StateMemberDescriptionTests
 {
     // This assembly has a generated NumosModule of its own, which hides the Numos.Solvers one.
-    private static readonly Assembly Solvers = typeof(global::Numos.Solvers.NumosModule).Assembly;
+    private static readonly Assembly Solvers = typeof(Solvers.NumosModule).Assembly;
 
     [Test]
     public void EditableMembers_OfNumosConfigurations_HaveADescription()
     {
-        global::Numos.Solvers.NumosModule.EnsureRegistered();
+        Numos.Solvers.NumosModule.EnsureRegistered();
         var registry = new SolverConfigurationTypes();
         var checkedMembers = new List<string>();
         Assert.Multiple(() =>
@@ -37,7 +37,7 @@ public sealed class StateMemberDescriptionTests
     [Test]
     public void EditableMembers_OfNumosGasComponents_HaveADescription()
     {
-        global::Numos.Solvers.NumosModule.EnsureRegistered();
+        Numos.Solvers.NumosModule.EnsureRegistered();
         var registry = new GasComponentTypes();
         var checkedMembers = new List<string>();
         Assert.Multiple(() =>

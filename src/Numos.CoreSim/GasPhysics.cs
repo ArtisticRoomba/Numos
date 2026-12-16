@@ -119,9 +119,17 @@ public static class GasPhysics
     ///     </para>
     ///     <para>
     ///         When gas only flows out of a voxel, the gas gets a zero <paramref name="heat" /> and keeps its
-    ///         temperature bit for bit, also when almost no gas stays. Do not calculate <c>(C_old · T + ΔU) /
-    ///         C_new</c>. When almost all gas flows out of a voxel, that blend divides the rounding error of <c>C_old ·
-    ///         T − Σ debits</c> by a heat capacity near zero. The temperature can then be incorrect by hundreds of
+    ///         temperature bit for bit, also when almost no gas stays. Do not calculate
+    ///         <c>
+    ///             (C_old · T + ΔU) /
+    ///             C_new
+    ///         </c>
+    ///         . When almost all gas flows out of a voxel, that blend divides the rounding error of
+    ///         <c>
+    ///             C_old ·
+    ///             T − Σ debits
+    ///         </c>
+    ///         by a heat capacity near zero. The temperature can then be incorrect by hundreds of
     ///         kelvins.
     ///     </para>
     /// </remarks>

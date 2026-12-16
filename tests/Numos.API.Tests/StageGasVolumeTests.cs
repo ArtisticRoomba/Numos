@@ -1,7 +1,5 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -33,6 +31,7 @@ public sealed class StageGasVolumeTests
             4,
             4,
             1);
+
         chunk = SimSetup.CreateOpenChunk(simulation, default);
         for (ushort voxel = 0; voxel < 16; voxel++)
             simulation.AddGasToVoxel(chunk, voxel, Air, 1f, 300f);
@@ -71,12 +70,15 @@ public sealed class StageGasVolumeTests
     private static float ChangeInStage(AtmosSimulation simulation, AtmosChunkHandle handle, ushort voxel, float change)
     {
         float applied = float.NaN;
-        InTick(simulation, handle, (_, chunk) =>
-        {
-            AtmosChunkWriter writer = chunk.BeginWrite([]);
-            applied = writer.ChangeGasVolume(voxel, change);
-            writer.Complete();
-        });
+        InTick(
+            simulation,
+            handle,
+            (_, chunk) =>
+            {
+                AtmosChunkWriter writer = chunk.BeginWrite([]);
+                applied = writer.ChangeGasVolume(voxel, change);
+                writer.Complete();
+            });
 
         return applied;
     }
@@ -118,12 +120,15 @@ public sealed class StageGasVolumeTests
         float applied = float.NaN;
         AtmosCommitDiagnostics done = default;
 
-        InTick(simulation, chunk, (_, solverChunk) =>
-        {
-            AtmosChunkWriter writer = solverChunk.BeginWrite([]);
-            applied = writer.ChangeGasVolume(Voxel, -V / 2f);
-            done = writer.Complete();
-        });
+        InTick(
+            simulation,
+            chunk,
+            (_, solverChunk) =>
+            {
+                AtmosChunkWriter writer = solverChunk.BeginWrite([]);
+                applied = writer.ChangeGasVolume(Voxel, -V / 2f);
+                done = writer.Complete();
+            });
 
         double pressure = CompressedTemperature * R / (V / 2.0);
         var voxel = simulation.GetVoxelSnapshot(chunk, Voxel);
@@ -146,17 +151,19 @@ public sealed class StageGasVolumeTests
         using var simulation = CreateSimulation(out var chunk);
         const float moved = 0.25f;
 
-        InTick(simulation, chunk, (context, solverChunk) =>
-        {
-            AtmosChunkWriter writer = solverChunk.BeginWrite([]);
-            writer.ChangeGasVolume(Voxel, -V / 2f);
-            writer.Complete();
+        InTick(
+            simulation,
+            chunk,
+            (context, solverChunk) =>
+            {
+                AtmosChunkWriter writer = solverChunk.BeginWrite([]);
+                writer.ChangeGasVolume(Voxel, -V / 2f);
+                writer.Complete();
 
-            AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
-            transfers.Move(
-                new AtmosTransferCell(solverChunk, Voxel), new AtmosTransferCell(solverChunk, Neighbour), Air, moved);
-            transfers.Apply();
-        });
+                AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+                transfers.Move(new AtmosTransferCell(solverChunk, Voxel), new AtmosTransferCell(solverChunk, Neighbour), Air, moved);
+                transfers.Apply();
+            });
 
         double compressedEnergy = 15.0 * Cv * 300.0 + Cv * CompressedTemperature;
         double neighbourTemperature = (300.0 + moved * CompressedTemperature) / (1.0 + moved);
@@ -171,11 +178,11 @@ public sealed class StageGasVolumeTests
             Assert.That(Energy(simulation, chunk), Is.EqualTo(compressedEnergy).Within(compressedEnergy * 1e-6));
             Assert.That(Moles(simulation, chunk, Voxel), Is.EqualTo(1.0 - moved).Within(1e-6));
             Assert.That(Moles(simulation, chunk, Neighbour), Is.EqualTo(1.0 + moved).Within(1e-6));
-            Assert.That(
-                simulation.GetVoxelSnapshot(chunk, Voxel).Temperature, Is.EqualTo(CompressedTemperature).Within(1e-3));
+            Assert.That(simulation.GetVoxelSnapshot(chunk, Voxel).Temperature, Is.EqualTo(CompressedTemperature).Within(1e-3));
             Assert.That(
                 simulation.GetVoxelSnapshot(chunk, Neighbour).Temperature,
                 Is.EqualTo(neighbourTemperature).Within(1e-3));
+
             Assert.That(simulation.GetVoxelSnapshot(chunk, Voxel).Pressure, Is.EqualTo(pressure).Within(pressure * 1e-5));
         });
     }
@@ -195,38 +202,41 @@ public sealed class StageGasVolumeTests
         var afterApply = Array.Empty<(float Stored, float Expected)>();
         var afterSetState = Array.Empty<(float Stored, float Expected)>();
 
-        InTick(simulation, chunk, (_, solverChunk) =>
-        {
-            ReadOnlySpan<float> stale = solverChunk.PressurePerMoleKelvin;
-            gateBefore = solverChunk.HasOccupiedVolume;
-            ReadOnlySpan<ushort> activeAir = solverChunk.ActiveAirIndices;
-            int count = activeAir.Length;
-            AtmosChunkWriter writer = solverChunk.BeginWrite([]);
-            writer.ChangeGasVolume(Voxel, -V / 2f);
-            gateAfter = solverChunk.HasOccupiedVolume;
-            staleCoefficient = stale[Voxel];
-            ReadOnlySpan<float> coefficients = solverChunk.PressurePerMoleKelvin;
-            coefficient = coefficients[Voxel];
+        InTick(
+            simulation,
+            chunk,
+            (_, solverChunk) =>
+            {
+                ReadOnlySpan<float> stale = solverChunk.PressurePerMoleKelvin;
+                gateBefore = solverChunk.HasOccupiedVolume;
+                ReadOnlySpan<ushort> activeAir = solverChunk.ActiveAirIndices;
+                int count = activeAir.Length;
+                AtmosChunkWriter writer = solverChunk.BeginWrite([]);
+                writer.ChangeGasVolume(Voxel, -V / 2f);
+                gateAfter = solverChunk.HasOccupiedVolume;
+                staleCoefficient = stale[Voxel];
+                ReadOnlySpan<float> coefficients = solverChunk.PressurePerMoleKelvin;
+                coefficient = coefficients[Voxel];
 
-            var heat = new double[solverChunk.VoxelCount];
-            Array.Fill(heat, 50.0);
-            writer.ApplyHeat(0, count, heat);
-            afterHeat = Pressures(solverChunk, config, coefficients);
+                var heat = new double[solverChunk.VoxelCount];
+                Array.Fill(heat, 50.0);
+                writer.ApplyHeat(0, count, heat);
+                afterHeat = Pressures(solverChunk, config, coefficients);
 
-            var deltas = new float[count];
-            Array.Fill(deltas, 0.125f);
-            writer.Apply(0, count, GasRows.Interleaved(deltas, 1, GasKey.Column), new double[count]);
-            afterApply = Pressures(solverChunk, config, coefficients);
+                var deltas = new float[count];
+                Array.Fill(deltas, 0.125f);
+                writer.Apply(0, count, GasRows.Interleaved(deltas, 1, GasKey.Column), new double[count]);
+                afterApply = Pressures(solverChunk, config, coefficients);
 
-            var moles = new float[]?[] { solverChunk.ColumnMoles(0).ToArray() };
-            var energy = new double[solverChunk.VoxelCount];
-            for (int voxel = 0; voxel < energy.Length; voxel++)
-                energy[voxel] = moles[0]![voxel] * (double)Cv * (290.0 + voxel);
+                var moles = new float[]?[] { solverChunk.ColumnMoles(0).ToArray() };
+                var energy = new double[solverChunk.VoxelCount];
+                for (int voxel = 0; voxel < energy.Length; voxel++)
+                    energy[voxel] = moles[0]![voxel] * (double)Cv * (290.0 + voxel);
 
-            writer.SetState(0, count, GasRows.Columns(moles, GasKey.Column), energy);
-            afterSetState = Pressures(solverChunk, config, coefficients);
-            writer.Complete();
-        });
+                writer.SetState(0, count, GasRows.Columns(moles, GasKey.Column), energy);
+                afterSetState = Pressures(solverChunk, config, coefficients);
+                writer.Complete();
+            });
 
         Assert.Multiple(() =>
         {
@@ -250,22 +260,25 @@ public sealed class StageGasVolumeTests
         float applied = 0f;
         var afterHeat = Array.Empty<(float Stored, float Expected)>();
 
-        InTick(simulation, chunk, (_, solverChunk) =>
-        {
-            gateBefore = solverChunk.HasOccupiedVolume;
-            int count = solverChunk.ActiveAirIndices.Length;
-            AtmosChunkWriter writer = solverChunk.BeginWrite([]);
-            applied = writer.ChangeGasVolume(Voxel, V / 2f);
-            gateAfter = solverChunk.HasOccupiedVolume;
+        InTick(
+            simulation,
+            chunk,
+            (_, solverChunk) =>
+            {
+                gateBefore = solverChunk.HasOccupiedVolume;
+                int count = solverChunk.ActiveAirIndices.Length;
+                AtmosChunkWriter writer = solverChunk.BeginWrite([]);
+                applied = writer.ChangeGasVolume(Voxel, V / 2f);
+                gateAfter = solverChunk.HasOccupiedVolume;
 
-            var heat = new double[solverChunk.VoxelCount];
-            Array.Fill(heat, 50.0);
-            writer.ApplyHeat(0, count, heat);
-            var uniform = new float[solverChunk.VoxelCount];
-            Array.Fill(uniform, config.PressurePerMoleKelvin);
-            afterHeat = Pressures(solverChunk, config, uniform);
-            writer.Complete();
-        });
+                var heat = new double[solverChunk.VoxelCount];
+                Array.Fill(heat, 50.0);
+                writer.ApplyHeat(0, count, heat);
+                var uniform = new float[solverChunk.VoxelCount];
+                Array.Fill(uniform, config.PressurePerMoleKelvin);
+                afterHeat = Pressures(solverChunk, config, uniform);
+                writer.Complete();
+            });
 
         Assert.Multiple(() =>
         {
@@ -339,22 +352,26 @@ public sealed class StageGasVolumeTests
         var thrown = new List<Type?>();
         AtmosChunkWriter kept = default;
 
-        InTick(simulation, chunk, (_, solverChunk) =>
-        {
-            AtmosChunkWriter writer = solverChunk.BeginWrite([]);
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(0, -1f)));
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(1, -1f)));
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(Voxel, float.NaN)));
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(Voxel, float.NegativeInfinity)));
-            // The first change is finite. The second gives an occupied volume of -infinity.
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(2, float.MaxValue)));
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(2, float.MaxValue)));
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(16, -1f)));
-            writer.Complete();
-            thrown.Add(ThrownBy(() => writer.ChangeGasVolume(Voxel, -1f)));
-            kept = solverChunk.BeginWrite([]);
-            kept.Complete();
-        });
+        InTick(
+            simulation,
+            chunk,
+            (_, solverChunk) =>
+            {
+                AtmosChunkWriter writer = solverChunk.BeginWrite([]);
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(0, -1f)));
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(1, -1f)));
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(Voxel, float.NaN)));
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(Voxel, float.NegativeInfinity)));
+                // The first change is finite. The second gives an occupied volume of -infinity.
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(2, float.MaxValue)));
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(2, float.MaxValue)));
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(16, -1f)));
+                writer.Complete();
+                thrown.Add(ThrownBy(() => writer.ChangeGasVolume(Voxel, -1f)));
+                kept = solverChunk.BeginWrite([]);
+                kept.Complete();
+            });
+
         thrown.Add(ThrownBy(() => kept.ChangeGasVolume(Voxel, -1f)));
 
         Assert.Multiple(() =>
@@ -369,6 +386,7 @@ public sealed class StageGasVolumeTests
                         null, typeof(ArgumentOutOfRangeException), typeof(ArgumentOutOfRangeException),
                         typeof(InvalidOperationException), typeof(InvalidOperationException)
                     }));
+
             Assert.That(simulation.GetVoxelGasVolume(chunk, Voxel), Is.EqualTo(V));
         });
     }

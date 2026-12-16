@@ -77,7 +77,7 @@ internal sealed partial class AtmosKernel
     {
         lock (StateGate)
         {
-            AtmosChunk chunk = GetChunk(position);
+            var chunk = GetChunk(position);
             T[] values = chunk.GetOrCreateField(field);
             if (field.CaptureForRollback)
                 chunk.MarkChanged();

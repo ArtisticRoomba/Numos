@@ -90,7 +90,7 @@ public static class AtmosSolverLayoutCatalog
                     { layout.Name, layout },
                 };
 
-                string[] names = [..byName.Keys];
+                string[] names = [.. byName.Keys];
                 Array.Sort(names, StringComparer.Ordinal);
                 Volatile.Write(ref _byName, byName);
                 Volatile.Write(ref _names, Array.AsReadOnly(names));
@@ -265,10 +265,11 @@ public static class AtmosSolverLayoutCatalog
     /// <exception cref="InvalidOperationException">No default layout is registered.</exception>
     internal static AtmosSolverLayout RequireDefault()
     {
-        return Default ?? throw new InvalidOperationException(
-            "No default solver layout is registered. Before you create a world, call the generated " +
-            "NumosModule.EnsureRegistered() of the assembly that registers the layouts, or pass a layout to the " +
-            "world constructor.");
+        return Default ??
+               throw new InvalidOperationException(
+                   "No default solver layout is registered. Before you create a world, call the generated " +
+                   "NumosModule.EnsureRegistered() of the assembly that registers the layouts, or pass a layout to the " +
+                   "world constructor.");
     }
 
     /// <summary>

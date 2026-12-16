@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State;
@@ -71,8 +72,10 @@ public sealed class AtmosWorldReplayArchive
     ///     Gets the names of the solver stages that a replay of this archive must have, in ordinal order.
     /// </summary>
     /// <remarks>
-    ///     The list includes each stage of <see cref="InitialCheckpoint" /> and each name in a recorded <see
-    ///     cref="SetAtmosWorldSolverLayoutOperation" />. It includes the Numos stages, which are catalog stages. A
+    ///     The list includes each stage of <see cref="InitialCheckpoint" /> and each name in a recorded
+    ///     <see
+    ///         cref="SetAtmosWorldSolverLayoutOperation" />
+    ///     . It includes the Numos stages, which are catalog stages. A
     ///     world that replays the archive must find each catalog stage in <see cref="AtmosSolverCatalog" />, and the
     ///     host must register each host stage.
     /// </remarks>
@@ -97,8 +100,10 @@ public sealed class AtmosWorldReplayArchive
     /// <remarks>
     ///     <para>
     ///         A required solver (see <see cref="RequiredSolvers" />) is listed when <see cref="AtmosSolverCatalog" />
-    ///         does not have it, or when <see cref="InitialCheckpoint" /> saved it as a <see
-    ///         cref="AtmosWorldSolverKind.Host" /> stage. A standalone host then cannot make it. The archive keeps its
+    ///         does not have it, or when <see cref="InitialCheckpoint" /> saved it as a
+    ///         <see
+    ///             cref="AtmosWorldSolverKind.Host" />
+    ///         stage. A standalone host then cannot make it. The archive keeps its
     ///         name and its <see cref="NumosSerializeAttribute" /> state. A host that registers the same solvers can
     ///         write such an archive to a file and load it again with <see cref="AtmosWorldReplayTimeline.Restore" />.
     ///     </para>
@@ -124,12 +129,12 @@ public sealed class AtmosWorldReplayArchive
         get
         {
             _hostStateFeatures ??= Array.AsReadOnly(FindUnsupportedHostState(InitialCheckpoint, Recording).ToArray());
-            var hostStages = InitialCheckpoint.Solvers
+            HashSet<string> hostStages = InitialCheckpoint.Solvers
                 .Where(static solver => solver.Kind == AtmosWorldSolverKind.Host)
                 .Select(static solver => solver.Name)
                 .ToHashSet(StringComparer.Ordinal);
 
-            var uncataloged = RequiredSolvers
+            string[] uncataloged = RequiredSolvers
                 .Where(name => hostStages.Contains(name) || !AtmosSolverCatalog.TryGet(name, out _))
                 .Select(name => hostStages.Contains(name)
                     ? $"host world solver '{name}' (registered with Register)"
@@ -226,7 +231,7 @@ public sealed class AtmosWorldReplayArchive
         foreach (var simulation in checkpoint.Simulations)
         foreach (var chunk in simulation.Checkpoint.Chunks)
         {
-            var arrays = chunk.SolverArrays;
+            IReadOnlyList<AtmosSolverArraySnapshot> arrays = chunk.SolverArrays;
             for (int index = 0; index < arrays.Count; index++)
             {
                 var array = arrays[index];

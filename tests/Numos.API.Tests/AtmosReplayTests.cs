@@ -1,11 +1,11 @@
-using Numos.Solvers.Transport;
-using System.Numerics;
 using System.Collections.Concurrent;
+using System.Numerics;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -81,7 +81,10 @@ public sealed class AtmosReplayTests
             if (tick == 6) simulation.WakeChunk(second);
             if (tick == 8) simulation.SetChunkBoundaryClassification(first, VoxelClassification.RoomSolid);
             if (tick == 10) simulation.SetVoxelClassification(first, 3, 1, 0, VoxelClassification.RoomUnassigned);
-            if (tick == 12) world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.3f }));
+            if (tick == 12)
+                world.SetAtmosConfig(
+                    new AtmosConfig(world.Config).WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.3f }));
+
             if (tick == 14) simulation.UnregisterChunk(second);
             if (tick == 16) second = simulation.CreateAndRegisterChunk(Int3.PosX);
             world.Tick();
@@ -122,6 +125,7 @@ public sealed class AtmosReplayTests
         world.StartRecording();
         var hashes = new List<AtmosWorldStateHash>();
         var canisters = new List<GasMixtureSnapshot>();
+
         void Observe()
         {
             hashes.Add(world.ComputeStateHash());
@@ -446,7 +450,7 @@ public sealed class AtmosReplayTests
         var grid = simulation.CaptureCheckpoint();
         world.Tick();
         world.Solvers.SetEnabled(NumosStages.EulerFlow, false);
-        world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.4f }));
+        world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.4f }));
         simulation.SetVoxelTemperature(chunk, 0, 400f);
 
         simulation.RestoreCheckpoint(grid);

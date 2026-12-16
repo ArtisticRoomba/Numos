@@ -96,7 +96,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         }
 
         // A missing or non-constant name is already a compiler error.
-        AttributeData attribute = context.Attributes[0];
+        var attribute = context.Attributes[0];
         if (attribute.ConstructorArguments.Length != 1 ||
             attribute.ConstructorArguments[0].Kind == TypedConstantKind.Error)
         {
@@ -104,24 +104,24 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         }
 
         var syntax = (TypeDeclarationSyntax)context.TargetNode;
-        Compilation compilation = context.SemanticModel.Compilation;
+        var compilation = context.SemanticModel.Compilation;
         var diagnostics = new List<DiagnosticInfo>();
         string displayName = type.ToDisplayString();
 
-        LocationInfo? location = LocationInfo.From(syntax.Identifier.GetLocation());
-        LocationInfo? attributeLocation =
+        var location = LocationInfo.From(syntax.Identifier.GetLocation());
+        var attributeLocation =
             LocationInfo.From(attribute.ApplicationSyntaxReference?.GetSyntax(cancellationToken)) ?? location;
 
         CheckShape(type, syntax, displayName, location, diagnostics);
 
-        INamedTypeSymbol? worldSolver = compilation.GetTypeByMetadataName(WorldSolverMetadataName);
+        var worldSolver = compilation.GetTypeByMetadataName(WorldSolverMetadataName);
         if (worldSolver is not null && !type.AllInterfaces.Contains(worldSolver, SymbolEqualityComparer.Default))
             diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.NotWorldSolver, location, displayName));
 
         if (!type.IsAbstract && !type.IsStatic && !type.HasAccessibleParameterlessConstructor())
             diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.NoConstructor, location, displayName));
 
-        INamedTypeSymbol? definition = compilation.GetTypeByMetadataName(DefinitionMetadataName);
+        var definition = compilation.GetTypeByMetadataName(DefinitionMetadataName);
         if (!type.GetMembers(DescriptorName).IsEmpty ||
             type.Interfaces.Any(candidate =>
                 SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, definition)))
@@ -140,7 +140,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         int neighbors = NeighborsNone;
         string? description = null;
         string? sharesIntervalWith = null;
-        EquatableArray<string> configurations = EquatableArray<string>.Empty;
+        var configurations = EquatableArray<string>.Empty;
         foreach (KeyValuePair<string, TypedConstant> argument in attribute.NamedArguments)
         {
             object? value = argument.Value.Kind == TypedConstantKind.Array ? null : argument.Value.Value;
@@ -190,7 +190,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
                     "sets Neighbors to " + neighbors + ", which is not an AtmosSolverNeighbors value"));
         }
 
-        AtmosSolverNeighborsModel? selection = FindSelector(
+        var selection = FindSelector(
             type,
             compilation,
             neighbors != NeighborsNone,
@@ -228,8 +228,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         {
             if (string.IsNullOrWhiteSpace(configuration))
             {
-                Invalid(
-                    "lists a blank key in Configurations; remove it or name the solver configuration key the stage reads");
+                Invalid("lists a blank key in Configurations; remove it or name the solver configuration key the stage reads");
             }
             else if (!seen.Add(configuration))
             {
@@ -245,8 +244,10 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         else if (sharesIntervalWith is not null && string.Equals(sharesIntervalWith, name, StringComparison.Ordinal))
             Invalid("names its own stage '" + name + "' in SharesIntervalWith; name the stage that hands data to this one");
 
-        void Invalid(string problem) =>
+        void Invalid(string problem)
+        {
             diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.InvalidMetadata, location, displayName, problem));
+        }
     }
 
     private static void CheckShape(
@@ -263,7 +264,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
 
         bool fileLocal = false;
         bool hidden = false;
-        foreach ((INamedTypeSymbol containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
+        foreach ((var containing, bool isPartial) in PartialSyntax.GetContainingChain(type, syntax))
         {
             if (!isPartial)
             {
@@ -291,8 +292,10 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         if (hidden)
             Invalid("is private or protected, or nested in such a type");
 
-        void Invalid(string problem) =>
+        void Invalid(string problem)
+        {
             diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.InvalidShape, location, displayName, problem));
+        }
     }
 
     private static void CheckRate(
@@ -310,8 +313,10 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         else if (runsPerSecond == 0 && interval == 0)
             diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.NoRate, location, displayName));
 
-        void Invalid(string problem) =>
+        void Invalid(string problem)
+        {
             diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.InvalidRate, location, displayName, problem));
+        }
     }
 
     /// <summary>
@@ -322,22 +327,22 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         INamedTypeSymbol type, Compilation compilation, bool neighborsSet,
         List<DiagnosticInfo> diagnostics, CancellationToken cancellationToken)
     {
-        INamedTypeSymbol? selectorAttribute = compilation.GetTypeByMetadataName(SelectorMetadataName);
+        var selectorAttribute = compilation.GetTypeByMetadataName(SelectorMetadataName);
         if (selectorAttribute is null)
             return null;
 
-        INamedTypeSymbol? linkInfo = compilation.GetTypeByMetadataName(LinkInfoMetadataName);
+        var linkInfo = compilation.GetTypeByMetadataName(LinkInfoMetadataName);
         AtmosSolverNeighborsModel? selection = null;
         bool failed = false;
         int count = 0;
-        foreach (ISymbol member in type.GetMembers())
+        foreach (var member in type.GetMembers())
         {
             if (member is not IMethodSymbol method || method.FindAttribute(selectorAttribute) is not { } attribute)
                 continue;
 
             count++;
             string display = type.ToDisplayString() + "." + method.Name;
-            LocationInfo? location = LocationInfo.From(method.Locations.FirstOrDefault());
+            var location = LocationInfo.From(method.Locations.FirstOrDefault());
 
             int before = diagnostics.Count;
             if (!IsSelectorSignature(method, linkInfo))
@@ -368,13 +373,14 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
 
             selection = new AtmosSolverNeighborsModel(
                 key,
-                attribute.TryGetNamed("IncludeCartesian", out TypedConstant includeCartesian) &&
+                attribute.TryGetNamed("IncludeCartesian", out var includeCartesian) &&
                 includeCartesian.Value is true,
                 type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "." + CodeWriter.Escape(method.Name));
 
-            void Invalid(string problem, LocationInfo? at = null) =>
-                diagnostics.Add(
-                    DiagnosticInfo.Create(AtmosSolverDiagnostics.InvalidSelection, at ?? location, display, problem));
+            void Invalid(string problem, LocationInfo? at = null)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(AtmosSolverDiagnostics.InvalidSelection, at ?? location, display, problem));
+            }
         }
 
         return failed ? null : selection;
@@ -390,7 +396,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
                    ReturnsByRefReadonly: false,
                    TypeParameters.Length: 0,
                    Parameters.Length: 1,
-                   ReturnType.SpecialType: SpecialType.System_Boolean,
+                   ReturnType.SpecialType: SpecialType.System_Boolean
                } &&
                method.Parameters[0].RefKind == RefKind.None &&
                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, linkInfo);
@@ -403,7 +409,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
             NeighborsCartesian => new AtmosSolverNeighborsModel(name + "#cartesian", true, "static _ => false"),
             NeighborsExplicitLinks => new AtmosSolverNeighborsModel(name + "#explicitlinks", false, "static _ => true"),
             NeighborsAll => new AtmosSolverNeighborsModel(name + "#all", true, "static _ => true"),
-            _ => null,
+            _ => null
         };
     }
 
@@ -417,12 +423,12 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
     /// </remarks>
     private static bool HidesInheritedDescriptor(INamedTypeSymbol type)
     {
-        for (INamedTypeSymbol? current = type.BaseType; current is not null; current = current.BaseType)
+        for (var current = type.BaseType; current is not null; current = current.BaseType)
         {
             if (!current.DeclaringSyntaxReferences.IsDefaultOrEmpty && current.HasAttribute(AttributeMetadataName))
                 return true;
 
-            foreach (ISymbol member in current.GetMembers(DescriptorName))
+            foreach (var member in current.GetMembers(DescriptorName))
             {
                 if (member.IsVisibleFromDerived(type))
                     return true;
@@ -437,7 +443,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
         if (context.TargetSymbol is not IMethodSymbol method)
             return EquatableArray<DiagnosticInfo>.Empty;
 
-        LocationInfo? location = LocationInfo.From(method.Locations.FirstOrDefault());
+        var location = LocationInfo.From(method.Locations.FirstOrDefault());
         if (method.MethodKind == MethodKind.LocalFunction)
         {
             return new[]
@@ -446,11 +452,11 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
                     AtmosSolverDiagnostics.InvalidSelection,
                     location,
                     method.Name,
-                    "is a local function; declare it as a static method of the [AtmosSolver] class"),
+                    "is a local function; declare it as a static method of the [AtmosSolver] class")
             }.ToEquatableArray();
         }
 
-        INamedTypeSymbol? type = method.ContainingType;
+        var type = method.ContainingType;
         if (type is null)
             return EquatableArray<DiagnosticInfo>.Empty;
 
@@ -463,7 +469,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
                 AtmosSolverDiagnostics.SelectorWithoutSolver,
                 location,
                 type.ToDisplayString() + "." + method.Name,
-                type.ToDisplayString()),
+                type.ToDisplayString())
         }.ToEquatableArray();
     }
 
@@ -489,7 +495,7 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
             if (members.Length < 2)
                 continue;
 
-            foreach (AtmosSolverDeclaration declaration in members)
+            foreach (var declaration in members)
             {
                 duplicates.Add(declaration);
                 string others = string.Join(
@@ -509,10 +515,10 @@ public sealed class AtmosSolverGenerator : IIncrementalGenerator
 
         var types = new List<AtmosSolverModel>();
         var registrations = new List<string>();
-        foreach (AtmosSolverDeclaration declaration in ordered)
+        foreach (var declaration in ordered)
         {
             bool hasErrors = false;
-            foreach (DiagnosticInfo diagnostic in declaration.Diagnostics)
+            foreach (var diagnostic in declaration.Diagnostics)
             {
                 diagnostics.Add(diagnostic);
                 hasErrors |= diagnostic.Descriptor.DefaultSeverity == DiagnosticSeverity.Error;

@@ -13,7 +13,9 @@ namespace Numos.CoreSim.Replay;
 ///     generated module initializers registered.
 /// </remarks>
 internal sealed class ReplayReader(
-    Stream input, SolverConfigurationTypes solverConfigurations, GasComponentTypes gasComponents)
+    Stream input,
+    SolverConfigurationTypes solverConfigurations,
+    GasComponentTypes gasComponents)
     : BinaryReader(input, AtmosReplayCodec.Utf8, true)
 {
     /// <summary>

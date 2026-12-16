@@ -106,6 +106,18 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
 {
     private const string Codecs = "global::Numos.CoreSim.State.Advanced.StateCodecs.";
 
+    // Only a type that is restored in place takes these. A value built from data would hand them out mutable.
+    private const string MutableListType = "System.Collections.Generic.List`1";
+    private const string MutableSetType = "System.Collections.Generic.HashSet`1";
+    private const string SortedSetType = "System.Collections.Generic.SortedSet`1";
+    private const string SortedDictionaryType = "System.Collections.Generic.SortedDictionary`2";
+
+    private const string ListName = "global::System.Collections.Generic.List";
+    private const string HashSetName = "global::System.Collections.Generic.HashSet";
+    private const string SortedSetName = "global::System.Collections.Generic.SortedSet";
+    private const string DictionaryName = "global::System.Collections.Generic.Dictionary";
+    private const string SortedDictionaryName = "global::System.Collections.Generic.SortedDictionary";
+
     private static readonly SymbolDisplayFormat UnboundFormat =
         SymbolDisplayFormat.FullyQualifiedFormat.WithGenericsOptions(SymbolDisplayGenericsOptions.None);
 
@@ -128,18 +140,6 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         "System.Collections.Frozen.FrozenDictionary`2",
     };
 
-    // Only a type that is restored in place takes these. A value built from data would hand them out mutable.
-    private const string MutableListType = "System.Collections.Generic.List`1";
-    private const string MutableSetType = "System.Collections.Generic.HashSet`1";
-    private const string SortedSetType = "System.Collections.Generic.SortedSet`1";
-    private const string SortedDictionaryType = "System.Collections.Generic.SortedDictionary`2";
-
-    private const string ListName = "global::System.Collections.Generic.List";
-    private const string HashSetName = "global::System.Collections.Generic.HashSet";
-    private const string SortedSetName = "global::System.Collections.Generic.SortedSet";
-    private const string DictionaryName = "global::System.Collections.Generic.Dictionary";
-    private const string SortedDictionaryName = "global::System.Collections.Generic.SortedDictionary";
-
     private static readonly HashSet<string> ParameterContainerTypes = new(StringComparer.Ordinal)
     {
         "System.Collections.Generic.IEnumerable`1",
@@ -150,6 +150,134 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         "System.Collections.Generic.ISet`1",
         "System.Collections.Generic.HashSet`1",
         "System.Collections.Generic.IDictionary`2",
+    };
+
+    /// <summary>
+    ///     Gets how a restore in place can reuse the instance a member already holds. The answer looks through a
+    ///     nullable reference.
+    /// </summary>
+    public StateRefill Refill
+    {
+        get
+        {
+            StateShape shape = Kind == StateShapeKind.NullableReference ? Arguments[0] : this;
+            return shape switch
+            {
+                { Kind: StateShapeKind.Array } => StateRefill.Array,
+                { Kind: StateShapeKind.List, Name: ListName } => StateRefill.List,
+                { Kind: StateShapeKind.Set, Name: HashSetName or SortedSetName } => StateRefill.Set,
+                { Kind: StateShapeKind.Dictionary, Name: DictionaryName or SortedDictionaryName } =>
+                    StateRefill.Dictionary,
+                _ => StateRefill.None,
+            };
+        }
+    }
+
+    /// <summary>
+    ///     Gets the alias name of an unresolved quantity alias, or of the value inside a nullable one, or null.
+    /// </summary>
+    /// <remarks>
+    ///     Read it before <see cref="Resolve" />, which replaces the alias with its storage primitive.
+    /// </remarks>
+    public string? AliasName => Kind switch
+    {
+        StateShapeKind.Alias => Name,
+        StateShapeKind.NullableValue when Arguments[0].Kind == StateShapeKind.Alias => Arguments[0].Name,
+        _ => null,
+    };
+
+    /// <summary>
+    ///     Gets whether a member descriptor can write this shape from a parsed tool value: a primitive, a string, an
+    ///     enum, or a nullable form of one.
+    /// </summary>
+    public bool IsToolScalar => Kind switch
+    {
+        StateShapeKind.Primitive or StateShapeKind.String or StateShapeKind.Enum => true,
+        StateShapeKind.NullableValue or StateShapeKind.NullableReference => Arguments[0].Kind is StateShapeKind.Primitive
+            or StateShapeKind.String
+            or StateShapeKind.Enum,
+        _ => false,
+    };
+
+    /// <summary>
+    ///     Gets the type this shape stands for in a form <c>typeof</c> accepts: <see cref="TypeExpression" /> without
+    ///     nullable reference annotations.
+    /// </summary>
+    public string RuntimeTypeExpression => Kind switch
+    {
+        StateShapeKind.NullableReference => Arguments[0].RuntimeTypeExpression,
+        StateShapeKind.NullableValue => Arguments[0].RuntimeTypeExpression + "?",
+        StateShapeKind.Array => Arguments[0].RuntimeTypeExpression + "[]",
+        StateShapeKind.List or StateShapeKind.Set or StateShapeKind.Dictionary or StateShapeKind.Container =>
+            Name + "<" + string.Join(", ", Arguments.Select(static argument => argument.RuntimeTypeExpression)) + ">",
+        _ => TypeExpression,
+    };
+
+    /// <summary>
+    ///     Gets the C# type this shape stands for, with aliases spelled as their storage primitive.
+    /// </summary>
+    public string TypeExpression => Kind switch
+    {
+        StateShapeKind.Primitive => QuantityAliasCatalog.PrimitiveKeywords[Name],
+        StateShapeKind.String => "string",
+        StateShapeKind.Int3 => "global::Numos.Maths.Int3",
+        StateShapeKind.Gas => "global::Numos.CoreSim.GasProperties",
+        StateShapeKind.GasRegistry => "global::Numos.CoreSim.GasRegistry",
+        StateShapeKind.Bytes => "global::System.ReadOnlyMemory<byte>",
+        StateShapeKind.Enum or StateShapeKind.State or StateShapeKind.Custom => Name,
+        StateShapeKind.Array => Arguments[0].TypeExpression + "[]",
+        StateShapeKind.NullableReference or StateShapeKind.NullableValue => Arguments[0].TypeExpression + "?",
+        _ => Name + "<" + string.Join(", ", Arguments.Select(static argument => argument.TypeExpression)) + ">",
+    };
+
+    /// <summary>
+    ///     Gets the <c>StateCodecs</c> type that writes, compares, and orders this shape.
+    /// </summary>
+    public string CodecExpression => Kind switch
+    {
+        StateShapeKind.Primitive => Codecs + Name,
+        StateShapeKind.String => Codecs + "String",
+        StateShapeKind.Int3 => Codecs + "Int3",
+        StateShapeKind.Gas => Codecs + "Gas",
+        StateShapeKind.Custom => Codec,
+        StateShapeKind.GasRegistry => Codecs + "GasRegistry",
+        StateShapeKind.Bytes => Codecs + "Bytes",
+        StateShapeKind.Enum => Codecs +
+                               "Enum<" +
+                               Name +
+                               ", " +
+                               Arguments[0].TypeExpression +
+                               ", " +
+                               Arguments[0].CodecExpression +
+                               ">",
+        StateShapeKind.State => Codecs + "State<" + Name + ">",
+        // Primitive elements other than bool, and enum elements, use the block path. It writes the same bytes as the
+        // per-element one, because an enum writes its underlying value.
+        StateShapeKind.List or StateShapeKind.Array when Arguments[0].IsBlockElement => Generic("UnmanagedList", Arguments[0]),
+        StateShapeKind.List or StateShapeKind.Array => Generic("List", Arguments[0]),
+        StateShapeKind.Set => Generic("Set", Arguments[0]),
+        StateShapeKind.Dictionary => Generic("Dictionary", Arguments[0], Arguments[1]),
+        StateShapeKind.NullableReference => Codecs +
+                                            "Nullable<" +
+                                            Arguments[0].TypeExpression +
+                                            ", " +
+                                            Arguments[0].CodecExpression +
+                                            ">",
+        StateShapeKind.NullableValue => Codecs +
+                                        "NullableValue<" +
+                                        Arguments[0].TypeExpression +
+                                        ", " +
+                                        Arguments[0].CodecExpression +
+                                        ">",
+        _ => throw new InvalidOperationException("No codec for " + Kind + " '" + Name + "'."),
+    };
+
+    // Booleans stay on the per-element path, so the written byte is always 0 or 1.
+    private bool IsBlockElement => Kind switch
+    {
+        StateShapeKind.Primitive => Name != "Boolean",
+        StateShapeKind.Enum => Arguments[0].IsBlockElement,
+        _ => false,
     };
 
     private static StateShape Leaf(StateShapeKind kind, string name) => new(kind, name, EquatableArray<StateShape>.Empty);
@@ -226,22 +354,24 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
 
         if (ListTypes.Contains(metadataName) || (mutableCollections && metadataName == MutableListType))
         {
-            return Of(
-                StateShapeKind.List, named.ToDisplayString(UnboundFormat), From(named.TypeArguments[0], mutableCollections));
+            return Of(StateShapeKind.List, named.ToDisplayString(UnboundFormat), From(named.TypeArguments[0], mutableCollections));
         }
 
         if (SetTypes.Contains(metadataName) ||
             (mutableCollections && metadataName is MutableSetType or SortedSetType))
         {
-            return Of(
-                StateShapeKind.Set, named.ToDisplayString(UnboundFormat), From(named.TypeArguments[0], mutableCollections));
+            return Of(StateShapeKind.Set, named.ToDisplayString(UnboundFormat), From(named.TypeArguments[0], mutableCollections));
         }
 
         if (DictionaryTypes.Contains(metadataName) || (mutableCollections && metadataName == SortedDictionaryType))
         {
             StateShape key = From(named.TypeArguments[0], mutableCollections);
-            return key.Kind is StateShapeKind.Primitive or StateShapeKind.String or StateShapeKind.Gas
-                or StateShapeKind.Enum or StateShapeKind.Int3 or StateShapeKind.Alias
+            return key.Kind is StateShapeKind.Primitive
+                or StateShapeKind.String
+                or StateShapeKind.Gas
+                or StateShapeKind.Enum
+                or StateShapeKind.Int3
+                or StateShapeKind.Alias
                 ? Of(
                     StateShapeKind.Dictionary,
                     named.ToDisplayString(UnboundFormat),
@@ -266,7 +396,10 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
             return From(type);
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Of(StateShapeKind.NullableReference, "", FromParameter(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)));
+            return Of(
+                StateShapeKind.NullableReference,
+                "",
+                FromParameter(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated)));
 
         if (type is INamedTypeSymbol { IsGenericType: true } named &&
             ParameterContainerTypes.Contains(PartialTypeModel.GetMetadataName(named.OriginalDefinition)))
@@ -306,27 +439,6 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         return codec is not null
             ? new StateShape(StateShapeKind.Custom, FullName(memberType), EquatableArray<StateShape>.Empty, FullName(codec))
             : From(memberType, mutableCollections);
-    }
-
-    /// <summary>
-    ///     Gets how a restore in place can reuse the instance a member already holds. The answer looks through a
-    ///     nullable reference.
-    /// </summary>
-    public StateRefill Refill
-    {
-        get
-        {
-            StateShape shape = Kind == StateShapeKind.NullableReference ? Arguments[0] : this;
-            return shape switch
-            {
-                { Kind: StateShapeKind.Array } => StateRefill.Array,
-                { Kind: StateShapeKind.List, Name: ListName } => StateRefill.List,
-                { Kind: StateShapeKind.Set, Name: HashSetName or SortedSetName } => StateRefill.Set,
-                { Kind: StateShapeKind.Dictionary, Name: DictionaryName or SortedDictionaryName } =>
-                    StateRefill.Dictionary,
-                _ => StateRefill.None,
-            };
-        }
     }
 
     /// <summary>
@@ -380,8 +492,10 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
             StateShapeKind.Array => Arguments[0].DescribeDeclared() + "[]",
             StateShapeKind.NullableReference or StateShapeKind.NullableValue => Arguments[0].DescribeDeclared() + "?",
             StateShapeKind.List or StateShapeKind.Set or StateShapeKind.Dictionary =>
-                Name.Replace("global::", "") + "<" +
-                string.Join(", ", Arguments.Select(static argument => argument.DescribeDeclared())) + ">",
+                Name.Replace("global::", "") +
+                "<" +
+                string.Join(", ", Arguments.Select(static argument => argument.DescribeDeclared())) +
+                ">",
             StateShapeKind.Unsupported => Name,
             _ => TypeExpression.Replace("global::", ""),
         };
@@ -404,101 +518,13 @@ internal sealed record StateShape(StateShapeKind Kind, string Name, EquatableArr
         return null;
     }
 
-    /// <summary>
-    ///     Gets the alias name of an unresolved quantity alias, or of the value inside a nullable one, or null.
-    /// </summary>
-    /// <remarks>
-    ///     Read it before <see cref="Resolve" />, which replaces the alias with its storage primitive.
-    /// </remarks>
-    public string? AliasName => Kind switch
-    {
-        StateShapeKind.Alias => Name,
-        StateShapeKind.NullableValue when Arguments[0].Kind == StateShapeKind.Alias => Arguments[0].Name,
-        _ => null,
-    };
-
-    /// <summary>
-    ///     Gets whether a member descriptor can write this shape from a parsed tool value: a primitive, a string, an
-    ///     enum, or a nullable form of one.
-    /// </summary>
-    public bool IsToolScalar => Kind switch
-    {
-        StateShapeKind.Primitive or StateShapeKind.String or StateShapeKind.Enum => true,
-        StateShapeKind.NullableValue or StateShapeKind.NullableReference => Arguments[0].Kind is StateShapeKind.Primitive
-            or StateShapeKind.String or StateShapeKind.Enum,
-        _ => false,
-    };
-
-    /// <summary>
-    ///     Gets the type this shape stands for in a form <c>typeof</c> accepts: <see cref="TypeExpression" /> without
-    ///     nullable reference annotations.
-    /// </summary>
-    public string RuntimeTypeExpression => Kind switch
-    {
-        StateShapeKind.NullableReference => Arguments[0].RuntimeTypeExpression,
-        StateShapeKind.NullableValue => Arguments[0].RuntimeTypeExpression + "?",
-        StateShapeKind.Array => Arguments[0].RuntimeTypeExpression + "[]",
-        StateShapeKind.List or StateShapeKind.Set or StateShapeKind.Dictionary or StateShapeKind.Container =>
-            Name + "<" + string.Join(", ", Arguments.Select(static argument => argument.RuntimeTypeExpression)) + ">",
-        _ => TypeExpression,
-    };
-
-    /// <summary>
-    ///     Gets the C# type this shape stands for, with aliases spelled as their storage primitive.
-    /// </summary>
-    public string TypeExpression => Kind switch
-    {
-        StateShapeKind.Primitive => QuantityAliasCatalog.PrimitiveKeywords[Name],
-        StateShapeKind.String => "string",
-        StateShapeKind.Int3 => "global::Numos.Maths.Int3",
-        StateShapeKind.Gas => "global::Numos.CoreSim.GasProperties",
-        StateShapeKind.GasRegistry => "global::Numos.CoreSim.GasRegistry",
-        StateShapeKind.Bytes => "global::System.ReadOnlyMemory<byte>",
-        StateShapeKind.Enum or StateShapeKind.State or StateShapeKind.Custom => Name,
-        StateShapeKind.Array => Arguments[0].TypeExpression + "[]",
-        StateShapeKind.NullableReference or StateShapeKind.NullableValue => Arguments[0].TypeExpression + "?",
-        _ => Name + "<" + string.Join(", ", Arguments.Select(static argument => argument.TypeExpression)) + ">",
-    };
-
-    /// <summary>
-    ///     Gets the <c>StateCodecs</c> type that writes, compares, and orders this shape.
-    /// </summary>
-    public string CodecExpression => Kind switch
-    {
-        StateShapeKind.Primitive => Codecs + Name,
-        StateShapeKind.String => Codecs + "String",
-        StateShapeKind.Int3 => Codecs + "Int3",
-        StateShapeKind.Gas => Codecs + "Gas",
-        StateShapeKind.Custom => Codec,
-        StateShapeKind.GasRegistry => Codecs + "GasRegistry",
-        StateShapeKind.Bytes => Codecs + "Bytes",
-        StateShapeKind.Enum => Codecs + "Enum<" + Name + ", " + Arguments[0].TypeExpression + ", " +
-                               Arguments[0].CodecExpression + ">",
-        StateShapeKind.State => Codecs + "State<" + Name + ">",
-        // Primitive elements other than bool, and enum elements, use the block path. It writes the same bytes as the
-        // per-element one, because an enum writes its underlying value.
-        StateShapeKind.List or StateShapeKind.Array when Arguments[0].IsBlockElement => Generic("UnmanagedList", Arguments[0]),
-        StateShapeKind.List or StateShapeKind.Array => Generic("List", Arguments[0]),
-        StateShapeKind.Set => Generic("Set", Arguments[0]),
-        StateShapeKind.Dictionary => Generic("Dictionary", Arguments[0], Arguments[1]),
-        StateShapeKind.NullableReference => Codecs + "Nullable<" + Arguments[0].TypeExpression + ", " +
-                                            Arguments[0].CodecExpression + ">",
-        StateShapeKind.NullableValue => Codecs + "NullableValue<" + Arguments[0].TypeExpression + ", " +
-                                        Arguments[0].CodecExpression + ">",
-        _ => throw new InvalidOperationException("No codec for " + Kind + " '" + Name + "'."),
-    };
-
-    // Booleans stay on the per-element path, so the written byte is always 0 or 1.
-    private bool IsBlockElement => Kind switch
-    {
-        StateShapeKind.Primitive => Name != "Boolean",
-        StateShapeKind.Enum => Arguments[0].IsBlockElement,
-        _ => false,
-    };
-
     private string Generic(string codec, params StateShape[] elements)
     {
-        return Codecs + codec + "<" + TypeExpression + ", " +
+        return Codecs +
+               codec +
+               "<" +
+               TypeExpression +
+               ", " +
                string.Join(", ", elements.Select(static element => element.TypeExpression + ", " + element.CodecExpression)) +
                ">";
     }

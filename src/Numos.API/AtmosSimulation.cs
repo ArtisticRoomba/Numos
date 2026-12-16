@@ -48,8 +48,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     <paramref name="layout" /> is <see langword="null" /> and no assembly registered a default layout, because
-    ///     its generated <c>NumosModule.EnsureRegistered()</c> did not run. Or a stage of the layout has no <see
-    ///     cref="AtmosSolverCatalog" /> entry.
+    ///     its generated <c>NumosModule.EnsureRegistered()</c> did not run. Or a stage of the layout has no
+    ///     <see
+    ///         cref="AtmosSolverCatalog" />
+    ///     entry.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -88,8 +90,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </exception>
     /// <exception cref="InvalidOperationException">
     ///     <paramref name="layout" /> is <see langword="null" /> and no assembly registered a default layout, because
-    ///     its generated <c>NumosModule.EnsureRegistered()</c> did not run. Or a stage of the layout has no <see
-    ///     cref="AtmosSolverCatalog" /> entry.
+    ///     its generated <c>NumosModule.EnsureRegistered()</c> did not run. Or a stage of the layout has no
+    ///     <see
+    ///         cref="AtmosSolverCatalog" />
+    ///     entry.
     /// </exception>
     /// <exception cref="InvalidDataException">
     ///     The constructor state of a stage holds the name of a gas that is not in the gas registry of the world.
@@ -313,7 +317,7 @@ public sealed partial class AtmosSimulation : IDisposable
         // The world gate comes first, as on every path that takes both. Unregistering takes it, and a voxel mixture
         // operation takes the world's mixture gate before this simulation's gate.
         lock (World.Gate)
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             if (_disposed)
                 return;
@@ -413,7 +417,7 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </summary>
     internal void DisposeFromWorld()
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             if (_disposed)
                 return;
@@ -706,8 +710,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </summary>
     /// <remarks>
     ///     A <see langword="true" /> result is a consistent snapshot of the returned version. Give a default known
-    ///     version when you add more fields to a cached snapshot. The version also includes the rollback <see
-    ///     cref="ChunkField{T}" /> storage that <see cref="AtmosChunkSnapshotFields.SolverArrays" /> copies.
+    ///     version when you add more fields to a cached snapshot. The version also includes the rollback
+    ///     <see
+    ///         cref="ChunkField{T}" />
+    ///     storage that <see cref="AtmosChunkSnapshotFields.SolverArrays" /> copies.
     /// </remarks>
     /// <param name="chunk">A handle identifying the chunk to inspect.</param>
     /// <param name="knownVersion">The version held by the caller, or <see langword="default" /> for no version.</param>
@@ -780,7 +786,8 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     <see cref="GasDisplacement.Displace" /> pushes it into the voxels around the edit.
     /// </param>
     /// <remarks>
-    ///     Chunks wake as for <see cref="SetChunkClassification(AtmosChunkHandle, VoxelClassification)" />, and each chunk that receives
+    ///     Chunks wake as for <see cref="SetChunkClassification(AtmosChunkHandle, VoxelClassification)" />, and each chunk
+    ///     that receives
     ///     gas also wakes. A full chunk that becomes solid pushes its gas into the neighbor chunks, through the faces on
     ///     the chunk edge.
     /// </remarks>
@@ -898,8 +905,10 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     <see cref="SetChunkClassification(AtmosChunkHandle, VoxelClassification, GasDisplacement)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="displacement" /> is not a <see
-    ///     cref="GasDisplacement" /> value.
+    ///     <paramref name="localVoxelIndex" /> is not in the chunk, or <paramref name="displacement" /> is not a
+    ///     <see
+    ///         cref="GasDisplacement" />
+    ///     value.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -959,8 +968,10 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     <see cref="SetVoxelClassification(AtmosChunkHandle, ushort, VoxelClassification, GasDisplacement)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is not in the chunk, or <paramref name="displacement" /> is not a <see
-    ///     cref="GasDisplacement" /> value.
+    ///     A local coordinate is not in the chunk, or <paramref name="displacement" /> is not a
+    ///     <see
+    ///         cref="GasDisplacement" />
+    ///     value.
     /// </exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -993,8 +1004,10 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         Use this overload when you close more than one voxel at the same time with <see
-    ///         cref="GasDisplacement.Displace" />, such as a door that is more than one voxel wide. Numos collects
+    ///         Use this overload when you close more than one voxel at the same time with
+    ///         <see
+    ///             cref="GasDisplacement.Displace" />
+    ///         , such as a door that is more than one voxel wide. Numos collects
     ///         the gas of all of the set before it changes a voxel, so no voxel of the set receives gas. If you
     ///         make one call for each voxel, a call can push the gas of a voxel into a neighbor that a later call
     ///         closes. And when the earlier calls closed all open neighbors of a voxel, Numos deletes the gas of
@@ -1011,8 +1024,8 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     A voxel refers to a different simulation, or the voxels are in more than 1,000,000 chunks.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A voxel index is not in its chunk, or <paramref name="displacement" /> is not a <see cref="GasDisplacement"
-    ///     /> value.
+    ///     A voxel index is not in its chunk, or <paramref name="displacement" /> is not a <see cref="GasDisplacement" />
+    ///     value.
     /// </exception>
     /// <exception cref="KeyNotFoundException">A voxel refers to a chunk that is not registered.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -1057,8 +1070,10 @@ public sealed partial class AtmosSimulation : IDisposable
     ///         neighbor.
     ///     </para>
     ///     <para>
-    ///         Only air voxels have a mask. When a voxel becomes solid or void, Numos sets its mask to <see
-    ///         cref="VoxelFaces.None" />, so send the mask again when the voxel becomes air again.
+    ///         Only air voxels have a mask. When a voxel becomes solid or void, Numos sets its mask to
+    ///         <see
+    ///             cref="VoxelFaces.None" />
+    ///         , so send the mask again when the voxel becomes air again.
     ///     </para>
     ///     <para>
     ///         A change wakes the chunk. It also wakes the sleeping neighbor chunk across each changed face that is
@@ -1091,8 +1106,10 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     This overload does the same as <see cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is not in the chunk, or <paramref name="faces" /> sets a bit that is not in <see
-    ///     cref="VoxelFaces.All" />.
+    ///     A local coordinate is not in the chunk, or <paramref name="faces" /> sets a bit that is not in
+    ///     <see
+    ///         cref="VoxelFaces.All" />
+    ///     .
     /// </exception>
     /// <exception cref="InvalidOperationException">The voxel is solid or void.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -1136,10 +1153,14 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </param>
     /// <remarks>
     ///     <para>
-    ///         The value applies to all six faces of the voxel. For each face, <see
-    ///         cref="VoxelPermeability.FaceFactor" /> calculates one value from the values of the two voxels, and
-    ///         <see cref="GetFaceFactor" /> returns the result. To seal a voxel, set its blocked faces with <see
-    ///         cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />.
+    ///         The value applies to all six faces of the voxel. For each face,
+    ///         <see
+    ///             cref="VoxelPermeability.FaceFactor" />
+    ///         calculates one value from the values of the two voxels, and
+    ///         <see cref="GetFaceFactor" /> returns the result. To seal a voxel, set its blocked faces with
+    ///         <see
+    ///             cref="SetVoxelBlockedFaces(AtmosChunkHandle, ushort, VoxelFaces)" />
+    ///         .
     ///     </para>
     ///     <para>
     ///         Only air voxels have a permeability. When a voxel becomes solid or void, Numos sets its permeability
@@ -1176,8 +1197,10 @@ public sealed partial class AtmosSimulation : IDisposable
     ///     This overload does the same as <see cref="SetVoxelPermeability(AtmosChunkHandle, ushort, float)" />.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
-    ///     A local coordinate is not in the chunk, or <paramref name="permeability" /> does not pass <see
-    ///     cref="VoxelPermeability.IsValid" />.
+    ///     A local coordinate is not in the chunk, or <paramref name="permeability" /> does not pass
+    ///     <see
+    ///         cref="VoxelPermeability.IsValid" />
+    ///     .
     /// </exception>
     /// <exception cref="InvalidOperationException">The voxel is solid or void.</exception>
     /// <exception cref="KeyNotFoundException">No chunk is registered at the handle's position.</exception>
@@ -1315,7 +1338,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, ushort localVoxelIndex, int gasId, float moles,
         float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             _kernel.AddGasToVoxel(chunk.Position, localVoxelIndex, gasId, moles, temperature);
@@ -1347,7 +1370,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, int x, int y, int z, int gasId, float moles,
         float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             _kernel.AddGasToVoxel(chunk.Position, x, y, z, gasId, moles, temperature);
@@ -1378,7 +1401,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, ushort localVoxelIndex,
         string gasName, float moles, float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             AddGasToVoxel(chunk, localVoxelIndex, ResolveGasName(gasName), moles, temperature);
         }
@@ -1409,7 +1432,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, int x, int y, int z,
         string gasName, float moles, float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             AddGasToVoxel(chunk, x, y, z, ResolveGasName(gasName), moles, temperature);
         }
@@ -1441,7 +1464,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, ushort localVoxelIndex, int gasId, float moles,
         float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             _kernel.VentGasToVoxel(chunk.Position, localVoxelIndex, gasId, moles, temperature);
@@ -1472,7 +1495,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, int x, int y, int z, int gasId, float moles,
         float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             _kernel.VentGasToVoxel(chunk.Position, x, y, z, gasId, moles, temperature);
@@ -1501,7 +1524,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, ushort localVoxelIndex,
         string gasName, float moles, float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             VentGasToVoxel(chunk, localVoxelIndex, ResolveGasName(gasName), moles, temperature);
@@ -1532,7 +1555,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, int x, int y, int z,
         string gasName, float moles, float temperature)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             VentGasToVoxel(chunk, x, y, z, ResolveGasName(gasName), moles, temperature);

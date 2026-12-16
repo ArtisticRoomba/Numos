@@ -468,7 +468,9 @@ public sealed partial class AtmosSolverDependencyTests
             new AtmosConfig
             {
                 GasRegistry = [new GasProperties { Name = "TestGas", MolarHeatCapacityAtConstantVolume = 20f }]
-            }, NumosLayouts.Euler, 20);
+            },
+            NumosLayouts.Euler,
+            20);
 
         var simulation = world.CreateSimulation(2, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
@@ -520,7 +522,8 @@ public sealed partial class AtmosSolverDependencyTests
         [SolverDependency(Optional = true)]
         public partial ExtraService? Extra { get; }
 
-        [NumosIgnore] public int Solves { get; private set; }
+        [NumosIgnore]
+        public int Solves { get; private set; }
 
         public void Solve(AtmosWorldSolverContext context)
         {
@@ -530,7 +533,8 @@ public sealed partial class AtmosSolverDependencyTests
 
     private sealed class HandWrittenConsumer : IConsumer, IAtmosSolverDependencies
     {
-        [NumosIgnore] public int Injections { get; private set; }
+        [NumosIgnore]
+        public int Injections { get; private set; }
 
         public void InjectDependencies(AtmosSolverDependencyResolver resolver)
         {
@@ -540,10 +544,14 @@ public sealed partial class AtmosSolverDependencyTests
             Injections++;
         }
 
-        [NumosIgnore] public IClock? Clock { get; private set; }
-        [NumosIgnore] public ProducerSolver? Producer { get; private set; }
-        [NumosIgnore] public ExtraService? Extra { get; private set; }
-        [NumosIgnore] public int Solves { get; private set; }
+        [NumosIgnore]
+        public IClock? Clock { get; private set; }
+        [NumosIgnore]
+        public ProducerSolver? Producer { get; private set; }
+        [NumosIgnore]
+        public ExtraService? Extra { get; private set; }
+        [NumosIgnore]
+        public int Solves { get; private set; }
 
         public void Solve(AtmosWorldSolverContext context)
         {
@@ -578,7 +586,8 @@ public sealed partial class AtmosSolverDependencyTests
 
         public ProducerSolver DerivedProducer => Producer;
 
-        [NumosIgnore] public bool SawBoth { get; private set; }
+        [NumosIgnore]
+        public bool SawBoth { get; private set; }
 
         public override void Solve(AtmosWorldSolverContext context)
         {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using static Numos.Headless.Tests.HeadlessTestSupport;
 
@@ -118,7 +119,7 @@ public sealed class HeadlessGasVolumeTests
             Request(
                 "occupy",
                 "setGasVolume",
-                $"{Voxel(1)},\"gasVolumeM3\":{gasVolume.ToString("R", System.Globalization.CultureInfo.InvariantCulture)},\"mode\":\"delete\""),
+                $"{Voxel(1)},\"gasVolumeM3\":{gasVolume.ToString("R", CultureInfo.InvariantCulture)},\"mode\":\"delete\""),
             Request(
                 "fill",
                 "editRegion",
@@ -154,9 +155,9 @@ public sealed class HeadlessGasVolumeTests
     public async Task PistonExample_FollowsTheIsentropeAndReturns()
     {
         var run = await RunExampleAsync("piston.jsonl");
-        var start = Sample(run, "start");
-        var squeezed = Sample(run, "squeezed");
-        var released = Sample(run, "released");
+        float[][] start = Sample(run, "start");
+        float[][] squeezed = Sample(run, "squeezed");
+        float[][] released = Sample(run, "released");
 
         Assert.Multiple(() =>
         {
@@ -175,8 +176,8 @@ public sealed class HeadlessGasVolumeTests
     public async Task PulseExample_SendsAWaveAwayFromTheSqueezedVoxel()
     {
         var run = await RunExampleAsync("pulse.jsonl");
-        var squeezed = Sample(run, "squeezed");
-        var held = Sample(run, "held");
+        float[][] squeezed = Sample(run, "squeezed");
+        float[][] held = Sample(run, "held");
 
         Assert.Multiple(() =>
         {
@@ -197,7 +198,7 @@ public sealed class HeadlessGasVolumeTests
     public async Task MovingTankExample_KeepsTheMolesTemperatureAndPressure()
     {
         var run = await RunExampleAsync("moving-tank.jsonl");
-        var start = Sample(run, "start");
+        float[][] start = Sample(run, "start");
         double moles = start.Sum(static row => (double)row[1]);
         string[] samples = ["sample-3", .. Enumerable.Range(4, 5).SelectMany(static x => new[] { $"moved-{x}", $"sample-{x}" })];
 
@@ -206,7 +207,7 @@ public sealed class HeadlessGasVolumeTests
             Assert.That(run.ExitCode, Is.Zero, run.StandardError);
             foreach (string id in samples)
             {
-                var values = Sample(run, id);
+                float[][] values = Sample(run, id);
                 // Fields: gasVolume, totalMoles, temperature, pressure.
                 Assert.That(values.Sum(static row => (double)row[1]), Is.EqualTo(moles).Within(moles * 1e-6), id);
                 Assert.That(values.Select(static row => row[2]), Is.All.EqualTo(300f).Within(1e-3f), id);
@@ -214,7 +215,7 @@ public sealed class HeadlessGasVolumeTests
             }
 
             // The tank ends in x = 8, and the voxels it left have their full volume.
-            var end = Sample(run, "sample-8");
+            float[][] end = Sample(run, "sample-8");
             Assert.That(end[8][0], Is.EqualTo(0.4f).Within(1e-6f));
             Assert.That(end.Where(static (_, x) => x != 8).Select(static row => row[0]), Is.All.EqualTo(1f));
             Assert.That(run.Result("move-4").GetProperty("volumeM3").GetSingle(), Is.EqualTo(0.6f));
@@ -249,9 +250,15 @@ public sealed class HeadlessGasVolumeTests
     }
 
     [TestCase("\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}},\"volumeM3\":1", "missingProperty")]
-    [TestCase("\"from\":{\"position\":{\"x\":0,\"y\":0,\"z\":0}},\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}},\"volumeM3\":1", "missingProperty")]
-    [TestCase("\"from\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":0,\"y\":0,\"z\":0}},\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}}", "missingProperty")]
-    [TestCase("\"from\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":0,\"y\":0,\"z\":0}},\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}},\"volumeM3\":1", "voxelNotAir")]
+    [TestCase(
+        "\"from\":{\"position\":{\"x\":0,\"y\":0,\"z\":0}},\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}},\"volumeM3\":1",
+        "missingProperty")]
+    [TestCase(
+        "\"from\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":0,\"y\":0,\"z\":0}},\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}}",
+        "missingProperty")]
+    [TestCase(
+        "\"from\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":0,\"y\":0,\"z\":0}},\"to\":{\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":1,\"y\":0,\"z\":0}},\"volumeM3\":1",
+        "voxelNotAir")]
     public async Task MoveOccupiedVolume_RejectsAMissingArgumentOrANonAirVoxel(string payload, string code)
     {
         var run = await RunAsync(

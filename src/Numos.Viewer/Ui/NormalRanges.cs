@@ -7,7 +7,7 @@ internal enum NormalRangeQuantity
 {
     Pressure,
     Temperature,
-    Speed,
+    Speed
 }
 
 /// <summary>
@@ -30,7 +30,7 @@ internal sealed class NormalRanges
     [
         new(true, 95_000f, 110_000f),
         new(true, 283.15f, 303.15f),
-        new(false, 0f, 5f),
+        new(false, 0f, 5f)
     ];
 
     public NormalRange this[NormalRangeQuantity quantity] => _ranges[(int)quantity];
@@ -95,7 +95,7 @@ internal sealed class NormalRanges
         {
             NormalRangeQuantity.Pressure => "kPa",
             NormalRangeQuantity.Temperature => "K",
-            _ => "m/s",
+            _ => "m/s"
         };
     }
 }

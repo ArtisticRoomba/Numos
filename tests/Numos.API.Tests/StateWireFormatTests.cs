@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.IO.Hashing;
-using Numos.CoreSim;
+using System.Runtime.InteropServices;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 
@@ -120,11 +120,13 @@ public sealed partial class StateWireFormatTests
 
         var blockReader = new StateReader(single.WrittenSpan);
         TEnum[] readByBlock = StateCodecs.UnmanagedList<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Read(
-            ref blockReader, null);
+            ref blockReader,
+            null);
 
         var singleReader = new StateReader(block.WrittenSpan);
         TEnum[] readBySingle = StateCodecs.List<TEnum[], TEnum, StateCodecs.Enum<TEnum, TUnderlying, TCodec>>.Read(
-            ref singleReader, null);
+            ref singleReader,
+            null);
 
         Assert.Multiple(() =>
         {
@@ -147,7 +149,7 @@ public sealed partial class StateWireFormatTests
         sink.WriteCount(elements.Length);
         sink.WriteInt32(-7);
         sink.WriteSingle(1.5f);
-        sink.WriteElements(System.Runtime.InteropServices.MemoryMarshal.AsBytes(elements.AsSpan()), sizeof(ushort));
+        sink.WriteElements(MemoryMarshal.AsBytes(elements.AsSpan()), sizeof(ushort));
         sink.EndField();
         sink.EndObject();
 
@@ -176,8 +178,8 @@ public sealed partial class StateWireFormatTests
 
     private static void WriteBlocks<TSink>(ref TSink sink, float[] floats, ushort[] shorts) where TSink : struct, IStateSink
     {
-        sink.WriteElements(System.Runtime.InteropServices.MemoryMarshal.AsBytes(floats.AsSpan()), sizeof(float));
-        sink.WriteElements(System.Runtime.InteropServices.MemoryMarshal.AsBytes(shorts.AsSpan()), sizeof(ushort));
+        sink.WriteElements(MemoryMarshal.AsBytes(floats.AsSpan()), sizeof(float));
+        sink.WriteElements(MemoryMarshal.AsBytes(shorts.AsSpan()), sizeof(ushort));
     }
 
     private static void WriteOneByOne<TSink>(ref TSink sink, float[] floats, ushort[] shorts) where TSink : struct, IStateSink
@@ -319,11 +321,31 @@ public sealed partial class StateWireFormatTests
                 Throws.TypeOf<InvalidDataException>(),
                 "ids out of order");
 
-            Assert.That(() => Read<Pair>(Fields((Id("Rate"), Single(1f)), (Id("Rate"), Single(2f)))), Throws.TypeOf<InvalidDataException>(), "repeated id");
-            Assert.That(() => Read<Pair>(Fields((Id("Rate"), Int64(1)))), Throws.TypeOf<InvalidDataException>(), "field longer than its type");
-            Assert.That(() => Read<Settings>(Fields((Id("Flag"), [2]))), Throws.TypeOf<InvalidDataException>(), "boolean other than 0 or 1");
-            Assert.That(() => Read<Pair>([1, 0, 0, 0, 100, 0, 0, 0, 1, 2]), Throws.TypeOf<InvalidDataException>(), "length past the end");
-            Assert.That(() => Read<Pair>([1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]), Throws.TypeOf<InvalidDataException>(), "negative length");
+            Assert.That(
+                () => Read<Pair>(Fields((Id("Rate"), Single(1f)), (Id("Rate"), Single(2f)))),
+                Throws.TypeOf<InvalidDataException>(),
+                "repeated id");
+
+            Assert.That(
+                () => Read<Pair>(Fields((Id("Rate"), Int64(1)))),
+                Throws.TypeOf<InvalidDataException>(),
+                "field longer than its type");
+
+            Assert.That(
+                () => Read<Settings>(Fields((Id("Flag"), [2]))),
+                Throws.TypeOf<InvalidDataException>(),
+                "boolean other than 0 or 1");
+
+            Assert.That(
+                () => Read<Pair>([1, 0, 0, 0, 100, 0, 0, 0, 1, 2]),
+                Throws.TypeOf<InvalidDataException>(),
+                "length past the end");
+
+            Assert.That(
+                () => Read<Pair>([1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]),
+                Throws.TypeOf<InvalidDataException>(),
+                "negative length");
+
             Assert.That(() => Read<Pair>(Fields((0, Int32(1)))), Throws.TypeOf<InvalidDataException>(), "id zero");
             Assert.That(
                 () => Read<Shapes>(Fields((Id("Floats"), Int32(1_000_000)))),
@@ -407,12 +429,18 @@ public sealed partial class StateWireFormatTests
 
     public sealed partial class Settings
     {
-        [NumosSerialize] public float Rate { get; init; }
-        [NumosSerialize] public Inner Inner { get; init; }
-        [NumosSerialize] public string Label { get; init; } = "";
-        [NumosSerialize] public Inner? Maybe { get; init; }
-        [NumosSerialize] public bool Flag { get; init; }
-        [NumosSerialize] public int Count { get; init; }
+        [NumosSerialize]
+        public float Rate { get; init; }
+        [NumosSerialize]
+        public Inner Inner { get; init; }
+        [NumosSerialize]
+        public string Label { get; init; } = "";
+        [NumosSerialize]
+        public Inner? Maybe { get; init; }
+        [NumosSerialize]
+        public bool Flag { get; init; }
+        [NumosSerialize]
+        public int Count { get; init; }
     }
 
     // Every parameter is a different collection type from the field it fills, so the reader has to copy.
@@ -423,21 +451,32 @@ public sealed partial class StateWireFormatTests
         List<int> order,
         IList<Mode> modes)
     {
-        [NumosSerialize] public ImmutableArray<float> Floats { get; } = [.. floats];
-        [NumosSerialize] public FrozenSet<string> Names { get; } = names.ToFrozenSet();
-        [NumosSerialize] public FrozenDictionary<string, int> Counts { get; } = counts.ToFrozenDictionary();
-        [NumosSerialize] public int[] Order { get; } = [.. order];
-        [NumosSerialize] public IReadOnlyList<Mode> Modes { get; } = [.. modes];
+        [NumosSerialize]
+        public ImmutableArray<float> Floats { get; } = [.. floats];
+        [NumosSerialize]
+        public FrozenSet<string> Names { get; } = names.ToFrozenSet();
+        [NumosSerialize]
+        public FrozenDictionary<string, int> Counts { get; } = counts.ToFrozenDictionary();
+        [NumosSerialize]
+        public int[] Order { get; } = [.. order];
+        [NumosSerialize]
+        public IReadOnlyList<Mode> Modes { get; } = [.. modes];
     }
 
     public sealed partial class Defaults(float rate, float spread = 0.25f, Mode mode = Mode.On, IReadOnlyList<string>? names = null)
     {
-        [NumosSerialize] public float Rate { get; } = rate;
-        [NumosSerialize] public float Spread { get; } = spread;
-        [NumosSerialize] public Mode Mode { get; } = mode;
-        [NumosSerialize] public IReadOnlyList<string> Names { get; } = names ?? [];
-        [NumosSerialize] public string Label { get; init; } = "unset";
-        [NumosSerialize] public int Limit { get; init; } = 3;
+        [NumosSerialize]
+        public float Rate { get; } = rate;
+        [NumosSerialize]
+        public float Spread { get; } = spread;
+        [NumosSerialize]
+        public Mode Mode { get; } = mode;
+        [NumosSerialize]
+        public IReadOnlyList<string> Names { get; } = names ?? [];
+        [NumosSerialize]
+        public string Label { get; init; } = "unset";
+        [NumosSerialize]
+        public int Limit { get; init; } = 3;
     }
 
     // A codec override, and set properties that keep their initializer when the data doesn't have them.
@@ -446,6 +485,7 @@ public sealed partial class StateWireFormatTests
         [NumosSerialize(Codec = typeof(StateCodecs.Nullable<string, StateCodecs.String>))]
         public string Name { get; set; } = "unnamed";
 
-        [NumosSerialize] public int Limit { get; set; } = 3;
+        [NumosSerialize]
+        public int Limit { get; set; } = 3;
     }
 }

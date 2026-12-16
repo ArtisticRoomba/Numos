@@ -126,13 +126,15 @@ public sealed partial class WorkbenchSession
             var document = NumosReplayFile.Load(fullPath);
             var replay = document.Replay;
             // A host stage can have a name that the catalog holds, and the session has no host to register it.
-            var hostStages = replay.InitialCheckpoint.Solvers
+            HashSet<string> hostStages = replay.InitialCheckpoint.Solvers
                 .Where(static solver => solver.Kind == AtmosWorldSolverKind.Host)
                 .Select(static solver => solver.Name)
                 .ToHashSet(StringComparer.Ordinal);
+
             string[] missing = replay.RequiredSolvers
                 .Where(name => hostStages.Contains(name) || !AtmosSolverCatalog.TryGet(name, out _))
                 .ToArray();
+
             if (missing.Length > 0)
                 throw new MissingSolversException(fullPath, missing);
 
@@ -204,7 +206,7 @@ public sealed partial class WorkbenchSession
             Open(loaded.World, loaded.Config, name, loaded.Timeline, null);
             if (loaded.Document.SimulationNames is { Count: > 0 } storedNames)
             {
-                foreach (var (id, storedName) in storedNames)
+                foreach ((var id, string storedName) in storedNames)
                 {
                     if (NormalizeSimulationName(storedName) is { } normalized)
                         _simulationNames[id] = normalized;
@@ -253,7 +255,7 @@ public sealed partial class WorkbenchSession
                     CoreSimBuildInfo.GitCommit ?? CoreSimBuildInfo.SourceReference);
 
                 // The job can run on a worker thread, so it gets a copy and not the map that the session changes.
-                var names = _simulationNames.Count == 0
+                Dictionary<AtmosSimulationId, string>? names = _simulationNames.Count == 0
                     ? null
                     : new Dictionary<AtmosSimulationId, string>(_simulationNames);
 

@@ -97,12 +97,16 @@ public sealed partial class WorkbenchConfigValueTests
         {
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 session.SetAtmosConfigMember(nameof(AtmosConfig.GlobalTemperature), "0"));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 session.SetAtmosConfigMember(nameof(AtmosConfig.GlobalTemperature), "NaN"));
+
             Assert.Throws<ArgumentException>(() =>
                 session.SetAtmosConfigMember(nameof(AtmosConfig.GlobalTemperature), "warm"));
+
             Assert.Throws<InvalidOperationException>(() =>
                 session.SetAtmosConfigMember(nameof(AtmosConfig.GasRegistry), "1"));
+
             Assert.Throws<KeyNotFoundException>(() => session.SetAtmosConfigMember("Missing", "1"));
             Assert.That(session.Config!.GlobalTemperature, Is.EqualTo(new AtmosConfig().GlobalTemperature));
             Assert.That(session.Timeline.Operations, Has.Count.EqualTo(operations));
@@ -162,8 +166,10 @@ public sealed partial class WorkbenchConfigValueTests
         {
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 session.SetSolverConfigurationMember(FireKey, nameof(FireConfig.Spread), "1"));
+
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 session.SetSolverConfigurationMember(FireKey, nameof(FireConfig.Spread), "-0.1"));
+
             Assert.Throws<KeyNotFoundException>(() =>
                 session.SetSolverConfigurationMember("numos-workbench-tests/missing", "Spread", "0"));
         });
@@ -317,8 +323,10 @@ public sealed partial class WorkbenchConfigValueTests
             Assert.Throws<KeyNotFoundException>(() => session.AddGasComponent(1, "numos-workbench-tests/missing"));
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 session.SetGasComponentMember(1, GlowKey, nameof(Glow.Brightness), "-1"));
+
             Assert.Throws<KeyNotFoundException>(() =>
                 session.SetGasComponentMember(0, GlowKey, nameof(Glow.Brightness), "1"));
+
             Assert.Throws<ArgumentOutOfRangeException>(() => session.GetGasComponents(99));
         });
     }
@@ -444,23 +452,24 @@ public sealed partial class WorkbenchConfigValueTests
 
     public sealed partial class FireConfig : IAtmosSolverConfiguration
     {
-        public string Key => FireKey;
-
         [NumosSerialize]
         [System.ComponentModel.Description("How far a fire spreads per run.")]
         [System.ComponentModel.DataAnnotations.Range(0, 1, MaximumIsExclusive = true)]
         public float Spread { get; init; } = 0.25f;
 
-        [NumosSerialize] public IReadOnlyList<int> Fuels { get; init; } = [];
+        [NumosSerialize]
+        public IReadOnlyList<int> Fuels { get; init; } = [];
+        public string Key => FireKey;
     }
 
     public sealed partial class WindConfig : IAtmosSolverConfiguration
     {
+        [NumosSerialize]
+        public float Speed { get; init; } = 1f;
+
+        [NumosSerialize]
+        public bool Gusts { get; init; }
         public string Key => WindKey;
-
-        [NumosSerialize] public float Speed { get; init; } = 1f;
-
-        [NumosSerialize] public bool Gusts { get; init; }
     }
 
     [GasComponent(GlowKey)]
@@ -475,6 +484,7 @@ public sealed partial class WorkbenchConfigValueTests
     [GasComponent("numos-workbench-tests/other")]
     public partial record struct Other
     {
-        [NumosSerialize] public int Value;
+        [NumosSerialize]
+        public int Value;
     }
 }

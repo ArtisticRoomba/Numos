@@ -1,6 +1,8 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
+using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -18,8 +20,8 @@ public sealed class ThermalBoundaryFlatGridTests
     public void FlatGridWithGapsAndSolidFaces_KeepsEveryTemperatureBitIdentical()
     {
         var config = SimTestHelpers.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
-        config.WithThermal(t => new(t) { ThermalConductance = 0.4f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
+        config.WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.4f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, ChunkSize, ChunkSize, 1);
 
         var missing = new HashSet<(int, int)> { (1, 1), (3, 0), (2, 2) };

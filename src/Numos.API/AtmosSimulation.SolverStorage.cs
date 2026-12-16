@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using JetBrains.Annotations;
 using Numos.Collections;
 using Numos.CoreSim.Replay;
+using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
 
 namespace Numos.API;
@@ -292,7 +293,7 @@ public sealed partial class AtmosSimulation
         if (min.X > max.X || min.Y > max.Y || min.Z > max.Z)
             throw new ArgumentException("The box minimum must not exceed its maximum.", nameof(min));
 
-        var descriptor = field.Descriptor;
+        ChunkFieldDescriptor<T> descriptor = field.Descriptor;
         _kernel.FillChunkFieldBox(
             new FillChunkFieldBoxOperation(
                 min,
@@ -319,7 +320,7 @@ public sealed partial class AtmosSimulation
                 $"Chunk field '{field.Key}' has {length} elements, so {values.Length} elements cannot start at index {start}.");
         }
 
-        var descriptor = field.Descriptor;
+        ChunkFieldDescriptor<T> descriptor = field.Descriptor;
         _kernel.WriteChunkField(
             new WriteChunkFieldOperation(
                 chunk.Position,

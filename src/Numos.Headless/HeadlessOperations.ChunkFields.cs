@@ -19,31 +19,31 @@ internal sealed partial class HeadlessOperations
     /// </remarks>
     private CommandExecution SetChunkField(HeadlessRequest request)
     {
-        Int3 chunk = Require(request.Position, "position").ToInt3();
+        var chunk = Require(request.Position, "position").ToInt3();
         if (string.IsNullOrWhiteSpace(request.Key))
             throw Missing("key");
 
         string key = request.Key;
-        var simulation = ResolveSimulation(request.Simulation);
+        AtmosSimulationId? simulation = ResolveSimulation(request.Simulation);
         int start = request.Voxel is { } voxel
             ? _session.GetCell(chunk, voxel.X, voxel.Y, voxel.Z, simulation).LocalIndex
             : Require(request.Index, "index");
 
-        JsonElement value = request.Value;
+        var value = request.Value;
         if (value.ValueKind == JsonValueKind.Undefined)
             throw Missing("value");
 
-        bool written = Write<float>(key, chunk, start, value, simulation, static element => element.GetSingle()) ||
-                       Write<double>(key, chunk, start, value, simulation, static element => element.GetDouble()) ||
-                       Write<int>(key, chunk, start, value, simulation, static element => element.GetInt32()) ||
-                       Write<uint>(key, chunk, start, value, simulation, static element => element.GetUInt32()) ||
-                       Write<long>(key, chunk, start, value, simulation, static element => element.GetInt64()) ||
-                       Write<ulong>(key, chunk, start, value, simulation, static element => element.GetUInt64()) ||
-                       Write<short>(key, chunk, start, value, simulation, static element => element.GetInt16()) ||
-                       Write<ushort>(key, chunk, start, value, simulation, static element => element.GetUInt16()) ||
-                       Write<byte>(key, chunk, start, value, simulation, static element => element.GetByte()) ||
-                       Write<sbyte>(key, chunk, start, value, simulation, static element => element.GetSByte()) ||
-                       Write<bool>(key, chunk, start, value, simulation, static element => element.GetBoolean());
+        bool written = Write(key, chunk, start, value, simulation, static element => element.GetSingle()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetDouble()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetInt32()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetUInt32()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetInt64()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetUInt64()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetInt16()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetUInt16()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetByte()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetSByte()) ||
+                       Write(key, chunk, start, value, simulation, static element => element.GetBoolean());
 
         if (!written)
         {

@@ -54,10 +54,14 @@ public sealed class AtmosWorldSolverLayoutTests
         var operation = (SetAtmosWorldSolverLayoutOperation)recording.Operations.Single().Operation;
         Assert.That(
             operation.Stages,
-            Is.EqualTo(LegacyLayout.Select(static entry => entry with { Interval = entry.Name is
-                NumosStages.Thermodynamics or
-                NumosStages.ExplicitThermalTransport or
-                NumosStages.ThermalBoundary ? 2 : 1 })),
+            Is.EqualTo(
+                LegacyLayout.Select(static entry => entry with
+                {
+                    Interval = entry.Name is
+                        NumosStages.Thermodynamics or NumosStages.ExplicitThermalTransport or NumosStages.ThermalBoundary
+                        ? 2
+                        : 1
+                })),
             "The operation records the resolved interval of every stage.");
     }
 
@@ -78,9 +82,10 @@ public sealed class AtmosWorldSolverLayoutTests
         world.Solvers.SetLayout(legacy);
         world.Tick();
         world.Tick();
-        world.Solvers.SetLayout(NumosLayouts.Get(AtmosTransportModel.Euler).Stages
-            .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
-            .ToArray());
+        world.Solvers.SetLayout(
+            NumosLayouts.Get(AtmosTransportModel.Euler).Stages
+                .Select(static name => new AtmosWorldSolverLayoutEntry(name, true))
+                .ToArray());
 
         world.Tick();
         var recording = world.StopRecording();
@@ -139,9 +144,10 @@ public sealed class AtmosWorldSolverLayoutTests
         using var source = new AtmosWorld(CreateConfig());
         source.CreateSimulation(1, 1, 1);
         source.Solvers.Register("custom/a", static _ => { });
-        source.Solvers.SetLayout(source.Solvers.Steps.Reverse()
-            .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
-            .ToArray());
+        source.Solvers.SetLayout(
+            source.Solvers.Steps.Reverse()
+                .Select(static step => new AtmosWorldSolverLayoutEntry(step.Name, step.IsEnabled))
+                .ToArray());
 
         var checkpoint = source.CaptureCheckpoint();
 
@@ -204,13 +210,14 @@ public sealed class AtmosWorldSolverLayoutTests
 
         Assert.That(
             legacy.Select(static entry => entry.Name),
-            Is.EqualTo(new[]
-            {
-                NumosStages.Advection,
-                NumosStages.VacuumCleanup,
-                NumosStages.BoundaryFlow,
-                NumosStages.Thermodynamics
-            }));
+            Is.EqualTo(
+                new[]
+                {
+                    NumosStages.Advection,
+                    NumosStages.VacuumCleanup,
+                    NumosStages.BoundaryFlow,
+                    NumosStages.Thermodynamics
+                }));
     }
 
     // derived-refresh is not a registered stage. A layout that names it must throw, and the per-stage setters must
@@ -229,6 +236,7 @@ public sealed class AtmosWorldSolverLayoutTests
             Assert.That(
                 () => world.Solvers.SetLayout(withRefresh),
                 Throws.ArgumentException.With.Message.Contain($"'{removed}'"));
+
             Assert.That(world.Solvers.SetEnabled(removed, true), Is.False);
             Assert.That(world.Solvers.SetInterval(removed, 48), Is.False);
             Assert.That(world.Solvers.Steps, Is.EqualTo(before));
@@ -256,6 +264,7 @@ public sealed class AtmosWorldSolverLayoutTests
                 () => target.RestoreCheckpoint(checkpoint),
                 Throws.ArgumentException.With.Message.Contain("'derived-refresh'").And.Message
                     .Contain("aren't in the solver catalog"));
+
             Assert.That(target.Solvers.Steps, Is.EqualTo(before));
         });
     }
@@ -288,6 +297,7 @@ public sealed class AtmosWorldSolverLayoutTests
                 () => target.RestoreCheckpoint(checkpoint),
                 Throws.ArgumentException.With.Message.Contain($"'{NumosStages.Advection}'").And.Message
                     .Contain("'Other.Mod.AdvectionSolver'"));
+
             Assert.That(target.Solvers.Steps, Is.EqualTo(before));
         });
     }
@@ -313,6 +323,7 @@ public sealed class AtmosWorldSolverLayoutTests
                 () => target.RestoreCheckpoint(checkpoint),
                 Throws.ArgumentException.With.Message.Contain("as a catalog stage").And.Message
                     .Contain("host stage"));
+
             Assert.That(target.Solvers.Steps, Is.EqualTo(before));
         });
     }
@@ -334,9 +345,11 @@ public sealed class AtmosWorldSolverLayoutTests
         world.CreateSimulation(1, 1, 1);
         var initial = world.CaptureCheckpoint();
         world.StartRecording();
-        world.Solvers.SetLayout(LegacyLayout
-            .Select(static entry => entry with { Enabled = entry.Name != NumosStages.GasReactions })
-            .ToArray());
+        world.Solvers.SetLayout(
+            LegacyLayout
+                .Select(static entry => entry with { Enabled = entry.Name != NumosStages.GasReactions })
+                .ToArray());
+
         var head = world.CaptureCheckpoint();
         var recorded = world.StopRecording().Operations.Single();
         var before = world.ComputeStateHash();
@@ -354,6 +367,7 @@ public sealed class AtmosWorldSolverLayoutTests
             Assert.That(
                 () => world.ReplayTo(initial, [forged], head.Position),
                 Throws.ArgumentException.With.Message.Contain("'derived-refresh'"));
+
             Assert.That(world.ComputeStateHash(), Is.EqualTo(before), "a failed replay puts the world back");
         });
     }
@@ -384,6 +398,7 @@ public sealed class AtmosWorldSolverLayoutTests
             Assert.That(
                 head.Solvers.Select(static solver => solver.Name),
                 Is.EqualTo(NumosLayouts.Get(AtmosTransportModel.Legacy).Stages));
+
             Assert.That(target.ComputeStateHash(), Is.EqualTo(head.ComputeStateHash()), "restored");
             Assert.That(replayed.ComputeStateHash(), Is.EqualTo(head.ComputeStateHash()), "replayed");
         });
@@ -439,8 +454,10 @@ public sealed class AtmosWorldSolverLayoutTests
 
     private sealed class CountingSolver : IAtmosWorldSolver
     {
-        [NumosIgnore] public int SolveCount { get; private set; }
-        [NumosIgnore] public int RestoredCount { get; private set; }
+        [NumosIgnore]
+        public int SolveCount { get; private set; }
+        [NumosIgnore]
+        public int RestoredCount { get; private set; }
 
         public void Solve(AtmosWorldSolverContext context) => SolveCount++;
 

@@ -1,4 +1,3 @@
-using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
@@ -63,7 +62,7 @@ public sealed class WorkbenchFaceTests
         session.SetVoxelPermeability(air, 0.5f);
         session.SetVoxelClassification(solid, VoxelClassification.RoomSolid);
 
-        var data = session.GetVoxelFaceData([air, solid, other, air]);
+        VoxelFaceData[] data = session.GetVoxelFaceData([air, solid, other, air]);
 
         Assert.Multiple(() =>
         {

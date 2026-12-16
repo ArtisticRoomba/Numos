@@ -1,6 +1,6 @@
+using Magnitudo;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
-using Magnitudo;
 
 namespace Numos.CoreSim.Datatypes.Snapshots;
 

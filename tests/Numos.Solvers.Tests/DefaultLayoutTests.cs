@@ -47,6 +47,7 @@ public sealed class DefaultLayoutTests
                 Assert.That(
                     () => AtmosSolverLayoutCatalog.Register(HostLayout, isDefault: true),
                     Throws.InvalidOperationException.With.Message.Contains(nameof(AtmosSolverLayoutCatalog.SetDefault)));
+
                 Assert.That(AtmosSolverLayoutCatalog.Default, Is.SameAs(NumosLayouts.Euler));
             });
         }
@@ -81,6 +82,7 @@ public sealed class DefaultLayoutTests
             Assert.That(
                 () => AtmosSolverLayoutCatalog.SetDefault("numos-solvers-tests/missing"),
                 Throws.TypeOf<KeyNotFoundException>().With.Message.Contains("numos-solvers-tests/missing"));
+
             Assert.That(() => AtmosSolverLayoutCatalog.SetDefault(null!), Throws.ArgumentNullException);
             Assert.That(AtmosSolverLayoutCatalog.Default, Is.SameAs(NumosLayouts.Euler));
         });
@@ -102,6 +104,7 @@ public sealed class DefaultLayoutTests
                     () => new AtmosSimulation(new AtmosConfig(), chunkWidth: 0),
                     Throws.TypeOf<ArgumentOutOfRangeException>(),
                     "chunk dimensions are checked before the default layout");
+
                 Assert.That(() => new AtmosWorld(new AtmosConfig()), Throws.InvalidOperationException);
             });
         }
@@ -119,6 +122,7 @@ public sealed class DefaultLayoutTests
             Assert.That(
                 () => new AtmosSimulation(new AtmosConfig(), tickRate: 30),
                 Throws.TypeOf<ArgumentOutOfRangeException>().With.Property("ParamName").EqualTo("tickRate"));
+
             Assert.That(() => new AtmosSimulation(new AtmosConfig()), Throws.InvalidOperationException);
         }
     }

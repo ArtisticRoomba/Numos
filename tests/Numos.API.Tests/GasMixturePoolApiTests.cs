@@ -1,7 +1,6 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Serialization;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -392,12 +391,11 @@ public sealed class GasMixturePoolApiTests
 
         var tick = Task.Run(world.Tick);
         Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
-        var read = Task.Run(
-            () =>
-            {
-                hostStarted.Set();
-                return canister.GetMoles("Air");
-            });
+        var read = Task.Run(() =>
+        {
+            hostStarted.Set();
+            return canister.GetMoles("Air");
+        });
 
         // A deadlock leaves both tasks blocked, and disposing the world would then block too.
         bool finished = Task.WaitAll([tick, read], TimeSpan.FromSeconds(10));
@@ -419,8 +417,7 @@ public sealed class GasMixturePoolApiTests
         using var world = new AtmosWorld(CreateConfig());
         using var canister = world.CreateGasMixture(1f, 300f);
         canister.SetMoles("Fuel", 1f);
-        world.SetAtmosConfig(
-            new AtmosConfig { GasRegistry = [SolverConfigurationArchiveTests.Air] }.WithTransport(0, 0.02f));
+        world.SetAtmosConfig(new AtmosConfig { GasRegistry = [SolverConfigurationArchiveTests.Air] }.WithTransport(0, 0.02f));
         var start = world.CaptureCheckpoint();
         world.StartRecording();
 
@@ -611,6 +608,7 @@ public sealed class GasMixturePoolApiTests
         simulation.SetChunkClassification(chunk, new VoxelClassification(1));
         using var destination = world.CreateGasMixture(1f, 300f);
         using var canister = world.CreateGasMixture(1f, 300f);
+
         IGasMixture Fill(IGasMixture mixture)
         {
             mixture.AddGas(2, 7f, 300f);

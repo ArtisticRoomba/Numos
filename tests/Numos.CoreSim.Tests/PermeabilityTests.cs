@@ -1,7 +1,7 @@
+using System.Text;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Maths;
 
@@ -136,8 +136,10 @@ public sealed class PermeabilityTests
             Assert.Throws<ArgumentOutOfRangeException>(() => kernel.SetVoxelPermeability(Int3.Zero, 1, 1, 1, permeability));
             Assert.Throws<ArgumentOutOfRangeException>(() =>
                 kernel.ApplyRecordedOperation(new SetVoxelPermeabilityOperation(Int3.Zero, 5, permeability)));
+
             Assert.Throws<ArgumentException>(() =>
                 kernel.EditVoxelBox(Box(Int3.Zero, new Int3(1, 1, 1), AtmosVoxelBoxParts.Permeability, permeability: permeability)));
+
             Assert.That(kernel.CaptureCheckpoint().ComputeStateHash(), Is.EqualTo(before));
             Assert.That(AwakeChunks(kernel), Is.Empty);
         });
@@ -244,9 +246,13 @@ public sealed class PermeabilityTests
                 kernel.SetChunkBoundaryClassification(Int3.Zero, VoxelClassification.RoomSolid);
                 break;
             default:
-                kernel.EditVoxelBox(Box(
-                    Int3.Zero, new Int3(0, Size - 1, Size - 1), AtmosVoxelBoxParts.Classification,
-                    classification: VoxelClassification.RoomSolid));
+                kernel.EditVoxelBox(
+                    Box(
+                        Int3.Zero,
+                        new Int3(0, Size - 1, Size - 1),
+                        AtmosVoxelBoxParts.Classification,
+                        classification: VoxelClassification.RoomSolid));
+
                 break;
         }
 
@@ -257,6 +263,7 @@ public sealed class PermeabilityTests
             Assert.That(
                 chunk.Permeability[chunk.GetIndex(1, 1, 1)],
                 Is.EqualTo(interiorSurvives ? 0.25f : VoxelPermeability.Open));
+
             Assert.That(chunk.RestrictedVoxelCount, Is.EqualTo(interiorSurvives ? 1 : 0));
             Assert.DoesNotThrow(() => AtmosChunkCheckpoint.Capture(chunk).Materialize().Release());
         });
@@ -288,9 +295,13 @@ public sealed class PermeabilityTests
         kernel.SetVoxelClassification(Int3.Zero, 3, 0, 0, VoxelClassification.RoomSolid);
 
         // The classification part turns (3, 0, 0) back into air before the permeability part runs.
-        var counts = kernel.EditVoxelBox(Box(
-            new Int3(1, 0, 0), new Int3(3, 0, 0), AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.Permeability,
-            permeability: 0.5f, classification: new VoxelClassification(2)));
+        var counts = kernel.EditVoxelBox(
+            Box(
+                new Int3(1, 0, 0),
+                new Int3(3, 0, 0),
+                AtmosVoxelBoxParts.Classification | AtmosVoxelBoxParts.Permeability,
+                permeability: 0.5f,
+                classification: new VoxelClassification(2)));
 
         Assert.Multiple(() =>
         {
@@ -311,11 +322,16 @@ public sealed class PermeabilityTests
         kernel.SetVoxelClassification(Int3.Zero, 1, 0, 0, VoxelClassification.RoomSolid);
         kernel.SetVoxelClassification(Int3.Zero, 2, 0, 0, VoxelClassification.RoomVoid);
 
-        var both = kernel.EditVoxelBox(Box(
-            Int3.Zero, new Int3(Size - 1, 0, 0), AtmosVoxelBoxParts.BlockedFaces | AtmosVoxelBoxParts.Permeability,
-            VoxelFaces.PosZ, 0.5f));
-        var permeabilityOnly = kernel.EditVoxelBox(Box(
-            Int3.Zero, new Int3(Size - 1, 0, 0), AtmosVoxelBoxParts.Permeability, permeability: 0.25f));
+        var both = kernel.EditVoxelBox(
+            Box(
+                Int3.Zero,
+                new Int3(Size - 1, 0, 0),
+                AtmosVoxelBoxParts.BlockedFaces | AtmosVoxelBoxParts.Permeability,
+                VoxelFaces.PosZ,
+                0.5f));
+
+        var permeabilityOnly = kernel.EditVoxelBox(
+            Box(Int3.Zero, new Int3(Size - 1, 0, 0), AtmosVoxelBoxParts.Permeability, permeability: 0.25f));
 
         Assert.Multiple(() =>
         {
@@ -356,8 +372,12 @@ public sealed class PermeabilityTests
         var operations = new AtmosOperation[]
         {
             new SetVoxelPermeabilityOperation(Int3.Zero, 5, 0.3f),
-            Box(new Int3(-1, 0, 0), new Int3(1, 1, 0), AtmosVoxelBoxParts.Permeability | AtmosVoxelBoxParts.BlockedFaces,
-                VoxelFaces.NegZ, 0.7f)
+            Box(
+                new Int3(-1, 0, 0),
+                new Int3(1, 1, 0),
+                AtmosVoxelBoxParts.Permeability | AtmosVoxelBoxParts.BlockedFaces,
+                VoxelFaces.NegZ,
+                0.7f)
         };
 
         live.SetVoxelPermeability(Int3.Zero, 5, 0.3f);
@@ -397,7 +417,7 @@ public sealed class PermeabilityTests
     private static AtmosOperation RoundTrip(AtmosOperation operation)
     {
         using var stream = new MemoryStream();
-        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             AtmosReplayCodec.WriteOperation(writer, operation);
 
         stream.Position = 0;
@@ -510,8 +530,10 @@ public sealed class PermeabilityTests
             Assert.That(kernel.GetFaceFactor(Int3.Zero, edge, VoxelFaces.PosX), Is.EqualTo(expected));
             Assert.That(kernel.GetFaceFactor(Int3.PosX, neighbor.GetIndex(0, 1, 1), VoxelFaces.NegX), Is.EqualTo(expected));
             Assert.That(kernel.GetFaceFactor(Int3.Zero, chunk.GetIndex(Size - 1, 2, 1), VoxelFaces.PosX), Is.Zero);
-            Assert.That(kernel.GetFaceFactor(Int3.Zero, chunk.GetIndex(Size - 2, 1, 1), VoxelFaces.PosX), Is.EqualTo(
-                VoxelPermeability.FaceFactor(1f, 0.5f)));
+            Assert.That(
+                kernel.GetFaceFactor(Int3.Zero, chunk.GetIndex(Size - 2, 1, 1), VoxelFaces.PosX),
+                Is.EqualTo(VoxelPermeability.FaceFactor(1f, 0.5f)));
+
             // The chunk at +X +X is not registered.
             Assert.That(kernel.GetFaceFactor(Int3.PosX, neighbor.GetIndex(Size - 1, 1, 1), VoxelFaces.PosX), Is.Zero);
             Assert.Throws<ArgumentException>(() => kernel.GetFaceFactor(Int3.Zero, edge, VoxelFaces.None));

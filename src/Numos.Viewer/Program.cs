@@ -7,7 +7,12 @@ internal class Program
     private static int Main(string[] args)
     {
         NumosToolDefaults.EnsureRegistered();
-        if (ViewerArguments.Prepare(args, new SolverAssemblyLoader(), Console.Out, Console.Error, out var reports) is
+        if (ViewerArguments.Prepare(
+                args,
+                new SolverAssemblyLoader(),
+                Console.Out,
+                Console.Error,
+                out IReadOnlyList<SolverAssemblyLoadReport> reports) is
             { } exitCode)
             return exitCode;
 

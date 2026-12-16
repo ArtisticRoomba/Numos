@@ -10,17 +10,22 @@ namespace Numos.API.Tests;
 [ChunkComponent("tests/chunk-component-generated", AccessorName = "TestFire")]
 internal partial struct GeneratedFire
 {
-    [NumosSerialize] public float Exposure;
-    [NumosSerialize("burn-count"), PerChunk(Length = 2)] public int BurnCount;
-    [NumosScratch] public float Heat;
+    [NumosSerialize]
+    public float Exposure;
+    [NumosSerialize("burn-count"), PerChunk(Length = 2)]
+    public int BurnCount;
+    [NumosScratch]
+    public float Heat;
 }
 
 // All fields are scratch, so a saved presence marker records which chunks have the component.
 [ChunkComponent("tests/chunk-component-generated/spark", AccessorName = "TestSpark", ClearOnSleep = true, ClearOnVacuum = true)]
 internal partial struct GeneratedSpark
 {
-    [NumosScratch] public float Flicker;
-    [NumosScratch, PerChunk] public int Count;
+    [NumosScratch]
+    public float Flicker;
+    [NumosScratch, PerChunk]
+    public int Count;
 }
 
 // Nothing reads this component, so only the generated module initializer can have registered its field.
@@ -36,7 +41,8 @@ internal partial struct UnreadComponent
         UnreadComponentProbe.TypeInitialized = true;
     }
 
-    [NumosSerialize] public int Value;
+    [NumosSerialize]
+    public int Value;
 }
 
 internal static class UnreadComponentProbe
@@ -346,7 +352,9 @@ public sealed class ChunkComponentGeneratedTests
         world.Tick();
 
         var chunks = checkpoint.Simulations.Single().Checkpoint.Chunks
-            .ToDictionary(static chunk => chunk.Position, static chunk => chunk.SolverArrays.Select(static array => array.Key).ToArray());
+            .ToDictionary(
+                static chunk => chunk.Position,
+                static chunk => chunk.SolverArrays.Select(static array => array.Key).ToArray());
 
         Assert.Multiple(() =>
         {

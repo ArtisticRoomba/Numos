@@ -11,7 +11,8 @@ internal sealed partial class GasShiftSolver : IAtmosWorldSolver
 {
     internal const string Name = "numos-engine-tests/gas-shift";
 
-    [NumosSerialize] public float MolesPerRun = 0.1f;
+    [NumosSerialize]
+    public float MolesPerRun = 0.1f;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -37,9 +38,11 @@ internal sealed partial class GasShiftSolver : IAtmosWorldSolver
 internal sealed partial class RunCounterSolver : IAtmosWorldSolver
 {
     internal const string Name = "numos-engine-tests/run-counter";
+    [NumosSerialize]
+    public double Elapsed;
 
-    [NumosSerialize] public int Runs;
-    [NumosSerialize] public double Elapsed;
+    [NumosSerialize]
+    public int Runs;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -64,5 +67,6 @@ internal static class EngineLayout
 [GasComponent("numos-engine-tests/radiation")]
 public partial record struct TestRadiationGas
 {
-    [NumosSerialize] public float Absorption;
+    [NumosSerialize]
+    public float Absorption;
 }

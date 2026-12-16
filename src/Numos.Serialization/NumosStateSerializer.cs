@@ -121,6 +121,7 @@ public static class NumosStateSerializer
                 SolverConfigurations = options.SolverConfigurations,
                 GasComponents = options.GasComponents,
             };
+
             T value = T.ReadState(ref state, gases);
             if (!state.IsAtEnd)
                 throw new InvalidDataException("The Numos state file has trailing payload data.");
@@ -136,7 +137,6 @@ public static class NumosStateSerializer
     private static string RequireKey<T>() where T : INumosState<T>
     {
         return T.StateKey ??
-               throw new InvalidOperationException(
-                   $"{typeof(T)} can't be saved on its own because it has no constant Key property.");
+               throw new InvalidOperationException($"{typeof(T)} can't be saved on its own because it has no constant Key property.");
     }
 }

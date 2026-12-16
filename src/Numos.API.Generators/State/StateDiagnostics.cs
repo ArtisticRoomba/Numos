@@ -6,6 +6,27 @@ internal static class StateDiagnostics
 {
     private const string Category = "Numos.State";
 
+    /// <summary>
+    ///     The reason <see cref="DerivedClass" /> gives for a type that is built from data.
+    /// </summary>
+    public const string DerivedDataTypeReason =
+        "is not object; only a class solver or a [SimulationComponent] class can derive from a class, so derive " +
+        "from object or move the base's settings into a nested serializable member";
+
+    /// <summary>
+    ///     The reason <see cref="DerivedClass" /> gives for a base class in another assembly without generated state.
+    /// </summary>
+    public const string ForeignBaseReason =
+        "is in another assembly and implements neither INumosStateTarget nor INumosScratchTarget from the Numos " +
+        "generator, so the generator can't see whether it holds state";
+
+    /// <summary>
+    ///     The reason <see cref="DerivedClass" /> gives for a base class in another assembly without the hooks.
+    /// </summary>
+    public const string OldBaseReason =
+        "is in another assembly and has no generated state hooks for a derived class to override; rebuild it " +
+        "with the current Numos.API";
+
     public static readonly DiagnosticDescriptor TypeNotPartial = new(
         "NUMOSSTATE001",
         "Serializable type must be partial",
@@ -81,27 +102,6 @@ internal static class StateDiagnostics
         Category,
         DiagnosticSeverity.Error,
         true);
-
-    /// <summary>
-    ///     The reason <see cref="DerivedClass" /> gives for a type that is built from data.
-    /// </summary>
-    public const string DerivedDataTypeReason =
-        "is not object; only a class solver or a [SimulationComponent] class can derive from a class, so derive " +
-        "from object or move the base's settings into a nested serializable member";
-
-    /// <summary>
-    ///     The reason <see cref="DerivedClass" /> gives for a base class in another assembly without generated state.
-    /// </summary>
-    public const string ForeignBaseReason =
-        "is in another assembly and implements neither INumosStateTarget nor INumosScratchTarget from the Numos " +
-        "generator, so the generator can't see whether it holds state";
-
-    /// <summary>
-    ///     The reason <see cref="DerivedClass" /> gives for a base class in another assembly without the hooks.
-    /// </summary>
-    public const string OldBaseReason =
-        "is in another assembly and has no generated state hooks for a derived class to override; rebuild it " +
-        "with the current Numos.API";
 
     public static readonly DiagnosticDescriptor NoConstructor = new(
         "NUMOSSTATE014",

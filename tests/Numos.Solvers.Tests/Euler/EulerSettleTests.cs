@@ -68,15 +68,13 @@ public sealed class EulerSettleTests
     public void SubstepCapAtHighRate_CutsEachCallAtTwoSubsteps()
     {
         var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig());
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Voxels, 1, 1, out var chunk, tickRate: HighRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Voxels, 1, 1, out var chunk, tickRate: HighRate);
         simulation.World.Solvers.SetInterval(NumosStages.EulerFlow, 1);
         float moles = SimTestHelpers.MolesFor(config, Pressure, 293f);
         // A 100x pressure step is a Mach 5 shock, which needs far more than two substeps in 1 ms.
         for (int x = 0; x < Voxels; x++)
         {
-            simulation.AddGasToVoxel(
-                chunk, x, 0, 0, SimTestHelpers.EulerAirGasName, x < Voxels / 2 ? 100f * moles : moles, 293f);
+            simulation.AddGasToVoxel(chunk, x, 0, 0, SimTestHelpers.EulerAirGasName, x < Voxels / 2 ? 100f * moles : moles, 293f);
         }
 
         simulation.Tick();

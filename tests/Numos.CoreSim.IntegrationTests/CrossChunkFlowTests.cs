@@ -2,8 +2,8 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
-using Numos.Solvers.Transport;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -218,7 +218,7 @@ public sealed class CrossChunkFlowTests
     public void BoundaryDiffusion_WakesTargetWhenBulkFlowIsDisabled()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var source = SimSetup.CreateIsolatedVoxel(simulation, default, 0, 0, 0, SimSetup.RoomId);
@@ -260,7 +260,7 @@ public sealed class CrossChunkFlowTests
     public void BoundaryFlow_TransferKeepsSourceAwakeForSubsequentTicks()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { SleepDelay = 0f, SleepEpsilon = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0f, SleepEpsilon = 1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var source = SimSetup.CreateIsolatedVoxel(simulation, default, 0, 0, 0, SimSetup.RoomId);
         var target = SimSetup.CreateIsolatedVoxel(simulation, Int3.PosX, 0, 0, 0, SimSetup.RoomId + 1);
@@ -704,7 +704,7 @@ public sealed class CrossChunkFlowTests
     {
         const int size = 3;
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, size, size, 1);
         var source = SimSetup.CreateIsolatedVoxel(simulation, new Int3(0, 0, 0), 1, 1, 0, SimSetup.RoomId);
         var target = SimSetup.CreateIsolatedVoxel(simulation, new Int3(0, 0, 1), 1, 1, 0, SimSetup.RoomId + 1);
@@ -842,7 +842,7 @@ public sealed class CrossChunkFlowTests
     public void VacuumCleanup_UsesPressurizedNeighborAcrossChunkBoundary()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f, VacuumThreshold = 100f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f, VacuumThreshold = 100f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 1, 1, 1);
         var pressurized = SimSetup.CreateOpenChunk(simulation, default);
         var lowPressure = SimSetup.CreateOpenChunk(simulation, Int3.PosX);
@@ -1049,8 +1049,8 @@ public sealed class CrossChunkFlowTests
 
     private static double[] SumPerGas(AtmosSimulation simulation, AtmosChunkHandle[] chunks)
     {
-        var sums = new double[2];
-        foreach (AtmosChunkHandle chunk in chunks)
+        double[] sums = new double[2];
+        foreach (var chunk in chunks)
         {
             foreach (var gas in simulation.GetChunkSnapshot(chunk).Gases)
             {
@@ -1069,7 +1069,7 @@ public sealed class CrossChunkFlowTests
     private static AtmosConfig CreateTraceDiffusionConfig()
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0f });
         config.GasRegistry.SetTransport(SimConfigs.FirstGasId, 0.1f);
         return config;
     }

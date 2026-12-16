@@ -137,6 +137,7 @@ internal static class EulerAcousticScaling
             MetrePerSecond cellSpeed = MathF.Max(
                 MathF.Abs(read.CellVelocityX[voxelIndex]),
                 MathF.Max(MathF.Abs(read.CellVelocityY[voxelIndex]), MathF.Abs(read.CellVelocityZ[voxelIndex])));
+
             speed = MathF.Max(speed, cellSpeed);
 
             byte open = workspace.OpenMask[voxelIndex];
@@ -193,7 +194,8 @@ internal static class EulerAcousticScaling
 
         // An axis without storage has zero momentum, so Scale skips it.
         chunk.TryGetMomentum(
-            out FlatArray<KilogramMetrePerSecond> momentumX, out FlatArray<KilogramMetrePerSecond> momentumY,
+            out FlatArray<KilogramMetrePerSecond> momentumX,
+            out FlatArray<KilogramMetrePerSecond> momentumY,
             out FlatArray<KilogramMetrePerSecond> momentumZ);
 
         ReadOnlySpan<ushort> activeAir = chunk.Solver.ActiveAirIndices;
@@ -242,6 +244,7 @@ internal static class EulerAcousticScaling
                 KilogramMetrePerSecond realZ = scaledZ / alpha;
                 buffer.Energy[voxelIndex] += EulerMixture.KineticEnergy(mass, realX, realY, realZ) -
                                              EulerMixture.KineticEnergy(mass, scaledX, scaledY, scaledZ);
+
                 buffer.MomentumX[voxelIndex] = realX;
                 buffer.MomentumY[voxelIndex] = realY;
                 buffer.MomentumZ[voxelIndex] = realZ;

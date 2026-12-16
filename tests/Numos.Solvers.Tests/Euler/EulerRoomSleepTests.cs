@@ -1,6 +1,5 @@
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
@@ -28,8 +27,7 @@ public sealed class EulerRoomSleepTests
         int maxTicks = MaxSeconds * tickRate;
         var config = SimTestHelpers.CreateEulerConfig();
         config.WithGasTransport(_ => new GasTransportConfig { SleepDelay = 5f });
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, ChunkSize, ChunkSize, ChunkSize, out _, exactGasDynamics: false, tickRate: tickRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, ChunkSize, ChunkSize, ChunkSize, out _, false, tickRate);
         float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         float hot = 2f * ambient;
         const float radius = 4f;
@@ -43,6 +41,7 @@ public sealed class EulerRoomSleepTests
             var chunk = position == default
                 ? simulation.GetChunkHandles()[0]
                 : SimTestHelpers.CreateOpenChunk(simulation, position);
+
             chunks.Add(chunk);
             for (int z = 0; z < ChunkSize; z++)
             for (int y = 0; y < ChunkSize; y++)
@@ -53,8 +52,13 @@ public sealed class EulerRoomSleepTests
                 float dz = cz * ChunkSize + z + 0.5f - centre;
                 bool inside = dx * dx + dy * dy + dz * dz < radius * radius;
                 simulation.AddGasToVoxel(
-                    chunk, x, y, z, SimTestHelpers.EulerAirGasName,
-                    inside ? hot : ambient, inside ? 600f : Temperature);
+                    chunk,
+                    x,
+                    y,
+                    z,
+                    SimTestHelpers.EulerAirGasName,
+                    inside ? hot : ambient,
+                    inside ? 600f : Temperature);
             }
         }
 
@@ -89,9 +93,8 @@ public sealed class EulerRoomSleepTests
     public void PressureStepInAnOpenGridOfFlatChunks_FallsAsleepOnlyWhenSlowMotionMaySleep(
         float sleepSpeed, int tickRate, bool expectAsleep)
     {
-        AtmosConfig config = CreateSleepConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 0, SleepSpeed = sleepSpeed });
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, FlatChunkSize, FlatChunkSize, 1, out _, exactGasDynamics: false, tickRate: tickRate);
+        var config = CreateSleepConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 0, SleepSpeed = sleepSpeed });
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, FlatChunkSize, FlatChunkSize, 1, out _, false, tickRate);
         float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         var chunks = new List<AtmosChunkHandle>();
         for (int cy = 0; cy < OpenGridChunks; cy++)
@@ -101,13 +104,13 @@ public sealed class EulerRoomSleepTests
             var chunk = position == default
                 ? simulation.GetChunkHandles()[0]
                 : SimTestHelpers.CreateOpenChunk(simulation, position);
+
             chunks.Add(chunk);
             for (int y = 0; y < FlatChunkSize; y++)
             for (int x = 0; x < FlatChunkSize; x++)
             {
                 bool high = cx * FlatChunkSize + x < OpenGridChunks * FlatChunkSize / 2;
-                simulation.AddGasToVoxel(
-                    chunk, x, y, 0, SimTestHelpers.EulerAirGasName, high ? 1.02f * ambient : ambient, Temperature);
+                simulation.AddGasToVoxel(chunk, x, y, 0, SimTestHelpers.EulerAirGasName, high ? 1.02f * ambient : ambient, Temperature);
             }
         }
 
@@ -137,9 +140,8 @@ public sealed class EulerRoomSleepTests
         // Thresholds high enough that a chunk sloshing at up to 20 m/s may sleep. When it does, its kinetic energy
         // is still 7e-5 to 1.5e-4 of the total, which is several hundred times the tolerance. Dropping that energy
         // instead of heating the gas fails the test. The measured error is about 1e-9.
-        AtmosConfig config = SimTestHelpers.CreateEulerConfig(
-            new EulerFlowConfig { MaxSubstepsPerSecond = 0, SleepSpeed = 50f });
-        config.WithGasTransport(t => new(t) { SleepDelay = 0.2f, SleepEpsilon = 50f });
+        var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 0, SleepSpeed = 50f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.2f, SleepEpsilon = 50f });
         const int size = 16;
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, size, size, 1, out var chunk, tickRate: tickRate);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
@@ -151,8 +153,8 @@ public sealed class EulerRoomSleepTests
             EulerSetup.SetMomentum(simulation, chunk, x, y, 0, mass * 20f, 0f, 0f);
         }
 
-        AtmosChunkSnapshot before = simulation.GetChunkSnapshot(chunk);
-        AtmosChunkSnapshot after = before;
+        var before = simulation.GetChunkSnapshot(chunk);
+        var after = before;
         for (int tick = 0; tick < tickRate && after.IsAwake; tick++)
         {
             before = after;
@@ -165,6 +167,7 @@ public sealed class EulerRoomSleepTests
         double kineticBefore = energyBefore - SimTestHelpers.TotalThermalEnergyPrecise(config, before);
         TestContext.Out.WriteLine(
             $"kinetic fraction {kineticBefore / energyBefore:E3}, energy error {(energyAfter - energyBefore) / energyBefore:E3}");
+
         Assert.Multiple(() =>
         {
             Assert.That(after.IsAwake, Is.False, "the chunk fell asleep within a second");
@@ -183,8 +186,7 @@ public sealed class EulerRoomSleepTests
         const int width = 4;
         const int calls = 20;
         const float speed = 0.01f;
-        AtmosConfig config = SimTestHelpers.CreateEulerConfig(
-            new EulerFlowConfig { MaxSubstepsPerSecond = 0, SleepSpeed = sleepSpeed });
+        var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 0, SleepSpeed = sleepSpeed });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, width, width, out var ringing);
         var sleeping = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
@@ -212,7 +214,7 @@ public sealed class EulerRoomSleepTests
 
     private static AtmosConfig CreateSleepConfig(EulerFlowConfig eulerFlow)
     {
-        AtmosConfig config = SimTestHelpers.CreateEulerConfig(eulerFlow);
+        var config = SimTestHelpers.CreateEulerConfig(eulerFlow);
         config.WithGasTransport(_ => new GasTransportConfig { SleepDelay = 5f });
         return config;
     }

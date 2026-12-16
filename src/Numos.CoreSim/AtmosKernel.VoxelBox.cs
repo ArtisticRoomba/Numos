@@ -66,7 +66,7 @@ internal sealed partial class AtmosKernel
             if (op.Parts.HasFlag(AtmosVoxelBoxParts.Classification))
                 ThrowIfDisplacingDuringTick(op.Classification, op.Displacement);
 
-            var chunks = CollectBoxChunks(op.Min, op.Max);
+            AtmosChunk[] chunks = CollectBoxChunks(op.Min, op.Max);
             var displaced = GatherBoxDisplacement(chunks, op);
             long edited = 0;
             long solidOrVoid = 0;
@@ -75,11 +75,11 @@ internal sealed partial class AtmosKernel
 
             displaced?.Deposit(_config);
 
-            Int128 total = (Int128)((long)op.Max.X - op.Min.X + 1) *
-                           ((long)op.Max.Y - op.Min.Y + 1) *
-                           ((long)op.Max.Z - op.Min.Z + 1);
+            var total = (Int128)((long)op.Max.X - op.Min.X + 1) *
+                        ((long)op.Max.Y - op.Min.Y + 1) *
+                        ((long)op.Max.Z - op.Min.Z + 1);
 
-            Int128 skipped = total - edited;
+            var skipped = total - edited;
             var counts = new VoxelBoxEditCounts(
                 edited,
                 skipped > long.MaxValue ? long.MaxValue : (long)skipped,
@@ -156,9 +156,9 @@ internal sealed partial class AtmosKernel
             FloorDivide(max.Y, _dimensions.Y),
             FloorDivide(max.Z, _dimensions.Z));
 
-        Int128 range = (Int128)((long)maxChunk.X - minChunk.X + 1) *
-                       ((long)maxChunk.Y - minChunk.Y + 1) *
-                       ((long)maxChunk.Z - minChunk.Z + 1);
+        var range = (Int128)((long)maxChunk.X - minChunk.X + 1) *
+                    ((long)maxChunk.Y - minChunk.Y + 1) *
+                    ((long)maxChunk.Z - minChunk.Z + 1);
 
         var found = new List<AtmosChunk>();
         if (range <= _chunkMap.Count)
@@ -188,7 +188,7 @@ internal sealed partial class AtmosKernel
             }
         }
 
-        var chunks = found.ToArray();
+        AtmosChunk[] chunks = found.ToArray();
         Array.Sort(
             chunks,
             static (first, second) =>
@@ -292,7 +292,7 @@ internal sealed partial class AtmosKernel
                 int row = dimensions.X * (y + dimensions.Y * z);
                 for (int x = x0; x <= x1; x++)
                 {
-                    var index = (ushort)(row + x);
+                    ushort index = (ushort)(row + x);
                     if (IsSolidOrVoid(chunk, index))
                     {
                         solidOrVoidSkipped++;
@@ -324,7 +324,7 @@ internal sealed partial class AtmosKernel
                 int row = dimensions.X * (y + dimensions.Y * z);
                 for (int x = x0; x <= x1; x++)
                 {
-                    var index = (ushort)(row + x);
+                    ushort index = (ushort)(row + x);
                     if (IsSolidOrVoid(chunk, index))
                         continue;
 
@@ -346,7 +346,7 @@ internal sealed partial class AtmosKernel
                 int row = dimensions.X * (y + dimensions.Y * z);
                 for (int x = x0; x <= x1; x++)
                 {
-                    var index = (ushort)(row + x);
+                    ushort index = (ushort)(row + x);
                     chunk.Temperature[index] = op.VoxelTemperature;
                     chunk.TotalPressure[index] = AtmosSolverMath.CalculatePressureAtVoxel(_config, chunk, index);
                 }
@@ -363,7 +363,7 @@ internal sealed partial class AtmosKernel
                 int row = dimensions.X * (y + dimensions.Y * z);
                 for (int x = x0; x <= x1; x++)
                 {
-                    var index = (ushort)(row + x);
+                    ushort index = (ushort)(row + x);
                     if (IsSolidOrVoid(chunk, index))
                         continue;
 

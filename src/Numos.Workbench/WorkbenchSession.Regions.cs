@@ -137,7 +137,7 @@ public sealed partial class WorkbenchSession
     public VoxelBox? GetChunkBounds(AtmosSimulationId? simulation = null)
     {
         var target = RequireSimulation(simulation);
-        var handles = target.GetChunkHandles();
+        AtmosChunkHandle[] handles = target.GetChunkHandles();
         if (handles.Length == 0)
             return null;
 
@@ -290,7 +290,7 @@ public sealed partial class WorkbenchSession
             throw new ArgumentException("temperatureK must be finite and at least 0.");
 
         float gasTemperature = edit.GasTemperatureK ?? edit.TemperatureK ?? config.DefaultTemperatureFallback;
-        var gases = edit.Gases ?? [];
+        IReadOnlyList<RegionGas> gases = edit.Gases ?? [];
         var planned = new (int GasId, float Moles, float? PartialPressurePa)[gases.Count];
         for (int index = 0; index < planned.Length; index++)
         {
@@ -348,8 +348,8 @@ public sealed partial class WorkbenchSession
                                                 AtmosChunkSnapshotFields.VoxelClassification;
 
         float voxelVolume = target.Config.VoxelVolume;
-        Int3 dimensions = target.ChunkDimensions;
-        foreach (AtmosChunkHandle handle in target.GetChunkHandles())
+        var dimensions = target.ChunkDimensions;
+        foreach (var handle in target.GetChunkHandles())
         {
             var origin = new Int3(
                 handle.Position.X * dimensions.X,
@@ -369,7 +369,7 @@ public sealed partial class WorkbenchSession
             if (low.X > high.X || low.Y > high.Y || low.Z > high.Z)
                 continue;
 
-            if (!target.TryGetChunkSnapshot(handle, default, fields, out AtmosChunkSnapshot snapshot))
+            if (!target.TryGetChunkSnapshot(handle, default, fields, out var snapshot))
                 continue;
 
             for (int z = low.Z; z <= high.Z; z++)
@@ -387,8 +387,8 @@ public sealed partial class WorkbenchSession
                 if (gasVolume == voxelVolume)
                     continue;
 
-                IGasMixture mixture = target.GetVoxelGasMixture(handle, (ushort)index);
-                foreach (var gas in plan.Gases)
+                var mixture = target.GetVoxelGasMixture(handle, (ushort)index);
+                foreach ((int GasId, float Moles, float? PartialPressurePa) gas in plan.Gases)
                 {
                     if (gas.PartialPressurePa is not { } pressure || !(pressure > 0f))
                         continue;

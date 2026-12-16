@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
 namespace Numos.API.Generators.Tests;
@@ -80,7 +81,7 @@ public sealed class StateDescriptorGeneratorTests
     /// <summary>
     ///     Collapses each run of whitespace to one space, so an assertion can span the lines of one constructor call.
     /// </summary>
-    private static string Flat(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ");
+    private static string Flat(string text) => Regex.Replace(text, @"\s+", " ");
 
     [Test]
     public void EveryMemberKind_GetsADescriptorThatCompilesWithoutWarnings()
@@ -110,7 +111,10 @@ public sealed class StateDescriptorGeneratorTests
 
             Assert.That(descriptors.Keys, Is.EquivalentTo(writable.Concat(readOnly)));
             foreach (string name in writable)
-                Assert.That(descriptors[name], Does.Contain("setValue: static (target, value) => ((global::MyMod.FireSolver)target)."), name);
+                Assert.That(
+                    descriptors[name],
+                    Does.Contain("setValue: static (target, value) => ((global::MyMod.FireSolver)target)."),
+                    name);
 
             foreach (string name in readOnly)
                 Assert.That(descriptors[name], Does.Not.Contain("setValue:"), name);
@@ -369,7 +373,9 @@ public sealed class StateDescriptorGeneratorTests
                 descriptors["Rate"],
                 Does.Contain("static (target, value) => ((global::MyMod.FireSolver)target).Rate = "));
 
-            Assert.That(Flat(descriptors["Rate"]), Does.EndWith("value\")), description: \"Spread rate.\", minimum: -0.5d, maximum: 2.5d, maximumIsExclusive: true)"));
+            Assert.That(
+                Flat(descriptors["Rate"]),
+                Does.EndWith("value\")), description: \"Spread rate.\", minimum: -0.5d, maximum: 2.5d, maximumIsExclusive: true)"));
 
             Assert.That(
                 descriptors["Plain"],
