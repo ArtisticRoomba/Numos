@@ -15,22 +15,23 @@ public sealed partial class WorkbenchSession
     /// <exception cref="InvalidOperationException">No project is open.</exception>
     public IReadOnlyList<WorkbenchCatalogSolver> GetSolverCatalog()
     {
-        var steps = RequireWorld().Solvers.Steps;
+        IReadOnlyList<AtmosWorldSolverStep> steps = RequireWorld().Solvers.Steps;
         var entries = new List<WorkbenchCatalogSolver>();
         foreach (string name in AtmosSolverCatalog.Names)
         {
             if (!AtmosSolverCatalog.TryGet(name, out var descriptor))
                 continue;
 
-            entries.Add(new WorkbenchCatalogSolver(
-                name,
-                descriptor.Before,
-                descriptor.After,
-                descriptor.RunsPerSecond,
-                descriptor.Interval,
-                steps.Any(step => step.Name == name),
-                descriptor.Configurations,
-                descriptor.Description));
+            entries.Add(
+                new WorkbenchCatalogSolver(
+                    name,
+                    descriptor.Before,
+                    descriptor.After,
+                    descriptor.RunsPerSecond,
+                    descriptor.Interval,
+                    steps.Any(step => step.Name == name),
+                    descriptor.Configurations,
+                    descriptor.Description));
         }
 
         return entries;
@@ -118,7 +119,7 @@ public sealed partial class WorkbenchSession
     public bool TryGetSolverState(string solver, out IReadOnlyList<WorkbenchStateMember> members)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(solver);
-        if (!RequireWorld().Solvers.TryGetState(solver, out object? instance, out var descriptors))
+        if (!RequireWorld().Solvers.TryGetState(solver, out object? instance, out IReadOnlyList<AtmosStateMember> descriptors))
         {
             members = [];
             return false;
@@ -138,7 +139,10 @@ public sealed partial class WorkbenchSession
     /// <remarks>
     ///     <see cref="WorkbenchStateValues.TryParse" /> gives the text format for each member type.
     /// </remarks>
-    /// <exception cref="KeyNotFoundException">No stage holds a class solver named <paramref name="solver" />, or it has no such member.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     No stage holds a class solver named <paramref name="solver" />, or it has no
+    ///     such member.
+    /// </exception>
     /// <exception cref="ArgumentException">
     ///     The text does not parse for the member's type, or the value is outside the member's <c>[Range]</c>.
     /// </exception>
@@ -155,7 +159,7 @@ public sealed partial class WorkbenchSession
             {
                 var world = RequireWorld();
                 ThrowIfInspecting();
-                if (!world.Solvers.TryGetState(solver, out object? instance, out var descriptors))
+                if (!world.Solvers.TryGetState(solver, out object? instance, out IReadOnlyList<AtmosStateMember> descriptors))
                     throw new KeyNotFoundException($"No stage named '{solver}' holds a class solver.");
 
                 var result = WriteMember(instance, descriptors, member, value, $"solver '{solver}'");
@@ -176,7 +180,7 @@ public sealed partial class WorkbenchSession
         var components = new List<WorkbenchComponentState>();
         foreach (string key in target.ComponentKeys)
         {
-            if (target.TryGetComponentState(key, out object? instance, out var descriptors))
+            if (target.TryGetComponentState(key, out object? instance, out IReadOnlyList<AtmosStateMember> descriptors))
                 components.Add(new WorkbenchComponentState(key, ReadMembers(instance, descriptors)));
         }
 
@@ -194,7 +198,10 @@ public sealed partial class WorkbenchSession
     /// <remarks>
     ///     The call never creates a component.
     /// </remarks>
-    /// <exception cref="KeyNotFoundException">The simulation holds no component under <paramref name="key" />, or it has no such member.</exception>
+    /// <exception cref="KeyNotFoundException">
+    ///     The simulation holds no component under <paramref name="key" />, or it has no
+    ///     such member.
+    /// </exception>
     /// <exception cref="ArgumentException">
     ///     The text does not parse for the member's type, the value is outside the member's <c>[Range]</c>, or the
     ///     simulation does not exist.
@@ -214,7 +221,7 @@ public sealed partial class WorkbenchSession
             {
                 ThrowIfInspecting();
                 var target = RequireSimulation(simulation);
-                if (!target.TryGetComponentState(key, out object? instance, out var descriptors))
+                if (!target.TryGetComponentState(key, out object? instance, out IReadOnlyList<AtmosStateMember> descriptors))
                     throw new KeyNotFoundException($"The simulation holds no component '{key}'.");
 
                 var result = WriteMember(instance, descriptors, member, value, $"simulation component '{key}'");

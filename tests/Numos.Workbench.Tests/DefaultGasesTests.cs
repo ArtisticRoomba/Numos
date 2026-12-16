@@ -17,7 +17,7 @@ public sealed class DefaultGasesTests
             Assert.That(config.GasRegistry, Has.Count.EqualTo(DefaultGases.Presets.Count));
             for (int gasId = 0; gasId < DefaultGases.Presets.Count; gasId++)
             {
-                GasPreset preset = DefaultGases.Presets[gasId];
+                var preset = DefaultGases.Presets[gasId];
                 Assert.That(config.GasRegistry[gasId], Is.EqualTo(preset.Gas));
                 Assert.That(config.GasRegistry.GetComponents(gasId), Is.EquivalentTo(preset.Components));
                 Assert.That(config.GasRegistry.TryGetComponent(gasId, out GasTransportProperties _), Is.True);
@@ -29,7 +29,7 @@ public sealed class DefaultGasesTests
     [Test]
     public void PresetData_IsPublic()
     {
-        GasPreset water = DefaultGases.Water;
+        var water = DefaultGases.Water;
         var phaseChange = Component<GasPhaseChange>(water);
         var transport = Component<GasTransportProperties>(water);
 

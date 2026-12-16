@@ -410,6 +410,7 @@ public readonly struct AtmosTransferBatch
             TransferEngine engine = _engine ??
                                     throw new InvalidOperationException(
                                         "This transfer batch is uninitialized. Open one with BeginTransfers.");
+
             engine.ThrowIfStale(_generation);
             return engine;
         }

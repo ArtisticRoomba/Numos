@@ -1,6 +1,5 @@
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.Replay;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
@@ -104,6 +103,7 @@ public sealed class EulerSpeciesRowTests
         TestContext.Out.WriteLine(
             $"stray gas: {initialStray:E6} -> {TotalMoles(simulation, strayGasId, first, second, third):E6}; " +
             $"second chunk holds {TotalMoles(simulation, strayGasId, second):E3}; {simulation.GetLastFlowDiagnostics()}");
+
         Assert.Multiple(() =>
         {
             Assert.That(TotalMoles(simulation, strayGasId, first, second, third), Is.EqualTo(initialStray).Within(1e-4).Percent);
@@ -122,14 +122,14 @@ public sealed class EulerSpeciesRowTests
             "tests/extra-channel",
             context =>
             {
-                if (added || !context.Chunks(simulation).TryGet(target, out AtmosSolverChunk chunk))
+                if (added || !context.Chunks(simulation).TryGet(target, out var chunk))
                     return;
 
                 added = true;
-                AtmosChunkWriter writer = chunk.BeginWrite([gasId]);
+                var writer = chunk.BeginWrite([gasId]);
                 int count = chunk.ActiveAirIndices.Length;
                 int columns = chunk.ColumnCount;
-                var deltas = new float[count * columns];
+                float[] deltas = new float[count * columns];
                 int column = chunk.ColumnOf(gasId);
                 for (int position = 0; position < count; position++)
                     deltas[position * columns + column] = moles;
@@ -161,13 +161,15 @@ public sealed class EulerSpeciesRowTests
 
         for (int gasId = 0; gasId < RegisteredGases; gasId++)
         {
-            config.GasRegistry.AddGas(new GasProperties
-            {
-                Name = $"Gas{gasId}",
-                MolarMass = SimTestHelpers.EulerAirMolarMass + 0.004f * gasId,
-                MolarHeatCapacityAtConstantVolume =
-                    AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume
-            }, diffusion: 0.02f);
+            config.GasRegistry.AddGas(
+                new GasProperties
+                {
+                    Name = $"Gas{gasId}",
+                    MolarMass = SimTestHelpers.EulerAirMolarMass + 0.004f * gasId,
+                    MolarHeatCapacityAtConstantVolume =
+                        AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume
+                },
+                0.02f);
         }
 
         config.SolverConfigurations.Add(new EulerFlowConfig { MaxSubstepsPerSecond = 0 });

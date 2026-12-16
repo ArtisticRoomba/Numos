@@ -76,6 +76,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
                 OperationKind.ObjectCreation,
                 OperationKind.PropertyReference,
                 OperationKind.MethodReference);
+
             start.RegisterSymbolAction(symbols.AnalyzeMember, SymbolKind.Field, SymbolKind.Property);
             if (symbols.HasDangerousApi)
                 start.RegisterOperationAction(symbols.AnalyzeDangerousAccess, OperationKind.Invocation);
@@ -84,23 +85,23 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
 
     private sealed class Symbols
     {
-        private readonly IMethodSymbol _register;
-        private readonly IParameterSymbol _solverParameter;
-        private readonly IParameterSymbol? _neighborsParameter;
-        private readonly IPropertySymbol? _topology;
-        private readonly INamedTypeSymbol? _worldSolver;
-        private readonly INamedTypeSymbol? _solverAttribute;
-        private readonly INamedTypeSymbol? _selectorAttribute;
         private readonly INamedTypeSymbol? _commandAttribute;
         private readonly INamedTypeSymbol? _dangerousApi;
-        private readonly ImmutableArray<INamedTypeSymbol> _views;
-        private readonly INamedTypeSymbol? _random;
-        private readonly INamedTypeSymbol? _guid;
         private readonly INamedTypeSymbol? _dateTime;
         private readonly INamedTypeSymbol? _dateTimeOffset;
         private readonly INamedTypeSymbol? _environment;
+        private readonly INamedTypeSymbol? _guid;
         private readonly INamedTypeSymbol? _hashCode;
+        private readonly IParameterSymbol? _neighborsParameter;
+        private readonly INamedTypeSymbol? _random;
+        private readonly IMethodSymbol _register;
+        private readonly INamedTypeSymbol? _selectorAttribute;
+        private readonly INamedTypeSymbol? _solverAttribute;
+        private readonly IParameterSymbol _solverParameter;
         private readonly INamedTypeSymbol _string;
+        private readonly IPropertySymbol? _topology;
+        private readonly ImmutableArray<INamedTypeSymbol> _views;
+        private readonly INamedTypeSymbol? _worldSolver;
 
         private Symbols(Compilation compilation, IMethodSymbol register, IParameterSymbol solverParameter)
         {
@@ -114,7 +115,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             _selectorAttribute = compilation.GetTypeByMetadataName(SelectorAttributeMetadataName);
             _commandAttribute = compilation.GetTypeByMetadataName(SolverCommandGenerator.AttributeMetadataName);
             _dangerousApi = compilation.GetTypeByMetadataName(DangerousApiMetadataName);
-            _views = [..ViewMetadataNames.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
+            _views = [.. ViewMetadataNames.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
             _random = compilation.GetTypeByMetadataName("System.Random");
             _guid = compilation.GetTypeByMetadataName("System.Guid");
             _dateTime = compilation.GetTypeByMetadataName("System.DateTime");
@@ -174,12 +175,13 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
                     if (operation is IPropertyReferenceOperation reference &&
                         SymbolEqualityComparer.Default.Equals(reference.Property.OriginalDefinition, _topology))
                     {
-                        context.ReportDiagnostic(Diagnostic.Create(
-                            SolverAuthoringDiagnostics.TopologyWithoutNeighbors,
-                            reference.Syntax.GetLocation(),
-                            "lambda",
-                            "its Register call passes no neighbors",
-                            "pass an AtmosNeighborSelection as the neighbors argument"));
+                        context.ReportDiagnostic(
+                            Diagnostic.Create(
+                                SolverAuthoringDiagnostics.TopologyWithoutNeighbors,
+                                reference.Syntax.GetLocation(),
+                                "lambda",
+                                "its Register call passes no neighbors",
+                                "pass an AtmosNeighborSelection as the neighbors argument"));
                     }
                 }
             }
@@ -222,12 +224,13 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                SolverAuthoringDiagnostics.TopologyWithoutNeighbors,
-                reference.Syntax.GetLocation(),
-                "class '" + type.Name + "'",
-                "its [AtmosSolver] attribute sets no Neighbors and it has no [SolverNeighborSelector] method",
-                "set Neighbors or add a selector method"));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    SolverAuthoringDiagnostics.TopologyWithoutNeighbors,
+                    reference.Syntax.GetLocation(),
+                    "class '" + type.Name + "'",
+                    "its [AtmosSolver] attribute sets no Neighbors and it has no [SolverNeighborSelector] method",
+                    "set Neighbors or add a selector method"));
         }
 
         public void AnalyzeNondeterminism(OperationAnalysisContext context)
@@ -244,10 +247,11 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             if (display is null || !IsInSolverCode(context.Operation, context.ContainingSymbol))
                 return;
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                SolverAuthoringDiagnostics.NondeterministicApi,
-                context.Operation.Syntax.GetLocation(),
-                display));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    SolverAuthoringDiagnostics.NondeterministicApi,
+                    context.Operation.Syntax.GetLocation(),
+                    display));
         }
 
         public void AnalyzeMember(SymbolAnalysisContext context)
@@ -281,11 +285,12 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             if (context.Symbol is IPropertySymbol stored && !stored.ContainingType.HasBackingField(stored))
                 return;
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                SolverAuthoringDiagnostics.ViewStoredInMember,
-                context.Symbol.Locations[0],
-                context.Symbol.Name,
-                type.Name));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    SolverAuthoringDiagnostics.ViewStoredInMember,
+                    context.Symbol.Locations[0],
+                    context.Symbol.Name,
+                    type.Name));
         }
 
         /// <summary>
@@ -313,10 +318,11 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
                 ? access.Name.GetLocation()
                 : invocation.Syntax.GetLocation();
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                SolverAuthoringDiagnostics.DangerousAccessOutsideSolver,
-                location,
-                method.Name));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    SolverAuthoringDiagnostics.DangerousAccessOutsideSolver,
+                    location,
+                    method.Name));
         }
 
         /// <summary>
@@ -375,10 +381,11 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
 
                 if (target is not null && written.Contains(target) && IsWrite(operation))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        SolverAuthoringDiagnostics.CapturedVariableWritten,
-                        operation.Syntax.GetLocation(),
-                        target.Name));
+                    context.ReportDiagnostic(
+                        Diagnostic.Create(
+                            SolverAuthoringDiagnostics.CapturedVariableWritten,
+                            operation.Syntax.GetLocation(),
+                            target.Name));
                 }
             }
         }
@@ -469,6 +476,7 @@ public sealed class SolverAuthoringAnalyzer : DiagnosticAnalyzer
             bool banned = (type.Is(_guid) && method.Name == "NewGuid") ||
                           type.Is(_hashCode) ||
                           (type.Is(_string) && method.Name == "GetHashCode");
+
             return banned ? type.Display() + "." + method.Name : null;
         }
 

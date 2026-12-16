@@ -169,7 +169,9 @@ public sealed partial class GasComponentTests
         {
             Assert.That(recording.Operations, Has.Count.EqualTo(1));
             Assert.That(world.ComputeStateHash(), Is.Not.EqualTo(before));
-            Assert.That(world.Config.GetGasComponents<Radiation>().TryGet(1, out Radiation radiation) ? radiation.Absorption : 0f, Is.EqualTo(0.4f));
+            Assert.That(
+                world.Config.GetGasComponents<Radiation>().TryGet(1, out Radiation radiation) ? radiation.Absorption : 0f,
+                Is.EqualTo(0.4f));
         });
     }
 
@@ -193,14 +195,19 @@ public sealed partial class GasComponentTests
         Assert.Multiple(() =>
         {
             Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
-            Assert.That(world.Config.GasRegistry.TryGetComponent(1, out Radiation replayed) ? replayed.Absorption : 0f, Is.EqualTo(0.4f));
+            Assert.That(
+                world.Config.GasRegistry.TryGetComponent(1, out Radiation replayed) ? replayed.Absorption : 0f,
+                Is.EqualTo(0.4f));
         });
     }
 
     [Test]
     public void NumosArchive_RoundTripsCheckpointAndRecordedComponents()
     {
-        AtmosWorldReplayArchive archive = RecordArchive(new Radiation { Absorption = 0.3f, Label = "hot" }, new Radiation { Absorption = 0.4f });
+        AtmosWorldReplayArchive archive = RecordArchive(
+            new Radiation { Absorption = 0.3f, Label = "hot" },
+            new Radiation { Absorption = 0.4f });
+
         AtmosWorldReplayArchive restored = Load(Serialize(archive));
 
         AtmosConfigSnapshot recorded = restored.Recording.Operations
@@ -283,7 +290,10 @@ public sealed partial class GasComponentTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(restored.InitialCheckpoint.Config.GasRegistry.TryGetComponent(1, out ClaimedA claimed) ? claimed.Rate : 0f, Is.EqualTo(2f));
+            Assert.That(
+                restored.InitialCheckpoint.Config.GasRegistry.TryGetComponent(1, out ClaimedA claimed) ? claimed.Rate : 0f,
+                Is.EqualTo(2f));
+
             Assert.That(recorded.GasRegistry.TryGetComponent(1, out ClaimedA changed) ? changed.Rate : 0f, Is.EqualTo(3f));
             Assert.That(restored.HeadStateHash, Is.EqualTo(archive.HeadStateHash));
         });
@@ -449,8 +459,10 @@ public sealed partial class GasComponentTests
     {
         public const string Key = "numos-tests/radiation";
 
-        [NumosSerialize] public float Absorption;
-        [NumosSerialize] public string? Label;
+        [NumosSerialize]
+        public float Absorption;
+        [NumosSerialize]
+        public string? Label;
     }
 
     [GasComponent(Key)]
@@ -458,7 +470,8 @@ public sealed partial class GasComponentTests
     {
         public const string Key = "numos-tests/opacity";
 
-        [NumosSerialize] public float Value;
+        [NumosSerialize]
+        public float Value;
     }
 
     // These types simulate two assemblies that claim one key. No type wins until a registry selects one.
@@ -467,14 +480,16 @@ public sealed partial class GasComponentTests
     {
         public const string SharedKey = "numos-tests/claimed";
 
-        [NumosSerialize] public float Rate;
+        [NumosSerialize]
+        public float Rate;
     }
 
 #pragma warning disable NUMOSSTATE049
     [GasComponent(ClaimedA.SharedKey)]
     public partial record struct ClaimedB
     {
-        [NumosSerialize] public int Count;
+        [NumosSerialize]
+        public int Count;
     }
 #pragma warning restore NUMOSSTATE049
 }

@@ -64,7 +64,7 @@ internal sealed class GasReactionData(int gasId, string gasName, int reactionCou
     internal static KeyValuePair<GasProperties, TValue>[] SortByName<TValue>(
         IEnumerable<KeyValuePair<GasProperties, TValue>> entries)
     {
-        return [..entries.OrderBy(static entry => entry.Key.Name, StringComparer.Ordinal)];
+        return [.. entries.OrderBy(static entry => entry.Key.Name, StringComparer.Ordinal)];
     }
 
     internal static void ValidateNames(IEnumerable<GasProperties> gases, IGasRegistry registry, bool unique = true)

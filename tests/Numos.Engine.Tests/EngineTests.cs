@@ -3,7 +3,6 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 using Numos.Serialization;
-using Numos.Tests;
 using Numos.Testing;
 
 namespace Numos.Engine.Tests;
@@ -29,6 +28,7 @@ public sealed class EngineTests
             Assert.That(
                 AppDomain.CurrentDomain.GetAssemblies().Select(static assembly => assembly.GetName().Name),
                 Does.Not.Contain("Numos.Solvers"));
+
             Assert.That(File.Exists(Path.Combine(AppContext.BaseDirectory, "Numos.Solvers.dll")), Is.False);
         });
     }
@@ -43,6 +43,7 @@ public sealed class EngineTests
                 () => new AtmosWorld(new TestAtmosConfig()),
                 Throws.InvalidOperationException.With.Message.Contains("No default solver layout is registered")
                     .And.Message.Contains("EnsureRegistered"));
+
             Assert.That(() => new AtmosSimulation(new TestAtmosConfig()), Throws.InvalidOperationException);
         });
     }
@@ -71,6 +72,7 @@ public sealed class EngineTests
             Assert.That(
                 world.Solvers.Steps.Select(static step => step.Name),
                 Is.EqualTo(EngineLayout.Layout.Stages));
+
             Assert.That(world.Solvers.Get<RunCounterSolver>().Runs, Is.EqualTo(Ticks));
             Assert.That(
                 SimMetrics.TotalMoles(simulation, new AtmosChunkHandle(Int3.Zero)),
@@ -123,6 +125,7 @@ public sealed class EngineTests
             new NumosWorldReplayDocument(
                 new NumosReplayMetadata("Engine", DateTimeOffset.UnixEpoch, "tests", "1", "0", "fixture"),
                 archive!));
+
         stream.Position = 0;
         var loaded = NumosWorldReplaySerializer.Deserialize(stream);
 
@@ -167,6 +170,7 @@ public sealed class EngineTests
             new NumosWorldReplayDocument(
                 new NumosReplayMetadata("Engine", DateTimeOffset.UnixEpoch, "tests", "1", "0", "fixture"),
                 archive!));
+
         stream.Position = 0;
         var loaded = NumosWorldReplaySerializer.Deserialize(stream);
 
@@ -238,6 +242,7 @@ public sealed class EngineTests
                     new Int3(3, 0, 0),
                     new Int3(4, 1, 0),
                     new AtmosVoxelBoxEdit { Classification = VoxelClassification.RoomSolid });
+
                 break;
         }
     }

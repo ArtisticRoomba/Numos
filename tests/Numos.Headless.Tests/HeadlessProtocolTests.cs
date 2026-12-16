@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Numos.Headless.Protocol;
 using Numos.Solvers;
@@ -8,8 +9,6 @@ namespace Numos.Headless.Tests;
 [TestFixture]
 public sealed class HeadlessProtocolTests
 {
-    private string _directory = null!;
-
     [SetUp]
     public void SetUp()
     {
@@ -23,6 +22,8 @@ public sealed class HeadlessProtocolTests
         Directory.Delete(_directory, true);
     }
 
+    private string _directory = null!;
+
     private string PathFor(string name)
     {
         return Path.Combine(_directory, name).Replace('\\', '/');
@@ -31,7 +32,7 @@ public sealed class HeadlessProtocolTests
     private static float GetFloat(JsonElement element)
     {
         return element.ValueKind == JsonValueKind.String
-            ? float.Parse(element.GetString()!, System.Globalization.CultureInfo.InvariantCulture)
+            ? float.Parse(element.GetString()!, CultureInfo.InvariantCulture)
             : element.GetSingle();
     }
 
@@ -312,9 +313,15 @@ public sealed class HeadlessProtocolTests
             CreateProject("create", 2, 1, 1),
             Request("add", "addChunk", $"\"position\":{Coordinate0},\"classification\":1"),
             Request("heat", "setVoxelTemperature", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"temperatureK\":350"),
-            Request("inject", "injectGas", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"gasId\":0,\"moles\":2,\"temperatureK\":350"),
+            Request(
+                "inject",
+                "injectGas",
+                $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"gasId\":0,\"moles\":2,\"temperatureK\":350"),
             Request("wall", "setVoxelClassification", $"\"position\":{Coordinate0},\"voxel\":{C(1, 0, 0)},\"classification\":-2"),
-            Request("before", "sampleVoxels", $"\"points\":[{C(0, 0, 0)},{C(1, 0, 0)}],\"fields\":[\"temperature\",\"totalMoles\",\"moles:0\"]"),
+            Request(
+                "before",
+                "sampleVoxels",
+                $"\"points\":[{C(0, 0, 0)},{C(1, 0, 0)}],\"fields\":[\"temperature\",\"totalMoles\",\"moles:0\"]"),
             Request("clear", "clearVoxelGas", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)}"),
             Request("after", "sampleVoxels", $"\"points\":[{C(0, 0, 0)}],\"fields\":[\"totalMoles\"]"));
 
@@ -339,7 +346,10 @@ public sealed class HeadlessProtocolTests
                 "editRegion",
                 $"\"min\":{C(-2, 0, 0)},\"max\":{C(5, 2, 0)},\"createChunks\":true,\"classification\":1," +
                 "\"temperatureK\":300,\"gas\":[{\"gasId\":0,\"moles\":3}]"),
-            Request("sample", "sampleVoxels", $"\"points\":[{C(-2, 0, 0)},{C(5, 2, 0)},{C(6, 2, 0)},{C(-3, 0, 0)}],\"fields\":[\"totalMoles\"]"),
+            Request(
+                "sample",
+                "sampleVoxels",
+                $"\"points\":[{C(-2, 0, 0)},{C(5, 2, 0)},{C(6, 2, 0)},{C(-3, 0, 0)}],\"fields\":[\"totalMoles\"]"),
             Request("repeat", "editRegion", $"\"min\":{C(-2, 0, 0)},\"max\":{C(5, 2, 0)}"),
             Request("outside", "editRegion", $"\"min\":{C(100, 0, 0)},\"max\":{C(101, 0, 0)}"),
             Request("reversed", "editRegion", $"\"min\":{C(2, 0, 0)},\"max\":{C(1, 0, 0)}"));
@@ -375,7 +385,10 @@ public sealed class HeadlessProtocolTests
                 $"\"min\":{C(0, 0, 0)},\"max\":{C(3, 0, 0)},\"createChunks\":true,\"classification\":1," +
                 "\"gas\":[{\"gasId\":0,\"partialPressurePa\":6000}],\"gasTemperatureK\":300"),
             Request("pressure", "sampleVoxels", $"\"points\":[{C(1, 0, 0)}],\"fields\":[\"pressure\",\"temperature\",\"totalMoles\"]"),
-            Request("both", "editRegion", $"\"min\":{C(0, 0, 0)},\"max\":{C(0, 0, 0)},\"gas\":[{{\"gasId\":0,\"moles\":1,\"partialPressurePa\":1}}]"),
+            Request(
+                "both",
+                "editRegion",
+                $"\"min\":{C(0, 0, 0)},\"max\":{C(0, 0, 0)},\"gas\":[{{\"gasId\":0,\"moles\":1,\"partialPressurePa\":1}}]"),
             Request("none", "editRegion", $"\"min\":{C(0, 0, 0)},\"max\":{C(0, 0, 0)},\"gas\":[{{\"gasId\":0}}]"),
             Request("badGas", "editRegion", $"\"min\":{C(0, 0, 0)},\"max\":{C(0, 0, 0)},\"gas\":[{{\"gasId\":9,\"moles\":1}}]"));
 
@@ -398,9 +411,18 @@ public sealed class HeadlessProtocolTests
     {
         var run = await RunAsync(
             CreateProject("create", 4, 1, 1),
-            Request("fill", "editRegion", $"\"min\":{C(0, 0, 0)},\"max\":{C(3, 0, 0)},\"createChunks\":true,\"classification\":1,\"temperatureK\":300,\"gas\":[{{\"gasId\":0,\"moles\":5}}]"),
-            Request("replace", "editRegion", $"\"min\":{C(1, 0, 0)},\"max\":{C(2, 0, 0)},\"clearGas\":true,\"gas\":[{{\"gasId\":0,\"moles\":1}}],\"gasTemperatureK\":300"),
-            Request("sample", "sampleVoxels", $"\"points\":[{C(0, 0, 0)},{C(1, 0, 0)},{C(2, 0, 0)},{C(3, 0, 0)}],\"fields\":[\"totalMoles\"]"));
+            Request(
+                "fill",
+                "editRegion",
+                $"\"min\":{C(0, 0, 0)},\"max\":{C(3, 0, 0)},\"createChunks\":true,\"classification\":1,\"temperatureK\":300,\"gas\":[{{\"gasId\":0,\"moles\":5}}]"),
+            Request(
+                "replace",
+                "editRegion",
+                $"\"min\":{C(1, 0, 0)},\"max\":{C(2, 0, 0)},\"clearGas\":true,\"gas\":[{{\"gasId\":0,\"moles\":1}}],\"gasTemperatureK\":300"),
+            Request(
+                "sample",
+                "sampleVoxels",
+                $"\"points\":[{C(0, 0, 0)},{C(1, 0, 0)},{C(2, 0, 0)},{C(3, 0, 0)}],\"fields\":[\"totalMoles\"]"));
 
         var values = run.Result("sample").GetProperty("samples").GetProperty("values");
         Assert.That(
@@ -465,13 +487,16 @@ public sealed class HeadlessProtocolTests
                 run.Result("gases").GetProperty("gases")[1].GetProperty("components").GetProperty(Transport)
                     .GetProperty("ThermalConductivity").GetSingle(),
                 Is.EqualTo(0.03f));
+
             Assert.That(
                 solverConfig.GetProperty("numos/gas-transport").GetProperty("BulkFlowCoefficient").GetSingle(),
                 Is.EqualTo(0.5f));
+
             Assert.That(run.ErrorCode("bad"), Is.EqualTo("invalidValue"));
             Assert.That(
                 run.Find("bad").GetProperty("error").GetProperty("message").GetString(),
                 Does.Contain("'BulkFlowCoefficient'").And.Contain("'numos/gas-transport'"));
+
             Assert.That(run.ErrorCode("unknownMember"), Is.EqualTo("memberNotFound"));
             Assert.That(run.ErrorCode("unknownKey"), Is.EqualTo("configNotFound"));
             Assert.That(run.ErrorCode("objectValue"), Is.EqualTo("invalidRequest"));
@@ -605,7 +630,10 @@ public sealed class HeadlessProtocolTests
             Request("set", "setSolverLayout", legacy),
             Request("list", "listSolvers"),
             Request("again", "setSolverLayout", legacy),
-            Request("duplicate", "setSolverLayout", "\"stages\":[{\"name\":\"advection\",\"enabled\":true},{\"name\":\"advection\",\"enabled\":true}]"),
+            Request(
+                "duplicate",
+                "setSolverLayout",
+                "\"stages\":[{\"name\":\"advection\",\"enabled\":true},{\"name\":\"advection\",\"enabled\":true}]"),
             Request("unknown", "setSolverLayout", "\"stages\":[{\"name\":\"nope\",\"enabled\":true}]"),
             Request("noEnabled", "setSolverLayout", "\"stages\":[{\"name\":\"advection\"}]"),
             Request("missing", "setSolverLayout"),
@@ -614,6 +642,7 @@ public sealed class HeadlessProtocolTests
         var names = run.Result("list").GetProperty("solvers").EnumerateArray()
             .Select(static step => step.GetProperty("name").GetString())
             .ToArray();
+
         Assert.Multiple(() =>
         {
             Assert.That(run.Result("set").GetProperty("changed").GetBoolean(), Is.True);
@@ -641,9 +670,13 @@ public sealed class HeadlessProtocolTests
         var steps = run.Result("list").GetProperty("solvers").EnumerateArray()
             .Select(static step => (step.GetProperty("name").GetString(), step.GetProperty("isEnabled").GetBoolean()))
             .ToArray();
+
         Assert.Multiple(() =>
         {
-            Assert.That(steps.Select(static step => step.Item1), Does.Contain("advection").And.Contain("boundary-flow").And.Not.Contain("euler-flow"));
+            Assert.That(
+                steps.Select(static step => step.Item1),
+                Does.Contain("advection").And.Contain("boundary-flow").And.Not.Contain("euler-flow"));
+
             Assert.That(steps.Single(static step => step.Item1 == "thermodynamics").Item2, Is.False);
             Assert.That(run.ErrorCode("bad"), Is.EqualTo("unknownLayout"));
             Assert.That(run.ErrorCode("none"), Is.EqualTo("missingProperty"));
@@ -682,6 +715,7 @@ public sealed class HeadlessProtocolTests
             Assert.That(
                 layouts.GetProperty("layouts").EnumerateArray().Select(static name => name.GetString()),
                 Does.Contain("euler").And.Contain("legacy"));
+
             Assert.That(layouts.GetProperty("defaultLayout").GetString(), Is.EqualTo("euler"));
             Assert.That(run.ErrorCode("unknown"), Is.EqualTo("unknownLayout"));
             Assert.That(Names(run.Result("created")), Is.EqualTo(NumosLayouts.Legacy.Stages));
@@ -801,13 +835,16 @@ public sealed class HeadlessProtocolTests
         [
             CreateProject("create", 2, 1, 1),
             Request("add", "addChunk", $"\"position\":{Coordinate0},\"classification\":1"),
-            Request("gas", "injectGas", $"\"position\":{Coordinate0},\"voxel\":{Coordinate0},\"gasId\":0,\"moles\":4,\"temperatureK\":300"),
+            Request(
+                "gas",
+                "injectGas",
+                $"\"position\":{Coordinate0},\"voxel\":{Coordinate0},\"gasId\":0,\"moles\":4,\"temperatureK\":300"),
             Request("warm", "tick", "\"count\":2")
         ];
 
         var run = await RunAsync(
         [
-            ..setup,
+            .. setup,
             Request("verify", "verifyDeterminism", "\"ticks\":5"),
             Request("info", "timelineInfo"),
             Request("missing", "verifyDeterminism"),
@@ -817,7 +854,8 @@ public sealed class HeadlessProtocolTests
             Request("head", "returnToHead"),
             Request("after", "tick", "\"count\":1")
         ]);
-        var plain = await RunAsync([..setup, Request("tick", "tick", "\"count\":5"), Request("info", "timelineInfo")]);
+
+        var plain = await RunAsync([.. setup, Request("tick", "tick", "\"count\":5"), Request("info", "timelineInfo")]);
 
         var verify = run.Find("verify");
         var determinism = verify.GetProperty("result").GetProperty("determinism");
@@ -834,12 +872,14 @@ public sealed class HeadlessProtocolTests
             Assert.That(
                 determinism.GetProperty("secondHash").GetString(),
                 Is.EqualTo(determinism.GetProperty("firstHash").GetString()));
+
             Assert.That(determinism.GetProperty("differences").GetArrayLength(), Is.Zero);
             Assert.That(info.GetProperty("headTick").GetInt32(), Is.EqualTo(7));
             Assert.That(info.GetProperty("stateHash").GetString(), Is.EqualTo(determinism.GetProperty("firstHash").GetString()));
             Assert.That(
                 info.GetProperty("stateHash").GetString(),
                 Is.EqualTo(plain.Result("info").GetProperty("timeline").GetProperty("stateHash").GetString()));
+
             Assert.That(run.ErrorCode("missing"), Is.EqualTo("missingProperty"));
             Assert.That(run.ErrorCode("zero"), Is.EqualTo("invalidTickCount"));
             Assert.That(run.ErrorCode("blocked"), Is.EqualTo("operationRejected"));
@@ -857,7 +897,10 @@ public sealed class HeadlessProtocolTests
                 "fill",
                 "editRegion",
                 $"\"min\":{C(0, 0, 0)},\"max\":{C(7, 0, 0)},\"createChunks\":true,\"classification\":1,\"temperatureK\":300,\"gas\":[{{\"gasId\":0,\"partialPressurePa\":3000}}],\"gasTemperatureK\":300"),
-            Request("gas", "editRegion", $"\"min\":{C(0, 0, 0)},\"max\":{C(3, 0, 0)},\"gas\":[{{\"gasId\":0,\"partialPressurePa\":3000}}],\"gasTemperatureK\":300"),
+            Request(
+                "gas",
+                "editRegion",
+                $"\"min\":{C(0, 0, 0)},\"max\":{C(3, 0, 0)},\"gas\":[{{\"gasId\":0,\"partialPressurePa\":3000}}],\"gasTemperatureK\":300"),
             Request("tick", "tick", "\"count\":10"),
             Request("info", "timelineInfo"),
             Request("save", "saveReplay", $"\"path\":\"{path}\""),
@@ -957,8 +1000,7 @@ public sealed class HeadlessProtocolTests
             Request("b", "tick", "\"count\":80"),
             Request("save", "saveReplay", $"\"path\":\"{path}\""));
 
-        var load = await RunAsync(
-            Request("load", "loadReplay", $"\"path\":\"{path}\",\"atHead\":true"));
+        var load = await RunAsync(Request("load", "loadReplay", $"\"path\":\"{path}\",\"atHead\":true"));
 
         var saved = save.Find("b").GetProperty("state");
         var loaded = load.Find("load").GetProperty("state");
@@ -1002,7 +1044,10 @@ public sealed class HeadlessProtocolTests
             Request("set", "setSolverInterval", "\"solver\":\"advection\",\"interval\":4"),
             Request("zero", "setSolverInterval", "\"solver\":\"advection\",\"interval\":0"),
             Request("unknown", "setSolverInterval", "\"solver\":\"nope\",\"interval\":2"),
-            Request("layout", "setSolverLayout", "\"stages\":[{\"name\":\"advection\",\"enabled\":true,\"interval\":8},{\"name\":\"boundary-flow\",\"enabled\":true}]"),
+            Request(
+                "layout",
+                "setSolverLayout",
+                "\"stages\":[{\"name\":\"advection\",\"enabled\":true,\"interval\":8},{\"name\":\"boundary-flow\",\"enabled\":true}]"),
             Request("after", "listSolvers"));
 
         int Interval(string id, string name)

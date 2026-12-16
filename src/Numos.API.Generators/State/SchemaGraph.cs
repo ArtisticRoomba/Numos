@@ -182,7 +182,8 @@ internal sealed class SchemaGraph
         List<(int Id, List<SchemaTerm> Terms)> terms = Terms(fields, null);
         EquatableArray<SchemaFoldField> foldFields = terms
             .Select(static field => new SchemaFoldField(
-                field.Id, field.Terms.Select(static term => term.Expression).ToEquatableArray()))
+                field.Id,
+                field.Terms.Select(static term => term.Expression).ToEquatableArray()))
             .ToEquatableArray();
 
         List<SchemaTerm> flat = terms.SelectMany(static field => field.Terms).ToList();

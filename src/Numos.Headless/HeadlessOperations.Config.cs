@@ -91,12 +91,13 @@ internal sealed partial class HeadlessOperations
             .Select(static key => new ComponentInfo { Key = key, Members = DefaultComponentMembers(key) })
             .ToArray();
 
-        return Result(new CommandResult
-        {
-            ConfigMembers = _session.GetAtmosConfigMembers().Select(MemberInfo).ToArray(),
-            SolverConfigs = solverConfigs,
-            GasComponentTypes = componentTypes
-        });
+        return Result(
+            new CommandResult
+            {
+                ConfigMembers = _session.GetAtmosConfigMembers().Select(MemberInfo).ToArray(),
+                SolverConfigs = solverConfigs,
+                GasComponentTypes = componentTypes
+            });
     }
 
     private CommandExecution ResetSolverConfig(HeadlessRequest request)

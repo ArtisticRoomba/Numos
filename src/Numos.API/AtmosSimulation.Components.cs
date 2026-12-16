@@ -48,6 +48,32 @@ public sealed partial class AtmosSimulation
     private SimulationComponentSlot[] _publishedComponents = [];
 
     /// <summary>
+    ///     Gets the keys of the simulation components this simulation holds, in ordinal order.
+    /// </summary>
+    /// <remarks>
+    ///     The list is a copy. The getter waits while a tick runs, as <see cref="GetComponent{T}" /> does. Do not
+    ///     read it from the worker threads of a stage, or a deadlock occurs.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    public IReadOnlyList<string> ComponentKeys
+    {
+        get
+        {
+            lock (World.Gate)
+            {
+                ThrowIfDisposed();
+                lock (_components)
+                    return [.. _components.Keys];
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Gets the published slots in ordinal key order, without the lock or a copy.
+    /// </summary>
+    internal ReadOnlySpan<SimulationComponentSlot> PublishedComponentSlots => Volatile.Read(ref _publishedComponents);
+
+    /// <summary>
     ///     Gets this simulation's <typeparamref name="T" /> component, and creates it on first use.
     /// </summary>
     /// <typeparam name="T">A <see cref="SimulationComponentAttribute" /> class.</typeparam>
@@ -132,27 +158,6 @@ public sealed partial class AtmosSimulation
 
             World.RecordComponentRemoved(this, removed);
             return true;
-        }
-    }
-
-    /// <summary>
-    ///     Gets the keys of the simulation components this simulation holds, in ordinal order.
-    /// </summary>
-    /// <remarks>
-    ///     The list is a copy. The getter waits while a tick runs, as <see cref="GetComponent{T}" /> does. Do not
-    ///     read it from the worker threads of a stage, or a deadlock occurs.
-    /// </remarks>
-    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    public IReadOnlyList<string> ComponentKeys
-    {
-        get
-        {
-            lock (World.Gate)
-            {
-                ThrowIfDisposed();
-                lock (_components)
-                    return [.._components.Keys];
-            }
         }
     }
 
@@ -256,11 +261,6 @@ public sealed partial class AtmosSimulation
     }
 
     /// <summary>
-    ///     Gets the published slots in ordinal key order, without the lock or a copy.
-    /// </summary>
-    internal ReadOnlySpan<SimulationComponentSlot> PublishedComponentSlots => Volatile.Read(ref _publishedComponents);
-
-    /// <summary>
     ///     Replaces every component with <paramref name="slots" />. A restore calls this once its fallible phase has
     ///     succeeded.
     /// </summary>
@@ -330,7 +330,7 @@ public sealed partial class AtmosSimulation
     /// </summary>
     private void PublishComponents()
     {
-        Volatile.Write(ref _publishedComponents, [.._components.Values]);
+        Volatile.Write(ref _publishedComponents, [.. _components.Values]);
     }
 
     /// <summary>
@@ -350,8 +350,9 @@ public sealed partial class AtmosSimulation
 
     private static T Cast<T>(SimulationComponentSlot slot) where T : class, ISimulationComponentDefinition<T>
     {
-        return slot.Instance as T ?? throw new InvalidOperationException(
-            $"Simulation component '{slot.Key}' is held by {slot.Instance.GetType().FullName}, not by " +
-            $"{typeof(T).FullName}.");
+        return slot.Instance as T ??
+               throw new InvalidOperationException(
+                   $"Simulation component '{slot.Key}' is held by {slot.Instance.GetType().FullName}, not by " +
+                   $"{typeof(T).FullName}.");
     }
 }

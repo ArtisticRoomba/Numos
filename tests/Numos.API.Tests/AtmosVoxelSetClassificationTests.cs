@@ -7,7 +7,8 @@ using Numos.Serialization;
 namespace Numos.API.Tests;
 
 /// <summary>
-///     <see cref="AtmosSimulation.SetVoxelClassification(IReadOnlyList{AtmosCellRef}, VoxelClassification, GasDisplacement)" />
+///     <see
+///         cref="AtmosSimulation.SetVoxelClassification(IReadOnlyList{AtmosCellRef}, VoxelClassification, GasDisplacement)" />
 ///     on two 4x4x1 chunks side by side along x, every voxel air with a different amount of gas.
 /// </summary>
 [TestFixture]
@@ -88,15 +89,18 @@ public sealed class AtmosVoxelSetClassificationTests
             Assert.That(
                 set.World.CaptureCheckpoint().Simulations[0].Checkpoint.ComputeStateHash(),
                 Is.EqualTo(box.World.CaptureCheckpoint().Simulations[0].Checkpoint.ComputeStateHash()));
+
             Assert.That(
                 ((SetVoxelSetClassificationOperation)operation).Voxels,
-                Is.EqualTo(new[]
-                {
-                    new AtmosVoxelAddress(Int3.Zero, 3 + Size * 1),
-                    new AtmosVoxelAddress(Int3.Zero, 3 + Size * 2),
-                    new AtmosVoxelAddress(Int3.PosX, 0 + Size * 1),
-                    new AtmosVoxelAddress(Int3.PosX, 0 + Size * 2)
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        new AtmosVoxelAddress(Int3.Zero, 3 + Size * 1),
+                        new AtmosVoxelAddress(Int3.Zero, 3 + Size * 2),
+                        new AtmosVoxelAddress(Int3.PosX, 0 + Size * 1),
+                        new AtmosVoxelAddress(Int3.PosX, 0 + Size * 2)
+                    }));
+
             // The recording holds a read-only view, so a host cannot edit the recorded list through a cast.
             Assert.That(((SetVoxelSetClassificationOperation)operation).Voxels, Is.Not.InstanceOf<AtmosVoxelAddress[]>());
         });
@@ -113,6 +117,7 @@ public sealed class AtmosVoxelSetClassificationTests
 
         Assert.Throws<ArgumentException>(() =>
             simulation.SetVoxelClassification(cells, VoxelClassification.RoomSolid, GasDisplacement.Displace));
+
         Assert.That(simulation.World.ComputeStateHash(), Is.EqualTo(before));
     }
 
@@ -133,7 +138,7 @@ public sealed class AtmosVoxelSetClassificationTests
         stream.Position = 0;
         var restored = NumosWorldReplaySerializer.Deserialize(stream).Replay;
 
-        using var replayed = CreateSimulation(populated: false);
+        using var replayed = CreateSimulation(false);
         replayed.World.ReplayTo(restored.InitialCheckpoint, restored.Recording);
         Assert.That(replayed.World.ComputeStateHash(), Is.EqualTo(world.ComputeStateHash()));
     }

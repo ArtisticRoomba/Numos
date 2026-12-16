@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Numos.CoreSim;
 using Numos.CoreSim.State.Advanced;
 
 namespace Numos.API;
@@ -45,7 +46,7 @@ internal static class StateEditBaseline
     /// </summary>
     /// <exception cref="InvalidDataException">The payload is malformed or has trailing data.</exception>
     public static void Restore(
-        INumosStateTarget state, ReadOnlySpan<byte> payload, Numos.CoreSim.IGasRegistry gases, string ownerKind,
+        INumosStateTarget state, ReadOnlySpan<byte> payload, IGasRegistry gases, string ownerKind,
         string ownerName)
     {
         var reader = new StateReader(payload);

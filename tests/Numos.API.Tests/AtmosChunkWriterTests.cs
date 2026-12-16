@@ -43,8 +43,7 @@ public sealed class AtmosChunkWriterTests
                 int position = view.ActiveAirIndices.IndexOf(GasVoxel);
                 deltas[position * view.ColumnCount + view.ColumnOf(1)] = 0.5f;
                 energy[position] = 1000.0;
-                writer.Apply(
-                    0, count, GasRows.Interleaved(deltas, view.ColumnCount, GasKey.Column), energy);
+                writer.Apply(0, count, GasRows.Interleaved(deltas, view.ColumnCount, GasKey.Column), energy);
 
                 done = writer.Complete();
             });
@@ -78,10 +77,7 @@ public sealed class AtmosChunkWriterTests
         AtmosCommitDiagnostics done = default;
         world.Solvers.Register(
             StageName,
-            context =>
-            {
-                done = ApplyAt(context.Chunks(simulation)[0], GasVoxel, -2f, 0.0);
-            });
+            context => { done = ApplyAt(context.Chunks(simulation)[0], GasVoxel, -2f, 0.0); });
 
         world.Tick();
 
@@ -158,8 +154,7 @@ public sealed class AtmosChunkWriterTests
     {
         using var world = CreateWorld(out var simulation, out _);
         world.Solvers.CheckedCommits = true;
-        world.Solvers.Register(
-            StageName, context => ApplyAt(context.Chunks(simulation)[0], GasVoxel, -3f, 0.0));
+        world.Solvers.Register(StageName, context => ApplyAt(context.Chunks(simulation)[0], GasVoxel, -3f, 0.0));
 
         Assert.That(
             () => world.Tick(),
@@ -311,6 +306,7 @@ public sealed class AtmosChunkWriterTests
                 Assert.That(
                     ChunkReadback.Read(simulation, handle).Temperature[GasVoxel],
                     Is.EqualTo(world.Config.DefaultTemperatureFallback));
+
                 Assert.That(done.Repairs.EnergyClamped, Is.EqualTo(1));
                 Assert.That(done.EnergyCreated, Is.Positive);
             }
@@ -343,8 +339,7 @@ public sealed class AtmosChunkWriterTests
                 int count = view.ActiveAirIndices.Length;
                 try
                 {
-                    writer.SetState(
-                        0, count, GasRows.Interleaved(new float[count], 1, GasKey.Column), new double[8]);
+                    writer.SetState(0, count, GasRows.Interleaved(new float[count], 1, GasKey.Column), new double[8]);
                 }
                 catch (ArgumentException)
                 {
@@ -566,13 +561,16 @@ public sealed class AtmosChunkWriterTests
             context =>
             {
                 AtmosSolverChunk chunk = context.Chunks(simulation)[0];
-                AtmosParallel.Run(1, new RunBody(_ =>
-                {
-                    var worker = new Thread(() => ApplyAt(chunk, GasVoxel, 0.5f, 0.0));
-                    worker.Start();
-                    worker.Join();
-                    awakeInsideThePhase = chunk.IsAwake;
-                }));
+                AtmosParallel.Run(
+                    1,
+                    new RunBody(_ =>
+                    {
+                        var worker = new Thread(() => ApplyAt(chunk, GasVoxel, 0.5f, 0.0));
+                        worker.Start();
+                        worker.Join();
+                        awakeInsideThePhase = chunk.IsAwake;
+                    }));
+
                 awakeAfterThePhase = chunk.IsAwake;
                 context.RunQueuedWakes();
                 awakeAfterTheRun = chunk.IsAwake;
@@ -696,7 +694,10 @@ public sealed class AtmosChunkWriterTests
                 AtmosChunkWriter writer = view.BeginWrite([]);
                 int count = view.ActiveAirIndices.Length;
                 threw = ThrowsOf<ArgumentException>(() => writer.Apply(
-                    0, count, GasRows.Interleaved(new float[count], 1, GasKey.GasId), new double[count]));
+                    0,
+                    count,
+                    GasRows.Interleaved(new float[count], 1, GasKey.GasId),
+                    new double[count]));
 
                 writer.Complete();
             });
@@ -849,6 +850,7 @@ public sealed class AtmosChunkWriterTests
     {
         (uint[] rangeBits, AtmosCommitDiagnostics rangeDone) =
             CommitGasVoxel(CommitMode.Range, delta0, delta1, energy, negativeZero);
+
         (uint[] voxelBits, AtmosCommitDiagnostics voxelDone) =
             CommitGasVoxel(CommitMode.Voxel, delta0, delta1, energy, negativeZero);
 
@@ -870,6 +872,7 @@ public sealed class AtmosChunkWriterTests
     {
         (uint[] spanBits, AtmosCommitDiagnostics spanDone) =
             CommitGasVoxel(CommitMode.Voxel, delta0, 0f, energy, negativeZero);
+
         (uint[] gasBits, AtmosCommitDiagnostics gasDone) =
             CommitGasVoxel(CommitMode.VoxelGas, delta0, 0f, energy, negativeZero);
 
@@ -950,6 +953,7 @@ public sealed class AtmosChunkWriterTests
                     var internalEnergy = new double[chunk.VoxelCount];
                     internalEnergy[GasVoxel] =
                         320.0 * ((double)gas0[GasVoxel] * context.Config.GetMolarHeatCapacityAtConstantVolume(0));
+
                     int position = chunk.ActiveAirIndices.IndexOf(GasVoxel);
                     writer.SetState(position, position + 1, GasRows.Columns([gas0, gas1], GasKey.GasId), internalEnergy);
                 }

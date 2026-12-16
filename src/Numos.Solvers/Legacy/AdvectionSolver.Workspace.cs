@@ -1,6 +1,5 @@
 using System.Buffers;
 using Numos.API;
-using Numos.Maths;
 using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Legacy;
@@ -97,8 +96,8 @@ internal sealed partial class AdvectionSolver
         /// </remarks>
         public void Initialize()
         {
-            TransportChunk chunk = Chunk;
-            ChunkBoundaryEvents.Batch boundaryBatch = BoundaryBatch;
+            var chunk = Chunk;
+            var boundaryBatch = BoundaryBatch;
             this = default;
             Chunk = chunk;
             BoundaryBatch = boundaryBatch;
@@ -154,7 +153,7 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
+            var workItem = workItems[index];
             ResolveWorkspace(ref workspaces[workItem.WorkspaceIndex], workItem);
         }
     }
@@ -166,7 +165,7 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
+            var workItem = workItems[index];
             ComputeConductance(ref workspaces[workItem.WorkspaceIndex], workItem, config);
         }
     }
@@ -178,7 +177,7 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
+            var workItem = workItems[index];
             ReduceIncidentConductance(ref workspaces[workItem.WorkspaceIndex], workItem, config);
         }
     }
@@ -190,7 +189,7 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
+            var workItem = workItems[index];
             ComputeBulkFlow(ref workspaces[workItem.WorkspaceIndex], workItem, config);
         }
     }
@@ -202,7 +201,7 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
+            var workItem = workItems[index];
             GatherBulkDeltas(ref workspaces[workItem.WorkspaceIndex], workItem, config);
         }
     }
@@ -214,11 +213,10 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
-            ref DiffusionWorkspace diffusion = ref workspaces[workItem.WorkspaceIndex].Diffusion;
+            var workItem = workItems[index];
+            ref var diffusion = ref workspaces[workItem.WorkspaceIndex].Diffusion;
             SpeciesDiffusionKernel.ApplyDeltas(ref diffusion, workItem.Start, workItem.Length);
-            SpeciesDiffusionKernel.PrepareDiffusion(
-                ref diffusion, workItem.Start, workItem.Length, run.Config, run.DeltaTime);
+            SpeciesDiffusionKernel.PrepareDiffusion(ref diffusion, workItem.Start, workItem.Length, run.Config, run.DeltaTime);
         }
     }
 
@@ -229,9 +227,12 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
+            var workItem = workItems[index];
             SpeciesDiffusionKernel.GatherDiffusionDeltas(
-                ref workspaces[workItem.WorkspaceIndex].Diffusion, workItem.Start, workItem.Length, config);
+                ref workspaces[workItem.WorkspaceIndex].Diffusion,
+                workItem.Start,
+                workItem.Length,
+                config);
         }
     }
 
@@ -241,9 +242,8 @@ internal sealed partial class AdvectionSolver
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem workItem = workItems[index];
-            SpeciesDiffusionKernel.ApplyDeltas(
-                ref workspaces[workItem.WorkspaceIndex].Diffusion, workItem.Start, workItem.Length);
+            var workItem = workItems[index];
+            SpeciesDiffusionKernel.ApplyDeltas(ref workspaces[workItem.WorkspaceIndex].Diffusion, workItem.Start, workItem.Length);
         }
     }
 

@@ -172,7 +172,9 @@ public sealed class AtmosSolverGasMixtureTests
             context =>
             {
                 pageCount = context.GasMixtures.PageCount;
-                found = context.GasMixtures.TryGetPage(new AtmosCellRef(new AtmosSimulationId(-1, 1), new AtmosChunkHandle(default), 0), out _);
+                found = context.GasMixtures.TryGetPage(
+                    new AtmosCellRef(new AtmosSimulationId(-1, 1), new AtmosChunkHandle(default), 0),
+                    out _);
             });
 
         world.Tick();
@@ -269,6 +271,7 @@ public sealed class AtmosSolverGasMixtureTests
                 found = page.TryGet(untouched, out _);
                 has = page.Has(untouched);
             });
+
         idle.Solvers.Register(KeyPrefix + "try-get-untouched", _ => { });
 
         looking.Tick();
@@ -533,16 +536,19 @@ public sealed class AtmosSolverGasMixtureTests
             context =>
             {
                 var pages = context.GasMixtures;
-                Parallel.For(0, pages.PageCount, index =>
-                {
-                    var page = pages[index];
-                    var exposure = page.Get(Exposure);
-                    for (ushort cell = 0; cell < page.CellCount; cell++)
+                Parallel.For(
+                    0,
+                    pages.PageCount,
+                    index =>
                     {
-                        if (page.IsAllocated(cell))
-                            exposure[cell] = page.GetVolume(cell) + page.GetSlot(cell);
-                    }
-                });
+                        var page = pages[index];
+                        var exposure = page.Get(Exposure);
+                        for (ushort cell = 0; cell < page.CellCount; cell++)
+                        {
+                            if (page.IsAllocated(cell))
+                                exposure[cell] = page.GetVolume(cell) + page.GetSlot(cell);
+                        }
+                    });
             });
 
         world.Tick();
@@ -599,9 +605,10 @@ public sealed class AtmosSolverGasMixtureTests
 
     private static AtmosWorld CreateWorld()
     {
-        return new AtmosWorld(new AtmosConfig
-        {
-            GasRegistry = [SolverConfigurationArchiveTests.Air, SolverConfigurationArchiveTests.Fuel]
-        }.WithTransport(0, 0.02f).WithTransport(1, 0.05f));
+        return new AtmosWorld(
+            new AtmosConfig
+            {
+                GasRegistry = [SolverConfigurationArchiveTests.Air, SolverConfigurationArchiveTests.Fuel]
+            }.WithTransport(0, 0.02f).WithTransport(1, 0.05f));
     }
 }

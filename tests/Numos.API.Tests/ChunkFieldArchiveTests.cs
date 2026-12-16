@@ -1,3 +1,4 @@
+using System.Text;
 using Numos.API.Dangerous;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
@@ -13,9 +14,11 @@ internal partial struct ArchivedFire
 {
     public const string Prefix = "tests/chunk-field-archive/";
 
-    [NumosSerialize("heat")] public float Heat;
+    [NumosSerialize("heat")]
+    public float Heat;
 
-    [NumosScratch] public float ArchiveScratch;
+    [NumosScratch]
+    public float ArchiveScratch;
 }
 
 /// <summary>
@@ -58,9 +61,14 @@ public sealed class ChunkFieldArchiveTests
         var chunk = simulation.GetChunkHandles().Single();
         Assert.Multiple(() =>
         {
-            Assert.That(simulation.Dangerous().GetChunkField(chunk, ArchivedFire.Fields.Heat).AsSpan().ToArray(), Is.EqualTo(new[] { 1.5f, -2f, float.NaN, 4f }));
+            Assert.That(
+                simulation.Dangerous().GetChunkField(chunk, ArchivedFire.Fields.Heat).AsSpan().ToArray(),
+                Is.EqualTo(new[] { 1.5f, -2f, float.NaN, 4f }));
+
             Assert.That(simulation.Dangerous().GetChunkField(chunk, Counters).AsSpan().ToArray(), Is.EqualTo(new[] { 7, -9 }));
-            Assert.That(simulation.Dangerous().GetChunkField(chunk, Phases).AsSpan().ToArray(), Is.EqualTo(new[] { Phase.Cold, Phase.Burning, Phase.Cold, Phase.Ash }));
+            Assert.That(
+                simulation.Dangerous().GetChunkField(chunk, Phases).AsSpan().ToArray(),
+                Is.EqualTo(new[] { Phase.Cold, Phase.Burning, Phase.Cold, Phase.Ash }));
         });
 
         imported.ReturnToHead();
@@ -77,7 +85,8 @@ public sealed class ChunkFieldArchiveTests
         {
             Assert.That(IndexOf(bytes, Utf8(ArchivedFire.Fields.ArchiveScratch.Key)), Is.EqualTo(-1));
             Assert.That(
-                RoundTrip(archive).InitialCheckpoint.Simulations.Single().Checkpoint.Chunks.Single().SolverArrays.Select(static array => array.Key),
+                RoundTrip(archive).InitialCheckpoint.Simulations.Single().Checkpoint.Chunks.Single().SolverArrays
+                    .Select(static array => array.Key),
                 Is.EqualTo(new[] { Prefix + "counts", Prefix + "heat", Prefix + "phase" }));
         });
     }
@@ -183,7 +192,7 @@ public sealed class ChunkFieldArchiveTests
 
     private static byte[] Utf8(string value)
     {
-        return System.Text.Encoding.UTF8.GetBytes(value);
+        return Encoding.UTF8.GetBytes(value);
     }
 
     private static int IndexOf(byte[] bytes, byte[] pattern)

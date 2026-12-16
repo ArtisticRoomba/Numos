@@ -127,6 +127,7 @@ public sealed class ChunkCommitSetStateVectorTests
                 case 0:
                     for (int gas = 0; gas < GasCount; gas++)
                         rows[gas]![voxel] = 0f;
+
                     break;
                 case 1:
                     rows[1]![voxel] = -0.5f;
@@ -171,6 +172,7 @@ public sealed class ChunkCommitSetStateVectorTests
                         Same(expected.TotalHeatCapacity[voxel], actual.TotalHeatCapacity[voxel]) &&
                         Same(expected.TotalPressure[voxel], actual.TotalPressure[voxel]) &&
                         expected.IsVacuum[voxel] == actual.IsVacuum[voxel];
+
             for (int channel = 0; channel < expected.ActiveGasCount && same; channel++)
             {
                 same = expected.GetGasChannel(channel).GasId == actual.GetGasChannel(channel).GasId &&

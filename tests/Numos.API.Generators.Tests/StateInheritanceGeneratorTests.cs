@@ -30,7 +30,11 @@ public sealed class StateInheritanceGeneratorTests
     private static GeneratorRunResult Run(
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics, params string[] sources)
     {
-        return GeneratorHarness.RunState(out output, out diagnostics, null, sources.Select(static source => Prelude + source).ToArray());
+        return GeneratorHarness.RunState(
+            out output,
+            out diagnostics,
+            null,
+            sources.Select(static source => Prelude + source).ToArray());
     }
 
     private static string Source(GeneratorRunResult result, string type, string kind = "NumosState")
@@ -392,7 +396,11 @@ public sealed class StateInheritanceGeneratorTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(original, Is.EqualTo(Fingerprint(Source(flatResult, "FlatSolver"))), "the fields of the chain share one object");
+            Assert.That(
+                original,
+                Is.EqualTo(Fingerprint(Source(flatResult, "FlatSolver"))),
+                "the fields of the chain share one object");
+
             Assert.That(DerivedFingerprint("[NumosSerialize] public long Ignitions;"), Is.Not.EqualTo(original));
             Assert.That(DerivedFingerprint("[NumosSerialize] public int Sparks;"), Is.Not.EqualTo(original));
             Assert.That(DerivedFingerprint("[NumosSerialize(\"Ignitions\")] public int Count;"), Is.EqualTo(original));

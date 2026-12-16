@@ -167,6 +167,7 @@ public sealed class ClassificationWakeTests
             Assert.That(
                 AwakeChunks(direct),
                 Is.EquivalentTo(new[] { Int3.Zero, Int3.PosX, Int3.NegY, Int3.PosY }));
+
             Assert.That(AwakeChunks(box), Is.EquivalentTo(AwakeChunks(direct)));
             Assert.That(AwakeChunks(replayedDirect), Is.EquivalentTo(AwakeChunks(direct)));
             Assert.That(AwakeChunks(replayedBox), Is.EquivalentTo(AwakeChunks(direct)));

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using JetBrains.Annotations;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
@@ -34,8 +35,10 @@ public sealed partial class AtmosSimulation
     /// <exception cref="ArgumentException">
     ///     <paramref name="min" /> exceeds <paramref name="max" /> on an axis, a gas ID is not registered, an amount is
     ///     not positive and finite, or a temperature is not finite or is negative. Or the blocked-face mask sets a bit
-    ///     that is not in <see cref="VoxelFaces.All" />, or the permeability does not pass <see
-    ///     cref="VoxelPermeability.IsValid" />. Or the displacement is not a <see cref="GasDisplacement" /> value, or
+    ///     that is not in <see cref="VoxelFaces.All" />, or the permeability does not pass
+    ///     <see
+    ///         cref="VoxelPermeability.IsValid" />
+    ///     . Or the displacement is not a <see cref="GasDisplacement" /> value, or
     ///     it is <see cref="GasDisplacement.Displace" /> without a classification.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -46,7 +49,7 @@ public sealed partial class AtmosSimulation
     [PublicAPI]
     public AtmosVoxelBoxEditResult EditVoxelBox(Int3 min, Int3 max, in AtmosVoxelBoxEdit edit)
     {
-        lock (_mixtureGate)
+        lock (MixtureGate)
         {
             ThrowIfDisposed();
             if (edit.Displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
@@ -87,7 +90,7 @@ public sealed partial class AtmosSimulation
                 voxelTemperature = temperature;
             }
 
-            var gases = edit.Gases is { Count: > 0 } list ? Array.AsReadOnly(list.ToArray()) : [];
+            ReadOnlyCollection<AtmosGasAmount> gases = edit.Gases is { Count: > 0 } list ? Array.AsReadOnly(list.ToArray()) : [];
             float gasTemperature = 0f;
             if (gases.Count > 0)
             {

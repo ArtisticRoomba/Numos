@@ -1,5 +1,6 @@
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Solvers;
+using Numos.Maths;
 
 namespace Numos.CoreSim.Tests;
 
@@ -24,9 +25,9 @@ public sealed class VoxelFaceDirectionsTests
                 Assert.That(NeighborResolution.OppositeNeighborDirections[slot], Is.EqualTo(slot ^ 1));
             }
 
-            Assert.That(NeighborResolution.NeighborDirections[0], Is.EqualTo(Numos.Maths.Int3.NegX));
-            Assert.That(NeighborResolution.NeighborDirections[3], Is.EqualTo(Numos.Maths.Int3.PosY));
-            Assert.That(NeighborResolution.NeighborDirections[5], Is.EqualTo(Numos.Maths.Int3.PosZ));
+            Assert.That(NeighborResolution.NeighborDirections[0], Is.EqualTo(Int3.NegX));
+            Assert.That(NeighborResolution.NeighborDirections[3], Is.EqualTo(Int3.PosY));
+            Assert.That(NeighborResolution.NeighborDirections[5], Is.EqualTo(Int3.PosZ));
         });
     }
 

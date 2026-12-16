@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.State;
@@ -25,7 +26,7 @@ public sealed class StateDiagnosticTests
 
     private static Diagnostic[] Run(out GeneratorRunResult result, params string[] sources)
     {
-        result = GeneratorHarness.RunState(out _, out var diagnostics, null, sources);
+        result = GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, null, sources);
         return diagnostics.ToArray();
     }
 
@@ -37,7 +38,7 @@ public sealed class StateDiagnosticTests
     [Test]
     public void TypeWithoutMarkedMembers_IsLeftAlone()
     {
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, State("public float Rate;", "public sealed class Settings"));
+        Diagnostic[] diagnostics = Run(out var result, State("public float Rate;", "public sealed class Settings"));
         Assert.That(diagnostics, Is.Empty);
         Assert.That(result.GeneratedSources, Is.Empty);
     }
@@ -46,7 +47,7 @@ public sealed class StateDiagnosticTests
     public void NonPartialType_ReportsNumosState001AndGeneratesNothing()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State("[NumosSerialize] public float Rate { get; init; }", "public sealed class Settings"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE001" }));
@@ -87,7 +88,7 @@ public sealed class StateDiagnosticTests
     public void UnmarkedMutableMembers_ReportNumosState016ButStillGenerate()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State(
                 """
                 private float _field;
@@ -175,7 +176,9 @@ public sealed class StateDiagnosticTests
     [TestCase("int[,]")]
     public void UnsupportedType_ReportsNumosState007(string type)
     {
-        Assert.That(Ids(State($"[NumosSerialize] public {type} Value {{ get; init; }} = default!;")), Is.EqualTo(new[] { "NUMOSSTATE007" }));
+        Assert.That(
+            Ids(State($"[NumosSerialize] public {type} Value {{ get; init; }} = default!;")),
+            Is.EqualTo(new[] { "NUMOSSTATE007" }));
     }
 
     [Test]
@@ -183,7 +186,7 @@ public sealed class StateDiagnosticTests
     {
         GeneratorHarness.RunState(
             out _,
-            out var diagnostics,
+            out ImmutableArray<Diagnostic> diagnostics,
             "temperature | Kelvin | global::System.Single | temperature=1",
             State("[NumosSerialize] public Furlong Distance { get; init; }"));
 
@@ -208,10 +211,12 @@ public sealed class StateDiagnosticTests
             }
             """);
 
-        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        var result = GeneratorHarness.RunState(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
-        Assert.That(GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs"), Does.Contain("global::MyMod.Settings.Boxed.Write(ref sink, value.Value);"));
+        Assert.That(
+            GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs"),
+            Does.Contain("global::MyMod.Settings.Boxed.Write(ref sink, value.Value);"));
     }
 
     [Test]
@@ -226,7 +231,7 @@ public sealed class StateDiagnosticTests
             """,
             "public sealed partial class Settings : IAtmosSolverConfiguration");
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE008", "NUMOSSTATE008" }));
         Assert.That(
             diagnostics.Select(static diagnostic => diagnostic.GetMessage()),
@@ -258,7 +263,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(result.GeneratedSources, Has.Length.EqualTo(1));
     }
@@ -282,7 +287,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE009" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("must be a class"));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -310,7 +315,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE020", "NUMOSSTATE020", "NUMOSSTATE020" }));
         Assert.That(
             diagnostics.Select(static diagnostic => diagnostic.GetMessage()),
@@ -326,7 +331,7 @@ public sealed class StateDiagnosticTests
     [TestCase("public System.Collections.Generic.SortedDictionary<int, float> Cells { get; } = new();")]
     public void UnassignableRefillableSolverMember_IsAllowed(string member)
     {
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver("[NumosSerialize] " + member, PartialSolver));
+        Diagnostic[] diagnostics = Run(out var result, Solver("[NumosSerialize] " + member, PartialSolver));
         Assert.That(diagnostics, Is.Empty);
         Assert.That(result.GeneratedSources, Has.Length.EqualTo(1));
     }
@@ -335,7 +340,8 @@ public sealed class StateDiagnosticTests
     [TestCase("private readonly System.Collections.Generic.SortedSet<int>? _cells = [];")]
     [TestCase("private readonly int[] _cells = [];")]
     [TestCase("public System.Collections.Generic.IReadOnlyList<int> Cells { get; } = [];")]
-    [TestCase("public System.Collections.Generic.IReadOnlyDictionary<int, float> Cells { get; } = new System.Collections.Generic.Dictionary<int, float>();")]
+    [TestCase(
+        "public System.Collections.Generic.IReadOnlyDictionary<int, float> Cells { get; } = new System.Collections.Generic.Dictionary<int, float>();")]
     public void UnassignableSolverMemberARestoreCantRefill_ReportsNumosState020(string member)
     {
         Diagnostic[] diagnostics = Run(out _, Solver("[NumosSerialize] " + member, PartialSolver));
@@ -373,7 +379,9 @@ public sealed class StateDiagnosticTests
     [Test]
     public void BothTags_ReportsNumosState011()
     {
-        Assert.That(Ids(State("[NumosSerialize, NumosIgnore] public float Rate { get; init; }")), Is.EqualTo(new[] { "NUMOSSTATE011" }));
+        Assert.That(
+            Ids(State("[NumosSerialize, NumosIgnore] public float Rate { get; init; }")),
+            Is.EqualTo(new[] { "NUMOSSTATE011" }));
     }
 
     [Test]
@@ -438,7 +446,7 @@ public sealed class StateDiagnosticTests
     public void GetOnlyFieldWithNoConstructorParameter_ReportsNumosState014()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State("[NumosSerialize] public float Rate { get; }"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE014" }));
@@ -495,7 +503,7 @@ public sealed class StateDiagnosticTests
             [NumosSerialize] public int Count { get; init; }
             """);
 
-        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        var result = GeneratorHarness.RunState(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
         Assert.That(
@@ -523,7 +531,7 @@ public sealed class StateDiagnosticTests
     public void NonConstantSolverConfigurationKey_ReportsNumosState018(string key)
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State(
                 key + "\n[NumosSerialize] public float Rate { get; init; }",
                 "public sealed partial class Settings : IAtmosSolverConfiguration"));
@@ -542,10 +550,12 @@ public sealed class StateDiagnosticTests
             key + "\n[NumosSerialize] public float Rate { get; init; }",
             "public sealed partial class Settings : IAtmosSolverConfiguration");
 
-        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        var result = GeneratorHarness.RunState(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
-        Assert.That(GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs"), Does.Contain(".StateKey => \"my-mod/fire\";"));
+        Assert.That(
+            GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs"),
+            Does.Contain(".StateKey => \"my-mod/fire\";"));
     }
 
     [Test]
@@ -567,7 +577,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        GeneratorRunResult result = GeneratorHarness.RunState(out Compilation output, out var diagnostics, null, source);
+        var result = GeneratorHarness.RunState(out var output, out ImmutableArray<Diagnostic> diagnostics, null, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE019" }));
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
         Assert.That(result.GeneratedSources.Select(static source => source.HintName), Has.None.Contains("ModuleInitializer"));
@@ -628,8 +638,7 @@ public sealed class StateDiagnosticTests
         """)]
     public void FileLocalType_ReportsNumosState032WithoutCrashing(string hidden)
     {
-        GeneratorRunResult result = GeneratorHarness.RunState(
-            out _, out var diagnostics, null, FileLocalSource(hidden));
+        var result = GeneratorHarness.RunState(out _, out ImmutableArray<Diagnostic> diagnostics, null, FileLocalSource(hidden));
 
         Assert.Multiple(() =>
         {
@@ -649,7 +658,7 @@ public sealed class StateDiagnosticTests
     public void FieldTargetOnProperty_ReportsNumosState033()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State(
                 """
                 [NumosSerialize] public float Rate { get; set; }
@@ -689,7 +698,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE033" }));
         Assert.That(result.GeneratedSources, Is.Empty);
     }
@@ -707,7 +716,7 @@ public sealed class StateDiagnosticTests
                                   [field: NumosSerialize] float Spread);
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE033" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'MyMod.Settings.Spread'"));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -723,7 +732,7 @@ public sealed class StateDiagnosticTests
     public void MarkedIndexerOnly_ReportsNumosState034()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State("[NumosSerialize] public float this[int index] { get => 0f; set { } }"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE034" }));
@@ -735,7 +744,7 @@ public sealed class StateDiagnosticTests
     public void MarkedIndexerNextToMarkedField_ReportsNumosState034()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State(
                 """
                 [NumosSerialize] public float Rate { get; set; }
@@ -766,7 +775,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE034" }));
         Assert.That(result.GeneratedSources, Is.Empty);
     }
@@ -794,7 +803,7 @@ public sealed class StateDiagnosticTests
     public void UnmarkedFieldOnSolverWithoutMarks_ReportsNumosState016AtTheField()
     {
         string source = Solver("private int _ticks;");
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE016" }));
         Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Warning));
@@ -858,7 +867,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, first, second);
+        Diagnostic[] diagnostics = Run(out var result, first, second);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE016", "NUMOSSTATE016" }));
         Assert.That(
             diagnostics.Select(static diagnostic => diagnostic.GetMessage()),
@@ -871,7 +880,7 @@ public sealed class StateDiagnosticTests
     public void SolverWithOneMark_ReportsEachUnmarkedFieldOnce()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             Solver(
                 """
                 [NumosSerialize] public float Rate;
@@ -902,7 +911,7 @@ public sealed class StateDiagnosticTests
                               }
                               """;
 
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
         Assert.That(diagnostics, Is.Empty);
         Assert.That(result.GeneratedSources, Is.Empty);
     }
@@ -910,21 +919,21 @@ public sealed class StateDiagnosticTests
     [Test]
     public void UnrelatedEdit_LeavesUnmarkedSolverStepCached()
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, Solver("private int _ticks;"));
-        GeneratorDriver driver = GeneratorHarness.CreateDriver(parseOptions, trackSteps: true, generator: new StateGenerator());
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, Solver("private int _ticks;"));
+        var driver = GeneratorHarness.CreateDriver(parseOptions, true, new StateGenerator());
         driver = driver.RunGenerators(compilation);
 
-        CSharpCompilation edited = compilation.AddSyntaxTrees(
+        var edited = compilation.AddSyntaxTrees(
             CSharpSyntaxTree.ParseText(
                 "namespace Other; internal static class Unrelated { }",
                 parseOptions,
-                path: "Unrelated.cs"));
+                "Unrelated.cs"));
 
         driver = driver.RunGenerators(edited);
 
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
-        var outputs = result.TrackedSteps[StateGenerator.UnmarkedSolversStepName]
+        var result = driver.GetRunResult().Results.Single();
+        IncrementalStepRunReason[] outputs = result.TrackedSteps[StateGenerator.UnmarkedSolversStepName]
             .SelectMany(static run => run.Outputs)
             .Select(static output => output.Reason)
             .ToArray();
@@ -1014,7 +1023,7 @@ public sealed class StateDiagnosticTests
     public void ScratchOnlySolver_ReportsEachUnmarkedFieldOnce()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             Solver(
                 """
                 [NumosScratch] private int _cursor;
@@ -1030,7 +1039,7 @@ public sealed class StateDiagnosticTests
     [Test]
     public void NonPartialScratchOnlySolver_ReportsNumosState001()
     {
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver("[NumosScratch] private int _cursor;"));
+        Diagnostic[] diagnostics = Run(out var result, Solver("[NumosScratch] private int _cursor;"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE001" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("[NumosScratch]"));
@@ -1041,7 +1050,7 @@ public sealed class StateDiagnosticTests
     public void HandWrittenResetScratch_ReportsNumosState008()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             Solver(
                 """
                 [NumosScratch] private int _cursor;
@@ -1057,7 +1066,7 @@ public sealed class StateDiagnosticTests
     [TestCase("[NumosScratch, NumosIgnore] private int _cursor;", "NumosIgnore")]
     public void ScratchWithAnotherMark_ReportsNumosState035(string member, string other)
     {
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver(member, PartialSolver));
+        Diagnostic[] diagnostics = Run(out var result, Solver(member, PartialSolver));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE035" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("[" + other + "]"));
@@ -1068,7 +1077,7 @@ public sealed class StateDiagnosticTests
     public void ScratchOnATypeThatIsNotASolver_ReportsNumosState036()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State("[NumosScratch] private int _cursor;", "public sealed class Settings"));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE036" }));
@@ -1080,7 +1089,7 @@ public sealed class StateDiagnosticTests
     public void ScratchOnASolverConfiguration_ReportsNumosState036()
     {
         Diagnostic[] diagnostics = Run(
-            out GeneratorRunResult result,
+            out var result,
             State(
                 """
                 public string Key => "my-mod/fire";
@@ -1107,7 +1116,7 @@ public sealed class StateDiagnosticTests
     [TestCase("[NumosScratch] public int this[int index] { get => 0; set { } }")]
     public void ScratchOnAMemberWithNoInstanceValue_ReportsNumosState036(string member)
     {
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver(member, PartialSolver));
+        Diagnostic[] diagnostics = Run(out var result, Solver(member, PartialSolver));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE036" }));
         Assert.That(result.GeneratedSources, Is.Empty);
@@ -1120,7 +1129,7 @@ public sealed class StateDiagnosticTests
     public void ScratchThatCantBeReset_ReportsNumosState037(string member, string type)
     {
         string source = Solver(member, PartialSolver) + "\n\npublic struct Box { public void Clear() { } }\n";
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, source);
+        Diagnostic[] diagnostics = Run(out var result, source);
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE037" }));
         Assert.That(diagnostics[0].GetMessage(), Does.Contain("'" + type + "'"));
@@ -1133,13 +1142,14 @@ public sealed class StateDiagnosticTests
     [TestCase("[NumosScratch] private System.Func<int, int> _step = seed => seed + 1;", "_step")]
     public void AssignableScratchWithAnInitializer_ReportsNumosState038(string member, string name)
     {
-        Diagnostic[] diagnostics = Run(out GeneratorRunResult result, Solver(member, PartialSolver));
+        Diagnostic[] diagnostics = Run(out var result, Solver(member, PartialSolver));
 
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE038" }));
         Assert.That(diagnostics[0].Severity, Is.EqualTo(DiagnosticSeverity.Error));
         Assert.That(
             diagnostics[0].GetMessage(),
             Does.Contain("." + name + "'").And.Contain("remove the initializer").And.Contain("[NumosIgnore]"));
+
         Assert.That(result.GeneratedSources, Is.Empty);
     }
 
@@ -1161,7 +1171,7 @@ public sealed class StateDiagnosticTests
                               public sealed partial class LiveSnapshot;
                               """;
 
-        GeneratorHarness.RunSnapshots(out _, out var diagnostics, source);
+        GeneratorHarness.RunSnapshots(out _, out ImmutableArray<Diagnostic> diagnostics, source);
         Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSSTATE036" }));
     }
 }

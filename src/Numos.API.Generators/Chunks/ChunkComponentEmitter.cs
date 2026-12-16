@@ -85,8 +85,7 @@ internal static class ChunkComponentEmitter
         foreach (string holder in holders)
         {
             string declaringType = holder.Substring(0, holder.LastIndexOf('.')).Replace("global::", "");
-            writer.Line(
-                "Register(typeof(" + holder + "), " + SymbolDisplay.FormatLiteral(declaringType, true) + ");");
+            writer.Line("Register(typeof(" + holder + "), " + SymbolDisplay.FormatLiteral(declaringType, true) + ");");
         }
 
         writer.Close();
@@ -98,6 +97,7 @@ internal static class ChunkComponentEmitter
             "[global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(" +
             "global::System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicConstructors)] " +
             "global::System.Type holder, string declaringType)");
+
         writer.Open();
         writer.Line("try");
         writer.Open();
@@ -123,7 +123,9 @@ internal static class ChunkComponentEmitter
         writer.Line("///     The registered chunk fields of <see cref=\"" + component.TypeDisplay + "\" />, one per component field.");
         writer.Line("/// </summary>");
         writer.Line("/// <remarks>");
-        writer.Line("///     Host code passes these to <see cref=\"global::Numos.API.AtmosSimulation.TryGetChunkField{T}\" /> and to the");
+        writer.Line(
+            "///     Host code passes these to <see cref=\"global::Numos.API.AtmosSimulation.TryGetChunkField{T}\" /> and to the");
+
         writer.Line("///     recorded chunk data calls such as <see cref=\"global::Numos.API.AtmosSimulation.SetChunkData{T}\" />.");
         writer.Line("/// </remarks>");
         writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -131,7 +133,7 @@ internal static class ChunkComponentEmitter
         writer.Open();
         for (int i = 0; i < component.Fields.Count; i++)
         {
-            ChunkComponentFieldModel field = component.Fields[i];
+            var field = component.Fields[i];
             string fieldType = "global::Numos.API.ChunkField<" + field.ElementTypeDisplay + ">";
             string length = field.Length?.ToString(CultureInfo.InvariantCulture) ?? "null";
             if (i > 0)
@@ -206,10 +208,14 @@ internal static class ChunkComponentEmitter
     private static void WriteView(CodeWriter writer, ChunkComponentModel component)
     {
         writer.Line("/// <summary>");
-        writer.Line("///     The storage of every field of <see cref=\"" + component.TypeDisplay + "\" /> in one chunk or mixture page.");
+        writer.Line(
+            "///     The storage of every field of <see cref=\"" + component.TypeDisplay + "\" /> in one chunk or mixture page.");
+
         writer.Line("/// </summary>");
         writer.Line("/// <remarks>");
-        writer.Line("///     The spans are live, so writes land in the chunk's storage. They stay valid only until the tick that produced");
+        writer.Line(
+            "///     The spans are live, so writes land in the chunk's storage. They stay valid only until the tick that produced");
+
         writer.Line("///     the view ends. A per-voxel field has one value per voxel, or one per cell on a mixture page.");
         writer.Line("/// </remarks>");
         writer.Line(CodeWriter.GeneratedCodeAttribute);
@@ -219,7 +225,7 @@ internal static class ChunkComponentEmitter
         writer.Line();
         WriteViewConstructor(writer, component, GasMixturePageType, "page");
 
-        foreach (ChunkComponentFieldModel field in component.Fields)
+        foreach (var field in component.Fields)
         {
             writer.Line();
             writer.Line("/// <summary>");
@@ -230,6 +236,7 @@ internal static class ChunkComponentEmitter
                 (field.Length is { } length
                     ? (length == 1 ? "one" : length.ToString(CultureInfo.InvariantCulture)) + " per chunk."
                     : "one per voxel."));
+
             writer.Line("/// </summary>");
             writer.Line("public global::System.Span<" + field.ElementTypeDisplay + "> " + CodeWriter.Escape(field.Name) + " { get; }");
         }
@@ -248,11 +255,10 @@ internal static class ChunkComponentEmitter
         if (component.PresenceKey is not null)
             writer.Line(sourceName + ".Get(" + PresenceReference(component) + ");");
 
-        foreach (ChunkComponentFieldModel field in component.Fields)
+        foreach (var field in component.Fields)
         {
             string name = CodeWriter.Escape(field.Name);
-            writer.Line(
-                "this." + name + " = " + sourceName + ".Get(" + FieldReference(component, field) + ").AsSpan();");
+            writer.Line("this." + name + " = " + sourceName + ".Get(" + FieldReference(component, field) + ").AsSpan();");
         }
 
         writer.Close();
@@ -265,7 +271,7 @@ internal static class ChunkComponentEmitter
 
         // A restore keeps saved storage and discards scratch storage, so only saved storage gives Has a stable result.
         // A component without a saved field reads the presence marker.
-        ChunkComponentFieldModel? anchor = component.PresenceKey is null
+        var anchor = component.PresenceKey is null
             ? component.Fields.First(static field => !field.Scratch)
             : null;
 
@@ -292,20 +298,34 @@ internal static class ChunkComponentEmitter
         writer.Line("/// <summary>");
         if (firstCref is not null)
         {
-            writer.Line("///     Enumerates the chunks that have storage for <see cref=\"" + firstCref + "\" />, in grid order, with their views.");
+            writer.Line(
+                "///     Enumerates the chunks that have storage for <see cref=\"" +
+                firstCref +
+                "\" />, in grid order, with their views.");
+
             writer.Line("/// </summary>");
             writer.Line("/// <remarks>");
-            writer.Line("///     A chunk without that storage is skipped and gains nothing. Each yielded view creates the storage of any other");
+            writer.Line(
+                "///     A chunk without that storage is skipped and gains nothing. Each yielded view creates the storage of any other");
+
             writer.Line("///     field that the chunk lacks, as <c>Get" + name + "()</c> does.");
         }
         else
         {
-            writer.Line("///     Enumerates the chunks that have the <see cref=\"" + component.TypeDisplay + "\" /> component, in grid order, with");
+            writer.Line(
+                "///     Enumerates the chunks that have the <see cref=\"" +
+                component.TypeDisplay +
+                "\" /> component, in grid order, with");
+
             writer.Line("///     their views.");
             writer.Line("/// </summary>");
             writer.Line("/// <remarks>");
-            writer.Line("///     A chunk without the component is skipped and gains nothing. Each yielded view creates the storage of any");
-            writer.Line("///     field that the chunk lacks, as <c>Get" + name + "()</c> does. Every field is scratch, so the fields start at");
+            writer.Line(
+                "///     A chunk without the component is skipped and gains nothing. Each yielded view creates the storage of any");
+
+            writer.Line(
+                "///     field that the chunk lacks, as <c>Get" + name + "()</c> does. Every field is scratch, so the fields start at");
+
             writer.Line("///     zero again after a restore.");
         }
 
@@ -330,12 +350,24 @@ internal static class ChunkComponentEmitter
         writer.Open();
 
         writer.Line("/// <summary>");
-        writer.Line("///     Gets the " + noun + "'s storage for every field of the component, creating the storage of each field the " + noun + " lacks.");
+        writer.Line(
+            "///     Gets the " +
+            noun +
+            "'s storage for every field of the component, creating the storage of each field the " +
+            noun +
+            " lacks.");
+
         writer.Line("/// </summary>");
         if (firstCref is null)
         {
             writer.Line("/// <remarks>");
-            writer.Line("///     It also marks the " + noun + " as having the component. The mark is saved, so the " + noun + " keeps the component");
+            writer.Line(
+                "///     It also marks the " +
+                noun +
+                " as having the component. The mark is saved, so the " +
+                noun +
+                " keeps the component");
+
             writer.Line("///     through a restore.");
             writer.Line("/// </remarks>");
         }
@@ -349,20 +381,39 @@ internal static class ChunkComponentEmitter
             writer.Line("///     Gets the " + noun + "'s storage for every field of the component if the " + noun + " has storage for");
             writer.Line("///     <see cref=\"" + firstCref + "\" />.");
             writer.Line("/// </summary>");
-            writer.Line("/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
-            writer.Line("/// <returns><see langword=\"false\" /> when the " + noun + " has no storage for that field. Nothing is created then.</returns>");
+            writer.Line(
+                "/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
+
+            writer.Line(
+                "/// <returns><see langword=\"false\" /> when the " +
+                noun +
+                " has no storage for that field. Nothing is created then.</returns>");
+
             writer.Line("/// <remarks>");
-            writer.Line("///     When it returns <see langword=\"true\" />, it creates the storage of any other field that the " + noun + " lacks.");
+            writer.Line(
+                "///     When it returns <see langword=\"true\" />, it creates the storage of any other field that the " +
+                noun +
+                " lacks.");
         }
         else
         {
             writer.Line("///     Gets the " + noun + "'s storage for every field of the component if the " + noun + " has the");
             writer.Line("///     <see cref=\"" + component.TypeDisplay + "\" /> component.");
             writer.Line("/// </summary>");
-            writer.Line("/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
-            writer.Line("/// <returns><see langword=\"false\" /> when the " + noun + " does not have the component. Nothing is created then.</returns>");
+            writer.Line(
+                "/// <param name=\"view\">The view, or <see langword=\"default\" /> when this returns <see langword=\"false\" />.</param>");
+
+            writer.Line(
+                "/// <returns><see langword=\"false\" /> when the " +
+                noun +
+                " does not have the component. Nothing is created then.</returns>");
+
             writer.Line("/// <remarks>");
-            writer.Line("///     When it returns <see langword=\"true\" />, it creates the storage of any field that the " + noun + " lacks, so it");
+            writer.Line(
+                "///     When it returns <see langword=\"true\" />, it creates the storage of any field that the " +
+                noun +
+                " lacks, so it");
+
             writer.Line("///     can allocate. Every field is scratch, so after a restore the fields start at zero.");
         }
 
@@ -384,7 +435,12 @@ internal static class ChunkComponentEmitter
         writer.Line(
             firstCref is not null
                 ? "///     Gets whether the " + noun + " has storage for <see cref=\"" + firstCref + "\" />. Never creates storage."
-                : "///     Gets whether the " + noun + " has the <see cref=\"" + component.TypeDisplay + "\" /> component. Never creates storage.");
+                : "///     Gets whether the " +
+                  noun +
+                  " has the <see cref=\"" +
+                  component.TypeDisplay +
+                  "\" /> component. Never creates storage.");
+
         writer.Line("/// </summary>");
         writer.Line("public bool Has" + name + " => " + sourceName + ".Has(" + first + ");");
 

@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Numos.Viewer.Ui;
 
 /// <summary>
@@ -37,12 +39,6 @@ internal static class Icons
     ///     Advance width of every icon in pixels, at the 13 px size the viewer loads.
     /// </summary>
     public const float Advance = 13f;
-
-    /// <summary>
-    ///     Offset of the icon rectangle from the glyph origin. The icon has a 1 px left bearing. Its top row sits on
-    ///     line row 1, so it spans the same rows as the ProggyClean brackets.
-    /// </summary>
-    public static readonly System.Numerics.Vector2 Offset = new(1f, 1f);
 
     public const string FilePlus = "\uE000";
     public const string FolderOpen = "\uE001";
@@ -89,4 +85,10 @@ internal static class Icons
     public const string LogOut = "\uE02A";
     public const string BlockedFace = "\uE02B";
     public const string Grille = "\uE02C";
+
+    /// <summary>
+    ///     Offset of the icon rectangle from the glyph origin. The icon has a 1 px left bearing. Its top row sits on
+    ///     line row 1, so it spans the same rows as the ProggyClean brackets.
+    /// </summary>
+    public static readonly Vector2 Offset = new(1f, 1f);
 }

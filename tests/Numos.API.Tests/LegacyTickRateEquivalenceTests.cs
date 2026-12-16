@@ -1,10 +1,9 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Solvers.GasReactions;
 using Numos.Maths;
 using Numos.Solvers;
+using Numos.Solvers.GasReactions;
 using Numos.Solvers.Transport;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -22,15 +21,15 @@ public sealed class LegacyTickRateEquivalenceTests
 
     private sealed class Scene : IDisposable
     {
-        public required AtmosWorld World;
         public required List<(AtmosSimulation Simulation, AtmosChunkHandle Chunk)> Chunks;
-        public required AtmosChunkHandle ReactiveChunk;
-        public required AtmosSimulation ReactiveSimulation;
         public required AtmosChunkHandle QuietChunk;
         public required AtmosSimulation QuietSimulation;
+        public required AtmosChunkHandle ReactiveChunk;
+        public required AtmosSimulation ReactiveSimulation;
         public required AtmosChunkHandle VaporChunk;
-        public required AtmosSimulation VaporSimulation;
         public required int VaporGasId;
+        public required AtmosSimulation VaporSimulation;
+        public required AtmosWorld World;
 
         public void Dispose()
         {
@@ -89,9 +88,11 @@ public sealed class LegacyTickRateEquivalenceTests
             Assert.That(lowQuiet.IsAwake, Is.False);
             Assert.That(
                 low.VaporSimulation.GetChunkSnapshot(low.VaporChunk).Gases.Single(g => g.GasId == low.VaporGasId).Moles.Sum(),
-                Is.LessThan(initial.Chunks[low.Chunks.FindIndex(c => c.Chunk.Equals(low.VaporChunk))]
-                    .Gases[low.VaporGasId].Sum(static m => BitConverter.Int32BitsToSingle(m))),
+                Is.LessThan(
+                    initial.Chunks[low.Chunks.FindIndex(c => c.Chunk.Equals(low.VaporChunk))]
+                        .Gases[low.VaporGasId].Sum(static m => BitConverter.Int32BitsToSingle(m))),
                 "Vapor must condense.");
+
             var products = lowReactive.Gases.Single(g => g.GasId == low.VaporGasId + 3).Moles.Sum();
             Assert.That(products, Is.GreaterThan(0f), "Ignition must start a fire.");
         });
@@ -121,12 +122,14 @@ public sealed class LegacyTickRateEquivalenceTests
         using var mid = BuildScene(HighRate);
         for (int tick = 0; tick < IgnitionStep * Ratio + Ratio / 2; tick++)
             mid.World.Tick();
+
         Ignite(mid);
         for (int tick = 0; tick < Ratio * 3; tick++)
             mid.World.Tick();
 
         var products = mid.ReactiveSimulation.GetChunkSnapshot(mid.ReactiveChunk)
             .Gases.Single(g => g.GasId == mid.VaporGasId + 3).Moles.Sum();
+
         Assert.That(products, Is.GreaterThan(0f));
     }
 
@@ -143,6 +146,7 @@ public sealed class LegacyTickRateEquivalenceTests
             Name = "Vapor",
             MolarHeatCapacityAtConstantVolume = 33f
         };
+
         var fuel = new GasProperties { Name = "Fuel", MolarHeatCapacityAtConstantVolume = 25f };
         var oxidizer = new GasProperties { Name = "Oxidizer", MolarHeatCapacityAtConstantVolume = 25f };
         var product = new GasProperties { Name = "Product", MolarHeatCapacityAtConstantVolume = 30f };
@@ -158,16 +162,17 @@ public sealed class LegacyTickRateEquivalenceTests
             false,
             new HashSet<LinearGasReaction.LinearSpeedFactor>(),
             true);
+
         var config = new AtmosConfig
-        {
-            GasRegistry = [air, vapor, fuel, oxidizer, product],
-            SolverConfigurations =
-            [
-                new GasReactionConfig(linearReactions: [reaction]),
-                new GasTransportConfig { BulkFlowCoefficient = 0.25f, SleepDelay = 0.5f },
-                new ThermalConfig { ThermalConductance = 0.5f }
-            ]
-        }
+            {
+                GasRegistry = [air, vapor, fuel, oxidizer, product],
+                SolverConfigurations =
+                [
+                    new GasReactionConfig(linearReactions: [reaction]),
+                    new GasTransportConfig { BulkFlowCoefficient = 0.25f, SleepDelay = 0.5f },
+                    new ThermalConfig { ThermalConductance = 0.5f }
+                ]
+            }
             .WithTransport(0, 0.02f)
             .WithTransport(1, 0.01f)
             .WithPhaseChange(1, 320f, 40_650f)
@@ -262,13 +267,14 @@ public sealed class LegacyTickRateEquivalenceTests
             foreach (var channel in snapshot.Gases)
                 gases[channel.GasId] = channel.Moles.Select(BitConverter.SingleToInt32Bits).ToArray();
 
-            states.Add(new ChunkState(
-                snapshot.Temperature.Select(BitConverter.SingleToInt32Bits).ToArray(),
-                gases,
-                snapshot.VoxelRoomMap.ToArray(),
-                snapshot.IsAwake,
-                snapshot.SleepTimer(),
-                snapshot.ActiveAirCount));
+            states.Add(
+                new ChunkState(
+                    snapshot.Temperature.Select(BitConverter.SingleToInt32Bits).ToArray(),
+                    gases,
+                    snapshot.VoxelRoomMap.ToArray(),
+                    snapshot.IsAwake,
+                    snapshot.SleepTimer(),
+                    snapshot.ActiveAirCount));
         }
 
         return new WorldState(states);

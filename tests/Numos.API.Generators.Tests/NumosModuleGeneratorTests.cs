@@ -63,7 +63,7 @@ public sealed class NumosModuleGeneratorTests
     [Test]
     public void ChunkComponent_GetsNumosModuleInAssemblyNamespace()
     {
-        Compilation output = Run("My.Fire-Mod", ChunkSource);
+        var output = Run("My.Fire-Mod", ChunkSource);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "My.Fire_Mod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -72,7 +72,7 @@ public sealed class NumosModuleGeneratorTests
     [Test]
     public void SolverConfigurationOnly_GetsNumosModule()
     {
-        Compilation output = Run("MyMod", ConfigurationSource);
+        var output = Run("MyMod", ConfigurationSource);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -81,7 +81,7 @@ public sealed class NumosModuleGeneratorTests
     [Test]
     public void ChunkComponentAndSolverConfiguration_GetOneNumosModule()
     {
-        Compilation output = Run("MyMod", ChunkSource, ConfigurationSource);
+        var output = Run("MyMod", ChunkSource, ConfigurationSource);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -90,7 +90,7 @@ public sealed class NumosModuleGeneratorTests
     [Test]
     public void AtmosSolverOnly_GetsNumosModule()
     {
-        Compilation output = Run("MyMod", SolverSource);
+        var output = Run("MyMod", SolverSource);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -112,7 +112,7 @@ public sealed class NumosModuleGeneratorTests
                               }
                               """;
 
-        Compilation output = Run("MyMod", source);
+        var output = Run("MyMod", source);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -133,7 +133,7 @@ public sealed class NumosModuleGeneratorTests
                               }
                               """;
 
-        Compilation output = Run("MyMod", source);
+        var output = Run("MyMod", source);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -142,7 +142,7 @@ public sealed class NumosModuleGeneratorTests
     [Test]
     public void NoRegistrations_GetsNoNumosModule()
     {
-        Compilation output = Run("MyMod", PlainSource);
+        var output = Run("MyMod", PlainSource);
 
         Assert.That(ModuleTypes(output), Is.Empty);
     }
@@ -161,7 +161,7 @@ public sealed class NumosModuleGeneratorTests
                               }
                               """;
 
-        Compilation output = Run("MyMod", source);
+        var output = Run("MyMod", source);
 
         Assert.That(ModuleTypes(output), Is.Empty);
     }
@@ -194,8 +194,8 @@ public sealed class NumosModuleGeneratorTests
                               }
                               """;
 
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = CSharpCompilation.Create(
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = CSharpCompilation.Create(
             "ContractAssembly",
             [CSharpSyntaxTree.ParseText(source, parseOptions)],
             RoslynTestSupport.FrameworkReferences,
@@ -205,7 +205,7 @@ public sealed class NumosModuleGeneratorTests
             [new NumosModuleGenerator().AsSourceGenerator()],
             parseOptions: parseOptions);
 
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out ImmutableArray<Diagnostic> _);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out ImmutableArray<Diagnostic> _);
 
         Assert.That(ModuleTypes(output), Is.Empty);
     }
@@ -222,7 +222,7 @@ public sealed class NumosModuleGeneratorTests
                               }
                               """;
 
-        Compilation output = Run("MyMod", ChunkSource, source);
+        var output = Run("MyMod", ChunkSource, source);
 
         Assert.That(ModuleTypes(output), Is.EqualTo(new[] { "MyMod.NumosModule" }));
         Assert.That(RoslynTestSupport.Errors(output), Is.Empty);
@@ -244,20 +244,20 @@ public sealed class NumosModuleGeneratorTests
     [Test]
     public void ReRunWithUnrelatedEdit_ReusesTheModuleSource()
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = Compilation("MyMod", parseOptions, ChunkSource, PlainSource);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = Compilation("MyMod", parseOptions, ChunkSource, PlainSource);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new NumosModuleGenerator().AsSourceGenerator()],
             parseOptions: parseOptions,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, true));
 
         driver = driver.RunGenerators(compilation);
-        CSharpCompilation edited = compilation.ReplaceSyntaxTree(
+        var edited = compilation.ReplaceSyntaxTree(
             compilation.SyntaxTrees.Last(),
-            CSharpSyntaxTree.ParseText(PlainSource + "\n// edit", parseOptions, path: "Source1.cs"));
+            CSharpSyntaxTree.ParseText(PlainSource + "\n// edit", parseOptions, "Source1.cs"));
 
         driver = driver.RunGenerators(edited);
-        GeneratorRunResult result = driver.GetRunResult().Results.Single();
+        var result = driver.GetRunResult().Results.Single();
 
         Assert.That(
             result.TrackedSteps[NumosModuleGenerator.NamespaceStepName].SelectMany(static step => step.Outputs)
@@ -268,24 +268,24 @@ public sealed class NumosModuleGeneratorTests
 
     private static CSharpCompilation Compilation(string assemblyName, CSharpParseOptions parseOptions, params string[] sources)
     {
-        CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, sources);
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, sources);
         return compilation.WithAssemblyName(assemblyName);
     }
 
     private static Compilation Run(string assemblyName, params string[] sources)
     {
-        CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions();
-        CSharpCompilation compilation = Compilation(assemblyName, parseOptions, sources);
+        var parseOptions = GeneratorHarness.ParseOptions();
+        var compilation = Compilation(assemblyName, parseOptions, sources);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [
                 new ChunkComponentGenerator().AsSourceGenerator(),
                 new StateGenerator().AsSourceGenerator(),
                 new AtmosSolverGenerator().AsSourceGenerator(),
-                new NumosModuleGenerator().AsSourceGenerator(),
+                new NumosModuleGenerator().AsSourceGenerator()
             ],
             parseOptions: parseOptions);
 
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out ImmutableArray<Diagnostic> _);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out ImmutableArray<Diagnostic> _);
         return output;
     }
 

@@ -588,7 +588,8 @@ internal class AtmosChunk
     /// <remarks>
     ///     Safe to call from parallel workers, including the first touch of a field. Storage stays lazy because
     ///     allocating every registered field up front would add zero-filled arrays to every checkpoint and
-    ///     change state hashes. Arrays survive ticks. Sleep and vacuum clear them only when the descriptor opts in. Initialization or
+    ///     change state hashes. Arrays survive ticks. Sleep and vacuum clear them only when the descriptor opts in.
+    ///     Initialization or
     ///     release detaches them.
     /// </remarks>
     internal T[] GetOrCreateField<T>(ChunkFieldDescriptor<T> field)
@@ -655,7 +656,7 @@ internal class AtmosChunk
             if (FindField(_fields, field) is { } existing)
                 return existing.Values;
 
-            var storage = field.Allocate(VoxelCount);
+            SolverArrayStorage<T> storage = field.Allocate(VoxelCount);
             PublishField(field.Slot, storage);
             if (field.CaptureForRollback)
             {
@@ -747,7 +748,7 @@ internal class AtmosChunk
         if (!arrays.IsEmpty)
         {
             fields = new SolverArrayStorage?[ChunkFieldRegistry.SlotCount];
-            ref SolverArrayStorage? first = ref MemoryMarshal.GetArrayDataReference(fields);
+            ref var first = ref MemoryMarshal.GetArrayDataReference(fields);
             foreach (var snapshot in arrays)
             {
                 // This method made the table with this element type, so a covariance check of the store is not

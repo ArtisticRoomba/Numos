@@ -2,11 +2,10 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
-using Numos.Maths;
 using Numos.Serialization;
+using Numos.Solvers;
 using Numos.Solvers.Euler;
 using Numos.Solvers.GasReactions;
-using Numos.Solvers;
 
 namespace Numos.API.Tests;
 
@@ -52,7 +51,10 @@ public sealed partial class SolverConfigurationArchiveTests
         var configurations = restored.InitialCheckpoint.Config.SolverConfigurations;
         Assert.Multiple(() =>
         {
-            Assert.That(configurations.Select(static value => value.Key), Is.EqualTo(new[] { "numos/euler-flow", "numos/gas-reactions" }));
+            Assert.That(
+                configurations.Select(static value => value.Key),
+                Is.EqualTo(new[] { "numos/euler-flow", "numos/gas-reactions" }));
+
             Assert.That(configurations[0].SemanticallyEquals(euler.CreateSnapshot(new GasRegistry())), Is.True);
             Assert.That(restored.HeadStateHash, Is.EqualTo(archive.HeadStateHash));
         });
@@ -81,7 +83,9 @@ public sealed partial class SolverConfigurationArchiveTests
             Assert.That(Recorded(restored), Is.TypeOf<GasReactionConfig>());
             Assert.That(Recorded(restored).SemanticallyEquals(Recorded(archive)), Is.True);
             Assert.That(Recorded(restored).ComputeStateHash(), Is.EqualTo(Recorded(archive).ComputeStateHash()));
-            Assert.That(Recorded(restored).SemanticallyEquals(restored.InitialCheckpoint.Config.SolverConfigurations.Single()), Is.False);
+            Assert.That(
+                Recorded(restored).SemanticallyEquals(restored.InitialCheckpoint.Config.SolverConfigurations.Single()),
+                Is.False);
         });
     }
 
@@ -265,11 +269,13 @@ public sealed partial class SolverConfigurationArchiveTests
     public sealed partial class FireSettings(float ignitionTemperature, Mode mode, IEnumerable<string> fuels)
         : IAtmosSolverConfiguration
     {
+        [NumosSerialize]
+        public float IgnitionTemperature { get; } = ignitionTemperature;
+        [NumosSerialize]
+        public Mode Mode { get; } = mode;
+        [NumosSerialize]
+        public IReadOnlySet<string> Fuels { get; } = fuels.ToHashSet();
         public string Key => "tests/fire";
-
-        [NumosSerialize] public float IgnitionTemperature { get; } = ignitionTemperature;
-        [NumosSerialize] public Mode Mode { get; } = mode;
-        [NumosSerialize] public IReadOnlySet<string> Fuels { get; } = fuels.ToHashSet();
     }
 
     // Two assemblies claiming one key, simulated in one: neither wins until a registry picks one.
@@ -287,9 +293,10 @@ public sealed partial class SolverConfigurationArchiveTests
     {
         public const string ConfigurationKey = "tests/defaulted";
 
-        public string Key => ConfigurationKey;
+        [NumosSerialize]
+        public float Rate { get; init; } = 3f;
 
-        [NumosSerialize] public float Rate { get; init; } = 3f;
+        public string Key => ConfigurationKey;
     }
 
     private sealed class HandWritten : IAtmosSolverConfiguration

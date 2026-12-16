@@ -19,7 +19,8 @@ public partial struct EulerAcoustic
     ///     The stored factor α. You must read it through <see cref="GetScale" />, because the stored value can be less
     ///     than 1 or NaN.
     /// </summary>
-    [NumosSerialize, PerChunk] public float Scale;
+    [NumosSerialize, PerChunk]
+    public float Scale;
 
     /// <summary>
     ///     Gets the acoustic scaling factor of a chunk.

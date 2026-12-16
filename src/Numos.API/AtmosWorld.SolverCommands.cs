@@ -13,23 +13,6 @@ public sealed partial class AtmosWorld
     private bool _isRunningSolverCommand;
 
     /// <summary>
-    ///     What <see cref="BeginSolverCommand" /> took, for <see cref="CompleteSolverCommand" /> and
-    ///     <see cref="EndSolverCommand" />.
-    /// </summary>
-    /// <param name="Stage">The stage name the command records.</param>
-    /// <param name="Records">Whether the command is recorded when it completes.</param>
-    /// <param name="Nested">
-    ///     Whether the call runs inside a tick, a replay, or another command. Such a call holds only <see cref="Gate" />
-    ///     and changes no flag.
-    /// </param>
-    /// <param name="Gates">The gates the call holds after <see cref="Gate" />, or <see langword="null" /> when nested.</param>
-    internal readonly record struct SolverCommandFrame(
-        string Stage,
-        bool Records,
-        bool Nested,
-        object[]? Gates);
-
-    /// <summary>
     ///     Starts a command call on <paramref name="solver" />. The caller ends it with <see cref="EndSolverCommand" />
     ///     on the same thread.
     /// </summary>
@@ -50,8 +33,7 @@ public sealed partial class AtmosWorld
         // The tick thread holds the gate until its workers finish, so a worker that waited for it would never wake.
         if (_isTickExecuting && !Monitor.IsEntered(Gate))
         {
-            throw new InvalidOperationException(
-                "While a world tick runs, only the tick's own thread may call a solver command.");
+            throw new InvalidOperationException("While a world tick runs, only the tick's own thread may call a solver command.");
         }
 
         Monitor.Enter(Gate);
@@ -158,12 +140,13 @@ public sealed partial class AtmosWorld
         {
             if (payload is not null)
             {
-                RecordWorldOperation(new InvokeAtmosSolverCommandThrownOperation(
-                    stage,
-                    command,
-                    payload,
-                    AtmosReplayCommandDivergedException.TypeNameOf(thrown),
-                    digest));
+                RecordWorldOperation(
+                    new InvokeAtmosSolverCommandThrownOperation(
+                        stage,
+                        command,
+                        payload,
+                        AtmosReplayCommandDivergedException.TypeNameOf(thrown),
+                        digest));
             }
         }
         catch (Exception failure)
@@ -251,8 +234,7 @@ public sealed partial class AtmosWorld
         if (registration?.Solver is not IAtmosSolverCommands commands)
         {
             string reason = registration is null ? "no stage has that name" : "the stage has no solver commands";
-            throw new InvalidOperationException(
-                $"The recorded solver command '{command}' targets stage '{stage}', but {reason}.");
+            throw new InvalidOperationException($"The recorded solver command '{command}' targets stage '{stage}', but {reason}.");
         }
 
         bool running = _isRunningSolverCommand;
@@ -338,4 +320,21 @@ public sealed partial class AtmosWorld
         for (int index = gates.Length - 1; index >= 0; index--)
             Monitor.Exit(gates[index]);
     }
+
+    /// <summary>
+    ///     What <see cref="BeginSolverCommand" /> took, for <see cref="CompleteSolverCommand" /> and
+    ///     <see cref="EndSolverCommand" />.
+    /// </summary>
+    /// <param name="Stage">The stage name the command records.</param>
+    /// <param name="Records">Whether the command is recorded when it completes.</param>
+    /// <param name="Nested">
+    ///     Whether the call runs inside a tick, a replay, or another command. Such a call holds only <see cref="Gate" />
+    ///     and changes no flag.
+    /// </param>
+    /// <param name="Gates">The gates the call holds after <see cref="Gate" />, or <see langword="null" /> when nested.</param>
+    internal readonly record struct SolverCommandFrame(
+        string Stage,
+        bool Records,
+        bool Nested,
+        object[]? Gates);
 }

@@ -142,6 +142,7 @@ public sealed partial class ConfigDraftTests
         Assert.That(
             AtmosConfigEditor.GetAtmosConfigMembers(copy).Select(member => member.Text),
             Is.EqualTo(AtmosConfigEditor.GetAtmosConfigMembers(config).Select(member => member.Text)));
+
         Assert.That(copy.SolverConfigurations, Is.EqualTo(config.SolverConfigurations));
         Assert.That(copy.SolverConfigurations, Is.Not.SameAs(config.SolverConfigurations));
     }
@@ -149,6 +150,7 @@ public sealed partial class ConfigDraftTests
     [GasComponent("numos-tests/viewer-marker")]
     public partial record struct Marker
     {
-        [NumosSerialize] public float Value;
+        [NumosSerialize]
+        public float Value;
     }
 }

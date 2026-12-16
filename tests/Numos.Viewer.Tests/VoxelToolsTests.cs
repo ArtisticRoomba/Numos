@@ -8,7 +8,7 @@ public sealed class VoxelToolsTests
     [Test]
     public void All_ListsEveryToolOnce()
     {
-        var tools = VoxelTools.All.Select(static info => info.Tool).ToArray();
+        VoxelEditTool[] tools = VoxelTools.All.Select(static info => info.Tool).ToArray();
 
         Assert.That(tools, Is.Unique);
         Assert.That(tools, Is.EquivalentTo(Enum.GetValues<VoxelEditTool>()));
@@ -18,7 +18,7 @@ public sealed class VoxelToolsTests
     public void ToolLabels_ExistInEnglish()
     {
         var failures = new List<string>();
-        var ids = LocaleFiles.ReadMessageIds("en");
+        HashSet<string> ids = LocaleFiles.ReadMessageIds("en");
         foreach (var info in VoxelTools.All)
         {
             if (!ids.Contains(info.LabelKey))
@@ -65,9 +65,11 @@ public sealed class VoxelToolsTests
         Assert.That(
             VoxelTools.GetPointerAction(false, VoxelEditTool.PaintGas),
             Is.EqualTo(VoxelPointerAction.SelectOrPaint));
+
         Assert.That(
             VoxelTools.GetPointerAction(false, VoxelEditTool.PaintFaces),
             Is.EqualTo(VoxelPointerAction.SelectOrPaint));
+
         Assert.That(
             VoxelTools.GetPointerAction(false, VoxelEditTool.PaintPermeability),
             Is.EqualTo(VoxelPointerAction.SelectOrPaint));

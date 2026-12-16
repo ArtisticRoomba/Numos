@@ -6,8 +6,6 @@ namespace Numos.Workbench.Tests;
 [TestFixture]
 public sealed class WorkbenchSimulationNameTests
 {
-    private string _directory = null!;
-
     [SetUp]
     public void SetUp()
     {
@@ -20,6 +18,8 @@ public sealed class WorkbenchSimulationNameTests
     {
         Directory.Delete(_directory, true);
     }
+
+    private string _directory = null!;
 
     private static WorkbenchSession CreateSession()
     {

@@ -141,21 +141,21 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
     private sealed class Symbols
     {
-        private readonly INamedTypeSymbol _serialize;
-        private readonly INamedTypeSymbol? _command;
-        private readonly ImmutableArray<INamedTypeSymbol> _unorderedSets;
-        private readonly ImmutableArray<INamedTypeSymbol> _unorderedDictionaries;
-        private readonly ImmutableArray<INamedTypeSymbol> _lists;
-        private readonly ImmutableArray<INamedTypeSymbol> _tieFreeTypes;
-        private readonly INamedTypeSymbol? _keyValuePair;
-        private readonly INamedTypeSymbol? _stringComparer;
-        private readonly INamedTypeSymbol? _defaultComparer;
-        private readonly INamedTypeSymbol? _sortedSet;
-        private readonly INamedTypeSymbol? _sortedDictionary;
-        private readonly INamedTypeSymbol? _comparer;
-        private readonly INamedTypeSymbol? _enumerable;
         private readonly INamedTypeSymbol? _collectionExtensions;
         private readonly INamedTypeSymbol? _collectionsMarshal;
+        private readonly INamedTypeSymbol? _command;
+        private readonly INamedTypeSymbol? _comparer;
+        private readonly INamedTypeSymbol? _defaultComparer;
+        private readonly INamedTypeSymbol? _enumerable;
+        private readonly INamedTypeSymbol? _keyValuePair;
+        private readonly ImmutableArray<INamedTypeSymbol> _lists;
+        private readonly INamedTypeSymbol _serialize;
+        private readonly INamedTypeSymbol? _sortedDictionary;
+        private readonly INamedTypeSymbol? _sortedSet;
+        private readonly INamedTypeSymbol? _stringComparer;
+        private readonly ImmutableArray<INamedTypeSymbol> _tieFreeTypes;
+        private readonly ImmutableArray<INamedTypeSymbol> _unorderedDictionaries;
+        private readonly ImmutableArray<INamedTypeSymbol> _unorderedSets;
 
         private Symbols(Compilation compilation, INamedTypeSymbol serialize)
         {
@@ -174,6 +174,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             _enumerable = compilation.GetTypeByMetadataName("System.Linq.Enumerable");
             _collectionExtensions =
                 compilation.GetTypeByMetadataName("System.Collections.Generic.CollectionExtensions");
+
             _collectionsMarshal =
                 compilation.GetTypeByMetadataName("System.Runtime.InteropServices.CollectionsMarshal");
         }
@@ -213,11 +214,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             {
                 if (caveat == Caveat.CultureSort)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        StateDiagnostics.CultureStringOrder,
-                        context.Operation.Syntax.GetLocation(),
-                        symbol.Name,
-                        "is sorted with the default string comparer"));
+                    context.ReportDiagnostic(
+                        Diagnostic.Create(
+                            StateDiagnostics.CultureStringOrder,
+                            context.Operation.Syntax.GetLocation(),
+                            symbol.Name,
+                            "is sorted with the default string comparer"));
                 }
 
                 return;
@@ -238,12 +240,13 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                     "SortedSet<T>, SortedDictionary<TKey, TValue>, or List<T>",
             };
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                StateDiagnostics.RestoredOrderObserved,
-                context.Operation.Syntax.GetLocation(),
-                symbol.Name,
-                source,
-                advice));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    StateDiagnostics.RestoredOrderObserved,
+                    context.Operation.Syntax.GetLocation(),
+                    symbol.Name,
+                    source,
+                    advice));
         }
 
         /// <summary>
@@ -263,11 +266,12 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                StateDiagnostics.CultureStringOrder,
-                creation.Syntax.GetLocation(),
-                member.Name,
-                "gets a " + type.Display() + " without a comparer"));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    StateDiagnostics.CultureStringOrder,
+                    creation.Syntax.GetLocation(),
+                    member.Name,
+                    "gets a " + type.Display() + " without a comparer"));
         }
 
         /// <summary>
@@ -285,7 +289,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                     ReportDeclaration(context, property, property.Type, false);
                     break;
                 case IMethodSymbol { PartialDefinitionPart: null } method when _command is not null &&
-                                                                              IsCommand(method):
+                                                                               IsCommand(method):
                     foreach (IParameterSymbol parameter in method.Parameters)
                         ReportDeclaration(context, parameter, parameter.Type, true);
 
@@ -302,8 +306,11 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             string advice;
             if (FindNested(type) is { } inner)
             {
-                reason = "holds a " + inner.Display() + " inside another collection, which a restore rebuilds " +
+                reason = "holds a " +
+                         inner.Display() +
+                         " inside another collection, which a restore rebuilds " +
                          "without the live order or comparer, and which the order check (NUMOSSTATE042) can't follow";
+
                 advice = parameter
                     ? "take an IReadOnlyList<T>, or a [NumosSerialize] type that holds the inner collection"
                     : "use a List<T>, or move the inner collection into a [NumosSerialize] member of a nested " +
@@ -316,7 +323,8 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
                     type.NullableAnnotation == NullableAnnotation.Annotated &&
                     IsSorted(type))
                 {
-                    reason = "is a nullable " + type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).Display() +
+                    reason = "is a nullable " +
+                             type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).Display() +
                              ", so a restore that finds it null builds one with the canonical comparer instead of " +
                              "the live one";
                 }
@@ -325,12 +333,13 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
             if (reason is null)
                 return;
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                StateDiagnostics.OrderLostInCollection,
-                symbol.Locations[0],
-                symbol.Name,
-                reason,
-                advice));
+            context.ReportDiagnostic(
+                Diagnostic.Create(
+                    StateDiagnostics.OrderLostInCollection,
+                    symbol.Locations[0],
+                    symbol.Name,
+                    reason,
+                    advice));
         }
 
         /// <summary>
@@ -774,7 +783,7 @@ public sealed class StateOrderAnalyzer : DiagnosticAnalyzer
 
         private static ImmutableArray<INamedTypeSymbol> Resolve(Compilation compilation, string[] metadataNames)
         {
-            return [..metadataNames.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
+            return [.. metadataNames.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
         }
 
         /// <summary>

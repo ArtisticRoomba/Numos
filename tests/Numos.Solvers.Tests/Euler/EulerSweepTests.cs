@@ -1,7 +1,6 @@
 using Numos.CoreSim;
 using Numos.Maths;
 using Numos.Solvers.Euler;
-using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -38,8 +37,8 @@ public class EulerSweepTests
         var workspace = new EulerChunkWorkspace();
         world.Run(context =>
         {
-            TransportConfig tickConfig = context.TickConfig;
-            TransportChunk bound = EulerTestWorld.Chunk(context, default);
+            var tickConfig = context.TickConfig;
+            var bound = EulerTestWorld.Chunk(context, default);
             workspace.Bind(bound, tickConfig);
             EulerFaceTopology.Build(bound, workspace.NeighborChunks, workspace.OpenMask, workspace.VoidMask);
             EulerFaceTopology.BuildAirMap(bound, workspace.AirMap, workspace.AirRunLength);
@@ -53,6 +52,7 @@ public class EulerSweepTests
         float[] written = workspace.Write.Species[0]!;
         TestContext.Out.WriteLine(
             $"written: {string.Join(", ", written.Take(3))}; non-finite cells: {workspace.PencilCounters[0].NonFiniteCells}");
+
         Assert.Multiple(() =>
         {
             Assert.That(written[1], Is.Zero);

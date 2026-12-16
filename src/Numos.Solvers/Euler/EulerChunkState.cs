@@ -3,8 +3,6 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Numos.API;
 using Numos.Collections;
-using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
 using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Euler;
@@ -43,18 +41,39 @@ internal sealed class EulerChunkState
     ///     neighbouring row are discarded by the caller.
     /// </remarks>
     public KilogramPerCubicMetre[] CellDensity = [];
+    public JoulePerCubicMetre[] CellEnergyDensity = [];
+    public PerKilogram[] CellInverseMass = [];
+    public Pascal[] CellPressure = [];
+    public MetrePerSecond[] CellSoundSpeed = [];
     public MetrePerSecond[] CellVelocityX = [];
     public MetrePerSecond[] CellVelocityY = [];
     public MetrePerSecond[] CellVelocityZ = [];
-    public Pascal[] CellPressure = [];
-    public JoulePerCubicMetre[] CellEnergyDensity = [];
-    public MetrePerSecond[] CellSoundSpeed = [];
-    public PerKilogram[] CellInverseMass = [];
+
+    public Joule64[] Energy = [];
+    public JoulePerKelvin64[] HeatCapacity = [];
+    public Kilogram[] Mass = [];
+
+    /// <summary>
+    ///     Fastest signal speed over the cells this buffer holds. Written as a max reduction, so the order cells
+    ///     are visited in cannot change it.
+    /// </summary>
+    public MetrePerSecond MaxSignalSpeed;
+
+    public KilogramMetrePerSecond[] MomentumX = [];
+    public KilogramMetrePerSecond[] MomentumY = [];
+    public KilogramMetrePerSecond[] MomentumZ = [];
+
+    /// <summary>
+    ///     Moles per voxel indexed by gas id. The entry is <see langword="null" /> for a gas the workspace has no row for.
+    /// </summary>
+    public Mole[]?[] Species = [];
+
+    public Mole[] TotalMoles = [];
 
     /// <summary>
     ///     Entries added past the voxel count of every cell field array.
     /// </summary>
-    internal static int CellPadding => Math.Max(System.Numerics.Vector<float>.Count, HllcFluxVector.Width);
+    internal static int CellPadding => Math.Max(Vector<float>.Count, HllcFluxVector.Width);
 
     /// <summary>
     ///     The cell velocity array of grid axis <paramref name="axis" /> (0 = X, 1 = Y, 2 = Z).
@@ -105,27 +124,6 @@ internal sealed class EulerChunkState
         CellSoundSpeed[index] = cell.SoundSpeed;
         CellInverseMass[index] = cell.InverseMass;
     }
-
-    public Joule64[] Energy = [];
-    public JoulePerKelvin64[] HeatCapacity = [];
-    public Kilogram[] Mass = [];
-
-    /// <summary>
-    ///     Fastest signal speed over the cells this buffer holds. Written as a max reduction, so the order cells
-    ///     are visited in cannot change it.
-    /// </summary>
-    public MetrePerSecond MaxSignalSpeed;
-
-    public KilogramMetrePerSecond[] MomentumX = [];
-    public KilogramMetrePerSecond[] MomentumY = [];
-    public KilogramMetrePerSecond[] MomentumZ = [];
-
-    /// <summary>
-    ///     Moles per voxel indexed by gas id. The entry is <see langword="null" /> for a gas the workspace has no row for.
-    /// </summary>
-    public Mole[]?[] Species = [];
-
-    public Mole[] TotalMoles = [];
 
     /// <summary>
     ///     Makes every array at least <paramref name="voxelCount" /> long and the row table at least
@@ -190,7 +188,19 @@ internal sealed class EulerChunkState
 /// </remarks>
 internal sealed class EulerChunkWorkspace
 {
+    /// <summary>
+    ///     This chunk's recorded cross-chunk diffusion, filled and applied by <see cref="EulerSpeciesDiffusion" />.
+    /// </summary>
+    public readonly EulerBoundaryExchange Boundary = new();
+
+    /// <summary>
+    ///     The <see cref="ListVersion" /> of the neighbour in each direction when <see cref="AddGasesOf" /> last
+    ///     merged its list, or -1 before the first merge.
+    /// </summary>
+    public readonly int[] MergedNeighborVersion = new int[FaceDirections.Count];
     private readonly EulerChunkState[] _buffers = [new EulerChunkState(), new EulerChunkState()];
+    private readonly long[] _geometryNeighborVersions = new long[FaceDirections.Count];
+    private readonly TransportChunk?[] _geometryNeighbors = new TransportChunk?[FaceDirections.Count];
 
     /// <summary>
     ///     Rows of gases earlier bindings carried, kept for reuse so a chunk whose gas set keeps changing does not
@@ -199,180 +209,10 @@ internal sealed class EulerChunkWorkspace
     private readonly Stack<Mole[]> _rowPool = new();
 
     /// <summary>
-    ///     Entries added past the voxel count of every species row.
-    /// </summary>
-    /// <remarks>
-    ///     A species flux run shorter than a vector still loads a whole vector from its last row of cells
-    ///     (<see cref="EulerSpeciesKernel.FaceFluxRun" />). The pad stays zero and keeps that load inside the row.
-    /// </remarks>
-    internal static int RowPadding => Vector<float>.Count;
-
-    private int _readIndex;
-
-    // The geometry key: the chunk, generation, and room-map versions the face masks and air map were built from.
-    // A null chunk means the masks describe nothing.
-    private TransportChunk? _geometryChunk;
-    private long _geometryGeneration;
-    private long _geometryVersion;
-    private readonly TransportChunk?[] _geometryNeighbors = new TransportChunk?[FaceDirections.Count];
-    private readonly long[] _geometryNeighborVersions = new long[FaceDirections.Count];
-
-    /// <summary>
-    ///     Species rows of the listed gases, parallel to <see cref="GasIds" />, for the gather's mixture sums.
-    /// </summary>
-    private Mole[][] _gatherRows = [];
-
-    /// <summary>
-    ///     The gases that get a new channel from the writer in <see cref="BeginWriteBack" />.
-    /// </summary>
-    private int[] _newChannelGases = [];
-
-    /// <summary>
-    ///     <c>U = E − K</c> of each voxel, which the write-back gives to the writer.
-    /// </summary>
-    private Joule64[] _internalEnergy = [];
-
-    /// <summary>
-    ///     Zero momentum for each voxel, which the gather reads along an axis that has no storage. No code writes to
-    ///     it.
-    /// </summary>
-    private KilogramMetrePerSecond[] _zeroMomentum = [];
-
-    /// <summary>
-    ///     Receives the momentum of an axis that has no storage and only zeros, so the write-back makes no storage for
-    ///     it. No code reads it.
-    /// </summary>
-    private KilogramMetrePerSecond[] _discardMomentum = [];
-
-    /// <summary>
-    ///     This chunk's recorded cross-chunk diffusion, filled and applied by <see cref="EulerSpeciesDiffusion" />.
-    /// </summary>
-    public readonly EulerBoundaryExchange Boundary = new();
-
-    public TransportChunk Chunk = null!;
-
-    /// <summary>
-    ///     The chunk's writer from <see cref="BeginWriteBack" /> until the solver completes it after the last tile.
-    /// </summary>
-    public AtmosChunkWriter Writer;
-
-    /// <summary>
-    ///     The legacy diffusion kernel's scratch, prepared by <see cref="EulerSpeciesDiffusion" /> after the
-    ///     write-back. It keeps its buffers across ticks, so the pass does not allocate in steady state.
-    /// </summary>
-    public DiffusionWorkspace Diffusion;
-
-    /// <summary>
-    ///     Number of gases this workspace carries rows for.
-    /// </summary>
-    public int GasCount;
-
-    /// <summary>
-    ///     Counts the gases added to the list since <see cref="Bind" />. A neighbour compares it with
-    ///     <see cref="MergedNeighborVersion" /> to see whether its list changed since the last merge.
-    /// </summary>
-    public int ListVersion;
-
-    /// <summary>
-    ///     The <see cref="ListVersion" /> of the neighbour in each direction when <see cref="AddGasesOf" /> last
-    ///     merged its list, or -1 before the first merge.
-    /// </summary>
-    public readonly int[] MergedNeighborVersion = new int[FaceDirections.Count];
-
-    /// <summary>
-    ///     The number of voxels that the last write-back wrote at the fallback temperature because their internal
-    ///     energy was negative. The tick thread stores the count of the chunk's writer in it and then adds the counters
-    ///     of the chunks.
-    /// </summary>
-    public int NegativeInternalEnergyWritten;
-
-    /// <summary>
-    ///     Air voxels with a pressure that is not finite, counted by the tick's sleep scoring.
-    /// </summary>
-    public int NonFinitePressures;
-
-    /// <summary>
-    ///     Whether any air voxel carried momentum when the chunk was last scored for sleep.
-    /// </summary>
-    public bool HasMotion;
-
-    /// <summary>
-    ///     The largest speed of a voxel the last momentum settling left moving, or 0 when it stopped every voxel.
-    ///     NaN when some voxel's speed is not finite.
-    /// </summary>
-    public MetrePerSecond MaxSpeed;
-
-    /// <summary>
-    ///     The flow group the workspace belongs to during a call, 0 when the call runs without groups. Set by
-    ///     <see cref="EulerFlowGroups" /> and by the solver's activation.
-    /// </summary>
-    public int Group;
-
-    /// <summary>
-    ///     The largest pressure difference across an open face the last <see cref="EulerAcousticScaling.Measure" />
-    ///     found, in pascals. NaN when a pressure was not finite.
-    /// </summary>
-    public Pascal PressureJump;
-
-    /// <summary>
-    ///     The largest velocity component of a gas cell the last <see cref="EulerAcousticScaling.Measure" /> found,
-    ///     in metres per second. NaN when a velocity was not finite.
-    /// </summary>
-    public MetrePerSecond CellSpeed;
-
-    /// <summary>
-    ///     The chunk's sleep metric from the last scoring, in percent.
-    /// </summary>
-    public Scalar SleepScore;
-
-    /// <summary>
-    ///     Cells the last <see cref="Gather" /> found non-finite and gathered as vacuum. Reset by <see cref="Bind" />.
-    /// </summary>
-    public int NonFiniteCellsGathered;
-
-    /// <summary>
     ///     Whether the chunk's active-air list was strictly ascending when the solver last checked it. The solver
     ///     sets it before it splits a gather or write-back into slab tiles, and reads it only right after.
     /// </summary>
     public bool ActiveAirAscending;
-
-    /// <summary>
-    ///     Gas ids this workspace carries rows for, ascending.
-    /// </summary>
-    public int[] GasIds = [];
-
-    /// <summary>
-    ///     <c>Cv</c> of each listed gas, parallel to <see cref="GasIds" />.
-    /// </summary>
-    public JoulePerMoleKelvin[] HeatCapacity = [];
-
-    /// <summary>
-    ///     Molar mass of each listed gas, parallel to <see cref="GasIds" />.
-    /// </summary>
-    public KilogramPerMole[] MolarMass = [];
-
-    /// <summary>
-    ///     The registered chunk across each face of this chunk, or <see langword="null" />.
-    /// </summary>
-    public TransportChunk?[] NeighborChunks = new TransportChunk?[FaceDirections.Count];
-
-    /// <summary>
-    ///     The active workspace of each neighbour, or <see langword="null" /> while that chunk is not active.
-    /// </summary>
-    public EulerChunkWorkspace?[] NeighborWorkspaces =
-        new EulerChunkWorkspace?[FaceDirections.Count];
-
-    /// <summary>
-    ///     The open-face bits of every voxel, filled by <see cref="EulerFaceTopology.Build" />. Like
-    ///     <see cref="VoidMask" />, <see cref="AirMap" />, and <see cref="AirRunLength" />, it survives a return to
-    ///     the pool and is reused while <see cref="HasGeometryForBinding" /> holds.
-    /// </summary>
-    public byte[] OpenMask = [];
-
-    /// <summary>
-    ///     This workspace's index in the solver's pool, or -1 while it is out of the pool.
-    /// </summary>
-    public int PoolSlot = -1;
 
     /// <summary>
     ///     Whether each voxel takes part in the sweeps. Filled by <see cref="EulerFaceTopology.BuildAirMap" />.
@@ -386,66 +226,18 @@ internal sealed class EulerChunkWorkspace
     public int[] AirRunLength = [];
 
     /// <summary>
-    ///     Channel index in the chunk of each listed gas, or -1 for a listed gas the chunk has no channel for,
-    ///     parallel to <see cref="GasIds" />. Filled by <see cref="ResolveSettleChannels" />.
+    ///     The largest velocity component of a gas cell the last <see cref="EulerAcousticScaling.Measure" /> found,
+    ///     in metres per second. NaN when a velocity was not finite.
     /// </summary>
-    public int[] SettleListedChannels = [];
+    public MetrePerSecond CellSpeed;
+
+    public TransportChunk Chunk = null!;
 
     /// <summary>
-    ///     Number of entries in <see cref="SettleUnlistedChannels" />.
+    ///     The legacy diffusion kernel's scratch, prepared by <see cref="EulerSpeciesDiffusion" /> after the
+    ///     write-back. It keeps its buffers across ticks, so the pass does not allocate in steady state.
     /// </summary>
-    public int SettleUnlistedCount;
-
-    /// <summary>
-    ///     Channels of the chunk whose gas the workspace does not list, in channel order.
-    /// </summary>
-    public int[] SettleUnlistedChannels = [];
-
-    /// <summary>
-    ///     Molar mass of each gas in <see cref="SettleUnlistedChannels" />.
-    /// </summary>
-    public KilogramPerMole[] SettleUnlistedMolarMass = [];
-
-    /// <summary>
-    ///     The kinetic energy of each voxel that momentum settling changes into heat. All entries are zero between
-    ///     settle passes, so the heat commit ignores each voxel that did not stop.
-    /// </summary>
-    public Joule64[] SettleHeat = [];
-
-    /// <summary>
-    ///     The repair counts of each pencil of the last sweep. They go into <see cref="SweepCounters" /> after the
-    ///     sweep.
-    /// </summary>
-    public EulerSweepCounters[] PencilCounters = [];
-
-    /// <summary>
-    ///     Repair counts of every sweep this tick, folded from <see cref="PencilCounters" /> after each sweep and
-    ///     read by the tick thread at tick end.
-    /// </summary>
-    public EulerSweepCounters SweepCounters;
-
-    /// <summary>
-    ///     Fastest signal speed each pencil of the most recent sweep wrote, reduced by the tick thread into
-    ///     <see cref="EulerChunkState.MaxSignalSpeed" /> of the write buffer. One slot per pencil keeps workers from
-    ///     racing on a shared maximum. The reduction itself is order free.
-    /// </summary>
-    public MetrePerSecond[] PencilSignalSpeed = [];
-
-    /// <summary>
-    ///     The void-face bits of every voxel, filled with <see cref="OpenMask" />.
-    /// </summary>
-    public byte[] VoidMask = [];
-
-    /// <summary>
-    ///     <see langword="true" /> if the chunk or a registered neighbour has
-    ///     <see cref="AtmosSolverChunk.HasRestrictedFaces" />. Then a face of the chunk can have a factor less than 1.
-    ///     <see cref="BuildGeometry" /> sets it together with <see cref="OpenMask" />.
-    /// </summary>
-    /// <remarks>
-    ///     When it is <see langword="false" />, each face that has a bit in <see cref="OpenMask" /> or
-    ///     <see cref="VoidMask" /> has the factor 1, and <see cref="FaceFactors" /> holds nothing for the chunk.
-    /// </remarks>
-    public bool RestrictedFaces;
+    public DiffusionWorkspace Diffusion;
 
     /// <summary>
     ///     The face factor <c>k</c> of slot <c>d</c> of voxel <c>v</c>, at index <c>v * FaceDirections.Count + d</c>.
@@ -460,22 +252,14 @@ internal sealed class EulerChunkWorkspace
     public Scalar[] FaceFactors = [];
 
     /// <summary>
-    ///     The gas volume of each voxel of the chunk, in m³, copied from <see cref="AtmosSolverChunk.GasVolume" /> by
-    ///     <see cref="Prepare" />. It is <see langword="null" /> when the chunk has no
-    ///     <see cref="AtmosSolverChunk.HasOccupiedVolume" />, and every voxel then has the configured voxel volume.
+    ///     Number of gases this workspace carries rows for.
     /// </summary>
-    /// <remarks>
-    ///     The primitive state reads it, so a halo cell that a neighbour reads from this workspace's buffers carries
-    ///     its own gas volume. The face area stays the configured one. <see cref="GasVolumeScales" /> gives the part
-    ///     of each face that gas can cross.
-    /// </remarks>
-    public CubicMetre[]? GasVolumes;
+    public int GasCount;
 
     /// <summary>
-    ///     <c>R / V_i</c> of each voxel, copied from <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />. It is
-    ///     <see langword="null" /> exactly when <see cref="GasVolumes" /> is.
+    ///     Gas ids this workspace carries rows for, ascending.
     /// </summary>
-    public PascalPerMoleKelvin[]? PressurePerMoleKelvin;
+    public int[] GasIds = [];
 
     /// <summary>
     ///     The open fraction <c>s_i = min(1, V_i / V)</c> of each voxel, filled by <see cref="Prepare" /> from
@@ -488,16 +272,229 @@ internal sealed class EulerChunkWorkspace
     /// </remarks>
     public Scalar[]? GasVolumeScales;
 
-    // The copies behind GasVolumes, PressurePerMoleKelvin, and GasVolumeScales. A pooled workspace keeps them for the
-    // next occupied chunk.
-    private CubicMetre[] _gasVolumes = [];
-    private PascalPerMoleKelvin[] _pressurePerMoleKelvin = [];
-    private Scalar[] _gasVolumeScales = [];
+    /// <summary>
+    ///     The gas volume of each voxel of the chunk, in m³, copied from <see cref="AtmosSolverChunk.GasVolume" /> by
+    ///     <see cref="Prepare" />. It is <see langword="null" /> when the chunk has no
+    ///     <see cref="AtmosSolverChunk.HasOccupiedVolume" />, and every voxel then has the configured voxel volume.
+    /// </summary>
+    /// <remarks>
+    ///     The primitive state reads it, so a halo cell that a neighbour reads from this workspace's buffers carries
+    ///     its own gas volume. The face area stays the configured one. <see cref="GasVolumeScales" /> gives the part
+    ///     of each face that gas can cross.
+    /// </remarks>
+    public CubicMetre[]? GasVolumes;
+
+    /// <summary>
+    ///     The flow group the workspace belongs to during a call, 0 when the call runs without groups. Set by
+    ///     <see cref="EulerFlowGroups" /> and by the solver's activation.
+    /// </summary>
+    public int Group;
+
+    /// <summary>
+    ///     Whether any air voxel carried momentum when the chunk was last scored for sleep.
+    /// </summary>
+    public bool HasMotion;
+
+    /// <summary>
+    ///     <c>Cv</c> of each listed gas, parallel to <see cref="GasIds" />.
+    /// </summary>
+    public JoulePerMoleKelvin[] HeatCapacity = [];
+
+    /// <summary>
+    ///     Counts the gases added to the list since <see cref="Bind" />. A neighbour compares it with
+    ///     <see cref="MergedNeighborVersion" /> to see whether its list changed since the last merge.
+    /// </summary>
+    public int ListVersion;
+
+    /// <summary>
+    ///     The largest speed of a voxel the last momentum settling left moving, or 0 when it stopped every voxel.
+    ///     NaN when some voxel's speed is not finite.
+    /// </summary>
+    public MetrePerSecond MaxSpeed;
+
+    /// <summary>
+    ///     Molar mass of each listed gas, parallel to <see cref="GasIds" />.
+    /// </summary>
+    public KilogramPerMole[] MolarMass = [];
+
+    /// <summary>
+    ///     The number of voxels that the last write-back wrote at the fallback temperature because their internal
+    ///     energy was negative. The tick thread stores the count of the chunk's writer in it and then adds the counters
+    ///     of the chunks.
+    /// </summary>
+    public int NegativeInternalEnergyWritten;
+
+    /// <summary>
+    ///     The registered chunk across each face of this chunk, or <see langword="null" />.
+    /// </summary>
+    public TransportChunk?[] NeighborChunks = new TransportChunk?[FaceDirections.Count];
+
+    /// <summary>
+    ///     The active workspace of each neighbour, or <see langword="null" /> while that chunk is not active.
+    /// </summary>
+    public EulerChunkWorkspace?[] NeighborWorkspaces =
+        new EulerChunkWorkspace?[FaceDirections.Count];
+
+    /// <summary>
+    ///     Cells the last <see cref="Gather" /> found non-finite and gathered as vacuum. Reset by <see cref="Bind" />.
+    /// </summary>
+    public int NonFiniteCellsGathered;
+
+    /// <summary>
+    ///     Air voxels with a pressure that is not finite, counted by the tick's sleep scoring.
+    /// </summary>
+    public int NonFinitePressures;
+
+    /// <summary>
+    ///     The open-face bits of every voxel, filled by <see cref="EulerFaceTopology.Build" />. Like
+    ///     <see cref="VoidMask" />, <see cref="AirMap" />, and <see cref="AirRunLength" />, it survives a return to
+    ///     the pool and is reused while <see cref="HasGeometryForBinding" /> holds.
+    /// </summary>
+    public byte[] OpenMask = [];
+
+    /// <summary>
+    ///     The repair counts of each pencil of the last sweep. They go into <see cref="SweepCounters" /> after the
+    ///     sweep.
+    /// </summary>
+    public EulerSweepCounters[] PencilCounters = [];
+
+    /// <summary>
+    ///     Fastest signal speed each pencil of the most recent sweep wrote, reduced by the tick thread into
+    ///     <see cref="EulerChunkState.MaxSignalSpeed" /> of the write buffer. One slot per pencil keeps workers from
+    ///     racing on a shared maximum. The reduction itself is order free.
+    /// </summary>
+    public MetrePerSecond[] PencilSignalSpeed = [];
+
+    /// <summary>
+    ///     This workspace's index in the solver's pool, or -1 while it is out of the pool.
+    /// </summary>
+    public int PoolSlot = -1;
+
+    /// <summary>
+    ///     The largest pressure difference across an open face the last <see cref="EulerAcousticScaling.Measure" />
+    ///     found, in pascals. NaN when a pressure was not finite.
+    /// </summary>
+    public Pascal PressureJump;
+
+    /// <summary>
+    ///     <c>R / V_i</c> of each voxel, copied from <see cref="AtmosSolverChunk.PressurePerMoleKelvin" />. It is
+    ///     <see langword="null" /> exactly when <see cref="GasVolumes" /> is.
+    /// </summary>
+    public PascalPerMoleKelvin[]? PressurePerMoleKelvin;
+
+    /// <summary>
+    ///     <see langword="true" /> if the chunk or a registered neighbour has
+    ///     <see cref="AtmosSolverChunk.HasRestrictedFaces" />. Then a face of the chunk can have a factor less than 1.
+    ///     <see cref="BuildGeometry" /> sets it together with <see cref="OpenMask" />.
+    /// </summary>
+    /// <remarks>
+    ///     When it is <see langword="false" />, each face that has a bit in <see cref="OpenMask" /> or
+    ///     <see cref="VoidMask" /> has the factor 1, and <see cref="FaceFactors" /> holds nothing for the chunk.
+    /// </remarks>
+    public bool RestrictedFaces;
+
+    /// <summary>
+    ///     The kinetic energy of each voxel that momentum settling changes into heat. All entries are zero between
+    ///     settle passes, so the heat commit ignores each voxel that did not stop.
+    /// </summary>
+    public Joule64[] SettleHeat = [];
+
+    /// <summary>
+    ///     Channel index in the chunk of each listed gas, or -1 for a listed gas the chunk has no channel for,
+    ///     parallel to <see cref="GasIds" />. Filled by <see cref="ResolveSettleChannels" />.
+    /// </summary>
+    public int[] SettleListedChannels = [];
+
+    /// <summary>
+    ///     Channels of the chunk whose gas the workspace does not list, in channel order.
+    /// </summary>
+    public int[] SettleUnlistedChannels = [];
+
+    /// <summary>
+    ///     Number of entries in <see cref="SettleUnlistedChannels" />.
+    /// </summary>
+    public int SettleUnlistedCount;
+
+    /// <summary>
+    ///     Molar mass of each gas in <see cref="SettleUnlistedChannels" />.
+    /// </summary>
+    public KilogramPerMole[] SettleUnlistedMolarMass = [];
+
+    /// <summary>
+    ///     The chunk's sleep metric from the last scoring, in percent.
+    /// </summary>
+    public Scalar SleepScore;
+
+    /// <summary>
+    ///     Repair counts of every sweep this tick, folded from <see cref="PencilCounters" /> after each sweep and
+    ///     read by the tick thread at tick end.
+    /// </summary>
+    public EulerSweepCounters SweepCounters;
+
+    /// <summary>
+    ///     The void-face bits of every voxel, filled with <see cref="OpenMask" />.
+    /// </summary>
+    public byte[] VoidMask = [];
 
     /// <summary>
     ///     One flag for each direction. A sweep sets the flag when the neighbour in that direction must become active.
     /// </summary>
     public bool[] WakeRequests = new bool[FaceDirections.Count];
+
+    /// <summary>
+    ///     The chunk's writer from <see cref="BeginWriteBack" /> until the solver completes it after the last tile.
+    /// </summary>
+    public AtmosChunkWriter Writer;
+
+    /// <summary>
+    ///     Receives the momentum of an axis that has no storage and only zeros, so the write-back makes no storage for
+    ///     it. No code reads it.
+    /// </summary>
+    private KilogramMetrePerSecond[] _discardMomentum = [];
+    private Scalar[] _gasVolumeScales = [];
+
+    // The copies behind GasVolumes, PressurePerMoleKelvin, and GasVolumeScales. A pooled workspace keeps them for the
+    // next occupied chunk.
+    private CubicMetre[] _gasVolumes = [];
+
+    /// <summary>
+    ///     Species rows of the listed gases, parallel to <see cref="GasIds" />, for the gather's mixture sums.
+    /// </summary>
+    private Mole[][] _gatherRows = [];
+
+    // The geometry key: the chunk, generation, and room-map versions the face masks and air map were built from.
+    // A null chunk means the masks describe nothing.
+    private TransportChunk? _geometryChunk;
+    private long _geometryGeneration;
+    private long _geometryVersion;
+
+    /// <summary>
+    ///     <c>U = E − K</c> of each voxel, which the write-back gives to the writer.
+    /// </summary>
+    private Joule64[] _internalEnergy = [];
+
+    /// <summary>
+    ///     The gases that get a new channel from the writer in <see cref="BeginWriteBack" />.
+    /// </summary>
+    private int[] _newChannelGases = [];
+    private PascalPerMoleKelvin[] _pressurePerMoleKelvin = [];
+
+    private int _readIndex;
+
+    /// <summary>
+    ///     Zero momentum for each voxel, which the gather reads along an axis that has no storage. No code writes to
+    ///     it.
+    /// </summary>
+    private KilogramMetrePerSecond[] _zeroMomentum = [];
+
+    /// <summary>
+    ///     Entries added past the voxel count of every species row.
+    /// </summary>
+    /// <remarks>
+    ///     A species flux run shorter than a vector still loads a whole vector from its last row of cells
+    ///     (<see cref="EulerSpeciesKernel.FaceFluxRun" />). The pad stays zero and keeps that load inside the row.
+    /// </remarks>
+    internal static int RowPadding => Vector<float>.Count;
 
     /// <summary>
     ///     The buffer the current sweep reads. Immutable until <see cref="Swap" />.
@@ -919,7 +916,8 @@ internal sealed class EulerChunkWorkspace
 
         // An axis without storage holds zero momentum.
         Chunk.TryGetMomentum(
-            out FlatArray<KilogramMetrePerSecond> storedX, out FlatArray<KilogramMetrePerSecond> storedY,
+            out FlatArray<KilogramMetrePerSecond> storedX,
+            out FlatArray<KilogramMetrePerSecond> storedY,
             out FlatArray<KilogramMetrePerSecond> storedZ);
 
         var stored = new GatherSources(
@@ -941,8 +939,7 @@ internal sealed class EulerChunkWorkspace
 
             for (int cell = done; cell < length; cell++)
             {
-                GatherVoxel(
-                    config, buffer, rows, in stored, firstVoxel + cell, ref maxSignalSpeed, ref nonFiniteCells);
+                GatherVoxel(config, buffer, rows, in stored, firstVoxel + cell, ref maxSignalSpeed, ref nonFiniteCells);
             }
 
             activeIndex += length;
@@ -963,8 +960,11 @@ internal sealed class EulerChunkWorkspace
         ref MetrePerSecond maxSignalSpeed, ref int nonFiniteCells)
     {
         SumMixtureRows(
-            rows, voxelIndex,
-            out Kilogram mass, out Mole totalMoles, out JoulePerKelvin64 heatCapacity);
+            rows,
+            voxelIndex,
+            out Kilogram mass,
+            out Mole totalMoles,
+            out JoulePerKelvin64 heatCapacity);
 
         Kelvin temperature = config.GetValidatedTemp(stored.Temperature[voxelIndex]);
         KilogramMetrePerSecond momentumX = stored.MomentumX[voxelIndex];
@@ -991,8 +991,12 @@ internal sealed class EulerChunkWorkspace
         else
         {
             Joule64 energy = EulerMixture.TotalEnergy(
-                heatCapacity, temperature, mass,
-                momentumX, momentumY, momentumZ);
+                heatCapacity,
+                temperature,
+                mass,
+                momentumX,
+                momentumY,
+                momentumZ);
 
             buffer.Energy[voxelIndex] = energy;
             CubicMetre volume = config.VoxelVolume;
@@ -1004,9 +1008,15 @@ internal sealed class EulerChunkWorkspace
             }
 
             EulerCellKind kind = EulerMixture.ToPrimitive(
-                mass, totalMoles, heatCapacity,
-                momentumX, momentumY, momentumZ,
-                energy, volume, pressurePerMoleKelvin,
+                mass,
+                totalMoles,
+                heatCapacity,
+                momentumX,
+                momentumY,
+                momentumZ,
+                energy,
+                volume,
+                pressurePerMoleKelvin,
                 out EulerCellState primitive);
 
             buffer.SetCell(voxelIndex, in primitive);
@@ -1097,6 +1107,7 @@ internal sealed class EulerChunkWorkspace
             Vector<Kelvin> temperature = new Vector<float>(storedTemperature.Slice(voxel));
             Vector<int> validTemperature = Vector.GreaterThan(temperature, zero) &
                                            Vector.LessThan(temperature, new Vector<float>(float.PositiveInfinity));
+
             temperature = Vector.ConditionalSelect(validTemperature, temperature, fallbackTemperature);
 
             Vector<KilogramMetrePerSecond> momentumX = new Vector<float>(storedMomentumX.Slice(voxel));
@@ -1107,6 +1118,7 @@ internal sealed class EulerChunkWorkspace
             Vector<int> finiteMomentum = Vector.LessThan(Vector.Abs(momentumX), infinity) &
                                          Vector.LessThan(Vector.Abs(momentumY), infinity) &
                                          Vector.LessThan(Vector.Abs(momentumZ), infinity);
+
             Vector<float> finiteBits = Vector.AsVectorSingle(finiteMomentum);
             momentumX = Vector.BitwiseAnd(momentumX, finiteBits);
             momentumY = Vector.BitwiseAnd(momentumY, finiteBits);
@@ -1117,8 +1129,13 @@ internal sealed class EulerChunkWorkspace
             Vector.Widen(temperature, out Vector<Kelvin64> temperatureLow, out Vector<Kelvin64> temperatureHigh);
             Vector<PerKilogram> inverseMass = Vector<float>.One / mass;
             KineticEnergy(
-                momentumX, momentumY, momentumZ, inverseMass,
-                out Vector<Joule64> kineticLow, out Vector<Joule64> kineticHigh);
+                momentumX,
+                momentumY,
+                momentumZ,
+                inverseMass,
+                out Vector<Joule64> kineticLow,
+                out Vector<Joule64> kineticHigh);
+
             Vector<Joule64> internalLow = heatLow * temperatureLow;
             Vector<Joule64> internalHigh = heatHigh * temperatureHigh;
             Vector<Joule64> energyLow = Vector.ConditionalSelect(traceLow, internalLow, internalLow + kineticLow);
@@ -1128,15 +1145,36 @@ internal sealed class EulerChunkWorkspace
             if (GasVolumes == null)
             {
                 EulerCellKernel.ToPrimitive(
-                    mass, inverseMass, totalMoles, heatLow, heatHigh, momentumX, momentumY, momentumZ,
-                    energyLow, energyHigh, config.VoxelVolume, config.PressurePerMoleKelvin, out primitive);
+                    mass,
+                    inverseMass,
+                    totalMoles,
+                    heatLow,
+                    heatHigh,
+                    momentumX,
+                    momentumY,
+                    momentumZ,
+                    energyLow,
+                    energyHigh,
+                    config.VoxelVolume,
+                    config.PressurePerMoleKelvin,
+                    out primitive);
             }
             else
             {
                 EulerCellKernel.ToPrimitive(
-                    mass, inverseMass, totalMoles, heatLow, heatHigh, momentumX, momentumY, momentumZ,
-                    energyLow, energyHigh, new Vector<float>(GasVolumes, voxel),
-                    new Vector<float>(PressurePerMoleKelvin!, voxel), out primitive);
+                    mass,
+                    inverseMass,
+                    totalMoles,
+                    heatLow,
+                    heatHigh,
+                    momentumX,
+                    momentumY,
+                    momentumZ,
+                    energyLow,
+                    energyHigh,
+                    new Vector<float>(GasVolumes, voxel),
+                    new Vector<float>(PressurePerMoleKelvin!, voxel),
+                    out primitive);
             }
 
             Vector<int> gas = Vector.AndNot(primitive.Gas, trace);
@@ -1170,18 +1208,12 @@ internal sealed class EulerChunkWorkspace
         Vector<KilogramMetrePerSecond> momentumZ, Vector<PerKilogram> inverseMass,
         out Vector<Joule64> kineticLow, out Vector<Joule64> kineticHigh)
     {
-        Vector.Widen(
-            momentumX, out Vector<KilogramMetrePerSecond64> pxLow, out Vector<KilogramMetrePerSecond64> pxHigh);
-        Vector.Widen(
-            momentumY, out Vector<KilogramMetrePerSecond64> pyLow, out Vector<KilogramMetrePerSecond64> pyHigh);
-        Vector.Widen(
-            momentumZ, out Vector<KilogramMetrePerSecond64> pzLow, out Vector<KilogramMetrePerSecond64> pzHigh);
-        Vector.Widen(
-            momentumX * inverseMass, out Vector<MetrePerSecond64> vxLow, out Vector<MetrePerSecond64> vxHigh);
-        Vector.Widen(
-            momentumY * inverseMass, out Vector<MetrePerSecond64> vyLow, out Vector<MetrePerSecond64> vyHigh);
-        Vector.Widen(
-            momentumZ * inverseMass, out Vector<MetrePerSecond64> vzLow, out Vector<MetrePerSecond64> vzHigh);
+        Vector.Widen(momentumX, out Vector<KilogramMetrePerSecond64> pxLow, out Vector<KilogramMetrePerSecond64> pxHigh);
+        Vector.Widen(momentumY, out Vector<KilogramMetrePerSecond64> pyLow, out Vector<KilogramMetrePerSecond64> pyHigh);
+        Vector.Widen(momentumZ, out Vector<KilogramMetrePerSecond64> pzLow, out Vector<KilogramMetrePerSecond64> pzHigh);
+        Vector.Widen(momentumX * inverseMass, out Vector<MetrePerSecond64> vxLow, out Vector<MetrePerSecond64> vxHigh);
+        Vector.Widen(momentumY * inverseMass, out Vector<MetrePerSecond64> vyLow, out Vector<MetrePerSecond64> vyHigh);
+        Vector.Widen(momentumZ * inverseMass, out Vector<MetrePerSecond64> vzLow, out Vector<MetrePerSecond64> vzHigh);
         Vector<Scalar64> half = new Vector<double>(0.5d);
         kineticLow = half * (pxLow * vxLow + pyLow * vyLow + pzLow * vzLow);
         kineticHigh = half * (pxHigh * vxHigh + pyHigh * vyHigh + pzHigh * vzHigh);
@@ -1330,7 +1362,15 @@ internal sealed class EulerChunkWorkspace
         }
 
         EulerCellKind kind = EulerMixture.ToPrimitive(
-            mass, totalMoles, heatCapacity, 0f, 0f, 0f, energy, volume, pressurePerMoleKelvin,
+            mass,
+            totalMoles,
+            heatCapacity,
+            0f,
+            0f,
+            0f,
+            energy,
+            volume,
+            pressurePerMoleKelvin,
             out EulerCellState cell);
 
         if (kind != EulerCellKind.Gas)
@@ -1416,7 +1456,9 @@ internal sealed class EulerChunkWorkspace
         ReadOnlySpan<ushort> activeAir = Chunk.Solver.ActiveAirIndices;
         EulerChunkState buffer = Read;
         StoreMomentumAndInternalEnergy(
-            activeAir, firstActive, endActive,
+            activeAir,
+            firstActive,
+            endActive,
             MomentumTarget(EulerMomentum.Fields.X, buffer.MomentumX, activeAir, firstActive, endActive),
             MomentumTarget(EulerMomentum.Fields.Y, buffer.MomentumY, activeAir, firstActive, endActive),
             MomentumTarget(EulerMomentum.Fields.Z, buffer.MomentumZ, activeAir, firstActive, endActive));
@@ -1458,6 +1500,7 @@ internal sealed class EulerChunkWorkspace
         {
             ReadOnlySpan<int> bits = MemoryMarshal.Cast<KilogramMetrePerSecond, int>(
                 momentum.AsSpan(firstActive, endActive - firstActive));
+
             return bits.IndexOfAnyExcept(0) >= 0;
         }
 
@@ -1545,8 +1588,13 @@ internal sealed class EulerChunkWorkspace
             Vector<Kilogram> mass = new Vector<float>(buffer.Mass, voxel);
             Vector.Widen(Vector.GreaterThan(mass, zero), out Vector<long> movingLow, out Vector<long> movingHigh);
             KineticEnergy(
-                momentumX, momentumY, momentumZ, Vector<float>.One / mass,
-                out Vector<Joule64> kineticLow, out Vector<Joule64> kineticHigh);
+                momentumX,
+                momentumY,
+                momentumZ,
+                Vector<float>.One / mass,
+                out Vector<Joule64> kineticLow,
+                out Vector<Joule64> kineticHigh);
+
             Vector<Joule64> energyLow = new Vector<double>(buffer.Energy, voxel);
             Vector<Joule64> energyHigh = new Vector<double>(buffer.Energy, voxel + halfWidth);
             energyLow = Vector.ConditionalSelect(movingLow, energyLow - kineticLow, energyLow);

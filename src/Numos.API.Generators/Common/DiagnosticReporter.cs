@@ -67,7 +67,7 @@ internal static class DiagnosticReporter
 
         // Built once per run. Two trees with the same path would be a host bug, so the first one wins.
         Dictionary<string, SyntaxTree>? trees = null;
-        foreach (DiagnosticInfo diagnostic in diagnostics)
+        foreach (var diagnostic in diagnostics)
         {
             SyntaxTree? tree = null;
             if (diagnostic.Location is { } location)
@@ -83,7 +83,7 @@ internal static class DiagnosticReporter
     private static Dictionary<string, SyntaxTree> IndexTrees(Compilation compilation)
     {
         var trees = new Dictionary<string, SyntaxTree>(StringComparer.Ordinal);
-        foreach (SyntaxTree tree in compilation.SyntaxTrees)
+        foreach (var tree in compilation.SyntaxTrees)
         {
             if (!trees.ContainsKey(tree.FilePath))
                 trees.Add(tree.FilePath, tree);

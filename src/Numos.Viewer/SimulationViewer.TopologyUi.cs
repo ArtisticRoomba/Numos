@@ -1,13 +1,12 @@
 using System.Numerics;
 using ImGuiNET;
-using Numos.Workbench;
 using Numos.API;
-using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering;
 using Numos.Viewer.Rendering.Viewport;
 using Numos.Viewer.Ui;
 using Numos.Viewer.Workspace;
+using Numos.Workbench;
 using Raylib_cs;
 
 namespace Numos.Viewer;
@@ -58,7 +57,8 @@ public partial class SimulationViewer
             }
 
             if (selected.Links.Count > 24)
-                ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("showing-links", ("count", 24), ("total", selected.Links.Count)));
+                ImGuiExtensions.TextDisabledUnformatted(
+                    Locale.GetString("showing-links", ("count", 24), ("total", selected.Links.Count)));
         }
 
         ImGui.BeginDisabled(selected.State == AtmosWorldLinkSetState.PendingRemoval || inspecting);
@@ -109,7 +109,12 @@ public partial class SimulationViewer
         ImGui.EndDisabled();
         ImGuiExtensions.QuestionTooltip(Locale.GetString("thermal-conduction-tooltip"));
         ImGui.BeginDisabled(inspecting);
-        if (ImGui.SliderFloat(Locale.GetString("opening-area"), ref _document.Topology.AreaFraction, 0f, 1f, "%.2f " + Locale.GetString("of-a-face")))
+        if (ImGui.SliderFloat(
+                Locale.GetString("opening-area"),
+                ref _document.Topology.AreaFraction,
+                0f,
+                1f,
+                "%.2f " + Locale.GetString("of-a-face")))
             _document.TopologyFeedback = null;
 
         ImGui.EndDisabled();
@@ -161,7 +166,12 @@ public partial class SimulationViewer
                 ref _document.Topology.DockSecondFace);
 
             string[] rotations = ["0°", "90°", "180°", "270°"];
-            dockInputChanged |= ImGui.Combo(Locale.GetString("rotation"), ref _document.Topology.DockRotation, rotations, rotations.Length);
+            dockInputChanged |= ImGui.Combo(
+                Locale.GetString("rotation"),
+                ref _document.Topology.DockRotation,
+                rotations,
+                rotations.Length);
+
             dockInputChanged |= ImGui.Checkbox(Locale.GetString("flip-u"), ref _document.Topology.DockFlipU);
             ImGui.SameLine();
             dockInputChanged |= ImGui.Checkbox(Locale.GetString("flip-v"), ref _document.Topology.DockFlipV);
@@ -270,8 +280,7 @@ public partial class SimulationViewer
 
         if (viewport.IsHovered)
         {
-            ImGuiExtensions.WrappedTooltip(
-                Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(capture.Target))));
+            ImGuiExtensions.WrappedTooltip(Locale.GetString("picking-portal-endpoint", ("number", GetEndpointNumber(capture.Target))));
         }
 
         if (viewport.IsHovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
@@ -328,7 +337,9 @@ public partial class SimulationViewer
 
         IReadOnlyList<AtmosChunkHandle> chunks = _document.Surfaces[simulationIndex].Frame.ChunkHandles;
         chunkIndex = chunks.Count == 0 ? 0 : Math.Clamp(chunkIndex, 0, chunks.Count - 1);
-        string chunkLabel = chunks.Count == 0 ? Locale.GetString("topology-no-chunks") : FormatChunkPosition(chunks[chunkIndex].Position);
+        string chunkLabel =
+            chunks.Count == 0 ? Locale.GetString("topology-no-chunks") : FormatChunkPosition(chunks[chunkIndex].Position);
+
         if (ImGui.BeginCombo(Locale.GetString("endpoint-chunk", ("label", label)), chunkLabel))
         {
             for (int index = 0; index < chunks.Count; index++)
@@ -461,7 +472,7 @@ public partial class SimulationViewer
             session =>
             {
                 int linkCount = session.BuildDockLinks(definition).Length;
-                return (Links: session.CreateDock(definition).Links, Count: linkCount);
+                return (session.CreateDock(definition).Links, Count: linkCount);
             },
             result =>
             {
@@ -564,7 +575,7 @@ public partial class SimulationViewer
     private string FormatCell(AtmosCellRef cell)
     {
         return $"{GetSimulationName(cell.Simulation)}\n{FormatChunkPosition(cell.Chunk.Position)}, " +
-            Locale.GetString("voxel-number", ("index", cell.LocalVoxelIndex));
+               Locale.GetString("voxel-number", ("index", cell.LocalVoxelIndex));
     }
 
     // A dock built in the Viewer gives every link the same fraction, but CreateLinks callers need not.

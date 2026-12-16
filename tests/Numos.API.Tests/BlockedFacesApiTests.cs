@@ -35,17 +35,18 @@ public sealed class BlockedFacesApiTests
         simulation.SetVoxelBlockedFaces(chunk, 5, VoxelFaces.PosX);
         simulation.SetVoxelBlockedFaces(chunk, 1, 1, 0, VoxelFaces.PosX);
 
-        var operations = Unwrap(simulation.World.StopRecording());
+        AtmosOperation[] operations = Unwrap(simulation.World.StopRecording());
         Assert.Multiple(() =>
         {
             Assert.That(simulation.GetBlockedFaces(chunk, 5), Is.EqualTo(VoxelFaces.PosX));
             Assert.That(
                 operations,
-                Is.EqualTo(new[]
-                {
-                    new SetVoxelBlockedFacesOperation(default, 5, VoxelFaces.PosX),
-                    new SetVoxelBlockedFacesOperation(default, 5, VoxelFaces.PosX)
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        new SetVoxelBlockedFacesOperation(default, 5, VoxelFaces.PosX),
+                        new SetVoxelBlockedFacesOperation(default, 5, VoxelFaces.PosX)
+                    }));
         });
     }
 
@@ -85,9 +86,11 @@ public sealed class BlockedFacesApiTests
 
         // The row y = 0 holds the solid and the void voxel. The same edit without faces skips nothing.
         var withFaces = simulation.EditVoxelBox(
-            new Int3(0, 0, 0), new Int3(3, 0, 0), new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.NegY });
-        var withoutFaces = simulation.EditVoxelBox(
-            new Int3(0, 0, 0), new Int3(3, 0, 0), new AtmosVoxelBoxEdit { TemperatureK = 300f });
+            new Int3(0, 0, 0),
+            new Int3(3, 0, 0),
+            new AtmosVoxelBoxEdit { BlockedFaces = VoxelFaces.NegY });
+
+        var withoutFaces = simulation.EditVoxelBox(new Int3(0, 0, 0), new Int3(3, 0, 0), new AtmosVoxelBoxEdit { TemperatureK = 300f });
 
         Assert.Multiple(() =>
         {
@@ -116,6 +119,7 @@ public sealed class BlockedFacesApiTests
             new Int3(0, 1, 0),
             new Int3(3, 1, 0),
             new AtmosVoxelBoxEdit { Classification = new VoxelClassification(2), BlockedFaces = VoxelFaces.All });
+
         simulation.SetVoxelClassification(chunk, 2, 1, 0, VoxelClassification.RoomSolid);
         world.Tick();
 

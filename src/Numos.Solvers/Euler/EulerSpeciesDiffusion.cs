@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.Maths;
 using Numos.Solvers.Transport;
 
@@ -21,8 +20,12 @@ namespace Numos.Solvers.Euler;
 ///     <para>
 ///         The pass uses the procedure of the sweeps for faces between chunks. For each open face between two active
 ///         chunks, the two sides calculate the per-source quantity of the two cells from the same live fields. Each
-///         side applies the net to its own cell. The two calculations give the same bits, and <c>fl(x − y) = −fl(y −
-///         x)</c>, so the mole exchange is fully antisymmetric without a reserve-and-merge pass. The energy is not one
+///         side applies the net to its own cell. The two calculations give the same bits, and
+///         <c>
+///             fl(x − y) = −fl(y −
+///             x)
+///         </c>
+///         , so the mole exchange is fully antisymmetric without a reserve-and-merge pass. The energy is not one
 ///         shared face term. Cell A adds <c>q_B · Cv · (T_B − T_A)</c>, and cell B adds <c>q_A · Cv · (T_A − T_B)</c>.
 ///         The energy balance stays correct through the new heat capacity of each cell, with a maximum error of the
 ///         float rounding of its new temperature. The pass does no exchange across a face into a chunk that is not
@@ -111,7 +114,7 @@ internal static class EulerSpeciesDiffusion
     private static void ResolveAndPrepare(
         EulerChunkWorkspace workspace, int start, int length, TransportConfig config, Second deltaTime)
     {
-        ref DiffusionWorkspace diffusion = ref workspace.Diffusion;
+        ref var diffusion = ref workspace.Diffusion;
         ClassifyNeighbors(workspace.Chunk, workspace.OpenMask, workspace.VoidMask, ref diffusion, start, length);
         if (diffusion.RestrictedFaces)
             CopyFaceFactors(workspace.FaceFactors, ref diffusion, start, length);
@@ -146,7 +149,7 @@ internal static class EulerSpeciesDiffusion
     internal static void ClassifyNeighbors(
         TransportChunk chunk, byte[] openMask, byte[] voidMask, ref DiffusionWorkspace diffusion, int start, int length)
     {
-        Int3 last = chunk.Dimensions - new Int3(1, 1, 1);
+        var last = chunk.Dimensions - new Int3(1, 1, 1);
         int rowStride = chunk.Width;
         int slabStride = chunk.Width * chunk.Height;
         Span<int> offsets = [-1, 1, -rowStride, rowStride, -slabStride, slabStride];
@@ -157,14 +160,14 @@ internal static class EulerSpeciesDiffusion
         {
             ushort voxelIndex = activeAir[activeIndex];
             int slotBase = activeIndex * FaceDirections.Count;
-            Int3 position = chunk.GetXyzInt3(voxelIndex);
+            var position = chunk.GetXyzInt3(voxelIndex);
             byte open = openMask[voxelIndex];
             byte sink = voidMask[voxelIndex];
 
             int count = 0;
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
-                AtmosVoxelNeighborKind kind = AtmosVoxelNeighborKind.Blocked;
+                var kind = AtmosVoxelNeighborKind.Blocked;
                 if (!EulerFaceTopology.IsOnEdge(position, last, direction))
                 {
                     if (EulerFaceTopology.IsOpen(open, direction))
@@ -202,8 +205,11 @@ internal static class EulerSpeciesDiffusion
         for (int activeIndex = start; activeIndex < end; activeIndex++)
         {
             Array.Copy(
-                faceFactors, activeAir[activeIndex] * FaceDirections.Count, diffusion.FaceFactors,
-                activeIndex * FaceDirections.Count, FaceDirections.Count);
+                faceFactors,
+                activeAir[activeIndex] * FaceDirections.Count,
+                diffusion.FaceFactors,
+                activeIndex * FaceDirections.Count,
+                FaceDirections.Count);
         }
     }
 
@@ -225,8 +231,8 @@ internal static class EulerSpeciesDiffusion
     private static void ComputeBoundary(
         EulerChunkWorkspace workspace, TransportConfig config, Second deltaTime)
     {
-        TransportChunk chunk = workspace.Chunk;
-        EulerBoundaryExchange exchange = workspace.Boundary;
+        var chunk = workspace.Chunk;
+        var exchange = workspace.Boundary;
         exchange.Clear();
 
         bool negX = workspace.NeighborChunks[0] != null;
@@ -238,10 +244,10 @@ internal static class EulerSpeciesDiffusion
         if (!(negX || posX || negY || posY || negZ || posZ))
             return;
 
-        Int3 last = chunk.Dimensions - new Int3(1, 1, 1);
+        var last = chunk.Dimensions - new Int3(1, 1, 1);
         Metre voxelEdge = SpeciesDiffusionKernel.GetVoxelEdge(config.VoxelVolume);
 
-        AtmosSolverChunk view = chunk.Solver;
+        var view = chunk.Solver;
         var neighbors = new NeighborViews(workspace.NeighborWorkspaces);
         int stride = view.ColumnCount;
         for (int direction = 0; direction < FaceDirections.Count; direction++)
@@ -266,26 +272,51 @@ internal static class EulerSpeciesDiffusion
 
                 // A row on a walked Y or Z face lies wholly on it.
                 // Any other row touches the walked faces only at its ends.
-                if ((z == 0 && negZ) || (z == last.Z && posZ) || (y == 0 && negY) || (y == last.Y && posY))
+                if (z == 0 && negZ || z == last.Z && posZ || y == 0 && negY || y == last.Y && posY)
                 {
                     for (int x = 0; x < width; x++)
                     {
                         ComputeBoundaryVoxel(
-                            workspace, in view, in neighbors, (ushort)(rowStart + x), new Int3(x, y, z), last,
-                            ref channels, config, voxelEdge, deltaTime);
+                            workspace,
+                            in view,
+                            in neighbors,
+                            (ushort)(rowStart + x),
+                            new Int3(x, y, z),
+                            last,
+                            ref channels,
+                            config,
+                            voxelEdge,
+                            deltaTime);
                     }
                 }
                 else if (negX || posX)
                 {
                     // Visiting an end whose face is not walked is harmless, because it has no edge bit to record.
                     ComputeBoundaryVoxel(
-                        workspace, in view, in neighbors, (ushort)rowStart, new Int3(0, y, z), last, ref channels,
-                        config, voxelEdge, deltaTime);
+                        workspace,
+                        in view,
+                        in neighbors,
+                        (ushort)rowStart,
+                        new Int3(0, y, z),
+                        last,
+                        ref channels,
+                        config,
+                        voxelEdge,
+                        deltaTime);
+
                     if (last.X > 0)
                     {
                         ComputeBoundaryVoxel(
-                            workspace, in view, in neighbors, (ushort)(rowStart + last.X), new Int3(last.X, y, z),
-                            last, ref channels, config, voxelEdge, deltaTime);
+                            workspace,
+                            in view,
+                            in neighbors,
+                            (ushort)(rowStart + last.X),
+                            new Int3(last.X, y, z),
+                            last,
+                            ref channels,
+                            config,
+                            voxelEdge,
+                            deltaTime);
                     }
                 }
             }
@@ -307,8 +338,8 @@ internal static class EulerSpeciesDiffusion
         if ((open | sink) == 0)
             return;
 
-        TransportChunk chunk = workspace.Chunk;
-        EulerBoundaryExchange exchange = workspace.Boundary;
+        var chunk = workspace.Chunk;
+        var exchange = workspace.Boundary;
         bool ownOccupied = view.HasOccupiedVolume;
         bool begun = false;
         Joule64 energyDelta = 0d;
@@ -340,7 +371,7 @@ internal static class EulerSpeciesDiffusion
                 begun = true;
             }
 
-            AtmosSolverChunk neighborView = toNeighbor ? neighbors[direction] : default;
+            var neighborView = toNeighbor ? neighbors[direction] : default;
             ushort neighborIndex = EulerFaceTopology.NeighborIndexAcrossFace(chunk, voxelIndex, direction);
             Scalar faceFactor = workspace.RestrictedFaces
                 ? workspace.FaceFactors[voxelIndex * FaceDirections.Count + direction]
@@ -349,10 +380,20 @@ internal static class EulerSpeciesDiffusion
             if (!ownOccupied && !(toNeighbor && neighborView.HasOccupiedVolume))
             {
                 ExchangeFace<OpenFaces>(
-                    in view, voxelIndex, toNeighbor, in neighborView, neighborIndex,
+                    in view,
+                    voxelIndex,
+                    toNeighbor,
+                    in neighborView,
+                    neighborIndex,
                     toNeighbor ? channels.OwnToNeighbor(direction, in neighborView) : default,
                     toNeighbor ? channels.NeighborToOwn(direction, in neighborView) : default,
-                    workspace.RestrictedFaces, faceFactor, 1f, config, voxelEdge, deltaTime, exchange,
+                    workspace.RestrictedFaces,
+                    faceFactor,
+                    1f,
+                    config,
+                    voxelEdge,
+                    deltaTime,
+                    exchange,
                     ref energyDelta);
 
                 continue;
@@ -366,10 +407,20 @@ internal static class EulerSpeciesDiffusion
                 openFraction = MathF.Min(openFraction, neighborScales[neighborIndex]);
 
             ExchangeFace<OccupiedFaces>(
-                in view, voxelIndex, toNeighbor, in neighborView, neighborIndex,
+                in view,
+                voxelIndex,
+                toNeighbor,
+                in neighborView,
+                neighborIndex,
                 toNeighbor ? channels.OwnToNeighbor(direction, in neighborView) : default,
                 toNeighbor ? channels.NeighborToOwn(direction, in neighborView) : default,
-                workspace.RestrictedFaces, faceFactor, openFraction, config, voxelEdge, deltaTime, exchange,
+                workspace.RestrictedFaces,
+                faceFactor,
+                openFraction,
+                config,
+                voxelEdge,
+                deltaTime,
+                exchange,
                 ref energyDelta);
         }
 
@@ -472,10 +523,12 @@ internal static class EulerSpeciesDiffusion
                 int gasId = chunk.GetColumnGasId(gas);
                 Mole debit =
                     TransportPhysics.DiffusedMoles(config.GetDiffusionCoefficient(gasId), factor, moles, deltaTime);
+
                 if (TFaces.IsOccupied)
                 {
-                    debit = debit * volumeRatio *
-                        FaceScale<TFaces>(restricted, faceFactor, openFraction, gasId, config);
+                    debit = debit *
+                            volumeRatio *
+                            FaceScale<TFaces>(restricted, faceFactor, openFraction, gasId, config);
                 }
                 else if (restricted)
                 {
@@ -508,8 +561,7 @@ internal static class EulerSpeciesDiffusion
             SquareMetrePerSecond diffusivity = config.GetDiffusionCoefficient(gasId);
             Scalar faceScale = FaceScale<TFaces>(restricted, faceFactor, openFraction, gasId, config);
             Mole debit = Amount<TFaces>(diffusivity, factor, volumeRatio, moles, neighborMoles, faceScale, deltaTime);
-            Mole deposit = Amount<TFaces>(
-                diffusivity, neighborFactor, neighborVolumeRatio, neighborMoles, moles, faceScale, deltaTime);
+            Mole deposit = Amount<TFaces>(diffusivity, neighborFactor, neighborVolumeRatio, neighborMoles, moles, faceScale, deltaTime);
             Record(gasId, deposit, debit, temperatureDifference, config, exchange, ref energyDelta);
         }
 
@@ -521,9 +573,13 @@ internal static class EulerSpeciesDiffusion
 
             int gasId = neighborChunk.GetColumnGasId(gas);
             Mole deposit = Amount<TFaces>(
-                config.GetDiffusionCoefficient(gasId), neighborFactor, neighborVolumeRatio,
-                neighborChunk.ColumnMoles(gas)[neighborIndex], 0f,
-                FaceScale<TFaces>(restricted, faceFactor, openFraction, gasId, config), deltaTime);
+                config.GetDiffusionCoefficient(gasId),
+                neighborFactor,
+                neighborVolumeRatio,
+                neighborChunk.ColumnMoles(gas)[neighborIndex],
+                0f,
+                FaceScale<TFaces>(restricted, faceFactor, openFraction, gasId, config),
+                deltaTime);
 
             Record(gasId, deposit, 0f, temperatureDifference, config, exchange, ref energyDelta);
         }
@@ -627,12 +683,12 @@ internal static class EulerSpeciesDiffusion
     /// </remarks>
     private static void ApplyBoundary(EulerChunkWorkspace workspace)
     {
-        EulerBoundaryExchange exchange = workspace.Boundary;
+        var exchange = workspace.Boundary;
         if (exchange.VoxelCount == 0)
             return;
 
-        AtmosChunkWriter writer = workspace.Chunk.Solver.BeginWrite(exchange.GasIds.AsSpan(0, exchange.RecordCount));
-        AtmosSolverChunk chunk = workspace.Chunk.Solver;
+        var writer = workspace.Chunk.Solver.BeginWrite(exchange.GasIds.AsSpan(0, exchange.RecordCount));
+        var chunk = workspace.Chunk.Solver;
         ReadOnlySpan<int> columnOfGas = exchange.MapColumns(in chunk);
         Span<Mole> voxelDeltas = exchange.VoxelDeltas(chunk.ColumnCount);
         int next = 0;
@@ -658,11 +714,13 @@ internal static class EulerSpeciesDiffusion
     }
 
     private readonly struct DiffuseChunkAction(
-        EulerChunkWorkspace[] active, TransportConfig config, Second deltaTime) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        TransportConfig config,
+        Second deltaTime) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
-            EulerChunkWorkspace workspace = active[index];
+            var workspace = active[index];
             int activeAirCount = workspace.Chunk.ActiveAirCount;
             Initialize(workspace);
             ResolveAndPrepare(workspace, 0, activeAirCount, config, deltaTime);
@@ -680,24 +738,27 @@ internal static class EulerSpeciesDiffusion
     }
 
     private readonly struct ResolveAndPrepareAction(
-        EulerChunkWorkspace[] active, VoxelWorkItem[] items, TransportConfig config,
+        EulerChunkWorkspace[] active,
+        VoxelWorkItem[] items,
+        TransportConfig config,
         Second deltaTime) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem item = items[index];
+            var item = items[index];
             ResolveAndPrepare(active[item.WorkspaceIndex], item.Start, item.Length, config, deltaTime);
         }
     }
 
     private readonly struct GatherAction(
-        EulerChunkWorkspace[] active, VoxelWorkItem[] items, TransportConfig config) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        VoxelWorkItem[] items,
+        TransportConfig config) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem item = items[index];
-            SpeciesDiffusionKernel.GatherDiffusionDeltas(
-                ref active[item.WorkspaceIndex].Diffusion, item.Start, item.Length, config);
+            var item = items[index];
+            SpeciesDiffusionKernel.GatherDiffusionDeltas(ref active[item.WorkspaceIndex].Diffusion, item.Start, item.Length, config);
         }
     }
 
@@ -705,13 +766,15 @@ internal static class EulerSpeciesDiffusion
     {
         public void Invoke(int index)
         {
-            VoxelWorkItem item = items[index];
+            var item = items[index];
             SpeciesDiffusionKernel.ApplyDeltas(ref active[item.WorkspaceIndex].Diffusion, item.Start, item.Length);
         }
     }
 
     private readonly struct ComputeBoundaryAction(
-        EulerChunkWorkspace[] active, TransportConfig config, Second deltaTime) : IAtmosParallelAction
+        EulerChunkWorkspace[] active,
+        TransportConfig config,
+        Second deltaTime) : IAtmosParallelAction
     {
         public void Invoke(int index)
         {

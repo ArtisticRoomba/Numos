@@ -1,5 +1,4 @@
 using System.Numerics;
-using Numos.CoreSim;
 using Numos.Solvers.Euler;
 
 namespace Numos.Solvers.Tests.Euler;
@@ -20,17 +19,18 @@ public class EulerSpeciesKernelTests
 
         for (int i = 0; i < flux.Length; i++)
         {
-            flux[i] = i % 13 switch
-            {
-                3 => float.NaN,
-                5 => float.PositiveInfinity,
-                7 => float.NegativeInfinity,
-                _ => (float)(random.NextDouble() - 0.5) * 2f
-            };
+            flux[i] = i %
+                      13 switch
+                      {
+                          3 => float.NaN,
+                          5 => float.PositiveInfinity,
+                          7 => float.NegativeInfinity,
+                          _ => (float)(random.NextDouble() - 0.5) * 2f
+                      };
         }
 
         Run(source, flux, length, out var vector, out int vectorNegatives);
-        Run(source, flux, length, out var scalar, out int scalarNegatives, forceScalar: true);
+        Run(source, flux, length, out var scalar, out int scalarNegatives, true);
 
         Assert.Multiple(() =>
         {
@@ -38,8 +38,10 @@ public class EulerSpeciesKernelTests
             Assert.That(Bits(vector.Target), Is.EqualTo(Bits(scalar.Target)));
             Assert.That(Bits(vector.MassSum), Is.EqualTo(Bits(scalar.MassSum)));
             Assert.That(Bits(vector.MoleSum), Is.EqualTo(Bits(scalar.MoleSum)));
-            Assert.That(vector.HeatSum.Select(BitConverter.DoubleToInt64Bits),
+            Assert.That(
+                vector.HeatSum.Select(BitConverter.DoubleToInt64Bits),
                 Is.EqualTo(scalar.HeatSum.Select(BitConverter.DoubleToInt64Bits)));
+
             Assert.That(vector.NonFinite, Is.EqualTo(scalar.NonFinite));
         });
     }
@@ -57,14 +59,13 @@ public class EulerSpeciesKernelTests
         flux[2] = float.NaN;
         flux[8] = float.PositiveInfinity;
 
-        Run(source, flux, length, firstVoxel: 0, firstBehind: 0, firstAhead: 1, out var result, out int negatives);
+        Run(source, flux, length, 0, 0, 1, out var result, out int negatives);
 
         Assert.Multiple(() =>
         {
             // Face 2 is NaN, so cells 1 and 2 are non-finite. Face 8 is +inf, so cells 7 and 8 are.
             Assert.That(result.NonFinite.Where(f => f).Count(), Is.EqualTo(4));
-            Assert.That(
-                new[] { 1, 2, 7, 8 }.All(cell => result.NonFinite[cell] && result.Target[cell] == 0f), Is.True);
+            Assert.That(new[] { 1, 2, 7, 8 }.All(cell => result.NonFinite[cell] && result.Target[cell] == 0f), Is.True);
 
             // Cell 3 has behind face 0.5 and ahead face 0, so it gains 0.5.
             Assert.That(result.Target[3], Is.EqualTo(1.5f));
@@ -84,7 +85,7 @@ public class EulerSpeciesKernelTests
         for (int i = 0; i <= length; i++)
             flux[i] = i % 2 == 0 ? 0f : 5f;
 
-        Run(source, flux, length, firstVoxel: 0, firstBehind: 0, firstAhead: 1, out var result, out int negatives);
+        Run(source, flux, length, 0, 0, 1, out var result, out int negatives);
 
         // Odd faces carry 5, so even cells lose 5 (ahead face odd) and odd cells gain it.
         Assert.Multiple(() =>
@@ -157,8 +158,8 @@ public class EulerSpeciesKernelTests
             molarHeat[gas] = 12.5f + 0.7f * gas;
         }
 
-        var fused = BuildGasPasses(sources, fluxes, molarMass, molarHeat, cells, out var fusedShared);
-        var reference = BuildGasPasses(sources, fluxes, molarMass, molarHeat, cells, out var referenceShared);
+        EulerSpeciesPass[] fused = BuildGasPasses(sources, fluxes, molarMass, molarHeat, cells, out var fusedShared);
+        EulerSpeciesPass[] reference = BuildGasPasses(sources, fluxes, molarMass, molarHeat, cells, out var referenceShared);
 
         int fusedNegatives = 0;
         int referenceNegatives = 0;
@@ -167,8 +168,7 @@ public class EulerSpeciesKernelTests
         {
             for (int i = 0; i < length; i++)
             {
-                EulerSpeciesKernel.UpdateCell(
-                    in reference[gas], Pad + i, Pad + i, Pad + i, Pad + 1 + i, ref referenceNegatives);
+                EulerSpeciesKernel.UpdateCell(in reference[gas], Pad + i, Pad + i, Pad + i, Pad + 1 + i, ref referenceNegatives);
             }
         }
 
@@ -177,8 +177,10 @@ public class EulerSpeciesKernelTests
             Assert.That(fusedNegatives, Is.EqualTo(referenceNegatives), $"length {length}");
             Assert.That(Bits(fusedShared.MassSum), Is.EqualTo(Bits(referenceShared.MassSum)));
             Assert.That(Bits(fusedShared.MoleSum), Is.EqualTo(Bits(referenceShared.MoleSum)));
-            Assert.That(fusedShared.HeatSum.Select(BitConverter.DoubleToInt64Bits),
+            Assert.That(
+                fusedShared.HeatSum.Select(BitConverter.DoubleToInt64Bits),
                 Is.EqualTo(referenceShared.HeatSum.Select(BitConverter.DoubleToInt64Bits)));
+
             Assert.That(fusedShared.NonFinite, Is.EqualTo(referenceShared.NonFinite));
             for (int gas = 0; gas < gasCount; gas++)
                 Assert.That(Bits(fused[gas].Target), Is.EqualTo(Bits(reference[gas].Target)), $"gas {gas}");
@@ -195,8 +197,16 @@ public class EulerSpeciesKernelTests
         for (int gas = 0; gas < passes.Length; gas++)
         {
             passes[gas] = new EulerSpeciesPass(
-                sources[gas], new float[sources[gas].Length], fluxes[gas], shared.NonFinite, shared.MassSum,
-                shared.MoleSum, shared.HeatSum, 0.5f, molarMass[gas], molarHeat[gas]);
+                sources[gas],
+                new float[sources[gas].Length],
+                fluxes[gas],
+                shared.NonFinite,
+                shared.MassSum,
+                shared.MoleSum,
+                shared.HeatSum,
+                0.5f,
+                molarMass[gas],
+                molarHeat[gas]);
         }
 
         return passes;
@@ -235,8 +245,10 @@ public class EulerSpeciesKernelTests
                 float expected = i >= 0 && i < length
                     ? rate[face] * source[lowerVoxel + i + (mask[face] == 0 ? 0 : upperOffset)]
                     : float.NaN;
+
                 Assert.That(
-                    BitConverter.SingleToInt32Bits(flux[face]), Is.EqualTo(BitConverter.SingleToInt32Bits(expected)),
+                    BitConverter.SingleToInt32Bits(flux[face]),
+                    Is.EqualTo(BitConverter.SingleToInt32Bits(expected)),
                     $"face {face}");
             }
         });
@@ -256,8 +268,16 @@ public class EulerSpeciesKernelTests
         int cells = length + 2 * Pad;
         result = new EulerSpeciesPassResult(source.Length, cells);
         var pass = new EulerSpeciesPass(
-            source, result.Target, flux, result.NonFinite, result.MassSum, result.MoleSum, result.HeatSum,
-            1f, 0.02897f, 20.8f);
+            source,
+            result.Target,
+            flux,
+            result.NonFinite,
+            result.MassSum,
+            result.MoleSum,
+            result.HeatSum,
+            1f,
+            0.02897f,
+            20.8f);
 
         negatives = 0;
         if (forceScalar)
@@ -267,8 +287,7 @@ public class EulerSpeciesKernelTests
         }
         else
         {
-            EulerSpeciesKernel.UpdateRunGases(
-                [pass], 1, firstVoxel, firstVoxel, firstBehind, firstAhead, length, ref negatives);
+            EulerSpeciesKernel.UpdateRunGases([pass], 1, firstVoxel, firstVoxel, firstBehind, firstAhead, length, ref negatives);
         }
     }
 

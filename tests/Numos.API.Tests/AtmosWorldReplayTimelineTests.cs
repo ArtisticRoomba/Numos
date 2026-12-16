@@ -2,8 +2,8 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
-using Numos.Solvers.Transport;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -108,7 +108,7 @@ public sealed class AtmosWorldReplayTimelineTests
     [Test]
     public void SeekTick_SteppingForwardWhileInspecting_SimulatesOneTickPerStep()
     {
-        using var world = CreateEvolvingWorld(out var timeline, out var live);
+        using var world = CreateEvolvingWorld(out var timeline, out Dictionary<AtmosTimelinePosition, AtmosWorldStateHash> live);
 
         timeline.SeekTick(0);
         for (ulong tick = 1; tick <= 12; tick++)
@@ -145,7 +145,7 @@ public sealed class AtmosWorldReplayTimelineTests
     [Test]
     public void SeekPosition_SteppingAcrossOperationsWhileInspecting_MatchesLiveHashes()
     {
-        using var world = CreateEvolvingWorld(out var timeline, out var live);
+        using var world = CreateEvolvingWorld(out var timeline, out Dictionary<AtmosTimelinePosition, AtmosWorldStateHash> live);
 
         timeline.SeekPosition(timeline.Start);
         foreach (var (position, hash) in live)
@@ -159,7 +159,7 @@ public sealed class AtmosWorldReplayTimelineTests
     [Test]
     public void SeekTick_BackwardWhileInspecting_RestoresFromCheckpoint()
     {
-        using var world = CreateEvolvingWorld(out var timeline, out var live);
+        using var world = CreateEvolvingWorld(out var timeline, out Dictionary<AtmosTimelinePosition, AtmosWorldStateHash> live);
 
         timeline.SeekTick(9);
         timeline.SeekTick(10);
@@ -188,7 +188,9 @@ public sealed class AtmosWorldReplayTimelineTests
                     new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 30f }
                 ],
                 SolverConfigurations = { new GasTransportConfig { SleepDelay = 0.4f } }
-            }.WithTransport(0, 0.025f), NumosLayouts.Euler, 20);
+            }.WithTransport(0, 0.025f),
+            NumosLayouts.Euler,
+            20);
 
         var simulation = world.CreateSimulation(4, 3, 2);
         var first = simulation.CreateAndRegisterChunk(default);
@@ -221,7 +223,9 @@ public sealed class AtmosWorldReplayTimelineTests
 
             if (tick == 7)
             {
-                world.SetAtmosConfig(new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = 0.2f }));
+                world.SetAtmosConfig(
+                    new AtmosConfig(world.Config).WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.2f }));
+
                 Capture(world, live);
             }
 
@@ -254,7 +258,7 @@ public sealed class AtmosWorldReplayTimelineTests
             timeline.ObserveLiveState();
         }
 
-        var times = timeline.Checkpoints.Select(point => timeline.TimeAt(point.Hash.Position.Tick)).ToArray();
+        double[] times = timeline.Checkpoints.Select(point => timeline.TimeAt(point.Hash.Position.Tick)).ToArray();
         Assert.That(times, Is.EqualTo(new[] { 0d, 0.5d, 1d, 1.5d, 2d }).Within(1e-9));
     }
 

@@ -75,6 +75,7 @@ public sealed class AtmosReplayCheckGasVolumeTests
         Assert.That(
             first.Simulations[0].GetVoxelGasVolume(new AtmosChunkHandle(Int3.Zero), 5),
             Is.EqualTo(voxelVolume - 0.4f - 0.3f).Within(1e-5));
+
         resumed.RestoreCheckpoint(first.CaptureCheckpoint());
         for (int tick = split + 1; tick <= Ticks; tick++)
         {
@@ -101,15 +102,16 @@ public sealed class AtmosReplayCheckGasVolumeTests
                     25 => 1f,
                     _ => 0f
                 };
+
                 if (sign == 0f)
                     return;
 
-                foreach (var (handle, voxel, volume) in new[] { (left, (ushort)5, 0.3f), (right, (ushort)6, 0.2f) })
+                foreach ((var handle, ushort voxel, float volume) in new[] { (left, (ushort)5, 0.3f), (right, (ushort)6, 0.2f) })
                 {
                     if (!context.Chunks(simulation).TryGet(handle, out var chunk))
                         continue;
 
-                    AtmosChunkWriter writer = chunk.BeginWrite([]);
+                    var writer = chunk.BeginWrite([]);
                     writer.ChangeGasVolume(voxel, sign * volume);
                     writer.ApplyVoxel(voxel, 0, 0.01f, 0d);
                     writer.Complete();

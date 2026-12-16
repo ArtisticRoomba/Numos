@@ -133,7 +133,7 @@ public class ThermalBoundaryScalingBenchmarks : ScalingBenchmarkBase
 
     internal override WorldThermalWorkload CreateThermalWorkload()
     {
-        return new WorldThermalWorkload(Options, withThermalBoundary: true);
+        return new WorldThermalWorkload(Options, true);
     }
 
     /// <summary>

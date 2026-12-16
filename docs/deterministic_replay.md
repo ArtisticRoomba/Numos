@@ -502,19 +502,19 @@ anything, so a call that throws records nothing. A call from a solver during a t
 reruns the solver. The gas volume calls, `MoveVoxelOccupiedVolume`, and an edit that displaces gas into solid voxels
 throw during a tick.
 
-| Call                                                                                   | Records                                                                    |
-|----------------------------------------------------------------------------------------|----------------------------------------------------------------------------|
-| `SetChunkClassification`, `SetChunkBoundaryClassification`, `SetVoxelClassification` | One operation, with the `GasDisplacement` mode.                            |
-| `SetVoxelClassification` with a list of `AtmosCellRef`                                 | One operation for the whole set.                                           |
-| `EditVoxelBox`                                                                         | One operation for the whole box.                                           |
-| `SetVoxelBlockedFaces`, `SetVoxelPermeability`                                         | One operation, also when the value does not change.                        |
-| `ChangeVoxelGasVolume`, `SetVoxelGasVolume`, `ResetVoxelGasVolume`                    | One operation with the `GasVolumeMode`, or nothing when the value stays.   |
-| `MoveVoxelOccupiedVolume`                                                              | One operation, or nothing when the move applies 0.                         |
-| `VentGasToVoxel`                                                                       | One operation, or nothing on a solid or void voxel.                        |
-| `IgniteVoxel` (`Numos.Solvers.GasReactions`)                                           | A chunk wake and two chunk-data writes, or nothing on a solid or void voxel. |
-| `SetChunkData`, `WriteChunkData`, `FillChunkData`                                      | One operation, or nothing for an empty `WriteChunkData` run.               |
-| `GasMixture` calls                                                                     | See [Use standalone gas mixtures](#use-standalone-gas-mixtures).           |
-| `SetLayout`, `SetInterval`, `Add<T>`, removal of a catalog stage                       | One layout operation. A `SetLayout` that changes nothing records nothing.  |
+| Call                                                                                 | Records                                                                      |
+|--------------------------------------------------------------------------------------|------------------------------------------------------------------------------|
+| `SetChunkClassification`, `SetChunkBoundaryClassification`, `SetVoxelClassification` | One operation, with the `GasDisplacement` mode.                              |
+| `SetVoxelClassification` with a list of `AtmosCellRef`                               | One operation for the whole set.                                             |
+| `EditVoxelBox`                                                                       | One operation for the whole box.                                             |
+| `SetVoxelBlockedFaces`, `SetVoxelPermeability`                                       | One operation, also when the value does not change.                          |
+| `ChangeVoxelGasVolume`, `SetVoxelGasVolume`, `ResetVoxelGasVolume`                   | One operation with the `GasVolumeMode`, or nothing when the value stays.     |
+| `MoveVoxelOccupiedVolume`                                                            | One operation, or nothing when the move applies 0.                           |
+| `VentGasToVoxel`                                                                     | One operation, or nothing on a solid or void voxel.                          |
+| `IgniteVoxel` (`Numos.Solvers.GasReactions`)                                         | A chunk wake and two chunk-data writes, or nothing on a solid or void voxel. |
+| `SetChunkData`, `WriteChunkData`, `FillChunkData`                                    | One operation, or nothing for an empty `WriteChunkData` run.                 |
+| `GasMixture` calls                                                                   | See [Use standalone gas mixtures](#use-standalone-gas-mixtures).             |
+| `SetLayout`, `SetInterval`, `Add<T>`, removal of a catalog stage                     | One layout operation. A `SetLayout` that changes nothing records nothing.    |
 
 A displacement (`GasDisplacement.Displace` or `GasVolumeMode.Displace`) reads only the state before the edit, and the
 edit runs between ticks. Replay therefore reruns it from the recorded mode, with no record of where the gas went. The
@@ -753,13 +753,13 @@ calls those. `SetVoxelMixtureOperation`, `CreateAtmosLinkSetOperation`, `SetAtmo
 
 The generator fails the build in these cases:
 
-| Diagnostic          | Cause                                                       |
-|---------------------|-------------------------------------------------------------|
+| Diagnostic          | Cause                                                        |
+|---------------------|--------------------------------------------------------------|
 | `NUMOSREPLAYGEN001` | A field type has no `Write{TypeName}`/`Read{TypeName}` pair. |
-| `NUMOSREPLAYGEN004` | Two operations return the same code.                        |
-| `NUMOSREPLAYGEN007` | A hand-written codec pair has the wrong signature.          |
-| `NUMOSREPLAYGEN008` | An enum member has no operation that returns it.            |
-| `NUMOSREPLAYGEN011` | `Code` is not a plain enum member.                          |
+| `NUMOSREPLAYGEN004` | Two operations return the same code.                         |
+| `NUMOSREPLAYGEN007` | A hand-written codec pair has the wrong signature.           |
+| `NUMOSREPLAYGEN008` | An enum member has no operation that returns it.             |
+| `NUMOSREPLAYGEN011` | `Code` is not a plain enum member.                           |
 
 The [replay benchmark](../benchmarks/README.md) measures checkpoint copy costs and the effect of checkpoint spacing.
 

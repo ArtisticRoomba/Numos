@@ -27,35 +27,37 @@ internal static class FireStation
 
     public const float LoweredIgnitionTemperature = 450f;
 
-    public static readonly AtmosChunkHandle HotChunk = new(new Int3(0, 0, 0));
-
-    public static readonly AtmosChunkHandle ColdChunk = new(new Int3(1, 0, 0));
-
     /// <summary>
     /// The local index of voxel (3, 3, 0). In <see cref="HotChunk"/> it sits in the hot patch.
     /// </summary>
     public const ushort CenterVoxel = 3 + 3 * 8;
 
+    public static readonly AtmosChunkHandle HotChunk = new(new Int3(0, 0, 0));
+
+    public static readonly AtmosChunkHandle ColdChunk = new(new Int3(1, 0, 0));
+
     public static AtmosWorld Create()
     {
         var config = new AtmosConfig();
-        config.GasRegistry.Add(new GasProperties
-        {
-            Name = "Oxygen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.032f
-        });
-        config.GasRegistry.SetComponent(
-            config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+        config.GasRegistry.Add(
+            new GasProperties
+            {
+                Name = "Oxygen",
+                MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+                MolarMass = 0.032f
+            });
+
+        config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
         config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new Oxidizer { Strength = 1f });
-        config.GasRegistry.Add(new GasProperties
-        {
-            Name = "Nitrogen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.028f
-        });
-        config.GasRegistry.SetComponent(
-            config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+        config.GasRegistry.Add(
+            new GasProperties
+            {
+                Name = "Nitrogen",
+                MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+                MolarMass = 0.028f
+            });
+
+        config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
 
         int oxygen = config.GasRegistry.GasIdToIndex("Oxygen");
         int nitrogen = config.GasRegistry.GasIdToIndex("Nitrogen");
@@ -94,14 +96,15 @@ internal static class FireStation
     public static AtmosWorld CreateThinOxygen()
     {
         var config = new AtmosConfig();
-        config.GasRegistry.Add(new GasProperties
-        {
-            Name = "Oxygen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.032f
-        });
-        config.GasRegistry.SetComponent(
-            config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
+        config.GasRegistry.Add(
+            new GasProperties
+            {
+                Name = "Oxygen",
+                MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
+                MolarMass = 0.032f
+            });
+
+        config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new GasTransportProperties { DiffusionCoefficient = 0.02f });
         config.GasRegistry.SetComponent(config.GasRegistry.Count - 1, new Oxidizer { Strength = 1f });
 
         int oxygen = config.GasRegistry.GasIdToIndex("Oxygen");

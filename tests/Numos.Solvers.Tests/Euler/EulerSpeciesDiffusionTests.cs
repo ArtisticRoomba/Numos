@@ -1,6 +1,6 @@
+using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.API;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
@@ -35,7 +35,7 @@ public class EulerSpeciesDiffusionTests
 
     private static void AssertClassification(EulerStageContext context, bool withNeighborChunks)
     {
-        TransportChunk chunk = EulerTestWorld.Chunk(context, default);
+        var chunk = EulerTestWorld.Chunk(context, default);
         var neighbors = new TransportChunk?[FaceDirections.Count];
         if (withNeighborChunks)
         {
@@ -49,7 +49,7 @@ public class EulerSpeciesDiffusionTests
 
         var actual = new DiffusionWorkspace();
         actual.InitializeRetained(chunk);
-        AtmosSolverChunk view = chunk.Solver;
+        var view = chunk.Solver;
         ReadOnlySpan<ushort> activeAir = view.ActiveAirIndices;
         EulerSpeciesDiffusion.ClassifyNeighbors(chunk, open, voids, ref actual, 0, activeAir.Length);
 
@@ -65,13 +65,15 @@ public class EulerSpeciesDiffusionTests
             {
                 int slot = slotBase + direction;
                 Assert.That(
-                    actual.NeighborKinds[slot], Is.EqualTo(expectedKinds[direction]),
+                    actual.NeighborKinds[slot],
+                    Is.EqualTo(expectedKinds[direction]),
                     $"kind of voxel {voxelIndex}, direction {direction}");
 
                 if (expectedKinds[direction] != AtmosVoxelNeighborKind.Blocked)
                 {
                     Assert.That(
-                        actual.NeighborIndices[slot], Is.EqualTo(expectedIndices[direction]),
+                        actual.NeighborIndices[slot],
+                        Is.EqualTo(expectedIndices[direction]),
                         $"index of voxel {voxelIndex}, direction {direction}");
                 }
             }

@@ -1,8 +1,6 @@
 using System.Numerics;
 using ImGuiNET;
 using Numos.API;
-using Numos.CoreSim;
-using Numos.Maths;
 using Numos.SimDrawer;
 using Numos.Viewer.Rendering;
 using Numos.Viewer.Rendering.Viewport;
@@ -20,7 +18,7 @@ public partial class SimulationViewer
     /// </summary>
     private void ReconcileSimulationSurfaces()
     {
-        var simulations = _frame.Simulations;
+        IReadOnlyList<WorkbenchSimulationFrame> simulations = _frame.Simulations;
         var liveIds = new HashSet<AtmosSimulationId>();
         foreach (var simulation in simulations)
             liveIds.Add(simulation.Id);
@@ -74,11 +72,11 @@ public partial class SimulationViewer
         else if (_document.ActiveSimulationId is not { } active || !liveIds.Contains(active))
         {
             // The session repairs its own selection after a removal or a timeline move, so follow it first.
-            var fallback = _frame.ActiveSimulationId is { } sessionActive && liveIds.Contains(sessionActive)
+            AtmosSimulationId? fallback = _frame.ActiveSimulationId is { } sessionActive && liveIds.Contains(sessionActive)
                 ? sessionActive
                 : simulations.Count > 0
                     ? simulations[0].Id
-                    : (AtmosSimulationId?)null;
+                    : null;
 
             SetActiveSimulation(fallback);
         }
@@ -106,7 +104,10 @@ public partial class SimulationViewer
     {
         return _document.PresentationConfig == null || _document.FrameBuilder == null
             ? null
-            : new SimulationFrameBuilder(_document.PresentationConfig, _document.FrameBuilder.Visualizations, NumosToolDefaults.TryGetVelocity);
+            : new SimulationFrameBuilder(
+                _document.PresentationConfig,
+                _document.FrameBuilder.Visualizations,
+                NumosToolDefaults.TryGetVelocity);
     }
 
     private void SetActiveSimulation(AtmosSimulationId? id)

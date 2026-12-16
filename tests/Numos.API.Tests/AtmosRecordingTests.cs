@@ -1,7 +1,7 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Replay;
-using Numos.Solvers.Transport;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -34,12 +34,12 @@ public sealed class AtmosRecordingTests
         world.StartRecording();
         world.Tick();
 
-        var config = new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.5f });
+        var config = new AtmosConfig(world.Config).WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.5f });
         Assert.That(world.SetAtmosConfig(config), Is.True);
         Assert.That(world.SetAtmosConfig(new AtmosConfig(world.Config)), Is.False);
 
         world.Tick();
-        config.WithGasTransport(t => new(t) { SleepDelay = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 1f });
         Assert.That(world.SetAtmosConfig(config), Is.True);
 
         var recording = world.StopRecording();
@@ -70,7 +70,7 @@ public sealed class AtmosRecordingTests
     {
         using var world = new AtmosWorld();
         var simulation = world.CreateSimulation(1, 1, 1);
-        var replacement = new AtmosConfig(world.Config).WithGasTransport(t => new(t) { SleepDelay = 0.85f });
+        var replacement = new AtmosConfig(world.Config).WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.85f });
         world.Solvers.Register(
             "set-config",
             _ =>
@@ -101,7 +101,7 @@ public sealed class AtmosRecordingTests
         };
 
         using var simulation = new AtmosSimulation(builder, 1, 1, 1);
-        builder.WithGasTransport(t => new(t) { SleepDelay = 0.45f });
+        builder.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.45f });
         builder.GasRegistry.Add(new GasProperties { Name = "Later" });
 
         Assert.Multiple(() =>
@@ -118,10 +118,10 @@ public sealed class AtmosRecordingTests
         using var world = new AtmosWorld();
         var simulation = world.CreateSimulation(1, 1, 1);
         world.StartRecording();
-        var config = new AtmosConfig(world.Config).WithThermal(t => new(t) { ThermalConductance = float.NaN });
+        var config = new AtmosConfig(world.Config).WithThermal(t => new ThermalConfig(t) { ThermalConductance = float.NaN });
 
         Assert.That(world.SetAtmosConfig(config), Is.True);
-        config.WithThermal(t => new(t) { ThermalConductance = -10f });
+        config.WithThermal(t => new ThermalConfig(t) { ThermalConductance = -10f });
         Assert.That(world.SetAtmosConfig(config), Is.False);
 
         var recording = world.StopRecording();

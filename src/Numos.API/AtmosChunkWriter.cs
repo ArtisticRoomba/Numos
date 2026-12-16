@@ -123,7 +123,7 @@ public readonly struct AtmosChunkWriter
         int firstActive, int endActive, GasRows deltaMoles,
         [ElementQuantity("energy64")] ReadOnlySpan<double> excessEnergy)
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         ThrowIfBadRange(commit, firstActive, endActive);
         int columns = commit.ColumnCount;
         if (commit.Chunk.ActiveGasCount != columns)
@@ -183,7 +183,7 @@ public readonly struct AtmosChunkWriter
         ushort voxel, [ElementQuantity("amount")] ReadOnlySpan<float> deltaByColumn,
         [Quantity("energy64")] double excessEnergy)
     {
-        ChunkCommit commit = OpenVoxel(voxel, out int columns);
+        var commit = OpenVoxel(voxel, out int columns);
         if (deltaByColumn.Length < columns)
             throw new ArgumentOutOfRangeException(nameof(deltaByColumn), "The span is shorter than ColumnCount.");
 
@@ -230,7 +230,7 @@ public readonly struct AtmosChunkWriter
     public void ApplyVoxel(
         ushort voxel, int gasId, [Quantity("amount")] float deltaMoles, [Quantity("energy64")] double excessEnergy)
     {
-        ChunkCommit commit = OpenVoxel(voxel, out int columns);
+        var commit = OpenVoxel(voxel, out int columns);
         int column = commit.Chunk.FindGasChannel(gasId);
         if (column < 0)
         {
@@ -299,10 +299,10 @@ public readonly struct AtmosChunkWriter
         int firstActive, int endActive, GasRows deltaMoles,
         [ElementQuantity("energy64")] ReadOnlySpan<double> reactionHeat)
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         ThrowIfBadRange(commit, firstActive, endActive);
         int columns = commit.ColumnCount;
-        AtmosChunk chunk = commit.Chunk;
+        var chunk = commit.Chunk;
         if (chunk.ActiveGasCount != columns)
             ThrowColumnsChanged();
 
@@ -381,10 +381,10 @@ public readonly struct AtmosChunkWriter
         int firstActive, int endActive, GasRows moles,
         [ElementQuantity("energy64")] ReadOnlySpan<double> internalEnergy)
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         ThrowIfPage(commit);
         ThrowIfBadRange(commit, firstActive, endActive);
-        AtmosChunk chunk = commit.Chunk;
+        var chunk = commit.Chunk;
         if (chunk.ActiveGasCount != commit.ColumnCount)
             ThrowColumnsChanged();
 
@@ -446,7 +446,7 @@ public readonly struct AtmosChunkWriter
     public void ApplyHeat(
         int firstActive, int endActive, [ElementQuantity("energy64")] ReadOnlySpan<double> heatByVoxel)
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         ThrowIfPage(commit);
         ThrowIfBadRange(commit, firstActive, endActive);
         if (commit.Chunk.ActiveGasCount != commit.ColumnCount)
@@ -482,7 +482,7 @@ public readonly struct AtmosChunkWriter
     /// <exception cref="NotSupportedException">The writer is on a mixture page.</exception>
     public void ClearToVacuum(ushort voxel)
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         ThrowIfPage(commit);
         if (voxel >= commit.Chunk.VoxelCount)
             throw new ArgumentOutOfRangeException(nameof(voxel), voxel, "The voxel is outside the chunk.");
@@ -514,7 +514,8 @@ public readonly struct AtmosChunkWriter
     ///         commits at <see cref="AtmosTransferBatch.Apply" /> after you complete the writer.
     ///     </para>
     ///     <para>
-    ///         The stage's share is apart from the host's. <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />
+    ///         The stage's share is apart from the host's.
+    ///         <see cref="AtmosSimulation.ResetVoxelGasVolume(AtmosChunkHandle, ushort, GasVolumeMode)" />
     ///         leaves it, and a classification edit to solid or void sets it back to 0. A change counts the voxel
     ///         one time in <see cref="AtmosCommitDiagnostics.VoxelsWritten" />, and <see cref="Complete" /> wakes a
     ///         sleeping chunk.
@@ -547,8 +548,8 @@ public readonly struct AtmosChunkWriter
         if (!float.IsFinite(gasVolumeChange))
             throw new ArgumentOutOfRangeException(nameof(gasVolumeChange), gasVolumeChange, "The change must be finite.");
 
-        ChunkCommit commit = OpenVoxel(voxel, out _);
-        AtmosChunk chunk = commit.Chunk;
+        var commit = OpenVoxel(voxel, out _);
+        var chunk = commit.Chunk;
         float stageVolume = chunk.StageOccupiedVolume[voxel] - gasVolumeChange;
         if (!float.IsFinite(stageVolume) ||
             !float.IsFinite(commit.Config.VoxelVolume - chunk.HostOccupiedVolume[voxel] - stageVolume))
@@ -604,13 +605,13 @@ public readonly struct AtmosChunkWriter
     /// </exception>
     public AtmosCommitDiagnostics Complete()
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         bool changed = commit.BitsChanged;
         bool openedAsleep = commit.OpenedAsleep;
         bool wake = openedAsleep && changed;
         bool cancelSleep = commit.OpenedWithSleepRequest && changed;
-        CommitCounts totals = commit.Close();
-        AtmosChunk chunk = commit.Chunk;
+        var totals = commit.Close();
+        var chunk = commit.Chunk;
         if (cancelSleep)
             Volatile.Write(ref chunk.PendingSleep, 0);
 
@@ -647,8 +648,8 @@ public readonly struct AtmosChunkWriter
                 throw new ArgumentOutOfRangeException(nameof(gasIdsNeedingChannels), $"Gas ID {gasId} is negative.");
         }
 
-        ChunkCommitPool pool = scope.World.CommitPool;
-        ChunkCommit commit = pool.Rent();
+        var pool = scope.World.CommitPool;
+        var commit = pool.Rent();
         if (Interlocked.CompareExchange(ref chunk.OpenWriter, commit, null) != null)
         {
             pool.Return(commit);
@@ -656,7 +657,7 @@ public readonly struct AtmosChunkWriter
         }
 
         scope.WriterOpened();
-        AtmosWorldSolverPipeline solvers = scope.World.Solvers;
+        var solvers = scope.World.Solvers;
         int generation = commit.Open(chunk, cellVolumes, scope.Config, solvers.RunningStageName, solvers.CheckedCommits);
 
         foreach (int gasId in gasIdsNeedingChannels)
@@ -671,7 +672,7 @@ public readonly struct AtmosChunkWriter
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get
         {
-            ChunkCommit commit = _commit ?? throw DefaultWriterException();
+            var commit = _commit ?? throw DefaultWriterException();
             _scope!.ThrowIfClosed();
             if (!commit.IsCurrent(_generation))
                 ThrowCompleted();
@@ -685,9 +686,9 @@ public readonly struct AtmosChunkWriter
     /// </summary>
     private ChunkCommit OpenVoxel(ushort voxel, out int columns)
     {
-        ChunkCommit commit = Open;
+        var commit = Open;
         ThrowIfPage(commit);
-        AtmosChunk chunk = commit.Chunk;
+        var chunk = commit.Chunk;
         columns = commit.ColumnCount;
         if (chunk.ActiveGasCount != columns)
             ThrowColumnsChanged();
@@ -752,7 +753,7 @@ public enum GasKey
     ///     The index is a registered gas ID. The writer reads the gas of each column at its ID and does not read a gas
     ///     the chunk has no channel for.
     /// </summary>
-    GasId,
+    GasId
 }
 
 /// <summary>

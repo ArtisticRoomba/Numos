@@ -17,7 +17,7 @@ public sealed class AtmosParallelTests
     [TestCase(10_000)]
     public void Run_VisitsEveryIndexExactlyOnce(int count)
     {
-        var visits = new int[count];
+        int[] visits = new int[count];
 
         AtmosParallel.Run(count, new CountVisits(visits));
 
@@ -28,7 +28,7 @@ public sealed class AtmosParallelTests
     [TestCase(-5)]
     public void Run_WithNoItems_RunsNothing(int count)
     {
-        var visits = new int[1];
+        int[] visits = new int[1];
 
         AtmosParallel.Run(count, new CountVisits(visits));
 

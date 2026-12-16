@@ -26,7 +26,7 @@ internal enum RangeBarMark
     /// <summary>
     ///     The value is above the scale and gets the right end arrow.
     /// </summary>
-    AboveScale,
+    AboveScale
 }
 
 /// <summary>

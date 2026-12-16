@@ -1,5 +1,3 @@
-using Numos.CoreSim.State.Advanced;
-
 namespace Numos.API;
 
 /// <summary>
@@ -22,5 +20,5 @@ public enum AtmosSchemaCheck
     ///     Fail the restore with an <see cref="InvalidOperationException" /> that names the type. The world stays as it
     ///     was.
     /// </summary>
-    Strict,
+    Strict
 }

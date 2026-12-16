@@ -21,7 +21,7 @@ internal enum WireNameChecks
     /// <summary>
     ///     A null argument means the member's own name, and only an empty or white-space one is blank.
     /// </summary>
-    NullIsMemberName = 2,
+    NullIsMemberName = 2
 }
 
 /// <summary>
@@ -133,12 +133,17 @@ internal sealed class SerializedMember
             if (member is IPropertySymbol property && StateSymbols.HasMarkedBackingField(property))
                 return null;
 
-            if (!ignored && hasStorage && !member.IsImplicitlyDeclared &&
-                (StateSymbols.IsMutable(member) || (classSolver && StateSymbols.HoldsMutableCollection(member))))
+            if (!ignored &&
+                hasStorage &&
+                !member.IsImplicitlyDeclared &&
+                (StateSymbols.IsMutable(member) || classSolver && StateSymbols.HoldsMutableCollection(member)))
             {
                 diagnostics.Add(
                     DiagnosticInfo.Create(
-                        StateDiagnostics.Unmarked, location, displayName, ownerDisplayName,
+                        StateDiagnostics.Unmarked,
+                        location,
+                        displayName,
+                        ownerDisplayName,
                         classSolver ? SolverChoices : OtherChoices));
             }
 
@@ -156,7 +161,11 @@ internal sealed class SerializedMember
         {
             diagnostics.Add(
                 DiagnosticInfo.Create(
-                    StateDiagnostics.IdCollision, location, displayName, existing, id.ToString(CultureInfo.InvariantCulture)));
+                    StateDiagnostics.IdCollision,
+                    location,
+                    displayName,
+                    existing,
+                    id.ToString(CultureInfo.InvariantCulture)));
 
             return null;
         }
@@ -183,7 +192,7 @@ internal sealed class SerializedMember
 
         if (declared is null ||
             declared.Trim().Length == 0 ||
-            ((checks & WireNameChecks.Identifier) != 0 && !SyntaxFacts.IsValidIdentifier(declared)))
+            (checks & WireNameChecks.Identifier) != 0 && !SyntaxFacts.IsValidIdentifier(declared))
         {
             return false;
         }

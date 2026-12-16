@@ -250,6 +250,9 @@ public sealed class SolverConfigurationTypes
     private delegate IAtmosSolverConfiguration ReadConfiguration(ref StateReader reader, IGasRegistry gases);
 
     private sealed record Entry(
-        string Key, Type Type, ReadConfiguration Read, Func<IReadOnlyList<AtmosStateMember>> Members,
+        string Key,
+        Type Type,
+        ReadConfiguration Read,
+        Func<IReadOnlyList<AtmosStateMember>> Members,
         Type? Conflict = null);
 }

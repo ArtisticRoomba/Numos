@@ -8,7 +8,7 @@ using Numos.Solvers;
 using Numos.Solvers.Transport;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-Numos.Solvers.NumosModule.EnsureRegistered();
+NumosModule.EnsureRegistered();
 bool quick = args.Contains("--quick", StringComparer.Ordinal);
 int iterations = quick ? 3 : 7;
 Console.WriteLine(
@@ -26,6 +26,7 @@ foreach (int chunkCount in quick ? new[] { 1, 8 } : new[] { 1, 8, 32 })
         ],
         SolverConfigurations = { new GasTransportConfig { SleepDelay = float.MaxValue } }
     };
+
     config.GasRegistry.SetComponent(0, new GasTransportProperties { DiffusionCoefficient = 0.02f });
     using var world = new AtmosWorld(config);
 

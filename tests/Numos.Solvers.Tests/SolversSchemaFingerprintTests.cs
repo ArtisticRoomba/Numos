@@ -1,5 +1,4 @@
-using System.Reflection;
-using Numos.Tests;
+using Numos.Solvers.Euler;
 
 namespace Numos.Solvers.Tests;
 
@@ -22,9 +21,9 @@ public sealed class SolversSchemaFingerprintTests
     [Test]
     public void SolverSchemas_MatchThePinnedFingerprint()
     {
-        var (combined, types) = SchemaFingerprints.Combine(typeof(Numos.Solvers.Euler.EulerFlowConfig).Assembly);
+        (ulong combined, (Type Type, ulong Fingerprint)[] types) = SchemaFingerprints.Combine(typeof(EulerFlowConfig).Assembly);
 
-        Assert.That(types.Select(static entry => entry.Type), Does.Contain(typeof(Numos.Solvers.Euler.EulerFlowConfig)));
+        Assert.That(types.Select(static entry => entry.Type), Does.Contain(typeof(EulerFlowConfig)));
 
         if (combined != PinnedFingerprint)
             SchemaFingerprints.Print(types);

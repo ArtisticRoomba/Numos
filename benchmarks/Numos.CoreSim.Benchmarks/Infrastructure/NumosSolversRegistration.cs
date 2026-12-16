@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
 
@@ -16,6 +17,6 @@ internal static class NumosSolversRegistration
     [SuppressMessage("Usage", "CA2255", Justification = "Every world that a benchmark creates needs the built-in stages.")]
     internal static void Register()
     {
-        Numos.Solvers.NumosModule.EnsureRegistered();
+        NumosModule.EnsureRegistered();
     }
 }

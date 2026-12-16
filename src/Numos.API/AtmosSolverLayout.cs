@@ -44,7 +44,7 @@ public sealed class AtmosSolverLayout
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(stages);
 
-        string[] copy = [..stages];
+        string[] copy = [.. stages];
         if (copy.Length == 0)
             throw new ArgumentException($"Layout '{name}' has no stages.", nameof(stages));
 

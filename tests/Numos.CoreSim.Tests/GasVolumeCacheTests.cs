@@ -265,6 +265,7 @@ public sealed class GasVolumeCacheTests
             Assert.That(
                 restored.PressurePerMoleKelvin!.Select(Bits),
                 Is.EqualTo(sourceChunk.PressurePerMoleKelvin!.Select(Bits)));
+
             AssertUnoccupied(restored, target.GetAtmosConfig(), floored, partial);
             Assert.That(
                 target.CaptureCheckpoint().ComputeStateHash(),

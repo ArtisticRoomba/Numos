@@ -33,6 +33,12 @@ public partial class SimulationViewer
     private const float AboutTabContentWidth = 520f;
     private const float AboutTabContentHeight = 390f;
 
+    /// <summary>
+    ///     A neutral mid voxel colour for the blocked faces swatches, so the light marks show as they do over most
+    ///     visualization colours.
+    /// </summary>
+    private static readonly Vector4 BlockedFaceSwatchCellColor = new(0.4f, 0.42f, 0.45f, 1f);
+
     private bool _aboutModalOpen;
 
     private bool _requestOpenAboutModal;
@@ -508,12 +514,6 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     A neutral mid voxel colour for the blocked faces swatches, so the light marks show as they do over most
-    ///     visualization colours.
-    /// </summary>
-    private static readonly Vector4 BlockedFaceSwatchCellColor = new(0.4f, 0.42f, 0.45f, 1f);
-
-    /// <summary>
     ///     Draws the blocked faces section of the Legend pane: the 3D and 2D overlay toggles and a swatch for each mark
     ///     the enabled overlays draw.
     /// </summary>
@@ -527,11 +527,12 @@ public partial class SimulationViewer
 
         float size = ImGui.GetFrameHeight();
         uint cellColor = ImGui.ColorConvertFloat4ToU32(BlockedFaceSwatchCellColor);
-        uint markColor = ImGui.ColorConvertFloat4ToU32(new Vector4(
-            BlockedFacePaneBuilder.Color.R,
-            BlockedFacePaneBuilder.Color.G,
-            BlockedFacePaneBuilder.Color.B,
-            BlockedFacePaneBuilder.Color.A));
+        uint markColor = ImGui.ColorConvertFloat4ToU32(
+            new Vector4(
+                BlockedFacePaneBuilder.Color.R,
+                BlockedFacePaneBuilder.Color.G,
+                BlockedFacePaneBuilder.Color.B,
+                BlockedFacePaneBuilder.Color.A));
 
         if (_show3DBlockedFaces)
         {
@@ -561,20 +562,23 @@ public partial class SimulationViewer
         EndBlockedFaceSwatch(Locale.GetString("blocked-faces-legend-face"));
 
         DrawSliceAxisMarkSwatch(size, cellColor, markColor, outOfPage: true, intoPage: false);
-        EndBlockedFaceSwatch(Locale.GetString(
-            "blocked-faces-legend-out-of-page",
-            ("face", VoxelFaceLabels.Format(outOfPage))));
+        EndBlockedFaceSwatch(
+            Locale.GetString(
+                "blocked-faces-legend-out-of-page",
+                ("face", VoxelFaceLabels.Format(outOfPage))));
 
         DrawSliceAxisMarkSwatch(size, cellColor, markColor, outOfPage: false, intoPage: true);
-        EndBlockedFaceSwatch(Locale.GetString(
-            "blocked-faces-legend-into-page",
-            ("face", VoxelFaceLabels.Format(intoPage))));
+        EndBlockedFaceSwatch(
+            Locale.GetString(
+                "blocked-faces-legend-into-page",
+                ("face", VoxelFaceLabels.Format(intoPage))));
 
         DrawSliceAxisMarkSwatch(size, cellColor, markColor, outOfPage: true, intoPage: true);
-        EndBlockedFaceSwatch(Locale.GetString(
-            "blocked-faces-legend-both",
-            ("outOfPage", VoxelFaceLabels.Format(outOfPage)),
-            ("intoPage", VoxelFaceLabels.Format(intoPage))));
+        EndBlockedFaceSwatch(
+            Locale.GetString(
+                "blocked-faces-legend-both",
+                ("outOfPage", VoxelFaceLabels.Format(outOfPage)),
+                ("intoPage", VoxelFaceLabels.Format(intoPage))));
     }
 
     /// <summary>
@@ -799,7 +803,13 @@ public partial class SimulationViewer
             bool rejected = _document.ConfigFieldErrors.ContainsKey(draftId);
             ImGui.SetNextItemWidth(-1f);
             if (RenderStateMemberEditor(
-                    member, _document.ConfigTextDrafts, draftId, inspecting, rejected, out string? value, out bool reverted))
+                    member,
+                    _document.ConfigTextDrafts,
+                    draftId,
+                    inspecting,
+                    rejected,
+                    out string? value,
+                    out bool reverted))
                 SetConfigMember(solverKey, member, draftId, value);
             else if (reverted)
                 _document.ConfigFieldErrors.Remove(draftId);
@@ -904,9 +914,10 @@ public partial class SimulationViewer
 
                 break;
             default:
-                ImGuiExtensions.TextDisabledUnformatted(member.ItemCount is { } count
-                    ? Locale.GetString("config-item-count", ("count", count))
-                    : member.Text);
+                ImGuiExtensions.TextDisabledUnformatted(
+                    member.ItemCount is { } count
+                        ? Locale.GetString("config-item-count", ("count", count))
+                        : member.Text);
 
                 break;
         }
@@ -923,7 +934,8 @@ public partial class SimulationViewer
         maximum = 0f;
         if (member.Value is not (float or double) ||
             member is not { Minimum: { } low, Maximum: { } high, MinimumIsExclusive: false, MaximumIsExclusive: false } ||
-            !double.IsFinite(low) || high >= float.MaxValue)
+            !double.IsFinite(low) ||
+            high >= float.MaxValue)
             return false;
 
         minimum = (float)low;
@@ -980,10 +992,12 @@ public partial class SimulationViewer
             return;
 
         string prefix = key + "/";
-        foreach (string draftId in _document.ConfigTextDrafts.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+        foreach (string draftId in _document.ConfigTextDrafts.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                     .ToArray())
             _document.ConfigTextDrafts.Remove(draftId);
 
-        foreach (string draftId in _document.ConfigFieldErrors.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+        foreach (string draftId in _document.ConfigFieldErrors.Keys.Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                     .ToArray())
             _document.ConfigFieldErrors.Remove(draftId);
 
         ApplyConfigDraft(title, Locale.GetString("config-section-reset-feedback", ("section", title)));
@@ -1224,6 +1238,7 @@ public partial class SimulationViewer
                 swatchMinimum + new Vector2(swatchSize - inset, swatchSize - inset),
                 crossColor,
                 1.2f);
+
             drawList.AddLine(
                 swatchMinimum + new Vector2(swatchSize - inset, inset),
                 swatchMinimum + new Vector2(inset, swatchSize - inset),
@@ -1246,6 +1261,7 @@ public partial class SimulationViewer
                                    StringComparison.OrdinalIgnoreCase))
                                ?.RequiredData ??
                            VisualizationDataRequirements.None;
+
             ImGui.PushStyleColor(ImGuiCol.Text, ViewerTheme.SecondaryText);
             ImGuiExtensions.TextWrappedUnformatted(GetMissingDataMessage(required));
             ImGui.PopStyleColor();
@@ -1277,6 +1293,7 @@ public partial class SimulationViewer
     {
         const VisualizationDataRequirements density =
             VisualizationDataRequirements.Density | VisualizationDataRequirements.DensityGradient;
+
         bool velocity = (required & VisualizationDataRequirements.Velocity) != 0;
         bool permeability = (required & VisualizationDataRequirements.Permeability) != 0;
         bool hasDensity = (required & density) != 0;
@@ -1855,7 +1872,6 @@ public partial class SimulationViewer
                 Locale.GetString("permeability"),
                 Locale.GetString("permeability-open", ("value", VoxelFaceLabels.FormatPermeability(details.Permeability))));
         }
-
     }
 
     /// <summary>
@@ -2006,7 +2022,8 @@ public partial class SimulationViewer
     /// </remarks>
     private bool TryGetVoxelDetails(VoxelAddress address, out AtmosVoxelSnapshot snapshot, out Vector3 velocity)
     {
-        if (_simulation == null || _frame.ConfigSnapshot is not { } config ||
+        if (_simulation == null ||
+            _frame.ConfigSnapshot is not { } config ||
             !_simulation.Snapshots.TryGetValue(address.Chunk.Position, out var chunk) ||
             chunk.Version.Generation != address.Chunk.Generation)
         {
@@ -2204,6 +2221,7 @@ public partial class SimulationViewer
             "StageDiagnostics##stage-diagnostics",
             3,
             ImGuiExtensions.ReadoutTableFlags);
+
         if (!table.IsVisible)
             return;
 

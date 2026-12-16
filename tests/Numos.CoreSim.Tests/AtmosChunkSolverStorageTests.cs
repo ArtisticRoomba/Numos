@@ -6,7 +6,7 @@ namespace Numos.CoreSim.Tests;
 public sealed class AtmosChunkSolverStorageTests
 {
     private readonly static ChunkFieldDescriptor<int> Field =
-        ChunkFieldRegistry.Register<int>($"{typeof(AtmosChunkSolverStorageTests).FullName}/scratch", false, null);
+        ChunkFieldRegistry.Register<int>($"{typeof(AtmosChunkSolverStorageTests).FullName}/scratch");
 
     [Test]
     public void EnsureInitialized_PreservesSolverStorage()

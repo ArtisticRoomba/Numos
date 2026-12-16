@@ -1,5 +1,4 @@
 using System.Numerics;
-using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
@@ -23,17 +22,18 @@ public sealed class WorkbenchFlowFieldTests
             config =>
             {
                 config.VoxelVolume = voxelVolume;
-                config.GasRegistry.Add(new GasProperties
-                {
-                    Name = "Nitrogen",
-                    MolarHeatCapacityAtConstantVolume = 20.8f,
-                    MolarMass = MolarMass
-                });
+                config.GasRegistry.Add(
+                    new GasProperties
+                    {
+                        Name = "Nitrogen",
+                        MolarHeatCapacityAtConstantVolume = 20.8f,
+                        MolarMass = MolarMass
+                    });
             });
 
         session.EditRegion(
             new VoxelBox(new Int3(0, 0, 0), new Int3(7, 0, 0)),
-            new RegionEdit(CreateChunks: true, Classification: 1, TemperatureK: 300f));
+            new RegionEdit(true, 1, TemperatureK: 300f));
 
         return session;
     }
@@ -69,8 +69,14 @@ public sealed class WorkbenchFlowFieldTests
         for (int x = 0; x < 8; x++)
             SetMoles(session, x, 1f);
 
-        session.EditRegion(Row with { Min = new Int3(1, 0, 0), Max = new Int3(1, 0, 0) }, new RegionEdit(Classification: VoxelClassification.RoomSolid));
-        session.EditRegion(Row with { Min = new Int3(2, 0, 0), Max = new Int3(2, 0, 0) }, new RegionEdit(Classification: VoxelClassification.RoomVoid));
+        session.EditRegion(
+            Row with { Min = new Int3(1, 0, 0), Max = new Int3(1, 0, 0) },
+            new RegionEdit(Classification: VoxelClassification.RoomSolid));
+
+        session.EditRegion(
+            Row with { Min = new Int3(2, 0, 0), Max = new Int3(2, 0, 0) },
+            new RegionEdit(Classification: VoxelClassification.RoomVoid));
+
         float[] density = session.ReadBox(Row, ["density"])[0];
 
         Assert.Multiple(() =>
@@ -143,8 +149,7 @@ public sealed class WorkbenchFlowFieldTests
             SetMoles(session, x, x < 4 ? 1f : 5f);
 
         float[] region = session.ReadBox(Row, ["schlieren"])[0];
-        float[] tight = session.ReadBox(
-            new VoxelBox(new Int3(0, 0, 0), new Int3(1, 0, 0)), ["schlieren"])[0];
+        float[] tight = session.ReadBox(new VoxelBox(new Int3(0, 0, 0), new Int3(1, 0, 0)), ["schlieren"])[0];
         float[] referenced = session.ReadBox(
             new VoxelBox(new Int3(0, 0, 0), new Int3(1, 0, 0)),
             ["schlieren"],
@@ -190,8 +195,7 @@ public sealed class WorkbenchFlowFieldTests
 
         var points = new[] { new Int3(3, 0, 0), new Int3(6, 0, 0) };
         float[] gradient = session.SampleVoxels(points, ["densityGradient"]);
-        float[] schlieren = session.SampleVoxels(
-            points, ["schlieren"], options: new WorkbenchFieldOptions(2f * MolarMass));
+        float[] schlieren = session.SampleVoxels(points, ["schlieren"], options: new WorkbenchFieldOptions(2f * MolarMass));
 
         Assert.Multiple(() =>
         {
@@ -211,7 +215,7 @@ public sealed class WorkbenchFlowFieldTests
         for (int x = 0; x < moles.Length; x++)
             SetMoles(session, x, moles[x]);
 
-        var points = Enumerable.Range(0, 8).Select(static x => new Int3(x, 0, 0)).ToArray();
+        Int3[] points = Enumerable.Range(0, 8).Select(static x => new Int3(x, 0, 0)).ToArray();
         string[] names = ["pressure", "density", "densityGradient", "moles:0", "schlieren"];
         var options = new WorkbenchFieldOptions(2f * MolarMass);
         var sampler = session.CreateSampler(points, names, options: options);
@@ -293,10 +297,10 @@ public sealed class WorkbenchFlowFieldTests
         {
             Assert.That(result.VelocityVoxels, Is.EqualTo(1));
             Assert.That(result.VoxelsEdited, Is.EqualTo(4));
+            Assert.Throws<ArgumentException>(() => session.EditRegion(Row, new RegionEdit(Velocity: new Vector3(float.NaN, 0f, 0f))));
             Assert.Throws<ArgumentException>(() => session.EditRegion(
-                Row, new RegionEdit(Velocity: new Vector3(float.NaN, 0f, 0f))));
-            Assert.Throws<ArgumentException>(() => session.EditRegion(
-                Row, new RegionEdit(Velocity: new Vector3(0f, float.PositiveInfinity, 0f))));
+                Row,
+                new RegionEdit(Velocity: new Vector3(0f, float.PositiveInfinity, 0f))));
         });
     }
 
@@ -308,10 +312,13 @@ public sealed class WorkbenchFlowFieldTests
             SetMoles(session, x, x < 4 ? 1f : 5f);
 
         var image = session.RenderSlice(SliceAxis.Z, 0, "schlieren");
-        var referenced = session.RenderSlice(
-            SliceAxis.Z, 0, "schlieren", options: new WorkbenchFieldOptions(4f * MolarMass));
+        var referenced = session.RenderSlice(SliceAxis.Z, 0, "schlieren", options: new WorkbenchFieldOptions(4f * MolarMass));
 
-        byte Red(SliceImage picture, int x) => picture.Rgba[x * 4];
+        byte Red(SliceImage picture, int x)
+        {
+            return picture.Rgba[x * 4];
+        }
+
         Assert.Multiple(() =>
         {
             Assert.That(image.Width, Is.EqualTo(8));

@@ -1,5 +1,4 @@
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
@@ -15,9 +14,9 @@ public sealed class AtmosChunkWriterStageTests
     [Test]
     public void ParallelWriters_GiveTheSerialStateHash()
     {
-        using var serial = CreateRowWorld(parallel: false);
-        using var parallel = CreateRowWorld(parallel: true);
-        using var unwritten = CreateRowWorld(parallel: false, write: false);
+        using var serial = CreateRowWorld(false);
+        using var parallel = CreateRowWorld(true);
+        using var unwritten = CreateRowWorld(false, false);
 
         serial.Tick(60);
         parallel.Tick(60);
@@ -33,8 +32,8 @@ public sealed class AtmosChunkWriterStageTests
     [Test]
     public void StageThatOnlyReads_LeavesTheStateHashUnchanged()
     {
-        using var reading = CreateRowWorld(parallel: false, write: false);
-        using var idle = CreateRowWorld(parallel: false, write: false, read: false);
+        using var reading = CreateRowWorld(false, false);
+        using var idle = CreateRowWorld(false, false, false);
 
         reading.Tick(60);
         idle.Tick(60);
@@ -45,7 +44,7 @@ public sealed class AtmosChunkWriterStageTests
     [Test]
     public void RecordedRunWithAWritingStage_ReplaysToTheSameHash()
     {
-        using var world = CreateRowWorld(parallel: true);
+        using var world = CreateRowWorld(true);
         var simulation = world.Simulations[0];
         var checkpoint = world.CaptureCheckpoint();
         world.StartRecording();
@@ -88,8 +87,14 @@ public sealed class AtmosChunkWriterStageTests
                 {
                     foreach (var chunk in chunks)
                     {
-                        _ = chunk.Temperature[0] + chunk.Pressure[0] + chunk.HeatCapacity[0] + chunk.Moles(0)[0] +
-                            chunk.Classification[0] + chunk.ColumnMoles(0)[0] + chunk.ActiveAirIndices.Length;
+                        _ = chunk.Temperature[0] +
+                            chunk.Pressure[0] +
+                            chunk.HeatCapacity[0] +
+                            chunk.Moles(0)[0] +
+                            chunk.Classification[0] +
+                            chunk.ColumnMoles(0)[0] +
+                            chunk.ActiveAirIndices.Length;
+
                         _ = chunk.IsVacuum[0];
                     }
 
@@ -102,19 +107,21 @@ public sealed class AtmosChunkWriterStageTests
                 if (parallel)
                     Parallel.For(0, chunks.Count, index => Heat(chunks[index], index));
                 else
+                {
                     for (int index = 0; index < chunks.Count; index++)
                         Heat(chunks[index], index);
+                }
             });
 
         return world;
 
         static void Heat(AtmosSolverChunk chunk, int index)
         {
-            var heat = new double[chunk.VoxelCount];
+            double[] heat = new double[chunk.VoxelCount];
             for (int voxel = 0; voxel < heat.Length; voxel++)
                 heat[voxel] = (index + 1) * 10.0 + voxel;
 
-            AtmosChunkWriter writer = chunk.BeginWrite([0]);
+            var writer = chunk.BeginWrite([0]);
             writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
             writer.ApplyVoxel((ushort)index, 0, 0.125f, 0d);
             writer.Complete();

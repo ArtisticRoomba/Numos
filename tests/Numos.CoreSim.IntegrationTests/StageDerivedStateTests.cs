@@ -1,9 +1,9 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Solvers.GasReactions;
 using Numos.CoreSim.Solvers;
 using Numos.Maths;
 using Numos.Solvers;
+using Numos.Solvers.GasReactions;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -68,8 +68,7 @@ public sealed class StageDerivedStateTests
             foreach (string field in Fields)
             {
                 var (maxUlp, mismatches, samples) = recorder.Get(stage, field);
-                TestContext.Out.WriteLine(
-                    $"{model} {stage,-26} {field,-14} samples={samples} mismatches={mismatches} maxUlp={maxUlp}");
+                TestContext.Out.WriteLine($"{model} {stage,-26} {field,-14} samples={samples} mismatches={mismatches} maxUlp={maxUlp}");
             }
         }
 
@@ -80,7 +79,9 @@ public sealed class StageDerivedStateTests
                 foreach (string field in Fields)
                 {
                     var (maxUlp, mismatches, _) = recorder.Get(stage, field);
-                    Assert.That(maxUlp, Is.Zero,
+                    Assert.That(
+                        maxUlp,
+                        Is.Zero,
                         $"{model} {stage} left {field} stale or inexact ({mismatches} voxels differ)");
                 }
             }
@@ -102,6 +103,7 @@ public sealed class StageDerivedStateTests
                 float expectedPressure = expectedVacuum
                     ? 0f
                     : AtmosSolverMath.CalculatePressure(config, totalMoles, chunk.Temperature[index]);
+
                 float expectedHeat = AtmosSolverMath.CalculateHeatCapacityAtVoxel(config, chunk, index);
 
                 recorder.Add(stage, "pressure", UlpDistance(expectedPressure, chunk.TotalPressure[index]));
@@ -204,10 +206,10 @@ public sealed class StageDerivedStateTests
             true);
 
         return new AtmosConfig
-        {
-            GasRegistry = [hydrogen, oxygen, nitrogen, water],
-            SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
-        }
+            {
+                GasRegistry = [hydrogen, oxygen, nitrogen, water],
+                SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
+            }
             .WithTransport(0, 0.02f, 0.168f)
             .WithPhaseChange(0, 20.4f, 904f, condensation: false)
             .WithTransport(1, 0.02f, 0.024f)

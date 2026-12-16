@@ -9,7 +9,7 @@ internal sealed partial class HeadlessOperations
 {
     private CommandExecution ListSolverCatalog()
     {
-        var entries = _session.GetSolverCatalog()
+        CatalogSolverInfo[] entries = _session.GetSolverCatalog()
             .Select(static entry => new CatalogSolverInfo
             {
                 Name = entry.Name,
@@ -18,7 +18,7 @@ internal sealed partial class HeadlessOperations
                 RunsPerSecond = entry.RunsPerSecond > 0 ? entry.RunsPerSecond : null,
                 Interval = entry.Interval > 0 ? entry.Interval : null,
                 Added = entry.IsAdded,
-                Configurations = entry.Configurations.Count > 0 ? [..entry.Configurations] : null,
+                Configurations = entry.Configurations.Count > 0 ? [.. entry.Configurations] : null,
                 Description = entry.Description
             })
             .ToArray();
@@ -47,7 +47,7 @@ internal sealed partial class HeadlessOperations
     private CommandExecution GetSolverState(HeadlessRequest request)
     {
         string solver = RequireSolverName(request.Solver);
-        var members = RequireSolverMembers(solver);
+        IReadOnlyList<WorkbenchStateMember> members = RequireSolverMembers(solver);
         return Result(new CommandResult { Members = members.Select(MemberInfo).ToArray() });
     }
 
@@ -63,7 +63,7 @@ internal sealed partial class HeadlessOperations
 
     private CommandExecution GetSimulationComponents(HeadlessRequest request)
     {
-        var components = _session.GetSimulationComponents(RequireTarget(request.Simulation).Id)
+        ComponentInfo[] components = _session.GetSimulationComponents(RequireTarget(request.Simulation).Id)
             .Select(static component => new ComponentInfo
             {
                 Key = component.Key,
@@ -120,7 +120,7 @@ internal sealed partial class HeadlessOperations
 
     private IReadOnlyList<WorkbenchStateMember> RequireSolverMembers(string solver)
     {
-        if (_session.TryGetSolverState(solver, out var members))
+        if (_session.TryGetSolverState(solver, out IReadOnlyList<WorkbenchStateMember> members))
             return members;
 
         throw new HeadlessRequestException(

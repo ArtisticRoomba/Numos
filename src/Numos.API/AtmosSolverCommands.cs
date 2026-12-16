@@ -88,7 +88,7 @@ public readonly struct AtmosSolverCommandScope : IDisposable
     public static AtmosSolverCommandScope Enter(IAtmosWorldSolver solver)
     {
         ArgumentNullException.ThrowIfNull(solver);
-        AtmosWorld world = AtmosWorldSolverPipeline.FindOwner(solver) ?? throw NotRegistered(solver);
+        var world = AtmosWorldSolverPipeline.FindOwner(solver) ?? throw NotRegistered(solver);
         return new AtmosSolverCommandScope(world, world.BeginSolverCommand(solver));
     }
 

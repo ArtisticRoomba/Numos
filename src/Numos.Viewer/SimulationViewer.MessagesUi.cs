@@ -61,10 +61,12 @@ public partial class SimulationViewer
         if (args.ExceptionObject is Exception exception)
             WriteFatalException(Locale.GetString("unhandled-exception"), exception);
         else
+        {
             WriteMessage(
                 WorkbenchLogLevel.Fatal,
                 Locale.GetString("source-runtime"),
                 Locale.GetString("unhandled-exception-message", ("exception", args.ExceptionObject.ToString())));
+        }
     }
 
     private void HandleUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs args)
@@ -182,7 +184,8 @@ public partial class SimulationViewer
         }
 
         ImGui.SameLine();
-        ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("messages-count-summary", ("shown", visibleEntries.Length), ("total", entries.Length)));
+        ImGuiExtensions.TextDisabledUnformatted(
+            Locale.GetString("messages-count-summary", ("shown", visibleEntries.Length), ("total", entries.Length)));
 
         long lastSequence = entries.Length == 0 ? 0 : entries[^1].Sequence;
         RenderMessageTable(visibleEntries, _messageAutoScroll && lastSequence != _messagesLastRenderedSequence);

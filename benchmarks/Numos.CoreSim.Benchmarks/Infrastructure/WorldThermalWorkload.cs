@@ -40,7 +40,7 @@ internal sealed class WorldThermalWorkload : IDisposable
         foreach (var step in World.Solvers.Steps)
         {
             bool enabled = step.Name == NumosStages.Thermodynamics ||
-                           (withThermalBoundary && step.Name == NumosStages.ThermalBoundary);
+                           withThermalBoundary && step.Name == NumosStages.ThermalBoundary;
 
             World.Solvers.SetEnabled(step.Name, enabled);
         }
@@ -93,6 +93,7 @@ internal sealed class WorldThermalWorkload : IDisposable
                 new ThermalConfig { ThermalConductance = 2f }
             }
         };
+
         for (int gas = 0; gas < options.GasCount; gas++)
         {
             config.GasRegistry.Add(

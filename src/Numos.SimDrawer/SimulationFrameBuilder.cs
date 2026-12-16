@@ -17,10 +17,24 @@ public sealed class SimulationFrameBuilder
     private const VisualizationDataRequirements FlowFieldRequirements =
         VisualizationDataRequirements.Density | VisualizationDataRequirements.DensityGradient;
 
+    /// <summary>
+    ///     The snapshot fields that the builder calculates the voxel velocities of a frame from: the gas channels and
+    ///     the solver arrays, which contain the stored momentum.
+    /// </summary>
+    /// <remarks>
+    ///     If other code, such as velocity arrows, reads <see cref="VoxelDrawData.VelocityX" /> and the other velocity
+    ///     components, include these fields in the snapshots. Without these fields, those components are NaN for all
+    ///     visualizations.
+    /// </remarks>
+    public const AtmosChunkSnapshotFields VelocitySnapshotFields = VelocityFieldSet.RequiredFields;
+
+    private const uint VisibleTopologyFlag = 1u << 8;
+    private const uint VisibleStyleFlag = 1u << 24;
+
     private readonly AtmosConfig _config;
     private readonly ChunkVelocityReader? _velocityReader;
-    private long _nextFrameVersion;
     private int _maxDegreeOfParallelism = Environment.ProcessorCount;
+    private long _nextFrameVersion;
 
     /// <summary>
     ///     Creates a presentation-frame builder.
@@ -74,17 +88,6 @@ public sealed class SimulationFrameBuilder
         get => _maxDegreeOfParallelism;
         set => _maxDegreeOfParallelism = Math.Max(value, 1);
     }
-
-    /// <summary>
-    ///     The snapshot fields that the builder calculates the voxel velocities of a frame from: the gas channels and
-    ///     the solver arrays, which contain the stored momentum.
-    /// </summary>
-    /// <remarks>
-    ///     If other code, such as velocity arrows, reads <see cref="VoxelDrawData.VelocityX" /> and the other velocity
-    ///     components, include these fields in the snapshots. Without these fields, those components are NaN for all
-    ///     visualizations.
-    /// </remarks>
-    public const AtmosChunkSnapshotFields VelocitySnapshotFields = VelocityFieldSet.RequiredFields;
 
     /// <summary>
     ///     Returns the minimal detached snapshot fields needed to map one visualization.
@@ -210,6 +213,7 @@ public sealed class SimulationFrameBuilder
         FlowFieldSet? flowFields = (visualization.RequiredData & FlowFieldRequirements) != 0
             ? FlowFieldSet.Build(snapshotList, mappingScope, _config, needsGradient)
             : null;
+
         // Snapshots for arrows contain the velocity fields with all visualizations. Only a velocity range uses the
         // chunks out of the scope.
         VelocityFieldSet? velocityFields = VelocityFieldSet.Build(
@@ -285,8 +289,7 @@ public sealed class SimulationFrameBuilder
             pending.Add((snapshot, identity));
         }
 
-        BuildPendingChunks(
-            pending, chunks, visualization, faceData, visualizationMappingRevision, range, flowFields, velocityFields);
+        BuildPendingChunks(pending, chunks, visualization, faceData, visualizationMappingRevision, range, flowFields, velocityFields);
 
         foreach (var (snapshot, _) in pending)
             valueCounts = valueCounts.Add(chunks[snapshot.GridPosition]);
@@ -673,6 +676,7 @@ public sealed class SimulationFrameBuilder
                 Array.Fill(cellChunk, -1);
 
             var counts = new int[table.Length];
+
             void FillSlot(int slot)
             {
                 counts[slot] = FillChunkPlane(
@@ -975,10 +979,13 @@ public sealed class SimulationFrameBuilder
         {
             if (!hasVelocity)
                 missingData |= VisualizationDataRequirements.Velocity;
+
             if (densities == null)
                 missingData |= VisualizationDataRequirements.Density;
+
             if (gradients == null)
                 missingData |= VisualizationDataRequirements.DensityGradient;
+
             if (!includePermeability)
                 missingData |= VisualizationDataRequirements.Permeability;
 
@@ -1175,9 +1182,6 @@ public sealed class SimulationFrameBuilder
 
         return surfaceFaceCount;
     }
-
-    private const uint VisibleTopologyFlag = 1u << 8;
-    private const uint VisibleStyleFlag = 1u << 24;
 
     /// <summary>
     ///     Packs a color into 8-bit channels plus a visible flag, so the style hash needs one step per voxel. A color

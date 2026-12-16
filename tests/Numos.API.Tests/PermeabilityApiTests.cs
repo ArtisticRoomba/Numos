@@ -34,18 +34,19 @@ public sealed class PermeabilityApiTests
         simulation.SetVoxelPermeability(chunk, 5, 0.4f);
         simulation.SetVoxelPermeability(chunk, 1, 1, 0, 0.4f);
 
-        var operations = Unwrap(simulation.World.StopRecording());
+        AtmosOperation[] operations = Unwrap(simulation.World.StopRecording());
         Assert.Multiple(() =>
         {
             Assert.That(simulation.GetPermeability(chunk, 5), Is.EqualTo(0.4f));
             Assert.That(simulation.GetVoxelSnapshot(chunk, 5).Permeability, Is.EqualTo(0.4f));
             Assert.That(
                 operations,
-                Is.EqualTo(new[]
-                {
-                    new SetVoxelPermeabilityOperation(default, 5, 0.4f),
-                    new SetVoxelPermeabilityOperation(default, 5, 0.4f)
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        new SetVoxelPermeabilityOperation(default, 5, 0.4f),
+                        new SetVoxelPermeabilityOperation(default, 5, 0.4f)
+                    }));
         });
     }
 
@@ -67,7 +68,9 @@ public sealed class PermeabilityApiTests
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelPermeability(chunk, 2, float.NaN));
             Assert.Throws<ArgumentOutOfRangeException>(() => simulation.SetVoxelPermeability(chunk, 2, 1.25f));
             Assert.Throws<ArgumentException>(() => simulation.EditVoxelBox(
-                Int3.Zero, Int3.Zero, new AtmosVoxelBoxEdit { Permeability = float.Epsilon }));
+                Int3.Zero,
+                Int3.Zero,
+                new AtmosVoxelBoxEdit { Permeability = float.Epsilon }));
         });
 
         var recording = simulation.World.StopRecording();
@@ -143,28 +146,30 @@ public sealed class PermeabilityApiTests
         float blocked = -1f, interior = -1f, crossChunk = -1f, storedPermeability = -1f;
         var storedMask = VoxelFaces.None;
         bool edgeThrew = false;
-        world.Solvers.Register("tests/permeability/face-rule", context =>
-        {
-            var chunks = context.Chunks(context.Simulations[0]);
-            Assert.That(chunks.TryGet(left, out var leftView), Is.True);
-            Assert.That(chunks.TryGet(right, out var rightView), Is.True);
-            Assert.That(chunks.TryGet(openRight, out var openView), Is.True);
-            leftRestricted = leftView.HasRestrictedFaces;
-            openRestricted = openView.HasRestrictedFaces;
-            storedMask = leftView.BlockedFaces[5];
-            storedPermeability = leftView.Permeability[7];
-            blocked = leftView.GetFaceFactor(5, 1);
-            interior = leftView.GetFaceFactor(7, 0);
-            crossChunk = leftView.GetFaceFactor(7, 1, rightView, 4);
-            try
+        world.Solvers.Register(
+            "tests/permeability/face-rule",
+            context =>
             {
-                leftView.GetFaceFactor(7, 1);
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                edgeThrew = true;
-            }
-        });
+                var chunks = context.Chunks(context.Simulations[0]);
+                Assert.That(chunks.TryGet(left, out var leftView), Is.True);
+                Assert.That(chunks.TryGet(right, out var rightView), Is.True);
+                Assert.That(chunks.TryGet(openRight, out var openView), Is.True);
+                leftRestricted = leftView.HasRestrictedFaces;
+                openRestricted = openView.HasRestrictedFaces;
+                storedMask = leftView.BlockedFaces[5];
+                storedPermeability = leftView.Permeability[7];
+                blocked = leftView.GetFaceFactor(5, 1);
+                interior = leftView.GetFaceFactor(7, 0);
+                crossChunk = leftView.GetFaceFactor(7, 1, rightView, 4);
+                try
+                {
+                    leftView.GetFaceFactor(7, 1);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    edgeThrew = true;
+                }
+            });
 
         world.Tick();
 
@@ -198,6 +203,7 @@ public sealed class PermeabilityApiTests
             new Int3(0, 1, 0),
             new Int3(3, 1, 0),
             new AtmosVoxelBoxEdit { Classification = new VoxelClassification(2), Permeability = 0.7f });
+
         simulation.SetVoxelClassification(chunk, 2, 1, 0, VoxelClassification.RoomSolid);
         world.Tick();
 

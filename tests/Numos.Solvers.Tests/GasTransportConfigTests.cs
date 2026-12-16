@@ -1,5 +1,4 @@
 using Numos.CoreSim;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Solvers.Transport;
 
@@ -151,7 +150,7 @@ public sealed class GasTransportConfigTests
 
         var snapshot = new AtmosConfig { SolverConfigurations = [transport] }.CreateSnapshot();
         TransportConfig? cache = null;
-        TransportConfig table = TransportConfig.Get(ref cache, snapshot);
+        var table = TransportConfig.Get(ref cache, snapshot);
 
         Assert.Multiple(() =>
         {
@@ -185,7 +184,7 @@ public sealed class GasTransportConfigTests
         }.WithTransport(0, 0.01f).WithTransport(1, configured);
 
         TransportConfig? cache = null;
-        TransportConfig table = TransportConfig.Get(ref cache, config.CreateSnapshot());
+        var table = TransportConfig.Get(ref cache, config.CreateSnapshot());
 
         Assert.Multiple(() =>
         {

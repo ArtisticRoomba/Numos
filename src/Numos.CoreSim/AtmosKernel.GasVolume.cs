@@ -226,7 +226,7 @@ internal sealed partial class AtmosKernel
         if (BitConverter.SingleToInt32Bits(applied) == BitConverter.SingleToInt32Bits(chunk.HostOccupiedVolume[index]))
             return;
 
-        GasVolumeMode commitMode = mode;
+        var commitMode = mode;
         ClassificationDisplacement? displaced = null;
         if (mode == GasVolumeMode.Displace)
         {
@@ -360,13 +360,13 @@ internal sealed partial class AtmosKernel
 
     private void CommitHostOccupiedVolume(AtmosChunk chunk, ushort index, CubicMetre hostVolume, GasVolumeMode mode)
     {
-        ChunkCommit commit = _gasVolumeCommit ??= new ChunkCommit();
+        var commit = _gasVolumeCommit ??= new ChunkCommit();
         if (Interlocked.CompareExchange(ref chunk.OpenWriter, commit, null) != null)
             throw new InvalidOperationException("A writer is open on the chunk whose gas volume changes.");
 
         try
         {
-            commit.Open(chunk, null, _config, GasVolumeStageName, isChecked: false);
+            commit.Open(chunk, null, _config, GasVolumeStageName, false);
             commit.CaptureColumns();
             commit.ChangeVolume(index, OccupiedVolumeField.Host, hostVolume, mode);
         }

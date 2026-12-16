@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.Solvers;
 
@@ -19,12 +18,17 @@ public enum WorkbenchTestMode
 public sealed partial class WorkbenchStateSolver : IAtmosWorldSolver
 {
     public const string Name = "numos-workbench-tests/state";
+    [NumosSerialize]
+    public readonly List<int> Log = [];
+    [NumosSerialize]
+    public WorkbenchTestMode Mode;
+    [NumosSerialize]
+    public string? Note;
 
-    [NumosSerialize] public float Rate = 1f;
-    [NumosSerialize] public float Total;
-    [NumosSerialize] public WorkbenchTestMode Mode;
-    [NumosSerialize] public string? Note;
-    [NumosSerialize] public readonly List<int> Log = [];
+    [NumosSerialize]
+    public float Rate = 1f;
+    [NumosSerialize]
+    public float Total;
 
     public void Solve(AtmosWorldSolverContext context) => Total += Rate;
 }
@@ -33,9 +37,11 @@ public sealed partial class WorkbenchStateSolver : IAtmosWorldSolver
 public sealed partial class WorkbenchCounter
 {
     public const string Key = "numos-workbench-tests/counter";
+    [NumosSerialize]
+    public readonly List<int> Items = [];
 
-    [NumosSerialize] public int Count;
-    [NumosSerialize] public readonly List<int> Items = [];
+    [NumosSerialize]
+    public int Count;
 }
 
 [TestFixture]
@@ -83,7 +89,8 @@ public sealed class WorkbenchSolverStateTests
             Assert.That(session.AddSolver("numos-workbench-tests/missing").Applied, Is.False);
             Assert.That(session.AddSolver(WorkbenchStateSolver.Name, before: NumosStages.GasReactions).Applied, Is.True);
             Assert.That(
-                session.GetSolverSteps().Select(static step => step.Name).SkipWhile(static name => name != WorkbenchStateSolver.Name).Skip(1).First(),
+                session.GetSolverSteps().Select(static step => step.Name).SkipWhile(static name => name != WorkbenchStateSolver.Name)
+                    .Skip(1).First(),
                 Is.EqualTo(NumosStages.GasReactions));
 
             Assert.That(() => session.AddSolver(WorkbenchStateSolver.Name), Throws.ArgumentException);
@@ -272,9 +279,12 @@ public sealed class WorkbenchSolverStateTests
             Assert.That(
                 components.Select(static component => component.Key),
                 Is.EquivalentTo(new[] { WorkbenchCounter.Key, "numos/euler-flow/counters" }));
+
             Assert.That(
-                components.Single(static component => component.Key == WorkbenchCounter.Key).Members.Select(static member => member.Name),
+                components.Single(static component => component.Key == WorkbenchCounter.Key).Members
+                    .Select(static member => member.Name),
                 Is.EqualTo(new[] { "Count", "Items" }));
+
             Assert.That(
                 session.Timeline.Operations.Skip(operations).Select(static operation => operation.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.SetSimulationComponentState }));

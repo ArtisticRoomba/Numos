@@ -1,23 +1,21 @@
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.State;
 using Numos.Maths;
 using Numos.Solvers;
-using Numos.Tests;
 
 namespace Numos.API.Tests;
 
 [TestFixture]
 public sealed class AtmosSolverRestoreTests
 {
-    private const string UnknownSolver = "numos-tests/restore/unknown";
-
     [SetUp]
     public void ClearProbes()
     {
         RestoreProbeSolver.Created.Clear();
     }
+
+    private const string UnknownSolver = "numos-tests/restore/unknown";
 
     [Test]
     public void Restore_IntoAFreshWorld_CreatesACatalogSolverWithItsState()
@@ -83,6 +81,7 @@ public sealed class AtmosSolverRestoreTests
             Throws.ArgumentException
                 .With.Message.Contain("'numos-tests/restore/host-b', 'numos-tests/restore/host-a'")
                 .And.Message.Not.Contain(RestoreProbeSolver.Name));
+
         Assert.Multiple(() =>
         {
             Assert.That(target.Solvers.Steps, Is.EqualTo(steps));
@@ -111,6 +110,7 @@ public sealed class AtmosSolverRestoreTests
             Throws.ArgumentException
                 .With.Message.Contain("'numos-tests/restore/other-key'")
                 .And.Message.Contain($"'{PipelineFireSolver.Name}#all'"));
+
         Assert.That(target.Solvers.Steps, Is.EqualTo(steps));
     }
 
@@ -125,6 +125,7 @@ public sealed class AtmosSolverRestoreTests
             RestoreProbeSolver.Name,
             new PlainSolver(),
             new AtmosNeighborSelection(RestoreProbeSolver.Name + "#cartesian", true, static _ => false));
+
         var checkpoint = source.CaptureCheckpoint();
         Span<AtmosWorldSolverCheckpoint> solvers = AtmosWorldSolverLayoutTests.WritableSolvers(checkpoint);
         int index = solvers.Length - 1;
@@ -143,6 +144,7 @@ public sealed class AtmosSolverRestoreTests
         Assert.That(
             () => target.RestoreCheckpoint(checkpoint),
             Throws.ArgumentException.With.Message.Contain("holds no state"));
+
         Assert.Multiple(() =>
         {
             Assert.That(target.Solvers.Get<PipelineFireSolver>(), Is.SameAs(fire));
@@ -204,7 +206,8 @@ public sealed class AtmosSolverRestoreTests
         {
             new AtmosWorldRecordedOperation(
                 added,
-                new SetAtmosWorldSolverLayoutOperation(layout.Append(new AtmosWorldSolverLayoutEntry(RestoreProbeSolver.Name, true, 1)))),
+                new SetAtmosWorldSolverLayoutOperation(
+                    layout.Append(new AtmosWorldSolverLayoutEntry(RestoreProbeSolver.Name, true, 1)))),
             new AtmosWorldRecordedOperation(
                 failing,
                 new SetAtmosWorldSolverLayoutOperation(layout.Append(new AtmosWorldSolverLayoutEntry(UnknownSolver, true, 1))))
@@ -298,9 +301,11 @@ public sealed class AtmosSolverRestoreTests
             Assert.That(
                 archive.RequiredSolvers,
                 Is.EqualTo(WithDefaultStages(PipelineFireSolver.Name, "numos-tests/restore/host")));
+
             Assert.That(
                 archive.UnsupportedFeatures,
                 Is.EqualTo(new[] { "host world solver 'numos-tests/restore/host' (registered with Register)" }));
+
             Assert.That(archive.EnsurePortable, Throws.TypeOf<NotSupportedException>());
         });
 
@@ -354,18 +359,19 @@ public sealed partial class RestoreProbeSolver : IAtmosWorldSolver, IDisposable
 
     public static readonly List<RestoreProbeSolver> Created = [];
 
+    [NumosSerialize]
+    public float Value;
+
     public RestoreProbeSolver()
     {
         Created.Add(this);
     }
 
-    [NumosSerialize] public float Value;
+    [NumosIgnore]
+    public int DisposeCount { get; private set; }
 
-    [NumosIgnore] public int DisposeCount { get; private set; }
-
-    [NumosIgnore] public int RestoredCount { get; private set; }
-
-    public void Dispose() => DisposeCount++;
+    [NumosIgnore]
+    public int RestoredCount { get; private set; }
 
     public void OnRestored() => RestoredCount++;
 
@@ -373,6 +379,8 @@ public sealed partial class RestoreProbeSolver : IAtmosWorldSolver, IDisposable
     {
         Value += 1f;
     }
+
+    public void Dispose() => DisposeCount++;
 }
 
 /// <summary>
@@ -393,17 +401,20 @@ public sealed partial class TickRemoverSolver : IAtmosWorldSolver
 [AtmosSolver("numos-tests/restore/victim", Interval = 1)]
 public sealed partial class TickVictimSolver : IAtmosWorldSolver, IDisposable
 {
-    [NumosIgnore] public int Solves { get; private set; }
+    [NumosIgnore]
+    public int Solves { get; private set; }
 
-    [NumosIgnore] public bool SolvedAfterDispose { get; private set; }
+    [NumosIgnore]
+    public bool SolvedAfterDispose { get; private set; }
 
-    [NumosIgnore] public int DisposeCount { get; private set; }
-
-    public void Dispose() => DisposeCount++;
+    [NumosIgnore]
+    public int DisposeCount { get; private set; }
 
     public void Solve(AtmosWorldSolverContext context)
     {
         Solves++;
         SolvedAfterDispose |= DisposeCount > 0;
     }
+
+    public void Dispose() => DisposeCount++;
 }

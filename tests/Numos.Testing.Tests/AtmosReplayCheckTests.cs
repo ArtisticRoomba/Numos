@@ -1,9 +1,7 @@
 using Numos.API;
-using Numos.API.Dangerous;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.Testing.Tests;
 
@@ -19,10 +17,12 @@ internal static class ReplayCheckData
 /// </summary>
 internal sealed partial class ExposureSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public float Rate = 0.25f;
-    [NumosSerialize] private int _calls;
-
-    [NumosIgnore] private readonly List<ushort> _hot = [];
+    [NumosIgnore]
+    private readonly List<ushort> _hot = [];
+    [NumosSerialize]
+    public float Rate = 0.25f;
+    [NumosSerialize]
+    private int _calls;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -65,7 +65,8 @@ internal sealed partial class ExposureSolver : IAtmosWorldSolver
 /// </summary>
 internal sealed partial class ForgetfulSolver : IAtmosWorldSolver
 {
-    [NumosIgnore] private float _carry;
+    [NumosIgnore]
+    private float _carry;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -104,7 +105,8 @@ internal sealed partial class StaticReadingSolver : IAtmosWorldSolver
 /// </summary>
 internal sealed partial class EditingSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] private int _calls;
+    [NumosSerialize]
+    private int _calls;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -112,22 +114,25 @@ internal sealed partial class EditingSolver : IAtmosWorldSolver
         foreach (var simulation in context.Simulations)
         {
             var chunks = context.Chunks(simulation);
-            Parallel.For(0, chunks.Count, index =>
-            {
-                var chunk = chunks[index];
-                var voxel = (ushort)(_calls % chunk.VoxelCount);
-                if (chunk.Pressure[voxel] <= 0f)
-                    return;
+            Parallel.For(
+                0,
+                chunks.Count,
+                index =>
+                {
+                    var chunk = chunks[index];
+                    var voxel = (ushort)(_calls % chunk.VoxelCount);
+                    if (chunk.Pressure[voxel] <= 0f)
+                        return;
 
-                AtmosChunkWriter writer = chunk.BeginWrite([1]);
-                var heat = new double[chunk.VoxelCount];
-                heat[voxel] = 0.5 * chunk.HeatCapacity[voxel];
-                writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
-                if (_calls % 7 == 0)
-                    writer.ApplyVoxel(voxel, 1, 0.02f, 0d);
+                    AtmosChunkWriter writer = chunk.BeginWrite([1]);
+                    var heat = new double[chunk.VoxelCount];
+                    heat[voxel] = 0.5 * chunk.HeatCapacity[voxel];
+                    writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
+                    if (_calls % 7 == 0)
+                        writer.ApplyVoxel(voxel, 1, 0.02f, 0d);
 
-                writer.Complete();
-            });
+                    writer.Complete();
+                });
         }
     }
 }
@@ -137,35 +142,39 @@ internal sealed partial class EditingSolver : IAtmosWorldSolver
 /// </summary>
 internal sealed partial class RandomHeatingSolver : IAtmosWorldSolver
 {
-    [NumosSerialize] public float Chance = 0.3f;
+    [NumosSerialize]
+    public float Chance = 0.3f;
 
     public void Solve(AtmosWorldSolverContext context)
     {
         foreach (var simulation in context.Simulations)
         {
             var chunks = context.Chunks(simulation);
-            Parallel.For(0, chunks.Count, index =>
-            {
-                var chunk = chunks[index];
-                var heat = new double[chunk.VoxelCount];
-                bool any = false;
-                for (int voxel = 0; voxel < chunk.VoxelCount; voxel++)
+            Parallel.For(
+                0,
+                chunks.Count,
+                index =>
                 {
-                    var random = context.Random((ulong)(index * chunk.VoxelCount + voxel));
-                    if (chunk.Pressure[voxel] > 0f && random.NextBoolean(Chance))
+                    var chunk = chunks[index];
+                    var heat = new double[chunk.VoxelCount];
+                    bool any = false;
+                    for (int voxel = 0; voxel < chunk.VoxelCount; voxel++)
                     {
-                        heat[voxel] = random.NextSingle() * (double)chunk.HeatCapacity[voxel];
-                        any = true;
+                        var random = context.Random((ulong)(index * chunk.VoxelCount + voxel));
+                        if (chunk.Pressure[voxel] > 0f && random.NextBoolean(Chance))
+                        {
+                            heat[voxel] = random.NextSingle() * (double)chunk.HeatCapacity[voxel];
+                            any = true;
+                        }
                     }
-                }
 
-                if (!any)
-                    return;
+                    if (!any)
+                        return;
 
-                AtmosChunkWriter writer = chunk.BeginWrite([]);
-                writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
-                writer.Complete();
-            });
+                    AtmosChunkWriter writer = chunk.BeginWrite([]);
+                    writer.ApplyHeat(0, chunk.ActiveAirIndices.Length, heat);
+                    writer.Complete();
+                });
         }
     }
 }
@@ -179,7 +188,8 @@ internal sealed partial class SortedQueueSolver : IAtmosWorldSolver
     [NumosSerialize]
     private readonly SortedSet<int> _queue = new(Comparer<int>.Create(static (left, right) => right.CompareTo(left)));
 
-    [NumosSerialize] private int _calls;
+    [NumosSerialize]
+    private int _calls;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -217,7 +227,8 @@ internal sealed partial class RollbackThrowingSolver(AtmosWorld world) : IAtmosW
 {
     public const long HeadTick = 20;
 
-    [NumosIgnore] private readonly AtmosWorld _world = world;
+    [NumosIgnore]
+    private readonly AtmosWorld _world = world;
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -377,6 +388,7 @@ public sealed class AtmosReplayCheckTests
             Assert.That(
                 result.Failures.Select(static failure => failure.Check),
                 Is.EqualTo(new[] { AtmosReplayCheckKind.RecordReplay, AtmosReplayCheckKind.SyncTest }));
+
             Assert.That(replay.Position.Tick, Is.EqualTo(1UL));
             Assert.That(sync.Position.Tick, Is.EqualTo(1UL));
             Assert.That(replay.Differences, Is.Not.Empty);
@@ -434,6 +446,7 @@ public sealed class AtmosReplayCheckTests
             Assert.That(
                 result.Failures.Select(static failure => failure.Check),
                 Is.EqualTo(new[] { AtmosReplayCheckKind.SaveLoad, AtmosReplayCheckKind.SecondWorld }));
+
             Assert.That(second.Position.Tick, Is.EqualTo(1UL));
             Assert.That(second.Differences, Is.Not.Empty);
             Assert.That(second.Differences[0].Path, Does.StartWith(FedChunkPath));
@@ -594,6 +607,7 @@ public sealed class AtmosReplayCheckTests
                         SolverWrites.AddMoles(chunk, 0, chunk.GetColumnGasId(0), calls * 0.001f);
                 }
             });
+
         return world;
     }
 

@@ -70,7 +70,7 @@ public sealed class LegacyFaceFactorTests
     public void PermeabilityOneEverywhere_MatchesNoFieldBitForBit()
     {
         using var plain = CreateGradientWorld(out _, out _);
-        using var written = CreateGradientWorld(out AtmosSimulation simulation, out AtmosChunkHandle chunk);
+        using var written = CreateGradientWorld(out var simulation, out var chunk);
         for (ushort voxel = 0; voxel < 4 * 4 * 4; voxel++)
             simulation.SetVoxelPermeability(chunk, voxel, VoxelPermeability.Open);
 
@@ -88,11 +88,10 @@ public sealed class LegacyFaceFactorTests
     [Test]
     public void TheRestrictedPathAtFactorOne_MatchesTheOpenPathBitForBit()
     {
-        using var open = CreateGradientWorld(out AtmosSimulation openSimulation, out AtmosChunkHandle openChunk);
-        using var restricted = CreateGradientWorld(
-            out AtmosSimulation restrictedSimulation, out AtmosChunkHandle restrictedChunk);
+        using var open = CreateGradientWorld(out var openSimulation, out var openChunk);
+        using var restricted = CreateGradientWorld(out var restrictedSimulation, out var restrictedChunk);
 
-        foreach ((AtmosSimulation simulation, AtmosChunkHandle chunk) in new[]
+        foreach (var (simulation, chunk) in new[]
                  {
                      (openSimulation, openChunk), (restrictedSimulation, restrictedChunk)
                  })
@@ -107,8 +106,8 @@ public sealed class LegacyFaceFactorTests
         open.Tick(4 * GasInterval);
         restricted.Tick(4 * GasInterval);
 
-        AtmosChunkSnapshot expected = openSimulation.GetChunkSnapshot(openChunk);
-        AtmosChunkSnapshot actual = restrictedSimulation.GetChunkSnapshot(restrictedChunk);
+        var expected = openSimulation.GetChunkSnapshot(openChunk);
+        var actual = restrictedSimulation.GetChunkSnapshot(restrictedChunk);
         Assert.Multiple(() =>
         {
             Assert.That(Bits(actual.Temperature), Is.EqualTo(Bits(expected.Temperature)));
@@ -125,8 +124,8 @@ public sealed class LegacyFaceFactorTests
     [TestCase(true)]
     public void AHalfPermeableVoxel_SlowsEqualization(bool acrossChunks)
     {
-        float open = MovedIntoLowVoxel(acrossChunks, permeabilityOnHigh: null);
-        float restricted = MovedIntoLowVoxel(acrossChunks, permeabilityOnHigh: false);
+        float open = MovedIntoLowVoxel(acrossChunks, null);
+        float restricted = MovedIntoLowVoxel(acrossChunks, false);
         Assert.Multiple(() =>
         {
             Assert.That(restricted, Is.Positive);
@@ -142,8 +141,8 @@ public sealed class LegacyFaceFactorTests
     [TestCase(true)]
     public void TheFaceFactor_IsTheSameFromEitherSide(bool acrossChunks)
     {
-        float onLow = MovedIntoLowVoxel(acrossChunks, permeabilityOnHigh: false);
-        float onHigh = MovedIntoLowVoxel(acrossChunks, permeabilityOnHigh: true);
+        float onLow = MovedIntoLowVoxel(acrossChunks, false);
+        float onHigh = MovedIntoLowVoxel(acrossChunks, true);
         Assert.That(BitConverter.SingleToInt32Bits(onHigh), Is.EqualTo(BitConverter.SingleToInt32Bits(onLow)));
     }
 
@@ -174,7 +173,7 @@ public sealed class LegacyFaceFactorTests
     public void RestrictedFaces_ConserveMolesAndEnergy()
     {
         using var world = CreateLegacyWorld(HeliumMolarMass, CarbonDioxideMolarMass);
-        AtmosSimulation simulation = world.CreateSimulation(4, 4, 2);
+        var simulation = world.CreateSimulation(4, 4, 2);
         AtmosChunkHandle[] chunks =
         [
             simulation.CreateAndRegisterChunk(new Int3(0, 0, 0)),
@@ -183,7 +182,7 @@ public sealed class LegacyFaceFactorTests
 
         for (int index = 0; index < chunks.Length; index++)
         {
-            AtmosChunkHandle chunk = chunks[index];
+            var chunk = chunks[index];
             simulation.SetChunkClassification(chunk, new VoxelClassification(1));
             for (int z = 0; z < 2; z++)
             for (int y = 0; y < 4; y++)
@@ -220,8 +219,7 @@ public sealed class LegacyFaceFactorTests
     {
         float open = MovedThroughLink(source => { });
         float half = MovedThroughLink(source => source.Simulation.SetVoxelPermeability(source.Chunk, 0, 0.5f));
-        float masked = MovedThroughLink(
-            source => source.Simulation.SetVoxelBlockedFaces(source.Chunk, 0, VoxelFaces.All));
+        float masked = MovedThroughLink(source => source.Simulation.SetVoxelBlockedFaces(source.Chunk, 0, VoxelFaces.All));
         Assert.Multiple(() =>
         {
             Assert.That(half / open, Is.EqualTo(VoxelPermeability.FaceFactor(0.5f, 1f)).Within(1e-4f));
@@ -248,8 +246,7 @@ public sealed class LegacyFaceFactorTests
         var world = new AtmosWorld(config, NumosLayouts.Legacy, TickRate);
         foreach (var step in world.Solvers.Steps)
         {
-            world.Solvers.SetEnabled(
-                step.Name, step.Name is NumosStages.Advection or NumosStages.BoundaryFlow);
+            world.Solvers.SetEnabled(step.Name, step.Name is NumosStages.Advection or NumosStages.BoundaryFlow);
         }
 
         return world;
@@ -261,7 +258,7 @@ public sealed class LegacyFaceFactorTests
     /// </summary>
     private static AtmosWorld CreateGradientWorld(out AtmosSimulation simulation, out AtmosChunkHandle chunk)
     {
-        AtmosWorld world = CreateLegacyWorld(HeliumMolarMass, CarbonDioxideMolarMass);
+        var world = CreateLegacyWorld(HeliumMolarMass, CarbonDioxideMolarMass);
         simulation = world.CreateSimulation(4, 4, 4);
         chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(1));
@@ -288,9 +285,9 @@ public sealed class LegacyFaceFactorTests
     private static float MovedIntoLowVoxel(bool acrossChunks, bool? permeabilityOnHigh)
     {
         using var world = CreateLegacyWorld(0.029f, 0.029f);
-        AtmosSimulation simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
-        AtmosChunkHandle high = simulation.CreateAndRegisterChunk(default);
-        AtmosChunkHandle low = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : high;
+        var simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
+        var high = simulation.CreateAndRegisterChunk(default);
+        var low = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : high;
         ushort highVoxel = 0;
         ushort lowVoxel = acrossChunks ? (ushort)0 : (ushort)1;
         simulation.SetChunkClassification(high, new VoxelClassification(1));
@@ -314,9 +311,9 @@ public sealed class LegacyFaceFactorTests
     private static (float Light, float Heavy) MovedPerGas(bool acrossChunks, float permeability)
     {
         using var world = CreateLegacyWorld(HeliumMolarMass, CarbonDioxideMolarMass);
-        AtmosSimulation simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
-        AtmosChunkHandle high = simulation.CreateAndRegisterChunk(default);
-        AtmosChunkHandle low = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : high;
+        var simulation = world.CreateSimulation(acrossChunks ? 1 : 2, 1, 1);
+        var high = simulation.CreateAndRegisterChunk(default);
+        var low = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : high;
         ushort highVoxel = 0;
         ushort lowVoxel = acrossChunks ? (ushort)0 : (ushort)1;
         simulation.SetChunkClassification(high, new VoxelClassification(1));
@@ -331,7 +328,7 @@ public sealed class LegacyFaceFactorTests
 
         world.Tick(GasInterval);
 
-        AtmosChunkSnapshot snapshot = simulation.GetChunkSnapshot(low);
+        var snapshot = simulation.GetChunkSnapshot(low);
         return (Moles(snapshot, Light)[lowVoxel] - 1f, Moles(snapshot, Heavy)[lowVoxel] - 1f);
     }
 
@@ -346,15 +343,14 @@ public sealed class LegacyFaceFactorTests
             world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.ExplicitGasTransport);
 
         world.Solvers.SetInterval(NumosStages.ExplicitGasTransport, 1);
-        AtmosSimulation simulation = world.CreateSimulation(4, 4, 4);
-        AtmosChunkHandle source = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
-        AtmosChunkHandle target = simulation.CreateAndRegisterChunk(new Int3(3, 0, 0));
+        var simulation = world.CreateSimulation(4, 4, 4);
+        var source = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
+        var target = simulation.CreateAndRegisterChunk(new Int3(3, 0, 0));
         simulation.SetChunkClassification(source, new VoxelClassification(1));
         simulation.SetChunkClassification(target, new VoxelClassification(1));
         simulation.AddGasToVoxel(source, 0, Light, 40f, 293f);
         simulation.AddGasToVoxel(target, 0, Light, 20f, 293f);
-        world.CreatePortal(
-            simulation.GetCellRef(source, 0), simulation.GetCellRef(target, 0), ExplicitLinkFlags.GasTransport);
+        world.CreatePortal(simulation.GetCellRef(source, 0), simulation.GetCellRef(target, 0), ExplicitLinkFlags.GasTransport);
 
         editSource((simulation, source));
 
@@ -369,9 +365,9 @@ public sealed class LegacyFaceFactorTests
         double light = 0d;
         double heavy = 0d;
         double energy = 0d;
-        foreach (AtmosChunkHandle chunk in chunks)
+        foreach (var chunk in chunks)
         {
-            AtmosChunkSnapshot snapshot = simulation.GetChunkSnapshot(chunk);
+            var snapshot = simulation.GetChunkSnapshot(chunk);
             float[] lightMoles = Moles(snapshot, Light);
             float[] heavyMoles = Moles(snapshot, Heavy);
             for (int voxel = 0; voxel < lightMoles.Length; voxel++)

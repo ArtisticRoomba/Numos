@@ -16,15 +16,15 @@ namespace Numos.Solvers.Tests.Euler;
 [NonParallelizable]
 public sealed class EulerGasVolumeTests
 {
-    private const int Size = 4;
-    private const float Temperature = 293f;
-    private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
-
     [TearDown]
     public void RestoreSwitches()
     {
         EulerFlowSolver.SkipStaticChunks = true;
     }
+
+    private const int Size = 4;
+    private const float Temperature = 293f;
+    private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
 
     /// <summary>
     ///     Half the gas volume with half the moles has the room's pressure bit for bit and the room's concentration,
@@ -82,7 +82,9 @@ public sealed class EulerGasVolumeTests
         simulation.Tick();
 
         AtmosChunkSnapshot after = simulation.GetChunkSnapshot(chunk);
-        TestContext.Out.WriteLine($"p[7..9] = {after.TotalPressure[7]:F1} {after.TotalPressure[8]:F1} {after.TotalPressure[9]:F1}, {simulation.GetLastFlowDiagnostics()}");
+        TestContext.Out.WriteLine(
+            $"p[7..9] = {after.TotalPressure[7]:F1} {after.TotalPressure[8]:F1} {after.TotalPressure[9]:F1}, {simulation.GetLastFlowDiagnostics()}");
+
         Assert.Multiple(() =>
         {
             Assert.That(simulation.GetLastFlowDiagnostics().Substeps, Is.GreaterThan(0));
@@ -102,8 +104,7 @@ public sealed class EulerGasVolumeTests
     public void SqueezeAndResetInsideOneInterval_LeaveTheStateAndMomentum()
     {
         var config = SimTestHelpers.CreateEulerConfig();
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Size, Size, Size, out var chunk, tickRate: 960);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Size, Size, Size, out var chunk, tickRate: 960);
         int interval = simulation.World.Solvers.Steps.Single(static step => step.Name == NumosStages.EulerFlow).Interval;
         Assert.That(interval, Is.GreaterThan(3), "the default schedule at 960 Hz");
 
@@ -129,9 +130,18 @@ public sealed class EulerGasVolumeTests
             {
                 Assert.That(
                     SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, index),
-                    Is.EqualTo(SimTestHelpers.Moles(before, SimTestHelpers.EulerAirGasId, index)), $"moles at {index}");
-                Assert.That(after.Temperature[index], Is.EqualTo(before.Temperature[index]).Within(1e-5).Percent, $"temperature at {index}");
-                Assert.That(after.TotalPressure[index], Is.EqualTo(before.TotalPressure[index]).Within(1e-5).Percent, $"pressure at {index}");
+                    Is.EqualTo(SimTestHelpers.Moles(before, SimTestHelpers.EulerAirGasId, index)),
+                    $"moles at {index}");
+
+                Assert.That(
+                    after.Temperature[index],
+                    Is.EqualTo(before.Temperature[index]).Within(1e-5).Percent,
+                    $"temperature at {index}");
+
+                Assert.That(
+                    after.TotalPressure[index],
+                    Is.EqualTo(before.TotalPressure[index]).Within(1e-5).Percent,
+                    $"pressure at {index}");
             }
         });
     }
@@ -166,6 +176,7 @@ public sealed class EulerGasVolumeTests
                 displacedFlow.MaxCourantNumber,
                 Is.LessThanOrEqualTo(1.05f * openFlow.MaxCourantNumber),
                 "Courant number");
+
             Assert.That(displacedFlow.NonFiniteCellCount, Is.Zero);
             Assert.That(displacedFlow.NegativeMolesCount, Is.Zero);
             Assert.That(displacedFlow.NegativeInternalEnergyCount, Is.Zero);
@@ -173,10 +184,8 @@ public sealed class EulerGasVolumeTests
             {
                 float moles = SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, x);
                 Assert.That(float.IsFinite(moles) && moles >= 0f, Is.True, $"moles at {x}: {moles}");
-                Assert.That(
-                    float.IsFinite(after.TotalPressure[x]) && after.TotalPressure[x] >= 0f, Is.True, $"pressure at {x}");
-                Assert.That(
-                    float.IsFinite(after.Temperature[x]) && after.Temperature[x] >= 0f, Is.True, $"temperature at {x}");
+                Assert.That(float.IsFinite(after.TotalPressure[x]) && after.TotalPressure[x] >= 0f, Is.True, $"pressure at {x}");
+                Assert.That(float.IsFinite(after.Temperature[x]) && after.Temperature[x] >= 0f, Is.True, $"temperature at {x}");
             }
         });
     }
@@ -279,7 +288,8 @@ public sealed class EulerGasVolumeTests
             Assert.That(SimTestHelpers.TotalMoles(after), Is.GreaterThan(targetMoles + 0.01d), "gas crosses the face");
             Assert.That(
                 SimTestHelpers.TotalMoles(simulation.GetChunkSnapshot(source), after),
-                Is.EqualTo(totalMoles).Within(1e-4).Percent, "moles");
+                Is.EqualTo(totalMoles).Within(1e-4).Percent,
+                "moles");
         });
     }
 
@@ -348,8 +358,7 @@ public sealed class EulerGasVolumeTests
         const int depth = 4;
         const float share = 0.75f;
         var config = SimTestHelpers.CreateEulerConfig();
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, width, height, depth, out var chunk, tickRate: 960);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, height, depth, out var chunk, tickRate: 960);
         Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), width, height, depth);
         int[] rows = [1, 2];
         foreach (int y in rows)
@@ -373,10 +382,10 @@ public sealed class EulerGasVolumeTests
                 AtmosChunkSnapshot now = simulation.GetChunkSnapshot(chunk);
                 for (int index = 0; index < now.Temperature.Length; index++)
                 {
-                    largestTemperatureChange = MathF.Max(
-                        largestTemperatureChange, MathF.Abs(now.Temperature[index] - Temperature));
+                    largestTemperatureChange = MathF.Max(largestTemperatureChange, MathF.Abs(now.Temperature[index] - Temperature));
                     largestPressureChange = MathF.Max(
-                        largestPressureChange, MathF.Abs(now.TotalPressure[index] - start.TotalPressure[0]));
+                        largestPressureChange,
+                        MathF.Abs(now.TotalPressure[index] - start.TotalPressure[0]));
                 }
             }
         }

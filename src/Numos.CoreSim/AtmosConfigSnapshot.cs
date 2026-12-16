@@ -60,7 +60,7 @@ public sealed class AtmosConfigSnapshot
                 : AtmosConfigDefaults.ReferenceMolarMass,
             MinimumGasVolumeFraction = ValidateMinimumGasVolumeFraction(source.MinimumGasVolumeFraction),
             // Every seed is valid.
-            RandomSeed = source.RandomSeed,
+            RandomSeed = source.RandomSeed
         };
 
         var gasRegistry = new GasRegistry(source.GasRegistry);
@@ -205,14 +205,14 @@ public sealed class AtmosConfigSnapshot
     {
         while (true)
         {
-            UniformGasVolumes? current = Volatile.Read(ref _uniformGasVolumes);
+            var current = Volatile.Read(ref _uniformGasVolumes);
             if (current != null && current.GasVolumes.Length >= voxelCount)
                 return current;
 
             // The snapshot keeps the longest arrays, so simulations with different chunk sizes share them.
             int length = Math.Max(voxelCount, current?.GasVolumes.Length ?? 0);
-            var gasVolumes = new CubicMetre[length];
-            var pressurePerMoleKelvin = new PascalPerMoleKelvin[length];
+            CubicMetre[] gasVolumes = new CubicMetre[length];
+            PascalPerMoleKelvin[] pressurePerMoleKelvin = new PascalPerMoleKelvin[length];
             Array.Fill(gasVolumes, VoxelVolume);
             Array.Fill(pressurePerMoleKelvin, PressurePerMoleKelvin);
             var built = new UniformGasVolumes(gasVolumes, pressurePerMoleKelvin);
@@ -433,9 +433,9 @@ public sealed class AtmosConfigSnapshot
         var holders = new SortedDictionary<string, List<(int GasId, GasComponentEntry Entry)>>(StringComparer.Ordinal);
         for (int gasId = 0; gasId < gases.Count; gasId++)
         {
-            foreach (GasComponentEntry entry in gases.GetComponents(gasId))
+            foreach (var entry in gases.GetComponents(gasId))
             {
-                if (!holders.TryGetValue(entry.Key, out var list))
+                if (!holders.TryGetValue(entry.Key, out List<(int GasId, GasComponentEntry Entry)>? list))
                     holders.Add(entry.Key, list = []);
 
                 list.Add((gasId, entry));
@@ -443,7 +443,7 @@ public sealed class AtmosConfigSnapshot
         }
 
         var columns = new Dictionary<string, object>(holders.Count, StringComparer.Ordinal);
-        foreach ((string key, var list) in holders)
+        foreach ((string key, List<(int GasId, GasComponentEntry Entry)> list) in holders)
             columns.Add(key, list[0].Entry.BuildColumn(gases.Count, list));
 
         return columns;

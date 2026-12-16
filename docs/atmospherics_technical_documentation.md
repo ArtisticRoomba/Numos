@@ -85,10 +85,10 @@ graph TD
 
 Numos exposes two package-level integration surfaces:
 
-| Package | Intended use | Compatibility                        | State access                                      |
-|---------|--------------|--------------------------------------|---------------------------------------------------|
-| `Numos.API` | Normal engine and game integration | Supported public contract            | Handles, validated operations, detached snapshots |
-| `Numos.API.Dangerous` | Host code that seeds chunk fields outside the recording | No compatibility guarantee (for now) | Live, unrecorded chunk-field arrays |
+| Package               | Intended use                                            | Compatibility                        | State access                                      |
+|-----------------------|---------------------------------------------------------|--------------------------------------|---------------------------------------------------|
+| `Numos.API`           | Normal engine and game integration                      | Supported public contract            | Handles, validated operations, detached snapshots |
+| `Numos.API.Dangerous` | Host code that seeds chunk fields outside the recording | No compatibility guarantee (for now) | Live, unrecorded chunk-field arrays               |
 
 Validated mutations keep pressure and heat-capacity caches, active-voxel indices, sleep state, and observable
 revisions coherent. Solvers get the same guarantee. A solver cannot write gas or temperature storage directly, so no
@@ -128,17 +128,17 @@ z = index / (Width * Height)
 
 Each chunk stores:
 
-| Array               | Type                        | Description                                                                                               |
-|---------------------|-----------------------------|-----------------------------------------------------------------------------------------------------------|
-| `VoxelRoomMap`      | `FlatArray<int>`            | Classifies each voxel (see §3.3)                                                                          |
-| `BlockedFaces`      | `FlatArray<VoxelFaces>`     | Faces of each air voxel that block gas flow (see §3.4)                                                    |
-| `Permeability`      | `FlatArray<float>`          | How easily gas crosses each air voxel, relative to open air (see §3.4)                                    |
+| Array               | Type                        | Description                                                                                                |
+|---------------------|-----------------------------|------------------------------------------------------------------------------------------------------------|
+| `VoxelRoomMap`      | `FlatArray<int>`            | Classifies each voxel (see §3.3)                                                                           |
+| `BlockedFaces`      | `FlatArray<VoxelFaces>`     | Faces of each air voxel that block gas flow (see §3.4)                                                     |
+| `Permeability`      | `FlatArray<float>`          | How easily gas crosses each air voxel, relative to open air (see §3.4)                                     |
 | `TotalPressure`     | `FlatArray<Pascal>`         | Cached pressure per voxel in pascals (Pa), rewritten by the transport stage and refreshed as state changes |
-| `Temperature`       | `FlatArray<Kelvin>`         | Temperature in kelvins (K) per voxel                                                                      |
-| `TotalHeatCapacity` | `FlatArray<JoulePerKelvin>` | Cached total heat capacity per voxel, in J/K                                                              |
-| `IsVacuum`          | `FlatArray<bool>`           | Marks gasless voxels. Thermal conduction skips vacuum voxels.                                             |
-| `ActiveAirIndices`  | `ushort[]`                  | Dense list of non-solid, non-void voxel indices in an awake chunk                                         |
-| `ActiveGases`       | `GasChannel[]`              | Sparse array of gas-specific mole data (see §3.2)                                                         |
+| `Temperature`       | `FlatArray<Kelvin>`         | Temperature in kelvins (K) per voxel                                                                       |
+| `TotalHeatCapacity` | `FlatArray<JoulePerKelvin>` | Cached total heat capacity per voxel, in J/K                                                               |
+| `IsVacuum`          | `FlatArray<bool>`           | Marks gasless voxels. Thermal conduction skips vacuum voxels.                                              |
+| `ActiveAirIndices`  | `ushort[]`                  | Dense list of non-solid, non-void voxel indices in an awake chunk                                          |
+| `ActiveGases`       | `GasChannel[]`              | Sparse array of gas-specific mole data (see §3.2)                                                          |
 
 Chunks are keyed by an `Int3 GridPosition` in a `ConcurrentDictionary<Int3, AtmosChunk>` owned by the simulation's
 kernel.
@@ -314,18 +314,18 @@ arithmetic, so face data costs nothing there. A change to either field rebuilds 
 
 #### What each stage does with a face
 
-| Stage | Blocked face (`k = 0`) | Partly open face (`0 < k < 1`) |
-|---|---|---|
-| `euler-flow`, bulk flux | A wall on each side. A blocked face toward void is a wall, not a sink. | Split by area into an open part and a wall part (§5.3). The mixture crosses as one fluid through the open area `k·o·A`, where `o` is the open fraction of occupied voxels (§5.3). |
-| `euler-flow`, species diffusion | No exchange. | Each gas scales by `k_eff·o`, with `o` the open fraction of occupied voxels (§5.8). |
-| `advection`, bulk flow and diffusion | No transfer. | Bulk flow scales each gas by its `k_eff` and converts with the face volume `o·V` (§6.1). Diffusion scales by `k_eff·o` (§5.8). The limiter uses `k_eff(k, f_max)` (§6.2). |
-| `boundary-flow` | The face is skipped. | Bulk flow scales each gas by its `k_eff` and converts with the face volume `o·V` (§6.1). Diffusion scales by `k_eff·o` (§6.5). |
-| `explicit-gas-transport` | Masks do not apply to a link. | The request scales by the face factor of the endpoints' `φ` (§11.1). |
-| `thermodynamics`, `thermal-boundary` | No conduction. | Full conduction. |
-| `explicit-thermal-transport` | Masks do not apply to a link. | Full conduction. |
-| `vacuum-cleanup` | The neighbour does not count. | The neighbour counts as across an open face. |
-| Sleep score and heat wake, both models | The face is not scored. | The face is scored as open. |
-| Flame spread in `gas-reactions` | The flame does not cross. | The flame crosses. |
+| Stage                                  | Blocked face (`k = 0`)                                                 | Partly open face (`0 < k < 1`)                                                                                                                                                    |
+|----------------------------------------|------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `euler-flow`, bulk flux                | A wall on each side. A blocked face toward void is a wall, not a sink. | Split by area into an open part and a wall part (§5.3). The mixture crosses as one fluid through the open area `k·o·A`, where `o` is the open fraction of occupied voxels (§5.3). |
+| `euler-flow`, species diffusion        | No exchange.                                                           | Each gas scales by `k_eff·o`, with `o` the open fraction of occupied voxels (§5.8).                                                                                               |
+| `advection`, bulk flow and diffusion   | No transfer.                                                           | Bulk flow scales each gas by its `k_eff` and converts with the face volume `o·V` (§6.1). Diffusion scales by `k_eff·o` (§5.8). The limiter uses `k_eff(k, f_max)` (§6.2).         |
+| `boundary-flow`                        | The face is skipped.                                                   | Bulk flow scales each gas by its `k_eff` and converts with the face volume `o·V` (§6.1). Diffusion scales by `k_eff·o` (§6.5).                                                    |
+| `explicit-gas-transport`               | Masks do not apply to a link.                                          | The request scales by the face factor of the endpoints' `φ` (§11.1).                                                                                                              |
+| `thermodynamics`, `thermal-boundary`   | No conduction.                                                         | Full conduction.                                                                                                                                                                  |
+| `explicit-thermal-transport`           | Masks do not apply to a link.                                          | Full conduction.                                                                                                                                                                  |
+| `vacuum-cleanup`                       | The neighbour does not count.                                          | The neighbour counts as across an open face.                                                                                                                                      |
+| Sleep score and heat wake, both models | The face is not scored.                                                | The face is scored as open.                                                                                                                                                       |
+| Flame spread in `gas-reactions`        | The flame does not cross.                                              | The flame crosses.                                                                                                                                                                |
 
 Permeability scales gas only. Conduction uses a heat-capacity-bounded relaxation (§7.2), not an area flux, so a partly
 open face conducts the full amount and a blocked face conducts nothing.
@@ -363,7 +363,7 @@ A `GasProperties` struct defines each gas species. It holds the data that the en
 | `Name`                              | `string` | Display name, and the key application code uses to address the gas                                                                                                                                                                                  |
 | `MolarHeatCapacityAtConstantVolume` | `float`  | Molar `C_v` in J/(mol·K). Controls sensible internal energy during injection, gas flow, thermal diffusion, and condensation. Missing registry entries and non-finite or nonpositive values fall back to `DefaultMolarHeatCapacityAtConstantVolume`. |
 | `LiquidId`                          | `int`    | Reserved integration ID. The built-in solver does not create liquid state or emit a condensation event.                                                                                                                                             |
-| `MolarMass`                         | `float`  | Molar mass in kg/mol, used to convert moles to mass for density, momentum, and sound speed. Zero, negative, and non-finite values mean unknown and normalize to zero. Such a gas weighs `ReferenceMolarMass`.                                        |
+| `MolarMass`                         | `float`  | Molar mass in kg/mol, used to convert moles to mass for density, momentum, and sound speed. Zero, negative, and non-finite values mean unknown and normalize to zero. Such a gas weighs `ReferenceMolarMass`.                                       |
 
 Data that only the Numos stages read lives in two gas components from `Numos.Solvers` (see "Attach your own data to
 a gas" in [using.md](using.md)). A gas without one of these components behaves as if each field of that component were
@@ -372,9 +372,9 @@ Numos stores the values as given, and each stage applies the rules below when it
 
 `GasTransportProperties` (key `numos/gas/transport`):
 
-| Field                  | Type    | Purpose                                                                                                                                       |
-|------------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------|
-| `DiffusionCoefficient` | `float` | Effective species diffusivity `D_g` in m²/s (§5.8). Negative values clamp to zero. Non-finite values disable diffusion for the species.     |
+| Field                  | Type    | Purpose                                                                                                                                             |
+|------------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `DiffusionCoefficient` | `float` | Effective species diffusivity `D_g` in m²/s (§5.8). Negative values clamp to zero. Non-finite values disable diffusion for the species.             |
 | `ThermalConductivity`  | `float` | Reference thermal conductivity at 300 K in W/(m·K), read by the reaction stage. Non-finite and nonpositive values use `DefaultThermalConductivity`. |
 
 `GasPhaseChange` (key `numos/gas/phase-change`):
@@ -390,23 +390,24 @@ The registry is a `GasRegistry` list indexed by gas ID. Zero is a valid gas ID.
 ### 3.6 Configuration and the per-tick snapshot
 
 Tunable parameters live on an editable `AtmosConfig`. Construction and `SetAtmosConfig(...)` capture an immutable
-`AtmosConfigSnapshot`. Later edits to the builder do not change the simulation until they are applied again. A change to the voxel volume, the temperature fallback, or a gas's heat capacity rebuilds the pressure and heat
+`AtmosConfigSnapshot`. Later edits to the builder do not change the simulation until they are applied again. A change to
+the voxel volume, the temperature fallback, or a gas's heat capacity rebuilds the pressure and heat
 capacity caches. This covers every chunk that holds gas and every pooled `GasMixture`. The caches then match the new
 configuration before the next stage reads them.
 
 Solver-owned settings, such as gas reactions, go in `AtmosConfig.SolverConfigurations` rather than new top-level
 fields.
 
-| Parameter                                  | Default | Description                                                                                                                                                                                                                                              |
-|--------------------------------------------|---------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `GlobalTemperature`                        | 293.15  | Reference temperature (K) in the species-diffusion environment factor (§5.8). Non-finite or nonpositive values normalize to 293.15 K.                                                                                                                    |
-| `DefaultTemperatureFallback`               | 293.15  | Effective temperature (K) used for pressure and sensible energy when a gas-bearing voxel stores a non-finite or nonpositive temperature. Invalid values normalize to 293.15 K.                                                                           |
-| `DefaultMolarHeatCapacityAtConstantVolume` | `5R/2`  | Ideal-diatomic molar `C_v` in J/(mol·K), used for missing registry entries and non-finite or nonpositive gas heat capacities. A non-finite or nonpositive fallback value is normalized to the same value.                                                |
-| `VoxelVolume`                              | 1       | Physical volume represented by each voxel (m³). Its cube root is the voxel edge length `Δx` used by diffusion and by the Euler stage's face area and substep length. Invalid values normalize to 1 m³.                                                                                                              |
+| Parameter                                  | Default | Description                                                                                                                                                                                                  |
+|--------------------------------------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `GlobalTemperature`                        | 293.15  | Reference temperature (K) in the species-diffusion environment factor (§5.8). Non-finite or nonpositive values normalize to 293.15 K.                                                                        |
+| `DefaultTemperatureFallback`               | 293.15  | Effective temperature (K) used for pressure and sensible energy when a gas-bearing voxel stores a non-finite or nonpositive temperature. Invalid values normalize to 293.15 K.                               |
+| `DefaultMolarHeatCapacityAtConstantVolume` | `5R/2`  | Ideal-diatomic molar `C_v` in J/(mol·K), used for missing registry entries and non-finite or nonpositive gas heat capacities. A non-finite or nonpositive fallback value is normalized to the same value.    |
+| `VoxelVolume`                              | 1       | Physical volume represented by each voxel (m³). Its cube root is the voxel edge length `Δx` used by diffusion and by the Euler stage's face area and substep length. Invalid values normalize to 1 m³.       |
 | `SaturationReferencePressure`              | 101325  | Pressure (Pa) at which per-gas data such as each `GasPhaseChange.BoilingPoint` applies, and the reference pressure in the diffusion environment factor. Invalid values normalize to one standard atmosphere. |
-| `ReferenceMolarMass`                       | 0.02897 | Molar mass (kg/mol) assumed for gases whose `MolarMass` is unset. Defaults to dry air. Non-finite or nonpositive values normalize to it.                                                                                                                 |
-| `MinimumGasVolumeFraction`                 | 0.1     | Smallest gas volume that an occupied-volume write can leave in a voxel, as a fraction of `VoxelVolume`. Non-finite or nonpositive values normalize to 0.1, and values above 1 normalize to 1. |
-| `RandomSeed`                               | 0       | Seed of `AtmosWorldSolverContext.Random`, an unsigned 64-bit integer. Every value is valid. The built-in solvers draw no random numbers, so only custom stages see it.                                                                                   |
+| `ReferenceMolarMass`                       | 0.02897 | Molar mass (kg/mol) assumed for gases whose `MolarMass` is unset. Defaults to dry air. Non-finite or nonpositive values normalize to it.                                                                     |
+| `MinimumGasVolumeFraction`                 | 0.1     | Smallest gas volume that an occupied-volume write can leave in a voxel, as a fraction of `VoxelVolume`. Non-finite or nonpositive values normalize to 0.1, and values above 1 normalize to 1.                |
+| `RandomSeed`                               | 0       | Seed of `AtmosWorldSolverContext.Random`, an unsigned 64-bit integer. Every value is valid. The built-in solvers draw no random numbers, so only custom stages see it.                                       |
 
 Each `SolverConfigurations` entry below is normalized at capture, checkpointed, hashed, and saved in `.numos` archives.
 A stage runs with the `Default` of the entry type when the entry is missing.
@@ -414,14 +415,14 @@ A stage runs with the `Default` of the entry type when the entry is missing.
 **Gas transport settings.** The stages that move gas (`euler-flow`, `advection`, `boundary-flow`,
 `explicit-gas-transport`, and `vacuum-cleanup`) share a `GasTransportConfig` entry (key `numos/gas-transport`).
 
-| Setting                       | Default | What it does                                                                                                                                                                                                                                             |
-|-------------------------------|---------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Setting                       | Default | What it does                                                                                                                                                                                                                                                       |
+|-------------------------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `SleepDelay`                  | 5 s     | Simulated time below `SleepEpsilon` before a chunk goes to sleep. The stages convert it to ticks with the tick rate, so the delay in seconds does not change with the rate. Positive infinity means chunks never sleep. NaN and negative values normalize to zero. |
-| `SleepEpsilon`                | 3.5     | Maximum relative pressure difference considered "at rest" (% of the higher neighboring pressure). Invalid or negative values normalize to zero.                                                                                                          |
-| `BulkFlowCoefficient`         | 0.125   | Legacy model and explicit links only: fraction `k` of a pressure difference requested as bulk flow per gas stage step (§6.1). Finite values are clamped to [0, 1] and the solver further caps them at 0.5. Non-finite values disable bulk flow.          |
-| `DefaultDiffusionCoefficient` | 0.02    | Diffusivity in m²/s for gas IDs without a registry entry. Negative values clamp to zero. Non-finite values disable fallback diffusion.                                                                                                                   |
-| `VacuumThreshold`             | 1 Pa    | Below this pressure, `vacuum-cleanup` zeroes a voxel's contents when every neighboring air voxel that no blocked face separates is also below the threshold. Invalid or negative values normalize to zero.                                                  |
-| `DefaultLinkAreaFraction`     | 1       | Open fraction of a voxel face assumed for a portal or dock that declares no area (§11.1). Clamped to [0, 1]. 0 closes such links to gas transport.                                                                                                       |
+| `SleepEpsilon`                | 3.5     | Maximum relative pressure difference considered "at rest" (% of the higher neighboring pressure). Invalid or negative values normalize to zero.                                                                                                                    |
+| `BulkFlowCoefficient`         | 0.125   | Legacy model and explicit links only: fraction `k` of a pressure difference requested as bulk flow per gas stage step (§6.1). Finite values are clamped to [0, 1] and the solver further caps them at 0.5. Non-finite values disable bulk flow.                    |
+| `DefaultDiffusionCoefficient` | 0.02    | Diffusivity in m²/s for gas IDs without a registry entry. Negative values clamp to zero. Non-finite values disable fallback diffusion.                                                                                                                             |
+| `VacuumThreshold`             | 1 Pa    | Below this pressure, `vacuum-cleanup` zeroes a voxel's contents when every neighboring air voxel that no blocked face separates is also below the threshold. Invalid or negative values normalize to zero.                                                         |
+| `DefaultLinkAreaFraction`     | 1       | Open fraction of a voxel face assumed for a portal or dock that declares no area (§11.1). Clamped to [0, 1]. 0 closes such links to gas transport.                                                                                                                 |
 
 **Thermal settings.** The thermal stages (`thermodynamics`, `thermal-boundary`, and `explicit-thermal-transport`)
 share a `ThermalConfig` entry (key `numos/thermal`).
@@ -434,32 +435,32 @@ share a `ThermalConfig` entry (key `numos/thermal`).
 **Gas reaction settings.** The `gas-reactions` stage keeps its flame and conductivity settings next to its reaction
 lists in a `GasReactionConfig` entry (key `numos/gas-reactions`). Its `Default` has no reactions.
 
-| Setting                      | Default      | What it does                                                                                                                                                                           |
-|------------------------------|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `FlameSpeedScale`            | 1            | Dimensionless multiplier on the speed of every flame kernel. Non-finite and negative values normalize to zero.                                                                        |
-| `MinimumFlameSpeed`          | 0.01 m/s     | Slowest flame speed that still sustains a flame. Below it a flame kernel recedes, and a voxel that burns across its whole volume stops counting as ignited. Non-finite and negative values normalize to zero. |
-| `IgnitionTransferEnabled`    | `true`       | Whether a fully ignited voxel may start a flame kernel in its face neighbors. A blocked face stops it (§3.4).                                                                          |
-| `TransferSeedFraction`       | 0.01         | Fraction of a voxel that a transferred flame kernel starts with. Non-finite and negative values normalize to zero.                                                                    |
-| `DefaultThermalConductivity` | 0.024 W/(m·K) | Thermal conductivity of a gas whose `ThermalConductivity` is not finite and positive. Non-finite and nonpositive values normalize to the default.                                      |
+| Setting                      | Default       | What it does                                                                                                                                                                                                  |
+|------------------------------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `FlameSpeedScale`            | 1             | Dimensionless multiplier on the speed of every flame kernel. Non-finite and negative values normalize to zero.                                                                                                |
+| `MinimumFlameSpeed`          | 0.01 m/s      | Slowest flame speed that still sustains a flame. Below it a flame kernel recedes, and a voxel that burns across its whole volume stops counting as ignited. Non-finite and negative values normalize to zero. |
+| `IgnitionTransferEnabled`    | `true`        | Whether a fully ignited voxel may start a flame kernel in its face neighbors. A blocked face stops it (§3.4).                                                                                                 |
+| `TransferSeedFraction`       | 0.01          | Fraction of a voxel that a transferred flame kernel starts with. Non-finite and negative values normalize to zero.                                                                                            |
+| `DefaultThermalConductivity` | 0.024 W/(m·K) | Thermal conductivity of a gas whose `ThermalConductivity` is not finite and positive. Non-finite and nonpositive values normalize to the default.                                                             |
 
 **Euler transport settings.** The `euler-flow` stage keeps its settings in an `EulerFlowConfig` entry (key
 `numos/euler-flow`). Section 5 explains the physics behind them.
 
-| Setting                   | Default   | What it does                                                                                                                                                                                                                                                                                  |
-|---------------------------|-----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `CourantNumber`           | 0.5       | Largest fraction of a voxel a signal may cross per substep (§5.5). Clamped to (0, 1]. Invalid values normalize to 0.5. |
-| `MaxSubstepsPerSecond`    | 1280      | Cap on substeps per second of gas time (§5.5). 0 removes it. Negative values normalize to 0. |
-| `SettlePeriod`            | 0.05 s    | How often the velocity floor, species diffusion, and sleep scoring run, as `max(1, round(SettlePeriod · TickRate))` ticks. At 20 Hz every call settles. NaN and negative values normalize to 0. |
-| `VelocityFloor`           | 0.005 m/s | Speed below which a voxel's momentum is zeroed on each settle pass, and its kinetic energy becomes heat (§5.7, §5.11). Without it a settled room sloshes at microscopic speeds forever and never sleeps. 0 disables it. |
-| `SleepSpeed`              | 0.5 m/s   | Speed below which motion no longer holds a chunk awake (§9). A chunk that falls asleep has its momentum stopped and turned into heat. Motion wakes a sleeping neighbour only above `max(VelocityFloor, SleepSpeed)`. 0 keeps any motion above the floor awake. Invalid values normalize to 0. |
-| `MaxVelocity`             | 5000 m/s  | Clamp on voxel speed, with a diagnostic counter. Expansion into vacuum tops out near 1700 m/s for room air, so the clamp only fires when a state has already gone wrong. Invalid values normalize to 5000 m/s.                                                                                              |
-| `WakePressureDelta`       | 50 Pa     | Pressure difference across a chunk face that activates the inactive side (§5.6). 0 wakes on any difference. |
-| `AllMachCorrection`       | off       | Scales the pressure-dissipation term of the face flux by the local Mach number. Godunov fluxes dissipate at the sound speed, which smears slow flow. The fix keeps it sharp but removes the acoustic damping sleep relies on and admits checkerboards, so it is off until a scene needs it.                 |
-| `Reconstruction`          | `FirstOrder` | How face states are built.                                                                                                                                                                                         |
-| `MomentumDamping`         | 0 /s      | Exponential decay applied to every voxel's momentum on each call of the stage, `max(0, 1 − α·Δt_call)`. A stand-in for wall friction and furniture drag so a hallway does not ring at its acoustic modes indefinitely. 0 applies none.                                                                                       |
-| `MaxSoundSpeedReduction`  | 1         | Largest factor α by which a calm group of chunks slows its sound speed to take α times fewer substeps (§5.11). 1 runs the unscaled solver. Values below 1 and non-finite values normalize to 1. Above 16 clamps to 16. |
-| `FullSpeedPressureJump`   | 500 Pa    | Pressure difference across an open face above which a group runs at full speed (§5.11). Non-finite and negative values normalize to 500 Pa. |
-| `FullSpeedVelocity`       | 2 m/s     | Gas speed above which a group runs at full speed (§5.11). Non-finite and negative values normalize to 2 m/s. |
+| Setting                  | Default      | What it does                                                                                                                                                                                                                                                                                  |
+|--------------------------|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `CourantNumber`          | 0.5          | Largest fraction of a voxel a signal may cross per substep (§5.5). Clamped to (0, 1]. Invalid values normalize to 0.5.                                                                                                                                                                        |
+| `MaxSubstepsPerSecond`   | 1280         | Cap on substeps per second of gas time (§5.5). 0 removes it. Negative values normalize to 0.                                                                                                                                                                                                  |
+| `SettlePeriod`           | 0.05 s       | How often the velocity floor, species diffusion, and sleep scoring run, as `max(1, round(SettlePeriod · TickRate))` ticks. At 20 Hz every call settles. NaN and negative values normalize to 0.                                                                                               |
+| `VelocityFloor`          | 0.005 m/s    | Speed below which a voxel's momentum is zeroed on each settle pass, and its kinetic energy becomes heat (§5.7, §5.11). Without it a settled room sloshes at microscopic speeds forever and never sleeps. 0 disables it.                                                                       |
+| `SleepSpeed`             | 0.5 m/s      | Speed below which motion no longer holds a chunk awake (§9). A chunk that falls asleep has its momentum stopped and turned into heat. Motion wakes a sleeping neighbour only above `max(VelocityFloor, SleepSpeed)`. 0 keeps any motion above the floor awake. Invalid values normalize to 0. |
+| `MaxVelocity`            | 5000 m/s     | Clamp on voxel speed, with a diagnostic counter. Expansion into vacuum tops out near 1700 m/s for room air, so the clamp only fires when a state has already gone wrong. Invalid values normalize to 5000 m/s.                                                                                |
+| `WakePressureDelta`      | 50 Pa        | Pressure difference across a chunk face that activates the inactive side (§5.6). 0 wakes on any difference.                                                                                                                                                                                   |
+| `AllMachCorrection`      | off          | Scales the pressure-dissipation term of the face flux by the local Mach number. Godunov fluxes dissipate at the sound speed, which smears slow flow. The fix keeps it sharp but removes the acoustic damping sleep relies on and admits checkerboards, so it is off until a scene needs it.   |
+| `Reconstruction`         | `FirstOrder` | How face states are built.                                                                                                                                                                                                                                                                    |
+| `MomentumDamping`        | 0 /s         | Exponential decay applied to every voxel's momentum on each call of the stage, `max(0, 1 − α·Δt_call)`. A stand-in for wall friction and furniture drag so a hallway does not ring at its acoustic modes indefinitely. 0 applies none.                                                        |
+| `MaxSoundSpeedReduction` | 1            | Largest factor α by which a calm group of chunks slows its sound speed to take α times fewer substeps (§5.11). 1 runs the unscaled solver. Values below 1 and non-finite values normalize to 1. Above 16 clamps to 16.                                                                        |
+| `FullSpeedPressureJump`  | 500 Pa       | Pressure difference across an open face above which a group runs at full speed (§5.11). Non-finite and negative values normalize to 500 Pa.                                                                                                                                                   |
+| `FullSpeedVelocity`      | 2 m/s        | Gas speed above which a group runs at full speed (§5.11). Non-finite and negative values normalize to 2 m/s.                                                                                                                                                                                  |
 
 At the start of each tick the solver captures normalized inputs from the current `AtmosConfigSnapshot`. Built-in stages
 use those values for the whole tick. Custom callbacks receive an `AtmosWorldSolverContext`. A config applied from a
@@ -681,15 +682,15 @@ tick boundary. The engine holds no stage list of its own. A new world starts wit
 which `Numos.Solvers` registers as `NumosLayouts.Euler`, or with the `AtmosSolverLayout` that the host passes. The
 default pipeline has seven stages. A host can disable, reorder, or replace each one:
 
-| Stage                        | Work performed                                                                                                             |
-|------------------------------|----------------------------------------------------------------------------------------------------------------------------|
-| `euler-flow`                 | Compressible Euler transport within and across chunks, then species diffusion (§5)                                         |
-| `vacuum-cleanup`             | Empties isolated cells below the vacuum threshold (§5.8)                                                                   |
-| `explicit-gas-transport`     | Sparse gas transport across explicit links flagged `GasTransport` (§11)                                                    |
-| `thermodynamics`             | Intra-chunk thermal diffusion and phase changes, every 100 ms (§7, §8)                                                |
+| Stage                        | Work performed                                                                                                 |
+|------------------------------|----------------------------------------------------------------------------------------------------------------|
+| `euler-flow`                 | Compressible Euler transport within and across chunks, then species diffusion (§5)                             |
+| `vacuum-cleanup`             | Empties isolated cells below the vacuum threshold (§5.8)                                                       |
+| `explicit-gas-transport`     | Sparse gas transport across explicit links flagged `GasTransport` (§11)                                        |
+| `thermodynamics`             | Intra-chunk thermal diffusion and phase changes, every 100 ms (§7, §8)                                         |
 | `explicit-thermal-transport` | Sparse thermal transport across explicit links flagged `ThermalTransport`, every 100 ms, like `thermodynamics` |
-| `thermal-boundary`           | Cartesian thermal transport across ordinary chunk boundaries (§7.3)                                                        |
-| `gas-reactions`              | Per-cell gas reactions configured through a `GasReactionConfig` in `AtmosConfig.SolverConfigurations`                      |
+| `thermal-boundary`           | Cartesian thermal transport across ordinary chunk boundaries (§7.3)                                            |
+| `gas-reactions`              | Per-cell gas reactions configured through a `GasReactionConfig` in `AtmosConfig.SolverConfigurations`          |
 
 `euler-flow` solves species, momentum, and energy per voxel with dimensionally split sweeps, an HLLC flux at every
 face, and CFL substeps (§5). Faces between chunks are ordinary faces of the sweep, so there is no separate boundary
@@ -703,10 +704,10 @@ The legacy layout (`NumosLayouts.Legacy`) installs the pressure-relaxation pipel
 in place of `euler-flow`, `boundary-flow` added after `explicit-gas-transport`, and the last four unchanged.
 `vacuum-cleanup` follows `advection`. [using.md](using.md#choosing-the-transport-model) shows how to pick a layout.
 
-| Legacy stage                 | Work performed                                                                                                             |
-|------------------------------|----------------------------------------------------------------------------------------------------------------------------|
-| `advection`                  | Intra-chunk bulk flow and species diffusion (§6.1–§6.4)                                                                    |
-| `boundary-flow`              | Cartesian gas transport across ordinary chunk boundaries (§6.5)                                                            |
+| Legacy stage    | Work performed                                                  |
+|-----------------|-----------------------------------------------------------------|
+| `advection`     | Intra-chunk bulk flow and species diffusion (§6.1–§6.4)         |
+| `boundary-flow` | Cartesian gas transport across ordinary chunk boundaries (§6.5) |
 
 Gas reactions are documented at the configuration level on `GasReactionConfig`. The rest of this document covers the
 other stages.
@@ -733,11 +734,11 @@ its last run divided by the tick rate, so the stage always integrates the time t
 The built-in intervals follow from runs per second, so they scale with the rate. The interval is
 `max(1, TickRate / runsPerSecond)`, rounded down:
 
-| Stage                                                              | Runs per second | Ticks at 960 Hz |
-|--------------------------------------------------------------------|-----------------|-----------------|
-| `euler-flow`                                                       | 60              | 16              |
-| `advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, `gas-reactions`          | 20              | 48              |
-| `thermodynamics`, `explicit-thermal-transport`, `thermal-boundary` | 10              | 96              |
+| Stage                                                                                     | Runs per second | Ticks at 960 Hz |
+|-------------------------------------------------------------------------------------------|-----------------|-----------------|
+| `euler-flow`                                                                              | 60              | 16              |
+| `advection`, `vacuum-cleanup`, `explicit-gas-transport`, `boundary-flow`, `gas-reactions` | 20              | 48              |
+| `thermodynamics`, `explicit-thermal-transport`, `thermal-boundary`                        | 10              | 96              |
 
 The gas and thermal intervals are exact at every legal tick rate, because the rate is a multiple of 20. The
 `euler-flow` interval rounds down when 60 does not divide the rate (1 tick at 20 Hz and at 100 Hz). Its CFL substeps
@@ -1051,7 +1052,8 @@ the first heat. A chunk heated evenly stays asleep.
 
 #### Skipping static chunks
 
-A resting room would otherwise pay the full substep cost every tick until its sleep timer runs out. The stage skips an awake chunk when a sweep could change it by no more than float noise. "Float noise" here is the
+A resting room would otherwise pay the full substep cost every tick until its sleep timer runs out. The stage skips an
+awake chunk when a sweep could change it by no more than float noise. "Float noise" here is the
 relative tolerance `τ = 1e-6` (`EulerStaticChunk.RelativeTolerance`). It is a constant, not a configuration field.
 
 A chunk is static when all of these hold, tested on the live fields at tick start. The first air voxel is the
@@ -1236,7 +1238,8 @@ is a sink, as inside a chunk.
 
 #### Vacuum cleanup
 
-The `vacuum-cleanup` stage runs after `euler-flow` or `advection` in the default layouts. Trace amounts of gas would otherwise keep chunks awake forever as they spread out. Voxels with
+The `vacuum-cleanup` stage runs after `euler-flow` or `advection` in the default layouts. Trace amounts of gas would
+otherwise keep chunks awake forever as they spread out. Voxels with
 `TotalPressure < VacuumThreshold` (1 Pa) have all gas zeroed, but only when every orthogonally adjacent air voxel is
 also below the threshold. A neighbour behind a blocked face does not count, and a partly open face counts as open.
 Solid walls, void voxels, blocked faces, and missing chunks do not prevent cleanup. The complete pressure
@@ -1446,14 +1449,14 @@ replay state.
 
 **Phases.** Each phase finishes before the next begins:
 
-1. Resolve voxel state and topology. Every tile reads the refreshed pressure and total moles, derives capacitance
-   (moles per pascal, `n/P`), and fills its six fixed neighbor slots. Solid directions stay empty. Void directions are
+1. Resolve voxel state and topology. Every tile reads the refreshed pressure and total moles, derives capacitance (moles
+   per pascal, `n/P`), and fills its six fixed neighbor slots. Solid directions stay empty. Void directions are
    marked as sinks. Fixed slots preserve the order `-X, +X, -Y, +Y, -Z, +Z` even when some directions are unavailable.
 2. Compute and gather conductance. A source tile writes six directed edge conductances indexed by voxel and
    direction. A second phase lets each destination tile gather its own edges and the opposite edge of each active
    neighbor, in fixed direction order. This prevents concurrent additions to a shared voxel.
-3. Compute bulk-flow fractions. Tiles compute each voxel's outward bulk transfer from the bulk-flow coefficient
-   (§6.1) and scale it with the shared conductance limiter (§6.2). The result is stored as a fraction of the voxel's
+3. Compute bulk-flow fractions. Tiles compute each voxel's outward bulk transfer from the bulk-flow coefficient (§6.1)
+   and scale it with the shared conductance limiter (§6.2). The result is stored as a fraction of the voxel's
    total moles per direction. The same pass records the maximum relative pressure difference used by the sleep system.
 4. Gather bulk transfer. Each tile computes, for every gas, the net mole and sensible-energy delta of the voxels it
    owns. Each air neighbor whose outgoing fraction points at a destination credits it. The destination is debited once
@@ -1533,7 +1536,8 @@ For each boundary voxel, the compute step looks at every face that leaves the ch
 
 Each face computes its request from the same source moles. A voxel with two or three outward faces can therefore ask for
 more of a gas than it holds. The batch then scales every debit of that voxel and gas by `held / requested` (§12.4,
-"Order and threading"), so no voxel goes negative and mass stays conserved. The batch adds the heat the gas carries from the source temperature. A target
+"Order and threading"), so no voxel goes negative and mass stays conserved. The batch adds the heat the gas carries from
+the source temperature. A target
 gets its new heat capacity, temperature, and pressure from the commit rule of §12.4, also a chunk that was asleep before
 the transfer. A void target is an energy sink. The moles and their energy leave the source without being added anywhere.
 
@@ -1864,17 +1868,17 @@ Each stage below gives the same bits at every worker count. Binding, topology, l
 call stay on the tick thread. `AtmosParallel` in `Numos.API` gives a custom stage the same scheduler and worker limit
 (§12.4).
 
-| Stage or pass | Parallel unit | Why the worker count does not change the result |
-|---|---|---|
-| `euler-flow` sweeps | The pencils of every active chunk, tiled into equal ranges, or whole chunks when the chunks fill the pool (§5.4) | A pencil writes only its own cells and reduction slot. It reads only buffers that no sweep writes. The tick thread reduces the slots with max and sum. |
-| `euler-flow` gather, write-back, momentum settling, sleep scoring | One chunk per item | Each item touches only its own chunk and workspace. The tick thread sums the counters. |
-| Euler species diffusion | Whole chunks, or voxel tiles with a barrier between phases. The cross-chunk exchange is a compute phase, then an apply phase (§5.8). | The cells a chunk writes are the cells its neighbour reads, so no apply starts before every compute ends. |
-| `vacuum-cleanup` | Voxel tiles classify. The stage thread empties the marked voxels through one writer per chunk. | It classifies the complete pressure field before it empties a voxel. |
-| `advection` | Voxel tiles across all awake chunks, or whole chunks when the chunks fill the pool (§6.3) | Each gather visits its sources in a fixed order (§6.4). |
-| `advection` boundary publication | One chunk per item | Each chunk writes only its own batch, and `boundary-flow` sorts the batches first. |
-| `thermodynamics` | Chunks, and also voxels when there are fewer awake chunks than workers | A gather form reproduces the sequential summation order. |
-| `thermal-boundary` | None | It solves a sorted edge set and commits through one transfer batch (§7.3). |
-| `boundary-flow` | One lane per source chunk, then a parallel scatter and commit (§6.5) | `Apply` reserves each lane's range in lane order on the tick thread (§12.4, "Order and threading"). |
+| Stage or pass                                                     | Parallel unit                                                                                                                        | Why the worker count does not change the result                                                                                                        |
+|-------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `euler-flow` sweeps                                               | The pencils of every active chunk, tiled into equal ranges, or whole chunks when the chunks fill the pool (§5.4)                     | A pencil writes only its own cells and reduction slot. It reads only buffers that no sweep writes. The tick thread reduces the slots with max and sum. |
+| `euler-flow` gather, write-back, momentum settling, sleep scoring | One chunk per item                                                                                                                   | Each item touches only its own chunk and workspace. The tick thread sums the counters.                                                                 |
+| Euler species diffusion                                           | Whole chunks, or voxel tiles with a barrier between phases. The cross-chunk exchange is a compute phase, then an apply phase (§5.8). | The cells a chunk writes are the cells its neighbour reads, so no apply starts before every compute ends.                                              |
+| `vacuum-cleanup`                                                  | Voxel tiles classify. The stage thread empties the marked voxels through one writer per chunk.                                       | It classifies the complete pressure field before it empties a voxel.                                                                                   |
+| `advection`                                                       | Voxel tiles across all awake chunks, or whole chunks when the chunks fill the pool (§6.3)                                            | Each gather visits its sources in a fixed order (§6.4).                                                                                                |
+| `advection` boundary publication                                  | One chunk per item                                                                                                                   | Each chunk writes only its own batch, and `boundary-flow` sorts the batches first.                                                                     |
+| `thermodynamics`                                                  | Chunks, and also voxels when there are fewer awake chunks than workers                                                               | A gather form reproduces the sequential summation order.                                                                                               |
+| `thermal-boundary`                                                | None                                                                                                                                 | It solves a sorted edge set and commits through one transfer batch (§7.3).                                                                             |
+| `boundary-flow`                                                   | One lane per source chunk, then a parallel scatter and commit (§6.5)                                                                 | `Apply` reserves each lane's range in lane order on the tick thread (§12.4, "Order and threading").                                                    |
 
 ### 10.3 Running without threads
 
@@ -1887,7 +1891,8 @@ Persistent voxel state (temperatures, pressures, heat capacities, and gas invent
 work buffers. A few intermediates would lose a representable result in single precision. These use `double` or a
 rearranged formula instead:
 
-- Advection folds per-gas sensible energy into one `double` per voxel (§6.3). An intermediate `moles * C_v * T` can exceed
+- Advection folds per-gas sensible energy into one `double` per voxel (§6.3). An intermediate `moles * C_v * T` can
+  exceed
   the `float` range even when the final temperature is ordinary.
 - The Euler stage keeps each voxel's total energy and heat capacity in `double`, and derives the temperature from
   them before narrowing. A voxel whose primitive state still does not fit in `float` is swept as a vacuum with no
@@ -2149,15 +2154,15 @@ follow calls into other types, so a helper that reads the clock is not reported.
 that the host reads can flow back in through an edit or a command. They also check members from referenced
 assemblies. `NUMOSSTATE044` checks declarations, and covers what the use check cannot follow.
 
-| ID               | Severity | Raised when                                                                                                                                                                                                                                                                                                                                                |
-|------------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `NUMOSSOLVER001` | Warning  | A solver lambda assigns, increments, or passes by `ref` or `out` a local or parameter it captures. Replay can't see or restore that variable. Reads and calls on captured objects aren't reported.                                                                                                                                                         |
-| `NUMOSSOLVER002` | Warning  | A solver lambda reads `context.Topology`, but its `Register` call passes no `neighbors` (or `null`), so the view is empty. A member of an `[AtmosSolver]` class that sets no `Neighbors` and has no `[SolverNeighborSelector]` method gets the same warning.                                                                                               |
-| `NUMOSSOLVER003` | Warning  | Solver code uses `new Random(...)`, `Random.Shared`, `Guid.NewGuid()`, `DateTime.Now`, `UtcNow`, or `Today`, `DateTimeOffset.Now` or `UtcNow`, `Environment.TickCount` or `TickCount64`, a `HashCode` member, or `string.GetHashCode()`. Each one differs between a run and its replay, or keeps state outside the checkpoint. Draw random numbers from `context.Random(stream)` instead. `Stopwatch` isn't reported. |
-| `NUMOSSOLVER004` | Warning  | A field or auto-property has type `AtmosWorldSolverContext`, `AtmosSolverChunk`, `AtmosSolverChunks`, `AtmosSolverGasMixtures`, or `AtmosSolverGasMixturePage`. These views are valid only during the tick that handed them out. An instance field of a struct isn't reported, and neither is a field of a `ref struct`.                                                                              |
-| `NUMOSSOLVER005` | Warning  | Host code calls `GetChunkField` on `simulation.Dangerous()`. Writes through the view bypass recording, so a replay reaches a different state. Write with `SetChunkData` or `WriteChunkData`, or send a solver command. Solver code and the `Apply{Name}` method of a `[SolverCommand]` aren't reported.                                      |
-| `NUMOSSTATE042`  | Error    | Code can see the order of a `[NumosSerialize]` member with no `Codec`, or of a parameter of a `[SolverCommand]` method or its `Apply{Name}`, whose type is `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or `FrozenDictionary<TKey, TValue>`. A restore or replay fills such a collection in canonical order, not in the live order. The uses the check allows are listed below the table. |
-| `NUMOSSTATE043`  | Warning  | A `[NumosSerialize]` member's initializer or an assignment gives it a `SortedSet<string>` or `SortedDictionary<string, TValue>` without a comparer. A sort that `NUMOSSTATE042` allows gets the same warning when it orders string elements or keys with no comparer or with `Comparer<string>.Default`. The default string comparer follows the current culture, which can differ on the machine that replays. Pass `StringComparer.Ordinal`. |
+| ID               | Severity | Raised when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|------------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `NUMOSSOLVER001` | Warning  | A solver lambda assigns, increments, or passes by `ref` or `out` a local or parameter it captures. Replay can't see or restore that variable. Reads and calls on captured objects aren't reported.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `NUMOSSOLVER002` | Warning  | A solver lambda reads `context.Topology`, but its `Register` call passes no `neighbors` (or `null`), so the view is empty. A member of an `[AtmosSolver]` class that sets no `Neighbors` and has no `[SolverNeighborSelector]` method gets the same warning.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `NUMOSSOLVER003` | Warning  | Solver code uses `new Random(...)`, `Random.Shared`, `Guid.NewGuid()`, `DateTime.Now`, `UtcNow`, or `Today`, `DateTimeOffset.Now` or `UtcNow`, `Environment.TickCount` or `TickCount64`, a `HashCode` member, or `string.GetHashCode()`. Each one differs between a run and its replay, or keeps state outside the checkpoint. Draw random numbers from `context.Random(stream)` instead. `Stopwatch` isn't reported.                                                                                                                                                                                                                                                           |
+| `NUMOSSOLVER004` | Warning  | A field or auto-property has type `AtmosWorldSolverContext`, `AtmosSolverChunk`, `AtmosSolverChunks`, `AtmosSolverGasMixtures`, or `AtmosSolverGasMixturePage`. These views are valid only during the tick that handed them out. An instance field of a struct isn't reported, and neither is a field of a `ref struct`.                                                                                                                                                                                                                                                                                                                                                        |
+| `NUMOSSOLVER005` | Warning  | Host code calls `GetChunkField` on `simulation.Dangerous()`. Writes through the view bypass recording, so a replay reaches a different state. Write with `SetChunkData` or `WriteChunkData`, or send a solver command. Solver code and the `Apply{Name}` method of a `[SolverCommand]` aren't reported.                                                                                                                                                                                                                                                                                                                                                                         |
+| `NUMOSSTATE042`  | Error    | Code can see the order of a `[NumosSerialize]` member with no `Codec`, or of a parameter of a `[SolverCommand]` method or its `Apply{Name}`, whose type is `HashSet<T>`, `Dictionary<TKey, TValue>`, `IReadOnlySet<T>`, `IReadOnlyDictionary<TKey, TValue>`, `FrozenSet<T>`, or `FrozenDictionary<TKey, TValue>`. A restore or replay fills such a collection in canonical order, not in the live order. The uses the check allows are listed below the table.                                                                                                                                                                                                                  |
+| `NUMOSSTATE043`  | Warning  | A `[NumosSerialize]` member's initializer or an assignment gives it a `SortedSet<string>` or `SortedDictionary<string, TValue>` without a comparer. A sort that `NUMOSSTATE042` allows gets the same warning when it orders string elements or keys with no comparer or with `Comparer<string>.Default`. The default string comparer follows the current culture, which can differ on the machine that replays. Pass `StringComparer.Ordinal`.                                                                                                                                                                                                                                  |
 | `NUMOSSTATE044`  | Error    | A `[NumosSerialize]` member with no `Codec`, or a `[SolverCommand]` parameter, holds a set or dictionary (any of the kinds above, or `SortedSet<T>` or `SortedDictionary<TKey, TValue>`) inside another collection. The inner one is a list or array element, a set element, or a dictionary value, at any depth. A restore rebuilds the inner collection in canonical order, and `NUMOSSTATE042` cannot follow it. Use a `List<T>`, or a nested state type whose own member holds the inner collection. A nullable `SortedSet<T>` or `SortedDictionary<TKey, TValue>` member gets the same error, because a restore that finds it null builds one with the canonical comparer. |
 
 `NUMOSSTATE042` allows these uses of the member, and reports every other one:
@@ -2225,14 +2230,14 @@ instance. A module initializer registers the wire names, so a replay error print
 
 The generator reports these diagnostics.
 
-| ID                | Severity | Raised when                                                                                                                                         |
-|-------------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------|
-| `NUMOSCOMMAND001` | Error    | The class, or a type it's nested in, isn't `partial` or is `file`-local. Or the type isn't a class, or doesn't implement `IAtmosWorldSolver`.        |
-| `NUMOSCOMMAND002` | Error    | The method isn't an instance `partial void` declaration without a body, or it's generic.                                                            |
+| ID                | Severity | Raised when                                                                                                                                                                                 |
+|-------------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `NUMOSCOMMAND001` | Error    | The class, or a type it's nested in, isn't `partial` or is `file`-local. Or the type isn't a class, or doesn't implement `IAtmosWorldSolver`.                                               |
+| `NUMOSCOMMAND002` | Error    | The method isn't an instance `partial void` declaration without a body, or it's generic.                                                                                                    |
 | `NUMOSCOMMAND003` | Error    | A parameter is `ref`, `out`, `in`, or `params`, or has a type the state schema doesn't handle. Two parameters whose names hash to one id are reported too. The message names the parameter. |
-| `NUMOSCOMMAND004` | Error    | The class has no non-generic instance `Apply{Name}` method with the same by-value parameter types, with or without a leading `AtmosWorld` parameter. |
-| `NUMOSCOMMAND005` | Error    | Two commands of one class have the same command id. Neither is generated. A command with the id of a base class command is reported too, and only the base command is generated. |
-| `NUMOSCOMMAND006` | Error    | The wire name passed to `[SolverCommand]` is blank.                                                                                                 |
+| `NUMOSCOMMAND004` | Error    | The class has no non-generic instance `Apply{Name}` method with the same by-value parameter types, with or without a leading `AtmosWorld` parameter.                                        |
+| `NUMOSCOMMAND005` | Error    | Two commands of one class have the same command id. Neither is generated. A command with the id of a base class command is reported too, and only the base command is generated.            |
+| `NUMOSCOMMAND006` | Error    | The wire name passed to `[SolverCommand]` is blank.                                                                                                                                         |
 
 ### 12.2 Solver-specific configuration
 
@@ -2289,7 +2294,8 @@ members by name (ignoring case) and sets the rest through `init` or `set` access
 the configuration (see "Save portable replay files" in `docs/deterministic_replay.md`). The generator writes
 `CreateSnapshot` unless the type has one. The snapshot is `this` when every marked member is fixed and of an immutable
 type, as in the `CombustionSettings` example above. Otherwise it is a write-and-read copy against the gas registry,
-which also re-resolves gas references, followed by an optional `partial void OnSnapshot(IGasRegistry gases)`. One module initializer per assembly registers
+which also re-resolves gas references, followed by an optional `partial void OnSnapshot(IGasRegistry gases)`. One module
+initializer per assembly registers
 every configuration with `SolverConfigurationTypes` for loading. That needs the key at build time, so `Key`
 must return a constant string.
 
@@ -2325,14 +2331,14 @@ derived from it write one wire object. Its bytes are the bytes that one class wi
 fingerprint of a derived class covers the same fields in id order. The generator chains the classes through
 `protected virtual` hooks, as it does for `InjectSolverDependencies`:
 
-| Hook                  | What an override does                                                                                  |
-|-----------------------|--------------------------------------------------------------------------------------------------------|
+| Hook                  | What an override does                                                                                                              |
+|-----------------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `WriteNumosState`     | Writes the fields with ids in a range. The base writes its own fields in the gaps between the override's, so the ids still ascend. |
-| `ReadNumosStateField` | Decodes one field into a pending object, or passes an id it doesn't know to the base.                  |
-| `ApplyNumosState`     | Writes the pending values into the instance, base class first, after the whole payload decodes.        |
-| `HashNumosBulkState`  | Hashes the fields marked `HostEditable = false`, base class first.                                     |
-| `DescribeNumosState`  | Adds the member descriptors and bulk member names, base class first.                                   |
-| `ResetNumosScratch`   | Resets the `[NumosScratch]` members, base class first.                                                 |
+| `ReadNumosStateField` | Decodes one field into a pending object, or passes an id it doesn't know to the base.                                              |
+| `ApplyNumosState`     | Writes the pending values into the instance, base class first, after the whole payload decodes.                                    |
+| `HashNumosBulkState`  | Hashes the fields marked `HostEditable = false`, base class first.                                                                 |
+| `DescribeNumosState`  | Adds the member descriptors and bulk member names, base class first.                                                               |
+| `ResetNumosScratch`   | Resets the `[NumosScratch]` members, base class first.                                                                             |
 
 A base class that is neither a solver nor a component gets only the hooks, from the class restored in place that
 derives from it. Two such classes that share a base emit its hooks once. A class restored in place implements
@@ -2437,51 +2443,51 @@ restore holds the old and the new storage at the same time.
 
 The generator reports:
 
-| ID              | Severity | Raised when                                                                                                   |
-|-----------------|----------|---------------------------------------------------------------------------------------------------------------|
-| `NUMOSSTATE001` | Error    | The type, or a type it's nested in, isn't `partial`. This includes a class solver with only `[NumosScratch]` members. |
-| `NUMOSSTATE002` | Error    | The type is generic or nested in a generic type.                                                              |
-| `NUMOSSTATE005` | Error    | Two members' wire names hash to the same id, in one class or across a class and its base classes. The message names both. |
-| `NUMOSSTATE007` | Error    | A member's type is not supported (delegates, `object`, `List<T>`, `HashSet<T>`, `SortedSet<T>`, or `SortedDictionary<TKey, TValue>` outside a class solver or simulation component, unknown quantity aliases, and other unsupported types). |
-| `NUMOSSTATE008` | Error    | A solver configuration hand-writes `SemanticallyEquals`/`ComputeStateHash`, a snapshot `Capture`/`RestoreInto`, a class solver `ResetScratch`, or a class declares one of the state hooks it would get. |
-| `NUMOSSTATE009` | Error    | `[NumosSerialize]` is on a struct that implements `IAtmosWorldSolver`. Stateful solvers must be classes.       |
-| `NUMOSSTATE011` | Error    | A member has both `[NumosSerialize]` and `[NumosIgnore]`.                                                     |
-| `NUMOSSTATE012` | Error    | `[NumosSerialize]` is on a static or const member.                                                            |
-| `NUMOSSTATE013` | Error    | A type built from data (a configuration or value type) derives from a class other than `object`. Or a class solver or simulation component that marks a member derives from a class in another assembly. That class has no generated state or none of the hooks above. |
-| `NUMOSSTATE014` | Error    | No constructor binds: a parameter matches no member, can't take its type, or a member has no setter.          |
-| `NUMOSSTATE015` | Error    | `Key` returns a blank string.                                                                                 |
+| ID              | Severity | Raised when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+|-----------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `NUMOSSTATE001` | Error    | The type, or a type it's nested in, isn't `partial`. This includes a class solver with only `[NumosScratch]` members.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `NUMOSSTATE002` | Error    | The type is generic or nested in a generic type.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `NUMOSSTATE005` | Error    | Two members' wire names hash to the same id, in one class or across a class and its base classes. The message names both.                                                                                                                                                                                                                                                                                                                                                                                |
+| `NUMOSSTATE007` | Error    | A member's type is not supported (delegates, `object`, `List<T>`, `HashSet<T>`, `SortedSet<T>`, or `SortedDictionary<TKey, TValue>` outside a class solver or simulation component, unknown quantity aliases, and other unsupported types).                                                                                                                                                                                                                                                              |
+| `NUMOSSTATE008` | Error    | A solver configuration hand-writes `SemanticallyEquals`/`ComputeStateHash`, a snapshot `Capture`/`RestoreInto`, a class solver `ResetScratch`, or a class declares one of the state hooks it would get.                                                                                                                                                                                                                                                                                                  |
+| `NUMOSSTATE009` | Error    | `[NumosSerialize]` is on a struct that implements `IAtmosWorldSolver`. Stateful solvers must be classes.                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `NUMOSSTATE011` | Error    | A member has both `[NumosSerialize]` and `[NumosIgnore]`.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `NUMOSSTATE012` | Error    | `[NumosSerialize]` is on a static or const member.                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `NUMOSSTATE013` | Error    | A type built from data (a configuration or value type) derives from a class other than `object`. Or a class solver or simulation component that marks a member derives from a class in another assembly. That class has no generated state or none of the hooks above.                                                                                                                                                                                                                                   |
+| `NUMOSSTATE014` | Error    | No constructor binds: a parameter matches no member, can't take its type, or a member has no setter.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `NUMOSSTATE015` | Error    | `Key` returns a blank string.                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `NUMOSSTATE016` | Warning  | A mutable field, or an auto-property with `set`/`init`, has neither `[NumosSerialize]` nor `[NumosIgnore]`. This includes a snapshot's live type, except a member a `Count` names. A class solver gets it even when it marks nothing. On a class solver or simulation component, and on a base class of one in the same project, it also covers a `readonly` field or get-only auto-property that holds an array or a mutable `System.Collections.Generic` collection. `[NumosScratch]` silences it too. |
-| `NUMOSSTATE017` | Error    | `[NumosSerialize("...")]` passes a blank wire name.                                                           |
-| `NUMOSSTATE018` | Error    | A solver configuration's `Key` doesn't return a compile-time constant.                                        |
-| `NUMOSSTATE019` | Warning  | A solver configuration is private or protected (or nested in one), so the module initializer can't name it.   |
-| `NUMOSSTATE020` | Error    | A marked member of a solver or simulation component is `readonly`, get-only, or `init`, so a restore cannot assign it in place. A non-nullable `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` is exempt, because the restore refills it. |
-| `NUMOSSTATE021` | Error    | A `[NumosSnapshotOf]` snapshot, or a type it's nested in, isn't `partial`.                                      |
-| `NUMOSSTATE022` | Error    | The snapshot is a struct, record, generic, abstract, or static, or derives from a class other than `object`.    |
-| `NUMOSSTATE023` | Error    | The live type isn't a non-generic class in the same project, or it is `file`-local or nested in a `file` type.  |
-| `NUMOSSTATE024` | Error    | The live type has no `[NumosSerialize]` members.                                                                |
-| `NUMOSSTATE025` | Error    | A marked live member is private or protected, so the generated snapshot can't read it.                          |
-| `NUMOSSTATE026` | Error    | A marked live member is mutable and not an array, a live type with a snapshot, or an adapter property.          |
-| `NUMOSSTATE027` | Error    | The snapshot declares a generated member's name itself, other than as a get-only partial property.              |
-| `NUMOSSTATE028` | Error    | `Count` names something other than a settable instance `int` the snapshot can reach.                            |
-| `NUMOSSTATE029` | Error    | `Count` is on a member that isn't an array, `FlatArray<T>`, or list of live children.                           |
-| `NUMOSSTATE030` | Error    | Two snapshots name the same live type.                                                                          |
-| `NUMOSSTATE031` | Error    | `Count` is on a member of an ordinary serializable type, where it means nothing.                                |
-| `NUMOSSTATE032` | Error    | A serializable type, class solver, or snapshot is `file`-local or nested in a `file` type.                      |
-| `NUMOSSTATE033` | Error    | A property has `[field: NumosSerialize]`. The mark lands on the backing field, which the generator doesn't read. Use `[NumosSerialize]` on the property. |
-| `NUMOSSTATE034` | Error    | `[NumosSerialize]` is on an indexer, which doesn't hold one value.                                              |
-| `NUMOSSTATE035` | Error    | A member has `[NumosScratch]` together with `[NumosSerialize]` or `[NumosIgnore]`.                              |
-| `NUMOSSTATE036` | Error    | `[NumosScratch]` is outside a class solver, a simulation component, or a base class of one, or on a static, const, indexer, or backing-field target. |
-| `NUMOSSTATE037` | Error    | A `[NumosScratch]` member is `readonly`, get-only, or `init`, and its type is not a class or interface with a parameterless `Clear()`. |
-| `NUMOSSTATE038` | Error    | An assignable `[NumosScratch]` member has an initializer. The reset sets the member to `default` and does not repeat the initializer. |
-| `NUMOSSTATE039` | Error    | A `[SimulationComponent]` class is a record, static, or abstract, or has no public or internal parameterless constructor. Or it is private or protected (or nested in such a type), or also implements `IAtmosWorldSolver` or `IAtmosSolverConfiguration`. |
-| `NUMOSSTATE040` | Error    | The key passed to `[SimulationComponent]` is blank.                                                             |
-| `NUMOSSTATE041` | Warning  | `[NumosSerialize(HostEditable = false)]` is on a member of a type that is neither a class solver nor a simulation component, where it has no effect. |
-| `NUMOSSTATE045` | Error    | A `[GasComponent]` struct is not a record struct, is private or protected (or nested in such a type), or also implements `IAtmosSolverConfiguration`. |
-| `NUMOSSTATE046` | Error    | The key passed to `[GasComponent]` is blank.                                                                    |
-| `NUMOSSTATE047` | Error    | A `[NumosSerialize]` member of a `[GasComponent]` struct is not a primitive, enum, quantity alias, string, or `Int3`, or a nullable one of those. Arrays and collections are not allowed, because every copy of the configuration shares the component. Nested state types and `GasProperties` are not allowed either. |
-| `NUMOSSTATE048` | Error    | A `[GasComponent]` struct has no `[NumosSerialize]` member.                                                     |
-| `NUMOSSTATE049` | Error    | Two `[GasComponent]` structs in one assembly pass the same key.                                                 |
-| `NUMOSSTATE050` | Warning  | A `[NumosSerialize]` member with `[Range]` is not a number, a quantity alias, or a nullable one of those. Its member descriptor gets no range. |
+| `NUMOSSTATE017` | Error    | `[NumosSerialize("...")]` passes a blank wire name.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `NUMOSSTATE018` | Error    | A solver configuration's `Key` doesn't return a compile-time constant.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `NUMOSSTATE019` | Warning  | A solver configuration is private or protected (or nested in one), so the module initializer can't name it.                                                                                                                                                                                                                                                                                                                                                                                              |
+| `NUMOSSTATE020` | Error    | A marked member of a solver or simulation component is `readonly`, get-only, or `init`, so a restore cannot assign it in place. A non-nullable `List<T>`, `HashSet<T>`, `SortedSet<T>`, `Dictionary<TKey, TValue>`, or `SortedDictionary<TKey, TValue>` is exempt, because the restore refills it.                                                                                                                                                                                                       |
+| `NUMOSSTATE021` | Error    | A `[NumosSnapshotOf]` snapshot, or a type it's nested in, isn't `partial`.                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `NUMOSSTATE022` | Error    | The snapshot is a struct, record, generic, abstract, or static, or derives from a class other than `object`.                                                                                                                                                                                                                                                                                                                                                                                             |
+| `NUMOSSTATE023` | Error    | The live type isn't a non-generic class in the same project, or it is `file`-local or nested in a `file` type.                                                                                                                                                                                                                                                                                                                                                                                           |
+| `NUMOSSTATE024` | Error    | The live type has no `[NumosSerialize]` members.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `NUMOSSTATE025` | Error    | A marked live member is private or protected, so the generated snapshot can't read it.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `NUMOSSTATE026` | Error    | A marked live member is mutable and not an array, a live type with a snapshot, or an adapter property.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `NUMOSSTATE027` | Error    | The snapshot declares a generated member's name itself, other than as a get-only partial property.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `NUMOSSTATE028` | Error    | `Count` names something other than a settable instance `int` the snapshot can reach.                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `NUMOSSTATE029` | Error    | `Count` is on a member that isn't an array, `FlatArray<T>`, or list of live children.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `NUMOSSTATE030` | Error    | Two snapshots name the same live type.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `NUMOSSTATE031` | Error    | `Count` is on a member of an ordinary serializable type, where it means nothing.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `NUMOSSTATE032` | Error    | A serializable type, class solver, or snapshot is `file`-local or nested in a `file` type.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `NUMOSSTATE033` | Error    | A property has `[field: NumosSerialize]`. The mark lands on the backing field, which the generator doesn't read. Use `[NumosSerialize]` on the property.                                                                                                                                                                                                                                                                                                                                                 |
+| `NUMOSSTATE034` | Error    | `[NumosSerialize]` is on an indexer, which doesn't hold one value.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `NUMOSSTATE035` | Error    | A member has `[NumosScratch]` together with `[NumosSerialize]` or `[NumosIgnore]`.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `NUMOSSTATE036` | Error    | `[NumosScratch]` is outside a class solver, a simulation component, or a base class of one, or on a static, const, indexer, or backing-field target.                                                                                                                                                                                                                                                                                                                                                     |
+| `NUMOSSTATE037` | Error    | A `[NumosScratch]` member is `readonly`, get-only, or `init`, and its type is not a class or interface with a parameterless `Clear()`.                                                                                                                                                                                                                                                                                                                                                                   |
+| `NUMOSSTATE038` | Error    | An assignable `[NumosScratch]` member has an initializer. The reset sets the member to `default` and does not repeat the initializer.                                                                                                                                                                                                                                                                                                                                                                    |
+| `NUMOSSTATE039` | Error    | A `[SimulationComponent]` class is a record, static, or abstract, or has no public or internal parameterless constructor. Or it is private or protected (or nested in such a type), or also implements `IAtmosWorldSolver` or `IAtmosSolverConfiguration`.                                                                                                                                                                                                                                               |
+| `NUMOSSTATE040` | Error    | The key passed to `[SimulationComponent]` is blank.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `NUMOSSTATE041` | Warning  | `[NumosSerialize(HostEditable = false)]` is on a member of a type that is neither a class solver nor a simulation component, where it has no effect.                                                                                                                                                                                                                                                                                                                                                     |
+| `NUMOSSTATE045` | Error    | A `[GasComponent]` struct is not a record struct, is private or protected (or nested in such a type), or also implements `IAtmosSolverConfiguration`.                                                                                                                                                                                                                                                                                                                                                    |
+| `NUMOSSTATE046` | Error    | The key passed to `[GasComponent]` is blank.                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `NUMOSSTATE047` | Error    | A `[NumosSerialize]` member of a `[GasComponent]` struct is not a primitive, enum, quantity alias, string, or `Int3`, or a nullable one of those. Arrays and collections are not allowed, because every copy of the configuration shares the component. Nested state types and `GasProperties` are not allowed either.                                                                                                                                                                                   |
+| `NUMOSSTATE048` | Error    | A `[GasComponent]` struct has no `[NumosSerialize]` member.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `NUMOSSTATE049` | Error    | Two `[GasComponent]` structs in one assembly pass the same key.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `NUMOSSTATE050` | Warning  | A `[NumosSerialize]` member with `[Range]` is not a number, a quantity alias, or a nullable one of those. Its member descriptor gets no range.                                                                                                                                                                                                                                                                                                                                                           |
 
 ### 12.3 Per-chunk solver state with `ChunkField<T>`
 
@@ -2716,14 +2722,14 @@ in this repository that reference `src/Numos.API` with a `ProjectReference` do n
 
 A stage usually needs the gas state next to its own fields. The chunk view gives it read-only live spans:
 
-| Member                                  | Chunk view | Mixture page | Unit            |
-|-----------------------------------------|------------|--------------|-----------------|
-| `Temperature`                           | yes        | yes          | K               |
-| `Pressure`                              | yes        | yes          | Pa              |
-| `HeatCapacity`                          | yes        | yes          | J/K             |
-| `Moles(gasId)`, `ColumnMoles(column)`   | yes        | yes          | mol             |
-| `IsVacuum`                              | yes        | no           | flag            |
-| `Classification`                        | yes        | no           | room ID         |
+| Member                                | Chunk view | Mixture page | Unit    |
+|---------------------------------------|------------|--------------|---------|
+| `Temperature`                         | yes        | yes          | K       |
+| `Pressure`                            | yes        | yes          | Pa      |
+| `HeatCapacity`                        | yes        | yes          | J/K     |
+| `Moles(gasId)`, `ColumnMoles(column)` | yes        | yes          | mol     |
+| `IsVacuum`                            | yes        | no           | flag    |
+| `Classification`                      | yes        | no           | room ID |
 
 Reads are always allowed during a stage. The spans are the chunk's own storage, so a read after a commit sees the new
 values. "Read gas from a stage" in [Using Numos](using.md#read-gas-from-a-stage) covers the rest of the view.
@@ -3016,8 +3022,8 @@ To implement this system in another engine or language, start from these package
 |-------------------------|---------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Tick driver integration | Provided                  | Call `Update(deltaSeconds)` on the world or simulation from your engine's update loop.                                                                         |
 | Chunk lifecycle         | Provided                  | Call `CreateAndRegisterChunk` / `UnregisterChunk`. The simulation owns its chunks.                                                                             |
-| Voxel topology          | API provided              | Populate topology through `SetChunkClassification` and `SetVoxelClassification`, and thin barriers through `SetVoxelBlockedFaces` and `SetVoxelPermeability`. |
-| Gas source API          | API provided              | Use `VentGasToVoxel` for pipes and vents, and `AddGasToVoxel` or voxel gas mixtures for fires.                                                                  |
+| Voxel topology          | API provided              | Populate topology through `SetChunkClassification` and `SetVoxelClassification`, and thin barriers through `SetVoxelBlockedFaces` and `SetVoxelPermeability`.  |
+| Gas source API          | API provided              | Use `VentGasToVoxel` for pipes and vents, and `AddGasToVoxel` or voxel gas mixtures for fires.                                                                 |
 | Liquid system           | Not provided              | Condensation updates atmospheric state only. Build liquid state and integration if needed.                                                                     |
 | Visualization           | Not provided in the core  | Pressure, temperature, and gas composition are available per voxel. `Numos.SimDrawer` extracts render data. The overlays, particle effects, and fog are yours. |
 | Networking              | Snapshots and replay only | See §13. Wire serialization, transport, and client reconciliation are not implemented.                                                                         |

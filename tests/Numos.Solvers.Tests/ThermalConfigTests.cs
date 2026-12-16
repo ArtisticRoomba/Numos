@@ -1,5 +1,4 @@
 using Numos.CoreSim;
-using Numos.CoreSim.State;
 using Numos.CoreSim.State.Advanced;
 using Numos.Solvers.Transport;
 
@@ -118,7 +117,7 @@ public sealed class ThermalConfigTests
 
         var snapshot = new AtmosConfig { SolverConfigurations = [thermal] }.CreateSnapshot();
         TransportConfig? cache = null;
-        TransportConfig table = TransportConfig.Get(ref cache, snapshot);
+        var table = TransportConfig.Get(ref cache, snapshot);
 
         Assert.Multiple(() =>
         {

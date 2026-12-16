@@ -101,6 +101,7 @@ public sealed class ChunkRevisionInvariantTests
         var config = new AtmosConfig { GasRegistry = [Nitrogen] }
             .WithTransport(0, 0f, 0.024f)
             .WithGasTransport(t => new(t) { SleepDelay = float.MaxValue });
+
         using var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
         foreach (var step in world.Solvers.Steps)
             world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.EulerFlow);
@@ -111,7 +112,8 @@ public sealed class ChunkRevisionInvariantTests
         for (int tick = 0; tick < TickRate; tick++)
             world.Tick();
 
-        const AtmosChunkSnapshotFields fields = AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.Temperature |
+        const AtmosChunkSnapshotFields fields = AtmosChunkSnapshotFields.Gases |
+                                                AtmosChunkSnapshotFields.Temperature |
                                                 AtmosChunkSnapshotFields.SolverArrays;
 
         simulation.TryGetChunkSnapshot(chunk, default, fields, out AtmosChunkSnapshot first);
@@ -137,7 +139,7 @@ public sealed class ChunkRevisionInvariantTests
 
         static int Timer(in AtmosChunkSnapshot snapshot)
         {
-            return snapshot.SolverArrays.Single(static array => array.Key == Transport.TransportSleep.Fields.Timer.Key)
+            return snapshot.SolverArrays.Single(static array => array.Key == TransportSleep.Fields.Timer.Key)
                 .CopyValues<int>()[0];
         }
     }
@@ -173,28 +175,27 @@ public sealed class ChunkRevisionInvariantTests
             Dictionary<(int, Int3), (ulong Hash, AtmosChunkVersion Version)> current = Capture(world, simulations);
             foreach (var (key, now) in current)
             {
-                if (previous.TryGetValue(key, out var before) && now.Hash != before.Hash &&
+                if (previous.TryGetValue(key, out var before) &&
+                    now.Hash != before.Hash &&
                     now.Version == before.Version)
                     misses.Add($"tick {tick}: simulation {key.Item1}, chunk {key.Item2}");
             }
 
-            slept |= simulations.Any(
-                simulation => simulation.GetChunkHandles().Any(chunk => !IsAwake(simulation, chunk)));
+            slept |= simulations.Any(simulation => simulation.GetChunkHandles().Any(chunk => !IsAwake(simulation, chunk)));
             previous = current;
         }
 
-        burned = station.TryGetChunkField(
-            new AtmosChunkHandle(new Int3(0, 2, 0)), ReactionIgnition.Fields.Percent, out _);
+        burned = station.TryGetChunkField(new AtmosChunkHandle(new Int3(0, 2, 0)), ReactionIgnition.Fields.Percent, out _);
         return misses;
     }
 
     private static AtmosConfig CreateConfig()
     {
         var config = new AtmosConfig
-        {
-            GasRegistry = [Hydrogen, Oxygen, Nitrogen, Water],
-            SolverConfigurations = { new GasTransportConfig { VacuumThreshold = 50f, SleepDelay = 0.5f } }
-        }
+            {
+                GasRegistry = [Hydrogen, Oxygen, Nitrogen, Water],
+                SolverConfigurations = { new GasTransportConfig { VacuumThreshold = 50f, SleepDelay = 0.5f } }
+            }
             .WithTransport(0, 0f, 0.168f)
             .WithTransport(1, 0f, 0.024f)
             .WithTransport(2, 0f, 0.024f)
@@ -317,10 +318,13 @@ public sealed class ChunkRevisionInvariantTests
             AtmosSimulation simulation = simulations[index];
             AtmosSimulationCheckpoint grid =
                 checkpoint.Simulations.Single(entry => entry.Simulation == simulation.Id).Checkpoint;
+
             foreach (AtmosChunkCheckpoint chunk in grid.Chunks)
             {
                 simulation.TryGetChunkSnapshot(
-                    new AtmosChunkHandle(chunk.Position), default, AtmosChunkSnapshotFields.None,
+                    new AtmosChunkHandle(chunk.Position),
+                    default,
+                    AtmosChunkSnapshotFields.None,
                     out AtmosChunkSnapshot snapshot);
 
                 result[(index, chunk.Position)] = (NumosState.ComputeHash(chunk), snapshot.Version);

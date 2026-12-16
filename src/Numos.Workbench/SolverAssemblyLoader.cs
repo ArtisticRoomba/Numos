@@ -113,7 +113,10 @@ public sealed record SolverAssemblyLoadReport(
 
         // A named file that is skipped is already the error line.
         if (skipped > 0 && IsFolder)
-            lines.Add(skipped == 1 ? "Skipped 1 file that is not a Numos assembly." : $"Skipped {skipped} files that are not Numos assemblies.");
+            lines.Add(
+                skipped == 1
+                    ? "Skipped 1 file that is not a Numos assembly."
+                    : $"Skipped {skipped} files that are not Numos assemblies.");
 
         return lines;
     }
@@ -230,7 +233,7 @@ public sealed class SolverAssemblyLoader
     public SolverAssemblyLoadReport Load(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        string fullPath = System.IO.Path.GetFullPath(path);
+        string fullPath = Path.GetFullPath(path);
         // IsSupported already includes the static guard, but the analyzer only sees a guard read directly.
         if (!IsSupported || !IsDynamicLoadingAvailable)
             return new SolverAssemblyLoadReport(fullPath, false, UnsupportedMessage, []);
@@ -281,7 +284,7 @@ public sealed class SolverAssemblyLoader
         {
             if (assembly == null)
             {
-                AddProbeDirectory(System.IO.Path.GetDirectoryName(file)!);
+                AddProbeDirectory(Path.GetDirectoryName(file)!);
                 assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(file);
             }
 
@@ -410,20 +413,24 @@ public sealed class SolverAssemblyLoader
             {
                 AddChunkFieldKeys(type, keys);
             }
-            catch (Exception exception) when (exception is TypeLoadException or TypeInitializationException or
-                                                  FileNotFoundException or FileLoadException or
-                                                  TargetInvocationException)
+            catch (Exception exception) when (exception is TypeLoadException
+                                                  or TypeInitializationException
+                                                  or FileNotFoundException
+                                                  or FileLoadException
+                                                  or TargetInvocationException)
             {
             }
         }
 
-        return [..keys];
+        return [.. keys];
     }
 
     [RequiresUnreferencedCode("Reads static members of a loaded assembly through reflection.")]
     private static void AddChunkFieldKeys(Type type, SortedSet<string> keys)
     {
-        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic |
+        const BindingFlags flags = BindingFlags.Static |
+                                   BindingFlags.Public |
+                                   BindingFlags.NonPublic |
                                    BindingFlags.DeclaredOnly;
 
         foreach (var field in type.GetFields(flags))
@@ -434,8 +441,10 @@ public sealed class SolverAssemblyLoader
 
         foreach (var property in type.GetProperties(flags))
         {
-            if (IsChunkField(property.PropertyType) && property.GetIndexParameters().Length == 0 &&
-                property.GetMethod != null && ReadKey(property.GetValue(null)) is { } key)
+            if (IsChunkField(property.PropertyType) &&
+                property.GetIndexParameters().Length == 0 &&
+                property.GetMethod != null &&
+                ReadKey(property.GetValue(null)) is { } key)
             {
                 keys.Add(key);
             }
@@ -489,11 +498,11 @@ public sealed class SolverAssemblyLoader
     {
         string[] directories;
         lock (ProbeGate)
-            directories = [..ProbeDirectories];
+            directories = [.. ProbeDirectories];
 
         foreach (string directory in directories)
         {
-            string candidate = System.IO.Path.Combine(directory, name.Name + ".dll");
+            string candidate = Path.Combine(directory, name.Name + ".dll");
             if (File.Exists(candidate))
                 return context.LoadFromAssemblyPath(candidate);
         }

@@ -82,7 +82,7 @@ public sealed class AtmosSimulationContractTests
         };
 
         using var simulation = new AtmosSimulation(config, 2, 3, 4);
-        config.WithGasTransport(t => new(t) { BulkFlowCoefficient = 0.4f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { BulkFlowCoefficient = 0.4f });
 
         Assert.Multiple(() =>
         {
@@ -96,8 +96,8 @@ public sealed class AtmosSimulationContractTests
     public void Configuration_CanBeReplacedExplicitlyAndByUpdate()
     {
         var initial = new AtmosConfig();
-        var explicitReplacement = new AtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 0.4f });
-        var updateReplacement = new AtmosConfig().WithGasTransport(t => new(t) { SleepDelay = 0.15f });
+        var explicitReplacement = new AtmosConfig().WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.4f });
+        var updateReplacement = new AtmosConfig().WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.15f });
         using var simulation = new AtmosSimulation(initial, 1, 1, 1);
 
         simulation.SetAtmosConfig(explicitReplacement);
@@ -466,8 +466,7 @@ public sealed class AtmosSimulationContractTests
             ]
         };
 
-        config.GasRegistry.AddGas(
-            TestGases.Create("Fallback"), diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
+        config.GasRegistry.AddGas(TestGases.Create("Fallback"), NumosGasComponents.DefaultDiffusionCoefficient);
         using var simulation = new AtmosSimulation(config, 1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(7));
@@ -501,8 +500,7 @@ public sealed class AtmosSimulationContractTests
             ]
         };
 
-        config.GasRegistry.AddGas(
-            TestGases.Create("Fallback"), diffusion: NumosGasComponents.DefaultDiffusionCoefficient);
+        config.GasRegistry.AddGas(TestGases.Create("Fallback"), NumosGasComponents.DefaultDiffusionCoefficient);
         using var simulation = new AtmosSimulation(config, 1, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(7));

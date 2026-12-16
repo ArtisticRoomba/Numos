@@ -10,6 +10,13 @@ namespace Numos.API.Tests;
 /// </summary>
 public sealed partial class SolverCommandTests
 {
+    public enum InjectorFailure : byte
+    {
+        AfterBoth,
+        OtherTypeFirst,
+        SameTypeAfterFirst
+    }
+
     private const string InjectorName = "tests/commands/injector";
 
     [Test]
@@ -21,6 +28,7 @@ public sealed partial class SolverCommandTests
         Assert.That(
             () => injector.InjectThenFail(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 1), 2f),
             Throws.ArgumentException);
+
         var recording = world.StopRecording();
         var before = world.ComputeStateHash();
 
@@ -51,6 +59,7 @@ public sealed partial class SolverCommandTests
         Assert.That(
             () => injector.InjectThenFail(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 1), 2f),
             Throws.ArgumentException);
+
         var recording = world.StopRecording();
         var before = world.ComputeStateHash();
 
@@ -81,6 +90,7 @@ public sealed partial class SolverCommandTests
         Assert.That(
             () => injector.InjectThenFail(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 1), 2f),
             Throws.ArgumentException);
+
         world.Tick();
         var recording = world.StopRecording();
         var live = world.ComputeStateHash();
@@ -121,11 +131,12 @@ public sealed partial class SolverCommandTests
             Assert.That(inner.Skip(1), Is.EqualTo(injector.GetterFailures));
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
-                Is.EqualTo(new[]
-                {
-                    AtmosWorldOperationCode.InvokeSolverCommandThrown,
-                    AtmosWorldOperationCode.InvokeSolverCommand
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        AtmosWorldOperationCode.InvokeSolverCommandThrown,
+                        AtmosWorldOperationCode.InvokeSolverCommand
+                    }));
         });
 
         var thrown = (InvokeAtmosSolverCommandThrownOperation)recording.Operations[0].Operation;
@@ -142,9 +153,11 @@ public sealed partial class SolverCommandTests
             new NumosWorldReplayDocument(
                 new NumosReplayMetadata("Thrown without digest", DateTimeOffset.UnixEpoch, "tests", "1.0.0", "1.0.0"),
                 new AtmosWorldReplayArchive(start, recording, start.ComputeStateHash(), live)));
+
         stream.Position = 0;
         var read = (InvokeAtmosSolverCommandThrownOperation)NumosWorldReplaySerializer.Deserialize(stream)
             .Replay.Recording.Operations[0].Operation;
+
         Assert.That(read.StateDigest, Is.Null);
 
         // The replayed body breaks the getter again. Replay has no digest to compare for the call, so it checks only
@@ -191,11 +204,13 @@ public sealed partial class SolverCommandTests
             Assert.That(inner[1], Is.SameAs(injector.GetterFailures.Single()));
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
-                Is.EqualTo(new[]
-                {
-                    AtmosWorldOperationCode.InvokeSolverCommandThrown,
-                    AtmosWorldOperationCode.InvokeSolverCommand
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        AtmosWorldOperationCode.InvokeSolverCommandThrown,
+                        AtmosWorldOperationCode.InvokeSolverCommand
+                    }));
+
             Assert.That(
                 ((InvokeAtmosSolverCommandThrownOperation)recording.Operations[0].Operation).StateDigest,
                 Is.Not.Null);
@@ -216,26 +231,26 @@ public sealed partial class SolverCommandTests
         return world;
     }
 
-    public enum InjectorFailure : byte
-    {
-        AfterBoth,
-        OtherTypeFirst,
-        SameTypeAfterFirst
-    }
-
     /// <summary>
     ///     Injects gas through host calls, then throws at a point that a field outside the recording picks.
     /// </summary>
     public sealed partial class InjectorSolver : IAtmosWorldSolver
     {
-        [NumosIgnore] private int _fragile;
+        [NumosIgnore]
+        public InjectorFailure Failure = InjectorFailure.AfterBoth;
+        [NumosIgnore]
+        public List<Exception> GetterFailures = [];
+        [NumosIgnore]
+        public Exception? LastFailure;
+        [NumosIgnore]
+        public int ReadsBeforeBreak;
+        [NumosIgnore]
+        public bool StateBroken;
 
-        [NumosIgnore] public AtmosWorld? World;
-        [NumosIgnore] public InjectorFailure Failure = InjectorFailure.AfterBoth;
-        [NumosIgnore] public bool StateBroken;
-        [NumosIgnore] public Exception? LastFailure;
-        [NumosIgnore] public int ReadsBeforeBreak;
-        [NumosIgnore] public List<Exception> GetterFailures = [];
+        [NumosIgnore]
+        public AtmosWorld? World;
+        [NumosIgnore]
+        private int _fragile;
 
         // While StateBroken is set, the getter returns ReadsBeforeBreak more times and then throws on each read. So the
         // work after a command fails to read the solver state from a read that the test picks.
@@ -260,6 +275,10 @@ public sealed partial class SolverCommandTests
             set => _fragile = value;
         }
 
+        public void Solve(AtmosWorldSolverContext context)
+        {
+        }
+
         [SolverCommand]
         public partial void InjectThenFail(AtmosCellRef first, AtmosCellRef second, float moles);
 
@@ -268,10 +287,6 @@ public sealed partial class SolverCommandTests
 
         [SolverCommand]
         public partial void BreakStateThenFail();
-
-        public void Solve(AtmosWorldSolverContext context)
-        {
-        }
 
         private void ApplyInjectThenFail(AtmosCellRef first, AtmosCellRef second, float moles)
         {

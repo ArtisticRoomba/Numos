@@ -16,19 +16,20 @@ public sealed class AtmosWorldPipelineTests
 
         Assert.That(
             world.Solvers.Steps,
-            Is.EqualTo(ExpectedBuiltInSteps(model)
-                .Select(static step => new AtmosWorldSolverStep(
-                    step.Name,
-                    step.Kind,
-                    step.IsEnabled,
-                    AtmosSolverCatalog.TryGet(step.Name, out AtmosSolverDescriptor? descriptor)
-                        ? descriptor.Neighbors?.Key
-                        : null,
-                    step.Name is NumosStages.Thermodynamics
-                        or NumosStages.ExplicitThermalTransport
-                        or NumosStages.ThermalBoundary
-                        ? 2
-                        : 1))));
+            Is.EqualTo(
+                ExpectedBuiltInSteps(model)
+                    .Select(static step => new AtmosWorldSolverStep(
+                        step.Name,
+                        step.Kind,
+                        step.IsEnabled,
+                        AtmosSolverCatalog.TryGet(step.Name, out var descriptor)
+                            ? descriptor.Neighbors?.Key
+                            : null,
+                        step.Name is NumosStages.Thermodynamics
+                            or NumosStages.ExplicitThermalTransport
+                            or NumosStages.ThermalBoundary
+                            ? 2
+                            : 1))));
     }
 
     [Test]

@@ -11,7 +11,7 @@ public sealed class ValueStateTests
     public void NaNTemperature_IsInvalidAndCounted()
     {
         var builder = new SimulationFrameBuilder(new AtmosConfig());
-        var snapshot = CreateSnapshot(new Int3(0, 0, 0), temperature: [float.NaN, 300f]);
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [float.NaN, 300f]);
 
         var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Temperature, 1);
 
@@ -51,17 +51,18 @@ public sealed class ValueStateTests
     public void FixedRange_CountsClippedCellsAndDrawsThemInTheEndColors()
     {
         var builder = new SimulationFrameBuilder(new AtmosConfig());
-        var snapshot = CreateSnapshot(new Int3(0, 0, 0), temperature: [10f, 50f, 200f]);
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [10f, 50f, 200f]);
 
         var clipped = builder.BuildSimulation(
             [snapshot],
             BuiltInVisualizationIds.Temperature,
             1,
             rangeOverride: new VisualizationRange(20f, 100f));
+
         var automatic = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Temperature, 2);
 
         var chunk = clipped.Chunks[new Int3(0, 0, 0)];
-        var legend = clipped.Visualization.Legend.Entries;
+        IReadOnlyList<VisualizationLegendEntry> legend = clipped.Visualization.Legend.Entries;
         Assert.Multiple(() =>
         {
             Assert.That(chunk.GetCell(0).ValueState, Is.EqualTo(VisualizationValueState.BelowRange));
@@ -85,7 +86,7 @@ public sealed class ValueStateTests
         var snapshot = VelocitySnapshots.WithVelocity(
             CreateSnapshot(new Int3(0, 0, 0), gases: [VelocitySnapshots.UnitGas(2)]),
             config,
-            velocityX: [1f, 2f]);
+            [1f, 2f]);
 
         var frame = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Speed, 1);
 
@@ -104,12 +105,11 @@ public sealed class ValueStateTests
     public void ReusedChunk_KeepsItsCounts()
     {
         var builder = new SimulationFrameBuilder(new AtmosConfig());
-        var snapshot = CreateSnapshot(new Int3(0, 0, 0), temperature: [float.NaN, 300f]);
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [float.NaN, 300f]);
         snapshot.Version = new AtmosChunkVersion(1, 1);
 
         var first = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Temperature, 1);
-        var second = builder.BuildSimulation(
-            [snapshot], BuiltInVisualizationIds.Temperature, 2, previousFrame: first);
+        var second = builder.BuildSimulation([snapshot], BuiltInVisualizationIds.Temperature, 2, first);
 
         Assert.Multiple(() =>
         {
@@ -122,20 +122,21 @@ public sealed class ValueStateTests
     public void RetainedChunk_IsLeftOutOfTheFrameCounts()
     {
         var builder = new SimulationFrameBuilder(new AtmosConfig());
-        var focused = CreateSnapshot(new Int3(0, 0, 0), temperature: [10f, 50f]);
-        var hidden = CreateSnapshot(new Int3(1, 0, 0), temperature: [200f]);
+        var focused = CreateSnapshot(new Int3(0, 0, 0), [10f, 50f]);
+        var hidden = CreateSnapshot(new Int3(1, 0, 0), [200f]);
 
         var first = builder.BuildSimulation(
             [focused, hidden],
             BuiltInVisualizationIds.Temperature,
             1,
             rangeOverride: new VisualizationRange(20f, 100f));
+
         var second = builder.BuildSimulation(
             [focused, hidden],
             BuiltInVisualizationIds.Temperature,
             2,
-            previousFrame: first,
-            mappingScope: new HashSet<Int3> { focused.GridPosition },
+            first,
+            new HashSet<Int3> { focused.GridPosition },
             rangeOverride: new VisualizationRange(0f, 300f));
 
         // The hidden chunk keeps its colors and its above-range cell from the first range. Under the second range
@@ -159,12 +160,12 @@ public sealed class ValueStateTests
         var custom = new FixedColorVisualization();
         registry.Register(custom);
         var builder = new SimulationFrameBuilder(config, registry);
-        var snapshot = CreateSnapshot(new Int3(0, 0, 0), temperature: [float.NaN, 300f]);
+        var snapshot = CreateSnapshot(new Int3(0, 0, 0), [float.NaN, 300f]);
 
         var frame = builder.BuildSimulation([snapshot], FixedColorVisualization.VisualizationId, 1);
 
         var chunk = frame.Chunks[new Int3(0, 0, 0)];
-        bool visible = ((IVisualizationMethod)custom).TryGetColor(default(VoxelSample), out _, out var state);
+        bool visible = ((IVisualizationMethod)custom).TryGetColor(default, out _, out var state);
         Assert.Multiple(() =>
         {
             Assert.That(visible, Is.True);

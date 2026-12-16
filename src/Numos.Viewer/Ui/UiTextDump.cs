@@ -23,12 +23,12 @@ internal sealed unsafe class UiTextDump
 
     private readonly UiTextDumpBuilder _builder = new();
     private readonly Dictionary<GlyphKey, UiDumpGlyph> _glyphs = [];
-    private readonly StringBuilder _written = new();
     private readonly string _path;
     private readonly string _tempPath;
-    private char[] _nameBuffer = new char[64];
+    private readonly StringBuilder _written = new();
     private nint _glyphTexture;
     private bool _hasWritten;
+    private char[] _nameBuffer = new char[64];
     private bool _reportedError;
 
     private UiTextDump(string path)
@@ -133,8 +133,12 @@ internal sealed unsafe class UiTextDump
         while (i + 6 <= count)
         {
             int a = index[i];
-            bool isQuad = index[i + 1] == a + 1 && index[i + 2] == a + 2 &&
-                index[i + 3] == a && index[i + 4] == a + 2 && index[i + 5] == a + 3;
+            bool isQuad = index[i + 1] == a + 1 &&
+                          index[i + 2] == a + 2 &&
+                          index[i + 3] == a &&
+                          index[i + 4] == a + 2 &&
+                          index[i + 5] == a + 3;
+
             if (!isQuad)
             {
                 i += 3;
@@ -155,6 +159,7 @@ internal sealed unsafe class UiTextDump
                 first->pos.Y - origin.Y,
                 third->pos.X - origin.X,
                 third->pos.Y - origin.Y);
+
             _builder.AddGlyph(quad, glyph);
             i += 6;
         }

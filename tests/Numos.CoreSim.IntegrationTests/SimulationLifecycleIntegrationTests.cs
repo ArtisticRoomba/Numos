@@ -2,6 +2,7 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -94,7 +95,7 @@ public sealed class SimulationLifecycleIntegrationTests
         const int height = 3;
         (int X, int Y)[] openVoxels = [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2)];
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { SleepEpsilon = 1f, SleepDelay = 0.15f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepEpsilon = 1f, SleepDelay = 0.15f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, width, height, 1);
         var chunk = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
         simulation.SetChunkClassification(chunk, VoxelClassification.RoomSolid);
@@ -211,7 +212,7 @@ public sealed class SimulationLifecycleIntegrationTests
     private static bool IsAwakeAfterStableTicks(int stableTicks)
     {
         var config = SimConfigs.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { SleepDelay = 0.1f, SleepEpsilon = 0.1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.1f, SleepEpsilon = 0.1f });
         using var simulation = SimTestHelpers.CreateLegacySimulation(config, 2, 1, 1);
         var chunk = SimSetup.CreateOpenChunk(simulation, new Int3(0, 0, 0));
         SimSetup.SetAllTemperatures(simulation, chunk, 2, 1, 1);

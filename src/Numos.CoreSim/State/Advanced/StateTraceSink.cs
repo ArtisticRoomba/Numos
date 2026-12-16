@@ -225,26 +225,37 @@ internal struct StateTraceSink : IStateSink
     {
         if (typeof(T) == typeof(float))
             return StateTraceElementType.Single;
+
         if (typeof(T) == typeof(double))
             return StateTraceElementType.Double;
+
         if (typeof(T) == typeof(int))
             return StateTraceElementType.Int32;
+
         if (typeof(T) == typeof(uint))
             return StateTraceElementType.UInt32;
+
         if (typeof(T) == typeof(long))
             return StateTraceElementType.Int64;
+
         if (typeof(T) == typeof(ulong))
             return StateTraceElementType.UInt64;
+
         if (typeof(T) == typeof(short))
             return StateTraceElementType.Int16;
+
         if (typeof(T) == typeof(ushort))
             return StateTraceElementType.UInt16;
+
         if (typeof(T) == typeof(byte))
             return StateTraceElementType.Byte;
+
         if (typeof(T) == typeof(sbyte))
             return StateTraceElementType.SByte;
+
         if (typeof(T) == typeof(char))
             return StateTraceElementType.Char;
+
         if (typeof(T).IsEnum)
             return ElementTypeOf(Enum.GetUnderlyingType(typeof(T)).FullName);
 

@@ -22,7 +22,14 @@ internal static class FileDialogs
         }
         catch (NfdException) when (OperatingSystem.IsLinux())
         {
-            if (!LinuxDialogFallback.TryRun(LinuxDialogMode.Open, initialDirectory, filterName, extension, string.Empty, out path, out var status))
+            if (!LinuxDialogFallback.TryRun(
+                    LinuxDialogMode.Open,
+                    initialDirectory,
+                    filterName,
+                    extension,
+                    string.Empty,
+                    out path,
+                    out var status))
                 throw;
 
             return status;
@@ -46,7 +53,14 @@ internal static class FileDialogs
         }
         catch (NfdException) when (OperatingSystem.IsLinux())
         {
-            if (!LinuxDialogFallback.TryRun(LinuxDialogMode.Save, initialDirectory, filterName, extension, suggestedName, out path, out var status))
+            if (!LinuxDialogFallback.TryRun(
+                    LinuxDialogMode.Save,
+                    initialDirectory,
+                    filterName,
+                    extension,
+                    suggestedName,
+                    out path,
+                    out var status))
                 throw;
 
             return status;
@@ -61,7 +75,14 @@ internal static class FileDialogs
         }
         catch (NfdException) when (OperatingSystem.IsLinux())
         {
-            if (!LinuxDialogFallback.TryRun(LinuxDialogMode.Folder, initialDirectory, string.Empty, string.Empty, string.Empty, out path, out var status))
+            if (!LinuxDialogFallback.TryRun(
+                    LinuxDialogMode.Folder,
+                    initialDirectory,
+                    string.Empty,
+                    string.Empty,
+                    string.Empty,
+                    out path,
+                    out var status))
                 throw;
 
             return status;
@@ -188,11 +209,11 @@ internal static class LinuxDialogFallback
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
 
-        using var process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException($"Could not start {executable}.");
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start {executable}.");
 
         // Read stderr on another task, or else a tool that fills the stderr pipe blocks while this thread waits on
         // stdout.

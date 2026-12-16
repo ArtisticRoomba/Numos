@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Linguini.Syntax.Ast;
 using Linguini.Syntax.Parser;
 
@@ -62,7 +63,7 @@ internal static partial class Locale
             if (entry is not AstMessage message)
                 continue;
 
-            string id = message.GetId().ToString();
+            string id = message.GetId();
             if (!ids.Add(id))
                 throw new InvalidOperationException($"The credits file '{file}' has a duplicate id '{id}'.");
 
@@ -80,6 +81,7 @@ internal static partial class Locale
 
                 if (attributeName == "en")
                     english = text;
+
                 if (attributeName == culture.Name)
                     localized = text;
             }
@@ -95,16 +97,15 @@ internal static partial class Locale
 
     private static string ReadCreditText(Pattern pattern, string file, string id)
     {
-        var text = new System.Text.StringBuilder();
+        var text = new StringBuilder();
         foreach (var element in pattern.Elements)
         {
             if (element is not TextLiteral literal)
             {
-                throw new InvalidOperationException(
-                    $"The credits entry '{id}' in '{file}' must be plain text, without placeables.");
+                throw new InvalidOperationException($"The credits entry '{id}' in '{file}' must be plain text, without placeables.");
             }
 
-            text.Append(literal.ToString());
+            text.Append(literal);
         }
 
         return text.ToString();

@@ -1,8 +1,6 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.State;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.Testing.Tests;
 
@@ -12,8 +10,10 @@ namespace Numos.Testing.Tests;
 [SimulationComponent("tests/replay-check/ledger")]
 internal sealed partial class LedgerComponent
 {
-    [NumosSerialize] public float Scale = 1f;
-    [NumosSerialize(HostEditable = false)] public readonly List<float> Entries = [];
+    [NumosSerialize(HostEditable = false)]
+    public readonly List<float> Entries = [];
+    [NumosSerialize]
+    public float Scale = 1f;
 }
 
 /// <summary>
@@ -37,7 +37,8 @@ internal sealed class LedgerSolver : IAtmosWorldSolver
 [ChunkComponent("tests/replay-check/spark")]
 internal partial struct Spark
 {
-    [NumosScratch] public float Flicker;
+    [NumosScratch]
+    public float Flicker;
 }
 
 internal static class SparkData

@@ -21,8 +21,8 @@ namespace Numos.Solvers.Transport;
 /// </remarks>
 internal sealed class TransportChunkCache
 {
-    private readonly bool _reuseOnMatch;
     private readonly Dictionary<Int3, TransportChunk> _byPosition = new();
+    private readonly bool _reuseOnMatch;
     private TransportChunk?[] _byDenseId = [];
     private bool _rebindNextBind;
 
@@ -56,7 +56,9 @@ internal sealed class TransportChunkCache
         {
             Int3 position = solver.Position;
             Int3 dimensions = solver.Dimensions;
-            if ((_reuseOnMatch || _rebindNextBind) && chunk != null && chunk.GridPosition == position &&
+            if ((_reuseOnMatch || _rebindNextBind) &&
+                chunk != null &&
+                chunk.GridPosition == position &&
                 chunk.Dimensions == dimensions)
             {
                 chunk.Rebind(generation);

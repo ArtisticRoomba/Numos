@@ -126,6 +126,7 @@ public sealed class AtmosConfigTests
             293.15f, 1e-30f, float.Epsilon, 3e35f, float.MaxValue, 0f, -0f, -5f, float.NaN,
             float.PositiveInfinity, float.NegativeInfinity
         ];
+
         float[] amounts = [0f, 1e-6f, 41.6f, 1e30f];
         const float cellCoefficient = AtmosPhysicalConstants.MolarGasConstant / 0.3f;
 
@@ -138,6 +139,7 @@ public sealed class AtmosConfigTests
                     Bits(snapshot.CalculatePressure(moles, temperature)),
                     Is.EqualTo(Bits(AtmosSolverMath.CalculatePressure(snapshot, moles, temperature))),
                     $"{moles} mol at {temperature} K");
+
                 Assert.That(
                     Bits(snapshot.CalculatePressure(moles, temperature, cellCoefficient)),
                     Is.EqualTo(Bits(AtmosSolverMath.CalculatePressure(snapshot, moles, temperature, cellCoefficient))),
@@ -145,7 +147,10 @@ public sealed class AtmosConfigTests
             }
         });
 
-        static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
+        static int Bits(float value)
+        {
+            return BitConverter.SingleToInt32Bits(value);
+        }
     }
 
     [Test]

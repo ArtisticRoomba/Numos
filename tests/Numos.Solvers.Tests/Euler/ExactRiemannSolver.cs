@@ -1,5 +1,3 @@
-using Numos.CoreSim;
-
 namespace Numos.Solvers.Tests.Euler;
 
 /// <summary>
@@ -14,15 +12,15 @@ namespace Numos.Solvers.Tests.Euler;
 /// </remarks>
 internal sealed class ExactRiemannSolver
 {
-    private readonly double _gamma;
-    private readonly double _rhoL;
-    private readonly double _uL;
-    private readonly double _pL;
-    private readonly double _rhoR;
-    private readonly double _uR;
-    private readonly double _pR;
     private readonly double _cL;
     private readonly double _cR;
+    private readonly double _gamma;
+    private readonly double _pL;
+    private readonly double _pR;
+    private readonly double _rhoL;
+    private readonly double _rhoR;
+    private readonly double _uL;
+    private readonly double _uR;
 
     internal ExactRiemannSolver(
         double rhoL, double uL, double pL,

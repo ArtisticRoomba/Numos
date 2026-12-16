@@ -13,12 +13,6 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     /// <summary>
-    ///     How long the viewer keeps requesting voxel detail fields after it last drew voxel details. Moving the pointer
-    ///     on and off a voxel then does not make the host recapture every chunk each time.
-    /// </summary>
-    private readonly static TimeSpan VoxelDetailFieldHold = TimeSpan.FromSeconds(2);
-
-    /// <summary>
     ///     How many UI frames the viewer keeps requesting gas totals after it last drew the World overview.
     /// </summary>
     /// <remarks>
@@ -26,6 +20,11 @@ public partial class SimulationViewer
     ///     totals and sum them again.
     /// </remarks>
     private const int GasTotalHoldFrames = 2;
+    /// <summary>
+    ///     How long the viewer keeps requesting voxel detail fields after it last drew voxel details. Moving the pointer
+    ///     on and off a voxel then does not make the host recapture every chunk each time.
+    /// </summary>
+    private readonly static TimeSpan VoxelDetailFieldHold = TimeSpan.FromSeconds(2);
 
     /// <summary>
     ///     Runs the session on its own thread. The viewer reaches the world only through its commands and frames.

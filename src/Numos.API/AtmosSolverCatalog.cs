@@ -66,7 +66,7 @@ public static class AtmosSolverCatalog
                 { descriptor.Name, descriptor },
             };
 
-            string[] names = [..byName.Keys];
+            string[] names = [.. byName.Keys];
             Array.Sort(names, StringComparer.Ordinal);
             Volatile.Write(ref _byName, byName);
             Volatile.Write(ref _names, Array.AsReadOnly(names));

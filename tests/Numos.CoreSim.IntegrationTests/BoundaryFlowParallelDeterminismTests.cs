@@ -1,6 +1,5 @@
 using Numos.API;
 using Numos.Maths;
-using Numos.Tests;
 
 namespace Numos.CoreSim.IntegrationTests;
 

@@ -10,8 +10,10 @@ public sealed class FileDialogsTests
     private static IReadOnlyList<string> Build(
         LinuxDialogTool tool,
         LinuxDialogMode mode,
-        string? initialDirectory = Directory) =>
-        LinuxDialogFallback.BuildArguments(tool, mode, initialDirectory, "Numos replay", "numos", "run.numos");
+        string? initialDirectory = Directory)
+    {
+        return LinuxDialogFallback.BuildArguments(tool, mode, initialDirectory, "Numos replay", "numos", "run.numos");
+    }
 
     [Test]
     public void KDialog_Open()
@@ -42,8 +44,7 @@ public sealed class FileDialogsTests
     {
         Assert.That(
             Build(LinuxDialogTool.Zenity, LinuxDialogMode.Open),
-            Is.EqualTo(
-                new[] { "--file-selection", "--filename=" + Directory + "/", "--file-filter=Numos replay | *.numos" }));
+            Is.EqualTo(new[] { "--file-selection", "--filename=" + Directory + "/", "--file-filter=Numos replay | *.numos" }));
     }
 
     [Test]
@@ -55,7 +56,7 @@ public sealed class FileDialogsTests
                 new[]
                 {
                     "--file-selection", "--save", "--confirm-overwrite", "--filename=" + Directory + "/run.numos",
-                    "--file-filter=Numos replay | *.numos",
+                    "--file-filter=Numos replay | *.numos"
                 }));
     }
 
@@ -87,13 +88,16 @@ public sealed class FileDialogsTests
             Assert.That(
                 Build(LinuxDialogTool.KDialog, LinuxDialogMode.Save, null)[1],
                 Is.EqualTo(Path.Combine(home, "run.numos")));
+
             Assert.That(Build(LinuxDialogTool.KDialog, LinuxDialogMode.Folder, null)[1], Is.EqualTo(home));
             Assert.That(
                 Build(LinuxDialogTool.Zenity, LinuxDialogMode.Open, null)[1],
                 Is.EqualTo("--filename=" + homeWithSlash));
+
             Assert.That(
                 Build(LinuxDialogTool.Zenity, LinuxDialogMode.Save, null)[3],
                 Is.EqualTo("--filename=" + Path.Combine(home, "run.numos")));
+
             Assert.That(
                 Build(LinuxDialogTool.Zenity, LinuxDialogMode.Folder, null)[2],
                 Is.EqualTo("--filename=" + homeWithSlash));

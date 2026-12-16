@@ -28,7 +28,7 @@ internal enum RateTapeState
     /// <summary>
     ///     The value falls, so the ticks scroll down under a caret at the bottom.
     /// </summary>
-    Falling,
+    Falling
 }
 
 /// <summary>
@@ -181,7 +181,7 @@ internal static class RateTape
         {
             RateTapeState.Rising => (6, InnerBottom),
             RateTapeState.Falling => (InnerTop, 7),
-            _ => (InnerTop, InnerBottom),
+            _ => (InnerTop, InnerBottom)
         };
 
         uint tickColor = ImGui.ColorConvertFloat4ToU32(

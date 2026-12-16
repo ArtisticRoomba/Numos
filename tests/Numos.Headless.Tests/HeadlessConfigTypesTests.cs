@@ -13,16 +13,18 @@ public sealed partial class HeadlessSparkConfig : IAtmosSolverConfiguration
 {
     public const string ConfigurationKey = "numos-headless-tests/spark";
 
-    public string Key => ConfigurationKey;
-
     [NumosSerialize]
     [System.ComponentModel.Description("Sparks per second.")]
     [System.ComponentModel.DataAnnotations.Range(0, 10, MaximumIsExclusive = true)]
     public float Rate { get; init; } = 2f;
 
-    [NumosSerialize] public bool Enabled { get; init; } = true;
+    [NumosSerialize]
+    public bool Enabled { get; init; } = true;
 
-    [NumosSerialize] public IReadOnlyList<int> Fuels { get; init; } = [];
+    [NumosSerialize]
+    public IReadOnlyList<int> Fuels { get; init; } = [];
+
+    public string Key => ConfigurationKey;
 }
 
 /// <summary>
@@ -130,10 +132,12 @@ public sealed class HeadlessConfigTypesTests
             Assert.That(
                 neon.GetProperty("components").GetProperty(Glow).GetProperty("Brightness").GetSingle(),
                 Is.EqualTo(0.75f));
+
             Assert.That(run.ErrorCode("update"), Is.EqualTo("invalidValue"));
             Assert.That(
                 run.Find("update").GetProperty("error").GetProperty("message").GetString(),
                 Does.Contain("'Rate'").And.Contain(Spark));
+
             Assert.That(run.Result("reset").GetProperty("changed").GetBoolean(), Is.True);
             Assert.That(run.Result("resetAgain").GetProperty("changed").GetBoolean(), Is.False);
             Assert.That(run.ErrorCode("resetUnknown"), Is.EqualTo("configNotFound"));

@@ -1,8 +1,3 @@
-using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Solvers;
-using Numos.CoreSim.Solvers.Pipeline;
-using Numos.Maths;
-
 namespace Numos.CoreSim.Tests;
 
 [TestFixture]
@@ -104,7 +99,7 @@ public sealed class AtmosGasMixturePoolTests
         Assert.That(pool.PageCount, Is.EqualTo(2));
         Assert.That(pool.SlotCapacity, Is.EqualTo(2 * AtmosGasMixturePool.PageSize));
 
-        var (page, cell) = pool.Resolve(next.Slot, next.Generation);
+        (var page, ushort cell) = pool.Resolve(next.Slot, next.Generation);
         Assert.That(page, Is.SameAs(pool.GetPage(1)));
         Assert.That(cell, Is.EqualTo(0));
         Assert.That(page.IsAwake, Is.True);
@@ -122,7 +117,7 @@ public sealed class AtmosGasMixturePoolTests
             {
                 if (step % 3 == 2 && live.Count > 0)
                 {
-                    int index = (step * 7) % live.Count;
+                    int index = step * 7 % live.Count;
                     pool.Release(live[index].Slot, live[index].Generation);
                     live.RemoveAt(index);
                 }
@@ -184,7 +179,7 @@ public sealed class AtmosGasMixturePoolTests
 
         pool.SetVolume(large.Slot, large.Generation, 1f);
         Assert.That(pool.GetPressure(large.Slot, large.Generation), Is.EqualTo(smallPressure));
-        var (page, cell2) = pool.Resolve(large.Slot, large.Generation);
+        (var page, ushort cell2) = pool.Resolve(large.Slot, large.Generation);
         Assert.That(page.TotalPressure[cell2], Is.EqualTo(smallPressure));
 
         Assert.That(() => pool.SetVolume(large.Slot, large.Generation, 0f), Throws.InstanceOf<ArgumentOutOfRangeException>());
@@ -232,7 +227,8 @@ public sealed class AtmosGasMixturePoolTests
         var copy = pool.Capture(target.Slot, target.Generation);
         Assert.That(copy.Temperature, Is.EqualTo(state.Temperature));
         Assert.That(copy.Gases, Is.EqualTo(state.Gases));
-        Assert.That(pool.GetPressure(target.Slot, target.Generation),
+        Assert.That(
+            pool.GetPressure(target.Slot, target.Generation),
             Is.EqualTo(pool.GetPressure(source.Slot, source.Generation)));
 
         pool.Clear(target.Slot, target.Generation);

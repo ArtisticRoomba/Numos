@@ -2,8 +2,8 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
-
 using Numos.Solvers.Euler;
+using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -25,7 +25,7 @@ public sealed class EulerFlowEquilibriumTests
         const int height = 10;
         const int depth = 3;
         var config = SimTestHelpers.CreateEulerConfig();
-        config.WithGasTransport(t => new(t) { SleepDelay = 1f, SleepEpsilon = 0.5f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 1f, SleepEpsilon = 0.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, height, depth, out var chunk);
         float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
         float raised = SimTestHelpers.MolesFor(config, 1.01f * Atmosphere, Temperature);
@@ -51,6 +51,7 @@ public sealed class EulerFlowEquilibriumTests
 
         TestContext.Out.WriteLine(
             $"after 1 s: max speed {MaxSpeed(afterOneSecond):E2} m/s, max Δp/p {MaxRelativePressureDeviation(afterOneSecond):E2}; slept at tick {sleptAt}");
+
         Assert.Multiple(() =>
         {
             Assert.That(MaxSpeed(afterOneSecond), Is.LessThan(1e-2f));
@@ -89,8 +90,13 @@ public sealed class EulerFlowEquilibriumTests
                 float dz = cz * size + z + 0.5f - size;
                 bool inside = dx * dx + dy * dy + dz * dz < radius * radius;
                 simulation.AddGasToVoxel(
-                    chunk, x, y, z, SimTestHelpers.EulerAirGasName,
-                    inside ? hot : ambient, inside ? 600f : Temperature);
+                    chunk,
+                    x,
+                    y,
+                    z,
+                    SimTestHelpers.EulerAirGasName,
+                    inside ? hot : ambient,
+                    inside ? 600f : Temperature);
             }
         }
 
@@ -131,18 +137,30 @@ public sealed class EulerFlowEquilibriumTests
                     snapshot.Temperature[index],
                     snapshot.Gases.Sum(gas => gas.Moles[index]),
                     [axes[0].Speed, axes[1].Speed, axes[2].Speed]);
+
                 maxSpeed = MathF.Max(maxSpeed, sample.Speed.Max());
-                Compare(byMirror, (axes[0].Coordinate, axes[1].Coordinate, axes[2].Coordinate), sample, ref worstMirror, ref worstMirrorSpeed);
+                Compare(
+                    byMirror,
+                    (axes[0].Coordinate, axes[1].Coordinate, axes[2].Coordinate),
+                    sample,
+                    ref worstMirror,
+                    ref worstMirrorSpeed);
 
                 Array.Sort(axes, static (a, b) => b.Coordinate.CompareTo(a.Coordinate));
                 var permuted = sample with { Speed = [axes[0].Speed, axes[1].Speed, axes[2].Speed] };
-                Compare(byPermutation, (axes[0].Coordinate, axes[1].Coordinate, axes[2].Coordinate), permuted, ref worstPermutation, ref worstPermutationSpeed);
+                Compare(
+                    byPermutation,
+                    (axes[0].Coordinate, axes[1].Coordinate, axes[2].Coordinate),
+                    permuted,
+                    ref worstPermutation,
+                    ref worstPermutationSpeed);
             }
         }
 
         TestContext.Out.WriteLine(
             $"{simulation.GetLastFlowDiagnostics()}; mirror classes={byMirror.Count} worst={worstMirror:E2} speed={worstMirrorSpeed:E2}; " +
             $"permutation classes={byPermutation.Count} worst={worstPermutation:E2} speed={worstPermutationSpeed:E2}; max speed {maxSpeed:F2} m/s");
+
         // On x64, with the two ticks that start on XYZ, the mirror error was zero. The permutation error was 1.3e-2 on
         // the scalars and 12.4% of the peak speed.
         Assert.Multiple(() =>
@@ -182,6 +200,7 @@ public sealed class EulerFlowEquilibriumTests
                 snapshot.Velocity().X[index] * snapshot.Velocity().X[index] +
                 snapshot.Velocity().Y[index] * snapshot.Velocity().Y[index] +
                 snapshot.Velocity().Z[index] * snapshot.Velocity().Z[index]);
+
             max = MathF.Max(max, speed);
         }
 

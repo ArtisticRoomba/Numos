@@ -778,7 +778,8 @@ public sealed partial class WorkbenchSession
     /// <param name="temperature">Temperature of the added gas, in kelvins.</param>
     /// <param name="simulation">The target simulation, or <see langword="null" /> for the active one.</param>
     /// <param name="vent">
-    ///     <see langword="true" /> to add the gas with <see cref="AtmosSimulation.VentGasToVoxel(AtmosChunkHandle, ushort, int, float, float)" />,
+    ///     <see langword="true" /> to add the gas with
+    ///     <see cref="AtmosSimulation.VentGasToVoxel(AtmosChunkHandle, ushort, int, float, float)" />,
     ///     so it carries its enthalpy.
     /// </param>
     /// <returns>The number of distinct voxels edited.</returns>

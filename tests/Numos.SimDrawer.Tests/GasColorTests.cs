@@ -6,7 +6,7 @@ public sealed class GasColorTests
     [Test]
     public void ColorForGasId_FirstEighteenIdsAreDistinct()
     {
-        var colors = Enumerable.Range(0, 18).Select(ToBytes).ToHashSet();
+        HashSet<(int R, int G, int B)> colors = Enumerable.Range(0, 18).Select(ToBytes).ToHashSet();
 
         Assert.That(colors, Has.Count.EqualTo(18));
     }
@@ -17,10 +17,12 @@ public sealed class GasColorTests
         Assert.Multiple(() =>
         {
             for (int gasId = -18; gasId < 36; gasId++)
+            {
                 Assert.That(
                     VisualizationRegistry.ColorForGasId(gasId + 18),
                     Is.EqualTo(VisualizationRegistry.ColorForGasId(gasId)),
                     $"gas {gasId}");
+            }
         });
     }
 

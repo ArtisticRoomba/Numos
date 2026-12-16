@@ -83,7 +83,10 @@ public sealed class StateGeneratorTests
         string source = GeneratorHarness.GeneratedSource(result, "MyMod.EveryShape.NumosState.g.cs");
         Assert.Multiple(() =>
         {
-            Assert.That(source, Does.Contain("StateCodecs.Enum<global::MyMod.Mode, byte, global::Numos.CoreSim.State.Advanced.StateCodecs.Byte>"));
+            Assert.That(
+                source,
+                Does.Contain("StateCodecs.Enum<global::MyMod.Mode, byte, global::Numos.CoreSim.State.Advanced.StateCodecs.Byte>"));
+
             Assert.That(
                 source,
                 Does.Contain(
@@ -226,7 +229,7 @@ public sealed class StateGeneratorTests
         CSharpParseOptions parseOptions = GeneratorHarness.ParseOptions().WithDocumentationMode(DocumentationMode.Diagnose);
         CSharpCompilation compilation = GeneratorHarness.CreateCompilation(parseOptions, source);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new State.StateGenerator().AsSourceGenerator()],
+            [new StateGenerator().AsSourceGenerator()],
             parseOptions: parseOptions);
 
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out Compilation output, out var diagnostics);
@@ -234,10 +237,16 @@ public sealed class StateGeneratorTests
         Assert.That(diagnostics, Is.Empty);
         Assert.That(output.GetDiagnostics().Where(static d => d.Severity >= DiagnosticSeverity.Warning), Is.Empty);
 
-        string generated = GeneratorHarness.GeneratedSource(driver.GetRunResult().Results.Single(), "MyMod.FireSettings.NumosState.g.cs");
+        string generated = GeneratorHarness.GeneratedSource(
+            driver.GetRunResult().Results.Single(),
+            "MyMod.FireSettings.NumosState.g.cs");
+
         Assert.Multiple(() =>
         {
-            Assert.That(generated, Does.Contain("public bool SemanticallyEquals(global::Numos.CoreSim.IAtmosSolverConfiguration other)"));
+            Assert.That(
+                generated,
+                Does.Contain("public bool SemanticallyEquals(global::Numos.CoreSim.IAtmosSolverConfiguration other)"));
+
             Assert.That(generated, Does.Contain("public ulong ComputeStateHash()"));
             Assert.That(generated, Does.Contain("sink.WriteString(((global::Numos.CoreSim.IAtmosSolverConfiguration)this).Key);"));
             Assert.That(generated, Does.Contain("public global::Numos.CoreSim.IAtmosSolverConfiguration CreateSnapshot("));
@@ -274,7 +283,10 @@ public sealed class StateGeneratorTests
         string generated = GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs");
         Assert.Multiple(() =>
         {
-            Assert.That(generated, Does.Contain("global::Numos.CoreSim.State.Advanced.StateCodecs.Single.Write(ref sink, value.Ignition);"));
+            Assert.That(
+                generated,
+                Does.Contain("global::Numos.CoreSim.State.Advanced.StateCodecs.Single.Write(ref sink, value.Ignition);"));
+
             Assert.That(
                 generated,
                 Does.Contain(
@@ -302,7 +314,8 @@ public sealed class StateGeneratorTests
         Assert.That(GeneratorHarness.Errors(output), Is.Empty);
         Assert.That(
             GeneratorHarness.GeneratedSource(result, "MyMod.Outer+Inner.NumosState.g.cs"),
-            Does.Contain("partial record struct Outer\n").And.Contain("partial record struct Inner : global::Numos.CoreSim.State.Advanced.INumosState<global::MyMod.Outer.Inner>"));
+            Does.Contain("partial record struct Outer\n").And.Contain(
+                "partial record struct Inner : global::Numos.CoreSim.State.Advanced.INumosState<global::MyMod.Outer.Inner>"));
     }
 
     [Test]
@@ -339,14 +352,22 @@ public sealed class StateGeneratorTests
             Assert.That(
                 generated,
                 Does.Contain(
-                    codecs + "UnmanagedList<global::MyMod.Faces[], global::MyMod.Faces, " + codecs +
-                    "Enum<global::MyMod.Faces, byte, " + codecs + "Byte>>.Write(ref sink, value.Masks);"));
+                    codecs +
+                    "UnmanagedList<global::MyMod.Faces[], global::MyMod.Faces, " +
+                    codecs +
+                    "Enum<global::MyMod.Faces, byte, " +
+                    codecs +
+                    "Byte>>.Write(ref sink, value.Masks);"));
 
             Assert.That(
                 generated,
                 Does.Contain(
-                    codecs + "UnmanagedList<global::System.Collections.Generic.IReadOnlyList<global::MyMod.Wide>, global::MyMod.Wide, " +
-                    codecs + "Enum<global::MyMod.Wide, short, " + codecs + "Int16>>.Write(ref sink, value.Levels);"));
+                    codecs +
+                    "UnmanagedList<global::System.Collections.Generic.IReadOnlyList<global::MyMod.Wide>, global::MyMod.Wide, " +
+                    codecs +
+                    "Enum<global::MyMod.Wide, short, " +
+                    codecs +
+                    "Int16>>.Write(ref sink, value.Levels);"));
 
             Assert.That(generated, Does.Contain(codecs + "List<bool[], bool, " + codecs + "Boolean>.Write(ref sink, value.Flags);"));
         });
@@ -368,23 +389,36 @@ public sealed class StateGeneratorTests
                     "static global::MyMod.Point global::Numos.CoreSim.State.Advanced.INumosState<global::MyMod.Point>.ReadState(" +
                     "ref global::Numos.CoreSim.State.Advanced.StateReader reader, global::Numos.CoreSim.IGasRegistry? gases)"));
 
-            Assert.That(source, Does.Contain(FieldLocal("X") + " = global::Numos.CoreSim.State.Advanced.StateCodecs.Single.Read(ref reader, gases);"));
+            Assert.That(
+                source,
+                Does.Contain(FieldLocal("X") + " = global::Numos.CoreSim.State.Advanced.StateCodecs.Single.Read(ref reader, gases);"));
+
             Assert.That(source, Does.Match(@"default:\s+reader\.SkipField\(\);\s+continue;"));
             Assert.That(
                 source,
                 Does.Contain(
-                    "return new global::MyMod.Point(" + HasLocal("X") + " ? " + FieldLocal("X") + " : " +
+                    "return new global::MyMod.Point(" +
+                    HasLocal("X") +
+                    " ? " +
+                    FieldLocal("X") +
+                    " : " +
                     "global::Numos.CoreSim.State.Advanced.StateCodecs.DefaultValue<float, global::Numos.CoreSim.State.Advanced.StateCodecs.Single>(), "));
 
-            Assert.That(source, Does.Contain("static string? global::Numos.CoreSim.State.Advanced.INumosState<global::MyMod.Point>.StateKey => null;"));
-            Assert.That(source, Does.Contain("void global::Numos.CoreSim.State.Advanced.INumosState.WriteState<TSink>(ref TSink sink)"));
+            Assert.That(
+                source,
+                Does.Contain("static string? global::Numos.CoreSim.State.Advanced.INumosState<global::MyMod.Point>.StateKey => null;"));
+
+            Assert.That(
+                source,
+                Does.Contain("void global::Numos.CoreSim.State.Advanced.INumosState.WriteState<TSink>(ref TSink sink)"));
         });
 
         // Mutable fields with no constructor are assigned after construction, and only when the data has them, so a
         // missing one keeps its initializer's value.
         Assert.That(
             GeneratorHarness.GeneratedSource(result, "MyMod.EveryShape.NumosState.g.cs"),
-            Does.Match(@"var result = new global::MyMod\.EveryShape\(\);\s+if \(has\d+\)").And.Match(@"if \(" + HasLocal("Bool") + @"\)\s+result\.Bool = " + FieldLocal("Bool") + ";"));
+            Does.Match(@"var result = new global::MyMod\.EveryShape\(\);\s+if \(has\d+\)").And.Match(
+                @"if \(" + HasLocal("Bool") + @"\)\s+result\.Bool = " + FieldLocal("Bool") + ";"));
     }
 
     [Test]
@@ -425,11 +459,34 @@ public sealed class StateGeneratorTests
         string generated = GeneratorHarness.GeneratedSource(result, "MyMod.Settings.NumosState.g.cs");
         Assert.Multiple(() =>
         {
-            Assert.That(generated, Does.Contain(HasLocal("Rates") + " ? " + FieldLocal("Rates") + " : "), "IReadOnlyList already is an IEnumerable");
-            Assert.That(generated, Does.Contain(HasLocal("Names") + " ? new global::System.Collections.Generic.HashSet<string>(" + FieldLocal("Names") + ") : "));
-            Assert.That(generated, Does.Contain(HasLocal("Amounts") + " ? " + FieldLocal("Amounts") + " : "), "FrozenDictionary already is an IDictionary");
-            Assert.That(generated, Does.Contain(HasLocal("Order") + " ? new global::System.Collections.Generic.List<int>(" + FieldLocal("Order") + ") : "));
-            Assert.That(generated, Does.Contain(HasLocal("More") + " ? global::System.Collections.Immutable.ImmutableArray.CreateRange(" + FieldLocal("More") + ") : "));
+            Assert.That(
+                generated,
+                Does.Contain(HasLocal("Rates") + " ? " + FieldLocal("Rates") + " : "),
+                "IReadOnlyList already is an IEnumerable");
+
+            Assert.That(
+                generated,
+                Does.Contain(
+                    HasLocal("Names") + " ? new global::System.Collections.Generic.HashSet<string>(" + FieldLocal("Names") + ") : "));
+
+            Assert.That(
+                generated,
+                Does.Contain(HasLocal("Amounts") + " ? " + FieldLocal("Amounts") + " : "),
+                "FrozenDictionary already is an IDictionary");
+
+            Assert.That(
+                generated,
+                Does.Contain(
+                    HasLocal("Order") + " ? new global::System.Collections.Generic.List<int>(" + FieldLocal("Order") + ") : "));
+
+            Assert.That(
+                generated,
+                Does.Contain(
+                    HasLocal("More") +
+                    " ? global::System.Collections.Immutable.ImmutableArray.CreateRange(" +
+                    FieldLocal("More") +
+                    ") : "));
+
             Assert.That(generated, Does.Contain(HasLocal("Spread") + " ? " + FieldLocal("Spread") + " : (float)(-0.5)"));
         });
     }
@@ -575,7 +632,10 @@ public sealed class StateGeneratorTests
         string initializer = GeneratorHarness.GeneratedSource(result, StateGenerator.ModuleInitializerHintName);
         Assert.Multiple(() =>
         {
-            Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Optional>(static () => new global::MyMod.Optional());"));
+            Assert.That(
+                initializer,
+                Does.Contain("RegisterDefault<global::MyMod.Optional>(static () => new global::MyMod.Optional());"));
+
             Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Ambiguous>();"));
             Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Hidden>();"));
             Assert.That(initializer, Does.Contain("RegisterDefault<global::MyMod.Required>();"));
@@ -589,12 +649,16 @@ public sealed class StateGeneratorTests
     public void NoSolverConfigurations_NoModuleInitializer()
     {
         GeneratorRunResult result = GeneratorHarness.RunState(out _, out _, null, EveryShapeSource);
-        Assert.That(result.GeneratedSources.Select(static source => source.HintName), Has.None.EqualTo(StateGenerator.ModuleInitializerHintName));
+        Assert.That(
+            result.GeneratedSources.Select(static source => source.HintName),
+            Has.None.EqualTo(StateGenerator.ModuleInitializerHintName));
     }
 
     [TestCase("[NumosSerialize] public float Rate { get; init; }", true)]
     [TestCase("[NumosSerialize] public readonly Numos.Maths.Int3 Size;\npublic Settings(Numos.Maths.Int3 size) => Size = size;", true)]
-    [TestCase("[NumosSerialize] public System.Collections.Frozen.FrozenDictionary<GasProperties, float> Amounts { get; init; } = null!;", true)]
+    [TestCase(
+        "[NumosSerialize] public System.Collections.Frozen.FrozenDictionary<GasProperties, float> Amounts { get; init; } = null!;",
+        true)]
     [TestCase("[NumosSerialize] public System.Collections.Immutable.ImmutableArray<Inner> Inners { get; init; }", true)]
     [TestCase("[NumosSerialize] public float Rate { get; set; }", false)]
     [TestCase("[NumosSerialize] public float Rate;", false)]
@@ -693,7 +757,10 @@ public sealed class StateGeneratorTests
         Assert.Multiple(() =>
         {
             Assert.That(generated, Does.Contain("partial class FireSolver : global::Numos.CoreSim.State.Advanced.INumosStateTarget"));
-            Assert.That(generated, Does.Contain("void global::Numos.CoreSim.State.Advanced.INumosState.WriteState<TSink>(ref TSink sink)"));
+            Assert.That(
+                generated,
+                Does.Contain("void global::Numos.CoreSim.State.Advanced.INumosState.WriteState<TSink>(ref TSink sink)"));
+
             Assert.That(
                 generated,
                 Does.Contain(
@@ -767,12 +834,12 @@ public sealed class StateGeneratorTests
             Assert.That(generated, Does.Contain("if (" + FieldLocal("Maybe") + " is null || this.Maybe is null)"));
             Assert.That(
                 generated,
-                Does.Contain(
-                    "if (this.Weights is not null && this.Weights.Length == " + FieldLocal("Weights") + ".Length)"));
+                Does.Contain("if (this.Weights is not null && this.Weights.Length == " + FieldLocal("Weights") + ".Length)"));
 
             Assert.That(
                 generated,
-                Does.Contain("global::System.Array.Copy(" + FieldLocal("Weights") + ", this.Weights, " + FieldLocal("Weights") + ".Length);"));
+                Does.Contain(
+                    "global::System.Array.Copy(" + FieldLocal("Weights") + ", this.Weights, " + FieldLocal("Weights") + ".Length);"));
         });
 
         int lastRead = generated.LastIndexOf("reader.EndObject();", StringComparison.Ordinal);
@@ -816,7 +883,10 @@ public sealed class StateGeneratorTests
                     "StateCodecs.Set<global::System.Collections.Generic.SortedSet<string>, string, " +
                     "global::Numos.CoreSim.State.Advanced.StateCodecs.String>.Write(ref sink, this.Fuels);"));
 
-            Assert.That(generated, Does.Contain("StateCodecs.Dictionary<global::System.Collections.Generic.SortedDictionary<int, global::System.Collections.Generic.List<float>>"));
+            Assert.That(
+                generated,
+                Does.Contain(
+                    "StateCodecs.Dictionary<global::System.Collections.Generic.SortedDictionary<int, global::System.Collections.Generic.List<float>>"));
 
             // The restore keeps each instance, and with it the comparer that sets its order.
             Assert.That(generated, Does.Not.Contain("this.Fuels = ").And.Not.Contain("this._history = "));

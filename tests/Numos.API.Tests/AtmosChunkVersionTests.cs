@@ -1,4 +1,3 @@
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
@@ -316,7 +315,7 @@ public sealed class AtmosChunkVersionTests
         // Legacy transport: equal pressure keeps advection from waking the neighbor, and the wake asserted below
         // comes from legacy boundary diffusion. euler-flow would deliver the heat but leave the chunk asleep a tick
         // longer.
-        using var simulation = new AtmosSimulation(config, 1, 1, 1, NumosLayouts.Legacy, tickRate: 20);
+        using var simulation = new AtmosSimulation(config, 1, 1, 1, NumosLayouts.Legacy, 20);
         var hot = simulation.CreateAndRegisterChunk(new Int3(0, 0, 0));
         var cold = simulation.CreateAndRegisterChunk(new Int3(1, 0, 0));
         simulation.SetChunkClassification(hot, new VoxelClassification(1));

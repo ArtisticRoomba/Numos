@@ -36,17 +36,17 @@ internal sealed class UiTextDumpBuilder
 {
     private readonly StringBuilder _run = new();
     private readonly StringBuilder _windowText = new();
+    private Vector4 _clip;
     private bool _hasCommand;
     private bool _hasRun;
-    private Vector4 _clip;
-    private Vector4 _windowRect;
+    private float _runHeight;
+    private float _runLeft;
+    private float _runPen;
+    private float _runSpace;
+    private float _runTop;
     private char[] _windowName = new char[64];
     private int _windowNameLength;
-    private float _runLeft;
-    private float _runTop;
-    private float _runPen;
-    private float _runHeight;
-    private float _runSpace;
+    private Vector4 _windowRect;
 
     /// <summary>
     ///     The dump text built since the last <see cref="Clear" />.
@@ -88,6 +88,7 @@ internal sealed class UiTextDumpBuilder
                 MathF.Max(_windowRect.Z, clipRect.Z),
                 MathF.Max(_windowRect.W, clipRect.W))
             : clipRect;
+
         _hasCommand = true;
     }
 

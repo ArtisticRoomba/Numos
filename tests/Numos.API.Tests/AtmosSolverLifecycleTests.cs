@@ -1,5 +1,3 @@
-using Numos.API.Dangerous;
-using Numos.CoreSim;
 using Numos.Maths;
 
 namespace Numos.API.Tests;
@@ -15,14 +13,16 @@ public sealed class AtmosSolverLifecycleTests
     public void AStage_AdvancesOnlyTheRevisionOfTheChunkItWrites()
     {
         using var world = CreateWorld(out var simulation, out var edited, out var untouched);
-        world.Solvers.Register("numos-tests/lifecycle/edit-first", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/edit-first",
+            context =>
             {
-                if (context.Chunks(each).TryGet(edited, out var chunk))
-                    SolverWrites.AddMoles(chunk, 0, 0, 1f);
-            }
-        });
+                foreach (var each in context.Simulations)
+                {
+                    if (context.Chunks(each).TryGet(edited, out var chunk))
+                        SolverWrites.AddMoles(chunk, 0, 0, 1f);
+                }
+            });
 
         var editedBefore = simulation.GetChunkSnapshot(edited).Version;
         var untouchedBefore = simulation.GetChunkSnapshot(untouched).Version;
@@ -44,18 +44,20 @@ public sealed class AtmosSolverLifecycleTests
         using var world = CreateWorld(out var simulation, out var first, out _);
         bool awakeAfterRequest = false;
         int sleepStampBefore = -1;
-        world.Solvers.Register("numos-tests/lifecycle/sleep-first", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/sleep-first",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk) || !chunk.IsAwake)
-                    continue;
+                foreach (var each in context.Simulations)
+                {
+                    if (!context.Chunks(each).TryGet(first, out var chunk) || !chunk.IsAwake)
+                        continue;
 
-                sleepStampBefore = chunk.SleepStamp;
-                chunk.RequestSleep();
-                awakeAfterRequest = chunk.IsAwake;
-            }
-        });
+                    sleepStampBefore = chunk.SleepStamp;
+                    chunk.RequestSleep();
+                    awakeAfterRequest = chunk.IsAwake;
+                }
+            });
 
         world.Tick(1);
         int sleepStampAfter = ReadSleepStamp(world, first);
@@ -64,7 +66,7 @@ public sealed class AtmosSolverLifecycleTests
         {
             Assert.That(awakeAfterRequest, Is.True);
             Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.False);
-            Assert.That(sleepStampAfter, Is.EqualTo((sleepStampBefore + 2) & ~1));
+            Assert.That(sleepStampAfter, Is.EqualTo(sleepStampBefore + 2 & ~1));
         });
     }
 
@@ -73,20 +75,22 @@ public sealed class AtmosSolverLifecycleTests
     public void AWake_CancelsASleepRequestOfTheSameStage(bool queued)
     {
         using var world = CreateWorld(out var simulation, out var first, out _);
-        world.Solvers.Register("numos-tests/lifecycle/sleep-then-wake", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/sleep-then-wake",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk))
-                    continue;
+                foreach (var each in context.Simulations)
+                {
+                    if (!context.Chunks(each).TryGet(first, out var chunk))
+                        continue;
 
-                chunk.RequestSleep();
-                if (queued)
-                    chunk.QueueWake();
-                else
-                    chunk.Wake();
-            }
-        });
+                    chunk.RequestSleep();
+                    if (queued)
+                        chunk.QueueWake();
+                    else
+                        chunk.Wake();
+                }
+            });
 
         world.Tick(1);
 
@@ -105,19 +109,21 @@ public sealed class AtmosSolverLifecycleTests
     {
         using var world = CreateWorld(out var simulation, out var first, out _);
         simulation.AddGasToVoxel(first, 0, 0, 1f, 293f);
-        world.Solvers.Register("numos-tests/lifecycle/sleep-then-write", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/sleep-then-write",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk) || !chunk.IsAwake)
-                    continue;
+                foreach (var each in context.Simulations)
+                {
+                    if (!context.Chunks(each).TryGet(first, out var chunk) || !chunk.IsAwake)
+                        continue;
 
-                chunk.RequestSleep();
-                AtmosChunkWriter writer = chunk.BeginWrite([]);
-                writer.ApplyVoxel(0, [changes ? 0.5f : 0f], 0d);
-                writer.Complete();
-            }
-        });
+                    chunk.RequestSleep();
+                    var writer = chunk.BeginWrite([]);
+                    writer.ApplyVoxel(0, [changes ? 0.5f : 0f], 0d);
+                    writer.Complete();
+                }
+            });
 
         world.Tick(1);
 
@@ -137,23 +143,28 @@ public sealed class AtmosSolverLifecycleTests
         bool awakeAfterTheNestedRun = true;
         bool awakeAfterTheRun = true;
         bool awakeAfterRunQueuedWakes = false;
-        world.Solvers.Register("numos-tests/lifecycle/worker-wake", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/worker-wake",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk))
-                    continue;
-
-                AtmosParallel.Run(1, new RunBody(_ =>
+                foreach (var each in context.Simulations)
                 {
-                    AtmosParallel.Run(1, new RunBody(_ => Task.Run(chunk.QueueWake).Wait()));
-                    awakeAfterTheNestedRun = chunk.IsAwake;
-                }));
-                awakeAfterTheRun = chunk.IsAwake;
-                context.RunQueuedWakes();
-                awakeAfterRunQueuedWakes = chunk.IsAwake;
-            }
-        });
+                    if (!context.Chunks(each).TryGet(first, out var chunk))
+                        continue;
+
+                    AtmosParallel.Run(
+                        1,
+                        new RunBody(_ =>
+                        {
+                            AtmosParallel.Run(1, new RunBody(_ => Task.Run(chunk.QueueWake).Wait()));
+                            awakeAfterTheNestedRun = chunk.IsAwake;
+                        }));
+
+                    awakeAfterTheRun = chunk.IsAwake;
+                    context.RunQueuedWakes();
+                    awakeAfterRunQueuedWakes = chunk.IsAwake;
+                }
+            });
 
         world.Tick(1);
 
@@ -175,25 +186,27 @@ public sealed class AtmosSolverLifecycleTests
     {
         using var world = CreateWorld(out _, out _, out _);
         Exception? thrown = null;
-        world.Solvers.Register("numos-tests/lifecycle/run-queued-wakes", context =>
-        {
-            void Run()
+        world.Solvers.Register(
+            "numos-tests/lifecycle/run-queued-wakes",
+            context =>
             {
-                try
+                void Run()
                 {
-                    context.RunQueuedWakes();
+                    try
+                    {
+                        context.RunQueuedWakes();
+                    }
+                    catch (Exception exception)
+                    {
+                        thrown = exception;
+                    }
                 }
-                catch (Exception exception)
-                {
-                    thrown = exception;
-                }
-            }
 
-            if (inPhase)
-                AtmosParallel.Run(1, new RunBody(_ => Run()));
-            else
-                Task.Run(Run).Wait();
-        });
+                if (inPhase)
+                    AtmosParallel.Run(1, new RunBody(_ => Run()));
+                else
+                    Task.Run(Run).Wait();
+            });
 
         world.Tick(1);
 
@@ -215,25 +228,27 @@ public sealed class AtmosSolverLifecycleTests
         long revisionAfterHeat = 0;
         long revisionAfterWake = 0;
         int stampAfterWake = -1;
-        world.Solvers.Register("numos-tests/lifecycle/heat-then-wake", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/heat-then-wake",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk))
-                    continue;
+                foreach (var each in context.Simulations)
+                {
+                    if (!context.Chunks(each).TryGet(first, out var chunk))
+                        continue;
 
-                revisionBefore = context.SleepRevision;
-                double[] heat = new double[chunk.VoxelCount];
-                heat[0] = 10.0;
-                AtmosChunkWriter writer = chunk.BeginWrite([]);
-                writer.ApplyHeat(0, 1, heat);
-                writer.Complete();
-                revisionAfterHeat = context.SleepRevision;
-                chunk.Wake();
-                revisionAfterWake = context.SleepRevision;
-                stampAfterWake = chunk.SleepStamp;
-            }
-        });
+                    revisionBefore = context.SleepRevision;
+                    double[] heat = new double[chunk.VoxelCount];
+                    heat[0] = 10.0;
+                    var writer = chunk.BeginWrite([]);
+                    writer.ApplyHeat(0, 1, heat);
+                    writer.Complete();
+                    revisionAfterHeat = context.SleepRevision;
+                    chunk.Wake();
+                    revisionAfterWake = context.SleepRevision;
+                    stampAfterWake = chunk.SleepStamp;
+                }
+            });
 
         world.Tick(1);
 
@@ -261,22 +276,24 @@ public sealed class AtmosSolverLifecycleTests
         simulation.SleepChunk(first);
         int stampBefore = ReadSleepStamp(world, first);
         int stampAfterHeat = -1;
-        world.Solvers.Register("numos-tests/lifecycle/queue-then-heat", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/queue-then-heat",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk))
-                    continue;
+                foreach (var each in context.Simulations)
+                {
+                    if (!context.Chunks(each).TryGet(first, out var chunk))
+                        continue;
 
-                chunk.QueueWake();
-                double[] heat = new double[chunk.VoxelCount];
-                heat[0] = 10.0;
-                AtmosChunkWriter writer = chunk.BeginWrite([]);
-                writer.ApplyHeat(0, 1, heat);
-                writer.Complete();
-                stampAfterHeat = chunk.SleepStamp;
-            }
-        });
+                    chunk.QueueWake();
+                    double[] heat = new double[chunk.VoxelCount];
+                    heat[0] = 10.0;
+                    var writer = chunk.BeginWrite([]);
+                    writer.ApplyHeat(0, 1, heat);
+                    writer.Complete();
+                    stampAfterHeat = chunk.SleepStamp;
+                }
+            });
 
         world.Tick(1);
 
@@ -297,26 +314,28 @@ public sealed class AtmosSolverLifecycleTests
         using var world = CreateWorld(out var simulation, out var first, out _);
         simulation.SleepChunk(first);
         Exception? thrown = null;
-        world.Solvers.Register("numos-tests/lifecycle/wake-on-worker", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/wake-on-worker",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk))
-                    continue;
-
-                Task.Run(() =>
+                foreach (var each in context.Simulations)
                 {
-                    try
+                    if (!context.Chunks(each).TryGet(first, out var chunk))
+                        continue;
+
+                    Task.Run(() =>
                     {
-                        chunk.Wake();
-                    }
-                    catch (Exception exception)
-                    {
-                        thrown = exception;
-                    }
-                }).Wait();
-            }
-        });
+                        try
+                        {
+                            chunk.Wake();
+                        }
+                        catch (Exception exception)
+                        {
+                            thrown = exception;
+                        }
+                    }).Wait();
+                }
+            });
 
         world.Tick(1);
 
@@ -336,23 +355,25 @@ public sealed class AtmosSolverLifecycleTests
         simulation.SleepChunk(first);
         bool awakeAfterComplete = true;
         bool awakeAfterWake = false;
-        world.Solvers.Register("numos-tests/lifecycle/complete-then-wake", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/complete-then-wake",
+            context =>
             {
-                if (!context.Chunks(each).TryGet(first, out var chunk))
-                    continue;
+                foreach (var each in context.Simulations)
+                {
+                    if (!context.Chunks(each).TryGet(first, out var chunk))
+                        continue;
 
-                AtmosChunkWriter writer = chunk.BeginWrite([]);
-                writer.ApplyVoxel(0, [0.5f], 0d);
-                writer.Complete();
-                awakeAfterComplete = chunk.IsAwake;
-                if (wakeNow)
-                    chunk.Wake();
+                    var writer = chunk.BeginWrite([]);
+                    writer.ApplyVoxel(0, [0.5f], 0d);
+                    writer.Complete();
+                    awakeAfterComplete = chunk.IsAwake;
+                    if (wakeNow)
+                        chunk.Wake();
 
-                awakeAfterWake = chunk.IsAwake;
-            }
-        });
+                    awakeAfterWake = chunk.IsAwake;
+                }
+            });
 
         world.Tick(1);
 
@@ -382,14 +403,16 @@ public sealed class AtmosSolverLifecycleTests
     private static int ReadSleepStamp(AtmosWorld world, AtmosChunkHandle handle)
     {
         int stamp = -1;
-        world.Solvers.Register("numos-tests/lifecycle/read-sleep-stamp", context =>
-        {
-            foreach (var each in context.Simulations)
+        world.Solvers.Register(
+            "numos-tests/lifecycle/read-sleep-stamp",
+            context =>
             {
-                if (context.Chunks(each).TryGet(handle, out var chunk))
-                    stamp = chunk.SleepStamp;
-            }
-        });
+                foreach (var each in context.Simulations)
+                {
+                    if (context.Chunks(each).TryGet(handle, out var chunk))
+                        stamp = chunk.SleepStamp;
+                }
+            });
 
         world.Tick(1);
         world.Solvers.Unregister("numos-tests/lifecycle/read-sleep-stamp");

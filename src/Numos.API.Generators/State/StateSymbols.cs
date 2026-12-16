@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Numos.API.Generators.Common;
@@ -54,7 +55,7 @@ internal static class StateSymbols
     /// </remarks>
     public static StateRangeModel? ReadRange(AttributeData range)
     {
-        System.Collections.Immutable.ImmutableArray<TypedConstant> arguments = range.ConstructorArguments;
+        ImmutableArray<TypedConstant> arguments = range.ConstructorArguments;
         double minimum;
         double maximum;
         if (arguments.Length == 2 && arguments[0].Value is int intLow && arguments[1].Value is int intHigh)
@@ -88,7 +89,8 @@ internal static class StateSymbols
     ///     or <c>[NumosScratch]</c>, which is what <c>[field: ...]</c> produces. Both draw their own error.
     /// </summary>
     public static bool HasMarkedBackingField(IPropertySymbol property) =>
-        property.ContainingType is { } type && type.FindBackingField(property) is { } backing &&
+        property.ContainingType is { } type &&
+        type.FindBackingField(property) is { } backing &&
         (FindSerialize(backing) is not null || IsScratch(backing));
 
     /// <summary>

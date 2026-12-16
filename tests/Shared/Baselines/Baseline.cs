@@ -15,6 +15,12 @@ internal static class Baseline
     private const string ProjectPathKey = "NumosTestProjectPath";
 
     /// <summary>
+    ///     The directory of the test project this assembly was built from. It comes from build metadata rather than
+    ///     [CallerFilePath], which deterministic builds may path-map away from the real source tree.
+    /// </summary>
+    internal static string ProjectDirectory => ReadMetadata(typeof(Baseline).Assembly, ProjectDirectoryKey);
+
+    /// <summary>
     ///     Compares <paramref name="values" /> with the current test's baseline, or rewrites the baseline when
     ///     <c>NUMOS_UPDATE_BASELINES</c> selects it.
     /// </summary>
@@ -72,17 +78,10 @@ internal static class Baseline
         return SanitizeFileName(className[(className.LastIndexOf('.') + 1)..]);
     }
 
-    /// <summary>
-    ///     The directory of the test project this assembly was built from. It comes from build metadata rather than
-    ///     [CallerFilePath], which deterministic builds may path-map away from the real source tree.
-    /// </summary>
-    internal static string ProjectDirectory => ReadMetadata(typeof(Baseline).Assembly, ProjectDirectoryKey);
-
     private static BaselineContext CreateContext()
     {
         var test = TestContext.CurrentContext.Test;
-        string className = test.ClassName
-                           ?? throw new InvalidOperationException("Baseline.Verify must run inside a test.");
+        string className = test.ClassName ?? throw new InvalidOperationException("Baseline.Verify must run inside a test.");
         string fixture = FixtureName(className);
 
         var assembly = typeof(Baseline).Assembly;
@@ -101,8 +100,8 @@ internal static class Baseline
     private static string ReadMetadata(Assembly assembly, string key)
     {
         return assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-                   .FirstOrDefault(attribute => attribute.Key == key)?.Value
-               ?? throw new InvalidOperationException(
+                   .FirstOrDefault(attribute => attribute.Key == key)?.Value ??
+               throw new InvalidOperationException(
                    $"{assembly.GetName().Name} has no '{key}' metadata. Set NumosBaselineSupport in its csproj.");
     }
 }

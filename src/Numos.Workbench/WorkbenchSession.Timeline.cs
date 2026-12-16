@@ -31,6 +31,8 @@ public sealed partial class WorkbenchSession
     private const double DefaultProgressIntervalSeconds = 5d;
     private const string ReplaySource = "Replay";
 
+    private const int MaximumPlaybackTicksPerFrame = 10_000;
+
     /// <summary>
     ///     The timeline of the selected branch, or <see langword="null" /> when no project is open.
     /// </summary>
@@ -180,8 +182,6 @@ public sealed partial class WorkbenchSession
         return (int)Math.Min(due, MaximumPlaybackTicksPerFrame);
     }
 
-    private const int MaximumPlaybackTicksPerFrame = 10_000;
-
     /// <summary>
     ///     Samples the live state for the timeline's checkpoints. Does nothing without a project.
     /// </summary>
@@ -290,10 +290,7 @@ public sealed partial class WorkbenchSession
     {
         Move(
             "Could not continue the replay branch",
-            () =>
-            {
-                Branches!.ContinueSelectedBranch();
-            });
+            () => { Branches!.ContinueSelectedBranch(); });
     }
 
     /// <summary>

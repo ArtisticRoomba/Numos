@@ -516,17 +516,12 @@ public interface IVisualizationMethod
 /// </summary>
 public sealed class VisualizationRegistry
 {
+    private static readonly uint[] GasPalette = [0x3DABE6, 0x7C8CF0, 0x5FC4B0, 0xC26ED1, 0xE07FC4, 0xA3C858];
     private readonly Dictionary<string, IVisualizationMethod> _byId =
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly List<IVisualizationMethod> _methods = [];
     private readonly ReadOnlyCollection<IVisualizationMethod> _readOnlyMethods;
-
-    /// <summary>
-    ///     Gets the color of a voxel whose value is NaN or infinite (<see cref="VisualizationValueState.Invalid" />),
-    ///     #F28B82.
-    /// </summary>
-    public static ColorRgba InvalidColor { get; } = Hex(0xF28B82);
 
     /// <summary>
     ///     Creates an empty visualization registry.
@@ -535,6 +530,12 @@ public sealed class VisualizationRegistry
     {
         _readOnlyMethods = _methods.AsReadOnly();
     }
+
+    /// <summary>
+    ///     Gets the color of a voxel whose value is NaN or infinite (<see cref="VisualizationValueState.Invalid" />),
+    ///     #F28B82.
+    /// </summary>
+    public static ColorRgba InvalidColor { get; } = Hex(0xF28B82);
 
     /// <summary>
     ///     Gets registered visualization methods in registration order.
@@ -594,74 +595,82 @@ public sealed class VisualizationRegistry
         ArgumentNullException.ThrowIfNull(config);
 
         var registry = new VisualizationRegistry();
-        registry.Register(new GradientVisualization(
-            BuiltInVisualizationIds.Temperature,
-            "Temperature",
-            "K",
-            VisualizationDataRequirements.Temperature,
-            [Hex(0x000000), Hex(0x5C0B0B), Hex(0xC2410C), Hex(0xF2B43A), Hex(0xFFFFFF)],
-            static (in VoxelSample sample) => sample.Temperature));
+        registry.Register(
+            new GradientVisualization(
+                BuiltInVisualizationIds.Temperature,
+                "Temperature",
+                "K",
+                VisualizationDataRequirements.Temperature,
+                [Hex(0x000000), Hex(0x5C0B0B), Hex(0xC2410C), Hex(0xF2B43A), Hex(0xFFFFFF)],
+                static (in VoxelSample sample) => sample.Temperature));
 
         registry.Register(new PressureVisualization());
         registry.Register(new GasCompositionVisualization(config));
         registry.Register(new ActiveOnlyVisualization());
         registry.Register(new VoxelClassificationVisualization());
-        registry.Register(new GradientVisualization(
-            BuiltInVisualizationIds.Speed,
-            "Speed",
-            "m/s",
-            VisualizationDataRequirements.Velocity,
-            [new ColorRgba(0.05f, 0.05f, 0.12f), new ColorRgba(0.2f, 0.6f, 1f), new ColorRgba(1f, 1f, 1f)],
-            static (in VoxelSample sample) => sample.Speed));
+        registry.Register(
+            new GradientVisualization(
+                BuiltInVisualizationIds.Speed,
+                "Speed",
+                "m/s",
+                VisualizationDataRequirements.Velocity,
+                [new ColorRgba(0.05f, 0.05f, 0.12f), new ColorRgba(0.2f, 0.6f, 1f), new ColorRgba(1f, 1f, 1f)],
+                static (in VoxelSample sample) => sample.Speed));
 
-        registry.Register(new GradientVisualization(
-            BuiltInVisualizationIds.Density,
-            "Density",
-            "kg/m³",
-            VisualizationDataRequirements.Density,
-            [new ColorRgba(0.05f, 0.03f, 0.25f), new ColorRgba(0.1f, 0.65f, 0.55f), new ColorRgba(1f, 0.95f, 0.45f)],
-            static (in VoxelSample sample) => sample.Density,
-            mappingRevision: () => DensityMappingRevision(config)));
+        registry.Register(
+            new GradientVisualization(
+                BuiltInVisualizationIds.Density,
+                "Density",
+                "kg/m³",
+                VisualizationDataRequirements.Density,
+                [new ColorRgba(0.05f, 0.03f, 0.25f), new ColorRgba(0.1f, 0.65f, 0.55f), new ColorRgba(1f, 0.95f, 0.45f)],
+                static (in VoxelSample sample) => sample.Density,
+                mappingRevision: () => DensityMappingRevision(config)));
 
         // The automatic range is symmetric and the builder rounds an even level count up to an odd one, so zero
         // gets the white middle stop. A manual range can be lopsided, and then zero lands off the middle.
-        registry.Register(CreateVelocityComponent(
-            BuiltInVisualizationIds.VelocityX,
-            "Velocity X",
-            VisualizationRangeSource.SymmetricVelocityX,
-            static (in VoxelSample sample) => sample.VelocityX));
+        registry.Register(
+            CreateVelocityComponent(
+                BuiltInVisualizationIds.VelocityX,
+                "Velocity X",
+                VisualizationRangeSource.SymmetricVelocityX,
+                static (in VoxelSample sample) => sample.VelocityX));
 
-        registry.Register(CreateVelocityComponent(
-            BuiltInVisualizationIds.VelocityY,
-            "Velocity Y",
-            VisualizationRangeSource.SymmetricVelocityY,
-            static (in VoxelSample sample) => sample.VelocityY));
+        registry.Register(
+            CreateVelocityComponent(
+                BuiltInVisualizationIds.VelocityY,
+                "Velocity Y",
+                VisualizationRangeSource.SymmetricVelocityY,
+                static (in VoxelSample sample) => sample.VelocityY));
 
-        registry.Register(CreateVelocityComponent(
-            BuiltInVisualizationIds.VelocityZ,
-            "Velocity Z",
-            VisualizationRangeSource.SymmetricVelocityZ,
-            static (in VoxelSample sample) => sample.VelocityZ));
+        registry.Register(
+            CreateVelocityComponent(
+                BuiltInVisualizationIds.VelocityZ,
+                "Velocity Z",
+                VisualizationRangeSource.SymmetricVelocityZ,
+                static (in VoxelSample sample) => sample.VelocityZ));
 
         registry.Register(new SchlierenVisualization(config));
-        registry.Register(new GradientVisualization(
-            BuiltInVisualizationIds.Permeability,
-            "Permeability",
-            "",
-            VisualizationDataRequirements.Permeability,
-            [Hex(0x2A2F36), Hex(0x6E7F91), Hex(0xD9E6F2)],
-            static (in VoxelSample sample) => sample.Permeability,
-            VisualizationRangeSource.UnitInterval,
-            new VisualizationRange(0f, 1f)));
+        registry.Register(
+            new GradientVisualization(
+                BuiltInVisualizationIds.Permeability,
+                "Permeability",
+                "",
+                VisualizationDataRequirements.Permeability,
+                [Hex(0x2A2F36), Hex(0x6E7F91), Hex(0xD9E6F2)],
+                static (in VoxelSample sample) => sample.Permeability,
+                VisualizationRangeSource.UnitInterval,
+                new VisualizationRange(0f, 1f)));
 
-        registry.Register(new GradientVisualization(
-            BuiltInVisualizationIds.GasVolume,
-            "Gas volume",
-            "m³",
-            VisualizationDataRequirements.GasVolume,
-            [new ColorRgba(0.3f, 0.05f, 0.35f), new ColorRgba(0.85f, 0.35f, 0.3f), new ColorRgba(0.95f, 0.9f, 0.75f)],
-            static (in VoxelSample sample) => sample.GasVolume,
-            mappingRevision: () => GasVolumeMappingRevision(config)));
+        registry.Register(
+            new GradientVisualization(
+                BuiltInVisualizationIds.GasVolume,
+                "Gas volume",
+                "m³",
+                VisualizationDataRequirements.GasVolume,
+                [new ColorRgba(0.3f, 0.05f, 0.35f), new ColorRgba(0.85f, 0.35f, 0.3f), new ColorRgba(0.95f, 0.9f, 0.75f)],
+                static (in VoxelSample sample) => sample.GasVolume,
+                mappingRevision: () => GasVolumeMappingRevision(config)));
 
         return registry;
     }
@@ -745,8 +754,6 @@ public sealed class VisualizationRegistry
             GasChannel(rgb, tier) / 255f);
     }
 
-    private static readonly uint[] GasPalette = [0x3DABE6, 0x7C8CF0, 0x5FC4B0, 0xC26ED1, 0xE07FC4, 0xA3C858];
-
     // Integer math with round-half-up, so 0xE6 * 0.65 = 149.5 lands on 150 rather than on float noise.
     private static uint GasChannel(uint shifted, int tier)
     {
@@ -797,6 +804,7 @@ public sealed class VisualizationRegistry
             float value = index == last
                 ? range.Maximum
                 : range.Minimum + (range.Maximum - range.Minimum) * index / last;
+
             entries[index] = new VisualizationLegendEntry($"{value:G6} {units}", stops[index], value);
         }
 
@@ -845,6 +853,7 @@ public sealed class VisualizationRegistry
             color = state == VisualizationValueState.Invalid
                 ? InvalidColor
                 : GradientColor(Normalize(value, sample.Range), colors);
+
             return true;
         }
 

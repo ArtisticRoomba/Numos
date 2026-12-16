@@ -71,6 +71,7 @@ public sealed partial class SolverCommandTests
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.SetSolverState, AtmosWorldOperationCode.InvokeSolverCommand }));
+
             Assert.That(fire.Ignitions, Is.Zero);
             Assert.That(fire.Fizzles, Is.EqualTo(1));
         });
@@ -132,6 +133,7 @@ public sealed partial class SolverCommandTests
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
                 Is.EqualTo(new[] { AtmosWorldOperationCode.InvokeSolverCommandThrown }));
+
             Assert.That(fire.Marks, Is.EqualTo(1));
             Assert.That(simulation.GetComponent<ScorchLog>().Count, Is.EqualTo(1));
             Assert.That(ReadBurn(simulation, chunk)[2], Is.EqualTo(4f));
@@ -233,6 +235,7 @@ public sealed partial class SolverCommandTests
             Assert.That(
                 () => world.ReplayTo(start, History(thrown with { Command = NumosState.FieldId("NoSuchCommand") }), position),
                 Throws.TypeOf<InvalidOperationException>().With.Message.Contains(typeof(FireSolver).FullName!));
+
             Assert.That(
                 () => world.ReplayTo(start, History(thrown with { Solver = "tests/commands/missing" }), position),
                 Throws.TypeOf<InvalidOperationException>().With.Message.Contains("tests/commands/missing"));
@@ -424,12 +427,14 @@ public sealed partial class SolverCommandTests
             // The command that tried to stop the recording threw in its body, so the recording has it as thrown.
             Assert.That(
                 recording.Operations.Select(static op => op.Code),
-                Is.EqualTo(new[]
-                {
-                    AtmosWorldOperationCode.InvokeSolverCommand,
-                    AtmosWorldOperationCode.InvokeSolverCommandThrown,
-                    AtmosWorldOperationCode.InvokeSolverCommand,
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        AtmosWorldOperationCode.InvokeSolverCommand,
+                        AtmosWorldOperationCode.InvokeSolverCommandThrown,
+                        AtmosWorldOperationCode.InvokeSolverCommand,
+                    }));
+
             Assert.That(world.ComputeStateHash(), Is.EqualTo(live));
         });
     }
@@ -596,7 +601,10 @@ public sealed partial class SolverCommandTests
         AtmosWorldReplayTimeline.Import(imported, archive, 0.1).ReturnToHead();
         Assert.Multiple(() =>
         {
-            Assert.That(archive.Recording.Operations.Select(static op => op.Code), Does.Contain(AtmosWorldOperationCode.InvokeSolverCommand));
+            Assert.That(
+                archive.Recording.Operations.Select(static op => op.Code),
+                Does.Contain(AtmosWorldOperationCode.InvokeSolverCommand));
+
             Assert.That(imported.ComputeStateHash(), Is.EqualTo(archive.HeadStateHash));
             Assert.That(imported.Solvers.Get<CatalogHeater>().Heats, Is.EqualTo(1));
         });
@@ -642,7 +650,9 @@ public sealed partial class SolverCommandTests
         var operation = new InvokeAtmosSolverCommandOperation("tests/commands/missing", command, Array.Empty<byte>());
         var history = new[]
         {
-            new AtmosWorldRecordedOperation(new AtmosTimelinePosition(start.Position.Tick, start.Position.OperationSequence + 1), operation)
+            new AtmosWorldRecordedOperation(
+                new AtmosTimelinePosition(start.Position.Tick, start.Position.OperationSequence + 1),
+                operation)
         };
 
         var target = history[0].Position;
@@ -678,7 +688,9 @@ public sealed partial class SolverCommandTests
 
         stream.Position = 0;
         var loaded = NumosWorldReplaySerializer.Deserialize(stream).Replay;
-        var written = archive.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandOperation>().Single();
+        var written = archive.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandOperation>()
+            .Single();
+
         var read = loaded.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandOperation>().Single();
         Assert.Multiple(() =>
         {
@@ -719,8 +731,12 @@ public sealed partial class SolverCommandTests
 
         stream.Position = 0;
         var loaded = NumosWorldReplaySerializer.Deserialize(stream).Replay;
-        var written = archive.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandThrownOperation>().Single();
-        var read = loaded.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandThrownOperation>().Single();
+        var written = archive.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandThrownOperation>()
+            .Single();
+
+        var read = loaded.Recording.Operations.Select(static op => op.Operation).OfType<InvokeAtmosSolverCommandThrownOperation>()
+            .Single();
+
         Assert.Multiple(() =>
         {
             Assert.That(read.Solver, Is.EqualTo(written.Solver));
@@ -750,7 +766,18 @@ public sealed partial class SolverCommandTests
         var gas = TestGases.Create("TestGas2");
         var cell = simulation.GetCellRef(chunk, 1);
         fire.Configure(
-            cell, chunk, simulation.Id, new Int3(1, -2, 3), "label", FireMode.Roaring, gas, [1, 2, 3], ["a", "b"], 4.5, null, 7);
+            cell,
+            chunk,
+            simulation.Id,
+            new Int3(1, -2, 3),
+            "label",
+            FireMode.Roaring,
+            gas,
+            [1, 2, 3],
+            ["a", "b"],
+            4.5,
+            null,
+            7);
 
         var recording = world.StopRecording();
         var live = fire.LastConfigure;
@@ -781,12 +808,14 @@ public sealed partial class SolverCommandTests
         {
             Assert.That(
                 recording.Operations.Select(static op => ((InvokeAtmosSolverCommandOperation)op.Operation).Command),
-                Is.EqualTo(new[]
-                {
-                    NumosState.FieldId(nameof(BurnerBase.Heat)),
-                    NumosState.FieldId(nameof(BurnerBase.Heat)),
-                    NumosState.FieldId(nameof(Burner.Quench)),
-                }));
+                Is.EqualTo(
+                    new[]
+                    {
+                        NumosState.FieldId(nameof(BurnerBase.Heat)),
+                        NumosState.FieldId(nameof(BurnerBase.Heat)),
+                        NumosState.FieldId(nameof(Burner.Quench)),
+                    }));
+
             Assert.That(burner.Heats, Is.EqualTo(2));
             Assert.That(ReadBurn(simulation, chunk)[..2], Is.EqualTo(new[] { 3f, 0f }));
         });
@@ -844,19 +873,33 @@ public sealed partial class SolverCommandTests
     /// </summary>
     public sealed partial class FireSolver : IAtmosWorldSolver
     {
-        [NumosSerialize] public float Threshold = 300f;
-        [NumosSerialize] public int Ignitions;
-        [NumosSerialize] public int Fizzles;
-        [NumosSerialize] public int Marks;
-        [NumosIgnore] public AtmosWorld? World;
-        [NumosIgnore] public string LastConfigure = "";
-        [NumosIgnore] public AtmosWorldCheckpoint? Saved;
-        [NumosIgnore] public Action? Inside;
+        [NumosSerialize]
+        public int Fizzles;
+        [NumosSerialize]
+        public int Ignitions;
+        [NumosIgnore]
+        public Action? Inside;
+        [NumosIgnore]
+        public string LastConfigure = "";
+        [NumosIgnore]
+        public Exception? LastFailure;
+        [NumosSerialize]
+        public int Marks;
+        [NumosIgnore]
+        public AtmosWorldCheckpoint? Saved;
 
         // This field is not in the recording, so a test can make a replay outcome that is different from the recorded
         // outcome.
-        [NumosIgnore] public bool ScorchFails = true;
-        [NumosIgnore] public Exception? LastFailure;
+        [NumosIgnore]
+        public bool ScorchFails = true;
+        [NumosSerialize]
+        public float Threshold = 300f;
+        [NumosIgnore]
+        public AtmosWorld? World;
+
+        public void Solve(AtmosWorldSolverContext context)
+        {
+        }
 
         [SolverCommand]
         public partial void Ignite(AtmosCellRef cell, float moles, float temperature);
@@ -899,10 +942,6 @@ public sealed partial class SolverCommandTests
             double scale,
             string? note,
             int? limit);
-
-        public void Solve(AtmosWorldSolverContext context)
-        {
-        }
 
         private AtmosSimulation SimulationOf(AtmosCellRef cell)
         {
@@ -1002,8 +1041,17 @@ public sealed partial class SolverCommandTests
         {
             LastConfigure = string.Join(
                 "|",
-                cell, chunk, simulation, position, label, mode, gas.Name, string.Join(",", counts), string.Join(",", names),
-                scale.ToString(CultureInfo.InvariantCulture), note ?? "null",
+                cell,
+                chunk,
+                simulation,
+                position,
+                label,
+                mode,
+                gas.Name,
+                string.Join(",", counts),
+                string.Join(",", names),
+                scale.ToString(CultureInfo.InvariantCulture),
+                note ?? "null",
                 limit?.ToString(CultureInfo.InvariantCulture) ?? "null");
         }
     }
@@ -1022,15 +1070,17 @@ public sealed partial class SolverCommandTests
     /// </summary>
     public partial class BurnerBase : IAtmosWorldSolver
     {
-        [NumosSerialize] public int Heats;
-        [NumosIgnore] public AtmosWorld? World;
-
-        [SolverCommand]
-        public partial void Heat(AtmosCellRef cell, float amount);
+        [NumosSerialize]
+        public int Heats;
+        [NumosIgnore]
+        public AtmosWorld? World;
 
         public void Solve(AtmosWorldSolverContext context)
         {
         }
+
+        [SolverCommand]
+        public partial void Heat(AtmosCellRef cell, float amount);
 
         protected AtmosSimulation SimulationOf(AtmosCellRef cell)
         {
@@ -1061,18 +1111,23 @@ public sealed partial class SolverCommandTests
     /// </summary>
     public sealed partial class RenamedFireSolver : IAtmosWorldSolver
     {
-        [NumosSerialize] public float Threshold = 300f;
-        [NumosSerialize] public int Ignitions;
-        [NumosSerialize] public int Fizzles;
-        [NumosSerialize] public int Marks;
-        [NumosIgnore] public AtmosWorld? World;
-
-        [SolverCommand(nameof(FireSolver.Mark))]
-        public partial void Scorch(AtmosCellRef cell, float amount);
+        [NumosSerialize]
+        public int Fizzles;
+        [NumosSerialize]
+        public int Ignitions;
+        [NumosSerialize]
+        public int Marks;
+        [NumosSerialize]
+        public float Threshold = 300f;
+        [NumosIgnore]
+        public AtmosWorld? World;
 
         public void Solve(AtmosWorldSolverContext context)
         {
         }
+
+        [SolverCommand(nameof(FireSolver.Mark))]
+        public partial void Scorch(AtmosCellRef cell, float amount);
 
         private void ApplyScorch(AtmosCellRef cell, float amount)
         {
@@ -1091,7 +1146,8 @@ public sealed partial class ScorchLog
 {
     public const string Key = "tests/commands/scorch-log";
 
-    [NumosSerialize] public int Count;
+    [NumosSerialize]
+    public int Count;
 }
 
 /// <summary>
@@ -1100,14 +1156,15 @@ public sealed partial class ScorchLog
 [AtmosSolver("tests/commands/catalog-counter", Interval = 1)]
 public sealed partial class CatalogCounter : IAtmosWorldSolver
 {
-    [NumosSerialize] public int Total;
-
-    [SolverCommand]
-    public partial void Bump(int amount);
+    [NumosSerialize]
+    public int Total;
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    [SolverCommand]
+    public partial void Bump(int amount);
 
     private void ApplyBump(int amount)
     {
@@ -1121,14 +1178,15 @@ public sealed partial class CatalogCounter : IAtmosWorldSolver
 [AtmosSolver("tests/commands/catalog-heater", Interval = 1)]
 public sealed partial class CatalogHeater : IAtmosWorldSolver
 {
-    [NumosSerialize] public int Heats;
-
-    [SolverCommand]
-    public partial void Heat(AtmosCellRef cell, float temperature);
+    [NumosSerialize]
+    public int Heats;
 
     public void Solve(AtmosWorldSolverContext context)
     {
     }
+
+    [SolverCommand]
+    public partial void Heat(AtmosCellRef cell, float temperature);
 
     private void ApplyHeat(AtmosWorld world, AtmosCellRef cell, float temperature)
     {

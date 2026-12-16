@@ -114,10 +114,10 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
 
     private static bool IsInSolverConfiguration(ISymbol target)
     {
-        INamedTypeSymbol? type = target switch
+        var type = target switch
         {
             IParameterSymbol parameter => parameter.ContainingSymbol?.ContainingType,
-            _ => target.ContainingType,
+            _ => target.ContainingType
         };
 
         return type is not null && type.Implements(SolverConfigurationMetadataName);
@@ -174,6 +174,7 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
         writer.Line(
             "/// Forces this assembly's Numos registrations (chunk fields, solver configurations, solvers, simulation " +
             "components, and gas components) to run.");
+
         writer.Line("/// </summary>");
         writer.Line(CodeWriter.GeneratedCodeAttribute);
         writer.Line("public static class " + TypeName);
@@ -181,7 +182,9 @@ public sealed class NumosModuleGenerator : IIncrementalGenerator
         writer.Line("/// <summary>");
         writer.Line("/// Does nothing by itself. Calling it runs the assembly's module initializer if it has not run yet.");
         writer.Line("/// </summary>");
-        writer.Line("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        writer.Line(
+            "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+
         writer.Line("public static void EnsureRegistered()");
         writer.Open();
         writer.Close();

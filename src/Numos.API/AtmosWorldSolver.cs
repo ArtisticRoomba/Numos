@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Magnitudo;
 using Numos.CoreSim;
-using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.API;
 
@@ -25,7 +24,9 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///     </para>
 ///     <para>
 ///         The manual form registers an instance with
-///         <see cref="AtmosWorldSolverPipeline.Register(string, IAtmosWorldSolver, AtmosNeighborSelection?, string?, string?, int)" />.
+///         <see
+///             cref="AtmosWorldSolverPipeline.Register(string, IAtmosWorldSolver, AtmosNeighborSelection?, string?, string?, int)" />
+///         .
 ///         The caller owns that instance. Numos never clones or disposes it, and a restore needs it registered already.
 ///         The pipeline's checkpoint metadata is the same as for a delegate registered under the same name.
 ///     </para>
@@ -52,12 +53,12 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///     {
 ///         [NumosSerialize] public float Exposure;
 ///     }
-/// 
+///
 ///     [AtmosSolver("my-mod/exposure-decay", After = "my-mod/heat", RunsPerSecond = 10)]
 ///     public sealed partial class ExposureDecaySolver : IAtmosWorldSolver
 ///     {
 ///         [NumosScratch] private int _chunksVisited; // transient, reset on restore
-/// 
+///
 ///         public void Solve(AtmosWorldSolverContext context)
 ///         {
 ///             foreach (var simulation in context.Simulations)
@@ -73,7 +74,7 @@ public delegate void AtmosWorldSolver(AtmosWorldSolverContext context);
 ///             }
 ///         }
 ///     }
-/// 
+///
 ///     world.Solvers.Add&lt;ExposureDecaySolver&gt;();
 ///     </code>
 /// </example>
@@ -297,9 +298,9 @@ public sealed class AtmosWorldSolverContext
         {
             _solverScope.ThrowIfClosed();
             int awake = 0;
-            foreach (AtmosSolverExecutionContext simulation in _solverScope.Contexts)
+            foreach (var simulation in _solverScope.Contexts)
             {
-                foreach (AtmosChunk chunk in simulation.Chunks)
+                foreach (var chunk in simulation.Chunks)
                     awake += chunk.IsAwake ? 1 : 0;
             }
 
@@ -313,7 +314,8 @@ public sealed class AtmosWorldSolverContext
     /// <remarks>
     ///     A stage registered without a neighbor selection receives an empty view here. The view has no Cartesian
     ///     neighbors and no explicit edges, and access does not throw. Pass <c>neighbors</c> to
-    ///     <see cref="AtmosWorldSolverPipeline.Register(string, AtmosWorldSolver, AtmosNeighborSelection?, string?, string?, int)" />
+    ///     <see
+    ///         cref="AtmosWorldSolverPipeline.Register(string, AtmosWorldSolver, AtmosNeighborSelection?, string?, string?, int)" />
     ///     whenever the callback needs this property.
     /// </remarks>
     public AtmosWorldNeighborTopology Topology { get; private set; }
@@ -623,7 +625,7 @@ public sealed class AtmosWorldSolverContext
         if (overdraw is not (AtmosOverdraw.Fail or AtmosOverdraw.Share))
             throw new ArgumentOutOfRangeException(nameof(overdraw));
 
-        AtmosWorldSolverPipeline solvers = _solverScope.World.Solvers;
+        var solvers = _solverScope.World.Solvers;
         solvers.Transfers ??= new TransferEngine();
         return solvers.Transfers.Begin(_solverScope, overdraw);
     }
@@ -649,7 +651,7 @@ public sealed class AtmosWorldSolverContext
         _solverScope.ThrowIfClosed();
         if (cell.IsGasMixture)
         {
-            AtmosGasMixturePool pool = _solverScope.World.GasMixtures;
+            var pool = _solverScope.World.GasMixtures;
             if (cell.TryGetGasMixtureSlot(out int slot, out uint generation) && pool.IsLiveUnlocked(slot, generation))
             {
                 int page = slot / AtmosGasMixturePool.PageSize;
@@ -667,7 +669,7 @@ public sealed class AtmosWorldSolverContext
         {
             int index = _solverScope.IndexOf(cell.Simulation);
             if (index >= 0 &&
-                _solverScope.Contexts[index].TryGetChunk(cell.Chunk.Position, out AtmosChunk chunk) &&
+                _solverScope.Contexts[index].TryGetChunk(cell.Chunk.Position, out var chunk) &&
                 cell.LocalVoxelIndex < chunk.VoxelCount &&
                 TransferEngine.IsAir(chunk.VoxelRoomMap[cell.LocalVoxelIndex]))
             {

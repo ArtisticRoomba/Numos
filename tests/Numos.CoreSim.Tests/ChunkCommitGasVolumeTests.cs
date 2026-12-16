@@ -1,5 +1,4 @@
 using System.Numerics;
-using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Solvers;
 using Numos.Maths;
 

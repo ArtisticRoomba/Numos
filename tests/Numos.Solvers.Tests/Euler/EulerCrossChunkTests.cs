@@ -3,6 +3,7 @@ using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Euler;
+using Numos.Solvers.Transport;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -37,8 +38,8 @@ public sealed class EulerCrossChunkTests
         using var single = SimTestHelpers.CreateEulerSimulation(config, Length, 1, 1, out var tube);
         using var split = SimTestHelpers.CreateEulerSimulation(config, Half, 1, 1, out var left);
         var right = SimTestHelpers.CreateOpenChunk(split, Int3.PosX);
-        FillSod(single, tube, null, diaphragm, mirrored: false);
-        FillSod(split, left, right, diaphragm, mirrored: false);
+        FillSod(single, tube, null, diaphragm, false);
+        FillSod(split, left, right, diaphragm, false);
 
         double initialMoles = TotalMoles(split, left, right);
         double initialEnergy = TotalEnergy(config, split, left, right);
@@ -61,14 +62,19 @@ public sealed class EulerCrossChunkTests
                     int local = x % Half;
                     AssertSameBits(
                         SimTestHelpers.Moles(expected, SimTestHelpers.EulerUnitGasId, x),
-                        SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, local), $"moles at {x} after tick {tick}");
+                        SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, local),
+                        $"moles at {x} after tick {tick}");
+
                     AssertSameBits(expected.Temperature[x], actual.Temperature[local], $"temperature at {x} after tick {tick}");
                     AssertSameBits(expected.TotalPressure[x], actual.TotalPressure[local], $"pressure at {x} after tick {tick}");
                     AssertSameBits(expected.Velocity().X[x], actual.Velocity().X[local], $"velocity at {x} after tick {tick}");
                 }
 
                 Assert.That(TotalMoles(split, left, right), Is.EqualTo(initialMoles).Within(1e-6).Percent, $"moles after tick {tick}");
-                Assert.That(TotalEnergy(config, split, left, right), Is.EqualTo(initialEnergy).Within(1e-5).Percent, $"energy after tick {tick}");
+                Assert.That(
+                    TotalEnergy(config, split, left, right),
+                    Is.EqualTo(initialEnergy).Within(1e-5).Percent,
+                    $"energy after tick {tick}");
             });
         }
     }
@@ -81,8 +87,8 @@ public sealed class EulerCrossChunkTests
         var forwardRight = SimTestHelpers.CreateOpenChunk(forward, Int3.PosX);
         using var mirrored = SimTestHelpers.CreateEulerSimulation(config, Half, 1, 1, out var mirroredLeft);
         var mirroredRight = SimTestHelpers.CreateOpenChunk(mirrored, Int3.PosX);
-        FillSod(forward, forwardLeft, forwardRight, Half - 1, mirrored: false);
-        FillSod(mirrored, mirroredLeft, mirroredRight, Half - 1, mirrored: true);
+        FillSod(forward, forwardLeft, forwardRight, Half - 1, false);
+        FillSod(mirrored, mirroredLeft, mirroredRight, Half - 1, true);
 
         for (int tick = 0; tick < 5; tick++)
         {
@@ -103,7 +109,9 @@ public sealed class EulerCrossChunkTests
                 var actual = m < Half ? actualLeft : actualRight;
                 AssertSameBits(
                     SimTestHelpers.Moles(expected, SimTestHelpers.EulerUnitGasId, x % Half),
-                    SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, m % Half), $"moles at {x}");
+                    SimTestHelpers.Moles(actual, SimTestHelpers.EulerUnitGasId, m % Half),
+                    $"moles at {x}");
+
                 AssertSameBits(expected.TotalPressure[x % Half], actual.TotalPressure[m % Half], $"pressure at {x}");
                 AssertSameBits(expected.Temperature[x % Half], actual.Temperature[m % Half], $"temperature at {x}");
                 AssertSameBits(expected.Velocity().X[x % Half], -actual.Velocity().X[m % Half], $"velocity at {x}");
@@ -127,7 +135,9 @@ public sealed class EulerCrossChunkTests
         simulation.Tick();
 
         var after = simulation.GetChunkSnapshot(target);
-        TestContext.Out.WriteLine($"target: {targetMoles:F5} -> {SimTestHelpers.TotalMoles(after):F5} mol, {simulation.GetLastFlowDiagnostics()}");
+        TestContext.Out.WriteLine(
+            $"target: {targetMoles:F5} -> {SimTestHelpers.TotalMoles(after):F5} mol, {simulation.GetLastFlowDiagnostics()}");
+
         Assert.Multiple(() =>
         {
             Assert.That(after.IsAwake, Is.True);
@@ -196,11 +206,17 @@ public sealed class EulerCrossChunkTests
         simulation.Tick();
 
         var after = simulation.GetChunkSnapshot(target);
-        TestContext.Out.WriteLine($"{simulation.GetLastFlowDiagnostics()}; target[0]={SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, 0):F5} mol");
+        TestContext.Out.WriteLine(
+            $"{simulation.GetLastFlowDiagnostics()}; target[0]={SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, 0):F5} mol");
+
         Assert.Multiple(() =>
         {
             Assert.That(after.IsAwake, Is.True, "woken in the tick the front arrived");
-            Assert.That(SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, 0), Is.GreaterThan(moles * 1.001f), "gas crossed the face");
+            Assert.That(
+                SimTestHelpers.Moles(after, SimTestHelpers.EulerAirGasId, 0),
+                Is.GreaterThan(moles * 1.001f),
+                "gas crossed the face");
+
             Assert.That(TotalMoles(simulation, source, target), Is.EqualTo(initialMoles).Within(ConservationPercent).Percent);
         });
     }
@@ -314,7 +330,9 @@ public sealed class EulerCrossChunkTests
         simulation.Tick();
 
         var thirdSnapshot = simulation.GetChunkSnapshot(third);
-        TestContext.Out.WriteLine($"{simulation.GetLastFlowDiagnostics()}; third chunk holds {SimTestHelpers.TotalMoles(thirdSnapshot):E3} mol");
+        TestContext.Out.WriteLine(
+            $"{simulation.GetLastFlowDiagnostics()}; third chunk holds {SimTestHelpers.TotalMoles(thirdSnapshot):E3} mol");
+
         Assert.Multiple(() =>
         {
             Assert.That(simulation.GetChunkSnapshot(second).IsAwake, Is.True);
@@ -359,6 +377,7 @@ public sealed class EulerCrossChunkTests
         TestContext.Out.WriteLine(
             $"trace gas: initial {initialTrace:E7}, split {splitTrace:E7}, single {singleTrace:E7}; " +
             $"right chunk holds {TotalMoles(split, SimTestHelpers.EulerUnitGasId, right):E3}");
+
         Assert.Multiple(() =>
         {
             Assert.That(splitTrace, Is.EqualTo(initialTrace).Within(1e-4).Percent, "split tube");
@@ -371,7 +390,7 @@ public sealed class EulerCrossChunkTests
     public void Sleep_WaitsForTheFaceToEqualizeThenHoldsBothChunksStill()
     {
         var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 0, MomentumDamping = 4f });
-        config.WithGasTransport(t => new(t) { SleepDelay = 0.1f, SleepEpsilon = 3.5f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.1f, SleepEpsilon = 3.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 1, 1, out var left);
         var right = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         FillRoom(simulation, left, 4, 1, 1, SimTestHelpers.MolesFor(config, 1.5f * Atmosphere, Temperature));
@@ -434,10 +453,14 @@ public sealed class EulerCrossChunkTests
         {
             int tubeX = mirrored ? Length - 1 - i : i;
             bool high = tubeX < diaphragm;
-            AtmosChunkHandle chunk = right == null || i < Half ? left : right.Value;
+            var chunk = right == null || i < Half ? left : right.Value;
             int x = right == null ? i : i % Half;
             simulation.AddGasToVoxel(
-                chunk, x, 0, 0, SimTestHelpers.EulerUnitGasName,
+                chunk,
+                x,
+                0,
+                0,
+                SimTestHelpers.EulerUnitGasName,
                 high ? LeftDensity : RightDensity,
                 high ? leftTemperature : rightTemperature);
         }
@@ -496,6 +519,7 @@ public sealed class EulerCrossChunkTests
     internal static ulong Digest(AtmosChunkSnapshot snapshot)
     {
         ulong hash = 14695981039346656037UL;
+
         void Add(int value)
         {
             hash = (hash ^ (uint)value) * 1099511628211UL;
@@ -503,7 +527,7 @@ public sealed class EulerCrossChunkTests
 
         Add(snapshot.IsAwake ? 1 : 0);
         Add(snapshot.SleepTimer());
-        var momentum = snapshot.Momentum();
+        (float[] X, float[] Y, float[] Z) momentum = snapshot.Momentum();
         for (int index = 0; index < snapshot.Temperature.Length; index++)
         {
             Add(BitConverter.SingleToInt32Bits(snapshot.Temperature[index]));

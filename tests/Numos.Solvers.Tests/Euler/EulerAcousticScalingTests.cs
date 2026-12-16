@@ -2,9 +2,9 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
-using Numos.Testing;
 using Numos.Maths;
 using Numos.Solvers.Euler;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -16,6 +16,13 @@ namespace Numos.Solvers.Tests.Euler;
 [NonParallelizable]
 public sealed class EulerAcousticScalingTests
 {
+    [TearDown]
+    public void ResetStaticOverrides()
+    {
+        EulerFlowSolver.ForcedSoundSpeedReduction = null;
+        EulerFlowSolver.GroupingDisabled = false;
+    }
+
     private const int TickRate = 960;
 
     // One stage call at the default euler-flow interval.
@@ -28,13 +35,6 @@ public sealed class EulerAcousticScalingTests
 
     // The gas registry of the most recent room, for the energy sum. The fixture does not run in parallel.
     private static AtmosConfig? _config;
-
-    [TearDown]
-    public void ResetStaticOverrides()
-    {
-        EulerFlowSolver.ForcedSoundSpeedReduction = null;
-        EulerFlowSolver.GroupingDisabled = false;
-    }
 
     [Test]
     public void SlowMotion_AlphaTwoAtTwiceTheInterval_MatchesAlphaOne()
@@ -77,6 +77,7 @@ public sealed class EulerAcousticScalingTests
                     Math.Abs(a.TotalPressure[voxel] - b.TotalPressure[voxel]),
                     Is.LessThanOrEqualTo(1e-5 * b.TotalPressure[voxel]),
                     $"chunk {chunk} voxel {voxel} pressure");
+
                 Assert.That(
                     2d * a.Velocity().X[voxel],
                     Is.EqualTo(b.Velocity().X[voxel]).Within(1e-4 * maxVelocity),
@@ -97,8 +98,7 @@ public sealed class EulerAcousticScalingTests
     public void Rule_OpenFaceToAVoidCell_RunsAtFullSpeed()
     {
         using var simulation = CreateRoom(Rule(), jump: 20f);
-        simulation.SetVoxelClassification(
-            simulation.GetChunkHandles()[0], 3, 1, 1, VoxelClassification.RoomVoid);
+        simulation.SetVoxelClassification(simulation.GetChunkHandles()[0], 3, 1, 1, VoxelClassification.RoomVoid);
         Tick(simulation, CallTicks);
         Assert.That(simulation.GetLastFlowDiagnostics().SoundSpeedReduction, Is.EqualTo(1f));
     }
@@ -144,8 +144,14 @@ public sealed class EulerAcousticScalingTests
         Assert.That(slowed.GetLastFlowDiagnostics().SoundSpeedReduction, Is.EqualTo(8f));
         var chunk = slowed.GetChunkHandles()[0];
         slowed.AddGasToVoxel(
-            chunk, 0, 0, 0, SimTestHelpers.EulerAirGasName, MolesFor(300f),
+            chunk,
+            0,
+            0,
+            0,
+            SimTestHelpers.EulerAirGasName,
+            MolesFor(300f),
             Temperature);
+
         Tick(slowed, CallTicks);
         Assert.That(slowed.GetLastFlowDiagnostics().SoundSpeedReduction, Is.EqualTo(8f), "a slowed group stays slowed");
         Assert.That(slowed.GetChunkSnapshot(chunk).MomentumScale(), Is.EqualTo(8f));
@@ -366,7 +372,8 @@ public sealed class EulerAcousticScalingTests
             Tick(reference, CallTicks);
             Assert.That(reference.GetLastFlowDiagnostics().SoundSpeedReduction, Is.EqualTo(1f), $"call {call}");
             Assert.That(
-                flow.Substeps, Is.EqualTo(reference.GetLastFlowDiagnostics().Substeps),
+                flow.Substeps,
+                Is.EqualTo(reference.GetLastFlowDiagnostics().Substeps),
                 "the violent room sets the substep count");
         }
 
@@ -393,8 +400,7 @@ public sealed class EulerAcousticScalingTests
     public void Groups_ThreeCalmRoomsAndAViolentRoom_RunInTwoBatches()
     {
         var config = _config = SimTestHelpers.CreateEulerConfig(Rule());
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Width, Height, Depth, out _, tickRate: TickRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Width, Height, Depth, out _, tickRate: TickRate);
         simulation.UnregisterChunk(new AtmosChunkHandle(Int3.Zero));
         float[] jumps = [Calm, Violent, Calm, Calm];
         for (int room = 0; room < jumps.Length; room++)
@@ -423,8 +429,7 @@ public sealed class EulerAcousticScalingTests
     public void Groups_BridgeBetweenTwoSlowedRooms_CutsNothingAndKeepsEveryMole()
     {
         var config = _config = SimTestHelpers.CreateEulerConfig(Settings(maxReduction: 8f, floor: 0f, sleepSpeed: 0f));
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Width, Height, Depth, out var first, tickRate: TickRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Width, Height, Depth, out var first, tickRate: TickRate);
         var bridge = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         var second = SimTestHelpers.CreateOpenChunk(simulation, new Int3(2, 0, 0));
         float ambient = MolesFor(Atmosphere);
@@ -434,12 +439,23 @@ public sealed class EulerAcousticScalingTests
         {
             // Each room's pulse sits one column from the bridge face, so its wave reaches the bridge mid-call.
             simulation.AddGasToVoxel(
-                first, x, y, z, SimTestHelpers.EulerAirGasName,
-                MolesFor(Atmosphere + (x is >= 13 and < 15 ? Pulse : 0f)), Temperature);
+                first,
+                x,
+                y,
+                z,
+                SimTestHelpers.EulerAirGasName,
+                MolesFor(Atmosphere + (x is >= 13 and < 15 ? Pulse : 0f)),
+                Temperature);
+
             simulation.AddGasToVoxel(bridge, x, y, z, SimTestHelpers.EulerAirGasName, ambient, Temperature);
             simulation.AddGasToVoxel(
-                second, x, y, z, SimTestHelpers.EulerAirGasName,
-                MolesFor(Atmosphere + (x is >= 1 and < 3 ? Pulse : 0f)), Temperature);
+                second,
+                x,
+                y,
+                z,
+                SimTestHelpers.EulerAirGasName,
+                MolesFor(Atmosphere + (x is >= 1 and < 3 ? Pulse : 0f)),
+                Temperature);
         }
 
         simulation.SleepChunk(bridge);
@@ -467,8 +483,7 @@ public sealed class EulerAcousticScalingTests
     public void Groups_BridgeWokenMidCall_CutsTheLinkToTheOtherGroupAndKeepsEveryMole(bool violentFirst)
     {
         var config = _config = SimTestHelpers.CreateEulerConfig(Settings(maxReduction: 8f, floor: 0f, sleepSpeed: 0f));
-        using var simulation = SimTestHelpers.CreateEulerSimulation(
-            config, Width, Height, Depth, out var first, tickRate: TickRate);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, Width, Height, Depth, out var first, tickRate: TickRate);
         var bridge = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         var second = SimTestHelpers.CreateOpenChunk(simulation, new Int3(2, 0, 0));
         float ambient = MolesFor(Atmosphere);
@@ -479,15 +494,19 @@ public sealed class EulerAcousticScalingTests
             // The first chunk touches the bridge at its high-x face, the second at its low-x face.
             float firstJump = violentFirst
                 ? x is >= 10 and < 12 ? Violent : 0f
-                : x < Width / 2 ? Calm : 0f;
+                : x < Width / 2
+                    ? Calm
+                    : 0f;
+
             float secondJump = violentFirst
                 ? x >= Width / 2 ? Calm : 0f
-                : x is >= 4 and < 6 ? Violent : 0f;
-            simulation.AddGasToVoxel(
-                first, x, y, z, SimTestHelpers.EulerAirGasName, MolesFor(Atmosphere + firstJump), Temperature);
+                : x is >= 4 and < 6
+                    ? Violent
+                    : 0f;
+
+            simulation.AddGasToVoxel(first, x, y, z, SimTestHelpers.EulerAirGasName, MolesFor(Atmosphere + firstJump), Temperature);
             simulation.AddGasToVoxel(bridge, x, y, z, SimTestHelpers.EulerAirGasName, ambient, Temperature);
-            simulation.AddGasToVoxel(
-                second, x, y, z, SimTestHelpers.EulerAirGasName, MolesFor(Atmosphere + secondJump), Temperature);
+            simulation.AddGasToVoxel(second, x, y, z, SimTestHelpers.EulerAirGasName, MolesFor(Atmosphere + secondJump), Temperature);
         }
 
         simulation.SleepChunk(bridge);
@@ -615,7 +634,12 @@ public sealed class EulerAcousticScalingTests
             for (int y = 0; y < Height; y++)
             for (int x = 0; x < Width; x++)
                 simulation.AddGasToVoxel(
-                    handle, x, y, z, SimTestHelpers.EulerAirGasName, chunk == 0 && x < Width / 2 ? raised : ambient,
+                    handle,
+                    x,
+                    y,
+                    z,
+                    SimTestHelpers.EulerAirGasName,
+                    chunk == 0 && x < Width / 2 ? raised : ambient,
                     Temperature);
         }
     }
@@ -688,6 +712,7 @@ public sealed class EulerAcousticScalingTests
             string gas = secondGas && chunkIndex == 1 && x >= Width / 2
                 ? SimTestHelpers.EulerUnitGasName
                 : SimTestHelpers.EulerAirGasName;
+
             simulation.AddGasToVoxel(chunks[chunkIndex], x, y, z, gas, left ? raised : ambient, Temperature);
         }
     }

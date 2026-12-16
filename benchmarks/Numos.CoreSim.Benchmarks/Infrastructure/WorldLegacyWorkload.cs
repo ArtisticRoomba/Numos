@@ -22,6 +22,7 @@ namespace Numos.CoreSim.Benchmarks.Infrastructure;
 /// </remarks>
 internal sealed class WorldLegacyWorkload : IDisposable
 {
+    private const int TickRate = 20;
     /// <summary>
     ///     <c>advection</c>, the stage that moves gas inside chunks.
     /// </summary>
@@ -41,8 +42,6 @@ internal sealed class WorldLegacyWorkload : IDisposable
         NumosStages.Advection, NumosStages.VacuumCleanup, NumosStages.BoundaryFlow
     ];
 
-    private const int TickRate = 20;
-
     private readonly AtmosWorldCheckpoint _initial;
 
     /// <param name="options">The chunk and gas layout.</param>
@@ -57,8 +56,7 @@ internal sealed class WorldLegacyWorkload : IDisposable
         Int3[] positions = WorldThermalWorkload.CreatePositions(options.RegisteredChunkCount, options.BoundaryTopology);
         for (int index = 0; index < positions.Length; index++)
         {
-            WorldThermalWorkload.CreateChunk(
-                Simulation, options, positions[index], index, index < options.AwakeChunkCount);
+            WorldThermalWorkload.CreateChunk(Simulation, options, positions[index], index, index < options.AwakeChunkCount);
         }
 
         _initial = World.CaptureCheckpoint();

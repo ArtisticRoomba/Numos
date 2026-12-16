@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using JetBrains.Annotations;
 using Numos.CoreSim;
-using Numos.CoreSim.Solvers;
 
 namespace Numos.API;
 
@@ -110,7 +109,7 @@ public sealed partial class AtmosWorld
     public GasMixtureId[] GetGasMixtureIds()
     {
         using var locks = EnterMixtureLocks(null, null, true);
-        var slots = GasMixtures.GetAllocatedSlots();
+        (int Slot, uint Generation)[] slots = GasMixtures.GetAllocatedSlots();
         var ids = new GasMixtureId[slots.Length];
         for (int index = 0; index < slots.Length; index++)
             ids[index] = new GasMixtureId(slots[index].Slot, slots[index].Generation);
@@ -502,7 +501,7 @@ public sealed partial class AtmosWorld
 
     internal void Apply(CreateGasMixtureOperation create)
     {
-        var (slot, generation) = GasMixtures.Allocate(create.Volume, create.Temperature);
+        (int slot, uint generation) = GasMixtures.Allocate(create.Volume, create.Temperature);
         if (slot != create.Slot || generation != create.Generation)
             throw new InvalidOperationException("Gas mixture allocation diverged from recorded history.");
     }
@@ -650,7 +649,7 @@ public sealed partial class AtmosWorld
     /// </summary>
     private GasMixture AllocateMixture(float volume, float temperature)
     {
-        var (slot, generation) = GasMixtures.Allocate(volume, temperature);
+        (int slot, uint generation) = GasMixtures.Allocate(volume, temperature);
         if (ShouldRecordMixtureOperation())
             RecordWorldOperation(new CreateGasMixtureOperation(slot, generation, volume, temperature));
 
@@ -822,15 +821,14 @@ public sealed partial class AtmosWorld
         if (totalMoles <= 0f)
             return 0f;
 
-        return MixtureConfig.CalculatePressure(
-            totalMoles, state.Temperature, AtmosPhysicalConstants.MolarGasConstant / state.Volume);
+        return MixtureConfig.CalculatePressure(totalMoles, state.Temperature, AtmosPhysicalConstants.MolarGasConstant / state.Volume);
     }
 
     private static GasMixtureState RemoveRatioFromState(GasMixtureState source, float ratio)
     {
         ratio = Math.Clamp(ratio, 0f, 1f);
         var removed = new GasMixtureState(source.Volume, source.Temperature);
-        GasMoleList sourceMoles = source.Moles;
+        var sourceMoles = source.Moles;
         int index = 0;
 
         // A removal moves the next entry into this index, so the loop increments the index only after an entry that it

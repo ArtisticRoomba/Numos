@@ -1,4 +1,3 @@
-using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.Maths;
@@ -8,10 +7,15 @@ namespace Numos.CoreSim.Tests;
 public class SetVoxelMixtureReplayTests
 {
     private static readonly ChunkFieldDescriptor<int> VacuumCleared = ChunkFieldRegistry.Register<int>(
-        $"{typeof(SetVoxelMixtureReplayTests).FullName}/vacuum-cleared", true, null, clearOnVacuum: true);
+        $"{typeof(SetVoxelMixtureReplayTests).FullName}/vacuum-cleared",
+        true,
+        null,
+        clearOnVacuum: true);
 
     private static readonly ChunkFieldDescriptor<int> VacuumKept = ChunkFieldRegistry.Register<int>(
-        $"{typeof(SetVoxelMixtureReplayTests).FullName}/vacuum-kept", true, null);
+        $"{typeof(SetVoxelMixtureReplayTests).FullName}/vacuum-kept",
+        true,
+        null);
 
     // The operation carries no fields, so replay must reset them from the amounts, as the recorded write did.
     [Test]
@@ -26,8 +30,7 @@ public class SetVoxelMixtureReplayTests
         int[] kept = chunk.GetOrCreateField(VacuumKept);
         Array.Fill(cleared, 5);
         Array.Fill(kept, 5);
-        var operation = new SetVoxelMixtureOperation(
-            Int3.Zero, 1, 293.15f, 0f, 0f, [new AtmosGasAmount(0, 0f)]);
+        var operation = new SetVoxelMixtureOperation(Int3.Zero, 1, 293.15f, 0f, 0f, [new AtmosGasAmount(0, 0f)]);
 
         kernel.ApplyRecordedOperation(operation);
 
@@ -46,8 +49,7 @@ public class SetVoxelMixtureReplayTests
         Assert.That(kernel.TryGetChunk(Int3.Zero, out var chunk), Is.True);
         int[] cleared = chunk.GetOrCreateField(VacuumCleared);
         Array.Fill(cleared, 5);
-        var operation = new SetVoxelMixtureOperation(
-            Int3.Zero, 1, 293.15f, 100f, 20f, [new AtmosGasAmount(0, 1f)]);
+        var operation = new SetVoxelMixtureOperation(Int3.Zero, 1, 293.15f, 100f, 20f, [new AtmosGasAmount(0, 1f)]);
 
         kernel.ApplyRecordedOperation(operation);
 

@@ -21,9 +21,9 @@ namespace Numos.Viewer.Ui;
 internal sealed class ConfigDraft
 {
     private int _generation;
-    private bool _stale = true;
     private AtmosConfigSnapshot? _source;
     private long _sourceRevision = long.MinValue;
+    private bool _stale = true;
 
     /// <summary>
     ///     The draft, or <see langword="null" /> when no project is open.

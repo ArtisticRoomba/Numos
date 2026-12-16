@@ -40,8 +40,9 @@ public class ParallelPhaseTests
         ParallelPhase.WorkerCountOverride = 8;
         int[] visits = new int[10_000];
 
-        var thrown = Assert.Throws<InvalidOperationException>(
-            () => ParallelPhase.Run(visits.Length, new ThrowingAction(visits, 4_321)));
+        var thrown = Assert.Throws<InvalidOperationException>(() => ParallelPhase.Run(
+            visits.Length,
+            new ThrowingAction(visits, 4_321)));
 
         Assert.That(thrown!.Message, Is.EqualTo("item 4321"));
 
@@ -72,6 +73,7 @@ public class ParallelPhaseTests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int phase = 0; phase < phases; phase++)
                 ParallelPhase.Run(visits.Length, new CountAction(visits));
+
             allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
         }
 
@@ -93,17 +95,19 @@ public class ParallelPhaseTests
         using var floodDone = new CountdownEvent(floodCount);
         for (int i = 0; i < floodCount; i++)
         {
-            ThreadPool.UnsafeQueueUserWorkItem(_ =>
-            {
-                try
+            ThreadPool.UnsafeQueueUserWorkItem(
+                _ =>
                 {
-                    gate.Wait(TimeSpan.FromSeconds(100));
-                }
-                finally
-                {
-                    floodDone.Signal();
-                }
-            }, null);
+                    try
+                    {
+                        gate.Wait(TimeSpan.FromSeconds(100));
+                    }
+                    finally
+                    {
+                        floodDone.Signal();
+                    }
+                },
+                null);
         }
 
         try
@@ -118,6 +122,7 @@ public class ParallelPhaseTests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int phase = 0; phase < phases; phase++)
                 ParallelPhase.Run(visits.Length, new CountAction(visits));
+
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
             Assert.That(visits, Is.All.EqualTo(2 * phases));
@@ -139,16 +144,18 @@ public class ParallelPhaseTests
     {
         ParallelPhase.WorkerCountOverride = 4;
         const int phases = 500;
-        Task[] tasks = new Task[4];
+        var tasks = new Task[4];
         int[][] arrays = new int[tasks.Length][];
         for (int t = 0; t < tasks.Length; t++)
         {
             int[] visits = arrays[t] = new int[300];
-            tasks[t] = Task.Factory.StartNew(() =>
-            {
-                for (int phase = 0; phase < phases; phase++)
-                    ParallelPhase.Run(visits.Length, new CountAction(visits));
-            }, TaskCreationOptions.LongRunning);
+            tasks[t] = Task.Factory.StartNew(
+                () =>
+                {
+                    for (int phase = 0; phase < phases; phase++)
+                        ParallelPhase.Run(visits.Length, new CountAction(visits));
+                },
+                TaskCreationOptions.LongRunning);
         }
 
         Assert.That(Task.WaitAll(tasks, TimeSpan.FromSeconds(100)), Is.True);

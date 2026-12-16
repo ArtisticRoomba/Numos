@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
@@ -176,7 +175,8 @@ public sealed class EulerHeatWakeTests
                 "tests/heat-the-uneven-chunk",
                 context =>
                 {
-                    if (!write || context.TickCount != writeTick ||
+                    if (!write ||
+                        context.TickCount != writeTick ||
                         !context.Chunks(simulation).TryGet(UnevenChunk, out AtmosSolverChunk chunk))
                         return;
 
@@ -234,15 +234,18 @@ public sealed class EulerHeatWakeTests
         float conductance, bool sourceAwake, out AtmosSimulation simulation, out AtmosChunkHandle heated)
     {
         var world = new AtmosWorld(
-            new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = conductance }).WithGasTransport(t => new(t) { SleepDelay = 1e6f }),
-            NumosLayouts.Euler, TickRate);
+            new TestAtmosConfig().WithThermal(t => new(t) { ThermalConductance = conductance })
+                .WithGasTransport(t => new(t) { SleepDelay = 1e6f }),
+            NumosLayouts.Euler,
+            TickRate);
 
         simulation = world.CreateSimulation(Width, Height, Depth);
         AtmosChunkHandle source = CreateChunkAtOneAtmosphere(world, simulation, default, HotTemperature);
         heated = CreateChunkAtOneAtmosphere(world, simulation, HeatedChunk.Position, ColdTemperature);
         AtmosChunkHandle neighbour = CreateChunkAtOneAtmosphere(world, simulation, new Int3(4, 0, 0), ColdTemperature);
         world.CreatePortal(
-            simulation.GetCellRef(source, 0), simulation.GetCellRef(heated, HeatedCell),
+            simulation.GetCellRef(source, 0),
+            simulation.GetCellRef(heated, HeatedCell),
             ExplicitLinkFlags.ThermalTransport);
 
         // A new portal wakes both ends at the next tick boundary.

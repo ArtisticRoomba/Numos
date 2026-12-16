@@ -63,8 +63,10 @@ public readonly record struct AtmosVoxelBoxEdit
     ///     The part applies after <see cref="Classification" />. It does not change solid and void voxels, and counts
     ///     them in <see cref="AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped" />. Thus, if you set faces on a room
     ///     with walls, the walls stay without a mask. A changed mask wakes the chunk, and the sleeping neighbor chunk
-    ///     across each changed face on the chunk edge. The mask must not set a bit that is not in <see
-    ///     cref="VoxelFaces.All" />.
+    ///     across each changed face on the chunk edge. The mask must not set a bit that is not in
+    ///     <see
+    ///         cref="VoxelFaces.All" />
+    ///     .
     /// </remarks>
     public VoxelFaces? BlockedFaces { get; init; }
 
@@ -74,8 +76,10 @@ public readonly record struct AtmosVoxelBoxEdit
     /// </summary>
     /// <remarks>
     ///     The part applies after <see cref="BlockedFaces" />. It does not change solid and void voxels, as that part
-    ///     does not, and a voxel that the two parts do not change counts one time in <see
-    ///     cref="AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped" />. A changed value wakes the chunk, and the
+    ///     does not, and a voxel that the two parts do not change counts one time in
+    ///     <see
+    ///         cref="AtmosVoxelBoxEditResult.SolidOrVoidVoxelsSkipped" />
+    ///     . A changed value wakes the chunk, and the
     ///     sleeping neighbor chunk across each chunk edge that the voxel is on.
     ///     The value must pass <see cref="VoxelPermeability.IsValid" />.
     /// </remarks>
@@ -125,8 +129,10 @@ public readonly record struct AtmosVoxelBoxEdit
 /// <param name="VoxelsSkipped">Voxels of the box outside every chunk.</param>
 /// <param name="ChunksTouched">Existing chunks that intersect the box.</param>
 /// <param name="SolidOrVoidVoxelsSkipped">
-///     Solid and void voxels that <see cref="AtmosVoxelBoxEdit.BlockedFaces" /> or <see
-///     cref="AtmosVoxelBoxEdit.Permeability" /> did not change, counted after the classification part. A voxel counts
+///     Solid and void voxels that <see cref="AtmosVoxelBoxEdit.BlockedFaces" /> or
+///     <see
+///         cref="AtmosVoxelBoxEdit.Permeability" />
+///     did not change, counted after the classification part. A voxel counts
 ///     one time. The value is zero when the edit sets no blocked faces and no permeability.
 /// </param>
 [PublicAPI]

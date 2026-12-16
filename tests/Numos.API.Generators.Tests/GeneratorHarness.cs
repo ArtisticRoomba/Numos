@@ -39,15 +39,16 @@ internal static class GeneratorHarness
         params string[] sources)
     {
         IEnumerable<MetadataReference> references = RoslynTestSupport.FrameworkReferences
-            .Concat(NumosReferences()
-                .Where(path => !excludedAssemblies.Contains(Path.GetFileNameWithoutExtension(path)))
-                .Select(static path => (MetadataReference)MetadataReference.CreateFromFile(path)))
+            .Concat(
+                NumosReferences()
+                    .Where(path => !excludedAssemblies.Contains(Path.GetFileNameWithoutExtension(path)))
+                    .Select(static path => (MetadataReference)MetadataReference.CreateFromFile(path)))
             .Concat(extraReferences);
 
         return CSharpCompilation.Create(
             "GeneratorTest_" + Guid.NewGuid().ToString("N"),
             sources.Select((source, index) =>
-                CSharpSyntaxTree.ParseText(source, parseOptions, path: $"Source{index}.cs")),
+                CSharpSyntaxTree.ParseText(source, parseOptions, $"Source{index}.cs")),
             references,
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
@@ -58,9 +59,9 @@ internal static class GeneratorHarness
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
         LanguageVersion version = LanguageVersion.CSharp14, params string[] sources)
     {
-        CSharpParseOptions parseOptions = ParseOptions(version);
-        CSharpCompilation compilation = CreateCompilation(parseOptions, sources);
-        GeneratorDriver driver = CreateDriver(parseOptions);
+        var parseOptions = ParseOptions(version);
+        var compilation = CreateCompilation(parseOptions, sources);
+        var driver = CreateDriver(parseOptions);
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out output, out diagnostics);
         return driver.GetRunResult().Results.Single();
     }
@@ -77,9 +78,9 @@ internal static class GeneratorHarness
         out ImmutableArray<Diagnostic> diagnostics, IEnumerable<MetadataReference> extraReferences,
         params string[] sources)
     {
-        CSharpParseOptions parseOptions = ParseOptions();
-        CSharpCompilation compilation = CreateCompilation(parseOptions, extraReferences, sources);
-        GeneratorDriver driver = CreateDriver(parseOptions, generator: new SolverDependencyGenerator());
+        var parseOptions = ParseOptions();
+        var compilation = CreateCompilation(parseOptions, extraReferences, sources);
+        var driver = CreateDriver(parseOptions, generator: new SolverDependencyGenerator());
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out output, out diagnostics);
         return driver.GetRunResult().Results.Single();
     }
@@ -91,8 +92,8 @@ internal static class GeneratorHarness
         out Compilation output,
         out ImmutableArray<Diagnostic> diagnostics, string? unitsCatalog, params string[] sources)
     {
-        CSharpParseOptions parseOptions = ParseOptions();
-        CSharpCompilation compilation = CreateCompilation(parseOptions, sources);
+        var parseOptions = ParseOptions();
+        var compilation = CreateCompilation(parseOptions, sources);
         ImmutableArray<AdditionalText> additionalTexts = unitsCatalog is null
             ? []
             : [new InMemoryAdditionalText("Test.magnitudo", unitsCatalog)];
@@ -112,8 +113,8 @@ internal static class GeneratorHarness
     public static GeneratorRunResult[] RunSnapshots(
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics, params string[] sources)
     {
-        CSharpParseOptions parseOptions = ParseOptions();
-        CSharpCompilation compilation = CreateCompilation(parseOptions, sources);
+        var parseOptions = ParseOptions();
+        var compilation = CreateCompilation(parseOptions, sources);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             [new SnapshotGenerator().AsSourceGenerator(), new StateGenerator().AsSourceGenerator()],
             parseOptions: parseOptions);
@@ -146,8 +147,8 @@ internal static class GeneratorHarness
         out Compilation output, out ImmutableArray<Diagnostic> diagnostics,
         string? unitsCatalog, LanguageVersion version = LanguageVersion.CSharp14, params string[] sources)
     {
-        CSharpParseOptions parseOptions = ParseOptions(version);
-        CSharpCompilation compilation = CreateCompilation(parseOptions, sources);
+        var parseOptions = ParseOptions(version);
+        var compilation = CreateCompilation(parseOptions, sources);
         ImmutableArray<AdditionalText> additionalTexts = unitsCatalog is null
             ? []
             : [new InMemoryAdditionalText("Test.magnitudo", unitsCatalog)];
@@ -173,7 +174,7 @@ internal static class GeneratorHarness
 
     public static string GeneratedSource(GeneratorRunResult result, string hintName)
     {
-        GeneratedSourceResult source = result.GeneratedSources.Single(source => source.HintName == hintName);
+        var source = result.GeneratedSources.Single(source => source.HintName == hintName);
         return source.SourceText.ToString();
     }
 
@@ -212,7 +213,7 @@ internal static class GeneratorHarness
     /// </remarks>
     public static IncrementalStepRunReason[] SourceOutputReasons(GeneratorRunResult result)
     {
-        return OutputReasons(result, reporting: false);
+        return OutputReasons(result, false);
     }
 
     /// <summary>
@@ -220,7 +221,7 @@ internal static class GeneratorHarness
     /// </summary>
     public static IncrementalStepRunReason[] ReportingOutputReasons(GeneratorRunResult result)
     {
-        return OutputReasons(result, reporting: true);
+        return OutputReasons(result, true);
     }
 
     private static IncrementalStepRunReason[] OutputReasons(GeneratorRunResult result, bool reporting)

@@ -19,8 +19,8 @@ namespace Numos.Viewer.Rendering;
 internal sealed unsafe class GpuMesh : IDisposable
 {
     private const int ColorBufferIndex = 3;
-    private Mesh _mesh;
     private bool _disposed;
+    private Mesh _mesh;
 
     private GpuMesh(Mesh mesh)
     {
@@ -31,6 +31,19 @@ internal sealed unsafe class GpuMesh : IDisposable
     ///     Gets the number of vertices.
     /// </summary>
     public int VertexCount => _mesh.VertexCount;
+
+    /// <summary>
+    ///     Frees the GPU buffers.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        Raylib.UnloadMesh(_mesh);
+        _mesh = default;
+    }
 
     /// <summary>
     ///     Uploads positions and colors into new vertex buffers marked as dynamic.
@@ -85,18 +98,5 @@ internal sealed unsafe class GpuMesh : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         Raylib.DrawMesh(_mesh, material, Matrix4x4.Identity);
-    }
-
-    /// <summary>
-    ///     Frees the GPU buffers.
-    /// </summary>
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        _disposed = true;
-        Raylib.UnloadMesh(_mesh);
-        _mesh = default;
     }
 }

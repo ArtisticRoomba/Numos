@@ -1,9 +1,8 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
-using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
-using Numos.Solvers.Transport;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.API.Tests;
 
@@ -14,9 +13,9 @@ public sealed class AtmosSimulationTests
     public void AddGasToVoxel_ResolvesNamesUsingCurrentRegistrationOrder()
     {
         var config = new AtmosConfig
-        {
-            GasRegistry = [TestGases.Create("Second"), TestGases.Create("First")]
-        }
+            {
+                GasRegistry = [TestGases.Create("Second"), TestGases.Create("First")]
+            }
             .WithTransport(0, NumosGasComponents.DefaultDiffusionCoefficient)
             .WithTransport(1, NumosGasComponents.DefaultDiffusionCoefficient);
 

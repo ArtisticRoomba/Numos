@@ -26,10 +26,14 @@ public sealed class StageScheduleTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(BitConverter.SingleToInt32Bits(StageSchedule.GapTime(48, 960)),
+            Assert.That(
+                BitConverter.SingleToInt32Bits(StageSchedule.GapTime(48, 960)),
                 Is.EqualTo(BitConverter.SingleToInt32Bits(StageSchedule.GapTime(1, 20))));
-            Assert.That(BitConverter.SingleToInt32Bits(StageSchedule.GapTime(96, 960)),
+
+            Assert.That(
+                BitConverter.SingleToInt32Bits(StageSchedule.GapTime(96, 960)),
                 Is.EqualTo(BitConverter.SingleToInt32Bits(StageSchedule.GapTime(2, 20))));
+
             Assert.That(StageSchedule.GapTime(1, 20), Is.EqualTo(1f / 20f));
         });
     }

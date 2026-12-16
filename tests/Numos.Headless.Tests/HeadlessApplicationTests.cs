@@ -73,12 +73,13 @@ public sealed class HeadlessApplicationTests
 
         for (int x = 0; x < 8; x++)
         {
-            requests.Add(Request(
-                $"inject-{x}",
-                "injectGas",
-                "\"position\":{\"x\":0,\"y\":0,\"z\":0}," +
-                $"\"voxel\":{{\"x\":{x},\"y\":0,\"z\":0}}," +
-                $"\"gasId\":0,\"moles\":{(x < 4 ? 80 : 40)},\"temperatureK\":300"));
+            requests.Add(
+                Request(
+                    $"inject-{x}",
+                    "injectGas",
+                    "\"position\":{\"x\":0,\"y\":0,\"z\":0}," +
+                    $"\"voxel\":{{\"x\":{x},\"y\":0,\"z\":0}}," +
+                    $"\"gasId\":0,\"moles\":{(x < 4 ? 80 : 40)},\"temperatureK\":300"));
         }
 
         requests.Add(Request("before", "observe"));
@@ -90,7 +91,7 @@ public sealed class HeadlessApplicationTests
         var before = FindResponse(run.Responses, "before").GetProperty("observation");
         var observation = FindResponse(run.Responses, "observe").GetProperty("observation");
         var flow = observation.GetProperty("flow");
-        var voxels = FindArraysNamed(observation, "voxels").Single().EnumerateArray().ToArray();
+        JsonElement[] voxels = FindArraysNamed(observation, "voxels").Single().EnumerateArray().ToArray();
         float[] gasMoles = voxels.Select(ReadGasZeroMoles).ToArray();
         float[] speeds = voxels.Select(static voxel => voxel.GetProperty("speedMps").GetSingle()).ToArray();
 
@@ -334,6 +335,7 @@ public sealed class HeadlessApplicationTests
             Assert.That(
                 FindResponse(run.Responses, "unknown").GetProperty("error").GetProperty("code").GetString(),
                 Is.EqualTo("fieldNotFound"));
+
             Assert.That(
                 FindResponse(run.Responses, "wrongType").GetProperty("error").GetProperty("code").GetString(),
                 Is.EqualTo("invalidValue"));
@@ -518,7 +520,7 @@ public sealed class HeadlessApplicationTests
         return Request(
             id,
             "createProject",
-            $"\"name\":\"Headless tests\",\"tickRate\":20," +
+            "\"name\":\"Headless tests\",\"tickRate\":20," +
             layoutProperty +
             $"\"chunkDimensions\":{{\"x\":{width},\"y\":{height},\"z\":{depth}}}," +
             "\"config\":{" +

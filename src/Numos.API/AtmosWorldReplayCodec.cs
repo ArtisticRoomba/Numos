@@ -70,7 +70,7 @@ internal static partial class AtmosWorldReplayCodec
             var state = new StateReader(payload.AsSpan(0, length), maxStringBytes)
             {
                 SolverConfigurations = (reader as ReplayReader)?.SolverConfigurations,
-                GasComponents = (reader as ReplayReader)?.GasComponents,
+                GasComponents = (reader as ReplayReader)?.GasComponents
             };
 
             checkpoint = NumosState.Read<AtmosWorldCheckpoint>(ref state);
@@ -103,7 +103,7 @@ internal static partial class AtmosWorldReplayCodec
         float temperature = reader.ReadSingle();
         float pressure = reader.ReadSingle();
         float capacity = reader.ReadSingle();
-        var gases = AtmosReplayCodec.ReadGasAmounts(reader, "mixture gas");
+        AtmosGasAmount[] gases = AtmosReplayCodec.ReadGasAmounts(reader, "mixture gas");
         return new SetGasMixtureOperation(slot, generation, temperature, pressure, capacity, gases);
     }
 
@@ -181,7 +181,7 @@ internal static partial class AtmosWorldReplayCodec
 
     private static InvokeAtmosSolverCommandOperation ReadInvokeAtmosSolverCommandOperation(BinaryReader reader, int maxStringBytes)
     {
-        var (solver, command, payload) = ReadSolverCommand(reader, maxStringBytes);
+        (string solver, int command, byte[] payload) = ReadSolverCommand(reader, maxStringBytes);
         return new InvokeAtmosSolverCommandOperation(solver, command, payload);
     }
 
@@ -200,7 +200,7 @@ internal static partial class AtmosWorldReplayCodec
         BinaryReader reader,
         int maxStringBytes)
     {
-        var (solver, command, payload) = ReadSolverCommand(reader, maxStringBytes);
+        (string solver, int command, byte[] payload) = ReadSolverCommand(reader, maxStringBytes);
         string exceptionType = AtmosReplayCodec.ReadString(reader, maxStringBytes);
         if (string.IsNullOrWhiteSpace(exceptionType))
             throw new InvalidDataException("A thrown solver command operation names a blank exception type.");

@@ -2,6 +2,7 @@ using Numos.API;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers;
+using Numos.Solvers.Transport;
 
 namespace Numos.CoreSim.IntegrationTests;
 
@@ -19,7 +20,7 @@ public sealed class VacuumCleanupStageTests
         AtmosTransportModel model, bool cleanupEnabled, float expectedMoles)
     {
         var config = SimTestHelpers.CreateDeterministicConfig();
-        config.WithGasTransport(t => new(t) { VacuumThreshold = 1f });
+        config.WithGasTransport(t => new GasTransportConfig(t) { VacuumThreshold = 1f });
         using var simulation = new AtmosSimulation(config, 1, 1, 1, NumosLayouts.Get(model), SimTestHelpers.PinnedTickRate);
         Assert.That(simulation.World.Solvers.SetEnabled(NumosStages.VacuumCleanup, cleanupEnabled), Is.True);
         var chunk = SimTestHelpers.CreateOpenChunk(simulation, new Int3(0, 0, 0));
@@ -128,9 +129,10 @@ public sealed class VacuumCleanupStageTests
         var config = model == AtmosTransportModel.Euler
             ? SimTestHelpers.CreateEulerConfig()
             : SimTestHelpers.CreateDeterministicConfig();
+
         float moles = model == AtmosTransportModel.Euler ? SimTestHelpers.MolesFor(config, 50f, temperature) : 0.1f;
-        config.WithGasTransport(t => new(t) { SleepDelay = 0.01f, SleepEpsilon = 101f, VacuumThreshold = 1e6f });
-        var simulation = new AtmosSimulation(config, size, size, 1, NumosLayouts.Get(model), 960);
+        config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.01f, SleepEpsilon = 101f, VacuumThreshold = 1e6f });
+        var simulation = new AtmosSimulation(config, size, size, 1, NumosLayouts.Get(model));
         chunk = SimTestHelpers.CreateOpenChunk(simulation, default);
         string gas = model == AtmosTransportModel.Euler ? SimTestHelpers.EulerAirGasName : SimTestHelpers.FirstGasName;
         for (int y = 0; y < size; y++)
