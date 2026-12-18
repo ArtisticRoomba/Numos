@@ -11,6 +11,26 @@ namespace Numos.Solvers.GasReactions;
 public static class ReactionIgnitionExtensions
 {
     /// <summary>
+    ///     Adds an ignition source to a standalone mixture for the next pass that processes it.
+    /// </summary>
+    /// <param name="mixture">The mixture that receives the source.</param>
+    /// <param name="temperature">The source temperature in kelvins, finite and nonnegative.</param>
+    /// <param name="volume">The source volume in cubic meters, finite and positive.</param>
+    /// <remarks>
+    ///     If you add two or more sources before a pass, the mixture keeps the highest temperature and the largest
+    ///     volume.
+    ///     A source volume equal to or greater than the mixture volume can ignite all the gas in the mixture.
+    /// </remarks>
+    [PublicAPI]
+    public static void Ignite(this GasMixture mixture, float temperature, float volume)
+    {
+        ArgumentNullException.ThrowIfNull(mixture);
+        ValidateSource(temperature, volume);
+        mixture.RaiseFieldValues(
+            [(ReactionIgnition.Fields.SourceTemperature, temperature), (ReactionIgnition.Fields.SourceVolume, volume)]);
+    }
+
+    /// <summary>
     ///     Adds an ignition source to a voxel addressed by local coordinates and wakes its chunk.
     /// </summary>
     /// <param name="simulation">The simulation that owns the chunk.</param>
@@ -102,16 +122,7 @@ public static class ReactionIgnitionExtensions
     {
         ArgumentNullException.ThrowIfNull(simulation);
         var voxel = simulation.GetVoxelSnapshot(chunk, localVoxelIndex);
-        if (!float.IsFinite(temperature) || temperature < 0f)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(temperature),
-                temperature,
-                "Temperature must be nonnegative and finite.");
-        }
-
-        if (!float.IsFinite(volume) || volume <= 0f)
-            throw new ArgumentOutOfRangeException(nameof(volume), volume, "Volume must be positive and finite.");
+        ValidateSource(temperature, volume);
 
         if (!TransportChunk.IsAirRoom(voxel.RoomId))
             return;
@@ -134,5 +145,14 @@ public static class ReactionIgnitionExtensions
             MathF.Max(sourceTemperature, temperature));
 
         simulation.SetChunkData(chunk, ReactionIgnition.Fields.SourceVolume, localVoxelIndex, MathF.Max(sourceVolume, volume));
+    }
+
+    private static void ValidateSource(float temperature, float volume)
+    {
+        if (!float.IsFinite(temperature) || temperature < 0f)
+            throw new ArgumentOutOfRangeException(nameof(temperature), temperature, "Temperature must be nonnegative and finite.");
+
+        if (!float.IsFinite(volume) || volume <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(volume), volume, "Volume must be positive and finite.");
     }
 }

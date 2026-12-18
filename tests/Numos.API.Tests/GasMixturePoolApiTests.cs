@@ -1,5 +1,6 @@
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Replay;
 using Numos.Serialization;
 
 namespace Numos.API.Tests;
@@ -18,6 +19,48 @@ public sealed class GasMixturePoolApiTests
     // Opts out of vacuum cleanup, so only the slot reset clears it.
     private static readonly ChunkField<float> SlotData =
         ChunkField<float>.Register("tests/gas-mixture-pool/slot-data", rollback: true);
+
+    [Test]
+    public void SetMolesBatch_ReplaysNewChannelsInPageOrder()
+    {
+        var config = CreateConfig();
+        for (int i = config.GasRegistry.Count; i <= AtmosChunkConstants.InitialGasChannelCapacity; i++)
+            config.GasRegistry.Add(new GasProperties { Name = $"Gas{i}" });
+
+        using var world = new AtmosWorld(config);
+        using var canister = world.CreateGasMixture(1f, 300f);
+        canister.SetMoles(1, 2f);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        canister.SetMoles([]);
+        var newGases = Enumerable.Range(2, config.GasRegistry.Count - 2).ToArray();
+        canister.SetMoles([new(0, 4f), new(1, 0f), new(0, 5f), .. newGases.Select(id => new AtmosGasAmount(id, 1f))]);
+        var head = world.ComputeStateHash();
+        var recording = world.StopRecording();
+
+        Assert.That(canister.TotalMoles, Is.EqualTo(5f + newGases.Length));
+        Assert.That(recording.Operations, Has.Count.EqualTo(1));
+        var operation = (SetGasMixtureOperation)recording.Operations[0].Operation;
+        int[] channelOrder = [1, 0, .. newGases];
+        Assert.That(operation.Gases.Select(g => g.GasId), Is.EqualTo(channelOrder));
+        world.ReplayTo(start, recording.Operations, head.Position);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+    }
+
+    [Test]
+    public void PageCountIncludesReleasedPages()
+    {
+        using var world = new AtmosWorld(CreateConfig());
+        Assert.That(world.GasMixturePageCount, Is.Zero);
+        var mixtures = new GasMixture[AtmosWorld.GasMixturePageSize + 1];
+        for (int index = 0; index < mixtures.Length; index++)
+            mixtures[index] = world.CreateGasMixture(1f);
+
+        foreach (var mixture in mixtures)
+            mixture.Dispose();
+
+        Assert.That(world.GasMixturePageCount, Is.EqualTo(2));
+    }
 
     [Test]
     public void Dispose_IsIdempotentAndRejectsFurtherUse()

@@ -6,8 +6,7 @@ using Numos.CoreSim.State;
 namespace Numos.Solvers.GasReactions;
 
 /// <summary>
-///     A gas reaction whose speed comes from piecewise-linear functions of temperature and gas amount instead of a
-///     standard rate equation.
+///     A gas reaction whose speed comes from piecewise-linear functions of temperature and gas concentration.
 /// </summary>
 /// <remarks>
 ///     Cheaper to evaluate and easier to set up than <see cref="StandardGasReaction" />, at the cost of realism.
@@ -25,19 +24,19 @@ public readonly partial record struct LinearGasReaction
     ///     Joules released (positive) or absorbed (negative) per mole of reaction, i.e. per mole of whichever
     ///     reactant has a coefficient of one.
     /// </param>
-    /// <param name="lowTemperatureBound">Temperature of the line's lower point, in kelvins (K).</param>
-    /// <param name="highTemperatureBound">Temperature of the line's upper point, in kelvins (K).</param>
+    /// <param name="lowTemperatureBound">Temperature at the line's low endpoint, in kelvins (K).</param>
+    /// <param name="highTemperatureBound">Temperature at the line's high endpoint, in kelvins (K).</param>
     /// <param name="lowTempSpeed">Rate in mol/(m³·s) at <paramref name="lowTemperatureBound" />.</param>
     /// <param name="highTempSpeed">Rate in mol/(m³·s) at <paramref name="highTemperatureBound" />.</param>
     /// <param name="lowStrict">
-    ///     When <see langword="true" />, the reaction stops below <paramref name="lowTemperatureBound" />.
-    ///     When <see langword="false" />, the line is extrapolated.
+    ///     Whether the rate is zero past the low endpoint, away from the high endpoint.
     /// </param>
     /// <param name="highStrict">
-    ///     When <see langword="true" />, the reaction stops above <paramref name="highTemperatureBound" />.
-    ///     When <see langword="false" />, the line is extrapolated.
+    ///     Whether the rate is zero past the high endpoint, away from the low endpoint.
     /// </param>
-    /// <param name="speedFactors">Multipliers on the rate constant that depend on the amount of specific gases.</param>
+    /// <param name="speedFactors">
+    ///     Multipliers on the rate constant that depend on the concentrations of specific gases.
+    /// </param>
     /// <param name="requiresIgnition">
     ///     <see langword="true" /> if the reaction's heat can start or increase a flame. For an active flame, the
     ///     solver calculates the rate at the flame temperature and multiplies it by the mean flame fraction for the
@@ -80,13 +79,13 @@ public readonly partial record struct LinearGasReaction
     ///     Moles of each reactant consumed per reaction.
     /// </summary>
     [NumosSerialize]
-    private FrozenDictionary<GasProperties, float> Input { get; }
+    public FrozenDictionary<GasProperties, float> Input { get; }
 
     /// <summary>
     ///     Moles of each product produced per reaction.
     /// </summary>
     [NumosSerialize]
-    private FrozenDictionary<GasProperties, float> Output { get; }
+    public FrozenDictionary<GasProperties, float> Output { get; }
 
     /// <summary>
     ///     Joules released (positive) or absorbed (negative) per mole of reaction.
@@ -96,17 +95,31 @@ public readonly partial record struct LinearGasReaction
     ///     per mole of oxygen consumed.
     /// </remarks>
     [NumosSerialize]
-    internal JoulePerMole EnergyBalance { get; }
+    public JoulePerMole EnergyBalance { get; }
 
+    /// <summary>
+    ///     Temperature of the rate line's lower point, in kelvins (K).
+    /// </summary>
     [NumosSerialize]
-    private Kelvin LowTemperatureBound { get; }
-    [NumosSerialize]
-    private Kelvin HighTemperatureBound { get; }
+    public Kelvin LowTemperatureBound { get; }
 
+    /// <summary>
+    ///     Temperature of the rate line's upper point, in kelvins (K).
+    /// </summary>
     [NumosSerialize]
-    private ConcentrationPerSecond LowTempSpeed { get; }
+    public Kelvin HighTemperatureBound { get; }
+
+    /// <summary>
+    ///     Rate at <see cref="LowTemperatureBound" />, in mol/(m³·s).
+    /// </summary>
     [NumosSerialize]
-    private ConcentrationPerSecond HighTempSpeed { get; }
+    public ConcentrationPerSecond LowTempSpeed { get; }
+
+    /// <summary>
+    ///     Rate at <see cref="HighTemperatureBound" />, in mol/(m³·s).
+    /// </summary>
+    [NumosSerialize]
+    public ConcentrationPerSecond HighTempSpeed { get; }
 
     private Kelvin BoundaryRange { get; }
 
@@ -129,25 +142,28 @@ public readonly partial record struct LinearGasReaction
     private LinearSpeedFactor[] OrderedSpeedFactors { get; }
 
     /// <summary>
-    ///     Whether the rate is zero below <see cref="LowTemperatureBound" /> instead of extrapolated.
+    ///     Whether the rate is zero past the low endpoint, away from the high endpoint.
     /// </summary>
     [NumosSerialize]
-    private bool LowStrict { get; }
+    public bool LowStrict { get; }
 
     /// <summary>
-    ///     Whether the rate is zero above <see cref="HighTemperatureBound" /> instead of extrapolated.
+    ///     Whether the rate is zero past the high endpoint, away from the low endpoint.
     /// </summary>
     [NumosSerialize]
-    private bool HighStrict { get; }
+    public bool HighStrict { get; }
 
+    /// <summary>
+    ///     Multipliers on the rate constant that depend on the concentrations of specific gases.
+    /// </summary>
     [NumosSerialize]
-    private FrozenSet<LinearSpeedFactor> SpeedFactors { get; }
+    public FrozenSet<LinearSpeedFactor> SpeedFactors { get; }
 
     /// <summary>
     ///     Whether the reaction should use the ignition system.
     /// </summary>
     [NumosSerialize]
-    internal bool RequiresIgnition { get; }
+    public bool RequiresIgnition { get; }
 
     private static float EvalLinear(
         float value, float boundaryRange, float lowBound, bool lowStrict, bool highStrict,

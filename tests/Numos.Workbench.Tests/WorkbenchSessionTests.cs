@@ -781,4 +781,152 @@ public sealed class WorkbenchSessionTests
             Assert.That(() => session.IgniteVoxel(cell, 900f, 0.01f), Throws.InvalidOperationException);
         });
     }
+
+    private static ReactionDefinition LinearReaction()
+    {
+        return new ReactionDefinition
+        {
+            Kind = ReactionKind.Linear,
+            Inputs = [new ReactionGasAmount(1, 1f), new ReactionGasAmount(2, 1f)],
+            Outputs = [new ReactionGasAmount(4, 1f)],
+            EnergyBalance = -10f,
+            LowTemperature = 400f,
+            HighTemperature = 800f,
+            LowSpeed = 0.1f,
+            HighSpeed = 1f
+        };
+    }
+
+    private static int CountConfigOperations(WorkbenchSession session)
+    {
+        return session.Timeline!.Operations.Count(static entry => entry.Operation is SetAtmosWorldConfigOperation);
+    }
+
+    [Test]
+    public void GetReactions_ListsTheDefaultHydrogenFire()
+    {
+        using var session = CreateSession();
+
+        var reactions = session.GetReactions();
+
+        Assert.That(reactions, Has.Count.EqualTo(1));
+        Assert.That(reactions[0].Kind, Is.EqualTo(ReactionKind.Standard));
+        Assert.That(
+            ReactionDefinitions.FormatEquation(reactions[0], session.Config!.GasRegistry.ToArray()),
+            Is.EqualTo("2 Hydrogen + Oxygen -> 2 Water Vapour"));
+    }
+
+    [Test]
+    public void ReactionEdits_EachRecordOneConfigOperationAndSurviveSeeks()
+    {
+        using var session = CreateSession();
+        session.AddChunk(default, 1);
+        session.Tick(2);
+        var fire = session.GetReactions()[0];
+        var slow = LinearReaction() with { HighSpeed = 0.5f };
+        var standard = new ReactionDefinition
+        {
+            Kind = ReactionKind.Standard,
+            Inputs = [new ReactionGasAmount(1, 1f)],
+            Outputs = [new ReactionGasAmount(4, 1f)],
+            ArrheniusFactor = 2f,
+            ActivationEnergy = 1000f,
+            Exponents = [new ReactionGasAmount(1, 1f)]
+        };
+
+        int before = CountConfigOperations(session);
+        int linearId = session.AddReaction(LinearReaction());
+        int afterAdd = CountConfigOperations(session);
+        session.Tick(2);
+        int slowId = session.AddReaction(slow);
+        session.Tick(2);
+
+        // Linear reactions come first, so turning reaction 0 into a standard one moves it behind the other linear one.
+        int movedId = session.SetReaction(linearId, standard);
+        int afterSet = CountConfigOperations(session);
+        session.Tick(2);
+        var afterSetReactions = session.GetReactions();
+
+        session.RemoveReaction(movedId);
+        int afterRemove = CountConfigOperations(session);
+        session.Tick(2);
+        var head = session.GetReactions();
+
+        session.SeekTick(3);
+        var withAdded = session.GetReactions();
+        session.SeekTick(1);
+        var original = session.GetReactions();
+        session.ReturnToHead();
+        var returned = session.GetReactions();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(linearId, Is.EqualTo(0));
+            Assert.That(slowId, Is.EqualTo(1));
+            Assert.That(movedId, Is.EqualTo(1));
+            Assert.That(afterAdd, Is.EqualTo(before + 1));
+            Assert.That(afterSet, Is.EqualTo(afterAdd + 2));
+            Assert.That(afterRemove, Is.EqualTo(afterSet + 1));
+            Assert.That(afterSetReactions, Is.EqualTo(new[] { slow, standard, fire }));
+            Assert.That(head, Is.EqualTo(new[] { slow, fire }));
+            Assert.That(withAdded, Is.EqualTo(new[] { LinearReaction(), fire }));
+            Assert.That(original, Is.EqualTo(new[] { fire }));
+            Assert.That(returned, Is.EqualTo(head));
+        });
+    }
+
+    [Test]
+    public void ReactionEdits_RejectInvalidInputAndLeaveTheConfigUnchanged()
+    {
+        using var session = CreateSession();
+        var configBefore = session.World!.Config;
+        int operations = session.Timeline!.Operations.Count;
+
+        Assert.Multiple(() =>
+        {
+            Assert.Throws<ArgumentException>(() => session.AddReaction(LinearReaction() with { Inputs = [] }));
+            Assert.Throws<ArgumentException>(() => session.AddReaction(LinearReaction() with { HighTemperature = 400f }));
+            Assert.Throws<ArgumentException>(() =>
+                session.SetReaction(0, LinearReaction() with { Outputs = [new ReactionGasAmount(17, 1f)] }));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => session.SetReaction(1, LinearReaction()));
+            Assert.Throws<ArgumentOutOfRangeException>(() => session.RemoveReaction(-1));
+            Assert.That(session.World.Config, Is.SameAs(configBefore));
+            Assert.That(session.Timeline.Operations, Has.Count.EqualTo(operations));
+            Assert.That(session.GetReactions(), Has.Count.EqualTo(1));
+            Assert.That(session.Log.Snapshot()[^1].Level, Is.EqualTo(WorkbenchLogLevel.Error));
+        });
+    }
+
+    [Test]
+    public void ReactionEdits_AreBlockedWhileInspecting()
+    {
+        using var session = CreateSession();
+        session.AddChunk(default, 1);
+        session.Tick(3);
+        session.SeekTick(1);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(session.GetReactions(), Has.Count.EqualTo(1));
+            Assert.Throws<InvalidOperationException>(() => session.AddReaction(LinearReaction()));
+            Assert.Throws<InvalidOperationException>(() => session.SetReaction(0, LinearReaction()));
+            Assert.Throws<InvalidOperationException>(() => session.RemoveReaction(0));
+        });
+    }
+
+    [Test]
+    public void RemoveGas_StillFailsWhileAReactionNamesTheGas()
+    {
+        using var session = CreateSession();
+        session.AddReaction(LinearReaction());
+
+        Assert.Throws<ConfigurationRejectedException>(() => session.RemoveGas(2));
+        Assert.That(session.Config!.GasRegistry.Count, Is.EqualTo(6));
+
+        session.RemoveReaction(0);
+        session.RemoveGas(2);
+        Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(5));
+        Assert.That(session.GetReactions()[0].Inputs.Select(static amount => amount.GasId), Is.EqualTo(new[] { 0, 1 }));
+    }
 }

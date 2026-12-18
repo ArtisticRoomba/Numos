@@ -17,9 +17,9 @@ namespace Numos.Viewer.Workspace;
 ///         frame. An unchanged section keeps its node objects and child arrays.
 ///     </para>
 ///     <para>
-///         The shape is Project, then World (simulations with their chunks, Topology, Solvers, Gases, and Atmos
-///         configuration), Timeline (branches, with the checkpoints under the selected one), and Visualization. Labels
-///         are localized at build time, so a culture change rebuilds everything.
+///         The shape is Project, then World (simulations with their chunks, Topology, Solvers, Gases, Reactions,
+///         Mixtures, and Atmos configuration), Timeline (branches, with the checkpoints under the selected one), and
+///         Visualization. Labels are localized at build time, so a culture change rebuilds everything.
 ///     </para>
 /// </remarks>
 internal sealed class SimulationTree
@@ -40,6 +40,8 @@ internal sealed class SimulationTree
     private SectionKey _linkSets = SectionKey.Unset;
     private SectionKey _solverStages = SectionKey.Unset;
     private SectionKey _gases = SectionKey.Unset;
+    private SectionKey _reactions = SectionKey.Unset;
+    private GasMixtureId[]? _mixtureIds;
     private SectionKey _timeline = SectionKey.Unset;
 
     /// <summary>
@@ -96,6 +98,8 @@ internal sealed class SimulationTree
         changed |= RefreshLinkSets(frame);
         changed |= RefreshSolverStages(frame);
         changed |= RefreshGases(frame);
+        changed |= RefreshReactions(frame);
+        changed |= RefreshMixtures(frame);
         changed |= RefreshTimeline(frame);
         return changed;
     }
@@ -149,6 +153,8 @@ internal sealed class SimulationTree
         _linkSets = SectionKey.Unset;
         _solverStages = SectionKey.Unset;
         _gases = SectionKey.Unset;
+        _reactions = SectionKey.Unset;
+        _mixtureIds = null;
         _timeline = SectionKey.Unset;
     }
 
@@ -165,11 +171,14 @@ internal sealed class SimulationTree
             Add(Singleton(TreeNodeId.Topology)),
             Add(Singleton(TreeNodeId.Solvers)),
             Add(Singleton(TreeNodeId.Gases)),
+            Add(Singleton(TreeNodeId.Reactions)),
+            Add(Singleton(TreeNodeId.Mixtures)),
             Add(Singleton(TreeNodeId.AtmosConfiguration))
         ];
 
         _children[world.Id] = _worldGroups;
-        _children[visualization.Id] = [Add(Singleton(TreeNodeId.Views3D)), Add(Singleton(TreeNodeId.Slice2D))];
+        _children[visualization.Id] =
+            [Add(Singleton(TreeNodeId.Views3D)), Add(Singleton(TreeNodeId.Slice2D)), Add(Singleton(TreeNodeId.MixtureView))];
     }
 
     /// <summary>
@@ -336,6 +345,71 @@ internal sealed class SimulationTree
         }
 
         ReplaceChildren(TreeNodeId.Gases, children);
+        return true;
+    }
+
+    /// <summary>
+    ///     Rebuilds the reaction nodes when the definitions change. A label is the reaction's equation, which names
+    ///     gases, so a gas edit also rebuilds them. Both changes bump the definition revision.
+    /// </summary>
+    private bool RefreshReactions(WorkbenchFrame frame)
+    {
+        var key = new SectionKey(frame.DefinitionRevision, 0, frame.Reactions);
+        if (key == _reactions)
+            return false;
+
+        _reactions = key;
+        var children = new TreeNode[frame.Reactions.Count];
+        for (int reactionId = 0; reactionId < children.Length; reactionId++)
+        {
+            children[reactionId] = new TreeNode(
+                TreeNodeId.ForReaction(reactionId),
+                TreeNodeId.Reactions,
+                ReactionDefinitions.FormatEquation(frame.Reactions[reactionId], frame.Gases))
+            {
+                ReactionId = reactionId,
+                Detail = string.Create(CultureInfo.InvariantCulture, $"#{reactionId}")
+            };
+        }
+
+        ReplaceChildren(TreeNodeId.Reactions, children);
+        return true;
+    }
+
+    /// <summary>
+    ///     Rebuilds the mixture nodes when the list of mixture ids changes. The host rebuilds the frame's mixture list
+    ///     on every tick of a live run, so the check compares the ids the nodes show.
+    /// </summary>
+    private bool RefreshMixtures(WorkbenchFrame frame)
+    {
+        var mixtures = frame.Mixtures;
+        if (_mixtureIds != null && _mixtureIds.Length == mixtures.Count)
+        {
+            bool same = true;
+            for (int index = 0; index < mixtures.Count && same; index++)
+                same = _mixtureIds[index] == mixtures[index].Id;
+
+            if (same)
+                return false;
+        }
+
+        var ids = new GasMixtureId[mixtures.Count];
+        var children = new TreeNode[mixtures.Count];
+        for (int index = 0; index < children.Length; index++)
+        {
+            var id = mixtures[index].Id;
+            ids[index] = id;
+            children[index] = new TreeNode(
+                TreeNodeId.ForMixture(id),
+                TreeNodeId.Mixtures,
+                Locale.GetString("tree-mixture", ("number", id.Slot + 1)))
+            {
+                Mixture = id
+            };
+        }
+
+        _mixtureIds = ids;
+        ReplaceChildren(TreeNodeId.Mixtures, children);
         return true;
     }
 

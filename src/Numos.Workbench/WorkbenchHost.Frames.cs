@@ -126,6 +126,8 @@ public sealed partial class WorkbenchHost
                 LinkSets = [],
                 SolverSteps = [],
                 Gases = [],
+                Reactions = [],
+                Mixtures = [],
                 ConfigSnapshot = null,
                 Config = null,
                 Timeline = null
@@ -150,14 +152,23 @@ public sealed partial class WorkbenchHost
         if (!ReferenceEquals(configSnapshot, cache.ConfigSnapshot))
         {
             cache.ConfigSnapshot = configSnapshot;
+            cache.MixtureKey = null;
             cache.Config = new AtmosConfig(configSnapshot);
             cache.Gases = configSnapshot.GasRegistry.ToArray();
+            cache.Reactions = ReactionDefinitions.FromConfig(cache.Config);
         }
 
         if (world.TryGetLinkSets(cache.LinkSetRevision, out long linkRevision, out AtmosWorldLinkSetSnapshot[] links))
         {
             cache.LinkSetRevision = linkRevision;
             cache.LinkSets = links;
+        }
+
+        var mixtureKey = (world.TickCount, session.TimelineRevision, session.MixtureRevision);
+        if (cache.MixtureKey != mixtureKey)
+        {
+            cache.MixtureKey = mixtureKey;
+            cache.Mixtures = session.GetMixtures();
         }
 
         return new WorkbenchFrame
@@ -185,6 +196,9 @@ public sealed partial class WorkbenchHost
             LinkSets = cache.LinkSets,
             SolverSteps = cache.SolverSteps,
             Gases = cache.Gases,
+            Reactions = cache.Reactions,
+            Mixtures = cache.Mixtures,
+            MixturePageCount = world.GasMixturePageCount,
             ConfigSnapshot = configSnapshot,
             Config = cache.Config,
             Timeline = BuildTimeline()
@@ -453,6 +467,9 @@ public sealed partial class WorkbenchHost
         public AtmosConfigSnapshot? ConfigSnapshot { get; set; }
         public AtmosConfig? Config { get; set; }
         public IReadOnlyList<GasProperties> Gases { get; set; } = [];
+        public IReadOnlyList<ReactionDefinition> Reactions { get; set; } = [];
+        public (long Tick, long Timeline, long Mixture)? MixtureKey { get; set; }
+        public IReadOnlyList<WorkbenchMixtureFrame> Mixtures { get; set; } = [];
         public long LinkSetRevision { get; set; } = long.MinValue;
         public IReadOnlyList<AtmosWorldLinkSetSnapshot> LinkSets { get; set; } = [];
         public long SimulationRevision { get; set; } = long.MinValue;

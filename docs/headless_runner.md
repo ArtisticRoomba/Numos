@@ -177,6 +177,8 @@ An unreadable script also produces one error response with code `scriptUnavailab
 | `operationRejected`    | Numos rejected the operation or its arguments.                                                                                                                                                                                                                                                                       |
 | `internalError`        | The operation failed unexpectedly. The exception is on stderr.                                                                                                                                                                                                                                                       |
 | `scriptUnavailable`    | The script path could not be opened.                                                                                                                                                                                                                                                                                 |
+| `mixtureNotFound` | No live mixture has the given `mixture` handle, such as a released one. |
+| `reactionNotFound` | `reactionId` is not a position in the reaction list. |
 
 ## Coordinates and units
 
@@ -257,6 +259,7 @@ Each entry has `sequence`, `timestamp`, `level`, `tick` (absent before a project
 | `setChunkField`           | `position`, `key`, local `voxel` or element `index`, `value`                 | Writes one element or a run of elements of a registered rollback chunk field.          |
 | `injectGas`               | `position`, local `voxel`, `gasId`, `moles`, `temperatureK`, optional `vent` | Adds gas to an air voxel.                                                              |
 | `clearVoxelGas`           | `position`, local `voxel`                                                    | Removes the gas from one voxel.                                                        |
+| `igniteVoxel` | `position`, local `voxel`, `temperatureK`, `volumeM3` | Adds an ignition source that lasts until the next `gas-reactions` pass. |
 
 All of these take the optional `simulation`.
 
@@ -484,7 +487,7 @@ bottom to top. Hidden solid voxels are gray. Voxels without a chunk are black.
 | Operation           | Request data                              | Effect                                                                                           |
 |---------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------|
 | `addGas`            | `gas` definition                          | Appends a gas. `result.gasId` is its id.                                                         |
-| `removeGas`         | `gasId`                                   | Removes a gas when no chunk holds it or a later gas.                                             |
+| `removeGas`         | `gasId`                                   | Removes a gas when no chunk holds it or a later gas and no standalone mixture is live.                                             |
 | `updateGas`         | `gasId`, `components`, `removeComponents` | Adds, changes, and removes the gas components of a registered gas.                               |
 | `listGases`         | None                                      | Lists the registry.                                                                              |
 | `updateConfig`      | `config`, `solverConfig`                  | Sets the given members.                                                                          |
@@ -557,6 +560,61 @@ section) and, when the declaration gives them, `description`, `minimum`, `maximu
 the keys each stage reads in `configurations`.
 
 Defaults change between versions. Set every member a study depends on.
+
+### Mixtures and reactions
+
+A standalone mixture is a gas container with a volume, a temperature, and gas amounts but no chunk. It lives in the
+world's mixture pool and ticks with `thermodynamics` and `gas-reactions`. A mixture handle is `{slot, generation}`.
+`createMixture` returns it, and `listMixtures` reports it. A released handle names nothing afterwards. The runner then
+answers `mixtureNotFound`. Releasing a mixture frees its slot, and the next mixture in that slot gets a new generation.
+
+| Operation | Request data | Effect |
+| --- | --- | --- |
+| `createMixture` | `volumeM3`, optional `temperatureK` | Creates an empty mixture. `result.mixture` is its handle. |
+| `releaseMixture` | `mixture` | Frees the mixture. |
+| `clearMixture` | `mixture` | Removes every gas. The volume and temperature stay. |
+| `listMixtures` | None | `result.mixtures[]`: `mixture`, `volumeM3`, `temperatureK`, `pressurePa`, `totalMoles`, and `gases[{gasId, moles}]`. |
+| `setMixtureVolume` | `mixture`, `volumeM3` | Sets the container volume. |
+| `setMixtureTemperature` | `mixture`, `temperatureK` | Sets the temperature. |
+| `addMixtureGas` | `mixture`, `gasId`, `moles`, `temperatureK` | Adds gas at its own temperature. The mixture temperature becomes the heat-capacity-weighted average. |
+| `setMixtureGas` | `mixture`, `gasId`, `moles` | Sets one gas amount and keeps the temperature. Zero removes the gas. |
+| `fillMixtureFromReaction` | `mixture`, `reactionId`, `extent` | Sets each input gas to its coefficient times `extent` (mol). |
+| `igniteMixture` | `mixture`, `temperatureK`, `volumeM3` | Adds an ignition source that lasts until the next `gas-reactions` pass. |
+
+`fillMixtureFromReaction` validates each gas quantity and the new mixture totals before it changes the mixture.
+It sets the quantities in one operation. It keeps the temperature and the quantities of the other gases.
+If a gas quantity or mixture total fails validation, the runner returns `operationRejected` and the mixture stays the same.
+
+`setMixtureTemperature` takes a finite, nonnegative `temperatureK`. This limit also applies to the optional
+`temperatureK` in `createMixture`.
+The resulting pressure must be finite after `setMixtureTemperature` or `setMixtureVolume`.
+The runner returns `operationRejected` if the temperature or pressure is outside these limits.
+
+`volumeM3` in `igniteVoxel` and `igniteMixture` is the volume the source ignites. The reaction pass clamps it to the
+container. A source starts a flame in a reaction with `requiresIgnition`, even when the gas is far below its ignition
+temperature.
+
+Reactions are a list, and a reaction's id is its position. Linear reactions come first and standard reactions after
+them, so adding or rewriting a reaction can change the ids of others. `addReaction` and `setReaction` return the id the
+reaction ends up with.
+
+| Operation | Request data | Effect |
+| --- | --- | --- |
+| `listReactions` | None | `result.reactions[]` in id order. |
+| `addReaction` | `reaction` | Appends a reaction. `result.reactionId` is its id. |
+| `setReaction` | `reactionId`, `reaction` | Replaces a reaction. `result.reactionId` is its new id. |
+| `removeReaction` | `reactionId` | Removes a reaction. |
+
+A reaction has `kind`, `inputs` and `outputs` as `[{gasId, moles}]`, `energyJPerMol`, and
+`requiresIgnition`. A `standard` reaction adds `arrheniusFactor`, `activationEnergyJPerMol`, and
+`exponents[{gasId, exponent}]`. A `linear` reaction adds `lowTemperatureK`, `highTemperatureK`, `lowSpeed`, `highSpeed`,
+`lowStrict`, `highStrict`, and `speedFactors[{gasId, lowBound, highBound, lowFactor, highFactor, lowStrict,
+highStrict}]`. `listReactions` leaves out the members of the other kind.
+
+The runner accepts `standard` and `linear` as case-insensitive values for `kind`. For a different string, the
+runner returns `invalidRequest`. Each gas ID must identify a gas in the registry. Different speed factors can use
+the same gas ID.
+The runner returns `operationRejected` if a linear reaction has a duplicate entry in `speedFactors`.
 
 ### Solvers and topology
 
@@ -789,6 +847,10 @@ The default Euler solver keeps the waves sharp, so the tube rings. Sound speed i
 cross the 2 km tube several times, and the profile is a mix of reflections. To see the first passage, tick for less
 time. At 1 s, read from the left, the pressure falls through a rarefaction fan from the driver pressure to a plateau
 near 142 kPa. It then jumps back to 101 kPa across a steep shock front. The total moles stay constant.
+
+[`examples/headless/mixture-combustion.jsonl`](../examples/headless/mixture-combustion.jsonl) creates a 1 m³ mixture,
+fills it with the fuel of the default hydrogen fire (20 mol hydrogen and 10 mol oxygen), ignites it, ticks 1 s, and lists
+the mixture before and after. Afterwards the mixture holds water vapour instead of fuel.
 
 ## Writing a study
 

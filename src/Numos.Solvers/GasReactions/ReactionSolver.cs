@@ -452,10 +452,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///     reaction fired across the whole chunk. Give null to collect no counts.
     /// </param>
     /// <param name="awakeChunkCount">
-    ///     The number of awake chunks with active-air voxels that <see cref="Solve" /> dispatches in this phase. Below
-    ///     the worker count, the write-back pass of this chunk runs in parallel across voxels, so it uses idle workers.
-    ///     At or above the worker count, the outer dispatch for each chunk uses all workers, so the pass runs serially.
-    ///     The default is 1 (parallel), for callers that process a single chunk directly.
+    ///     The number of awake chunks or mixture pages with active cells in this dispatch.
+    ///     The commit can run in parallel if the cell storage is awake and the dispatch count is less than the
+    ///     worker count. Parallel work also requires more than one active cell.
+    ///     The default is 1 for callers that process one chunk directly.
     /// </param>
     /// <remarks>
     ///     <para>
@@ -478,14 +478,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
         int mixtureLength = tables.GasCount;
 
-        // The registry compatibility is the same for all of the chunk, so the method returns before a worker writes
-        // flame state.
-        int gasCount = chunk.ColumnCount;
-        for (int gas = 0; gas < gasCount; gas++)
-        {
-            if ((uint)chunk.GetColumnGasId(gas) >= (uint)mixtureLength)
-                return;
-        }
+        bool[]? skipped = FindCellsWithUnregisteredGas(chunk, mixtureLength, out int registeredColumns);
 
         // Resolved once for the whole chunk; the voxel workers index straight into them.
         FlatArray<Scalar> ignitionPercents = cells.Get(ReactionIgnition.Fields.Percent);
@@ -508,6 +501,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 tables,
                 reactionCount,
                 reactionFeedbacks,
+                skipped,
                 deltas,
                 heats,
                 ignitionPercents,
@@ -516,7 +510,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 sourceTemps));
 
         int[] newGases = ArrayPool<int>.Shared.Rent(mixtureLength);
-        int newGasCount = FindNewGases(chunk, deltas, activeAirCount, mixtureLength, newGases);
+        int newGasCount = FindNewGases(chunk, deltas, activeAirCount, mixtureLength, registeredColumns, newGases);
         bool awake = chunk.IsAwake;
         AtmosChunkWriter writer = cells.BeginWrite(newGases.AsSpan(0, newGasCount));
         ArrayPool<int>.Shared.Return(newGases);
@@ -526,7 +520,28 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         // DenseChunkReactionParallelScalingBenchmarks). Each voxel touches only its own slots, so the commit splits
         // across workers when the per-chunk dispatch leaves some of them idle. awakeChunkCount does not count sleeping
         // chunks, so it cannot show if workers are idle when this chunk sleeps, and the commit runs serially.
-        var react = new ReactRangeAction(writer, deltas, heats, mixtureLength);
+        int stride = mixtureLength;
+        GasKey key = GasKey.GasId;
+        if (skipped != null)
+        {
+            ArrayPool<bool>.Shared.Return(skipped);
+            // The writer uses a delta for each channel, even if the registry has no entry for its gas ID.
+            int columns = chunk.ColumnCount;
+            Mole[] byColumn = ArrayPool<Mole>.Shared.Rent(checked(activeAirCount * columns));
+            for (int column = 0; column < columns; column++)
+            {
+                int gasId = chunk.GetColumnGasId(column);
+                for (int i = 0; i < activeAirCount; i++)
+                    byColumn[i * columns + column] = (uint)gasId < (uint)mixtureLength ? deltas[i * mixtureLength + gasId] : 0f;
+            }
+
+            ArrayPool<Mole>.Shared.Return(deltas);
+            deltas = byColumn;
+            stride = columns;
+            key = GasKey.Column;
+        }
+
+        var react = new ReactRangeAction(writer, deltas, heats, stride, key);
         if (awakeChunkCount < AtmosParallel.WorkerCount && awake)
             ParallelRanges.Run(activeAirCount, react);
         else
@@ -556,23 +571,64 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             cells.ResetSleepTimer();
     }
 
+    private static bool[]? FindCellsWithUnregisteredGas(scoped in CellStorage chunk, int gasCount, out int registeredColumns)
+    {
+        ReadOnlySpan<ushort> air = chunk.ActiveAirIndices;
+        bool[]? skipped = null;
+        registeredColumns = chunk.ColumnCount;
+        for (int column = 0; column < chunk.ColumnCount; column++)
+        {
+            if ((uint)chunk.GetColumnGasId(column) < (uint)gasCount)
+                continue;
+
+            registeredColumns--;
+            if (skipped == null)
+            {
+                skipped = ArrayPool<bool>.Shared.Rent(air.Length);
+                skipped.AsSpan(0, air.Length).Clear();
+            }
+
+            ReadOnlySpan<Mole> moles = chunk.ColumnMoles(column);
+            for (int i = 0; i < air.Length; i++)
+                skipped[i] |= moles[air[i]] > 0f;
+        }
+
+        return skipped;
+    }
+
+    private static bool HoldsUnregisteredGas(AtmosSolverChunk chunk, int voxel, int gasCount)
+    {
+        int columns = chunk.ColumnCount;
+        for (int column = 0; column < columns; column++)
+        {
+            if ((uint)chunk.GetColumnGasId(column) >= (uint)gasCount && chunk.ColumnMoles(column)[voxel] > 0f)
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     ///     Lists the gases with a positive delta that the chunk has no channel for, voxel-major and then by ascending
     ///     gas ID. The list sets the order of the new channels, which is replay state.
     /// </summary>
     /// <returns>The number of gases written to <paramref name="newGases" />.</returns>
     private static int FindNewGases(
-        scoped in CellStorage chunk, Mole[] deltas, int activeAirCount, int mixtureLength, int[] newGases)
+        scoped in CellStorage chunk, Mole[] deltas, int activeAirCount, int mixtureLength, int registeredColumns, int[] newGases)
     {
         int gasCount = chunk.ColumnCount;
-        int missing = mixtureLength - gasCount;
+        int missing = mixtureLength - registeredColumns;
         if (missing <= 0)
             return 0;
 
         bool[] listed = ArrayPool<bool>.Shared.Rent(mixtureLength);
         Array.Clear(listed, 0, mixtureLength);
         for (int gas = 0; gas < gasCount; gas++)
-            listed[chunk.GetColumnGasId(gas)] = true;
+        {
+            int gasId = chunk.GetColumnGasId(gas);
+            if ((uint)gasId < (uint)mixtureLength)
+                listed[gasId] = true;
+        }
 
         int count = 0;
         for (int activeIndex = 0; activeIndex < activeAirCount && count < missing; activeIndex++)
@@ -626,12 +682,13 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         bool restricted = chunk.HasRestrictedFaces;
         ReadOnlySpan<VoxelFaces> blockedFaces = chunk.BlockedFaces;
         bool seeded = false;
+        bool[]? skipped = FindCellsWithUnregisteredGas(new CellStorage(chunk), tables.GasCount, out _);
 
         for (int activeIndex = 0; activeIndex < activeAir.Length; activeIndex++)
         {
             ushort voxelIndex = activeAir[activeIndex];
             Scalar ownFraction = ignitionPercents[voxelIndex];
-            if (ownFraction >= seedFraction)
+            if (ownFraction >= seedFraction || (skipped != null && skipped[activeIndex]))
                 continue;
 
             Int3 position = ignitionPercents.GetPosition(voxelIndex);
@@ -655,6 +712,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                         VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxelIndex], blockedFaces[neighborIndex], slot))
                         continue;
 
+                    if (skipped != null && HoldsUnregisteredGas(chunk, neighborIndex, tables.GasCount))
+                        continue;
+
                     donorCount++;
                     donorTemperatureSum += ignitedVolumeTemps[neighborIndex];
                     continue;
@@ -673,6 +733,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
                 if ((restricted || neighbor.HasRestrictedFaces) &&
                     VoxelFaceDirections.IsFaceBlocked(blockedFaces[voxelIndex], neighbor.BlockedFaces[wrappedIndex], slot))
+                    continue;
+
+                if (HoldsUnregisteredGas(neighbor, wrappedIndex, tables.GasCount))
                     continue;
 
                 FlatArray<Kelvin> neighborTemps = neighbor.Get(ReactionIgnition.Fields.IgnitedVolumeTemperature);
@@ -695,6 +758,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             ignitionPercents[voxelIndex] = seedFraction;
             seeded = true;
         }
+
+        if (skipped != null)
+            ArrayPool<bool>.Shared.Return(skipped);
 
         // The writer of the chunk closed before this pass and did not always write a voxel, so this pass marks the
         // chunk.
@@ -1258,11 +1324,12 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         AtmosChunkWriter writer,
         Mole[] deltas,
         Joule64[] heats,
-        int mixtureLength) : IParallelRangeAction
+        int stride,
+        GasKey key) : IParallelRangeAction
     {
         public void Invoke(int start, int end)
         {
-            writer.React(start, end, GasRows.Interleaved(deltas, mixtureLength, GasKey.GasId), heats);
+            writer.React(start, end, GasRows.Interleaved(deltas, stride, key), heats);
         }
     }
 
@@ -1282,6 +1349,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         ReactionTables tables,
         Mole[]? reactionCount,
         Mole[][]? reactionFeedbacks,
+        bool[]? skipped,
         Mole[] deltas,
         Joule64[] heats,
         FlatArray<Scalar> ignitionPercents,
@@ -1301,16 +1369,18 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             bool ownVolumes = !cellVolumes.IsEmpty;
             Span<int> channelGasIds = gasCount <= StackGasLimit ? stackalloc int[StackGasLimit] : new int[gasCount];
             Span<Mole> storedMoles = gasCount <= StackGasLimit ? stackalloc Mole[StackGasLimit] : new Mole[gasCount];
-            for (int i = 0; i < gasCount; i++)
-                channelGasIds[i] = chunk.GetColumnGasId(i);
-
             // The loop writes the stored moles of each voxel into its mixture vector column by column, so it reads each
             // column through the view one time for each range.
             deltas.AsSpan(start * mixtureLength, (end - start) * mixtureLength).Clear();
+            int registered = 0;
             for (int i = 0; i < gasCount; i++)
             {
                 ReadOnlySpan<Mole> column = chunk.ColumnMoles(i);
-                int gasId = channelGasIds[i];
+                int gasId = chunk.GetColumnGasId(i);
+                if ((uint)gasId >= (uint)mixtureLength)
+                    continue;
+
+                channelGasIds[registered++] = gasId;
                 for (int activeIndex = start; activeIndex < end; activeIndex++)
                     deltas[activeIndex * mixtureLength + gasId] = column[activeAir[activeIndex]];
             }
@@ -1325,6 +1395,19 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 Kelvin temp = temperatures[voxelIndex];
                 Mole[]? reactionFeedback =
                     reactionCount == null ? null : ArrayPool<Mole>.Shared.Rent(tables.Reactions.Count);
+                if (reactionFeedbacks != null && reactionFeedback != null)
+                {
+                    Array.Clear(reactionFeedback, 0, reactionFeedback.Length);
+                    reactionFeedbacks[activeIndex] = reactionFeedback;
+                }
+
+                Span<Mole> mixtureVector = deltas.AsSpan(activeIndex * mixtureLength, mixtureLength);
+                heats[activeIndex] = 0d;
+                if (skipped != null && skipped[activeIndex])
+                {
+                    mixtureVector.Clear();
+                    continue;
+                }
 
                 Scalar ignitionPercent = ignitionPercents[voxelIndex];
                 Kelvin ignitedVolumeTemp = ignitedVolumeTemps[voxelIndex];
@@ -1341,29 +1424,21 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     ignitionChanged = true;
                 }
 
-                if (reactionFeedback != null)
-                    Array.Clear(reactionFeedback, 0, reactionFeedback.Length);
-
-                if (reactionFeedbacks != null && reactionFeedback != null)
-                    reactionFeedbacks[activeIndex] = reactionFeedback;
-
-                Span<Mole> mixtureVector = deltas.AsSpan(activeIndex * mixtureLength, mixtureLength);
                 Mole content = 0f;
-                for (int i = 0; i < gasCount; i++)
+                for (int i = 0; i < registered; i++)
                 {
                     Mole moles = mixtureVector[channelGasIds[i]];
                     storedMoles[i] = moles;
                     content += moles;
                 }
 
-                heats[activeIndex] = 0d;
                 if (content <= 0.0001)
                 {
                     // There is no gas to burn, so no part of this voxel stays ignited.
                     ignitionPercents[voxelIndex] = 0f;
                     ignitedVolumeTemps[voxelIndex] = 0f;
                     ignitionChanged |= (storedPercentBits | storedTemperatureBits) != 0;
-                    ToDeltas(channelGasIds[..gasCount], storedMoles, mixtureVector);
+                    ToDeltas(channelGasIds[..registered], storedMoles, mixtureVector);
                     continue;
                 }
 
@@ -1394,7 +1469,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                     out Joule heat);
 
                 heats[activeIndex] = heat;
-                ToDeltas(channelGasIds[..gasCount], storedMoles, mixtureVector);
+                ToDeltas(channelGasIds[..registered], storedMoles, mixtureVector);
                 ignitionPercents[voxelIndex] = ignitionPercent;
                 ignitedVolumeTemps[voxelIndex] = ignitedVolumeTemp;
                 ignitionChanged |= BitConverter.SingleToInt32Bits(ignitionPercent) != storedPercentBits ||

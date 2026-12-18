@@ -169,6 +169,10 @@ public partial class SimulationViewer
             : [];
 
         RenderSolverConfigurations(configurations, inspecting);
+        if (configurations.Contains(ReactionDefinitions.ConfigurationKey) &&
+            ImGui.SmallButton(Locale.GetString("solver-edit-reactions")))
+            SelectTreeNode(TreeNodeId.Reactions);
+
         RenderSolverState(name, inspecting, configurations.Count == 0);
     }
 

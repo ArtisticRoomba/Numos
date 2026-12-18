@@ -12,6 +12,7 @@ using Numos.Solvers;
 using Numos.Solvers.Euler;
 using Numos.Solvers.GasReactions;
 using Numos.Solvers.Transport;
+using LinearSpeedFactor = Numos.Solvers.GasReactions.LinearGasReaction.LinearSpeedFactor;
 
 namespace Numos.Workbench;
 
@@ -20,12 +21,18 @@ namespace Numos.Workbench;
 ///     presets, the transport warnings of the pipeline editor, the gas component defaults, ignition, and the
 ///     <c>euler-flow</c> diagnostics.
 /// </summary>
-/// <remarks>
-///     Apart from <see cref="DefaultGases" />, this is the one Workbench file that names <c>Numos.Solvers</c> types.
-///     All other parts of the tools read stages, configurations and gas components through the generic catalogs.
-/// </remarks>
 public static class NumosToolDefaults
 {
+    /// <summary>
+    ///     Identifies the stage that uses the queued ignition sources.
+    /// </summary>
+    public const string ReactionStageName = NumosStages.GasReactions;
+
+    internal static void IgniteMixture(GasMixture mixture, float temperature, float volume)
+    {
+        mixture.Ignite(temperature, volume);
+    }
+
     private static readonly GasComponentTypes ComponentTypes = new();
 
     /// <summary>
@@ -353,5 +360,150 @@ public static class NumosToolDefaults
             stored.AsSpan().Slice(first, values.Length).CopyTo(values);
 
         return values;
+    }
+
+    internal const string ReactionConfigurationKey = GasReactionConfig.ConfigurationKey;
+
+    internal static IReadOnlyList<ReactionDefinition> ReadReactions(AtmosConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var reactions = config.SolverConfigurations.OfType<GasReactionConfig>().SingleOrDefault();
+        if (reactions == null || reactions.Count == 0)
+            return [];
+
+        var registry = config.GasRegistry;
+        var result = new ReactionDefinition[reactions.Count];
+        int index = 0;
+        foreach (var reaction in reactions.LinearReactions)
+        {
+            result[index++] = new ReactionDefinition
+            {
+                Kind = ReactionKind.Linear,
+                Inputs = ToAmounts(reaction.Input, registry),
+                Outputs = ToAmounts(reaction.Output, registry),
+                EnergyBalance = reaction.EnergyBalance,
+                RequiresIgnition = reaction.RequiresIgnition,
+                LowTemperature = reaction.LowTemperatureBound,
+                HighTemperature = reaction.HighTemperatureBound,
+                LowSpeed = reaction.LowTempSpeed,
+                HighSpeed = reaction.HighTempSpeed,
+                LowStrict = reaction.LowStrict,
+                HighStrict = reaction.HighStrict,
+                SpeedFactors = reaction.SpeedFactors
+                    .Select(factor => new ReactionSpeedFactor(
+                        registry.GasIdToIndex(factor.Gas.Name),
+                        factor.LowMolarityBound,
+                        factor.HighMolarityBound,
+                        factor.LowMolaritySpeed,
+                        factor.HighMolaritySpeed,
+                        factor.LowStrict,
+                        factor.HighStrict))
+                    .OrderBy(static factor => factor.GasId)
+                    .ThenBy(static factor => factor.LowBound)
+                    .ThenBy(static factor => factor.HighBound)
+                    .ThenBy(static factor => factor.LowFactor)
+                    .ThenBy(static factor => factor.HighFactor)
+                    .ThenBy(static factor => factor.LowStrict)
+                    .ThenBy(static factor => factor.HighStrict)
+                    .ToArray()
+            };
+        }
+
+        foreach (var reaction in reactions.StandardReactions)
+        {
+            result[index++] = new ReactionDefinition
+            {
+                Kind = ReactionKind.Standard,
+                Inputs = ToAmounts(reaction.Input.Select(static entry => KeyValuePair.Create(entry.Key, (float)entry.Value)), registry),
+                Outputs = ToAmounts(reaction.Output.Select(static entry => KeyValuePair.Create(entry.Key, (float)entry.Value)), registry),
+                EnergyBalance = reaction.EnergyBalance,
+                RequiresIgnition = reaction.RequiresIgnition,
+                ArrheniusFactor = reaction.ArrheniusFactor,
+                ActivationEnergy = reaction.ActivationEnergy,
+                Exponents = ToAmounts(reaction.SpeedFactors, registry)
+            };
+        }
+
+        return Array.AsReadOnly(result);
+    }
+
+    internal static void SetReactions(IReadOnlyList<ReactionDefinition> definitions, AtmosConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(definitions);
+        ArgumentNullException.ThrowIfNull(config);
+        var registry = config.GasRegistry;
+        var linear = new List<LinearGasReaction>();
+        var standard = new List<StandardGasReaction>();
+        for (int i = 0; i < definitions.Count; i++)
+        {
+            var definition = definitions[i];
+            if (ReactionDefinitions.Validate(definition, registry.Count) is { } error)
+                throw new ArgumentException($"Reaction {i} is invalid: {error}", nameof(definitions));
+
+            var input = ToDictionary(definition.Inputs, registry);
+            var output = ToDictionary(definition.Outputs, registry);
+            if (definition.Kind == ReactionKind.Linear)
+            {
+                linear.Add(new LinearGasReaction(
+                    input,
+                    output,
+                    definition.EnergyBalance,
+                    definition.LowTemperature,
+                    definition.HighTemperature,
+                    definition.LowSpeed,
+                    definition.HighSpeed,
+                    definition.LowStrict,
+                    definition.HighStrict,
+                    definition.SpeedFactors
+                        .Select(factor => new LinearSpeedFactor(
+                            registry[factor.GasId],
+                            factor.LowBound,
+                            factor.HighBound,
+                            factor.LowFactor,
+                            factor.HighFactor,
+                            factor.LowStrict,
+                            factor.HighStrict))
+                        .ToHashSet(),
+                    definition.RequiresIgnition));
+            }
+            else
+            {
+                standard.Add(new StandardGasReaction(
+                    input,
+                    output,
+                    definition.EnergyBalance,
+                    definition.ArrheniusFactor,
+                    definition.ActivationEnergy,
+                    ToDictionary(definition.Exponents, registry),
+                    definition.RequiresIgnition));
+            }
+        }
+
+        var current = config.SolverConfigurations.OfType<GasReactionConfig>().SingleOrDefault() ?? GasReactionConfig.Default;
+        AtmosConfigSettings.SetSolverConfiguration(config, new GasReactionConfig(linear, standard)
+        {
+            FlameSpeedScale = current.FlameSpeedScale,
+            MinimumFlameSpeed = current.MinimumFlameSpeed,
+            IgnitionTransferEnabled = current.IgnitionTransferEnabled,
+            TransferSeedFraction = current.TransferSeedFraction,
+            DefaultThermalConductivity = current.DefaultThermalConductivity
+        });
+    }
+
+    private static ReactionGasAmount[] ToAmounts(IEnumerable<KeyValuePair<GasProperties, float>> entries, GasRegistry registry)
+    {
+        return entries
+            .Select(entry => new ReactionGasAmount(registry.GasIdToIndex(entry.Key.Name), entry.Value))
+            .OrderBy(static amount => amount.GasId)
+            .ToArray();
+    }
+
+    private static Dictionary<GasProperties, float> ToDictionary(IReadOnlyList<ReactionGasAmount> amounts, GasRegistry registry)
+    {
+        var result = new Dictionary<GasProperties, float>(amounts.Count);
+        foreach (var amount in amounts)
+            result.Add(registry[amount.GasId], amount.Value);
+
+        return result;
     }
 }

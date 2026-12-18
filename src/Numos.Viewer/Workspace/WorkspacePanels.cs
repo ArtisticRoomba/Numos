@@ -81,6 +81,8 @@ internal static class WorkspacePanels
 
     public readonly static WorkspacePanel Timeline = new("replay", "timeline-window", WorkspaceRegion.Bottom, Icons.History);
     public readonly static WorkspacePanel Messages = new("messages", "common-messages-logs", WorkspaceRegion.Bottom, Icons.Terminal);
+    public readonly static WorkspacePanel Mixtures =
+        new("mixture-viewport", "mixture-viewport-title", WorkspaceRegion.Viewport, Icons.Grid3x3);
     public readonly static WorkspacePanel Slice = new("slice-viewport", "slice-viewport-title", WorkspaceRegion.ViewportSide, Icons.SquareSplitHorizontal);
 
     /// <summary>
@@ -98,7 +100,7 @@ internal static class WorkspacePanels
     ///     place.
     /// </summary>
     public static IReadOnlyList<WorkspacePanel> All { get; } =
-        [Tree, Properties, Legend, Timeline, Messages, Slice];
+        [Tree, Properties, Legend, Timeline, Messages, Slice, Mixtures];
 
     /// <summary>
     ///     Returns the window name of a simulation's 3D viewport.
