@@ -16,6 +16,12 @@ public sealed class WorkspaceLocaleKeyTests
 
         foreach (var pane in WorkspacePanels.All)
             yield return pane.TitleKey;
+
+        foreach (string key in MixtureDraft.ValidationKeys)
+            yield return key;
+
+        foreach (string key in ReactionDraft.ValidationKeys)
+            yield return key;
     }
 
     [Test]

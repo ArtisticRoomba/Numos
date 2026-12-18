@@ -66,9 +66,7 @@ public partial class SimulationViewer
 
         RenderSliceViewport();
 
-        // Shell panes other than the slice view draw with or without a project, so their dock nodes keep their place.
-        // The slice view is skipped without a project so the start page takes its space. Each one disables only
-        // its own editing controls while the Timeline inspects history, so readouts stay legible.
+        RenderMixtureViewport();
         RenderTreePanel();
         RenderPropertiesPanel();
         RenderLegendPanel();
@@ -481,6 +479,13 @@ public partial class SimulationViewer
 
         if (!window.IsVisible || DrawPanePlaceholder())
             return;
+
+        if (_mixtureViewportVisible)
+        {
+            ImGui.SeparatorText(Locale.GetString("mixture-viewport-title"));
+            DrawMixtureLegend();
+            ImGui.SeparatorText(Locale.GetString("mixture-grid-legend"));
+        }
 
         if (_document.FrameBuilder != null)
         {

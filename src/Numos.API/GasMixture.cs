@@ -1,4 +1,5 @@
 using JetBrains.Annotations;
+using Numos.CoreSim.Replay;
 
 namespace Numos.API;
 
@@ -138,6 +139,29 @@ public sealed class GasMixture : IInternalGasMixture, IDisposable
         World.SetMixtureMoles(this, gasId, moles);
     }
 
+    /// <summary>
+    ///     Sets gas quantities in one operation.
+    /// </summary>
+    /// <param name="amounts">
+    ///     The gas IDs from the registry and their finite, nonnegative quantities in moles.
+    ///     The mixture uses the last quantity for each ID. A quantity of zero removes the gas.
+    ///     An empty list makes no change.
+    /// </param>
+    /// <remarks>
+    ///     The mixture keeps its temperature and the quantities of other gases.
+    ///     The mixture also keeps all its gas quantities if the new totals overflow or an entry is incorrect.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     The registry has no entry for a gas ID, or a quantity is negative or nonfinite.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The handle no longer identifies a mixture, or the mixture totals overflow.
+    /// </exception>
+    public void SetMoles(ReadOnlySpan<AtmosGasAmount> amounts)
+    {
+        World.SetMixtureMoles(this, amounts);
+    }
+
     /// <inheritdoc />
     public void AdjustMoles(int gasId, float deltaMoles)
     {
@@ -220,5 +244,18 @@ public sealed class GasMixture : IInternalGasMixture, IDisposable
     public GasMixtureSnapshot GetSnapshot()
     {
         return World.GetMixtureSnapshot(this);
+    }
+
+    /// <summary>
+    ///     Sets each field to its minimum if the mixture stores NaN or a value below that minimum.
+    /// </summary>
+    /// <param name="minimums">Per-voxel rollback fields and their minimum values. A minimum cannot be NaN.</param>
+    /// <remarks>
+    ///     The pool keeps its lock for all the updates. During recording, the world records external writes in the
+    ///     order of <paramref name="minimums" />.
+    /// </remarks>
+    public void RaiseFieldValues(ReadOnlySpan<(ChunkField<float> Field, float Minimum)> minimums)
+    {
+        World.RaiseMixtureFieldValues(this, minimums);
     }
 }

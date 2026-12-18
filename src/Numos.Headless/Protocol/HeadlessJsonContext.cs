@@ -13,4 +13,5 @@ namespace Numos.Headless.Protocol;
 [JsonSerializable(typeof(SimulationStateReport))]
 [JsonSerializable(typeof(GasDefinition))]
 [JsonSerializable(typeof(RegionGasRequest[]))]
+[JsonSerializable(typeof(ReactionPayload))]
 internal sealed partial class HeadlessJsonContext : JsonSerializerContext;

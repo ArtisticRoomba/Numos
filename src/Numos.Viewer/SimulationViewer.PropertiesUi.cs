@@ -19,6 +19,7 @@ public partial class SimulationViewer
     private readonly GasTotalBaselines _gasTotalBaselines = new();
     private readonly List<WorldSimulationRow> _worldSimulationRows = [];
     private bool _showPropertiesPanel = true;
+    private TreeNodeId? _propertiesNode;
 
     /// <summary>
     ///     The simulation list of the frame that <see cref="DrawWorldSimulationsSection" /> last drew. The host keeps
@@ -53,6 +54,13 @@ public partial class SimulationViewer
             return;
 
         var selection = _document.Selection;
+        if (_propertiesNode != selection.Current)
+        {
+            _propertiesNode = selection.Current;
+            if (_document.FocusForm == PropertiesForm.None)
+                ImGui.SetScrollY(0f);
+        }
+
         if (selection.Current is not { } id)
         {
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("properties-none-selected"));
@@ -89,8 +97,15 @@ public partial class SimulationViewer
     {
         var info = TreeNodeKinds.Info[id.Kind];
         string kind = Locale.GetString(info.LabelKey);
+        if (node?.ReactionId is { } reactionId)
+        {
+            ImGui.TextUnformatted($"{info.Icon} {kind} {FormatReactionId(reactionId)}");
+            ImGui.Separator();
+            return;
+        }
+
         ImGui.TextUnformatted($"{info.Icon} {node?.Label ?? kind}");
-        if (node != null && !string.Equals(node.Label, kind, StringComparison.OrdinalIgnoreCase))
+        if (node != null && node.Mixture == null && !string.Equals(node.Label, kind, StringComparison.OrdinalIgnoreCase))
         {
             ImGui.SameLine();
             TextMuted(kind);
@@ -146,6 +161,18 @@ public partial class SimulationViewer
             case TreeNodeKind.Gas:
                 DrawGasProperties(node, inspecting);
                 break;
+            case TreeNodeKind.Reactions:
+                DrawReactionsProperties(inspecting, focus == PropertiesForm.NewReaction);
+                break;
+            case TreeNodeKind.Reaction:
+                DrawReactionProperties(node, inspecting);
+                break;
+            case TreeNodeKind.Mixtures:
+                DrawMixturesProperties(inspecting, focus == PropertiesForm.NewMixture);
+                break;
+            case TreeNodeKind.Mixture:
+                DrawMixtureProperties(node, inspecting);
+                break;
             case TreeNodeKind.AtmosConfiguration:
                 if (IsInspecting)
                     ClearConfigurationDrafts();
@@ -169,6 +196,9 @@ public partial class SimulationViewer
                 break;
             case TreeNodeKind.Views3D:
                 RenderChunkFocusControls();
+                break;
+            case TreeNodeKind.MixtureView:
+                DrawMixtureViewProperties();
                 break;
             case TreeNodeKind.Slice2D:
                 ImGui.Checkbox(Locale.GetString("show-slice-viewport"), ref _showSliceViewport);

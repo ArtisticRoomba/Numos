@@ -482,6 +482,11 @@ the `thermodynamics` stage and reactions in the `gas-reactions` stage on these p
 oxidizer reacts without any simulation in the world. Cells never exchange gas with each other or with a grid. Only a
 transfer or an explicit link (§11.1) moves gas.
 
+A chunk or pool page keeps its gas channels when a configuration change removes a gas ID. The state hash includes
+the channel order. The reaction stage skips cells that contain the removed gas and keeps their ignition sources
+for a later pass. It processes the other cells as usual. Phase change can still condense registered gases in the
+skipped cells.
+
 No grid owns a pool page, because a mixture in a grid chunk would break in several ways. Vacuum cleanup empties an
 isolated cell below 1 Pa. Sleep follows transport activity and clears the ignition fields. Ignition transfer spreads
 fire to face neighbors, which would be unrelated canisters. All chunks of one grid also share dimensions and one voxel
@@ -709,8 +714,9 @@ in place of `euler-flow`, `boundary-flow` added after `explicit-gas-transport`, 
 | `advection`     | Intra-chunk bulk flow and species diffusion (§6.1–§6.4)         |
 | `boundary-flow` | Cartesian gas transport across ordinary chunk boundaries (§6.5) |
 
-Gas reactions are documented at the configuration level on `GasReactionConfig`. The rest of this document covers the
-other stages.
+Gas reactions are documented at the configuration level on `GasReactionConfig`. `StandardGasReaction` and
+`LinearGasReaction` expose their definitions as public read-only properties, so a tool can read a reaction and rebuild
+it. The rest of this document covers the other stages.
 
 That order is what the default pipeline ships with, not a numerical requirement. `explicit-gas-transport` and
 `explicit-thermal-transport` are ordinary stages, so a host can disable Numos' own portal and dock physics without

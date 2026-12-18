@@ -89,3 +89,10 @@ replay-branch-history-tooltip = { $name }
     Основной тик { $headTick }
 replay-selected-branch-tooltip = Выбранная ветвь
 replay-inspect-branch-tooltip = Выберите чтобы осмотреть данную ветвь
+
+# Standalone gas mixture operations.
+
+timeline-create-mixture = Создать смесь { $number }: { $volume }, { $temperature }
+timeline-release-mixture = Освободить смесь { $number }
+timeline-set-mixture-volume = Задать объём смеси { $number }: { $volume }
+timeline-set-mixture = Задать смесь { $number }: { $amount } при { $temperature }

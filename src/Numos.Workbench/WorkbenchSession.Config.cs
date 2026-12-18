@@ -237,8 +237,9 @@ public sealed partial class WorkbenchSession
     /// <param name="gasId">The registered gas id.</param>
     /// <exception cref="ArgumentOutOfRangeException">The id is not registered.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     A chunk already holds the gas or a later gas. Removing it would shift ids, so the caller must remove those
-    ///     chunks first.
+    ///     No project is open, the timeline inspects history, a chunk holds the gas or a later gas, or a standalone
+    ///     mixture is live. The caller must remove those chunks and release every mixture first because gas IDs
+    ///     after the removed gas decrease by one.
     /// </exception>
     /// <exception cref="ConfigurationRejectedException">The world rejected the new registry.</exception>
     public void RemoveGas(int gasId)
@@ -262,6 +263,14 @@ public sealed partial class WorkbenchSession
                         $"Could not remove {name}: a chunk holds it or a gas added after it. " +
                         "Remove those chunks first.");
                 }
+            }
+
+            // If the host removes a gas from the registry, live mixtures can use the same IDs for different gases.
+            if (world.GetGasMixtureIds() is { Length: > 0 } mixtures)
+            {
+                throw new InvalidOperationException(
+                    $"Could not remove {name}: {mixtures.Length} standalone mixture(s) exist. " +
+                    "Release every mixture first so gas IDs remain stable.");
             }
 
             ApplyConfigChange(c => c.GasRegistry.RemoveAt(gasId), $"remove {name}");

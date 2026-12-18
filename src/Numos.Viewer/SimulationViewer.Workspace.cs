@@ -264,6 +264,9 @@ public partial class SimulationViewer
         if (ReferenceEquals(pane, WorkspacePanels.Messages))
             return ref _showMessagesPanel;
 
+        if (ReferenceEquals(pane, WorkspacePanels.Mixtures))
+            return ref _showMixtureViewport;
+
         if (ReferenceEquals(pane, WorkspacePanels.Slice))
             return ref _showSliceViewport;
 

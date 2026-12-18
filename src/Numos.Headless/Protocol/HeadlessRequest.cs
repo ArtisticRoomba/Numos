@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Numos.CoreSim;
+using Numos.Workbench;
 
 namespace Numos.Headless.Protocol;
 
@@ -84,7 +85,8 @@ internal sealed class HeadlessRequest
     public VoxelReference? To { get; init; }
 
     /// <summary>
-    ///     The volume in m³ that `moveOccupiedVolume` moves, 0 or more.
+    ///     Gets the occupied volume in m³ for <c>moveOccupiedVolume</c>. This volume can be zero or positive.
+    ///     This property also gives the volume in m³ of a standalone mixture or an ignition source.
     /// </summary>
     public float? VolumeM3 { get; init; }
 
@@ -146,6 +148,28 @@ internal sealed class HeadlessRequest
     public bool? FlipU { get; init; }
     public bool? FlipV { get; init; }
     public LinkSetHandleRequest? LinkSet { get; init; }
+
+    // Standalone mixtures and reactions.
+
+    /// <summary>
+    ///     The mixture that a mixture operation targets, as `createMixture` and `listMixtures` report it.
+    /// </summary>
+    public MixtureHandleRequest? Mixture { get; init; }
+
+    /// <summary>
+    ///     A position in the reaction list, as `listReactions` reports it.
+    /// </summary>
+    public int? ReactionId { get; init; }
+
+    /// <summary>
+    ///     The reaction that `addReaction` and `setReaction` write.
+    /// </summary>
+    public ReactionPayload? Reaction { get; init; }
+
+    /// <summary>
+    ///     The reaction extent in mol for `fillMixtureFromReaction`.
+    /// </summary>
+    public float? Extent { get; init; }
 
     // Stepping, solvers, and the timeline.
     public int? Count { get; init; }
@@ -355,6 +379,182 @@ internal sealed class LinkSetHandleRequest
 {
     public int? Index { get; init; }
     public uint? Generation { get; init; }
+}
+
+/// <summary>
+///     The handle of a standalone mixture, as createMixture and listMixtures report it.
+/// </summary>
+internal sealed class MixtureHandleRequest
+{
+    public int? Slot { get; init; }
+    public uint? Generation { get; init; }
+}
+
+/// <summary>
+///     One gas amount of a reaction side, or one speed exponent when it names `exponent`.
+/// </summary>
+internal sealed class ReactionAmountPayload
+{
+    public int? GasId { get; init; }
+    public float? Moles { get; init; }
+    public float? Exponent { get; init; }
+}
+
+/// <summary>
+///     One molarity-dependent speed factor of a linear reaction.
+/// </summary>
+internal sealed class ReactionSpeedFactorPayload
+{
+    public int? GasId { get; init; }
+    public float? LowBound { get; init; }
+    public float? HighBound { get; init; }
+    public float? LowFactor { get; init; }
+    public float? HighFactor { get; init; }
+    public bool? LowStrict { get; init; }
+    public bool? HighStrict { get; init; }
+}
+
+/// <summary>
+///     A gas reaction in a request or a result. `kind` is `standard` or `linear`. Standard reactions use
+///     the Arrhenius members and `exponents`. Linear reactions use the temperature members and `speedFactors`.
+/// </summary>
+internal sealed class ReactionPayload
+{
+    public string? Kind { get; init; }
+    public ReactionAmountPayload[]? Inputs { get; init; }
+    public ReactionAmountPayload[]? Outputs { get; init; }
+    public float? EnergyJPerMol { get; init; }
+    public bool? RequiresIgnition { get; init; }
+    public float? ArrheniusFactor { get; init; }
+    public float? ActivationEnergyJPerMol { get; init; }
+    public ReactionAmountPayload[]? Exponents { get; init; }
+    public float? LowTemperatureK { get; init; }
+    public float? HighTemperatureK { get; init; }
+    public float? LowSpeed { get; init; }
+    public float? HighSpeed { get; init; }
+    public bool? LowStrict { get; init; }
+    public bool? HighStrict { get; init; }
+    public ReactionSpeedFactorPayload[]? SpeedFactors { get; init; }
+
+    internal ReactionDefinition ToDefinition()
+    {
+        string kind = Kind ?? throw new HeadlessRequestException("missingProperty", "The 'reaction.kind' property is required.");
+        ReactionKind parsed;
+        if (kind.Equals("linear", StringComparison.OrdinalIgnoreCase))
+            parsed = ReactionKind.Linear;
+        else if (kind.Equals("standard", StringComparison.OrdinalIgnoreCase))
+            parsed = ReactionKind.Standard;
+        else
+            throw new HeadlessRequestException("invalidRequest", "reaction.kind must be standard or linear.");
+
+        return new ReactionDefinition
+        {
+            Kind = parsed,
+            Inputs = Amounts(Inputs, "reaction.inputs", false),
+            Outputs = Amounts(Outputs, "reaction.outputs", false),
+            EnergyBalance = EnergyJPerMol ?? 0f,
+            RequiresIgnition = RequiresIgnition ?? false,
+            ArrheniusFactor = ArrheniusFactor ?? 0f,
+            ActivationEnergy = ActivationEnergyJPerMol ?? 0f,
+            Exponents = Amounts(Exponents, "reaction.exponents", true),
+            LowTemperature = LowTemperatureK ?? 0f,
+            HighTemperature = HighTemperatureK ?? 0f,
+            LowSpeed = LowSpeed ?? 0f,
+            HighSpeed = HighSpeed ?? 0f,
+            LowStrict = LowStrict ?? false,
+            HighStrict = HighStrict ?? false,
+            SpeedFactors = (SpeedFactors ?? [])
+                .Select(static (factor, index) =>
+                {
+                    string at = $"reaction.speedFactors[{index}]";
+                    if (factor == null)
+                        throw new HeadlessRequestException("invalidRequest", $"{at} cannot be null.");
+
+                    return new ReactionSpeedFactor(
+                        Need(factor.GasId, at + ".gasId"),
+                        Need(factor.LowBound, at + ".lowBound"),
+                        Need(factor.HighBound, at + ".highBound"),
+                        Need(factor.LowFactor, at + ".lowFactor"),
+                        Need(factor.HighFactor, at + ".highFactor"),
+                        factor.LowStrict ?? false,
+                        factor.HighStrict ?? false);
+                })
+                .ToArray()
+        };
+    }
+
+    internal static ReactionPayload FromDefinition(ReactionDefinition definition)
+    {
+        bool linear = definition.Kind == ReactionKind.Linear;
+        return new ReactionPayload
+        {
+            Kind = linear ? "linear" : "standard",
+            Inputs = ToPayload(definition.Inputs, false),
+            Outputs = ToPayload(definition.Outputs, false),
+            EnergyJPerMol = definition.EnergyBalance,
+            RequiresIgnition = definition.RequiresIgnition,
+            ArrheniusFactor = linear ? null : definition.ArrheniusFactor,
+            ActivationEnergyJPerMol = linear ? null : definition.ActivationEnergy,
+            Exponents = linear ? null : ToPayload(definition.Exponents, true),
+            LowTemperatureK = linear ? definition.LowTemperature : null,
+            HighTemperatureK = linear ? definition.HighTemperature : null,
+            LowSpeed = linear ? definition.LowSpeed : null,
+            HighSpeed = linear ? definition.HighSpeed : null,
+            LowStrict = linear ? definition.LowStrict : null,
+            HighStrict = linear ? definition.HighStrict : null,
+            SpeedFactors = linear
+                ? definition.SpeedFactors
+                    .Select(static factor => new ReactionSpeedFactorPayload
+                    {
+                        GasId = factor.GasId,
+                        LowBound = factor.LowBound,
+                        HighBound = factor.HighBound,
+                        LowFactor = factor.LowFactor,
+                        HighFactor = factor.HighFactor,
+                        LowStrict = factor.LowStrict,
+                        HighStrict = factor.HighStrict
+                    })
+                    .ToArray()
+                : null
+        };
+    }
+
+    private static ReactionAmountPayload[] ToPayload(IReadOnlyList<ReactionGasAmount> amounts, bool exponent)
+    {
+        return amounts
+            .Select(amount => new ReactionAmountPayload
+            {
+                GasId = amount.GasId,
+                Moles = exponent ? null : amount.Value,
+                Exponent = exponent ? amount.Value : null
+            })
+            .ToArray();
+    }
+
+    private static ReactionGasAmount[] Amounts(ReactionAmountPayload[]? amounts, string property, bool exponent)
+    {
+        if (amounts == null)
+            return [];
+
+        var result = new ReactionGasAmount[amounts.Length];
+        for (int i = 0; i < amounts.Length; i++)
+        {
+            var amount = amounts[i] ?? throw new HeadlessRequestException(
+                "invalidRequest", $"{property} cannot contain null entries.");
+
+            string at = $"{property}[{i}]";
+            result[i] = new ReactionGasAmount(
+                Need(amount.GasId, at + ".gasId"),
+                exponent ? Need(amount.Exponent, at + ".exponent") : Need(amount.Moles, at + ".moles"));
+        }
+
+        return result;
+    }
+
+    private static T Need<T>(T? value, string property) where T : struct
+    {
+        return value ?? throw new HeadlessRequestException("missingProperty", $"The '{property}' property is required.");
+    }
 }
 
 /// <summary>

@@ -23,10 +23,13 @@ internal readonly record struct TreeNodeId(TreeNodeKind Kind, string Key)
     public static TreeNodeId Topology { get; } = new(TreeNodeKind.Topology, "topology");
     public static TreeNodeId Solvers { get; } = new(TreeNodeKind.Solvers, "solvers");
     public static TreeNodeId Gases { get; } = new(TreeNodeKind.Gases, "gases");
+    public static TreeNodeId Reactions { get; } = new(TreeNodeKind.Reactions, "reactions");
+    public static TreeNodeId Mixtures { get; } = new(TreeNodeKind.Mixtures, "mixtures");
     public static TreeNodeId AtmosConfiguration { get; } = new(TreeNodeKind.AtmosConfiguration, "atmos-config");
     public static TreeNodeId Timeline { get; } = new(TreeNodeKind.Timeline, "timeline");
     public static TreeNodeId Visualization { get; } = new(TreeNodeKind.Visualization, "visualization");
     public static TreeNodeId Views3D { get; } = new(TreeNodeKind.Views3D, "views-3d");
+    public static TreeNodeId MixtureView { get; } = new(TreeNodeKind.MixtureView, "mixture-view");
     public static TreeNodeId Slice2D { get; } = new(TreeNodeKind.Slice2D, "slice-2d");
 
     /// <summary>
@@ -76,6 +79,27 @@ internal readonly record struct TreeNodeId(TreeNodeKind Kind, string Key)
         return new TreeNodeId(TreeNodeKind.Gas, string.Create(CultureInfo.InvariantCulture, $"gas/{gasId}"));
     }
 
+    /// <summary>
+    ///     A gas reaction, keyed by its list position. After an edit changes the order or length of the list, the same
+    ///     ID can identify a different reaction or no reaction.
+    /// </summary>
+    public static TreeNodeId ForReaction(int reactionId)
+    {
+        return new TreeNodeId(
+            TreeNodeKind.Reaction,
+            string.Create(CultureInfo.InvariantCulture, $"reaction/{reactionId}"));
+    }
+
+    /// <summary>
+    ///     A standalone mixture, keyed by slot and generation. A mixture that reuses a released slot gets a new id.
+    /// </summary>
+    public static TreeNodeId ForMixture(GasMixtureId mixture)
+    {
+        return new TreeNodeId(
+            TreeNodeKind.Mixture,
+            string.Create(CultureInfo.InvariantCulture, $"mixture/{mixture.Slot}.{mixture.Generation}"));
+    }
+
     public static TreeNodeId ForBranch(int branchId)
     {
         return new TreeNodeId(TreeNodeKind.Branch, string.Create(CultureInfo.InvariantCulture, $"branch/{branchId}"));
@@ -115,6 +139,8 @@ internal readonly record struct TreeNodeId(TreeNodeKind Kind, string Key)
             case TreeNodeKind.Topology:
             case TreeNodeKind.Solvers:
             case TreeNodeKind.Gases:
+            case TreeNodeKind.Reactions:
+            case TreeNodeKind.Mixtures:
             case TreeNodeKind.AtmosConfiguration:
                 return World;
             case TreeNodeKind.Chunk:
@@ -128,10 +154,15 @@ internal readonly record struct TreeNodeId(TreeNodeKind Kind, string Key)
                 return Solvers;
             case TreeNodeKind.Gas:
                 return Gases;
+            case TreeNodeKind.Reaction:
+                return Reactions;
+            case TreeNodeKind.Mixture:
+                return Mixtures;
             case TreeNodeKind.Branch:
             case TreeNodeKind.Checkpoint:
                 return Timeline;
             case TreeNodeKind.Views3D:
+            case TreeNodeKind.MixtureView:
             case TreeNodeKind.Slice2D:
                 return Visualization;
             default:
@@ -174,6 +205,8 @@ internal sealed record TreeNode(TreeNodeId Id, TreeNodeId? Parent, string Label)
     public ExplicitLinkSetHandle? LinkSet { get; init; }
     public string? Stage { get; init; }
     public int? GasId { get; init; }
+    public int? ReactionId { get; init; }
+    public GasMixtureId? Mixture { get; init; }
     public int? BranchId { get; init; }
 
     /// <summary>

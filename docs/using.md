@@ -367,11 +367,19 @@ float moved = canister.TransferTo(voxel, moles: 0.5f); // the moles that actuall
 using GasMixture sample = voxel.RemoveRatio(0.1f);     // a new mixture, which you dispose
 ```
 
+Use `canister.SetMoles(amounts)` to set gas quantities in one operation, leaving the temperature and other gas
+quantities unchanged. If an entry is incorrect or a new total overflows, the mixture stays the same. During recording,
+the world records one mixture content operation if the call succeeds and the
+list has at least one entry.
+
 A handle belongs to one world and stops working when a restore drops its mixture. Save `canister.Id` with the entity
 that owns the canister. After a restore, a load, or a replay, call `world.TryGetGasMixture(id, out GasMixture? mixture)`
 to get a new handle. `world.GetGasMixtureIds()` lists every live mixture, so a loader can also find mixtures it has no
 id for. [Use standalone gas mixtures](deterministic_replay.md#use-standalone-gas-mixtures) covers what a recording
 holds.
+
+A standalone mixture uses one slot in a mixture page. `AtmosWorld.GasMixturePageSize` gives the number of slots in
+each page. `world.GasMixturePageCount` counts all allocated pages. The count includes pages with no mixtures.
 
 A mixture call waits for a running tick. A stage can call it on the tick thread, but not from a worker thread that the
 stage starts, or the call deadlocks. Inside a tick, `CreateGasMixture`, `Remove`, `RemoveRatio`, `RemoveVolume`, and
@@ -791,6 +799,11 @@ simulation.SetAtmosConfig(config);
 // A spark: 0.01 cubic metres at 1500 K, for the next gas-reactions pass.
 simulation.IgniteVoxel(chunk, voxel, temperature: 1500f, volume: 0.01f);
 ```
+
+Use `canister.Ignite(temperature: 1500f, volume: 0.01f)` to ignite a standalone mixture.
+If you add two or more sources before the next reaction pass, the mixture keeps the highest temperature and the
+largest volume. The stage clears the source when it processes the mixture. Call `Ignite` before each pass to model
+a continuous source.
 
 `IgniteVoxel` is an extension method. It wakes the chunk, and the source lasts one gas-reactions pass, so a torch
 calls it before every pass. The stage keeps each voxel's flame fraction and flame temperature in the `ReactionIgnition`
@@ -2368,6 +2381,52 @@ configuration, replay timeline, and branches) and runs every operation the viewe
 front end on the same session, so a script can do whatever a person does in the viewer (see
 [headless runner](headless_runner.md)). The session writes a log, which a front end streams through
 `WorkbenchLog.EntryWritten`.
+
+### Testing a reaction
+
+In **World > Reactions**, select a reaction equation. To change the reaction, open **Edit reaction**.
+If you change the reaction, select **Apply** or **Revert** before you start the test.
+To add a reaction, open **New reaction** or select **Add Reaction...** from the context menu for **Reactions**.
+Enter the reaction data. Then select **Add Reaction**.
+
+The world records each reaction edit as one configuration change. A reaction's ID is its position in the list,
+with linear reactions first. If you add a linear reaction or change a reaction's type, the IDs can change.
+
+A standalone mixture has its own volume, temperature, and gas composition. It occupies no grid voxels.
+
+1. Open **Test in Mixture...**.
+2. Select a mixture from the menu. For a new mixture, select **Create Mixture...**.
+3. If you selected **Create Mixture...**, select **Create Mixture** under **New mixture**. A new mixture starts empty.
+4. Set **Extent (mol)** in **Fill from reaction**. The viewer selects the reaction that you chose for the test.
+   **Target amounts** shows each input gas coefficient multiplied by the extent.
+5. Select **Set Reactants**. The viewer sets the target quantities in one operation.
+   The other gases and the temperature stay the same.
+6. If ignition is necessary, select **Ignite**. The viewer adds an ignition source for the next pass of the enabled
+   `gas-reactions` stage.
+7. Use **Step** or **Run** until the next `gas-reactions` pass. At the default tick rate of 960 Hz, the default
+   reaction interval is 48 ticks.
+8. Examine the mixture's temperature, pressure, and composition.
+
+The **Mixtures** viewport shows each mixture page as a virtual chunk with 16 rows of 16 slots in numerical order.
+Adjacent slots do not connect mixtures. **Inspect Mixture** shows the selected mixture as a square, alongside its
+thermal energy, heat capacity, mass, density, and each gas's partial pressure. At widths below 465 pixels the data
+appears below the square. **Show in Chunk** shows the selected slot in its virtual chunk.
+
+**Total concentration** shows the total quantity of gas in mol/m³. If you select a gas concentration field, the
+readout also shows the concentration of that gas in mol/m³.
+
+**Clear Gas...** removes all gas from the mixture and keeps its volume and temperature. **Release Mixture...**
+removes the mixture and its connections. Each command opens a confirmation dialog. The timeline records each edit.
+A timeline seek to a position before an edit shows the mixture before that edit. Before you remove a gas from
+the registry, release all standalone mixtures.
+
+To test a reaction in a room, use **Paint Gas** to fill voxels with the input gases. Then use **Ignite** on one voxel.
+A flame in a room can ignite gas in adjacent voxels.
+
+The headless runner has the same operations. Refer to "Mixtures and reactions" in [headless runner](headless_runner.md).
+The script
+[`examples/headless/mixture-combustion.jsonl`](../examples/headless/mixture-combustion.jsonl) starts a hydrogen fire in
+a mixture.
 
 ### Running a session off the UI thread
 

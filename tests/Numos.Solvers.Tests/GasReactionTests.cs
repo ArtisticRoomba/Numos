@@ -2,6 +2,7 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
+using Numos.Maths;
 using Numos.Solvers.GasReactions;
 using Numos.Solvers.Transport;
 
@@ -9,6 +10,143 @@ namespace Numos.Solvers.Tests;
 
 public class GasReactionTests
 {
+    private static AtmosConfig CreateStaleChannelConfig(bool withInert, float minimumFlameSpeed = 0.01f)
+    {
+        var fuel = new GasProperties { Name = "Fuel" };
+        var product = new GasProperties { Name = "Product" };
+        var burn = new LinearGasReaction(
+            new Dictionary<GasProperties, float> { [fuel] = 1f },
+            new Dictionary<GasProperties, float> { [product] = 1f },
+            20_000f, 800f, 2000f, 1f, 4f, true, false, new HashSet<LinearGasReaction.LinearSpeedFactor>(),
+            requiresIgnition: true);
+        var config = new AtmosConfig
+        {
+            GasRegistry = [fuel, product],
+            SolverConfigurations = [new GasReactionConfig([burn]) { MinimumFlameSpeed = minimumFlameSpeed }]
+        };
+        if (withInert)
+            config.GasRegistry.Add(new GasProperties { Name = "Inert" });
+        return config;
+    }
+
+    [TestCase(1)]
+    [TestCase(int.MaxValue)]
+    public void RemovedGasSkipsOnlyTheVoxelThatHoldsIt(int awakeChunkCount)
+    {
+        using var harness = new SingleChunkHarness(CreateStaleChannelConfig(true), 2, 1, 1);
+        harness.Seed([2, 0], (voxel, gas) => gas == 1 ? 10f : voxel, _ => 293f);
+        harness.World.SetAtmosConfig(CreateStaleChannelConfig(false));
+        harness.Simulation.IgniteVoxel(harness.Chunk, 0, 1500f, 0.1f);
+        harness.Simulation.IgniteVoxel(harness.Chunk, 1, 1500f, 0.1f);
+        var before = harness.Capture();
+        harness.Run((context, chunk) =>
+        {
+            float[] feedback = [0f];
+            new ReactionSolver().ProcessChunk(chunk, ReactionTables.Create(context.Config), 0.05f, feedback, awakeChunkCount);
+            Assert.That(feedback[0], Is.Positive);
+            Assert.That(chunk.Get(ReactionIgnition.Fields.SourceTemperature)[1], Is.EqualTo(1500f));
+            Assert.That(chunk.Get(ReactionIgnition.Fields.SourceVolume)[1], Is.EqualTo(0.1f));
+            Assert.That(chunk.Get(ReactionIgnition.Fields.Percent)[1], Is.Zero);
+        });
+
+        var after = harness.Capture();
+        Assert.That(after.ChannelGasIds, Is.EqualTo(new[] { 2, 0, 1 }));
+        Assert.That(after.Moles[2][0], Is.Positive);
+        Assert.That(after.Moles[2][1], Is.Zero);
+        Assert.That(after.Moles[0][1], Is.EqualTo(before.Moles[0][1]));
+        Assert.That(after.Moles[1][1], Is.EqualTo(before.Moles[1][1]));
+        Assert.That(after.Temperature[1], Is.EqualTo(before.Temperature[1]));
+        Assert.That(after.Pressure[1], Is.EqualTo(before.Pressure[1]));
+        Assert.That(after.HeatCapacity[1], Is.EqualTo(before.HeatCapacity[1]));
+    }
+
+    [Test]
+    public void OnlyDonorsWithoutRemovedGasSeedNeighbors(
+        [Values] bool acrossChunks, [Values] bool distantFire, [Values] bool holdsRemovedGas)
+    {
+        using var world = new AtmosWorld(CreateStaleChannelConfig(true, 0f), NumosLayouts.Euler, 20);
+        foreach (var step in world.Solvers.Steps)
+            world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.GasReactions);
+
+        var simulation = world.CreateSimulation(5, 1, 1);
+        var donor = simulation.CreateAndRegisterChunk(default);
+        var receiver = acrossChunks ? simulation.CreateAndRegisterChunk(new Int3(1, 0, 0)) : donor;
+        ushort donorVoxel = acrossChunks ? (ushort)4 : (ushort)0;
+        ushort receiverVoxel = acrossChunks ? (ushort)0 : (ushort)1;
+        simulation.SetChunkClassification(donor, new VoxelClassification(0));
+        if (acrossChunks)
+            simulation.SetChunkClassification(receiver, new VoxelClassification(0));
+        simulation.AddGasToVoxel(donor, donorVoxel, "Fuel", 10f, 1500f);
+        simulation.AddGasToVoxel(donor, holdsRemovedGas ? donorVoxel : (ushort)2, "Inert", 2f, 1500f);
+        simulation.AddGasToVoxel(receiver, receiverVoxel, "Fuel", 10f, 293f);
+        simulation.SetVoxelBlockedFaces(donor, donorVoxel, VoxelFaces.PosX);
+        simulation.IgniteVoxel(donor, donorVoxel, 1500f, 1f);
+        if (distantFire)
+        {
+            simulation.AddGasToVoxel(receiver, 4, "Fuel", 10f, 1500f);
+            simulation.IgniteVoxel(receiver, 4, 1500f, 1f);
+        }
+
+        world.Tick();
+        Assert.That(simulation.TryGetChunkField(donor, ReactionIgnition.Fields.Percent, out var donorPercents), Is.True);
+        Assert.That(donorPercents[donorVoxel], Is.EqualTo(1f));
+        Assert.That(simulation.TryGetChunkField(receiver, ReactionIgnition.Fields.Percent, out var receiverPercents), Is.True);
+        Assert.That(receiverPercents[receiverVoxel], Is.Zero);
+
+        simulation.SetVoxelBlockedFaces(donor, donorVoxel, VoxelFaces.None);
+        world.SetAtmosConfig(CreateStaleChannelConfig(false, 0f));
+        world.Tick();
+
+        Assert.That(simulation.TryGetChunkField(receiver, ReactionIgnition.Fields.Percent, out receiverPercents), Is.True);
+        Assert.That(receiverPercents[receiverVoxel], Is.EqualTo(holdsRemovedGas ? 0f : new GasReactionConfig().TransferSeedFraction));
+    }
+
+    [TestCase(true, false)]
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    public void MixtureReactsAndReplaysOnPageWithRemovedGas(bool releaseHolder, bool keepInertGas)
+    {
+        var full = CreateStaleChannelConfig(true);
+        using var world = new AtmosWorld(full, NumosLayouts.Euler, 20);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        var holder = world.CreateGasMixture(1f, 293f);
+        holder.SetMoles("Inert", 2f);
+        if (releaseHolder)
+            holder.Dispose();
+        else
+        {
+            if (!keepInertGas)
+                holder.SetMoles("Inert", 0f);
+            holder.SetMoles("Fuel", 10f);
+            holder.Ignite(1500f, 0.1f);
+        }
+
+        world.SetAtmosConfig(CreateStaleChannelConfig(false));
+        using var tank = world.CreateGasMixture(1f, 293f);
+        tank.SetMoles("Fuel", 10f);
+        tank.Ignite(1500f, 0.1f);
+        world.Tick();
+        Assert.That(tank.GetMoles("Product"), Is.Positive);
+        if (!releaseHolder)
+        {
+            if (keepInertGas)
+                Assert.That(holder.GetMoles("Fuel"), Is.EqualTo(10f));
+            else
+                Assert.That(holder.GetMoles("Product"), Is.EqualTo(tank.GetMoles("Product")));
+            world.SetAtmosConfig(full);
+            world.Tick();
+            Assert.That(holder.GetMoles("Product"), Is.Positive);
+            holder.Dispose();
+        }
+
+        var recording = world.StopRecording();
+        var expected = world.ComputeStateHash();
+        using var replica = new AtmosWorld(full, NumosLayouts.Euler, 20);
+        replica.ReplayTo(start, recording.Operations, recording.Head);
+        Assert.That(replica.ComputeStateHash(), Is.EqualTo(expected));
+    }
+
     /// <summary>
     ///     Adds gas at a temperature to voxels 0 to <paramref name="voxelCount" /> - 1 through one writer, as gas that
     ///     arrives from outside.
