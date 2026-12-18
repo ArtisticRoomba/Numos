@@ -464,6 +464,105 @@ public sealed class WorkbenchHostTests
     }
 
     [Test]
+    public void Frames_CarryTheReactionsAndRebuildThemOnConfigChanges()
+    {
+        using var host = new WorkbenchHost(CreateSession());
+        using var empty = new WorkbenchHost(new WorkbenchSession());
+        var first = NextFrame(host);
+        var second = NextFrame(host);
+        Call(host, static s =>
+        {
+            s.RemoveReaction(0);
+            return 0;
+        });
+        var afterRemove = NextFrame(host);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(empty.Frame.Reactions, Is.Empty);
+            Assert.That(first.Reactions, Has.Count.EqualTo(1));
+            Assert.That(first.Reactions[0].Kind, Is.EqualTo(ReactionKind.Standard));
+            Assert.That(second.Reactions, Is.SameAs(first.Reactions));
+            Assert.That(afterRemove.Reactions, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void PausedMixturePressureUsesTheAppliedTemperatureFallback()
+    {
+        using var host = new WorkbenchHost(CreateSession());
+        Call(host, static s =>
+        {
+            var id = s.CreateMixture(1f, 0f);
+            s.SetMixtureGas(id, 0, 1f);
+            return id;
+        });
+        var before = NextFrame(host);
+        Call(host, static s =>
+        {
+            s.ApplyConfigChange(c => c.DefaultTemperatureFallback = 600f);
+            return 0;
+        });
+        var after = NextFrame(host);
+
+        Assert.That(after.TickCount, Is.EqualTo(before.TickCount));
+        Assert.That(after.Mixtures[0].Pressure, Is.EqualTo(600f * AtmosPhysicalConstants.MolarGasConstant));
+        Assert.That(after.Mixtures[0].Pressure, Is.GreaterThan(before.Mixtures[0].Pressure));
+    }
+
+    [Test]
+    public void Frames_CarryTheMixturesAndReuseThemWhilePaused()
+    {
+        using var host = new WorkbenchHost(CreateSession());
+        using var empty = new WorkbenchHost(new WorkbenchSession());
+        Call(host, static s => s.AddChunk(default, 1));
+        var before = NextFrame(host);
+
+        var id = Call(host, static s =>
+        {
+            var created = s.CreateMixture(1f);
+            s.FillMixtureFromReaction(created, 0, 10f);
+            return created;
+        });
+
+        var created = NextFrame(host);
+        var paused = NextFrame(host);
+        Call(host, s =>
+        {
+            s.IgniteMixture(id, 1500f, 0.01f);
+            return 0;
+        });
+
+        var ignited = NextFrame(host);
+        StepAndWait(host, 20);
+        var ticked = NextFrame(host);
+        Call(host, s =>
+        {
+            s.ReleaseMixture(id);
+            return 0;
+        });
+
+        var released = NextFrame(host);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(empty.Frame.Mixtures, Is.Empty);
+            Assert.That(empty.Frame.MixturePageCount, Is.Zero);
+            Assert.That(created.MixturePageSize, Is.EqualTo(AtmosWorld.GasMixturePageSize));
+            Assert.That(created.MixturePageCount, Is.EqualTo(1));
+            Assert.That(released.MixturePageCount, Is.EqualTo(1));
+            Assert.That(before.Mixtures, Is.Empty);
+            Assert.That(created.Mixtures.Select(static mixture => mixture.Id), Is.EqualTo(new[] { id }));
+            Assert.That(created.Mixtures[0].TotalMoles, Is.EqualTo(30f));
+            Assert.That(paused.Mixtures, Is.SameAs(created.Mixtures));
+            Assert.That(ignited.Mixtures, Is.Not.SameAs(paused.Mixtures));
+            Assert.That(ticked.Mixtures, Is.Not.SameAs(ignited.Mixtures));
+            Assert.That(ticked.Mixtures[0].Temperature, Is.GreaterThan(created.Mixtures[0].Temperature));
+            Assert.That(released.Mixtures, Is.Empty);
+        });
+    }
+
+    [Test]
     public void SeekLatest_KeepsOnlyTheNewestTarget()
     {
         using var host = new WorkbenchHost(CreateSession());

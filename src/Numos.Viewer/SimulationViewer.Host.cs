@@ -100,6 +100,9 @@ public partial class SimulationViewer
         }
 
         _document.ConfigDraft.Sync(frame.ConfigSnapshot, frame.DefinitionRevision);
+        _document.SyncReactionDefinitions(frame.Reactions, frame.Gases);
+        if (_document.FinishReactionEdit(frame.DefinitionRevision, frame.Reactions, frame.Timeline?.SelectedBranchId) is { } reactionId)
+            SelectTreeNode(TreeNodeId.ForReaction(reactionId), frame.Sequence);
 
         if (completed > 0)
         {
@@ -266,6 +269,7 @@ public partial class SimulationViewer
     /// </summary>
     private static string DescribeFailure(Exception exception)
     {
-        return exception is AggregateException { InnerException: { } inner } ? inner.Message : exception.Message;
+        var cause = exception is AggregateException { InnerException: { } inner } ? inner : exception;
+        return cause is ReactionChangedException ? Locale.GetString("reaction-edit-stale") : cause.Message;
     }
 }

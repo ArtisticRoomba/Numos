@@ -16,7 +16,7 @@ gas-components = Components
 gas-components-none = No components.
 gas-component-add = Add Component
 gas-component-remove = Remove Component
-gas-removal-tooltip = Removable only while no chunk holds this gas or a gas added after it.
+gas-removal-tooltip = A standalone mixture, a reaction using this gas, or a chunk holding this or a later gas ID prevents removal.
 gas-details = { $name }
     Liquid ID: { $liquid-id }
     Molar mass: { $molar-mass }
@@ -40,7 +40,7 @@ message-project-remove-gas = Removed gas { $name }.
 message-project-inject-gas-not-selected = No gas selected for injection.
 message-project-inject-gas = Injected { $moles } mol of { $name } at ({ $pos }).
 message-project-inject-gas-failed = Could not inject gas: { $message }
-message-project-ignite-source-success = Ignited voxel ({ $pos }) of chunk { $chunk } at { $temperature } K.
+message-project-ignite-source-success = Queued ignition at { $temperature } K for voxel ({ $pos }) of chunk { $chunk }.
 
 simulation-new-gas-name = New Gas
 message-gas-component-set = { $gas }: { $field } set to { $value }.

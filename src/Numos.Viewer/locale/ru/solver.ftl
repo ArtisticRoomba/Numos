@@ -5,6 +5,7 @@ solver-interval-tooltip = Тиков между запусками этого э
 host-stage-removal-unavailable = Этот этап зарегистрировал хост, поэтому просмотрщик не может его убрать.
 select-stage-description-settings = Выберите этап чтобы увидеть его описание и настройки.
 every-stage-in-pipeline = Каждый встроенный этап в этой последовательности.
+solver-edit-reactions = Изменить реакции
 add-stage-placeholder = Добавить этап...
 transport = Транспорт:
 layout-euler = Эйлер

@@ -1,0 +1,10 @@
+{"protocolVersion":3,"id":"create","op":"createProject","name":"Mixture combustion","includeDefaultGases":true,"chunkDimensions":{"x":1,"y":1,"z":1}}
+{"protocolVersion":3,"id":"reactions","op":"listReactions"}
+{"protocolVersion":3,"id":"mixture","op":"createMixture","volumeM3":1,"temperatureK":300}
+{"protocolVersion":3,"id":"fill","op":"fillMixtureFromReaction","mixture":{"slot":0,"generation":1},"reactionId":0,"extent":10}
+{"protocolVersion":3,"id":"before","op":"listMixtures"}
+{"protocolVersion":3,"id":"ignite","op":"igniteMixture","mixture":{"slot":0,"generation":1},"temperatureK":1500,"volumeM3":0.01}
+{"protocolVersion":3,"id":"burn","op":"tick","seconds":1}
+{"protocolVersion":3,"id":"after","op":"listMixtures"}
+{"protocolVersion":3,"id":"release","op":"releaseMixture","mixture":{"slot":0,"generation":1}}
+{"protocolVersion":3,"id":"exit","op":"exit"}

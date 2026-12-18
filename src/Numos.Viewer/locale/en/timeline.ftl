@@ -94,3 +94,11 @@ replay-branch-history-tooltip = { $name }
     Head tick { $headTick }
 replay-selected-branch-tooltip = Selected branch
 replay-inspect-branch-tooltip = Click to inspect this tick
+
+# Standalone gas mixture operations.
+
+timeline-create-mixture = Create mixture { $number }: { $volume }, { $temperature }
+timeline-release-mixture = Release mixture { $number }
+timeline-set-mixture-volume = Set mixture { $number } volume to { $volume }
+timeline-set-mixture = Set mixture { $number } to { $amount } at { $temperature }
+timeline-write-mixture-field = Set mixture field { $field }

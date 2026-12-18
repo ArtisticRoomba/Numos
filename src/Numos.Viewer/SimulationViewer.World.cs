@@ -410,6 +410,7 @@ public partial class SimulationViewer
         DrawRemoveSimulationModal();
         DrawRemoveTopologyModal();
         DrawRemoveChunkModal();
+        DrawReactionConfirmation();
         DrawResetConfigurationModal();
     }
 

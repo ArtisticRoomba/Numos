@@ -1,0 +1,13 @@
+mixture-viewport-title = Mixtures
+mixture-grid-legend = Simulation grid
+mixture-show-chunks = Show Mixture Chunks
+mixture-inspect = Inspect Mixture
+mixture-show-in-chunk = Show in Chunk
+mixture-chunks = Virtual chunks
+mixture-chunk = Chunk { $page }
+mixture-counts = { $live } live, { $free } free
+mixture-no-selection = No mixture selected.
+mixture-unavailable = Mixture unavailable at this tick.
+mixture-free-slot = Free slot
+mixture-previous = Previous mixture
+mixture-next = Next mixture

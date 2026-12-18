@@ -1,7 +1,10 @@
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using JetBrains.Annotations;
 using Numos.CoreSim;
+using Numos.CoreSim.Replay;
+using Numos.CoreSim.Solvers.Pipeline;
 
 namespace Numos.API;
 
@@ -48,6 +51,24 @@ public sealed partial class AtmosWorld
     private AtmosConfigSnapshot MixtureConfig => Volatile.Read(ref _config);
 
     /// <summary>
+    ///     Returns the number of slots in each mixture page.
+    /// </summary>
+    public static int GasMixturePageSize => AtmosGasMixturePool.PageSize;
+
+    /// <summary>
+    ///     Returns the number of allocated mixture pages. The count includes pages with no mixtures.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
+    public int GasMixturePageCount
+    {
+        get
+        {
+            using var locks = EnterMixtureLocks(null, null, true);
+            return GasMixtures.PageCount;
+        }
+    }
+
+    /// <summary>
     ///     Makes an empty standalone gas mixture.
     /// </summary>
     /// <param name="volume">Container volume in cubic metres (m³).</param>
@@ -90,7 +111,7 @@ public sealed partial class AtmosWorld
     [PublicAPI]
     public bool TryGetGasMixture(GasMixtureId id, [NotNullWhen(true)] out GasMixture? mixture)
     {
-        // Takes the pool gate like an allocation does, but allocates nothing.
+        // The lookup holds the pool gate across the liveness check and handle construction.
         using var locks = EnterMixtureLocks(null, null, true);
         mixture = GasMixtures.IsLive(id.Slot, id.Generation) ? new GasMixture(this, id.Slot, id.Generation) : null;
         return mixture != null;
@@ -272,6 +293,37 @@ public sealed partial class AtmosWorld
         };
     }
 
+    internal void RaiseMixtureFieldValues(GasMixture mixture, ReadOnlySpan<(ChunkField<float> Field, float Minimum)> minimums)
+    {
+        using var locks = EnterMixtureLocks(mixture);
+        var (page, cell) = GasMixtures.Resolve(mixture.Slot, mixture.Generation);
+        foreach (var (field, minimum) in minimums)
+        {
+            ArgumentNullException.ThrowIfNull(field);
+            if (!field.Rollback || field.Length != null)
+                throw new ArgumentException($"'{field.Key}' must be a per-voxel rollback field.", nameof(minimums));
+
+            if (float.IsNaN(minimum))
+                throw new ArgumentOutOfRangeException(nameof(minimums), "A minimum cannot be NaN.");
+        }
+
+        var address = AtmosCellRef.ForGasMixtureSlot(mixture.Slot, mixture.Generation);
+        bool record = ShouldRecordMixtureOperation();
+        foreach (var (field, minimum) in minimums)
+        {
+            float[] values = page.GetOrCreateField(field.Descriptor);
+            float value = float.MaxNumber(values[cell], minimum);
+            values[cell] = value;
+            page.MarkChanged();
+            if (record)
+            {
+                var write = new WriteChunkFieldOperation(
+                    address.Chunk.Position, field.Key, sizeof(float), cell, field.Descriptor.Encode([value]));
+                RecordWorldOperation(new AtmosWorldSimulationOperation(address.Simulation, write));
+            }
+        }
+    }
+
     internal void SetMixtureVolume(GasMixture mixture, float volume)
     {
         ValidateVolume(volume);
@@ -303,6 +355,14 @@ public sealed partial class AtmosWorld
         }
 
         throw CreateUnsupportedMixtureException(nameof(mixture));
+    }
+
+    internal void SetMixtureMoles(GasMixture mixture, ReadOnlySpan<AtmosGasAmount> amounts)
+    {
+        using var locks = EnterMixtureLocks(mixture);
+        GasMixtures.SetMoles(mixture.Slot, mixture.Generation, amounts);
+        if (!amounts.IsEmpty)
+            RecordPooledContent(mixture);
     }
 
     internal void SetMixtureMoles(IInternalGasMixture mixture, int gasId, float moles)
@@ -515,6 +575,24 @@ public sealed partial class AtmosWorld
     internal void Apply(SetGasMixtureVolumeOperation volume)
     {
         GasMixtures.SetVolume(volume.Slot, volume.Generation, volume.Volume);
+    }
+
+    private void ApplyMixtureFieldWrite(AtmosSimulationId pool, WriteChunkFieldOperation write)
+    {
+        if (write.Start is < 0 or > ushort.MaxValue || write.ElementSize != sizeof(float) || write.Values.Length != sizeof(float))
+            throw new InvalidDataException("A mixture field write must hold one float for a single pool cell.");
+
+        var address = new AtmosCellRef(pool, new AtmosChunkHandle(write.Position), (ushort)write.Start);
+        if (!address.TryGetGasMixtureSlot(out int slot, out uint generation))
+            throw new InvalidDataException("A mixture field write targets an invalid pool address.");
+
+        if (!ChunkFieldRegistry.TryGet(write.Key, out var field) || field is not ChunkFieldDescriptor<float> descriptor ||
+            !descriptor.CaptureForRollback || descriptor.FixedLength != null)
+            throw new InvalidDataException($"'{write.Key}' is not a per-voxel float rollback field.");
+
+        var (page, cell) = GasMixtures.Resolve(slot, generation);
+        page.GetOrCreateField(descriptor)[cell] = BinaryPrimitives.ReadSingleLittleEndian(write.Values.Span);
+        page.MarkChanged();
     }
 
     internal void Apply(SetGasMixtureOperation content)

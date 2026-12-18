@@ -90,6 +90,32 @@ internal sealed class CommandResult
     public StateMemberInfo[]? ConfigMembers { get; init; }
     public SolverConfigInfo[]? SolverConfigs { get; init; }
     public ComponentInfo[]? GasComponentTypes { get; init; }
+    public MixtureHandleInfo? Mixture { get; init; }
+    public MixtureInfo[]? Mixtures { get; init; }
+    public int? ReactionId { get; init; }
+    public ReactionPayload[]? Reactions { get; init; }
+}
+
+internal sealed class MixtureHandleInfo
+{
+    public required int Slot { get; init; }
+    public required uint Generation { get; init; }
+}
+
+internal sealed class MixtureInfo
+{
+    public required MixtureHandleInfo Mixture { get; init; }
+    public required float VolumeM3 { get; init; }
+    public required float TemperatureK { get; init; }
+    public required float PressurePa { get; init; }
+    public required float TotalMoles { get; init; }
+    public required MixtureGasInfo[] Gases { get; init; }
+}
+
+internal sealed class MixtureGasInfo
+{
+    public required int GasId { get; init; }
+    public required float Moles { get; init; }
 }
 
 /// <summary>

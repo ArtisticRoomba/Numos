@@ -154,6 +154,16 @@ internal static class GasMixtureCells
                 config.GetMolarHeatCapacityAtConstantVolume(overrideGasId));
         }
 
+        return FinishTotals(config, pressurePerMoleKelvin, temperature, totalMoles, totalHeatCapacity);
+    }
+
+    internal static GasMixtureCellTotals FinishTotals(
+        AtmosConfigSnapshot config,
+        PascalPerMoleKelvin pressurePerMoleKelvin,
+        Kelvin temperature,
+        Mole totalMoles,
+        JoulePerKelvin totalHeatCapacity)
+    {
         if (!float.IsFinite(totalMoles))
             throw new InvalidOperationException("The mixture's total moles exceed the supported range.");
 

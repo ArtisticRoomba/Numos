@@ -11,7 +11,7 @@ namespace Numos.API;
 public enum AtmosWorldOperationCode : ushort
 {
     /// <summary>
-    ///     Applies an existing simulation mutation to one stable simulation registration.
+    ///     Identifies a grid operation on a simulation or a field write to a mixture pool cell.
     /// </summary>
     SimulationOperation = 1,
 
@@ -115,10 +115,13 @@ public abstract record AtmosWorldOperation
 }
 
 /// <summary>
-///     Qualifies a grid operation with the simulation it applies to.
+///     Identifies the simulation for a grid operation or the pool for a mixture field write.
 /// </summary>
-/// <param name="Simulation">The exact simulation registration that receives the operation.</param>
-/// <param name="Operation">The immutable grid operation payload.</param>
+/// <param name="Simulation">
+///     The identifier of the simulation or the mixture pool. For the pool, the identifier also gives the slot
+///     generation.
+/// </param>
+/// <param name="Operation">The immutable payload of the grid operation or mixture field write.</param>
 public sealed record AtmosWorldSimulationOperation(
     AtmosSimulationId Simulation,
     AtmosOperation Operation) : AtmosWorldOperation

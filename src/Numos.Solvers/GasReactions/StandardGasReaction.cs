@@ -59,13 +59,13 @@ public readonly partial record struct StandardGasReaction
     ///     Moles of each reactant consumed per reaction.
     /// </summary>
     [NumosSerialize]
-    private FrozenDictionary<GasProperties, Mole> Input { get; }
+    public FrozenDictionary<GasProperties, Mole> Input { get; }
 
     /// <summary>
     ///     Moles of each product produced per reaction.
     /// </summary>
     [NumosSerialize]
-    private FrozenDictionary<GasProperties, Mole> Output { get; }
+    public FrozenDictionary<GasProperties, Mole> Output { get; }
 
     /// <summary>
     ///     Joules released (positive) or absorbed (negative) per mole of reaction.
@@ -75,13 +75,13 @@ public readonly partial record struct StandardGasReaction
     ///     per mole of oxygen consumed.
     /// </remarks>
     [NumosSerialize]
-    internal JoulePerMole EnergyBalance { get; }
+    public JoulePerMole EnergyBalance { get; }
 
     /// <summary>
     ///     Arrhenius pre-exponential factor. Its units depend on the rate law's overall order.
     /// </summary>
     [NumosSerialize]
-    private float ArrheniusFactor { get; }
+    public float ArrheniusFactor { get; }
 
     /// <summary>
     ///     Molar activation energy, in J/mol. The Arrhenius exponent divides it by
@@ -90,14 +90,14 @@ public readonly partial record struct StandardGasReaction
     ///     <see cref="UnitConversions.FromKilojoulePerMole" />.
     /// </summary>
     [NumosSerialize]
-    private JoulePerMole ActivationEnergy { get; }
+    public JoulePerMole ActivationEnergy { get; }
 
     /// <summary>
     ///     The exponents of the rate equation:
     ///     k * Gas_1^{a} * Gas_2 ^ {b}...
     /// </summary>
     [NumosSerialize]
-    private FrozenDictionary<GasProperties, float> SpeedFactors { get; }
+    public FrozenDictionary<GasProperties, float> SpeedFactors { get; }
 
     /// <summary>
     ///     The entries of <see cref="Input" />, sorted by <see cref="GasReactionData.SortByName{TValue}" />.
@@ -118,7 +118,7 @@ public readonly partial record struct StandardGasReaction
     ///     <see langword="true" /> if the reaction uses the ignition system.
     /// </summary>
     [NumosSerialize]
-    internal bool RequiresIgnition { get; }
+    public bool RequiresIgnition { get; }
 
     /// <summary>
     ///     Calculates the rate constant at a temperature using the original Arrhenius equation.

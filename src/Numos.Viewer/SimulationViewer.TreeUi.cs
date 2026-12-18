@@ -11,8 +11,8 @@ namespace Numos.Viewer;
 public partial class SimulationViewer
 {
     /// <summary>
-    ///     Child lists longer than this go through a list clipper. Only leaf lists (chunks and checkpoints) are clipped,
-    ///     because the clipper needs rows of one height.
+    ///     The viewer uses a list clipper for leaf lists with more children than this limit.
+    ///     The rows must have the same height for the clipper to operate.
     /// </summary>
     private const int TreeClipThreshold = 64;
 
@@ -56,6 +56,7 @@ public partial class SimulationViewer
         if (selection.Select(id, _document.Tree, pendingThroughSequence))
         {
             _document.FocusForm = PropertiesForm.None;
+            _document.TestReaction = null;
             RequestNextFrame();
         }
 
@@ -168,7 +169,8 @@ public partial class SimulationViewer
 
     private unsafe void DrawTreeChildren(IReadOnlyList<TreeNode> children, bool reveal)
     {
-        bool leaves = children[0].Id.Kind is TreeNodeKind.Chunk or TreeNodeKind.Checkpoint;
+        bool leaves = children[0].Id.Kind is TreeNodeKind.Chunk or TreeNodeKind.Checkpoint or
+            TreeNodeKind.Reaction or TreeNodeKind.Mixture;
         if (children.Count <= TreeClipThreshold || !leaves)
         {
             foreach (var child in children)
@@ -244,6 +246,19 @@ public partial class SimulationViewer
     {
         var info = TreeNodeKinds.Info[node.Id.Kind];
         string text = $"{info.Icon} {node.Label}";
+        if (node.ReactionId is { } reactionId)
+        {
+            string label = $"{info.Icon} {FormatReactionId(reactionId)}  {node.Label}";
+            bool clipped = ImGui.CalcTextSize(label).X > ImGui.GetContentRegionAvail().X;
+            ImGui.PushTextWrapPos(-1f);
+            ImGui.TextUnformatted(label);
+            ImGui.PopTextWrapPos();
+            if (clipped)
+                ImGuiExtensions.ItemTooltip(node.Label);
+
+            return;
+        }
+
         if (node.IsMuted)
             TextMuted(text);
         else
@@ -347,6 +362,28 @@ public partial class SimulationViewer
                     RemoveGasNode(gasId);
 
                 break;
+            case TreeNodeKind.Reactions:
+                if (ImGui.MenuItem(Locale.GetString("tree-menu-add-reaction"), null, false, !blocked))
+                    FocusPropertiesForm(node.Id, PropertiesForm.NewReaction);
+
+                break;
+            case TreeNodeKind.Reaction:
+                if (ImGui.MenuItem(Locale.GetString("reaction-remove") + "...", null, false, !blocked) &&
+                    node.ReactionId is { } reactionId)
+                    RequestRemoveReaction(reactionId);
+
+                break;
+            case TreeNodeKind.Mixtures:
+                if (ImGui.MenuItem(Locale.GetString("mixture-show-chunks")))
+                    OpenMixtureViewport(false);
+
+                if (ImGui.MenuItem(Locale.GetString("tree-menu-add-mixture"), null, false, !blocked))
+                    FocusPropertiesForm(node.Id, PropertiesForm.NewMixture);
+
+                break;
+            case TreeNodeKind.Mixture:
+                DrawMixtureContextMenu(node, blocked);
+                break;
             case TreeNodeKind.AtmosConfiguration:
                 if (ImGui.MenuItem(Locale.GetString("common-reset-to-defaults") + "...", null, false, !blocked))
                     RequestResetConfiguration();
@@ -382,6 +419,11 @@ public partial class SimulationViewer
             case TreeNodeKind.Visualization:
             case TreeNodeKind.Views3D:
                 TextMuted(Locale.GetString("tree-menu-no-actions"));
+                break;
+            case TreeNodeKind.MixtureView:
+                if (ImGui.MenuItem(Locale.GetString("mixture-show-chunks")))
+                    OpenMixtureViewport(false);
+
                 break;
             case TreeNodeKind.Slice2D:
                 ImGui.MenuItem(Locale.GetString("show-slice-viewport"), null, ref _showSliceViewport);
@@ -445,6 +487,36 @@ public partial class SimulationViewer
 
         if (ImGui.MenuItem(Locale.GetString("remove-connection-ellipsis"), null, false, !blocked && !pendingRemoval))
             RequestRemoveLinkSet(handle);
+    }
+
+    /// <summary>
+    ///     Ignite uses the values of the Ignite group in the mixture's Properties.
+    /// </summary>
+    private void DrawMixtureContextMenu(TreeNode node, bool blocked)
+    {
+        if (node.Mixture is not { } id)
+            return;
+
+        if (ImGui.MenuItem(Locale.GetString("mixture-inspect")))
+            OpenMixtureViewport(true);
+
+        ImGui.Separator();
+        var draft = _document.Mixture;
+        if (ImGui.MenuItem(Locale.GetString("mixture-ignite"), null, false, !blocked && draft.ValidateIgnition() == null))
+            IgniteProjectMixture(id, draft.IgnitionTemperature, draft.IgnitionVolume);
+
+        ImGuiExtensions.ItemTooltip(
+            Locale.GetString(
+                "tree-menu-ignite-mixture-tooltip",
+                ("temperature", QuantityFormat.Temperature(draft.IgnitionTemperature)),
+                ("volume", QuantityFormat.Format(draft.IgnitionVolume, "m³", 3))));
+
+        bool canClear = !blocked && FindMixture(id) is { TotalMoles: > 0f };
+        if (ImGui.MenuItem(Locale.GetString("common-clear-gas") + "...", null, false, canClear))
+            RequestClearMixture(id);
+
+        if (ImGui.MenuItem(Locale.GetString("mixture-release") + "...", null, false, !blocked))
+            RequestReleaseMixture(id);
     }
 
     private void DrawSolverStageContextMenu(TreeNode node, bool blocked)

@@ -180,6 +180,32 @@ public sealed record WorkbenchFrame
     public required IReadOnlyList<GasProperties> Gases { get; init; }
 
     /// <summary>
+    ///     The configured gas reactions, indexed by reaction id. The host rebuilds the list when the world's
+    ///     configuration changes. It is empty when no project is open.
+    /// </summary>
+    public required IReadOnlyList<ReactionDefinition> Reactions { get; init; }
+
+    /// <summary>
+    ///     The standalone mixtures of the project world, in slot order. It is empty when no project is open.
+    /// </summary>
+    /// <remarks>
+    ///     The host rebuilds the list when the tick count, <see cref="WorkbenchSession.TimelineRevision" />, or
+    ///     <see cref="WorkbenchSession.MixtureRevision" /> changes. A paused project therefore reuses the same list.
+    /// </remarks>
+    public required IReadOnlyList<WorkbenchMixtureFrame> Mixtures { get; init; }
+
+    /// <summary>
+    ///     Returns the number of allocated mixture pages. The count includes pages with no mixtures.
+    ///     If no project is open, the count is zero.
+    /// </summary>
+    public int MixturePageCount { get; init; }
+
+    /// <summary>
+    ///     Returns the number of slots in each mixture page.
+    /// </summary>
+    public int MixturePageSize { get; init; } = AtmosWorld.GasMixturePageSize;
+
+    /// <summary>
     ///     The configuration the world runs with, or <see langword="null" /> when no project is open.
     /// </summary>
     /// <remarks>

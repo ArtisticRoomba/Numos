@@ -289,6 +289,22 @@ internal sealed partial class HeadlessOperations
             ["simulation", "position", "voxel", "includeVoxels", "onlyGasBearingVoxels", "maxIssueLocations"],
             static (o, r) => o.Observe(r));
 
+        AddProject("igniteVoxel", ["simulation", "position", "voxel", "temperatureK", "volumeM3"], static (o, r) => o.IgniteVoxel(r));
+        AddProject("createMixture", ["volumeM3", "temperatureK"], static (o, r) => o.CreateMixture(r));
+        AddProject("releaseMixture", ["mixture"], static (o, r) => o.ReleaseMixture(r));
+        AddProject("clearMixture", ["mixture"], static (o, r) => o.ClearMixture(r));
+        AddProject("listMixtures", [], static (o, _) => o.ListMixtures());
+        AddProject("setMixtureVolume", ["mixture", "volumeM3"], static (o, r) => o.SetMixtureVolume(r));
+        AddProject("setMixtureTemperature", ["mixture", "temperatureK"], static (o, r) => o.SetMixtureTemperature(r));
+        AddProject("addMixtureGas", ["mixture", "gasId", "moles", "temperatureK"], static (o, r) => o.AddMixtureGas(r));
+        AddProject("setMixtureGas", ["mixture", "gasId", "moles"], static (o, r) => o.SetMixtureGas(r));
+        AddProject("fillMixtureFromReaction", ["mixture", "reactionId", "extent"], static (o, r) => o.FillMixtureFromReaction(r));
+        AddProject("igniteMixture", ["mixture", "temperatureK", "volumeM3"], static (o, r) => o.IgniteMixture(r));
+        AddProject("listReactions", [], static (o, _) => o.ListReactions());
+        AddProject("addReaction", ["reaction"], static (o, r) => o.AddReaction(r));
+        AddProject("setReaction", ["reactionId", "reaction"], static (o, r) => o.SetReaction(r));
+        AddProject("removeReaction", ["reactionId"], static (o, r) => o.RemoveReaction(r));
+
         return commands;
     }
 

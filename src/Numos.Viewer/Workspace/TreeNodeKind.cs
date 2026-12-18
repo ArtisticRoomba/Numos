@@ -28,13 +28,27 @@ internal enum TreeNodeKind
     SolverStage,
     Gases,
     Gas,
+    Reactions,
+
+    /// <summary>
+    ///     A gas reaction, keyed by its list position. Removal decreases the IDs after the removed reaction by one.
+    ///     A kind change can move a reaction within the list.
+    /// </summary>
+    Reaction,
+    Mixtures,
+
+    /// <summary>
+    ///     A standalone gas mixture in the world's mixture pool.
+    /// </summary>
+    Mixture,
     AtmosConfiguration,
     Timeline,
     Branch,
     Checkpoint,
     Visualization,
     Views3D,
-    Slice2D
+    Slice2D,
+    MixtureView
 }
 
 /// <summary>
@@ -73,12 +87,17 @@ internal static class TreeNodeKinds
             [TreeNodeKind.SolverStage] = new(Icons.Layers, "tree-kind-solver-stage", false),
             [TreeNodeKind.Gases] = new(Icons.FlaskConical, "tree-kind-gases", false),
             [TreeNodeKind.Gas] = new(Icons.Wind, "tree-kind-gas", false),
+            [TreeNodeKind.Reactions] = new(Icons.Flame, "tree-kind-reactions", false),
+            [TreeNodeKind.Reaction] = new(Icons.Flame, "tree-kind-reaction", false),
+            [TreeNodeKind.Mixtures] = new(Icons.Thermometer, "tree-kind-mixtures", false),
+            [TreeNodeKind.Mixture] = new(Icons.Thermometer, "tree-kind-mixture", false),
             [TreeNodeKind.AtmosConfiguration] = new(Icons.SlidersHorizontal, "tree-kind-atmos-configuration", false),
             [TreeNodeKind.Timeline] = new(Icons.History, "tree-kind-timeline", false),
             [TreeNodeKind.Branch] = new(Icons.GitBranch, "tree-kind-branch", false),
             [TreeNodeKind.Checkpoint] = new(Icons.Save, "tree-kind-checkpoint", false),
             [TreeNodeKind.Visualization] = new(Icons.Palette, "tree-kind-visualization", false),
             [TreeNodeKind.Views3D] = new(Icons.Scan, "tree-kind-views-3d", false),
+            [TreeNodeKind.MixtureView] = new(Icons.Grid3x3, "mixture-viewport-title", false),
             [TreeNodeKind.Slice2D] = new(Icons.SquareSplitHorizontal, "tree-kind-slice-2d", false)
         }.ToFrozenDictionary();
 }

@@ -385,7 +385,10 @@ public partial class SimulationViewer
 
             ImGuiExtensions.TextWrappedUnformatted(selected.Operation.ToString());
             if (selected.Operation is AtmosWorldSimulationOperation { Operation: SetVoxelMixtureOperation mixture })
-                DrawRecordedMixture(mixture);
+                DrawRecordedMixture(mixture.Gases);
+
+            if (selected.Operation is SetGasMixtureOperation pooled)
+                DrawRecordedMixture(pooled.Gases);
 
             if (selected.Operation is SetAtmosWorldConfigOperation config)
                 DrawRecordedConfiguration(config.Config);
@@ -448,9 +451,13 @@ public partial class SimulationViewer
         ImGui.EndChild();
     }
 
-    private void DrawRecordedMixture(SetVoxelMixtureOperation mixture)
+    /// <summary>
+    ///     Lists the recorded amount of each gas. A mixture operation records every channel of its pool page, so the
+    ///     list skips zero amounts.
+    /// </summary>
+    private void DrawRecordedMixture(IReadOnlyList<AtmosGasAmount> gases)
     {
-        if (mixture.Gases.Count == 0)
+        if (!gases.Any(static gas => gas.Moles != 0f))
         {
             ImGuiExtensions.TextDisabledUnformatted(Locale.GetString("timeline-recorded-mixture-empty"));
             return;
@@ -463,8 +470,11 @@ public partial class SimulationViewer
         ImGui.TableSetupColumn(Locale.GetString("common-gas"));
         ImGui.TableSetupColumn(Locale.GetString("common-amount"));
         ImGui.TableHeadersRow();
-        foreach (var gas in mixture.Gases)
+        foreach (var gas in gases)
         {
+            if (gas.Moles == 0f)
+                continue;
+
             ImGui.TableNextRow();
             ImGui.TableSetColumnIndex(0);
             ImGui.TextUnformatted(FormatGas(gas.GasId));
@@ -479,13 +489,45 @@ public partial class SimulationViewer
     }
 
     /// <summary>
-    ///     Names an operation for the list. Most operations show their opcode, and a layout change adds its size.
+    ///     Names an operation for the list. Most operations show their opcode. A layout change shows its size.
+    ///     A mixture content, volume, creation, or release operation shows the mixture number as the tree does.
+    ///     A mixture field write shows the field key.
     /// </summary>
     private static string DescribeOperation(AtmosWorldRecordedOperation operation)
     {
-        return operation.Operation is SetAtmosWorldSolverLayoutOperation layout
-            ? Locale.GetString("timeline-set-solver-layout", ("count", layout.Stages.Count))
-            : operation.Code.ToString();
+        return operation.Operation switch
+        {
+            SetAtmosWorldSolverLayoutOperation layout =>
+                Locale.GetString("timeline-set-solver-layout", ("count", layout.Stages.Count)),
+            CreateGasMixtureOperation create => Locale.GetString(
+                "timeline-create-mixture",
+                ("number", create.Slot + 1),
+                ("volume", QuantityFormat.Format(create.Volume, "m³", 3)),
+                ("temperature", QuantityFormat.Temperature(create.Temperature))),
+            ReleaseGasMixtureOperation release =>
+                Locale.GetString("timeline-release-mixture", ("number", release.Slot + 1)),
+            SetGasMixtureVolumeOperation volume => Locale.GetString(
+                "timeline-set-mixture-volume",
+                ("number", volume.Slot + 1),
+                ("volume", QuantityFormat.Format(volume.Volume, "m³", 3))),
+            SetGasMixtureOperation set => Locale.GetString(
+                "timeline-set-mixture",
+                ("number", set.Slot + 1),
+                ("amount", QuantityFormat.Amount(SumRecordedMoles(set.Gases))),
+                ("temperature", QuantityFormat.Temperature(set.Temperature))),
+            AtmosWorldSimulationOperation { Simulation.IsGasMixturePool: true, Operation: WriteChunkFieldOperation write } =>
+                Locale.GetString("timeline-write-mixture-field", ("field", write.Key)),
+            _ => operation.Code.ToString()
+        };
+    }
+
+    private static double SumRecordedMoles(IReadOnlyList<AtmosGasAmount> gases)
+    {
+        double total = 0d;
+        foreach (var gas in gases)
+            total += gas.Moles;
+
+        return total;
     }
 
     /// <summary>

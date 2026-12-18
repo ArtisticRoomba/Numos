@@ -826,6 +826,12 @@ public sealed partial class AtmosWorld
 
     internal void Apply(AtmosWorldSimulationOperation simulationOperation)
     {
+        if (simulationOperation.Simulation.IsGasMixturePool && simulationOperation.Operation is WriteChunkFieldOperation write)
+        {
+            ApplyMixtureFieldWrite(simulationOperation.Simulation, write);
+            return;
+        }
+
         var simulation = TryGetSimulationCore(simulationOperation.Simulation);
         if (simulation == null)
         {

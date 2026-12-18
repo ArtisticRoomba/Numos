@@ -561,6 +561,11 @@ new mixture's creation, the new mixture's content, and then the voxel's new cont
 a voxel records both sides the same way. Numos validates the whole call before it allocates, so a failed call
 allocates nothing.
 
+During world recording, a host call to `GasMixture.RaiseFieldValues` records one `WriteChunkFieldOperation` for each
+field. The pool identifier stores the slot generation, so replay rejects writes to a released allocation. The chunk
+position and local index identify the cell. The `Ignite` extension uses these writes for the source temperature and
+volume. A checkpoint between ignition and the reaction pass contains the two values.
+
 Reactions and phase change in the pool run inside the tick, so they are not recorded. A mixture call from a solver
 during a tick is not recorded either. A solver cannot create, release, or remove from a mixture, because those calls
 allocate. Dispose every mixture you create. An undisposed mixture stays in the pool until a restore drops it or the

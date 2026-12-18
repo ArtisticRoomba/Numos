@@ -6,17 +6,18 @@ namespace Numos.Solvers.GasReactions;
 public readonly partial record struct LinearGasReaction
 {
     /// <summary>
-    ///     Multiplies a linear reaction's rate by a piecewise-linear function of one gas's amount.
+    ///     Multiplies a linear reaction's rate by a piecewise-linear function of one gas's concentration.
     /// </summary>
-    /// <param name="Gas">The gas whose amount drives the factor.</param>
-    /// <param name="LowMolarityBound">Gas amount at the line's lower point.</param>
-    /// <param name="HighMolarityBound">Gas amount at the line's upper point.</param>
+    /// <param name="Gas">The gas whose concentration determines the factor.</param>
+    /// <param name="LowMolarityBound">Gas concentration at the line's low endpoint, in mol/m³.</param>
+    /// <param name="HighMolarityBound">Gas concentration at the line's high endpoint, in mol/m³.</param>
     /// <param name="LowMolaritySpeed">Factor at <paramref name="LowMolarityBound" />.</param>
     /// <param name="HighMolaritySpeed">Factor at <paramref name="HighMolarityBound" />.</param>
-    /// <param name="LowStrict">Whether the factor is zero below <paramref name="LowMolarityBound" /> instead of extrapolated.</param>
+    /// <param name="LowStrict">
+    ///     Whether the factor is zero past the low endpoint, away from the high endpoint.
+    /// </param>
     /// <param name="HighStrict">
-    ///     Whether the factor is zero above <paramref name="HighMolarityBound" /> instead of
-    ///     extrapolated.
+    ///     Whether the factor is zero past the high endpoint, away from the low endpoint.
     /// </param>
     /// <remarks>
     ///     The built-in reaction solver evaluates this against the voxel's concentration of <paramref name="Gas" />
@@ -33,19 +34,22 @@ public readonly partial record struct LinearGasReaction
         bool HighStrict)
     {
         /// <summary>
-        ///     Gets the gas whose amount drives the factor.
+        ///     Gets the gas whose concentration determines the factor.
         /// </summary>
         [NumosSerialize]
         public GasProperties Gas { get; } = Gas;
 
         /// <summary>
-        ///     Gets the gas amount at the line's lower point.
+        ///     Gets the gas concentration at the line's low endpoint, in mol/m³.
         /// </summary>
         [NumosSerialize]
         public float LowMolarityBound { get; init; } = LowMolarityBound;
 
+        /// <summary>
+        ///     Gets the gas concentration at the line's high endpoint, in mol/m³.
+        /// </summary>
         [NumosSerialize]
-        private float HighMolarityBound { get; } = HighMolarityBound;
+        public float HighMolarityBound { get; } = HighMolarityBound;
 
         /// <summary>
         ///     Gets the factor at <see cref="LowMolarityBound" />.
@@ -53,17 +57,20 @@ public readonly partial record struct LinearGasReaction
         [NumosSerialize]
         public float LowMolaritySpeed { get; init; } = LowMolaritySpeed;
 
+        /// <summary>
+        ///     Gets the factor at <see cref="HighMolarityBound" />.
+        /// </summary>
         [NumosSerialize]
-        private float HighMolaritySpeed { get; } = HighMolaritySpeed;
+        public float HighMolaritySpeed { get; } = HighMolaritySpeed;
 
         /// <summary>
-        ///     Gets whether the factor is zero below the low bound instead of extrapolated.
+        ///     Gets whether the factor is zero past the low endpoint, away from the high endpoint.
         /// </summary>
         [NumosSerialize]
         public bool LowStrict { get; } = LowStrict;
 
         /// <summary>
-        ///     Gets whether the factor is zero above the high bound instead of extrapolated.
+        ///     Gets whether the factor is zero past the high endpoint, away from the low endpoint.
         /// </summary>
         [NumosSerialize]
         public bool HighStrict { get; } = HighStrict;
@@ -77,9 +84,9 @@ public readonly partial record struct LinearGasReaction
             BitConverter.SingleToInt32Bits(LowMolaritySpeed), BitConverter.SingleToInt32Bits(HighMolaritySpeed), LowStrict, HighStrict);
 
         /// <summary>
-        ///     Evaluates the factor for a gas amount.
+        ///     Evaluates the factor at the specified gas concentration.
         /// </summary>
-        /// <param name="molarity">Amount of <see cref="Gas" />, in the same units as the bounds.</param>
+        /// <param name="molarity">Concentration of <see cref="Gas" />, in mol/m³.</param>
         /// <returns>The rate multiplier, or zero outside a strict bound.</returns>
         public float GetFactor(float molarity)
         {

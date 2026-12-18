@@ -581,7 +581,10 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 page.ActiveGases[gas].Moles[cell] = 0f;
 
             foreach (var gas in gases)
-                page.ActiveGases[page.GetOrCreateGasChannel(gas.GasId)].Moles[cell] = gas.Moles;
+            {
+                int channel = page.GetOrCreateGasChannel(gas.GasId);
+                page.ActiveGases[channel].Moles[cell] = gas.Moles;
+            }
 
             page.Temperature[cell] = temperature;
             page.TotalPressure[cell] = pressure;
@@ -591,6 +594,58 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 page.ClearVacuumFields(cell);
 
             page.MarkChanged();
+        }
+    }
+
+    internal void SetMoles(int slot, uint generation, ReadOnlySpan<AtmosGasAmount> amounts)
+    {
+        lock (StateGate)
+        {
+            var (page, cell) = Resolve(slot, generation);
+            if (amounts.IsEmpty)
+                return;
+
+            var channels = new Dictionary<int, int>(page.ActiveGasCount);
+            var gases = new List<AtmosGasAmount>(page.ActiveGasCount + amounts.Length);
+            for (int i = 0; i < page.ActiveGasCount; i++)
+            {
+                var gas = page.ActiveGases[i];
+                channels.Add(gas.GasId, i);
+                gases.Add(new AtmosGasAmount(gas.GasId, gas.Moles[cell]));
+            }
+
+            foreach (var amount in amounts)
+            {
+                if ((uint)amount.GasId >= (uint)_config.GasRegistry.Count ||
+                    !float.IsFinite(amount.Moles) || amount.Moles < 0f)
+                    throw new ArgumentOutOfRangeException(nameof(amounts), "Invalid gas ID or mole amount.");
+
+                if (channels.TryGetValue(amount.GasId, out int channel))
+                    gases[channel] = amount;
+                else if (amount.Moles > 0f)
+                {
+                    channels.Add(amount.GasId, gases.Count);
+                    gases.Add(amount);
+                }
+            }
+
+            // Channel order determines the rounding of both sums.
+            Mole totalMoles = 0f;
+            JoulePerKelvin heatCapacity = 0f;
+            foreach (var gas in gases)
+            {
+                if (gas.Moles <= 0f)
+                    continue;
+
+                totalMoles += gas.Moles;
+                heatCapacity = GasPhysics.AddHeatCapacity(
+                    heatCapacity, gas.Moles, _config.GetMolarHeatCapacityAtConstantVolume(gas.GasId));
+            }
+
+            Kelvin temperature = page.Temperature[cell];
+            var totals = GasMixtureCells.FinishTotals(
+                _config, CoefficientOf(slot, cell), temperature, totalMoles, heatCapacity);
+            ApplyContent(slot, generation, temperature, totals.Pressure, totals.HeatCapacity, gases);
         }
     }
 

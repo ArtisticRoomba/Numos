@@ -113,6 +113,8 @@ public sealed class SimulationTreeTests
                         TreeNodeId.Topology,
                         TreeNodeId.Solvers,
                         TreeNodeId.Gases,
+                        TreeNodeId.Reactions,
+                        TreeNodeId.Mixtures,
                         TreeNodeId.AtmosConfiguration
                     }));
 
@@ -126,6 +128,8 @@ public sealed class SimulationTreeTests
                 Is.EqualTo(frame.SolverSteps.Select(static step => TreeNodeId.ForSolverStage(step.Name))));
 
             Assert.That(tree.GetChildren(TreeNodeId.Gases), Has.Count.EqualTo(frame.Gases.Count).And.Count.GreaterThan(0));
+            Assert.That(ChildIds(tree, TreeNodeId.Reactions), Is.EqualTo(new[] { TreeNodeId.ForReaction(0) }));
+            Assert.That(tree.GetChildren(TreeNodeId.Mixtures), Is.Empty);
             Assert.That(
                 ChildIds(tree, TreeNodeId.Timeline),
                 Is.EqualTo(timeline.Branches.Select(static branch => TreeNodeId.ForBranch(branch.Id))));
@@ -136,7 +140,7 @@ public sealed class SimulationTreeTests
 
             Assert.That(
                 ChildIds(tree, TreeNodeId.Visualization),
-                Is.EqualTo(new[] { TreeNodeId.Views3D, TreeNodeId.Slice2D }));
+                Is.EqualTo(new[] { TreeNodeId.Views3D, TreeNodeId.Slice2D, TreeNodeId.MixtureView }));
         });
     }
 
@@ -223,6 +227,7 @@ public sealed class SimulationTreeTests
         var chunks = tree.GetChildren(simulation);
         var stages = tree.GetChildren(TreeNodeId.Solvers);
         var gases = tree.GetChildren(TreeNodeId.Gases);
+        var reactions = tree.GetChildren(TreeNodeId.Reactions);
         var branches = tree.GetChildren(TreeNodeId.Timeline);
         tree.TryGetNode(simulation, out var node);
 
@@ -236,6 +241,7 @@ public sealed class SimulationTreeTests
             Assert.That(tree.GetChildren(simulation), Is.SameAs(chunks));
             Assert.That(tree.GetChildren(TreeNodeId.Solvers), Is.SameAs(stages));
             Assert.That(tree.GetChildren(TreeNodeId.Gases), Is.SameAs(gases));
+            Assert.That(tree.GetChildren(TreeNodeId.Reactions), Is.SameAs(reactions));
             Assert.That(tree.GetChildren(TreeNodeId.Timeline), Is.SameAs(branches));
             Assert.That(tree.TryGetNode(simulation, out var after) && ReferenceEquals(after, node), Is.True);
         });
@@ -331,6 +337,150 @@ public sealed class SimulationTreeTests
             Assert.That(tree.TryGetNode(TreeNodeId.ForSolverStage(stage), out var node), Is.True);
             Assert.That(node.IsMuted, Is.True);
             Assert.That(node.Detail, Is.Not.Null);
+        });
+    }
+
+    [Test]
+    public void DefaultProject_HasOneReactionNode_LabelledWithItsEquation()
+    {
+        var tree = RefreshedTree(out var frame);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(frame.Reactions, Has.Count.EqualTo(1));
+            Assert.That(tree.TryGetNode(TreeNodeId.ForReaction(0), out var node), Is.True);
+            Assert.That(node.ReactionId, Is.EqualTo(0));
+            Assert.That(node.Parent, Is.EqualTo(TreeNodeId.Reactions));
+            Assert.That(node.Label, Is.EqualTo(ReactionDefinitions.FormatEquation(frame.Reactions[0], frame.Gases)));
+            Assert.That(node.Detail, Is.EqualTo("#0"));
+        });
+    }
+
+    [Test]
+    public void AddedAndRemovedReactions_UpdateTheirNodes()
+    {
+        var tree = RefreshedTree(out var frame);
+        var standard = frame.Reactions[0];
+        var linear = new ReactionDefinition
+        {
+            Kind = ReactionKind.Linear,
+            Inputs = [new ReactionGasAmount(0, 1f)],
+            Outputs = [new ReactionGasAmount(1, 1f)],
+            LowTemperature = 300f,
+            HighTemperature = 400f,
+            HighSpeed = 1f
+        };
+
+        int linearId = Call(session => session.AddReaction(linear));
+        Assert.That(tree.Refresh(NextFrame(), Culture), Is.True);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(linearId, Is.EqualTo(0));
+            Assert.That(
+                ChildIds(tree, TreeNodeId.Reactions),
+                Is.EqualTo(new[] { TreeNodeId.ForReaction(0), TreeNodeId.ForReaction(1) }));
+
+            Assert.That(tree.TryGetNode(TreeNodeId.ForReaction(1), out var moved), Is.True);
+            Assert.That(moved.Label, Is.EqualTo(ReactionDefinitions.FormatEquation(standard, frame.Gases)));
+        });
+
+        Run(static session => session.RemoveReaction(0));
+        Assert.That(tree.Refresh(NextFrame(), Culture), Is.True);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ChildIds(tree, TreeNodeId.Reactions), Is.EqualTo(new[] { TreeNodeId.ForReaction(0) }));
+            Assert.That(tree.Contains(TreeNodeId.ForReaction(1)), Is.False);
+            Assert.That(tree.TryGetNode(TreeNodeId.ForReaction(0), out var remaining), Is.True);
+            Assert.That(remaining.Label, Is.EqualTo(ReactionDefinitions.FormatEquation(standard, frame.Gases)));
+        });
+    }
+
+    [Test]
+    public void ReactionId_HasReactionsAsCanonicalParent()
+    {
+        var id = TreeNodeId.ForReaction(3);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(id.Kind, Is.EqualTo(TreeNodeKind.Reaction));
+            Assert.That(id.Key, Is.EqualTo("reaction/3"));
+            Assert.That(id.GetCanonicalParent(), Is.EqualTo(TreeNodeId.Reactions));
+            Assert.That(TreeNodeId.Reactions.GetCanonicalParent(), Is.EqualTo(TreeNodeId.World));
+        });
+    }
+
+    [Test]
+    public void CreatedMixture_AddsANode_AndReleaseRemovesIt()
+    {
+        var tree = RefreshedTree(out _);
+        var (first, second) = Call(static session =>
+            (session.CreateMixture(1f), session.CreateMixture(2f, 300f)));
+
+        Assert.That(tree.Refresh(NextFrame(), Culture), Is.True);
+        var firstId = TreeNodeId.ForMixture(first);
+        var secondId = TreeNodeId.ForMixture(second);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ChildIds(tree, TreeNodeId.Mixtures), Is.EqualTo(new[] { firstId, secondId }));
+            Assert.That(tree.TryGetNode(firstId, out var node), Is.True);
+            Assert.That(node.Mixture, Is.EqualTo(first));
+            Assert.That(node.Parent, Is.EqualTo(TreeNodeId.Mixtures));
+            Assert.That(node.Label, Is.EqualTo($"Mixture {first.Slot + 1}"));
+        });
+
+        Run(session => session.ReleaseMixture(first));
+        Assert.That(tree.Refresh(NextFrame(), Culture), Is.True);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(ChildIds(tree, TreeNodeId.Mixtures), Is.EqualTo(new[] { secondId }));
+            Assert.That(tree.Contains(firstId), Is.False);
+        });
+    }
+
+    [Test]
+    public void MixtureNodes_StayTheSameObjectsAcrossTicks()
+    {
+        var mixture = Call(static session =>
+        {
+            var id = session.CreateMixture(1f);
+            session.AddMixtureGas(id, 0, 10f, 400f);
+            return id;
+        });
+
+        var tree = RefreshedTree(out var frame);
+        var children = tree.GetChildren(TreeNodeId.Mixtures);
+        tree.TryGetNode(TreeNodeId.ForMixture(mixture), out var node);
+
+        Run(static session => session.Tick(3));
+        var next = NextFrame();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(next.Mixtures, Is.Not.SameAs(frame.Mixtures));
+            Assert.That(tree.Refresh(next, Culture), Is.False);
+            Assert.That(tree.GetChildren(TreeNodeId.Mixtures), Is.SameAs(children));
+            Assert.That(
+                tree.TryGetNode(TreeNodeId.ForMixture(mixture), out var after) && ReferenceEquals(after, node),
+                Is.True);
+        });
+    }
+
+    [Test]
+    public void MixtureId_HasMixturesAsCanonicalParent()
+    {
+        var id = TreeNodeId.ForMixture(new GasMixtureId(2, 5));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(id.Kind, Is.EqualTo(TreeNodeKind.Mixture));
+            Assert.That(id.Key, Is.EqualTo("mixture/2.5"));
+            Assert.That(id.GetCanonicalParent(), Is.EqualTo(TreeNodeId.Mixtures));
+            Assert.That(TreeNodeId.Mixtures.GetCanonicalParent(), Is.EqualTo(TreeNodeId.World));
+            Assert.That(id, Is.Not.EqualTo(TreeNodeId.ForMixture(new GasMixtureId(2, 6))));
         });
     }
 
