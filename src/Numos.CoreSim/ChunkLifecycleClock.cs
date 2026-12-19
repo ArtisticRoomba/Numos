@@ -1,14 +1,9 @@
 namespace Numos.CoreSim;
 
 /// <summary>
-///     A revision that all kernels of one world use. It increases when the <see cref="AtmosChunk.SleepStamp" /> of a
-///     chunk increases, when a kernel registers or unregisters a chunk, when the world adds or removes a simulation,
-///     and at each restore.
+///     Tracks sleep stamp changes across the world. A change in the set of participating grids or chunks
+///     also invalidates a stage's last scan, even if no stamp changed.
 /// </summary>
-/// <remarks>
-///     A stage keeps the revision that it read last. While the revision stays the same, the stage does not scan the
-///     sleep stamps.
-/// </remarks>
 internal sealed class ChunkLifecycleClock
 {
     private long _revision;

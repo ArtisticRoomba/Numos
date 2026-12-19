@@ -133,6 +133,15 @@ internal sealed partial class AtmosKernel : IDisposable
         }
     }
 
+    // Callback guards still apply to suspended grids until CompleteWorldTick.
+    internal void BeginSuspendedTick(long tick)
+    {
+        Debug.Assert(Monitor.IsEntered(StateGate) && IsSuspended);
+        ThrowIfTickExecuting("run a recursive simulation tick");
+        _isTickExecuting = true;
+        TickCount = tick;
+    }
+
     /// <summary>
     ///     Advances the tick count for a world tick on which no stage runs.
     /// </summary>

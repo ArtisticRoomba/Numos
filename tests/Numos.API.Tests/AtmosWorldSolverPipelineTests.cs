@@ -349,14 +349,19 @@ public sealed class AtmosWorldSolverPipelineTests
         Assert.That(edges, Is.EqualTo(expected));
     }
 
-    [Test]
-    public void OwnedEdges_ForeachOverExplicitLinksAllocatesNothing()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void OwnedEdges_ForeachOverExplicitLinksAllocatesNothing(bool suspendPeer)
     {
         using var world = new AtmosWorld(SimConfigs.CreateNoTransportConfig());
         var simulation = world.CreateSimulation(4, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
         world.CreatePortal(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 2));
         world.CreatePortal(simulation.GetCellRef(chunk, 1), simulation.GetCellRef(chunk, 3));
+        var peer = world.CreateSimulation(1, 1, 1);
+        var endpoint = peer.CreateAndRegisterChunk(default);
+        world.CreatePortal(simulation.GetCellRef(chunk, 0), peer.GetCellRef(endpoint, 0));
+        peer.SetSuspended(suspendPeer);
         long allocated = -1;
         int count = 0;
 
@@ -384,7 +389,7 @@ public sealed class AtmosWorldSolverPipelineTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(count, Is.EqualTo(200));
+            Assert.That(count, Is.EqualTo(suspendPeer ? 200 : 300));
             Assert.That(allocated, Is.Zero);
         });
     }

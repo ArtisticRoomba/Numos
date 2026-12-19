@@ -26,6 +26,12 @@ internal sealed partial class AtmosKernel
     public Int3 Dimensions => _dimensions;
 
     /// <summary>
+    ///     Gets whether the world skips this grid when it runs the solvers.
+    /// </summary>
+    [NumosSerialize]
+    public bool IsSuspended { get; internal set; }
+
+    /// <summary>
     ///     Every chunk's continuation data, in lexicographic chunk-position order.
     /// </summary>
     [NumosSerialize("Chunks")]
@@ -64,7 +70,7 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Replaces the grid with a checkpoint's chunks and moves the kernel to the owning world's tick.
+    ///     Restores the grid's chunks and suspension state at the owning world's tick.
     /// </summary>
     /// <param name="checkpoint">Grid state to install.</param>
     /// <param name="tickCount">The world's completed-tick count once the restore finishes.</param>
@@ -149,7 +155,7 @@ internal sealed partial class AtmosKernel
     }
 
     /// <summary>
-    ///     Swaps prepared chunks in for the grid and moves the kernel to the owning world's tick.
+    ///     Installs the prepared chunks and suspension state at the owning world's tick.
     /// </summary>
     /// <param name="prepared">Chunks from <see cref="PrepareCheckpoint" /> for a checkpoint of this kernel's dimensions.</param>
     /// <param name="tickCount">The world's completed-tick count once the restore finishes.</param>
@@ -174,6 +180,7 @@ internal sealed partial class AtmosKernel
             _freeChunkDenseIds.Clear();
             CurrentTickConfig.Capture(_config);
             ClearSolverData();
+            IsSuspended = prepared.Source.IsSuspended;
             TickCount = tickCount;
             _chunkCollectionRevision++;
             foreach (var chunk in replacement.Values)

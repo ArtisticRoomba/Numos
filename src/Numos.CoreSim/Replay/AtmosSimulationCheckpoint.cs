@@ -7,7 +7,8 @@ using Numos.CoreSim.State.Advanced;
 namespace Numos.CoreSim.Replay;
 
 /// <summary>
-///     Holds the detached grid state of one simulation: its chunk dimensions and every chunk's continuation data.
+///     Holds the detached state of one grid, including its suspension state, chunk dimensions, and continuation
+///     data for each chunk.
 /// </summary>
 /// <remarks>
 ///     Time, configuration, and the solver pipeline are in the world checkpoint that contains this one. Restore uses
@@ -25,7 +26,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
     ///     it.
     /// </remarks>
-    public const int CurrentFormatVersion = 13;
+    public const int CurrentFormatVersion = 14;
 
     /// <summary>
     ///     Identifies the structural and deterministic-math contract required to restore this data.
@@ -34,7 +35,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
     ///     it.
     /// </remarks>
-    public const int CurrentCompatibilityVersion = 7;
+    public const int CurrentCompatibilityVersion = 8;
 
     // Every member is immutable once constructed, so the digest only needs computing once. The flag is written after
     // the digest so a reader that sees it set also sees the digest.

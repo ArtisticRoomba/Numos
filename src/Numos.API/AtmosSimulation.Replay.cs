@@ -25,14 +25,13 @@ public sealed partial class AtmosSimulation
     ///     Captures this simulation's grid state at an idle boundary.
     /// </summary>
     /// <returns>
-    ///     A detached copy of the grid state, with the rollback <see cref="ChunkField{T}" /> storage and the simulation
-    ///     components.
+    ///     A detached copy of the grid state with its suspension flag, simulation components, and rollback
+    ///     <see cref="ChunkField{T}" /> storage.
     /// </returns>
     /// <remarks>
-    ///     Only the grid is captured. World time, configuration, solver enablement, and explicit topology belong to
-    ///     <see cref="World" />. For a complete continuation state that replay can start from, use
-    ///     <see cref="AtmosWorld.CaptureCheckpoint" />, which also holds the world's standalone gas mixtures. The host
-    ///     owns custom-solver closure state. The call waits for a tick that runs on a different thread.
+    ///     For replay, use <see cref="AtmosWorld.CaptureCheckpoint" /> to include world time, configuration, solver
+    ///     enablement, explicit links, and standalone mixtures. The host owns custom solver closures.
+    ///     This call waits for a tick running on another thread.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Called during a solver tick.</exception>
@@ -51,12 +50,10 @@ public sealed partial class AtmosSimulation
     /// <param name="checkpoint">Detached grid state with matching chunk dimensions.</param>
     /// <remarks>
     ///     <para>
-    ///         Numos restores the chunk data and the simulation components. World time, configuration, and solver
-    ///         enablement stay as they are. Chunk handles and host references to simulation components continue to
-    ///         operate, but you must get the voxel gas mixtures again. The restore removes each component that the
-    ///         checkpoint does not contain, so discard your reference to it. The checkpoint contains no configuration,
-    ///         so Numos calculates the restored pressures and heat capacities from the current configuration of the
-    ///         world.
+    ///         Restore sets the grid's suspension state and leaves world time, configuration, and solver enablement
+    ///         unchanged. Numos recalculates pressure and heat capacity with the current world configuration.
+    ///         Keep chunk handles and references to components present in the checkpoint. Discard references to
+    ///         removed components and get the voxel gas mixtures again.
     ///     </para>
     ///     <para>
     ///         If a failure occurs before Numos installs the state, such as a component setter that throws, the

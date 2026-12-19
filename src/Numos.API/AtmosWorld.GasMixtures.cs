@@ -676,6 +676,12 @@ public sealed partial class AtmosWorld
 
             var firstSimulation = (first as VoxelGasMixture)?.Simulation;
             var secondSimulation = (second as VoxelGasMixture)?.Simulation;
+            if (_isTickExecuting)
+            {
+                firstSimulation?.ThrowIfCannotEdit();
+                secondSimulation?.ThrowIfCannotEdit();
+            }
+
             if (ReferenceEquals(firstSimulation, secondSimulation))
                 secondSimulation = null;
 

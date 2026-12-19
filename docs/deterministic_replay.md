@@ -130,8 +130,8 @@ state, so retained checkpoint memory grows with the captured world.
 The world part holds the timeline position, the applied configuration with its gases, gas components and solver
 configurations, the tick rate, the solver layout with each stage's schedule, the `[NumosSerialize]` state of every
 class solver, simulation membership, explicit topology, and the gas mixture pool. Each simulation part holds its
-chunks, every rollback `ChunkField<T>`, and its simulation components. Gas IDs keep their index meaning across a
-restore, and Numos does not remap them. Anything else is outside the checkpoint (see [State outside the
+chunks, every rollback `ChunkField<T>`, its suspension state, and its simulation components. Gas IDs keep their index
+meaning across a restore, and Numos does not remap them. Anything else is outside the checkpoint (see [State outside the
 checkpoint](#state-outside-the-checkpoint)).
 
 Numos generates the capture, restore, equality, hash, and wire code from the `[NumosSerialize]` members of the live
@@ -145,8 +145,8 @@ uses the snapshot as the restored setting.
 
 ### Versions and when to bump them
 
-The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 20. The grid schema inside it is
-`AtmosSimulationCheckpoint.CurrentFormatVersion` 13, with `CurrentCompatibilityVersion` 7. Numos rejects data with
+The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 21. The grid schema inside it is
+`AtmosSimulationCheckpoint.CurrentFormatVersion` 14, with `CurrentCompatibilityVersion` 8. Numos rejects data with
 any other version instead of translating it.
 
 A reader skips field ids it does not know and gives missing fields their default, so a file still parses after a field
@@ -704,9 +704,10 @@ an external cause needs an operation. It must record under the same state gate a
 that changes nothing records, and have a test that replays to an exact position.
 
 The opcode enums live in `Numos.CoreSim` and `Numos.API`, so only Numos adds opcodes. A downstream project records its
-input through the paths in [Recorded input from a mod](#recorded-input-from-a-mod). Numos adds an opcode without a
-checkpoint or file format bump, because a checkpoint holds the same fields as before. A reader that predates an opcode
-rejects a file that contains it.
+input through the paths in [Recorded input from a mod](#recorded-input-from-a-mod). A new opcode alone does not
+require a checkpoint or container version change. If the operation adds checkpointed state, follow the
+[checkpoint version rules](#versions-and-when-to-bump-them). A reader that predates an opcode rejects a file that
+contains it.
 
 An operation's `Apply` must not read class solver state or simulation components. Numos records a host edit of that
 state at the next boundary, after the other operations of the same idle window (see [Recording at the
@@ -862,6 +863,10 @@ archive's initial and head hashes. It ends with the generated payload of the che
 simulation inside carries the grid format version (`AtmosSimulationCheckpoint.CurrentFormatVersion`). A file with
 another version fails to load with an unsupported-schema error (see [Versions and when to bump
 them](#versions-and-when-to-bump-them)). The operations follow, each length-prefixed.
+
+World operation opcode 18, `SetSimulationSuspended`, carries a simulation ID and a Boolean suspension state. Replay
+applies the same transition as `SetSuspended`, including wakes on resume. An unchanged state records no operation.
+Loading a checkpoint restores participation without waking linked chunks. The container format version remains 1.
 
 Two optional sections can follow the operations. The serializer writes each one only when it has an entry, so a file
 without it keeps its exact bytes. A reader that does not know a section skips it.

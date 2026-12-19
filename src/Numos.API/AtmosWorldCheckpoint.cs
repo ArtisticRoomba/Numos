@@ -21,7 +21,7 @@ public sealed partial class AtmosWorldCheckpoint
     /// <remarks>
     ///     <c>docs/deterministic_replay.md</c>, "Versions and when to bump them", says when to increase it.
     /// </remarks>
-    public const int CurrentFormatVersion = 20;
+    public const int CurrentFormatVersion = 21;
 
     /// <summary>
     ///     The combined schema fingerprint of the generated state types in <c>Numos.CoreSim</c> and <c>Numos.API</c>
@@ -31,7 +31,7 @@ public sealed partial class AtmosWorldCheckpoint
     ///     A test stops with a failure when a checkpoint or configuration type changes shape. The procedure is in
     ///     <c>docs/deterministic_replay.md</c>.
     /// </remarks>
-    internal const ulong SchemaFingerprint = 0x67D7DD38B7464C8DUL;
+    internal const ulong SchemaFingerprint = 0x61735BAFDDE572F7UL;
 
     // Immutable once captured or read, so the digest is computed once. See AtmosSimulationCheckpoint.
     [NumosIgnore]
@@ -349,7 +349,7 @@ public readonly record struct AtmosSimulationComponentCheckpoint(
 public sealed partial class AtmosWorldSimulationCheckpoint
 {
     /// <summary>
-    ///     Gets the simulation-owned grid state: chunk data and rollback solver arrays.
+    ///     Gets the detached grid state at the world checkpoint.
     /// </summary>
     public partial AtmosSimulationCheckpoint Checkpoint { get; }
 }

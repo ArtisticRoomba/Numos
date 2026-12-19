@@ -4,7 +4,7 @@ using Numos.Solvers.Transport;
 namespace Numos.Solvers;
 
 /// <summary>
-///     Runs the <c>explicit-thermal-transport</c> stage: heat conduction across each active link that has
+///     Conducts heat across participating links with
 ///     <see cref="ExplicitLinkFlags.ThermalTransport" />.
 /// </summary>
 /// <remarks>

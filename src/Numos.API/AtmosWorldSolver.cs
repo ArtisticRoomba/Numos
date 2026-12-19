@@ -269,23 +269,21 @@ public sealed class AtmosWorldSolverContext
     public AtmosConfigSnapshot Config => _solverScope.Config;
 
     /// <summary>
-    ///     Gets simulations in simulation ID order.
+    ///     Gets the simulations in ID order, excluding suspended grids.
     /// </summary>
     public IReadOnlyList<AtmosSimulation> Simulations => _solverScope.PublicSimulations;
 
     /// <summary>
-    ///     Gets a counter that increases when the <see cref="AtmosSolverChunk.SleepStamp" /> of a chunk increases, when
-    ///     a chunk or simulation goes into or out of the world, and at each restore.
+    ///     Gets the revision used to skip redundant <see cref="AtmosSolverChunks.FindSleepStampChanged" /> scans.
     /// </summary>
     /// <remarks>
-    ///     Keep the value you last read in scratch state. If it is the same, no stamp changed, so do not do the
-    ///     <see cref="AtmosSolverChunks.FindSleepStampChanged" /> scan, which reads each chunk. A wake does not change
-    ///     the counter.
+    ///     The revision advances on a new <see cref="AtmosSolverChunk.SleepStamp" />, a change in chunk or grid
+    ///     membership, suspension, resume, or restore. Waking a chunk leaves it unchanged.
     /// </remarks>
     public long SleepRevision => _solverScope.World.LifecycleClock.Revision;
 
     /// <summary>
-    ///     Gets the number of awake chunks over every simulation.
+    ///     Counts awake chunks across the participating simulations.
     /// </summary>
     /// <remarks>
     ///     The count reads each chunk one time and builds no view. A stage that has no work for a chunk that stays
@@ -369,7 +367,6 @@ public sealed class AtmosWorldSolverContext
     {
         _solverScope = solverScope;
 
-        // The topology changes only with the links, so most runs do not do the store and its write barrier.
         if (!ReferenceEquals(Topology, topology))
             Topology = topology;
     }
@@ -401,7 +398,7 @@ public sealed class AtmosWorldSolverContext
         _solverScope.ThrowIfClosed();
         int index = _solverScope.IndexOf(simulation);
         if (index < 0)
-            throw new ArgumentException("The simulation is not registered in the world running this tick.", nameof(simulation));
+            throw new ArgumentException("The simulation does not participate in this tick.", nameof(simulation));
 
         return new AtmosSolverChunks(_solverScope, index);
     }
@@ -469,7 +466,7 @@ public sealed class AtmosWorldSolverContext
         ArgumentNullException.ThrowIfNull(simulation);
         _solverScope.ThrowIfClosed();
         if (_solverScope.IndexOf(simulation) < 0)
-            throw new ArgumentException("The simulation is not registered in the world running this tick.", nameof(simulation));
+            throw new ArgumentException("The simulation does not participate in this tick.", nameof(simulation));
     }
 
     /// <summary>
@@ -478,7 +475,7 @@ public sealed class AtmosWorldSolverContext
     /// <param name="cell">A cell in any simulation of this world, such as a portal or dock endpoint.</param>
     /// <param name="chunk">The chunk view when found; otherwise <see langword="default" />.</param>
     /// <returns>
-    ///     <see langword="true" /> when the cell's simulation, chunk, and voxel index all exist in this tick.
+    ///     <see langword="true" /> when the cell's simulation participates and its chunk and voxel index exist.
     /// </returns>
     /// <remarks>
     ///     Index the chunk's fields with <see cref="AtmosCellRef.LocalVoxelIndex" /> to reach the cell itself. Like
@@ -638,8 +635,7 @@ public sealed class AtmosWorldSolverContext
     /// </param>
     /// <param name="result">The transfer cell, or <see langword="default" /> when the method does not find it.</param>
     /// <returns>
-    ///     <see langword="true" /> for an air voxel of an existing chunk, or a live mixture. A simulation, chunk, or
-    ///     page that does not exist, a solid or void voxel, and a disposed mixture give <see langword="false" />.
+    ///     <see langword="true" /> for an air voxel in a participating grid or a live standalone mixture.
     /// </returns>
     /// <remarks>
     ///     The lookup finds the chunk or page at each call, so resolve each cell one time in each run, before the hot

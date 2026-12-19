@@ -21,7 +21,8 @@ public sealed partial class AtmosSimulation
     /// <returns>A live mixture whose reads and writes go straight to the voxel's stored state.</returns>
     /// <remarks>
     ///     The view does not operate after the host unregisters the chunk or replaces it at the same position. You can
-    ///     read solid and void voxels through the view, but it rejects writes to them.
+    ///     read solid and void voxels through the view, but it rejects writes to them. A solver callback
+    ///     cannot use the view while this grid is suspended.
     /// </remarks>
     /// <exception cref="KeyNotFoundException">No chunk is registered at <paramref name="chunk" />.</exception>
     /// <exception cref="ArgumentOutOfRangeException">

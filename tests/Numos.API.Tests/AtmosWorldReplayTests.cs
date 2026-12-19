@@ -111,6 +111,136 @@ public sealed class AtmosWorldReplayTests
     }
 
     [Test]
+    public void Suspension_RecordsOnlyChangesAndReplaysEachPositionWithinATick()
+    {
+        using var world = new AtmosWorld(CreateConfig());
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+
+        Assert.That(simulation.SetSuspended(false), Is.False);
+        Assert.That(simulation.SetSuspended(true), Is.True);
+        var suspended = world.ComputeStateHash();
+        Assert.That(simulation.SetSuspended(true), Is.False);
+        Assert.That(simulation.SetSuspended(false), Is.True);
+        var resumed = world.ComputeStateHash();
+        var recording = world.StopRecording();
+
+        Assert.That(recording.Operations.Select(static op => op.Operation), Is.EqualTo(new[]
+        {
+            new SetAtmosSimulationSuspendedOperation(simulation.Id, true),
+            new SetAtmosSimulationSuspendedOperation(simulation.Id, false)
+        }));
+        world.ReplayTo(start, recording.Operations, suspended.Position);
+        Assert.That(simulation.IsSuspended, Is.True);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(suspended));
+        world.ReplayTo(start, recording);
+        Assert.That(simulation.IsSuspended, Is.False);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(resumed));
+    }
+
+    [Test]
+    public void Suspension_ReplayRejectsAReusedSimulationSlotAndRestoresThePreviousState()
+    {
+        using var world = new AtmosWorld(CreateConfig());
+        var original = world.CreateSimulation(1, 1, 1);
+        var stale = original.Id;
+        world.DestroySimulation(original);
+        var replacement = world.CreateSimulation(1, 1, 1);
+        Assert.That(replacement.Id.Index, Is.EqualTo(stale.Index));
+        Assert.That(replacement.Id.Generation, Is.Not.EqualTo(stale.Generation));
+
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        replacement.SetSuspended(true);
+        var recorded = world.StopRecording().Operations.Single();
+        var invalid = recorded with { Operation = new SetAtmosSimulationSuspendedOperation(stale, true) };
+        var before = world.ComputeStateHash();
+
+        Assert.That(() => world.ReplayTo(start, [invalid], invalid.Position), Throws.ArgumentException);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
+        Assert.That(replacement.IsSuspended, Is.True);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Suspension_RestoreUpdatesSolverParticipationOnTheSameGrid(bool gridOnly)
+    {
+        using var world = new AtmosWorld(CreateConfig());
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var counts = new List<int>();
+        world.Solvers.Register("participants", context => counts.Add(context.Simulations.Count));
+        var running = world.CaptureCheckpoint();
+        simulation.SetSuspended(true);
+        var suspended = world.CaptureCheckpoint();
+
+        Assert.That(suspended.ComputeStateHash(), Is.Not.EqualTo(running.ComputeStateHash()));
+        Assert.That(suspended.Simulations[0].Checkpoint.ComputeStateHash(),
+            Is.Not.EqualTo(running.Simulations[0].Checkpoint.ComputeStateHash()));
+
+        Restore(running);
+        Assert.That(simulation.IsSuspended, Is.False);
+        world.Tick();
+        Restore(suspended);
+        Assert.That(simulation.IsSuspended, Is.True);
+        world.Tick();
+        Assert.That(counts, Is.EqualTo(new[] { 1, 0 }));
+
+        void Restore(AtmosWorldCheckpoint checkpoint)
+        {
+            if (gridOnly)
+                simulation.RestoreCheckpoint(checkpoint.Simulations[0].Checkpoint);
+            else
+                world.RestoreCheckpoint(checkpoint);
+        }
+    }
+
+    [Test]
+    public void Suspension_ArchiveRestoresSleepingPortalAndReplaysResumeInAFreshWorld()
+    {
+        using var source = new AtmosWorld(CreateConfig(), NumosLayouts.Euler, 20);
+        var first = source.CreateSimulation(1, 1, 1);
+        var second = source.CreateSimulation(1, 1, 1);
+        var a = SimSetup.CreateOpenChunk(first, default);
+        var b = SimSetup.CreateOpenChunk(second, default);
+        source.CreatePortal(first.GetCellRef(a, 0), second.GetCellRef(b, 0));
+        source.Tick();
+        first.AddGasToVoxel(a, 0, 0, 2f, 300f);
+        first.SleepChunk(a);
+        second.SleepChunk(b);
+        var sleeping = source.CaptureCheckpoint();
+        second.SetSuspended(true);
+        var timeline = new AtmosWorldReplayTimeline(source, 1, new AtmosRecordingOptions { HashInterval = 1 });
+        source.Tick();
+        second.SetSuspended(false);
+        var resumed = source.ComputeStateHash();
+        source.Tick();
+        Assert.That(second.GetVoxelGasMixture(b, 0).GetMoles(0), Is.Positive);
+
+        var metadata = new NumosReplayMetadata("Suspension", DateTimeOffset.UnixEpoch, "tests", "1", "1");
+        using var stream = new MemoryStream();
+        NumosWorldReplaySerializer.Serialize(stream, new NumosWorldReplayDocument(metadata, timeline.CaptureReplay()));
+        stream.Position = 0;
+        var archive = NumosWorldReplaySerializer.Deserialize(stream).Replay;
+        using var target = new AtmosWorld(CreateConfig());
+        var imported = AtmosWorldReplayTimeline.Import(target, archive);
+        var restored = target.Simulations[1];
+        Assert.That(restored.IsSuspended, Is.True);
+        Assert.That(restored.GetChunkSnapshot(b).IsAwake, Is.False);
+        imported.SeekPosition(resumed.Position);
+        Assert.That(restored.IsSuspended, Is.False);
+        Assert.That(restored.GetChunkSnapshot(b).IsAwake, Is.True);
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(resumed));
+        imported.ReturnToHead();
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(source.ComputeStateHash()));
+
+        // Restoring a running grid must preserve its sleep flags even when a portal becomes usable again.
+        restored.SetSuspended(true);
+        target.RestoreCheckpoint(sleeping);
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(sleeping.ComputeStateHash()));
+    }
+
+    [Test]
     public void WorldCheckpoint_ReconcilesMembershipAndPreservesMatchingInstances()
     {
         using var world = new AtmosWorld(CreateConfig());

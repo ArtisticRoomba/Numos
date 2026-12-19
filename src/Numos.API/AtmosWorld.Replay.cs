@@ -872,6 +872,15 @@ public sealed partial class AtmosWorld
         simulation.DisposeFromWorld();
     }
 
+    internal void Apply(SetAtmosSimulationSuspendedOperation change)
+    {
+        var simulation = TryGetSimulationCore(change.Simulation);
+        if (simulation == null)
+            throw new ArgumentException("A recorded suspension change targets a stale registration.", nameof(change));
+
+        SetSimulationSuspended(simulation, change.Suspended);
+    }
+
     internal void Apply(CreateAtmosLinkSetOperation create)
     {
         var actual = CreateLinksCore(create.Links.ToArray(), create.Kind);

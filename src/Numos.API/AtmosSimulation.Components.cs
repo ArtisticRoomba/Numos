@@ -89,8 +89,8 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     Another class holds the key of <typeparamref name="T" />, in this simulation or in
-    ///     <see cref="SimulationComponentCatalog" />.
+    ///     Another class holds the key of <typeparamref name="T" /> in this simulation or in
+    ///     <see cref="SimulationComponentCatalog" />, or a solver callback asked for a suspended grid's component.
     /// </exception>
     /// <example>
     ///     <code>
@@ -102,7 +102,7 @@ public sealed partial class AtmosSimulation
     {
         lock (World.Gate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             return GetOrCreateComponent<T>();
         }
     }
@@ -118,12 +118,15 @@ public sealed partial class AtmosSimulation
     ///     Do not call it from the worker threads of a stage, or a deadlock occurs.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    /// <exception cref="InvalidOperationException">Another class holds the key of <typeparamref name="T" />.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Another class holds the key of <typeparamref name="T" />, or a solver callback tried to access a
+    ///     suspended grid's component.
+    /// </exception>
     public bool TryGetComponent<T>([NotNullWhen(true)] out T? component) where T : class, ISimulationComponentDefinition<T>
     {
         lock (World.Gate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             return TryGetComponentCore(out component);
         }
     }
@@ -138,12 +141,15 @@ public sealed partial class AtmosSimulation
     ///     threads of a stage, or a deadlock occurs.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
-    /// <exception cref="InvalidOperationException">Another class holds the key of <typeparamref name="T" />.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     Another class holds the key of <typeparamref name="T" />, or a solver callback tried to access a
+    ///     suspended grid's component.
+    /// </exception>
     public bool RemoveComponent<T>() where T : class, ISimulationComponentDefinition<T>
     {
         lock (World.Gate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             string key = T.ComponentKey;
             SimulationComponentSlot? removed;
             lock (_components)
@@ -178,13 +184,14 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">A solver requested a suspended grid's component.</exception>
     public bool TryGetComponentState(
         string key, [NotNullWhen(true)] out object? component, out IReadOnlyList<AtmosStateMember> members)
     {
         ArgumentNullException.ThrowIfNull(key);
         lock (World.Gate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             if (FindPublishedComponent(key) is not { } slot)
             {
                 component = null;

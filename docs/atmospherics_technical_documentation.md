@@ -51,6 +51,11 @@ Each `AtmosSimulation` is a separate storage domain, and every chunk has exactly
 single-argument `AtmosSimulation` constructor creates a private one-simulation world for convenience. Multi-grid
 integrations create their simulations through a shared world.
 
+A host can suspend one simulation without removing it from the world. Its state and links remain available to the
+idle host, while solver contexts omit the grid and links touching it. World time, schedules, and standalone mixtures
+continue even when every grid is suspended. A resumed grid uses the next normal stage run, with no catch-up interval
+(see [Suspend a simulation](using.md#suspend-a-simulation)).
+
 The world runs the pipeline. Each simulation's `AtmosKernel` owns its chunk lifecycle and the tick-local solver
 context. The built-in stages live in `Numos.Solvers` and use only `Numos.API`, the same surface a custom stage
 uses. A chunk (§3.1) is a fixed-size block of voxels. Numos registers, removes, and sleeps whole chunks.
@@ -2016,8 +2021,10 @@ rejects a link that would duplicate an ordinary Cartesian neighbor.
 Simulation and link-set IDs are generational, so a handle to a removed portal throws. It never reaches a link that
 Numos created later.
 
-Activating a link wakes both endpoint chunks immediately, so a pressurized room on the far side of a portal cannot hide
-behind a sleeping peer. After that, explicit links interact with sleep the same way Cartesian boundaries do (§9).
+When an available link takes effect, Numos wakes the chunk at each voxel endpoint. This keeps a sleeping peer from
+hiding a pressurized room. A link touching a suspended grid wakes neither side. On resume, Numos wakes sleeping
+endpoints of newly usable links, except links pending removal. Restore does not wake them. After activation, explicit
+links interact with sleep the same way Cartesian boundaries do (§9).
 
 ### 11.3 Seeing links in the Viewer
 
@@ -2888,9 +2895,9 @@ matches, or a restored checkpoint compiles the wrong topology. Change the key wh
 includes.
 
 `includeCartesian` adds every ordinary ±X/±Y/±Z neighbor to the view. `GetOwnedEdges()` then walks all six directions
-of every voxel in every chunk. Without it, the walk visits only the sparse explicit edge list.
+of every voxel in participating chunks. Without it, the walk visits only the selected explicit edges.
 
-The compiled topology describes structural adjacency, so a portal endpoint in a wall is still an edge.
+The solver topology omits edges touching suspended grids, but a portal endpoint in a wall is still an edge.
 `context.TryGetTransferCell` returns `false` for a solid or void endpoint, so a stage that resolves its cells that way
 cannot move gas into one.
 

@@ -2214,6 +2214,8 @@ internal sealed class WorldSolverRegistration
     private AtmosWorldSolverContext? _context;
 #pragma warning restore NUMOSSOLVER004
     private AtmosWorldNeighborTopology _topology = AtmosWorldNeighborTopology.Empty;
+    private IReadOnlyList<AtmosSimulation>? _executionParticipants;
+    private AtmosWorldNeighborTopology _executionTopology = AtmosWorldNeighborTopology.Empty;
 
     private WorldSolverRegistration(
         string name,
@@ -2335,13 +2337,29 @@ internal sealed class WorldSolverRegistration
 
     internal void Execute(AtmosSolverTickScope scope)
     {
+        AtmosWorldNeighborTopology topology = GetExecutionTopology(scope.World);
         AtmosWorldSolverContext? context = _context;
         if (context is null)
-            _context = context = new AtmosWorldSolverContext(scope, _topology);
+            _context = context = new AtmosWorldSolverContext(scope, topology);
         else
-            context.Bind(scope, _topology);
+            context.Bind(scope, topology);
 
         Solver.Solve(context);
+    }
+
+    private AtmosWorldNeighborTopology GetExecutionTopology(AtmosWorld world)
+    {
+        // The world replaces the list when participation changes. InstallTopology invalidates it for link edits.
+        var participants = world.ParticipatingSimulations;
+        if (!ReferenceEquals(_executionParticipants, participants))
+        {
+            _executionTopology = world.HasSuspendedSimulations && _topology.ExplicitEdges.Length != 0
+                ? _topology.FilterToParticipants(world)
+                : _topology;
+            _executionParticipants = participants;
+        }
+
+        return _executionTopology;
     }
 
     internal void NotifyRestored()
@@ -2371,6 +2389,8 @@ internal sealed class WorldSolverRegistration
     internal void InstallTopology(AtmosWorldNeighborTopology topology)
     {
         _topology = topology;
+        _executionParticipants = null;
+        _executionTopology = topology;
     }
 
     internal AtmosWorldSolverStep ToPublic()

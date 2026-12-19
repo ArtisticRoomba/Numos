@@ -54,11 +54,10 @@ public readonly record struct AtmosNeighborEdge(
 ///     Provides a solver-specific, immutable view of Cartesian and compiled explicit topology.
 /// </summary>
 /// <remarks>
-///     The view uses the <see cref="AtmosNeighborSelection" /> of the stage. Adjacency is structural, so solid and void
-///     voxels have neighbors. An explicit link can end at a standalone <see cref="GasMixture" />. The voxel at the
-///     other end lists the mixture as an explicit neighbor with its <see cref="GasMixture.CellRef" />. A mixture is not
-///     part of a simulation, so it has no chunk view of its own, and <see cref="AtmosWorldSolverContext.TryGetChunk" />
-///     returns <see langword="false" /> for it. <see cref="GetOwnedEdges" /> still lists the edge once.
+///     Use this view only during the solver callback. It omits edges that touch suspended grids.
+///     Solid and void voxels retain their neighbors.
+///     An explicit link identifies a standalone mixture by <see cref="GasMixture.CellRef" />. It has no chunk,
+///     so <see cref="AtmosWorldSolverContext.TryGetChunk" /> returns <see langword="false" /> for it.
 /// </remarks>
 public sealed class AtmosWorldNeighborTopology
 {
@@ -98,7 +97,7 @@ public sealed class AtmosWorldNeighborTopology
     /// <returns>An allocation-free chunk-local neighborhood view.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="simulation" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException">
-    ///     <paramref name="simulation" /> belongs to another world, or no chunk is registered at
+    ///     <paramref name="simulation" /> is suspended or belongs to another world, or no chunk is registered at
     ///     <paramref name="chunk" />.
     /// </exception>
     public AtmosChunkNeighborView GetChunk(AtmosSimulation simulation, AtmosChunkHandle chunk)
@@ -110,6 +109,9 @@ public sealed class AtmosWorldNeighborTopology
         {
             throw new ArgumentException("The chunk is not registered in this world.", nameof(chunk));
         }
+
+        if (simulation.IsSuspended)
+            throw new ArgumentException("The simulation is suspended.", nameof(simulation));
 
         _explicitByChunk.TryGetValue(new CompiledChunkKey(simulation.Id, chunk), out var explicitAdjacency);
         byte adjacentChunkMask = 0;
@@ -143,8 +145,7 @@ public sealed class AtmosWorldNeighborTopology
     /// <returns>The number of selected Cartesian and explicit neighbors.</returns>
     /// <remarks>Solid and void classifications do not remove structural adjacency.</remarks>
     /// <exception cref="ArgumentException">
-    ///     The cell's simulation or chunk is not registered in this world, or the cell is a
-    ///     <see cref="GasMixture.CellRef" />.
+    ///     The cell refers to a standalone mixture, a suspended grid, or an unregistered grid or chunk.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The cell's local voxel index is outside its chunk.</exception>
     public int GetNeighborCount(AtmosCellRef cell)
@@ -166,8 +167,7 @@ public sealed class AtmosWorldNeighborTopology
     ///     <see cref="GetChunk" /> and use <see cref="AtmosChunkNeighborView.GetNeighbors" />.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    ///     The cell's simulation or chunk is not registered in this world, or the cell is a
-    ///     <see cref="GasMixture.CellRef" />.
+    ///     The cell refers to a standalone mixture, a suspended grid, or an unregistered grid or chunk.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The cell's local voxel index is outside its chunk.</exception>
     public AtmosNeighborEnumerable GetNeighbors(AtmosCellRef cell)
@@ -191,7 +191,7 @@ public sealed class AtmosWorldNeighborTopology
     ///     </para>
     ///     <para>
     ///         A <c>foreach</c> on a selection with <c>includeCartesian: false</c> reads only the explicit edges and
-    ///         allocates nothing. With Cartesian neighbors, it reads each chunk of the world and allocates. Thus, for a
+    ///         allocates nothing. With Cartesian neighbors, it reads each participating chunk and allocates. For a
     ///         performance-sensitive solver, get an <see cref="AtmosChunkNeighborView" /> for each chunk with
     ///         <see cref="GetChunk" />, and call <see cref="AtmosChunkNeighborView.GetNeighbors" /> for each voxel.
     ///     </para>
@@ -215,7 +215,7 @@ public sealed class AtmosWorldNeighborTopology
 
     internal AtmosOwnedEdgeEnumerable.CartesianWalk CreateCartesianWalk()
     {
-        return new AtmosOwnedEdgeEnumerable.CartesianWalk(this, GetWorld().Simulations);
+        return new AtmosOwnedEdgeEnumerable.CartesianWalk(this, GetWorld().ParticipatingSimulations);
     }
 
     /// <summary>
@@ -243,6 +243,30 @@ public sealed class AtmosWorldNeighborTopology
             if (selection.ExplicitLinks(new AtmosExplicitLinkInfo(link.First, link.Second, link.Flags)))
                 selected.Add(link);
         }
+
+        return CompileSelected(world, selection.IncludeCartesian, selected.ToArray(), chunkDimensions);
+    }
+
+    internal AtmosWorldNeighborTopology FilterToParticipants(AtmosWorld world)
+    {
+        ExplicitLinkDefinition[] selected = Array.FindAll(
+            _explicitEdges, link => world.Participates(link.First) && world.Participates(link.Second));
+        if (selected.Length == _explicitEdges.Length)
+            return this;
+        if (selected.Length == 0)
+            return new AtmosWorldNeighborTopology(world, _includeCartesian, NoChunks, selected);
+
+        return CompileSelected(world, _includeCartesian, selected, world.GetChunkDimensionsCore());
+    }
+
+    private static AtmosWorldNeighborTopology CompileSelected(
+        AtmosWorld world,
+        bool includeCartesian,
+        ExplicitLinkDefinition[] selected,
+        IReadOnlyDictionary<AtmosSimulationId, Int3> chunkDimensions)
+    {
+        if (selected.Length == 0)
+            return new AtmosWorldNeighborTopology(world, includeCartesian, NoChunks, selected);
 
         var entries = new Dictionary<CompiledChunkKey, List<CompiledNeighborEntry>>();
         foreach (var link in selected)
@@ -284,7 +308,7 @@ public sealed class AtmosWorldNeighborTopology
             chunks.Add(key, new CompiledChunkAdjacency(starts, values));
         }
 
-        return new AtmosWorldNeighborTopology(world, selection.IncludeCartesian, chunks, selected.ToArray());
+        return new AtmosWorldNeighborTopology(world, includeCartesian, chunks, selected);
     }
 
     private static void Add(

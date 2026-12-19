@@ -94,7 +94,12 @@ public enum AtmosWorldOperationCode : ushort
     ///     Runs one <c>[SolverCommand]</c> method of a class solver. The <c>Apply{Name}</c> of the method threw when
     ///     Numos recorded the call.
     /// </summary>
-    InvokeSolverCommandThrown = 17
+    InvokeSolverCommandThrown = 17,
+
+    /// <summary>
+    ///     Suspends or resumes solver work on one registered simulation.
+    /// </summary>
+    SetSimulationSuspended = 18
 }
 
 /// <summary>
@@ -167,6 +172,20 @@ public sealed record DestroyAtmosSimulationOperation(AtmosSimulationId Simulatio
 {
     /// <inheritdoc />
     public override AtmosWorldOperationCode Code => AtmosWorldOperationCode.DestroySimulation;
+
+    internal override void Apply(AtmosWorld world) => world.Apply(this);
+}
+
+/// <summary>
+///     Records a change to a grid's suspension state.
+/// </summary>
+/// <param name="Simulation">The registration that changed.</param>
+/// <param name="Suspended"><see langword="true" /> to suspend or <see langword="false" /> to resume.</param>
+public sealed record SetAtmosSimulationSuspendedOperation(
+    AtmosSimulationId Simulation, bool Suspended) : AtmosWorldOperation
+{
+    /// <inheritdoc />
+    public override AtmosWorldOperationCode Code => AtmosWorldOperationCode.SetSimulationSuspended;
 
     internal override void Apply(AtmosWorld world) => world.Apply(this);
 }

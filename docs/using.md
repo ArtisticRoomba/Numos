@@ -138,6 +138,21 @@ Every simulation in a world shares one immutable configuration snapshot. Calling
 world or any registered simulation replaces that snapshot for all of them. Each chunk belongs to exactly one
 simulation.
 
+### Suspend a simulation
+
+Suspend a grid to pause its atmosphere while the rest of the world keeps ticking.
+
+```csharp
+shuttle.SetSuspended(true);
+// Resume the shuttle when its map becomes active again.
+shuttle.SetSuspended(false);
+```
+
+Solver contexts omit suspended grids and edges touching their voxels. Solver callbacks cannot edit a suspended grid or
+use its voxel mixture handles. A host or mod that retained a mutable field or component reference must also refrain from
+changing it in a callback. Pending topology changes still apply. When a grid resumes, Numos wakes sleeping endpoints of
+newly usable retained links, except links pending removal.
+
 ## Block faces and slow gas with permeability
 
 Classification makes a whole voxel air, solid, or void. A thin window, a windoor, or an edge firelock needs less: it
@@ -421,15 +436,15 @@ world.DestroyDock(dock);
 
 Creation and removal wait in a queue. They take effect at the start of the next world tick, when `TopologyVersion`
 advances. Numos accepts each pair of cells only once, so `CreatePortal(b, a)` after `CreatePortal(a, b)` throws
-`ArgumentException`. After
-the removal takes effect, Numos rejects the stale handle. Removing a chunk or simulation removes the link sets that use
-it. A new link wakes the chunks at both ends, so a sleeping peer cannot hide a pressurized cell.
+`ArgumentException`. After the removal takes effect, Numos rejects the stale handle. Removing a chunk or simulation
+removes the link sets that use it. When a new link takes effect and neither endpoint belongs to a suspended grid,
+Numos wakes each voxel endpoint's chunk.
 
 `ExplicitLinkFlags.GasTransport` permits pressure flow, diffusion, and the thermal energy that gas carries.
 `ThermalTransport` permits conductive heat transfer without gas movement. Combine them with `All` for an open
 atmospheric connection.
 
-The default `explicit-gas-transport` and `explicit-thermal-transport` stages handle every active edge with the
+The default `explicit-gas-transport` and `explicit-thermal-transport` stages handle available links with the
 matching flag. Both stages are ordinary pipeline stages. `world.Solvers.SetEnabled` can turn either one off world-wide.
 A link can
 also carry a host-defined flag bit beyond `GasTransport` and `ThermalTransport`, so that only a host-registered
@@ -500,7 +515,7 @@ world.Solvers.Register(
         static link => (link.Flags & ExplicitLinkFlags.GasTransport) != 0));
 ```
 
-With `includeCartesian: true`, `GetOwnedEdges()` walks all six directions of every voxel in every chunk in the world
+With `includeCartesian: true`, `GetOwnedEdges()` walks all six directions of every voxel in participating chunks
 to find the ordinary boundaries. With `false`, it visits only the sparse explicit edge list. Pick the one the stage
 needs, because the wasted Cartesian walk is easy to miss until you profile.
 
@@ -516,9 +531,9 @@ Cartesian and selected explicit adjacency through the same solver code.
 Numos calls the link selector when topology or solver registration changes, not on every tick. The selector must
 therefore be a pure function of the link's flags and endpoints, and it cannot read per-tick state.
 
-The topology view describes structural adjacency only. It does not filter out solid or void endpoints. A solver that
-moves gas or heat must check the current voxel classification before it touches an edge, as the built-in transport
-stages do.
+The topology view omits edges touching suspended grids, but it does not filter out solid or void endpoints. Direct
+topology queries for a suspended grid throw `ArgumentException`. A solver that moves gas or heat must check the current
+voxel classification before it touches an edge, as the built-in transport stages do.
 
 A cell can carry any number of explicit links, unlike a Cartesian voxel's fixed six neighbors. A solver that mutates
 gas or energy across links follows the shape of the built-in stages:

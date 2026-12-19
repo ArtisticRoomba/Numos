@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using System.Text;
 using JetBrains.Annotations;
 using Numos.CoreSim;
@@ -79,9 +80,13 @@ public sealed partial class AtmosWorld : IDisposable
     private long _linkSetCollectionRevision;
     [NumosIgnore]
     private AtmosSimulation[] _orderedSimulations = [];
-    // This view wraps _orderedSimulations. Set the two fields only through SetOrderedSimulations.
     [NumosIgnore]
-    private AtmosSimulationList _orderedSimulationsView = AtmosSimulationList.Empty;
+    private AtmosSimulation[] _participatingSimulations = [];
+    [NumosIgnore]
+    internal IReadOnlyList<AtmosSimulation> ParticipatingSimulations { get; private set; } = AtmosSimulationList.Empty;
+
+    internal bool HasSuspendedSimulations => _participatingSimulations.Length != _orderedSimulations.Length;
+
     // Only a solver callback queues a configuration, and the same tick applies it before it ends.
     [NumosIgnore]
     private AtmosConfigSnapshot? _pendingConfig;
@@ -320,15 +325,17 @@ public sealed partial class AtmosWorld : IDisposable
     public double SimulatedTime => (double)TickCount / TickRate;
 
     /// <summary>
-    ///     Gets the version of authoritative topology most recently applied at a tick boundary.
+    ///     Gets the topology version as of the last tick boundary.
     /// </summary>
-    /// <remarks>Queued link changes do not advance this value until the next tick begins.</remarks>
+    /// <remarks>
+    ///     Suspending or resuming a grid changes which links solvers see without advancing this version.
+    /// </remarks>
     [PublicAPI]
     [NumosSerialize]
     public ulong TopologyVersion { get; private set; }
 
     /// <summary>
-    ///     Gets a detached, stable-ID-ordered list of registered simulations.
+    ///     Gets a detached list of all registered simulations in ID order, including suspended grids.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -387,7 +394,7 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Gets the number of explicit physical edges active in the current topology version.
+    ///     Counts applied explicit edges, including those on suspended grids.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
@@ -653,9 +660,9 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Returns a detached view of every applied explicit edge in deterministic solver order.
+    ///     Lists applied links, including those that touch suspended grids.
     /// </summary>
-    /// <returns>Canonical definitions ordered by their complete stable endpoint addresses.</returns>
+    /// <returns>A detached list in canonical endpoint order.</returns>
     /// <exception cref="ObjectDisposedException">The world has been disposed.</exception>
     [PublicAPI]
     public IReadOnlyList<ExplicitLinkDefinition> GetActiveLinks()
@@ -1280,6 +1287,8 @@ public sealed partial class AtmosWorld : IDisposable
         foreach (var grid in grids)
             grid.Simulation.Kernel.InstallPreparedCheckpoint(grid.Checkpoint!, checkpoint.TickCount);
 
+        RebuildParticipation();
+
         // After the configuration, so the pool also holds the restored one.
         GasMixtures.InstallPreparedCheckpoint(pool!);
 
@@ -1380,7 +1389,7 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Adds elapsed real time and advances every registered simulation through complete shared fixed steps.
+    ///     Adds elapsed real time and advances the world through complete fixed steps.
     /// </summary>
     /// <param name="elapsedSeconds">
     ///     Elapsed time, in seconds, since the previous update. NaN and values of zero or less add no time.
@@ -1462,7 +1471,7 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     /// <summary>
-    ///     Advances every registered simulation exactly once through one fixed world tick.
+    ///     Advances the world by one fixed tick.
     /// </summary>
     /// <remarks>
     ///     Pending topology and configuration changes are applied before solver execution begins. After the tick,
@@ -1581,6 +1590,40 @@ public sealed partial class AtmosWorld : IDisposable
         }
     }
 
+    internal bool SetSimulationSuspended(AtmosSimulation simulation, bool suspended)
+    {
+        // A solver worker cannot wait for the gate held by its caller.
+        ThrowIfTickExecuting("change simulation suspension");
+        lock (Gate)
+        {
+            ThrowIfDisposed();
+            ValidateSimulation(simulation, nameof(simulation));
+            if (IsRunningRestoreHooks)
+                throw new InvalidOperationException("A restore hook cannot change simulation suspension.");
+
+            if (simulation.IsSuspended == suspended)
+                return false;
+
+            // A host edit on a linked grid must not come between waking its chunks and recording the resume.
+            int entered = EnterSimulationGates(_orderedSimulations);
+            try
+            {
+                simulation.Kernel.IsSuspended = suspended;
+                RebuildParticipation();
+                LifecycleClock.Advance();
+                if (!suspended)
+                    WakeResumedLinks(simulation.Id);
+
+                RecordWorldOperation(new SetAtmosSimulationSuspendedOperation(simulation.Id, suspended));
+                return true;
+            }
+            finally
+            {
+                ExitSimulationGates(_orderedSimulations, entered);
+            }
+        }
+    }
+
     private bool UnregisterSimulationCore(AtmosSimulation simulation, bool record)
     {
         if (!ContainsSimulation(simulation))
@@ -1692,6 +1735,7 @@ public sealed partial class AtmosWorld : IDisposable
 
                 simulation.InstallComponents(components.Sets[0].Slots);
                 simulation.Kernel.InstallPreparedCheckpoint(grid.Checkpoint, TickCount);
+                RebuildParticipation();
 
                 // A grid checkpoint holds no configuration, so its caches can be from a different gas law. On caches
                 // that the configuration of this world made, the refresh changes no bit.
@@ -1790,7 +1834,6 @@ public sealed partial class AtmosWorld : IDisposable
 
         _isTickExecuting = true;
         AtmosSimulation[] simulations = _orderedSimulations;
-        AtmosSimulationList simulationsView = _orderedSimulationsView;
         int enteredGates = 0;
         int enteredSimulationGates = 0;
         int begunTicks = 0;
@@ -1845,14 +1888,22 @@ public sealed partial class AtmosWorld : IDisposable
             else
             {
                 ApplyPendingTopology();
-                contexts = new AtmosSolverExecutionContext[simulations.Length];
+                contexts = new AtmosSolverExecutionContext[_participatingSimulations.Length];
+                int participant = 0;
                 for (; begunTicks < simulations.Length; begunTicks++)
-                    contexts[begunTicks] = simulations[begunTicks].Kernel.BeginWorldTick(tick, TickRate);
+                {
+                    var kernel = simulations[begunTicks].Kernel;
+                    if (kernel.IsSuspended)
+                        kernel.BeginSuspendedTick(tick);
+                    else
+                        contexts[participant++] = kernel.BeginWorldTick(tick, TickRate);
+                }
 
                 GasMixtures.BeginTick(tick);
                 poolBegun = true;
 
-                solverScope = new AtmosSolverTickScope(this, simulations, simulationsView, contexts, _config, tick);
+                solverScope = new AtmosSolverTickScope(
+                    this, _participatingSimulations, ParticipatingSimulations, contexts, _config, tick);
                 Solvers.Execute(worldSteps, solverScope);
 
                 if (_pendingConfig != null)
@@ -2473,21 +2524,54 @@ public sealed partial class AtmosWorld : IDisposable
         return dimensions;
     }
 
-    private void WakeEndpoints(ExplicitAtmosEdge[] edges)
+    internal bool Participates(AtmosCellRef cell)
+    {
+        return cell.IsGasMixture || TryGetSimulationCore(cell.Simulation) is { IsSuspended: false };
+    }
+
+    private void WakeResumedLinks(AtmosSimulationId id)
+    {
+        if (!_linkSlotsBySimulation.TryGetValue(id, out var slots))
+            return;
+
+        // An active slot can contain unrelated pairs. A pending creation gets its own wake at the boundary.
+        var edges = new List<ExplicitAtmosEdge>();
+        foreach (int index in slots)
+        {
+            var slot = _linkSlots[index];
+            if (slot.State != LinkSetState.Active)
+                continue;
+
+            foreach (var edge in slot.Edges)
+            {
+                if (edge.First.Simulation == id || edge.Second.Simulation == id)
+                    edges.Add(edge);
+            }
+        }
+
+        edges.Sort(ExplicitAtmosEdgeComparer.Instance);
+        WakeEndpoints(CollectionsMarshal.AsSpan(edges), sleepingOnly: true);
+    }
+
+    private void WakeEndpoints(ReadOnlySpan<ExplicitAtmosEdge> edges, bool sleepingOnly = false)
     {
         foreach (var edge in edges)
         {
-            WakeEndpoint(edge.First);
-            WakeEndpoint(edge.Second);
+            if (!Participates(edge.First) || !Participates(edge.Second))
+                continue;
+
+            WakeEndpoint(edge.First, sleepingOnly);
+            WakeEndpoint(edge.Second, sleepingOnly);
         }
     }
 
-    private void WakeEndpoint(AtmosCellRef cell)
+    private void WakeEndpoint(AtmosCellRef cell, bool sleepingOnly)
     {
         // Pool pages never sleep.
         if (!cell.IsGasMixture &&
             TryGetSimulationCore(cell.Simulation) is { } simulation &&
-            simulation.Kernel.TryResolveExplicitEndpoint(cell.Chunk.Position, cell.LocalVoxelIndex, out var chunk))
+            simulation.Kernel.TryResolveExplicitEndpoint(cell.Chunk.Position, cell.LocalVoxelIndex, out var chunk) &&
+            (!sleepingOnly || !chunk.IsAwake))
         {
             chunk.Wake();
         }
@@ -2812,7 +2896,15 @@ public sealed partial class AtmosWorld : IDisposable
     private void SetOrderedSimulations(AtmosSimulation[] simulations)
     {
         _orderedSimulations = simulations;
-        _orderedSimulationsView = new AtmosSimulationList(simulations);
+        RebuildParticipation();
+    }
+
+    private void RebuildParticipation()
+    {
+        _participatingSimulations = Array.Exists(_orderedSimulations, static simulation => simulation.IsSuspended)
+            ? Array.FindAll(_orderedSimulations, static simulation => !simulation.IsSuspended)
+            : _orderedSimulations;
+        ParticipatingSimulations = new AtmosSimulationList(_participatingSimulations);
     }
 
     private void IncrementSimulationCollectionRevision()

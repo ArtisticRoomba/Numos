@@ -9,15 +9,14 @@ using Numos.Maths;
 namespace Numos.API;
 
 /// <summary>
-///     Provides the supported, engine-agnostic facade for running a voxel-based atmospheric simulation.
+///     Owns the chunks of one atmospheric grid.
 /// </summary>
 /// <remarks>
-///     The simulation owns each chunk that <see cref="CreateAndRegisterChunk" /> makes. Its <see cref="World" /> owns
-///     fixed-step time, shared physics configuration, and explicit links to other simulations. The constructors without
-///     a world parameter make a private one-simulation world. If the docs of a member do not say differently, a member
-///     that accesses kernel state throws <see cref="ObjectDisposedException" /> after disposal. A solver callback can
-///     use the simulation API and edit the solver pipeline. During the current tick it must not run the simulation
-///     recursively, dispose it, or change chunk ownership.
+///     The <see cref="World" /> owns time, configuration, and explicit links. Constructors without a world
+///     create a private one. Unless documented otherwise, accessing grid state after disposal throws
+///     <see cref="ObjectDisposedException" />.
+///     Solver callbacks cannot tick recursively, dispose the grid, or change chunk ownership. On a suspended
+///     grid they also cannot edit state or access live fields, components, solver data, or voxel mixtures.
 /// </remarks>
 public sealed partial class AtmosSimulation : IDisposable
 {
@@ -210,9 +209,6 @@ public sealed partial class AtmosSimulation : IDisposable
         }
     }
 
-    /// <summary>
-    ///     The simulation-owned grid state: chunk data, rollback solver arrays, and simulation components.
-    /// </summary>
     [NumosSerialize("Checkpoint")]
     internal AtmosSimulationCheckpoint GridCheckpoint
     {
@@ -286,11 +282,46 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
+    ///     Gets whether solvers skip this grid and its links.
+    /// </summary>
+    /// <remarks>
+    ///     Suspended grids stay registered and their <see cref="TickCount" /> follows the world clock.
+    ///     Read this property between ticks. In a solver, use <see cref="AtmosWorldSolverContext.Simulations" />.
+    /// </remarks>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public bool IsSuspended
+    {
+        get
+        {
+            ThrowIfDisposed();
+            return _kernel.IsSuspended;
+        }
+    }
+
+    /// <summary>
+    ///     Suspends or resumes this grid between world ticks.
+    /// </summary>
+    /// <param name="suspended">Use <see langword="true" /> to suspend and <see langword="false" /> to resume.</param>
+    /// <returns><see langword="true" /> if the state changed.</returns>
+    /// <remarks>
+    ///     New grids start active. While suspended, the grid accepts host edits and keeps its links. On resume, the
+    ///     grid rejoins each stage on its next scheduled run with the usual time step.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">A tick or a solver restore hook is running.</exception>
+    /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
+    [PublicAPI]
+    public bool SetSuspended(bool suspended)
+    {
+        ThrowIfDisposed();
+        return World.SetSimulationSuspended(this, suspended);
+    }
+
+    /// <summary>
     ///     Gets the owning world's completed fixed-tick count.
     /// </summary>
     /// <remarks>
     ///     A simulation created after its world has advanced starts at the current world count.
-    ///     <see cref="Update(float)" /> and <see cref="Tick" /> both advance every simulation in that world.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     [PublicAPI]
@@ -433,11 +464,9 @@ public sealed partial class AtmosSimulation : IDisposable
     /// </summary>
     /// <param name="elapsedSeconds">Elapsed real time, in seconds, since the previous update.</param>
     /// <remarks>
-    ///     Fractions of a fixed step carry over to later calls. One update keeps at most a quarter second of backlog
-    ///     and discards older time, so a long stall cannot start an unbounded catch-up loop. The number of ticks that
-    ///     cap allows depends on <see cref="AtmosWorld.TickRate" />.
-    ///     This method advances every simulation in the world. When the world owns several simulations, call
-    ///     <see cref="AtmosWorld.Update" /> directly.
+    ///     The world advances even if this grid is suspended. Call <see cref="AtmosWorld.Update" /> once per
+    ///     world to avoid counting the same time for each grid. Fractional steps carry over. Numos discards
+    ///     backlog beyond a quarter second.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Called recursively from a solver callback.</exception>
@@ -449,18 +478,10 @@ public sealed partial class AtmosSimulation : IDisposable
     }
 
     /// <summary>
-    ///     Applies a detached configuration, then advances the fixed-step simulation.
+    ///     Sets the world configuration and advances time as in <see cref="Update(float)" />.
     /// </summary>
     /// <param name="elapsedSeconds">Elapsed real time, in seconds, since the previous update.</param>
-    /// <param name="config">
-    ///     The editable configuration to copy and use for this update and subsequent simulation operations.
-    /// </param>
-    /// <remarks>
-    ///     This replaces the single world-wide configuration, so it applies to every simulation in the owning
-    ///     <see cref="AtmosWorld" />. The tick that follows also advances every simulation in the world.
-    ///     When the world owns several simulations, call <see cref="AtmosWorld.SetAtmosConfig" /> and
-    ///     <see cref="AtmosWorld.Update" /> directly.
-    /// </remarks>
+    /// <param name="config">The configuration to copy.</param>
     /// <exception cref="ArgumentNullException"><paramref name="config" /> is <see langword="null" />.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Called recursively from a solver callback.</exception>
@@ -531,12 +552,16 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public bool UnregisterChunk(AtmosChunkHandle chunk)
     {
-        ThrowIfDisposed();
-        bool removed = _kernel.UnregisterChunk(chunk.Position);
-        if (removed)
-            World.InvalidateLinksForChunk(this, chunk);
+        // A resume between removal and link invalidation could wake a peer that stays asleep on replay.
+        lock (World.Gate)
+        {
+            ThrowIfDisposed();
+            bool removed = _kernel.UnregisterChunk(chunk.Position);
+            if (removed)
+                World.InvalidateLinksForChunk(this, chunk);
 
-        return removed;
+            return removed;
+        }
     }
 
     /// <summary>
@@ -771,7 +796,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetChunkClassification(AtmosChunkHandle chunk, VoxelClassification classification)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetChunkClassification(chunk.Position, classification);
     }
 
@@ -804,7 +829,7 @@ public sealed partial class AtmosSimulation : IDisposable
     public void SetChunkClassification(
         AtmosChunkHandle chunk, VoxelClassification classification, GasDisplacement displacement)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetChunkClassification(chunk.Position, classification, displacement);
     }
 
@@ -826,7 +851,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk,
         VoxelClassification classification)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetChunkBoundaryClassification(chunk.Position, classification);
     }
 
@@ -861,7 +886,7 @@ public sealed partial class AtmosSimulation : IDisposable
         VoxelClassification classification,
         GasDisplacement displacement)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetChunkBoundaryClassification(chunk.Position, classification, displacement);
     }
 
@@ -883,7 +908,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, ushort localVoxelIndex,
         VoxelClassification classification)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelClassification(chunk.Position, localVoxelIndex, classification);
     }
 
@@ -922,7 +947,7 @@ public sealed partial class AtmosSimulation : IDisposable
         VoxelClassification classification,
         GasDisplacement displacement)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelClassification(chunk.Position, localVoxelIndex, classification, displacement);
     }
 
@@ -946,7 +971,7 @@ public sealed partial class AtmosSimulation : IDisposable
         AtmosChunkHandle chunk, int x, int y, int z,
         VoxelClassification classification)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelClassification(chunk.Position, x, y, z, classification);
     }
 
@@ -985,7 +1010,7 @@ public sealed partial class AtmosSimulation : IDisposable
         VoxelClassification classification,
         GasDisplacement displacement)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelClassification(chunk.Position, x, y, z, classification, displacement);
     }
 
@@ -1039,7 +1064,7 @@ public sealed partial class AtmosSimulation : IDisposable
         VoxelClassification classification,
         GasDisplacement displacement)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         ArgumentNullException.ThrowIfNull(voxels);
         var addresses = new AtmosVoxelAddress[voxels.Count];
         for (int index = 0; index < addresses.Length; index++)
@@ -1090,7 +1115,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetVoxelBlockedFaces(AtmosChunkHandle chunk, ushort localVoxelIndex, VoxelFaces faces)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelBlockedFaces(chunk.Position, localVoxelIndex, faces);
     }
 
@@ -1117,7 +1142,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetVoxelBlockedFaces(AtmosChunkHandle chunk, int x, int y, int z, VoxelFaces faces)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelBlockedFaces(chunk.Position, x, y, z, faces);
     }
 
@@ -1181,7 +1206,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetVoxelPermeability(AtmosChunkHandle chunk, ushort localVoxelIndex, float permeability)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelPermeability(chunk.Position, localVoxelIndex, permeability);
     }
 
@@ -1208,7 +1233,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetVoxelPermeability(AtmosChunkHandle chunk, int x, int y, int z, float permeability)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelPermeability(chunk.Position, x, y, z, permeability);
     }
 
@@ -1287,7 +1312,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetVoxelTemperature(AtmosChunkHandle chunk, ushort localVoxelIndex, float temperature)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelTemperature(chunk.Position, localVoxelIndex, temperature);
     }
 
@@ -1308,7 +1333,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SetVoxelTemperature(AtmosChunkHandle chunk, int x, int y, int z, float temperature)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SetVoxelTemperature(chunk.Position, x, y, z, temperature);
     }
 
@@ -1340,7 +1365,7 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         lock (MixtureGate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             _kernel.AddGasToVoxel(chunk.Position, localVoxelIndex, gasId, moles, temperature);
         }
     }
@@ -1372,7 +1397,7 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         lock (MixtureGate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             _kernel.AddGasToVoxel(chunk.Position, x, y, z, gasId, moles, temperature);
         }
     }
@@ -1466,7 +1491,7 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         lock (MixtureGate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             _kernel.VentGasToVoxel(chunk.Position, localVoxelIndex, gasId, moles, temperature);
         }
     }
@@ -1497,7 +1522,7 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         lock (MixtureGate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             _kernel.VentGasToVoxel(chunk.Position, x, y, z, gasId, moles, temperature);
         }
     }
@@ -1571,7 +1596,7 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void WakeChunk(AtmosChunkHandle chunk)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.WakeChunk(chunk.Position);
     }
 
@@ -1585,17 +1610,16 @@ public sealed partial class AtmosSimulation : IDisposable
     [PublicAPI]
     public void SleepChunk(AtmosChunkHandle chunk)
     {
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         _kernel.SleepChunk(chunk.Position);
     }
 
     /// <summary>
-    ///     Runs exactly one fixed tick for every simulation in the owning <see cref="World" />.
+    ///     Runs one fixed tick of the owning <see cref="World" />, even when this grid is suspended.
     /// </summary>
     /// <remarks>
-    ///     This bypasses the elapsed-time accumulator and increments <see cref="TickCount" /> by one. It suits
-    ///     deterministic driving and tests. When the world owns several simulations, call
-    ///     <see cref="AtmosWorld.Tick" /> directly.
+    ///     This bypasses the elapsed-time accumulator. In a multi-grid world, call <see cref="AtmosWorld.Tick" />
+    ///     once per step.
     /// </remarks>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <exception cref="InvalidOperationException">Called recursively from a solver callback.</exception>
@@ -1604,6 +1628,13 @@ public sealed partial class AtmosSimulation : IDisposable
     {
         ThrowIfDisposed();
         World.Tick();
+    }
+
+    internal void ThrowIfCannotEdit()
+    {
+        ThrowIfDisposed();
+        if (_kernel.IsSuspended && World.IsTickExecuting && Monitor.IsEntered(World.Gate))
+            throw new InvalidOperationException("A solver callback cannot edit a suspended simulation.");
     }
 
     private void ThrowIfDisposed()

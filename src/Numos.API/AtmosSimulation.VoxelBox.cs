@@ -51,7 +51,7 @@ public sealed partial class AtmosSimulation
     {
         lock (MixtureGate)
         {
-            ThrowIfDisposed();
+            ThrowIfCannotEdit();
             if (edit.Displacement is not (GasDisplacement.Delete or GasDisplacement.Displace))
                 throw new ArgumentException($"Unknown gas displacement {(byte)edit.Displacement}.", nameof(edit));
 

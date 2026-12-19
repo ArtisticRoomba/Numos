@@ -36,8 +36,8 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The factory returns null or requests its own key, or a tick is running and the caller is not the tick's
-    ///     thread.
+    ///     The factory returns null or requests its own key. During a tick, this also occurs if the grid is
+    ///     suspended or the caller is on a different thread.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <example>
@@ -63,7 +63,7 @@ public sealed partial class AtmosSimulation
     public T GetSolverData<T>(SolverDataKey<T> key) where T : class
     {
         ArgumentNullException.ThrowIfNull(key);
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         // Each value for a key is from the factory of that key, so a cache hit is always a T.
         if (_kernel.TryGetTickSolverData(key.Descriptor) is { } cached)
             return Unsafe.As<T>(cached);
@@ -118,7 +118,7 @@ public sealed partial class AtmosSimulation
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="field" /> is <see langword="null" />.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     A tick is running and the caller is not the tick's thread.
+    ///     A tick is running and the grid is suspended or the caller is on another thread.
     /// </exception>
     /// <exception cref="KeyNotFoundException">The chunk is not registered.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -132,7 +132,7 @@ public sealed partial class AtmosSimulation
     public bool TryGetChunkField<T>(AtmosChunkHandle chunk, ChunkField<T> field, out ReadOnlyFlatArray<T> values)
     {
         ArgumentNullException.ThrowIfNull(field);
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         ThrowIfChunkFieldAccessFromWorker(nameof(TryGetChunkField));
 
         if (!_kernel.TryGetChunkField(chunk.Position, field.Descriptor, out T[]? array))
@@ -156,7 +156,7 @@ public sealed partial class AtmosSimulation
     internal FlatArray<T> GetOrCreateChunkField<T>(AtmosChunkHandle chunk, ChunkField<T> field)
     {
         ArgumentNullException.ThrowIfNull(field);
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         ThrowIfChunkFieldAccessFromWorker("Dangerous().GetChunkField");
 
         T[] values = _kernel.GetOrCreateChunkField(chunk.Position, field.Descriptor);
@@ -180,7 +180,7 @@ public sealed partial class AtmosSimulation
     /// <exception cref="ArgumentException"><paramref name="field" /> is transient.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="index" /> is outside the field's array.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     A tick is running and the caller is not the tick's thread.
+    ///     A tick is running and the grid is suspended or the caller is on another thread.
     /// </exception>
     /// <exception cref="KeyNotFoundException">The chunk is not registered.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -230,7 +230,7 @@ public sealed partial class AtmosSimulation
     ///     <paramref name="start" /> is negative, or the run does not fit in the field's array.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A tick is running and the caller is not the tick's thread.
+    ///     A tick is running and the grid is suspended or the caller is on another thread.
     /// </exception>
     /// <exception cref="KeyNotFoundException">The chunk is not registered.</exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
@@ -268,7 +268,7 @@ public sealed partial class AtmosSimulation
     ///     <paramref name="max" /> on an axis.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    ///     A tick is running and the caller is not the tick's thread.
+    ///     A tick is running and the grid is suspended or the caller is on another thread.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The simulation has been disposed.</exception>
     /// <example>
@@ -280,7 +280,7 @@ public sealed partial class AtmosSimulation
     public void FillChunkData<T>(Int3 min, Int3 max, ChunkField<T> field, T value)
     {
         ArgumentNullException.ThrowIfNull(field);
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         ThrowIfChunkFieldWriteFromWorker(nameof(FillChunkData));
         RequireRecordableField(field);
         if (field.Length != null)
@@ -307,7 +307,7 @@ public sealed partial class AtmosSimulation
         AtmosChunkHandle chunk, ChunkField<T> field, ReadOnlySpan<T> values, int start, string member, string startName)
     {
         ArgumentNullException.ThrowIfNull(field);
-        ThrowIfDisposed();
+        ThrowIfCannotEdit();
         ThrowIfChunkFieldWriteFromWorker(member);
         RequireRecordableField(field);
         var dimensions = ChunkDimensions;
