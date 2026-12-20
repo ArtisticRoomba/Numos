@@ -278,7 +278,10 @@ public sealed class AtmosWorldSolverContext
     /// </summary>
     /// <remarks>
     ///     The revision advances on a new <see cref="AtmosSolverChunk.SleepStamp" />, a change in chunk or grid
-    ///     membership, suspension, resume, or restore. Waking a chunk leaves it unchanged.
+    ///     membership, suspension, resume, or restore. A wake or a write to a stage's copy of the stamp leaves the
+    ///     revision unchanged. A stage that controls all writes to its field can skip
+    ///     <see cref="AtmosSolverChunks.FindSleepStampChanged" /> for sleeping chunks if the revision has not
+    ///     advanced since the stage acknowledged every sleeping chunk.
     /// </remarks>
     public long SleepRevision => _solverScope.World.LifecycleClock.Revision;
 
@@ -286,8 +289,8 @@ public sealed class AtmosWorldSolverContext
     ///     Counts awake chunks across the participating simulations.
     /// </summary>
     /// <remarks>
-    ///     The count reads each chunk one time and builds no view. A stage that has no work for a chunk that stays
-    ///     asleep does not have to run when the count is zero and <see cref="SleepRevision" /> does not change.
+    ///     A stage that has no work for a chunk that stays asleep can skip a run when the count is zero and
+    ///     <see cref="SleepRevision" /> has not changed.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The tick has ended.</exception>
     public int AwakeChunkCount
@@ -297,10 +300,7 @@ public sealed class AtmosWorldSolverContext
             _solverScope.ThrowIfClosed();
             int awake = 0;
             foreach (var simulation in _solverScope.Contexts)
-            {
-                foreach (var chunk in simulation.Chunks)
-                    awake += chunk.IsAwake ? 1 : 0;
-            }
+                awake += simulation.AwakeCount;
 
             return awake;
         }
@@ -559,24 +559,22 @@ public sealed class AtmosWorldSolverContext
     }
 
     /// <summary>
-    ///     Wakes now each chunk whose wake the stage queued, simulations in tick order and chunks in grid order.
+    ///     Runs queued wakes now, in simulation tick order and chunk grid order.
     /// </summary>
     /// <remarks>
     ///     <para>
     ///         <see cref="AtmosChunkWriter.Complete" /> gives the wake rules for writer commits. Transfer commits
     ///         and <see cref="AtmosSolverChunk.QueueWake" /> also use the queue. Numos runs it when the stage returns.
     ///         When the next pass of a stage must read these chunks as awake, call this method between the passes.
-    ///         For example, call it after an
-    ///         <see cref="AtmosParallel.Run{TAction}" /> phase whose items commit.
+    ///         For example, call it after an <see cref="AtmosParallel.Run{TAction}" /> phase whose items commit.
     ///     </para>
     ///     <para>
-    ///         The wakes run in grid order and each one changes only its own chunk, so the result does not change with
-    ///         the worker count. A chunk that is awake already stays as it is.
+    ///         Each wake changes only its own chunk, so the result does not change with the worker count. An awake
+    ///         chunk stays as it is.
     ///     </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    ///     The tick has ended. Or the caller is not the solver callback thread, or the stage opened an
-    ///     <see cref="AtmosParallel.Run{TAction}" /> phase on it.
+    ///     The tick has ended, the caller is not the solver callback thread, or a parallel phase is active.
     /// </exception>
     public void RunQueuedWakes()
     {

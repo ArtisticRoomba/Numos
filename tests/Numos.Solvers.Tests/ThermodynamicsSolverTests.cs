@@ -2,6 +2,7 @@ using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
+using Numos.Maths;
 
 namespace Numos.Solvers.Tests;
 
@@ -146,7 +147,53 @@ public sealed class ThermodynamicsSolverTests
     ///     The world runs only the thermodynamics stage at its default interval, so every
     ///     <see cref="ThermalInterval" /> ticks make one run at a step scale of 1.
     /// </summary>
-    private static AtmosWorld CreateWorld(float condensationRateFactor)
+    [TestCase(AtmosTransportModel.Euler)]
+    [TestCase(AtmosTransportModel.Legacy)]
+    public void SparseGrid_CondensesOnlyInTheAwakePopulatedChunks(AtmosTransportModel model)
+    {
+        using var world = CreateWorld(0.5f, model);
+        var simulation = world.CreateSimulation(1, 1, 1);
+        world.CreateSimulation(1, 1, 1);
+        var east = SimSetup.CreateOpenChunk(simulation, new Int3(8, 0, 0));
+        var west = SimSetup.CreateOpenChunk(simulation, new Int3(-8, 0, 0));
+        var empty = SimSetup.CreateOpenChunk(simulation, default);
+        var eastGas = simulation.GetVoxelGasMixture(east, 0, 0, 0);
+        var westGas = simulation.GetVoxelGasMixture(west, 0, 0, 0);
+        using var mixture = world.CreateGasMixture(world.Config.VoxelVolume, 293f);
+        const float initialMoles = 9000f / 256f;
+        foreach (var gas in new[] { eastGas, westGas, mixture })
+            gas.AddGas(Water, initialMoles, 293f);
+
+        simulation.SleepChunk(east);
+        simulation.SleepChunk(west);
+        simulation.SleepChunk(empty);
+        var initial = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.Tick(ThermalInterval);
+        Assert.That(eastGas.GetMoles(Water), Is.EqualTo(initialMoles));
+        Assert.That(westGas.GetMoles(Water), Is.EqualTo(initialMoles));
+        Assert.That(mixture.GetMoles(Water), Is.LessThan(initialMoles));
+
+        simulation.WakeChunk(empty);
+        simulation.WakeChunk(east);
+        world.Tick(ThermalInterval);
+        float eastMoles = eastGas.GetMoles(Water);
+        Assert.That(eastMoles, Is.LessThan(initialMoles));
+        Assert.That(westGas.GetMoles(Water), Is.EqualTo(initialMoles));
+
+        simulation.SleepChunk(east);
+        simulation.WakeChunk(west);
+        world.Tick(ThermalInterval);
+        Assert.That(eastGas.GetMoles(Water), Is.EqualTo(eastMoles));
+        Assert.That(westGas.GetMoles(Water), Is.EqualTo(eastMoles));
+
+        var recording = world.StopRecording();
+        var hash = world.ComputeStateHash();
+        world.ReplayTo(initial, recording.Operations, hash.Position);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(hash));
+    }
+
+    private static AtmosWorld CreateWorld(float condensationRateFactor, AtmosTransportModel model = AtmosTransportModel.Euler)
     {
         var config = new AtmosConfig().WithThermal(t => new ThermalConfig(t) { CondensationRateFactor = condensationRateFactor });
         config.GasRegistry.AddGas(
@@ -170,7 +217,7 @@ public sealed class ThermodynamicsSolverTests
             condensation: true,
             enthalpy: 40_657f);
 
-        var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
+        var world = new AtmosWorld(config, NumosLayouts.Get(model), TickRate);
         foreach (var step in world.Solvers.Steps)
             world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.Thermodynamics);
 

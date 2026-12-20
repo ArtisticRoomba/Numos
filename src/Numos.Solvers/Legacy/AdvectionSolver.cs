@@ -52,14 +52,15 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     // six neighbors.
     private const int MaximumTerms = FaceDirections.Count * 2;
 
-    // This dictionary stays across restores, which discard only the chunk views (see OnRestored).
     [NumosIgnore]
-    private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
+    private readonly LegacyStageChunks _chunks = new();
 
     [NumosIgnore]
     private TransportConfig? _config;
     [NumosIgnore]
     private int[] _heatedIndices = [];
+    [NumosIgnore]
+    private int[] _awakeIndices = [];
 
     // This field holds the sleep revision at the last heat check of the sleeping chunks. A restore increases the
     // revision, so the stage examines the sleeping chunks again after a restore.
@@ -76,7 +77,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
             TransportSchedule.SecondsToTicks(config.SleepDelay, context.World.TickRate));
 
         IReadOnlyList<AtmosSimulation> simulations = context.Simulations;
-        LegacyChunks.DropRemoved(_chunks, simulations);
+        _chunks.DropRemoved(simulations);
 
         // HeatWake wakes each chunk at once, so a chunk that this call wakes is part of the awake loop of this run.
         long sleepRevision = context.SleepRevision;
@@ -95,7 +96,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 
     public void OnRestored()
     {
-        LegacyChunks.ForgetAll(_chunks);
+        _chunks.ForgetAll();
     }
 
     /// <summary>
@@ -119,9 +120,16 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
     private void SolveSimulation(AtmosWorldSolverContext context, AtmosSimulation simulation, RunInputs run)
     {
         AtmosSolverChunks chunks = context.Chunks(simulation);
-        int chunkCount = chunks.Count;
+        int awakeCount = chunks.AwakeCount;
+        if (awakeCount == 0)
+            return;
+
+        if (awakeCount > _awakeIndices.Length)
+            Array.Resize(ref _awakeIndices, Math.Max(awakeCount, Math.Max(4, _awakeIndices.Length * 2)));
+
+        int awakeIndexCount = chunks.CopyAwakeIndices(_awakeIndices);
+        LegacyChunks legacyChunks = _chunks.For(simulation);
         ChunkWorkspace[]? workspaces = null;
-        LegacyChunks? legacyChunks = null;
         ChunkBoundaryEvents? events = null;
         int maximumBoundaryEvents = 0;
         int workspaceCount = 0;
@@ -131,12 +139,9 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
 
         try
         {
-            foreach (AtmosSolverChunk solver in chunks)
+            for (int index = 0; index < awakeIndexCount; index++)
             {
-                if (!solver.IsAwake)
-                    continue;
-
-                legacyChunks ??= LegacyChunks.For(_chunks, simulation);
+                AtmosSolverChunk solver = chunks[_awakeIndices[index]];
                 if (solver.ColumnCount == 0)
                 {
                     // An awake chunk with no gas has no gas to move. Its sleep timer must advance for each run, as
@@ -153,7 +158,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                     events = simulation.GetSolverData(ChunkBoundaryEvents.FlowKey);
                     events.BeginTick(tick);
                     maximumBoundaryEvents = ThermodynamicsSolver.GetBoundaryVoxelCount(simulation.ChunkDimensions);
-                    workspaces = ArrayPool<ChunkWorkspace>.Shared.Rent(chunkCount);
+                    workspaces = ArrayPool<ChunkWorkspace>.Shared.Rent(awakeIndexCount);
                 }
 
                 ref ChunkWorkspace workspace = ref workspaces![workspaceCount++];
@@ -210,7 +215,8 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
                 if (!workspacesReleased)
                     AtmosParallel.Run(workspaceCount, new ReleaseWorkspaceAction(workspaces));
 
-                ArrayPool<ChunkWorkspace>.Shared.Return(workspaces, true);
+                Array.Clear(workspaces, 0, workspaceCount);
+                ArrayPool<ChunkWorkspace>.Shared.Return(workspaces);
             }
         }
     }

@@ -59,46 +59,48 @@ internal sealed class LegacyChunks
     {
         _cache.Forget();
     }
+}
 
-    /// <summary>
-    ///     Returns the instance of a stage for one simulation, and makes it on the first call.
-    /// </summary>
-    internal static LegacyChunks For(Dictionary<AtmosSimulation, LegacyChunks> stageChunks, AtmosSimulation simulation)
+/// <summary>
+///     Keeps one chunk cache per simulation across calls and restores of a legacy stage.
+/// </summary>
+internal sealed class LegacyStageChunks
+{
+    private readonly Dictionary<AtmosSimulation, LegacyChunks> _bySimulation = new();
+    private IReadOnlyList<AtmosSimulation>? _simulations;
+
+    internal LegacyChunks For(AtmosSimulation simulation)
     {
-        if (!stageChunks.TryGetValue(simulation, out LegacyChunks? chunks))
+        if (!_bySimulation.TryGetValue(simulation, out LegacyChunks? chunks))
         {
             chunks = new LegacyChunks();
-            stageChunks.Add(simulation, chunks);
+            _bySimulation.Add(simulation, chunks);
         }
 
         return chunks;
     }
 
-    /// <summary>
-    ///     Removes the instances of simulations that are no longer in the world, so their chunks can be collected.
-    /// </summary>
-    /// <param name="stageChunks">The stage's instances by simulation.</param>
-    /// <param name="simulations">The simulations of the running call.</param>
-    internal static void DropRemoved(
-        Dictionary<AtmosSimulation, LegacyChunks> stageChunks, IReadOnlyList<AtmosSimulation> simulations)
+    internal void DropRemoved(IReadOnlyList<AtmosSimulation> simulations)
     {
-        if (stageChunks.Count <= simulations.Count)
+        // The world replaces the view on each membership change, even when the count stays the same.
+        if (ReferenceEquals(_simulations, simulations))
             return;
 
-        foreach (AtmosSimulation simulation in stageChunks.Keys)
-        {
-            bool present = false;
-            for (int index = 0; index < simulations.Count && !present; index++)
-                present = ReferenceEquals(simulations[index], simulation);
+        _simulations = simulations;
+        if (_bySimulation.Count == 0)
+            return;
 
-            if (!present)
-                stageChunks.Remove(simulation);
+        var current = new HashSet<AtmosSimulation>(simulations);
+        foreach (AtmosSimulation simulation in _bySimulation.Keys)
+        {
+            if (!current.Contains(simulation))
+                _bySimulation.Remove(simulation);
         }
     }
 
-    internal static void ForgetAll(Dictionary<AtmosSimulation, LegacyChunks> stageChunks)
+    internal void ForgetAll()
     {
-        foreach (LegacyChunks chunks in stageChunks.Values)
+        foreach (LegacyChunks chunks in _bySimulation.Values)
             chunks.Forget();
     }
 }

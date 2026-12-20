@@ -113,9 +113,7 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
                 if (chunk.IsAwake)
                     continue;
 
-                // The search found the chunk because its stored stamp is different, so the store changes it.
-                chunk.GetVacuumCleanupCoverage().SleepStamp[0] = chunk.SleepStamp;
-                chunk.MarkChanged();
+                chunk.AcknowledgeSleepStamp(VacuumCleanupCoverage.Fields.SleepStamp);
                 SleepPolicy.ResetTimer(chunk);
             }
         }

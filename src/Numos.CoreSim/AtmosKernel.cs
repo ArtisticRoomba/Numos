@@ -31,7 +31,7 @@ internal sealed partial class AtmosKernel : IDisposable
     /// </summary>
     internal long ChunkCollectionRevision => _chunkCollectionRevision;
     [NumosIgnore]
-    private OrderedChunkCache? _orderedChunks;
+    private ChunkActivity? _orderedChunks;
     [NumosIgnore]
     private ConcurrentDictionary<Int3, AtmosChunk> _chunkMap = new();
     [NumosIgnore]
@@ -83,7 +83,7 @@ internal sealed partial class AtmosKernel : IDisposable
                 chunk.Release();
 
             _chunkMap.Clear();
-            _orderedChunks = null;
+            InvalidateChunkOrder();
             ClearSolverData();
         }
     }
@@ -127,7 +127,7 @@ internal sealed partial class AtmosKernel : IDisposable
     {
         lock (StateGate)
         {
-            var context = BeginTickSimulation(OrderedChunks(), tick, tickRate);
+            var context = BeginTickSimulation(GetChunkOrder(), tick, tickRate);
             _worldTickThreadId = Environment.CurrentManagedThreadId;
             return context;
         }
@@ -174,7 +174,7 @@ internal sealed partial class AtmosKernel : IDisposable
         }
     }
 
-    private AtmosSolverExecutionContext BeginTickSimulation(AtmosChunk[] chunks, long tick, int tickRate)
+    private AtmosSolverExecutionContext BeginTickSimulation(ChunkActivity order, long tick, int tickRate)
     {
         ThrowIfTickExecuting("run a recursive simulation tick");
         _isTickExecuting = true;
@@ -183,7 +183,7 @@ internal sealed partial class AtmosKernel : IDisposable
             CurrentTickConfig.Capture(_config);
             TickCount = tick;
 
-            var context = new AtmosSolverExecutionContext(this, chunks, TickCount, tickRate);
+            var context = new AtmosSolverExecutionContext(this, order, TickCount, tickRate);
             return context;
         }
         catch
@@ -199,5 +199,35 @@ internal sealed partial class AtmosKernel : IDisposable
             throw new InvalidOperationException($"A solver callback cannot {operation}.");
     }
 
-    private sealed record OrderedChunkCache(long Revision, AtmosChunk[] Chunks);
+    private void InvalidateChunkOrder()
+    {
+        _chunkCollectionRevision++;
+        if (_orderedChunks == null)
+            return;
+
+        foreach (var chunk in _orderedChunks.Chunks)
+            chunk.Activity = null;
+
+        _orderedChunks = null;
+    }
+
+    private ChunkActivity GetChunkOrder()
+    {
+        if (_orderedChunks != null)
+            return _orderedChunks;
+
+        AtmosChunk[] chunks = _chunkMap.Values.ToArray();
+        Array.Sort(chunks, static (first, second) => Int3.CompareXYZ(first.GridPosition, second.GridPosition));
+        var activity = new ChunkActivity(chunks);
+        for (int index = 0; index < chunks.Length; index++)
+        {
+            var chunk = chunks[index];
+            chunk.GridIndex = index;
+            chunk.Activity = activity;
+            if (chunk.IsAwake)
+                activity.Awake.Add(index);
+        }
+
+        return _orderedChunks = activity;
+    }
 }

@@ -45,9 +45,8 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     // The channel count up to which the per-channel tables of the compute pass live on the stack.
     private const int StackGasLimit = 64;
 
-    // This dictionary stays across restores, which discard only the chunk views (see OnRestored).
     [NumosIgnore]
-    private readonly Dictionary<AtmosSimulation, LegacyChunks> _chunks = new();
+    private readonly LegacyStageChunks _chunks = new();
 
     // These lists hold chunk references from the latest run only. OnRestored clears them, because a restore replaces
     // all chunks.
@@ -63,14 +62,14 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     {
         TransportConfig config = TransportConfig.Get(ref _config, context.Config);
         IReadOnlyList<AtmosSimulation> simulations = context.Simulations;
-        LegacyChunks.DropRemoved(_chunks, simulations);
+        _chunks.DropRemoved(simulations);
         for (int index = 0; index < simulations.Count; index++)
             SolveSimulation(context, simulations[index], config);
     }
 
     public void OnRestored()
     {
-        LegacyChunks.ForgetAll(_chunks);
+        _chunks.ForgetAll();
         _orderedBatches.Clear();
         foreach (PendingTransferBuffer buffer in _pendingBuffers)
             buffer.Reset();
@@ -94,11 +93,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
         if (batchCount == 0)
             return;
 
-        // Workers keep the active-air order in each batch. Thus, a sort of only the batch headers gives the same
-        // chunk-position and voxel-index order, and the stage does not copy and sort all events.
-        _orderedBatches.Sort(CompareBatches);
-
-        LegacyChunks chunks = LegacyChunks.For(_chunks, simulation);
+        LegacyChunks chunks = _chunks.For(simulation);
         chunks.Bind(context.Chunks(simulation));
         AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
         PreparePendingBuffers(chunks, batchCount, transfers);
@@ -509,11 +504,6 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
     {
         int channel = view.ColumnOf(gasId);
         return channel >= 0 ? view.ColumnMoles(channel)[voxelIndex] : 0f;
-    }
-
-    private static int CompareBatches(ChunkBoundaryEvents.Batch left, ChunkBoundaryEvents.Batch right)
-    {
-        return Int3.CompareXYZ(left.Chunk, right.Chunk);
     }
 
     /// <summary>

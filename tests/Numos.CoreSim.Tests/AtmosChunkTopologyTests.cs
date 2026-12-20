@@ -28,12 +28,13 @@ public sealed class AtmosChunkTopologyTests
     {
         var chunk = new AtmosChunk(2, 1, 1)
         {
-            GridPosition = new Int3(9, 9, 9), IsAwake = true, ActiveAirCount = 2, ActiveGasCount = 1, SleepStamp = 12
+            GridPosition = new Int3(9, 9, 9), IsAwake = true, ActiveAirCount = 2, SleepStamp = 12
         };
 
         chunk.VoxelRoomMap.Fill(8);
         Array.Fill(chunk.ActiveAirIndices, (ushort)1);
-        chunk.ActiveGases[0].GasId = 3;
+        chunk.GetOrCreateGasChannel(3);
+        chunk.GetOrCreateGasChannel(int.MaxValue);
 
         chunk.Initialize(new Int3(-4, 5, -6), 3, 2, 1);
 
@@ -44,6 +45,8 @@ public sealed class AtmosChunkTopologyTests
             Assert.That(chunk.VoxelRoomMap.ToArray(), Has.Length.EqualTo(6).And.All.Zero);
             Assert.That(chunk.ActiveAirCount, Is.Zero);
             Assert.That(chunk.ActiveGasCount, Is.Zero);
+            Assert.That(chunk.FindGasChannel(3), Is.EqualTo(-1));
+            Assert.That(chunk.FindGasChannel(int.MaxValue), Is.EqualTo(-1));
             Assert.That(chunk.SleepStamp, Is.Zero);
             Assert.That(chunk.IsAwake, Is.False);
         });

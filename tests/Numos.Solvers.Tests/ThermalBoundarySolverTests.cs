@@ -164,6 +164,49 @@ public sealed class ThermalBoundarySolverTests
         Assert.That(FaceTemperature(simulation, cold), Is.GreaterThan(300f));
     }
 
+    [TestCase(-3)]
+    [TestCase(int.MinValue)]
+    public void SixFaces_HaveTheSameHeatWithOneOrBothEndpointsReporting(int coordinate)
+    {
+        var center = new Int3(coordinate, coordinate, coordinate);
+        Int3[] offsets = [Int3.Zero, Int3.PosY, Int3.NegX, Int3.PosZ, Int3.PosX, Int3.NegZ, Int3.NegY];
+        float[] both = Run(true, true);
+        Assert.That(both[0], Is.LessThan(500f));
+        for (int index = 1; index < both.Length; index++)
+            Assert.That(both[index], Is.GreaterThan(300f));
+
+        Assert.That(Run(false, true), Is.EqualTo(both));
+        Assert.That(Run(true, false), Is.EqualTo(both));
+        return;
+
+        float[] Run(bool centerAwake, bool neighborsAwake)
+        {
+            using var world = new AtmosWorld(
+                new TestAtmosConfig().WithThermal(t => new ThermalConfig(t) { ThermalConductance = 0.5f }),
+                NumosLayouts.Euler,
+                TickRate);
+            foreach (var step in world.Solvers.Steps)
+                world.Solvers.SetEnabled(step.Name, step.Name is NumosStages.Thermodynamics or NumosStages.ThermalBoundary);
+
+            var simulation = world.CreateSimulation(1, 1, 1);
+            var chunks = new AtmosChunkHandle[offsets.Length];
+            for (int index = 0; index < chunks.Length; index++)
+            {
+                chunks[index] = SimSetup.CreateOpenChunk(simulation, center + offsets[index]);
+                simulation.AddGasToVoxel(chunks[index], 0, 0, index + 1f, index == 0 ? 500f : 300f);
+            }
+
+            for (int index = 0; index < chunks.Length; index++)
+            {
+                if (!(index == 0 ? centerAwake : neighborsAwake))
+                    simulation.SleepChunk(chunks[index]);
+            }
+
+            world.Tick(ThermalInterval);
+            return chunks.Select(chunk => FaceTemperature(simulation, chunk)).ToArray();
+        }
+    }
+
     private static long LastRunTick(AtmosWorld world, string stage)
     {
         return world.CaptureCheckpoint().Solvers.Single(solver => solver.Name == stage).LastRunTick;

@@ -16,6 +16,57 @@ public class EulerFaceTopologyTests
     private const int PosZ = 5;
 
     [Test]
+    public void OpenFaceCache_TracksBothEndsAcrossEditsReuseAndRestore()
+    {
+        using var world = new EulerTestWorld(new AtmosConfig(), new Int3(2, 2, 1));
+        var simulation = world.Simulation;
+        var west = world.AddChunk(default);
+        var east = world.AddChunk(Int3.PosX);
+        var cache = new EulerOpenFaceCache();
+
+        (int West, int East) Check(bool open)
+        {
+            (int West, int East) ids = default;
+            world.Run(context =>
+            {
+                var left = EulerTestWorld.Chunk(context, default);
+                var right = EulerTestWorld.Chunk(context, Int3.PosX);
+                ids = (left.DenseId, right.DenseId);
+                Assert.That(cache.HasOpenFace(right, NegX, left), Is.EqualTo(open));
+                Assert.That(cache.HasOpenFace(left, PosX, right), Is.EqualTo(open));
+                Assert.That(EulerFaceTopology.HasOpenFace(left, PosX, right), Is.EqualTo(open));
+            });
+
+            return ids;
+        }
+
+        var ids = Check(true);
+        simulation.SetVoxelClassification(west, 1, 1, 0, VoxelClassification.RoomSolid);
+        Check(true);
+        simulation.SetVoxelBlockedFaces(east, 0, 0, 0, VoxelFaces.NegX);
+        Check(false);
+        simulation.SetVoxelBlockedFaces(east, 0, 0, 0, VoxelFaces.None);
+        simulation.SetVoxelBlockedFaces(west, 1, 0, 0, VoxelFaces.PosX);
+        Check(false);
+        simulation.SetVoxelBlockedFaces(west, 1, 0, 0, VoxelFaces.None);
+        simulation.SetVoxelClassification(east, 0, 0, 0, VoxelClassification.RoomVoid);
+        Check(false);
+        simulation.SetVoxelClassification(east, 0, 0, 0, new VoxelClassification(1));
+        Check(true);
+        var checkpoint = simulation.CaptureCheckpoint();
+
+        simulation.UnregisterChunk(east);
+        east = world.AddChunk(Int3.PosX, VoxelClassification.RoomSolid);
+        Assert.That(Check(false), Is.EqualTo(ids));
+        simulation.UnregisterChunk(west);
+        world.AddChunk(default, VoxelClassification.RoomSolid);
+        Assert.That(Check(false), Is.EqualTo(ids));
+
+        simulation.RestoreCheckpoint(checkpoint);
+        Check(true);
+    }
+
+    [Test]
     public void Masks_ClassifySolidVoidAndChunkEdgeFaces()
     {
         var dimensions = new Int3(3, 3, 3);

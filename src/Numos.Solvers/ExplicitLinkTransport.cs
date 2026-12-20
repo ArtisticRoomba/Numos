@@ -29,9 +29,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 {
     private readonly Dictionary<AtmosCellRef, int> _cellIndices = [];
 
-    // This map holds the slot of each grid chunk on a link, with the simulation index and chunk position as its key.
-    // The two ends of a link usually are in two chunks, so the class keeps the last two keys in their own fields,
-    // not in the map.
+    // Cache two chunk lookups to avoid repeated dictionary probes for links between the same pair of chunks.
     private readonly Dictionary<(int Simulation, Int3 Position), int> _chunkIndices = [];
     private Endpoint[] _cells = [];
 
@@ -50,8 +48,6 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 
     // Each run fills the first entries again from its own topology, so the stage keeps no topology between runs.
     // The run clears the cells before it returns, so no tick view stays after the tick.
-    // The buffers only increase in size, so a run allocates memory only when its link count is more than the
-    // largest count until then.
     private ResolvedLink[] _links = [];
     private int[] _nextChunkCell = [];
     private int _previousChunk = -1;
@@ -85,10 +81,6 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Solve(AtmosWorldSolverContext context, AtmosOwnedEdgeEnumerable edges)
     {
-        Scalar thermalStepScale = (capability & ExplicitLinkFlags.ThermalTransport) != 0
-            ? ThermalConduction.GetStepScale(context.ElapsedTicks, context.World.TickRate)
-            : 1f;
-
         int edgeCount = 0;
         int cellCount = 0;
         int chunkCount = 0;
@@ -120,32 +112,22 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                 _links[edgeCount++] = new ResolvedLink(
                     GetOrAddCell(link.First, first, ref cellCount, ref chunkCount),
                     GetOrAddCell(link.Second, second, ref cellCount, ref chunkCount),
-                    link.Flags,
                     link.AreaFraction);
             }
 
-            TransportConfig config = TransportConfig.Get(ref _config, context.Config);
+            AtmosConfigSnapshot config = context.Config;
             if (edgeCount == 0 || config.GasPropertyCount == 0)
                 return;
 
             if (_chunkVersions.Length < chunkCount)
                 _chunkVersions = new AtmosChunkVersion[Math.Max(4, chunkCount * 2)];
 
-            Solve(
-                context,
-                _links.AsSpan(0, edgeCount),
-                _cells,
-                cellCount,
-                _chunkCells.AsSpan(0, chunkCount),
-                _nextChunkCell,
-                _chunkVersions,
-                config,
-                // A link with no area fraction of its own uses the configured default on each run. Thus,
-                // a configuration change resizes each such link with no change to the topology.
-                config.DefaultLinkAreaFraction,
-                context.DeltaTime,
-                thermalStepScale,
-                capability);
+            ReadOnlySpan<ResolvedLink> links = _links.AsSpan(0, edgeCount);
+            ReadOnlySpan<int> chunkCells = _chunkCells.AsSpan(0, chunkCount);
+            if (capability == ExplicitLinkFlags.GasTransport)
+                SolveGas(context, links, cellCount, chunkCells, TransportConfig.Get(ref _config, config));
+            else
+                SolveHeat(context, links, cellCount, chunkCells, config);
         }
         finally
         {
@@ -155,19 +137,12 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         }
     }
 
-    private static void Solve(
+    private void SolveGas(
         AtmosWorldSolverContext context,
         ReadOnlySpan<ResolvedLink> edges,
-        Endpoint[] cells,
         int cellCount,
         ReadOnlySpan<int> chunkCells,
-        int[] nextChunkCell,
-        AtmosChunkVersion[] chunkVersions,
-        TransportConfig config,
-        Scalar defaultAreaFraction,
-        Second deltaTime,
-        Scalar thermalStepScale,
-        ExplicitLinkFlags capability)
+        TransportConfig config)
     {
         int gasCount = config.GasPropertyCount;
         int maximumCellGasCount = checked(cellCount * gasCount);
@@ -176,63 +151,79 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         Mole[] available = ArrayPool<Mole>.Shared.Rent(maximumCellGasCount);
         Mole[] forwardRequests = ArrayPool<Mole>.Shared.Rent(edgeGasCount);
         Mole[] reverseRequests = ArrayPool<Mole>.Shared.Rent(edgeGasCount);
-        JoulePerKelvin64[] incidentThermalConductance = ArrayPool<JoulePerKelvin64>.Shared.Rent(cellCount);
-        JoulePerKelvin[] edgeThermalConductance = ArrayPool<JoulePerKelvin>.Shared.Rent(edges.Length);
         try
         {
+            Array.Clear(available, 0, maximumCellGasCount);
             Array.Clear(forwardRequests, 0, edgeGasCount);
             Array.Clear(reverseRequests, 0, edgeGasCount);
-            Array.Clear(incidentThermalConductance, 0, cellCount);
-            Array.Clear(edgeThermalConductance, 0, edges.Length);
 
-            CaptureCells(cells, cellCount, chunkCells, nextChunkCell, gasCount, available, config);
+            CaptureCells(cellCount, chunkCells, config.Source, available);
             CalculateRequests(
                 edges,
-                cells,
+                _cells,
                 gasCount,
                 available,
                 forwardRequests,
                 reverseRequests,
                 config,
-                defaultAreaFraction,
-                deltaTime,
-                capability);
-
-            CalculateThermalConductance(
-                edges,
-                cells,
-                incidentThermalConductance,
-                edgeThermalConductance,
-                config,
-                thermalStepScale,
-                capability);
+                context.DeltaTime);
 
             AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
-            AppendTransfers(
-                edges,
-                cells,
-                gasCount,
-                forwardRequests,
-                reverseRequests,
-                incidentThermalConductance,
-                edgeThermalConductance,
-                transfers,
-                capability);
-
-            for (int slot = 0; slot < chunkCells.Length; slot++)
-                chunkVersions[slot] = cells[chunkCells[slot]].Chunk.Version;
-
-            transfers.Apply();
-            ResetSleepTimers(cells, chunkCells, chunkVersions);
+            AppendGasTransfers(edges, _cells, gasCount, forwardRequests, reverseRequests, transfers);
+            ApplyTransfers(chunkCells, transfers);
         }
         finally
         {
-            ArrayPool<JoulePerKelvin>.Shared.Return(edgeThermalConductance);
-            ArrayPool<JoulePerKelvin64>.Shared.Return(incidentThermalConductance);
             ArrayPool<Mole>.Shared.Return(reverseRequests);
             ArrayPool<Mole>.Shared.Return(forwardRequests);
             ArrayPool<Mole>.Shared.Return(available);
         }
+    }
+
+    private void SolveHeat(
+        AtmosWorldSolverContext context,
+        ReadOnlySpan<ResolvedLink> edges,
+        int cellCount,
+        ReadOnlySpan<int> chunkCells,
+        AtmosConfigSnapshot config)
+    {
+        Scalar stepScale = ThermalConduction.GetStepScale(context.ElapsedTicks, context.World.TickRate);
+        JoulePerKelvin conductance =
+            ThermalConduction.ScaleThermalConductance(ThermalConfig.Get(config).ThermalConductance, stepScale);
+
+        if (conductance <= 0f)
+        {
+            ApplyTransfers(chunkCells, context.BeginTransfers(AtmosOverdraw.Share));
+            return;
+        }
+
+        JoulePerKelvin64[] incidentConductance = ArrayPool<JoulePerKelvin64>.Shared.Rent(cellCount);
+        JoulePerKelvin[] edgeConductance = ArrayPool<JoulePerKelvin>.Shared.Rent(edges.Length);
+        try
+        {
+            Array.Clear(incidentConductance, 0, cellCount);
+            Array.Clear(edgeConductance, 0, edges.Length);
+            CaptureCells(cellCount, chunkCells, config, available: null);
+            CalculateThermalConductance(edges, _cells, incidentConductance, edgeConductance, conductance);
+
+            AtmosTransferBatch transfers = context.BeginTransfers(AtmosOverdraw.Share);
+            AppendHeatTransfers(edges, _cells, incidentConductance, edgeConductance, transfers);
+            ApplyTransfers(chunkCells, transfers);
+        }
+        finally
+        {
+            ArrayPool<JoulePerKelvin>.Shared.Return(edgeConductance);
+            ArrayPool<JoulePerKelvin64>.Shared.Return(incidentConductance);
+        }
+    }
+
+    private void ApplyTransfers(ReadOnlySpan<int> chunkCells, AtmosTransferBatch transfers)
+    {
+        for (int slot = 0; slot < chunkCells.Length; slot++)
+            _chunkVersions[slot] = _cells[chunkCells[slot]].Chunk.Version;
+
+        transfers.Apply();
+        ResetSleepTimers(_cells, chunkCells, _chunkVersions);
     }
 
     private static bool TryResolve(
@@ -316,59 +307,58 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Copies the available moles, validated temperature, heat capacity, and air flag of each cell, so the link
-    ///     passes do not have to open a storage view.
+    ///     Captures gas availability or heat capacity along with the temperature and air flag of each cell.
     /// </summary>
     /// <remarks>
     ///     No code writes a cell before <see cref="AtmosTransferBatch.Apply" />, and each cell is in the table one
     ///     time, so the copies agree with the storage until the batch commits.
     /// </remarks>
-    private static void CaptureCells(
-        Endpoint[] cells,
+    private void CaptureCells(
         int cellCount,
         ReadOnlySpan<int> chunkCells,
-        int[] nextChunkCell,
-        int gasCount,
-        Mole[] available,
-        TransportConfig config)
+        AtmosConfigSnapshot config,
+        Mole[]? available)
     {
-        Array.Clear(available, 0, checked(cellCount * gasCount));
+        int gasCount = config.GasPropertyCount;
 
         // The cells of a grid chunk read each column one time, gas-major. Each cell adds its heat capacity in column
         // order.
         foreach (int first in chunkCells)
         {
-            AtmosSolverChunk chunk = cells[first].Chunk;
-            for (int cellIndex = first; cellIndex >= 0; cellIndex = nextChunkCell[cellIndex])
-                cells[cellIndex].HeatCapacity = 0f;
+            AtmosSolverChunk chunk = _cells[first].Chunk;
 
             int columnCount = chunk.ColumnCount;
             for (int gas = 0; gas < columnCount; gas++)
             {
                 int gasId = chunk.GetColumnGasId(gas);
                 ReadOnlySpan<Mole> moles = chunk.ColumnMoles(gas);
-                JoulePerMoleKelvin molarHeatCapacity = config.GetMolarHeatCapacityAtConstantVolume(gasId);
-                for (int cellIndex = first; cellIndex >= 0; cellIndex = nextChunkCell[cellIndex])
+                if (available is null)
                 {
-                    ref Endpoint endpoint = ref cells[cellIndex];
-                    Mole cellMoles = moles[endpoint.Voxel];
-                    if ((uint)gasId < (uint)gasCount)
-                        available[cellIndex * gasCount + gasId] = MathF.Max(0f, cellMoles);
-
-                    endpoint.HeatCapacity = GasPhysics.AddHeatCapacity(endpoint.HeatCapacity, cellMoles, molarHeatCapacity);
+                    JoulePerMoleKelvin molarHeatCapacity = config.GetMolarHeatCapacityAtConstantVolume(gasId);
+                    for (int cellIndex = first; cellIndex >= 0; cellIndex = _nextChunkCell[cellIndex])
+                    {
+                        ref Endpoint endpoint = ref _cells[cellIndex];
+                        endpoint.HeatCapacity =
+                            GasPhysics.AddHeatCapacity(endpoint.HeatCapacity, moles[endpoint.Voxel], molarHeatCapacity);
+                    }
+                }
+                else if ((uint)gasId < (uint)gasCount)
+                {
+                    for (int cellIndex = first; cellIndex >= 0; cellIndex = _nextChunkCell[cellIndex])
+                        available[cellIndex * gasCount + gasId] = MathF.Max(0f, moles[_cells[cellIndex].Voxel]);
                 }
             }
 
             ReadOnlySpan<Kelvin> temperatures = chunk.Temperature;
             ReadOnlySpan<int> rooms = chunk.Classification;
-            bool restricted = chunk.HasRestrictedFaces;
-            ReadOnlySpan<float> permeability = chunk.Permeability;
-            bool occupied = chunk.HasOccupiedVolume;
+            bool restricted = available is not null && chunk.HasRestrictedFaces;
+            ReadOnlySpan<float> permeability = restricted ? chunk.Permeability : default;
+            bool occupied = available is not null && chunk.HasOccupiedVolume;
             ReadOnlySpan<CubicMetre> gasVolumes = occupied ? chunk.GasVolume : default;
             ReadOnlySpan<PascalPerMoleKelvin> pressurePerMoleKelvin = occupied ? chunk.PressurePerMoleKelvin : default;
-            for (int cellIndex = first; cellIndex >= 0; cellIndex = nextChunkCell[cellIndex])
+            for (int cellIndex = first; cellIndex >= 0; cellIndex = _nextChunkCell[cellIndex])
             {
-                ref Endpoint endpoint = ref cells[cellIndex];
+                ref Endpoint endpoint = ref _cells[cellIndex];
                 endpoint.Temperature = config.GetValidatedTemp(temperatures[endpoint.Voxel]);
                 endpoint.CanTransport = TransportChunk.IsAirRoom(rooms[endpoint.Voxel]);
                 endpoint.Permeability = restricted ? permeability[endpoint.Voxel] : VoxelPermeability.Open;
@@ -380,7 +370,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
 
         for (int cellIndex = 0; cellIndex < cellCount; cellIndex++)
         {
-            ref Endpoint endpoint = ref cells[cellIndex];
+            ref Endpoint endpoint = ref _cells[cellIndex];
             if (!endpoint.IsGasMixture)
                 continue;
 
@@ -393,10 +383,10 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             {
                 int gasId = storage.GetColumnGasId(gas);
                 Mole moles = storage.ColumnMoles(gas)[voxel];
-                if ((uint)gasId < (uint)gasCount)
+                if (available is null)
+                    heatCapacity = GasPhysics.AddHeatCapacity(heatCapacity, moles, config.GetMolarHeatCapacityAtConstantVolume(gasId));
+                else if ((uint)gasId < (uint)gasCount)
                     available[cellOffset + gasId] = MathF.Max(0f, moles);
-
-                heatCapacity = GasPhysics.AddHeatCapacity(heatCapacity, moles, config.GetMolarHeatCapacityAtConstantVolume(gasId));
             }
 
             endpoint.Temperature = config.GetValidatedTemp(storage.Temperature[voxel]);
@@ -414,19 +404,14 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         Mole[] forwardRequests,
         Mole[] reverseRequests,
         TransportConfig config,
-        Scalar defaultAreaFraction,
-        Second deltaTime,
-        ExplicitLinkFlags enabledCapabilities)
+        Second deltaTime)
     {
         Metre voxelEdge = SpeciesDiffusionKernel.GetVoxelEdge(config.VoxelVolume);
         ReadOnlySpan<SquareMetrePerSecond> diffusivities = config.DiffusionCoefficients;
         for (int edgeIndex = 0; edgeIndex < edges.Length; edgeIndex++)
         {
             ref readonly ResolvedLink edge = ref edges[edgeIndex];
-            if ((edge.Flags & enabledCapabilities & ExplicitLinkFlags.GasTransport) == 0)
-                continue;
-
-            Scalar areaFraction = edge.AreaFraction ?? defaultAreaFraction;
+            Scalar areaFraction = edge.AreaFraction ?? config.DefaultLinkAreaFraction;
             if (areaFraction <= 0f)
                 continue;
 
@@ -613,22 +598,11 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
         Endpoint[] cells,
         JoulePerKelvin64[] incidentConductance,
         JoulePerKelvin[] edgeConductance,
-        TransportConfig config,
-        Scalar thermalStepScale,
-        ExplicitLinkFlags enabledCapabilities)
+        JoulePerKelvin thermalConductance)
     {
-        JoulePerKelvin thermalConductance =
-            ThermalConduction.ScaleThermalConductance(config.ThermalConductance, thermalStepScale);
-
-        if (thermalConductance <= 0f)
-            return;
-
         for (int edgeIndex = 0; edgeIndex < edges.Length; edgeIndex++)
         {
             ref readonly ResolvedLink edge = ref edges[edgeIndex];
-            if ((edge.Flags & enabledCapabilities & ExplicitLinkFlags.ThermalTransport) == 0)
-                continue;
-
             ref readonly Endpoint first = ref cells[edge.First];
             ref readonly Endpoint second = ref cells[edge.Second];
             if (!first.CanTransport || !second.CanTransport)
@@ -650,24 +624,19 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     }
 
     /// <summary>
-    ///     Appends each link's moves and conducted heat to the batch, in edge order.
+    ///     Appends each link's moves to the batch in edge order.
     /// </summary>
     /// <remarks>
-    ///     Each edge moves its forward requests of each gas from the first cell to the second, then its reverse
-    ///     requests to the first cell. Each request is the quantity that a cell tries to send. When the requests of
-    ///     one cell and gas are more than the cell holds, the batch scales all of them by the same factor. Thus, the
-    ///     position of an edge in the order does not give it more gas.
+    ///     When requests for one cell and gas exceed its available gas, the batch scales them by the same factor,
+    ///     so an edge does not get more gas because of its position in the order.
     /// </remarks>
-    private static void AppendTransfers(
+    private static void AppendGasTransfers(
         ReadOnlySpan<ResolvedLink> edges,
         Endpoint[] cells,
         int gasCount,
         Mole[] forwardRequests,
         Mole[] reverseRequests,
-        JoulePerKelvin64[] incidentThermalConductance,
-        JoulePerKelvin[] edgeThermalConductance,
-        AtmosTransferBatch transfers,
-        ExplicitLinkFlags enabledCapabilities)
+        AtmosTransferBatch transfers)
     {
         for (int edgeIndex = 0; edgeIndex < edges.Length; edgeIndex++)
         {
@@ -677,28 +646,34 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
             if (!first.CanTransport || !second.CanTransport)
                 continue;
 
-            bool movesGas = (edge.Flags & enabledCapabilities & ExplicitLinkFlags.GasTransport) != 0;
-            JoulePerKelvin conductance = edgeThermalConductance[edgeIndex];
-            if (!movesGas && conductance <= 0f)
-                continue;
-
-            // The cells are on the stack. A copy in the cell table adds a GC write barrier for each reference.
             AtmosTransferCell firstCell = first.CreateTransferCell();
             AtmosTransferCell secondCell = second.CreateTransferCell();
-            if (movesGas)
-            {
-                int edgeOffset = edgeIndex * gasCount;
-                transfers.Move(firstCell, secondCell, forwardRequests.AsSpan(edgeOffset, gasCount));
-                transfers.Move(secondCell, firstCell, reverseRequests.AsSpan(edgeOffset, gasCount));
-            }
+            int edgeOffset = edgeIndex * gasCount;
+            transfers.Move(firstCell, secondCell, forwardRequests.AsSpan(edgeOffset, gasCount));
+            transfers.Move(secondCell, firstCell, reverseRequests.AsSpan(edgeOffset, gasCount));
+        }
+    }
 
+    private static void AppendHeatTransfers(
+        ReadOnlySpan<ResolvedLink> edges,
+        Endpoint[] cells,
+        JoulePerKelvin64[] incidentThermalConductance,
+        JoulePerKelvin[] edgeThermalConductance,
+        AtmosTransferBatch transfers)
+    {
+        for (int edgeIndex = 0; edgeIndex < edges.Length; edgeIndex++)
+        {
+            JoulePerKelvin conductance = edgeThermalConductance[edgeIndex];
             if (conductance <= 0f)
                 continue;
+
+            ref readonly ResolvedLink edge = ref edges[edgeIndex];
+            ref readonly Endpoint first = ref cells[edge.First];
+            ref readonly Endpoint second = ref cells[edge.Second];
 
             // For each endpoint, C / sum(G) limits the total of its scaled incident conductances to the heat capacity
             // of that cell.
             // The smaller endpoint scale keeps each edge equal and opposite.
-            // Thus, the edge order has no effect on the result.
             Scalar64 scale = TransportPhysics.ConductionStepScale(
                 first.HeatCapacity,
                 incidentThermalConductance[edge.First],
@@ -706,8 +681,8 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
                 incidentThermalConductance[edge.Second]);
 
             transfers.Conduct(
-                firstCell,
-                secondCell,
+                first.CreateTransferCell(),
+                second.CreateTransferCell(),
                 TransportPhysics.ConductedHeat(scale, conductance, first.Temperature, second.Temperature));
         }
     }
@@ -778,7 +753,7 @@ internal sealed class ExplicitLinkTransport(ExplicitLinkFlags capability)
     /// <summary>
     ///     One link with two endpoints that resolved in this run, with the index of each endpoint in the cell table.
     /// </summary>
-    private readonly record struct ResolvedLink(int First, int Second, ExplicitLinkFlags Flags, float? AreaFraction);
+    private readonly record struct ResolvedLink(int First, int Second, float? AreaFraction);
 
     /// <summary>
     ///     One cell on a link: a grid voxel, or a standalone mixture cell in a pool page.

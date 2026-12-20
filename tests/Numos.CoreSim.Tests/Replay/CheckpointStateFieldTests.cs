@@ -140,12 +140,15 @@ public sealed class CheckpointStateFieldTests
         source.ActiveAirIndices[0] = 1;
         source.ActiveAirCount = 1;
         source.ActiveGases[source.GetOrCreateGasChannel(2)].Moles[1] = 5f;
+        source.GetOrCreateGasChannel(int.MaxValue);
         var checkpoint = AtmosChunkCheckpoint.Capture(source);
 
         // A chunk with different contents, including a gas channel the checkpoint doesn't have.
         var target = new AtmosChunk(2, 1, 1);
         target.Temperature[1] = 999f;
         target.ActiveGases[target.GetOrCreateGasChannel(0)].Moles[0] = 3f;
+        target.GetOrCreateGasChannel(int.MaxValue - 1);
+        target.GetOrCreateGasChannel(2);
         var version = target.Version;
 
         checkpoint.RestoreInto(target);
@@ -154,7 +157,11 @@ public sealed class CheckpointStateFieldTests
         {
             Assert.That(NumosState.ComputeHash(AtmosChunkCheckpoint.Capture(target)), Is.EqualTo(NumosState.ComputeHash(checkpoint)));
             Assert.That(target.GridPosition, Is.EqualTo(new Int3(3, 0, 0)));
-            Assert.That(target.ActiveGasCount, Is.EqualTo(1));
+            Assert.That(target.ActiveGasCount, Is.EqualTo(2));
+            Assert.That(target.FindGasChannel(0), Is.EqualTo(-1));
+            Assert.That(target.FindGasChannel(int.MaxValue - 1), Is.EqualTo(-1));
+            Assert.That(target.FindGasChannel(2), Is.Zero);
+            Assert.That(target.FindGasChannel(int.MaxValue), Is.EqualTo(1));
             Assert.That(target.ActiveGases[0].GasId, Is.EqualTo(2));
             Assert.That(target.ActiveAirCount, Is.EqualTo(1));
             Assert.That(target.IsVacuum[0], Is.False);

@@ -245,8 +245,7 @@ public readonly struct AtmosSolverGasMixturePage
     ///     A live span with one entry per cell, or an empty span when the page has no channel for the gas.
     /// </returns>
     /// <remarks>
-    ///     The lookup scans the page's channels, as <see cref="AtmosSolverChunk.Moles" /> does. Call it outside the
-    ///     cell loop.
+    ///     Each call finds the page in the pool, so get the span once per gas before the cell loop.
     /// </remarks>
     /// <exception cref="InvalidOperationException">The view is default or its tick has ended.</exception>
     [return: ElementQuantity("amount")]
@@ -371,7 +370,8 @@ public readonly struct AtmosSolverGasMixturePage
     {
         var scope = OpenScope;
         var pool = scope.World.GasMixtures;
-        return AtmosChunkWriter.Begin(scope, pool.GetPage(_index), pool.GetPageVolumes(_index), gasIdsNeedingChannels);
+        return AtmosChunkWriter.Begin(
+            scope, _index, pool.GetPage(_index), pool.GetPageVolumes(_index), gasIdsNeedingChannels);
     }
 
     /// <summary>

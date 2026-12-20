@@ -8,18 +8,23 @@ namespace Numos.CoreSim.Solvers.Pipeline;
 internal sealed class AtmosSolverExecutionContext
 {
     private readonly AtmosKernel _world;
+    internal ChunkActivity Activity { get; }
 
     internal AtmosSolverExecutionContext(
-        AtmosKernel world, AtmosChunk[] chunks, long tickCount, int tickRate = 20)
+        AtmosKernel world, ChunkActivity order, long tickCount, int tickRate = 20)
     {
         _world = world;
-        Chunks = chunks;
+        Activity = order;
         TickCount = tickCount;
         TickRate = tickRate;
         DeltaTime = 1f / tickRate;
     }
 
-    internal AtmosChunk[] Chunks { get; }
+    internal AtmosChunk[] Chunks => Activity.Chunks;
+
+    internal int AwakeCount => Activity.Awake.Count;
+
+    internal ReadOnlySpan<int> AwakeIndices => Activity.Awake.Ordered();
 
     /// <summary>
     ///     Gets the kernel's chunk collection revision, which no stage can change.

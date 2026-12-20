@@ -1,4 +1,3 @@
-using System.Buffers;
 using Numos.API;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -27,6 +26,10 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
 {
     [NumosIgnore]
     private TransportConfig? _gases;
+    [NumosIgnore]
+    private int[] _awakeIndices = [];
+    [NumosIgnore]
+    private ChunkBoundaryEvents.Batch[] _batches = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -41,55 +44,54 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
         AtmosParallel.Run(pageCount, new SolvePageAction(mixtures, gases, pageCount, stepScale));
     }
 
-    private static void SolveSimulation(
+    private void SolveSimulation(
         AtmosWorldSolverContext context, AtmosSimulation simulation, TransportConfig gases, Scalar stepScale)
     {
         AtmosSolverChunks chunks = context.Chunks(simulation);
-        int chunkCount = chunks.Count;
-        int maximumBoundaryEvents = GetBoundaryVoxelCount(simulation.ChunkDimensions);
+        int awakeCount = chunks.AwakeCount;
+        if (awakeCount == 0)
+            return;
 
-        // This loop reserves the batches here, on the tick thread, before a worker starts. Each worker writes only its
-        // own chunk's batch, so no two workers write boundary voxels to the same queue.
-        ChunkBoundaryEvents.Batch?[] batches =
-            ArrayPool<ChunkBoundaryEvents.Batch?>.Shared.Rent(Math.Max(1, chunkCount));
+        if (awakeCount > _awakeIndices.Length)
+        {
+            int capacity = Math.Max(awakeCount, Math.Max(4, _awakeIndices.Length * 2));
+            Array.Resize(ref _batches, capacity);
+            Array.Resize(ref _awakeIndices, capacity);
+        }
+
+        int awakeIndexCount = chunks.CopyAwakeIndices(_awakeIndices);
+        int maximumBoundaryEvents = GetBoundaryVoxelCount(simulation.ChunkDimensions);
+        int workCount = 0;
+        ChunkBoundaryEvents? events = null;
 
         try
         {
-            // This count tells the per-chunk passes if this dispatch fills the workers. If it does, they do not use
-            // their own per-voxel parallelism.
-            int awakeChunkCount = 0;
-            int index = 0;
-            ChunkBoundaryEvents? events = null;
-            foreach (AtmosSolverChunk chunk in chunks)
+            for (int index = 0; index < awakeIndexCount; index++)
             {
-                ChunkBoundaryEvents.Batch? batch = null;
-                if (chunk.IsAwake)
-                {
-                    if (chunk.ColumnCount > 0)
-                    {
-                        // thermal-boundary reads only events with the number of its own tick, and a restore discards
-                        // the storage. A tick with no batch can keep the storage unchanged and not do the lookup.
-                        if (events is null)
-                        {
-                            events = simulation.GetSolverData(ChunkBoundaryEvents.ThermalKey);
-                            events.BeginTick(context.TickCount);
-                        }
+                int gridIndex = _awakeIndices[index];
+                AtmosSolverChunk chunk = chunks[gridIndex];
+                if (chunk.ColumnCount == 0)
+                    continue;
 
-                        awakeChunkCount++;
-                        batch = events.AddBatch(chunk.Position, Math.Min(chunk.ActiveAirIndices.Length, maximumBoundaryEvents));
-                    }
+                // thermal-boundary reads only events from its own tick. A restore discards the storage.
+                if (events is null)
+                {
+                    events = simulation.GetSolverData(ChunkBoundaryEvents.ThermalKey);
+                    events.BeginTick(context.TickCount);
                 }
 
-                batches[index++] = batch;
+                _awakeIndices[workCount] = gridIndex;
+                _batches[workCount] =
+                    events.AddBatch(chunk.Position, Math.Min(chunk.ActiveAirIndices.Length, maximumBoundaryEvents));
+                workCount++;
             }
 
-            // A chunk without a batch has no work, so a simulation with no batch does not do the dispatch.
-            if (awakeChunkCount > 0)
-                AtmosParallel.Run(chunkCount, new SolveChunkAction(chunks, gases, batches, awakeChunkCount, stepScale));
+            if (workCount > 0)
+                AtmosParallel.Run(workCount, new SolveChunkAction(chunks, gases, _awakeIndices, _batches, workCount, stepScale));
         }
         finally
         {
-            ArrayPool<ChunkBoundaryEvents.Batch?>.Shared.Return(batches, true);
+            Array.Clear(_batches, 0, workCount);
         }
     }
 
@@ -112,31 +114,29 @@ internal sealed partial class ThermodynamicsSolver : IAtmosWorldSolver
         // The action exists for one phase in Solve, so the views do not stay after the tick.
         private readonly AtmosSolverChunks _chunks;
         private readonly TransportConfig _gases;
-        private readonly ChunkBoundaryEvents.Batch?[] _batches;
-        private readonly int _awakeChunkCount;
+        private readonly int[] _gridIndices;
+        private readonly ChunkBoundaryEvents.Batch[] _batches;
+        private readonly int _workCount;
         private readonly Scalar _stepScale;
 
         internal SolveChunkAction(
-            AtmosSolverChunks chunks, TransportConfig gases, ChunkBoundaryEvents.Batch?[] batches,
-            int awakeChunkCount, Scalar stepScale)
+            AtmosSolverChunks chunks, TransportConfig gases, int[] gridIndices, ChunkBoundaryEvents.Batch[] batches,
+            int workCount, Scalar stepScale)
         {
             _chunks = chunks;
             _gases = gases;
+            _gridIndices = gridIndices;
             _batches = batches;
-            _awakeChunkCount = awakeChunkCount;
+            _workCount = workCount;
             _stepScale = stepScale;
         }
 
         public void Invoke(int index)
         {
-            // A chunk gets a batch only when it is awake and holds a gas channel.
-            ChunkBoundaryEvents.Batch? batch = _batches[index];
-            if (batch is null)
-                return;
-
-            AtmosSolverChunk chunk = _chunks[index];
-            int boundaryCount = ThermalDiffusionSolver.Solve(chunk, _gases, batch.Voxels, _awakeChunkCount, _stepScale);
-            PhaseChangeSolver.Solve(new GridPhaseChangeCells(chunk), _gases, _awakeChunkCount, _stepScale);
+            ChunkBoundaryEvents.Batch batch = _batches[index];
+            AtmosSolverChunk chunk = _chunks[_gridIndices[index]];
+            int boundaryCount = ThermalDiffusionSolver.Solve(chunk, _gases, batch.Voxels, _workCount, _stepScale);
+            PhaseChangeSolver.Solve(new GridPhaseChangeCells(chunk), _gases, _workCount, _stepScale);
             batch.Count = boundaryCount;
         }
     }

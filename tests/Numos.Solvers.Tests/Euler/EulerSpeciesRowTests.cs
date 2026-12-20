@@ -20,6 +20,143 @@ public sealed class EulerSpeciesRowTests
     private const float Atmosphere = AtmosPhysicalConstants.StandardAtmosphericPressure;
 
     [Test]
+    public void WorkspaceMerge_KeepsRowsAndPropertiesInGasIdOrder()
+    {
+        const int highGasId = 103;
+        const int direction = 0;
+        var config = CreateConfig();
+        config.DefaultMolarHeatCapacityAtConstantVolume += 3f;
+        using var world = new EulerTestWorld(config, new Int3(2, 1, 1));
+        var left = world.AddChunk(default);
+        var right = world.AddChunk(Int3.PosX);
+        world.AddChannels(left, 6, 4, 2);
+        world.AddChannels(right, highGasId, 5, 4, 1);
+
+        world.Run(context =>
+        {
+            TransportConfig tickConfig = context.TickConfig;
+            TransportChunk leftChunk = EulerTestWorld.Chunk(context, left.Position);
+            var target = new EulerChunkWorkspace();
+            target.Bind(leftChunk, tickConfig);
+            var neighbor = new EulerChunkWorkspace();
+            neighbor.Bind(EulerTestWorld.Chunk(context, right.Position), tickConfig);
+            AssertWorkspaceGases(target, tickConfig, 2, 4, 6);
+            AssertWorkspaceGases(neighbor, tickConfig, 1, 4, 5, highGasId);
+
+            float[] existingRead = target.Read.Species[4]!;
+            float[] existingWrite = target.Write.Species[4]!;
+            existingRead[0] = 1f;
+            existingWrite[0] = 2f;
+            target.AddGasesOf(neighbor, direction, tickConfig);
+            AssertWorkspaceGases(target, tickConfig, 1, 2, 4, 5, 6, highGasId);
+            Assert.That(target.Read.Species[4], Is.SameAs(existingRead));
+            Assert.That(target.Write.Species[4], Is.SameAs(existingWrite));
+            Assert.That(existingRead[0], Is.EqualTo(1f));
+            Assert.That(existingWrite[0], Is.EqualTo(2f));
+            Assert.That(target.Read.Species[3], Is.Null);
+            Assert.That(target.Write.Species[3], Is.Null);
+            Assert.That(target.MergedNeighborGasCount[direction], Is.EqualTo(neighbor.GasCount));
+
+            float[] newRow = target.Read.Species[highGasId]!;
+            newRow[0] = 3f;
+            target.AddGasesOf(neighbor, direction, tickConfig);
+            Assert.That(target.GasCount, Is.EqualTo(6));
+            Assert.That(target.Read.Species[highGasId], Is.SameAs(newRow));
+            Assert.That(newRow[0], Is.EqualTo(3f));
+
+            neighbor.MergeSortedGasIds([4, 7], tickConfig);
+            target.AddGasesOf(neighbor, direction, tickConfig);
+            AssertWorkspaceGases(target, tickConfig, 1, 2, 4, 5, 6, 7, highGasId);
+            Assert.That(target.MergedNeighborGasCount[direction], Is.EqualTo(neighbor.GasCount));
+            Assert.That(target.Read.Species[7], Is.All.Zero);
+            Assert.That(target.Write.Species[7], Is.All.Zero);
+        });
+    }
+
+    [Test]
+    public void EmptyWorkspace_CanMergeInEitherDirection()
+    {
+        using var world = new EulerTestWorld(CreateConfig(), new Int3(2, 1, 1));
+        var left = world.AddChunk(default);
+        var right = world.AddChunk(Int3.PosX);
+        world.AddChannels(right, 5, 1);
+
+        world.Run(context =>
+        {
+            TransportConfig tickConfig = context.TickConfig;
+            var empty = new EulerChunkWorkspace();
+            empty.Bind(EulerTestWorld.Chunk(context, left.Position), tickConfig);
+            var neighbor = new EulerChunkWorkspace();
+            neighbor.Bind(EulerTestWorld.Chunk(context, right.Position), tickConfig);
+            empty.MergeSortedGasIds([], tickConfig);
+            AssertWorkspaceGases(empty, tickConfig);
+
+            neighbor.AddGasesOf(empty, 0, tickConfig);
+            AssertWorkspaceGases(neighbor, tickConfig, 1, 5);
+            empty.AddGasesOf(neighbor, 1, tickConfig);
+            AssertWorkspaceGases(empty, tickConfig, 1, 5);
+        });
+    }
+
+    [Test]
+    public void Bind_SortsChannelsAndClearsPooledRows()
+    {
+        const int highGasId = 103;
+        using var world = new EulerTestWorld(CreateConfig(), new Int3(2, 1, 1));
+        var left = world.AddChunk(default);
+        world.AddChannels(left, 6, 4, 2);
+
+        world.Run(context =>
+        {
+            TransportConfig tickConfig = context.TickConfig;
+            TransportChunk leftChunk = EulerTestWorld.Chunk(context, left.Position);
+            var target = new EulerChunkWorkspace();
+            target.Bind(leftChunk, tickConfig);
+            AtmosSolverChunk view = leftChunk.Solver;
+            Span<int> order = stackalloc int[3];
+            EulerChunkWorkspace.GetGasOrder(in view, order);
+            Assert.That(order.ToArray(), Is.EqualTo(new[] { 2, 1, 0 }));
+
+            var neighbor = new EulerChunkWorkspace();
+            neighbor.Bind(leftChunk, tickConfig);
+            neighbor.MergeSortedGasIds([1, highGasId], tickConfig);
+            target.AddGasesOf(neighbor, 0, tickConfig);
+            AssertWorkspaceGases(target, tickConfig, 1, 2, 4, 6, highGasId);
+            foreach (EulerChunkState buffer in new[] { target.Read, target.Write })
+            {
+                foreach (int gasId in target.GasIds.AsSpan(0, target.GasCount))
+                    Array.Fill(buffer.Species[gasId]!, 1f);
+            }
+
+            target.Bind(leftChunk, tickConfig);
+            AssertWorkspaceGases(target, tickConfig, 2, 4, 6);
+            Assert.That(target.MergedNeighborGasCount, Is.All.EqualTo(-1));
+            Assert.That(target.Read.Species[highGasId], Is.Null);
+            Assert.That(target.Write.Species[highGasId], Is.Null);
+            foreach (int gasId in new[] { 2, 4, 6 })
+            {
+                Assert.That(target.Read.Species[gasId], Is.All.Zero);
+                Assert.That(target.Write.Species[gasId], Is.All.Zero);
+            }
+        });
+    }
+
+    private static void AssertWorkspaceGases(EulerChunkWorkspace workspace, TransportConfig config, params int[] gasIds)
+    {
+        Assert.That(workspace.GasIds.AsSpan(0, workspace.GasCount).ToArray(), Is.EqualTo(gasIds));
+        Assert.That(workspace.GasCount, Is.EqualTo(gasIds.Length));
+        for (int position = 0; position < gasIds.Length; position++)
+        {
+            int gasId = gasIds[position];
+            Assert.That(workspace.MolarMass[position], Is.EqualTo(config.GetMolarMass(gasId)));
+            Assert.That(workspace.HeatCapacity[position], Is.EqualTo(config.GetMolarHeatCapacityAtConstantVolume(gasId)));
+            int rowLength = workspace.Chunk.VoxelCount + EulerChunkWorkspace.RowPadding;
+            Assert.That(workspace.Read.Species[gasId], Has.Length.EqualTo(rowLength));
+            Assert.That(workspace.Write.Species[gasId], Has.Length.EqualTo(rowLength));
+        }
+    }
+
+    [Test]
     public void NeighboursHoldingDifferentGases_OnlyGrowChannelsForWhatCrosses()
     {
         const int size = 4;

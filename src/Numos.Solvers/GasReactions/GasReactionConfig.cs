@@ -229,17 +229,4 @@ public sealed partial class GasReactionConfig : IAtmosSolverConfiguration
             ? LinearReactions[reactionId].GetRateConstantForTemperature(temperature)
             : StandardReactions[reactionId - LinearReactions.Count].GetRateConstant(temperature);
     }
-
-    internal GasReactionData CreateGasData(int gasId, GasProperties gas)
-    {
-        var data = new GasReactionData(gasId, gas.Name, Count);
-        int reactionId = 0;
-        foreach (var reaction in LinearReactions)
-            reaction.AppendGasData(data, reactionId++);
-
-        foreach (var reaction in StandardReactions)
-            reaction.AppendGasData(data, reactionId++);
-
-        return data;
-    }
 }

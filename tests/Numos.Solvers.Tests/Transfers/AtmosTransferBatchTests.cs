@@ -345,6 +345,34 @@ public sealed class AtmosTransferBatchTests
     }
 
     [Test]
+    public void Credits_OrderSimulationsThenGridPositionsThenPages()
+    {
+        using var world = CreateWorld(out var first, out var second, out var mixture);
+        var west = SimSetup.CreateOpenChunk(first, new Int3(-2, 0, 0));
+        var fartherWest = SimSetup.CreateOpenChunk(second, new Int3(-8, 0, 0));
+        first.AddGasToVoxel(west, 0, 7, 1f, 300f);
+        first.AddGasToVoxel(default, 0, 5, 1f, 300f);
+        second.AddGasToVoxel(fartherWest, 0, 6, 1f, 300f);
+        mixture.AddGas(3, 1f, 300f);
+        world.Solvers.Register(
+            StageName,
+            context =>
+            {
+                var target = Cell(context, second, default, 9);
+                Assert.That(context.GasMixtures.TryGetPage(mixture.CellRef, out var page), Is.True);
+                var transfers = context.BeginTransfers();
+                transfers.Lane(page).Move(mixture.CellRef.LocalVoxelIndex, target, 3, 0.25f);
+                transfers.Lane(context.Chunks(second)[0]).Move(0, target, 6, 0.25f);
+                transfers.Lane(context.Chunks(first)[1]).Move(0, target, 5, 0.25f);
+                transfers.Lane(context.Chunks(first)[0]).Move(0, target, 7, 0.25f);
+                transfers.Apply();
+            });
+
+        world.Tick();
+        Assert.That(ChannelOrder(second), Is.EqualTo(new[] { 0, 1, 2, 7, 5, 6, 3 }));
+    }
+
+    [Test]
     public void Credits_CreateChannelsInBatchOrder()
     {
         // The lanes open in reverse grid order, but the lane of chunk 0 comes first in the batch. Thus its gas gets the
@@ -368,16 +396,25 @@ public sealed class AtmosTransferBatchTests
                 lane1.Move(0, target, 5, 0.25f);
                 lane0.Move(0, target, 7, 0.25f);
                 transfers.Apply();
+
+                var destination = context.Chunks(second)[0];
+                Assert.That(destination.ColumnOf(7), Is.EqualTo(3));
+                Assert.That(destination.Moles(5)[9], Is.EqualTo(0.25f));
             });
 
         world.Tick();
 
-        var view = ChunkReadback.Read(second, default);
+        Assert.That(ChannelOrder(second), Is.EqualTo(new[] { 0, 1, 2, 7, 6, 5 }));
+    }
+
+    private static int[] ChannelOrder(AtmosSimulation simulation)
+    {
+        var view = ChunkReadback.Read(simulation, default);
         int[] order = new int[view.ActiveGasCount];
         for (int column = 0; column < order.Length; column++)
             order[column] = view.GetGasChannel(column).GasId;
 
-        Assert.That(order, Is.EqualTo(new[] { 0, 1, 2, 7, 6, 5 }));
+        return order;
     }
 
     [Test]

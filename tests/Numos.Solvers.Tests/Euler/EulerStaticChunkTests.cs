@@ -166,6 +166,90 @@ public sealed class EulerStaticChunkTests
         Assert.That(skipped, Is.EqualTo(28));
     }
 
+    [Test]
+    public void Reach_OverlappingBoundedSourcesReachBeyondTheFirstBox()
+    {
+        const int chunkCount = 4;
+        var config = CreateConfig(1);
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, ChunkSize, ChunkSize, ChunkSize, out var first);
+        float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
+        for (int index = 0; index < chunkCount; index++)
+        {
+            var chunk = index == 0 ? first : SimTestHelpers.CreateOpenChunk(simulation, index * Int3.PosX);
+            Fill(simulation, chunk, ambient, 0f, Temperature);
+            if (index < 2)
+                simulation.AddGasToVoxel(chunk, 1, 1, 1, SimTestHelpers.EulerAirGasName, 0.5f * ambient, Temperature);
+        }
+
+        simulation.Tick();
+
+        // Each box extends one chunk along X. Source 0 visits source 1, whose box also covers chunk 2.
+        Assert.That(EulerFlowSolver.LastSkippedCount, Is.EqualTo(1), "only chunk 3 lies outside both boxes");
+    }
+
+    [TestCase(1, 2)]
+    [TestCase(0, 1)]
+    public void Reach_ExpandsOnlyFromNewlyWokenSources(int cap, int expectedSkipped)
+    {
+        const int width = 4;
+        const int height = 2;
+        const int chunkCount = 8;
+        var config = SimTestHelpers.CreateEulerConfig(
+            new EulerFlowConfig { MaxSubstepsPerSecond = cap * 20, WakePressureDelta = 0f });
+        float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
+        float step = SimTestHelpers.MolesFor(config, Atmosphere + 0.03125f, Temperature);
+        AtmosFlowDiagnostics? referenceDiagnostics = null;
+        ulong? referenceHash = null;
+
+        foreach (var (skip, workers) in new[] { (false, 1), (true, 1), (true, 4) })
+        {
+            using var workerScope = new AtmosWorkerCountScope(workers);
+            EulerFlowSolver.SkipStaticChunks = skip;
+            using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, height, 1, out var source);
+            var chunks = new AtmosChunkHandle[chunkCount];
+            chunks[0] = source;
+            for (int index = 0; index < chunkCount; index++)
+            {
+                if (index > 0)
+                    chunks[index] = SimTestHelpers.CreateOpenChunk(simulation, new Int3(index, 0, 0));
+
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    float moles = index == 0 && x == 1 ? 1.5f * ambient :
+                        index is 2 or 4 && x == 0 ? step : ambient;
+                    simulation.AddGasToVoxel(chunks[index], x, y, 0, SimTestHelpers.EulerAirGasName, moles, Temperature);
+                    if (index == chunkCount - 1 && x == 0)
+                        simulation.SetVoxelBlockedFaces(chunks[index], x, y, 0, VoxelFaces.NegX);
+                }
+            }
+
+            simulation.SleepChunk(chunks[2]);
+            simulation.SleepChunk(chunks[4]);
+            Assert.That(simulation.GetChunkSnapshot(chunks[2]).IsAwake, Is.False);
+            Assert.That(simulation.GetChunkSnapshot(chunks[4]).IsAwake, Is.False);
+
+            // The pressure steps pass the static check on chunks 1 and 3. Their resting scans wake
+            // chunks 2 and 4, so each extends the bounded search by one source box.
+            simulation.Tick();
+
+            Assert.That(simulation.GetChunkSnapshot(chunks[2]).IsAwake, Is.True);
+            Assert.That(simulation.GetChunkSnapshot(chunks[4]).IsAwake, Is.True);
+            if (skip)
+                Assert.That(EulerFlowSolver.LastSkippedCount, Is.EqualTo(expectedSkipped));
+
+            var diagnostics = simulation.GetLastFlowDiagnostics();
+            if (cap > 0)
+                Assert.That(diagnostics.Substeps, Is.EqualTo(cap));
+
+            ulong hash = simulation.CaptureCheckpoint().ComputeStateHash();
+            referenceDiagnostics ??= diagnostics;
+            referenceHash ??= hash;
+            Assert.That(diagnostics, Is.EqualTo(referenceDiagnostics.Value));
+            Assert.That(hash, Is.EqualTo(referenceHash.Value));
+        }
+    }
+
     /// <summary>
     ///     An open 6x6 grid of flat 16x16x1 chunks, one disturbed. Each axis has its own reach, so the one-voxel Z
     ///     axis does not widen the box: at 20 Hz the cap is 16 substeps and <c>R = ceil(18 / 16) = 2</c>, at 960 Hz

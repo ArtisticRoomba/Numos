@@ -11,13 +11,16 @@ public readonly partial record struct StandardGasReaction
         GasReactionData.ValidateNames(SpeedFactorsByName, registry);
     }
 
-    internal void AppendGasData(GasReactionData data, int reactionId)
+    internal ReactionRateFactors AppendGasData(GasRegistrySnapshot registry, GasReactionData[] data, int reactionId)
     {
-        data.SetChanges(reactionId, InputByName, OutputByName);
-        foreach (KeyValuePair<GasProperties, float> factor in SpeedFactorsByName)
+        bool consumes = GasReactionData.AppendChanges(registry, data, reactionId, InputByName, OutputByName);
+        var factors = new (int GasId, float Exponent)[SpeedFactorsByName.Length];
+        for (int i = 0; i < factors.Length; i++)
         {
-            if (factor.Key.Name == data.GasName)
-                data.StandardExponents[reactionId] = factor.Value;
+            var factor = SpeedFactorsByName[i];
+            factors[i] = (registry.GasIdToIndex(factor.Key.Name), factor.Value);
         }
+
+        return new ReactionRateFactors(consumes, [], factors);
     }
 }

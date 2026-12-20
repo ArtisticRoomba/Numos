@@ -174,9 +174,17 @@ internal static class EulerSweep
         where TFaces : struct, IFaceScaling
     {
         var scratch = t_scratch ??= new BundleScratch();
+        bool[] planeHasAir = axis == 2 ? workspace.XZPlaneHasAir : workspace.XYPlaneHasAir;
         for (int pencil = firstPencil; pencil < firstPencil + pencilCount; pencil++)
         {
             workspace.PencilCounters[pencil] = default;
+            // Only a local air cell can request a wake. The reduction still reads every pencil's slots.
+            if (!planeHasAir[pencil])
+            {
+                workspace.PencilSignalSpeed[pencil] = 0f;
+                continue;
+            }
+
             workspace.PencilSignalSpeed[pencil] = SweepBundle<TFaces>(
                 workspace,
                 axis,

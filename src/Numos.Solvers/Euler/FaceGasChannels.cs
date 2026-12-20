@@ -9,21 +9,9 @@ namespace Numos.Solvers.Euler;
 ///     reverse maps, one direction at a time.
 /// </summary>
 /// <remarks>
-///     <para>
-///         A chunk adds channels in the order that gases first get to it. Thus, the same gas can be in different
-///         channels of two chunks, and a lookup by gas id is a linear search. Without the maps, a boundary voxel does
-///         that search again for each gas on each open face.
-///     </para>
-///     <para>
-///         This type does the search one time for each direction, and gives the result for each later voxel from a
-///         table. The tables are correct while no chunk adds or removes a channel. This is true for all of the
-///         read-only phase that uses them. The caller owns the scratch data, and <see cref="GetScratchLength" /> gives
-///         its size, so the lookup allocates no memory. The maps keep the channel count that each chunk had when this
-///         type filled them.
-///     </para>
-///     <para>
-///         All calls for one direction must give the same neighbour.
-///     </para>
+///     Two chunks can store the same gas in different columns. Boundary voxels share maps by gas ID for each face.
+///     Use the maps only during the read-only phase, when neither chunk can add a column. All calls for one
+///     direction must give the same neighbour. The caller supplies scratch space for all six directions.
 /// </remarks>
 internal ref struct FaceGasChannels
 {

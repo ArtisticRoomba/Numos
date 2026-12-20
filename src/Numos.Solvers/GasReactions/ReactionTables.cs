@@ -4,9 +4,7 @@ using Numos.Maths;
 namespace Numos.Solvers.GasReactions;
 
 /// <summary>
-///     Everything the reaction solver derives from one configuration: the reaction set, per-gas reaction data,
-///     the canonical rate-factor order, the change matrix, and the per-gas and scalar settings that the voxel loop
-///     reads.
+///     Stores the coefficients, rate factors and thermal properties for one configuration.
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -23,27 +21,43 @@ internal sealed class ReactionTables
 {
     private readonly WattsPerMeterKelvin[] _thermalConductivities;
 
-    private ReactionTables(
-        AtmosConfigSnapshot config, GasReactionConfig reactions, GasReactionData[] gasData, GasReactionData[] rateOrder,
-        GasReactionMatrix matrix)
+    private ReactionTables(AtmosConfigSnapshot config)
     {
         Config = config;
+        var reactions = GasReactionConfig.Get(config);
         Reactions = reactions;
-        GasData = gasData;
-        RateOrder = rateOrder;
-        Matrix = matrix;
-
         GasCount = config.GasPropertyCount;
+        GasData = new GasReactionData[GasCount];
         _thermalConductivities = new WattsPerMeterKelvin[GasCount];
         GasComponentColumn<GasTransportProperties> transport = config.GetGasComponents<GasTransportProperties>();
         for (int gasId = 0; gasId < GasCount; gasId++)
         {
+            GasData[gasId] = new GasReactionData();
             // A gas without the component reads as 0, so it also gets the default.
             transport.TryGet(gasId, out GasTransportProperties gas);
             _thermalConductivities[gasId] = FloatMath.IsFinitePositive(gas.ThermalConductivity)
                 ? gas.ThermalConductivity
                 : reactions.DefaultThermalConductivity;
         }
+
+        RateFactors = new ReactionRateFactors[reactions.Count];
+        int id = 0;
+        foreach (var reaction in reactions.LinearReactions)
+        {
+            HasIndependentGasLimits &= reaction.Input.Count <= 1;
+            RateFactors[id] = reaction.AppendGasData(config.GasRegistry, GasData, id);
+            id++;
+        }
+
+        foreach (var reaction in reactions.StandardReactions)
+        {
+            HasIndependentGasLimits &= reaction.Input.Count <= 1;
+            RateFactors[id] = reaction.AppendGasData(config.GasRegistry, GasData, id);
+            id++;
+        }
+
+        HasMonotoneConsumption = GasData.All(static gas =>
+            gas.ConsumingReactions.TrueForAll(static term => float.IsFinite(term.Consumed) && term.Consumed <= 0f));
 
         VoxelVolume = config.GetVoxelVolume();
         FlameSpeedScale = reactions.FlameSpeedScale;
@@ -64,13 +78,12 @@ internal sealed class ReactionTables
     /// </summary>
     internal GasReactionData[] GasData { get; }
 
-    /// <summary>
-    ///     <see cref="GasData" /> sorted by ordinal gas name, so the rate factors apply in the same order for all
-    ///     registry indices.
-    /// </summary>
-    internal GasReactionData[] RateOrder { get; }
+    internal ReactionRateFactors[] RateFactors { get; }
 
-    internal GasReactionMatrix Matrix { get; }
+    // A declared input with a zero coefficient still lets that gas scale the reaction.
+    internal bool HasIndependentGasLimits { get; } = true;
+
+    internal bool HasMonotoneConsumption { get; }
 
     /// <summary>
     ///     Gets the number of registered gases.
@@ -104,19 +117,7 @@ internal sealed class ReactionTables
         return cache;
     }
 
-    internal static ReactionTables Create(AtmosConfigSnapshot config)
-    {
-        var reactions = GasReactionConfig.Get(config);
-        var gasData = new GasReactionData[config.GasPropertyCount];
-        for (int gasId = 0; gasId < gasData.Length; gasId++)
-        {
-            config.TryGetGasProperties(gasId, out var gas);
-            gasData[gasId] = reactions.CreateGasData(gasId, gas);
-        }
-
-        var rateOrder = gasData.OrderBy(static gas => gas.GasName, StringComparer.Ordinal).ToArray();
-        return new ReactionTables(config, reactions, gasData, rateOrder, new GasReactionMatrix(gasData, reactions.Count));
-    }
+    internal static ReactionTables Create(AtmosConfigSnapshot config) => new(config);
 
     /// <summary>
     ///     Gets <see cref="AtmosConfigSnapshot.MolarHeatCapacitiesAtConstantVolume" />,

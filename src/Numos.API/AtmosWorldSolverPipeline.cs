@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using JetBrains.Annotations;
+using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
@@ -47,6 +48,10 @@ public sealed class AtmosWorldSolverPipeline
     ///     The writers that opened in the running stage and have not closed. Writers open and close on any worker.
     /// </summary>
     internal int OpenWriters;
+
+    // Workers append under the list lock. Only the tick thread drains the list, under the same lock.
+    internal readonly List<(int Simulation, int Word)> QueuedWakes = [];
+    private RadixOrder? _wakeOrder;
 
     /// <summary>
     ///     The name of the running stage, for the messages of checked commits.
@@ -1683,6 +1688,22 @@ public sealed class AtmosWorldSolverPipeline
         }
 
         return false;
+    }
+
+    internal ReadOnlySpan<int> OrderQueuedWakes()
+    {
+        if (QueuedWakes.Count == 1)
+            return [0];
+
+        _wakeOrder ??= new RadixOrder();
+        Span<ulong> keys = _wakeOrder.GetKeys(QueuedWakes.Count);
+        for (int index = 0; index < keys.Length; index++)
+        {
+            var (simulation, word) = QueuedWakes[index];
+            keys[index] = AtmosSolverTickScope.GridKey(simulation, word);
+        }
+
+        return _wakeOrder.Sort();
     }
 
     /// <summary>

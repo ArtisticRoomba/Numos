@@ -62,12 +62,14 @@ public readonly struct AtmosChunkWriter
     private readonly AtmosSolverTickScope? _scope;
     private readonly ChunkCommit? _commit;
     private readonly int _generation;
+    private readonly int _owner;
 
-    internal AtmosChunkWriter(AtmosSolverTickScope scope, ChunkCommit commit, int generation)
+    internal AtmosChunkWriter(AtmosSolverTickScope scope, ChunkCommit commit, int generation, int owner)
     {
         _scope = scope;
         _commit = commit;
         _generation = generation;
+        _owner = owner;
     }
 
     /// <summary>
@@ -620,6 +622,7 @@ public readonly struct AtmosChunkWriter
             chunk.MarkChanged();
 
         _scope.WriterClosed(
+            _owner,
             chunk,
             in totals,
             wake && !chunk.IsAwake,
@@ -633,11 +636,12 @@ public readonly struct AtmosChunkWriter
     ///     order.
     /// </summary>
     /// <param name="scope">The tick scope, which the caller found open.</param>
+    /// <param name="owner">The simulation's index in the tick, or the page index for a mixture writer.</param>
     /// <param name="chunk">The chunk, or the chunk storage of the page.</param>
     /// <param name="cellVolumes">The page's cell volumes, or <see langword="null" /> for a grid chunk.</param>
     /// <param name="gasIdsNeedingChannels">The gases that must have a channel.</param>
     internal static AtmosChunkWriter Begin(
-        AtmosSolverTickScope scope, AtmosChunk chunk, float[]? cellVolumes,
+        AtmosSolverTickScope scope, int owner, AtmosChunk chunk, float[]? cellVolumes,
         ReadOnlySpan<int> gasIdsNeedingChannels)
     {
         foreach (int gasId in gasIdsNeedingChannels)
@@ -662,7 +666,7 @@ public readonly struct AtmosChunkWriter
             chunk.GetOrCreateGasChannel(gasId);
 
         commit.CaptureColumns();
-        return new AtmosChunkWriter(scope, commit, generation);
+        return new AtmosChunkWriter(scope, commit, generation, owner);
     }
 
     private ChunkCommit Open

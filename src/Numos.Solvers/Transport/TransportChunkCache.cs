@@ -91,8 +91,8 @@ internal sealed class TransportChunkCache
     /// <returns><see langword="true" /> if the set of chunk instances changed.</returns>
     internal bool Bind(AtmosSolverChunks chunks, out int awakeCount, bool skipWhenAsleep)
     {
-        awakeCount = 0;
-        if (skipWhenAsleep && !AnyAwake(chunks))
+        awakeCount = chunks.AwakeCount;
+        if (skipWhenAsleep && awakeCount == 0)
             return false;
 
         int count = chunks.Count;
@@ -102,13 +102,10 @@ internal sealed class TransportChunkCache
 
         TransportChunk[] bound = Chunks;
         int index = -1;
-        int awake = 0;
         // The enumerator does a check of the tick one time for the loop, but the indexer does a check at each access.
         foreach (AtmosSolverChunk solver in chunks)
         {
             index++;
-            AtmosSolverChunk view = solver;
-            awake += view.IsAwake ? 1 : 0;
             TransportChunk chunk = Get(solver);
             if (!ReferenceEquals(bound[index], chunk))
             {
@@ -117,7 +114,6 @@ internal sealed class TransportChunkCache
             }
         }
 
-        awakeCount = awake;
         _rebindNextBind = false;
         if (!changed)
             return false;
@@ -127,18 +123,6 @@ internal sealed class TransportChunkCache
             _byPosition.Add(chunk.GridPosition, chunk);
 
         return true;
-    }
-
-    // In a world of sleeping chunks, this scan replaces the bind and uses approximately 10 instructions for each chunk.
-    private static bool AnyAwake(AtmosSolverChunks chunks)
-    {
-        foreach (AtmosSolverChunk chunk in chunks)
-        {
-            if (chunk.IsAwake)
-                return true;
-        }
-
-        return false;
     }
 
     /// <summary>

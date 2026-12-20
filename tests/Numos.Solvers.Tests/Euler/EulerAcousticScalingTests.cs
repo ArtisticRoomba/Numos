@@ -397,6 +397,43 @@ public sealed class EulerAcousticScalingTests
     }
 
     [Test]
+    public void Groups_HotRoomSetsTheTimeAndSignalMaximaAcrossBatches(
+        [Values(1, 4)] int workers, [Values(0, 1, 3)] int cap)
+    {
+        using var scope = new AtmosWorkerCountScope(workers);
+        var settings = new EulerFlowConfig(Rule()) { MaxSubstepsPerSecond = cap * TickRate / CallTicks };
+        var config = SimTestHelpers.CreateEulerConfig(settings);
+
+        AtmosFlowDiagnostics Run(int coolRooms)
+        {
+            using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 1, 1, out var hot, tickRate: TickRate);
+            for (int room = 0; room <= coolRooms; room++)
+            {
+                var chunk = room == 0 ? hot : SimTestHelpers.CreateOpenChunk(simulation, new Int3(2 * room, 0, 0));
+                float temperature = room == 0 ? 4f * Temperature : Temperature;
+                float jump = room == 0 ? Violent : Calm;
+                for (ushort x = 0; x < 4; x++)
+                {
+                    float pressure = Atmosphere + (x < 2 ? jump : 0f);
+                    float moles = SimTestHelpers.MolesFor(config, pressure, temperature);
+                    simulation.AddGasToVoxel(chunk, x, SimTestHelpers.EulerAirGasId, moles, temperature);
+                }
+            }
+
+            Tick(simulation, CallTicks);
+            return simulation.GetLastFlowDiagnostics();
+        }
+
+        var alone = Run(0);
+        var together = Run(8);
+        Assert.That(EulerFlowSolver.LastBatchCount, Is.EqualTo(2));
+        Assert.That(together.Substeps, Is.EqualTo(cap == 0 ? 24 : cap));
+        Assert.That(together.SubstepCapEngaged, Is.EqualTo(cap != 0));
+        Assert.That(together.MaxCourantNumber, Is.GreaterThan(settings.CourantNumber));
+        Assert.That(together, Is.EqualTo(alone with { SoundSpeedReduction = 8f, FlowGroups = 9, SlowedChunks = 8 }));
+    }
+
+    [Test]
     public void Groups_ThreeCalmRoomsAndAViolentRoom_RunInTwoBatches()
     {
         var config = _config = SimTestHelpers.CreateEulerConfig(Rule());
@@ -484,8 +521,9 @@ public sealed class EulerAcousticScalingTests
     {
         var config = _config = SimTestHelpers.CreateEulerConfig(Settings(maxReduction: 8f, floor: 0f, sleepSpeed: 0f));
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Width, Height, Depth, out var first, tickRate: TickRate);
-        var bridge = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         var second = SimTestHelpers.CreateOpenChunk(simulation, new Int3(2, 0, 0));
+        SimTestHelpers.CreateOpenChunk(simulation, new Int3(1, 2, 0));
+        var bridge = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float ambient = MolesFor(Atmosphere);
         for (int z = 0; z < Depth; z++)
         for (int y = 0; y < Height; y++)
@@ -511,6 +549,7 @@ public sealed class EulerAcousticScalingTests
 
         simulation.SleepChunk(bridge);
         double moles = GasMoles(simulation, SimTestHelpers.EulerAirGasId);
+        var beforeWake = simulation.World.CaptureCheckpoint();
 
         Tick(simulation, CallTicks);
         var flow = simulation.GetLastFlowDiagnostics();
@@ -519,10 +558,23 @@ public sealed class EulerAcousticScalingTests
         Assert.That(EulerFlowSolver.LastCutLinkCount, Is.EqualTo(1), "the bridge should wake and its far link be cut");
         Assert.That(simulation.GetChunkSnapshot(bridge).IsAwake, Is.True);
         Assert.That(GasMoles(simulation, SimTestHelpers.EulerAirGasId), Is.EqualTo(moles).Within(1e-5).Percent);
+        var afterWake = simulation.World.ComputeStateHash();
 
         Tick(simulation, CallTicks);
-        Assert.That(simulation.GetLastFlowDiagnostics().FlowGroups, Is.EqualTo(1), "the woken bridge joins the rooms");
+        var joinedFlow = simulation.GetLastFlowDiagnostics();
+        Assert.That(joinedFlow.FlowGroups, Is.EqualTo(1), "the woken bridge joins the rooms");
         Assert.That(EulerFlowSolver.LastCutLinkCount, Is.Zero);
+        var joinedHash = simulation.World.ComputeStateHash();
+
+        simulation.World.RestoreCheckpoint(beforeWake);
+        Tick(simulation, CallTicks);
+        Assert.That(simulation.GetLastFlowDiagnostics(), Is.EqualTo(flow));
+        Assert.That(simulation.World.ComputeStateHash(), Is.EqualTo(afterWake));
+        Assert.That(EulerFlowSolver.LastCutLinkCount, Is.EqualTo(1));
+
+        Tick(simulation, CallTicks);
+        Assert.That(simulation.GetLastFlowDiagnostics(), Is.EqualTo(joinedFlow));
+        Assert.That(simulation.World.ComputeStateHash(), Is.EqualTo(joinedHash));
         for (int call = 0; call < 40; call++)
             Tick(simulation, CallTicks);
 

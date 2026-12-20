@@ -55,8 +55,7 @@ public class EulerSweepVectorTests
         TransportChunk chunk = EulerTestWorld.Chunk(context, position);
         var workspace = new EulerChunkWorkspace();
         workspace.Bind(chunk, context.TickConfig);
-        EulerFaceTopology.Build(chunk, workspace.NeighborChunks, workspace.OpenMask, workspace.VoidMask);
-        EulerFaceTopology.BuildAirMap(chunk, workspace.AirMap, workspace.AirRunLength);
+        workspace.BuildGeometry();
         workspace.Gather(context.TickConfig);
         return workspace;
     }
@@ -463,21 +462,23 @@ public class EulerSweepVectorTests
         }
 
         var result = new List<EulerChunkWorkspace>();
+        var gasIds = new int[gasCount];
         for (int slot = 0; slot < workspaces.Length; slot++)
         {
             if (workspaces[slot] is not { } workspace)
                 continue;
 
-            EulerFaceTopology.Build(workspace.Chunk, workspace.NeighborChunks, workspace.OpenMask, workspace.VoidMask);
-            EulerFaceTopology.BuildAirMap(workspace.Chunk, workspace.AirMap, workspace.AirRunLength);
-            workspace.AddGas(0, tickConfig);
-            workspace.AddGas(1, tickConfig);
+            workspace.BuildGeometry();
+            gasIds[0] = 0;
+            gasIds[1] = 1;
+            int count = 2;
             for (int gas = 2; gas < gasCount; gas++)
             {
                 if (HoldsExtraGas(seed * 1000 + slot, gas))
-                    workspace.AddGas(gas, tickConfig);
+                    gasIds[count++] = gas;
             }
 
+            workspace.MergeSortedGasIds(gasIds.AsSpan(0, count), tickConfig);
             workspace.Gather(tickConfig);
             if (corrupt)
                 Corrupt(workspace, seed + result.Count);
@@ -724,10 +725,9 @@ public class EulerSweepVectorTests
         TransportChunk chunk = EulerTestWorld.Chunk(context, position);
         var workspace = new EulerChunkWorkspace();
         workspace.Bind(chunk, tickConfig);
-        EulerFaceTopology.Build(chunk, workspace.NeighborChunks, workspace.OpenMask, workspace.VoidMask);
-        EulerFaceTopology.BuildAirMap(chunk, workspace.AirMap, workspace.AirRunLength);
+        workspace.BuildGeometry();
         // A listed gas the chunk has no channel for, so the write-back creates a channel.
-        workspace.AddGas(2, tickConfig);
+        workspace.MergeSortedGasIds([2], tickConfig);
         bool saved = EulerCellKernel.Enabled;
         EulerCellKernel.Enabled = vector;
         try

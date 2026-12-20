@@ -90,17 +90,17 @@ internal sealed class EulerFlowSolver
     private readonly List<TransportChunk> _frontier = [];
 
     private readonly EulerFlowGroups _groups = new();
+    private readonly EulerOpenFaceCache _openFaces = new();
     private readonly List<TransportChunk> _pendingActivation = [];
     private readonly List<EulerChunkWorkspace> _pendingGather = [];
     private readonly List<EulerChunkWorkspace> _pendingScan = [];
     private readonly List<EulerChunkWorkspace> _pool = [];
     private readonly HashSet<TransportChunk> _rangeSet = [];
     private readonly List<TransportChunk> _reached = [];
-    private readonly HashSet<TransportChunk> _seedSet = [];
-    private readonly List<TransportChunk> _seeds = [];
     private readonly EulerFlowGroups.Group _wholeList = new();
     private EulerChunkWorkspace[] _active = [];
     private int _activeCount;
+    private bool _activeOutOfOrder;
 
     /// <summary>
     ///     The last interior pass of each chunk's static test, by dense id, kept across calls (see
@@ -278,7 +278,7 @@ internal sealed class EulerFlowSolver
             ActivateNeighboursAtRest(context);
             if (staticCount > 0 && _activeCount > 0)
             {
-                ActivateWithinReach(context, substepCap);
+                ActivateWithinReach(context, substepCap, staticCount);
                 for (int chunkIndex = 0; chunkIndex < context.Chunks.Length; chunkIndex++)
                 {
                     TransportChunk chunk = context.Chunks[chunkIndex];
@@ -334,6 +334,7 @@ internal sealed class EulerFlowSolver
             }
 
             _activeCount = 0;
+            _activeOutOfOrder = false;
             _scale = 1f;
             _runningGroup = -1;
             _groups.DiscardCuts();
@@ -355,6 +356,7 @@ internal sealed class EulerFlowSolver
     internal void ClearTransientState()
     {
         _context.Forget();
+        _openFaces.Clear();
         LastDiagnostics = default;
         Array.Clear(_workspaceByDenseId);
         Array.Clear(_lastBoundByDenseId);
@@ -424,13 +426,11 @@ internal sealed class EulerFlowSolver
     ///     neighbours, and queues it for <see cref="GatherPending" />. Tick thread only.
     /// </summary>
     /// <remarks>
-    ///     The workspace is not prepared yet. Its buffers, face masks, and air map are not valid until the caller
-    ///     runs <see cref="GatherPending" />, which every batch of activations must do before anything reads them.
-    ///     Only the pool take, the neighbour links, and the active-list insertion happen here, because they depend
-    ///     on activation order.
+    ///     The buffers, face masks, and air map are not valid until the caller runs <see cref="GatherPending" />.
+    ///     The wake and reach passes use workspace membership. The caller orders the active list before building
+    ///     or refilling sweep groups.
     ///     The workspace lists only the chunk's own gases here. Rows for gases a neighbour can push across a face
-    ///     are added by <see cref="ShareAxisGases" /> before each sweep, so a chunk activated mid-tick is covered
-    ///     by the next sweep's merge like everyone else.
+    ///     are added by <see cref="ShareAxisGases" /> before each sweep.
     ///     During a batch's loop the chunk joins that batch, and its links to other batches' workspaces are cut
     ///     (see <see cref="EulerFlowGroups" />).
     /// </remarks>
@@ -465,18 +465,14 @@ internal sealed class EulerFlowSolver
         EulerAcousticScaling.ScaleUp(chunk, _scale);
         _pendingGather.Add(workspace);
 
-        // Canonical order has no numerical effect. It keeps diagnostics reproducible.
-        int position = _activeCount;
-        while (position > 0 &&
-               Int3.CompareXYZ(_active[position - 1].Chunk.GridPosition, chunk.GridPosition) > 0)
-            position--;
+        if (!_activeOutOfOrder && _activeCount > 0 &&
+            Int3.CompareXYZ(_active[_activeCount - 1].Chunk.GridPosition, chunk.GridPosition) > 0)
+            _activeOutOfOrder = true;
 
         if (_active.Length == _activeCount)
             Array.Resize(ref _active, Math.Max(4, _activeCount * 2));
 
-        Array.Copy(_active, position, _active, position + 1, _activeCount - position);
-        _active[position] = workspace;
-        _activeCount++;
+        _active[_activeCount++] = workspace;
 
         if (chunk.DenseId >= _workspaceByDenseId.Length)
         {
@@ -488,6 +484,22 @@ internal sealed class EulerFlowSolver
         _workspaceByDenseId[chunk.DenseId] = workspace;
         _lastBoundByDenseId[chunk.DenseId] = workspace;
         _pendingScan.Add(workspace);
+    }
+
+    private void OrderActiveWorkspaces(EulerStageContext context)
+    {
+        if (!_activeOutOfOrder)
+            return;
+
+        int index = 0;
+        foreach (TransportChunk chunk in context.Chunks)
+        {
+            if (LookupWorkspace(chunk) is { } workspace)
+                _active[index++] = workspace;
+        }
+
+        Debug.Assert(index == _activeCount);
+        _activeOutOfOrder = false;
     }
 
     /// <summary>
@@ -692,17 +704,14 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Runs the activation pre-pass. It examines each boundary face of each active chunk against the neighbours
-    ///     without a workspace. Each chunk that the sweep test makes active becomes active. It does this again for the
-    ///     new chunks until no chunk becomes active. The chunk count is the largest number of rounds.
+    ///     Runs the activation pre-pass. It tests boundary faces against neighbours without a workspace, then repeats
+    ///     the test for newly activated chunks until none wake. The chunk count is the largest number of rounds.
     /// </summary>
     /// <remarks>
-    ///     Here the scan compares the two sides with the chunk <see cref="AtmosSolverChunk.Pressure" />, not with the
-    ///     cell pressure from the gather. Thus, two chunks with the same contents are equal, also with a wake delta of
-    ///     zero. The gather calculates its pressure from the energy, so its last bit can be different. The scans run
-    ///     in parallel. A scan sets wake flags only on its own workspace, and no activation runs until all scans are
-    ///     completed. <see cref="ApplyWakeRequests" /> then reads the flags in canonical order, so the activation order
-    ///     is the same for each worker count.
+    ///     The scan uses stored <see cref="AtmosSolverChunk.Pressure" /> because the pressure calculated by the gather
+    ///     can differ in its last bit. Equal contents then compare equal even when the wake delta is zero.
+    ///     Each worker reads the stored pressure and gathered velocity and sets only its own workspace's flags.
+    ///     After the scans finish, the tick thread reads the flags in frontier order.
     /// </remarks>
     private void ActivateNeighboursAtRest(EulerStageContext context)
     {
@@ -713,6 +722,7 @@ internal sealed class EulerFlowSolver
         {
             AtmosParallel.Run(_pendingScan.Count, new ScanAction(_pendingScan, wakeDelta, wakeSpeed));
 
+            CollectWakeRequests(CollectionsMarshal.AsSpan(_pendingScan));
             _pendingScan.Clear();
             ApplyWakeRequests(context);
         }
@@ -771,36 +781,16 @@ internal sealed class EulerFlowSolver
     }
 
     /// <summary>
-    ///     Activates every static chunk that a source could reach this tick. The chunks left without a workspace
-    ///     are exactly the ones a sweep could not change. Tick thread only.
+    ///     Activates static chunks that a source could reach this tick. Tick thread only.
     /// </summary>
     /// <remarks>
-    ///     <para>
-    ///         A source is a chunk active after the pre-pass. A first-order split sweep moves information at most
-    ///         one cell per substep along each axis. A call runs at most <see cref="SubstepCap" /> substeps, and the
-    ///         species diffusion of a settle pass adds one cell. Along an axis of <c>n</c> voxels a signal therefore
-    ///         stays within <c>R = ceil((cap + 2) / n)</c> chunks of its source. Each axis has its own
-    ///         <c>R</c>, so an axis one voxel long does not widen the other two. A chunk more than <c>R</c> chunks
-    ///         away along some axis has more than <c>cap + 1</c> cells between it and any cell of the source.
-    ///     </para>
-    ///     <para>
-    ///         The search walks the six face directions from each source through every registered chunk, in any
-    ///         state, and never leaves that source's box of <c>R</c> chunks per axis. It crosses a chunk face only
-    ///         when <see cref="EulerFaceTopology.HasOpenFace" /> holds, because a signal crosses from chunk to chunk
-    ///         only through an open air-to-air face. Every cell on the signal's path lies inside the box, so the
-    ///         search finds every chunk the signal can reach. A diagonal step inside one substep passes through a
-    ///         cell of a face-adjacent chunk. Without a substep cap the box has no limit. An activated static chunk
-    ///         is not a source, because it changes nothing until a source reaches it. The search repeats only when
-    ///         the pre-pass wakes a chunk that was not static.
-    ///     </para>
-    ///     <para>
-    ///         A skipped chunk can sit next to an active one behind a sealed face. That face is a wall for the sweep
-    ///         whether the neighbour is swept or not. The sweep, the pre-pass, the diffusion boundary pass, and the
-    ///         sleep score read a neighbour only across an open face. The <c>vacuum-cleanup</c> stage reads every air
-    ///         neighbour, but a skipped chunk keeps the pressures a sweep would give it.
-    ///     </para>
+    ///     A sweep moves information at most one cell per substep along each axis. Settle diffusion adds one cell.
+    ///     With a cap of <paramref name="bound" /> substeps and <c>n</c> voxels along an axis, the search extends at
+    ///     most <c>ceil((bound + 2) / n)</c> chunks along that axis. A zero cap leaves the search unbounded.
+    ///     The search crosses only open air-to-air faces. Activating a static chunk through the search adds no new
+    ///     source of flow. Only chunks that the next resting pass wakes can seed another search.
     /// </remarks>
-    private void ActivateWithinReach(EulerStageContext context, int bound)
+    private void ActivateWithinReach(EulerStageContext context, int bound, int staticCount)
     {
         bool unbounded = bound == 0;
         Int3 reach = unbounded
@@ -810,20 +800,15 @@ internal sealed class EulerFlowSolver
                 TransportSchedule.DivideRoundUp(bound + 2, _dimensions.Y),
                 TransportSchedule.DivideRoundUp(bound + 2, _dimensions.Z));
 
-        _seeds.Clear();
-        _seedSet.Clear();
         _rangeSet.Clear();
-        for (int index = 0; index < _activeCount; index++)
-        {
-            TransportChunk chunk = _active[index].Chunk;
-            _seeds.Add(chunk);
-            _seedSet.Add(chunk);
-        }
+        BeginVisit();
 
-        while (true)
+        int sourceStart = 0;
+        while (sourceStart < _activeCount)
         {
             _reached.Clear();
-            FindChunksWithin(context, reach, unbounded);
+            FindChunksWithin(
+                context, reach, unbounded, _active.AsSpan(sourceStart, _activeCount - sourceStart), staticCount);
             if (_reached.Count == 0)
                 break;
 
@@ -831,22 +816,8 @@ internal sealed class EulerFlowSolver
                 Activate(chunk, context);
 
             GatherPending(context.TickConfig);
+            sourceStart = _activeCount;
             ActivateNeighboursAtRest(context);
-
-            bool newSource = false;
-            for (int index = 0; index < _activeCount; index++)
-            {
-                TransportChunk chunk = _active[index].Chunk;
-                if (_seedSet.Contains(chunk) || _rangeSet.Contains(chunk))
-                    continue;
-
-                _seeds.Add(chunk);
-                _seedSet.Add(chunk);
-                newSource = true;
-            }
-
-            if (!newSource)
-                break;
         }
     }
 
@@ -862,28 +833,29 @@ internal sealed class EulerFlowSolver
     /// <param name="context">The tick context, used to find neighbour chunks.</param>
     /// <param name="reach">The largest chunk offset from a seed along each axis. Ignored when unbounded.</param>
     /// <param name="unbounded">Whether the search has no box, which is the case without a substep cap.</param>
+    /// <param name="sources">The workspaces that have yet to seed a search.</param>
+    /// <param name="staticCount">An upper bound on the number of skipped chunks before the reach pass.</param>
     /// <remarks>
-    ///     Each seed has its own box, so a chunk one seed passed through can still be entered from another seed's
-    ///     box, and each seed starts with a fresh visited mark. Without a box every seed reaches the same chunks, so
-    ///     the marks are kept across seeds. A chunk is marked only when the search enters it, so a sealed face
-    ///     leaves it open to another path. The walk order does not matter, because a chunk is entered exactly when
-    ///     some path of open faces inside the box leads to it.
+    ///     If no neighbour position tested falls outside the box, later seeds in the same open-face component need no
+    ///     new marks. Otherwise a later seed's box can include a path that the first box cut off. A wake gives
+    ///     the chunk a workspace, so it cannot add a skipped chunk to the initial count.
     /// </remarks>
-    private void FindChunksWithin(EulerStageContext context, Int3 reach, bool unbounded)
+    private void FindChunksWithin(
+        EulerStageContext context, Int3 reach, bool unbounded, ReadOnlySpan<EulerChunkWorkspace> sources,
+        int staticCount)
     {
-        if (unbounded)
-            BeginVisit();
-
-        foreach (TransportChunk seed in _seeds)
+        foreach (EulerChunkWorkspace source in sources)
         {
-            if (!unbounded)
-                BeginVisit();
+            if (_rangeSet.Count >= staticCount)
+                break;
 
+            TransportChunk seed = source.Chunk;
             if (IsVisited(seed))
                 continue;
 
             MarkVisited(seed);
 
+            bool clipped = false;
             _frontier.Clear();
             _frontier.Add(seed);
             while (_frontier.Count > 0)
@@ -894,11 +866,14 @@ internal sealed class EulerFlowSolver
                 {
                     Int3 position = chunk.GridPosition + FaceDirections.Offsets[direction];
                     if (!unbounded && !IsWithinBox(position - seed.GridPosition, reach))
+                    {
+                        clipped = true;
                         continue;
+                    }
 
                     if (!context.TryGetChunk(position, out TransportChunk neighbor) ||
                         IsVisited(neighbor) ||
-                        !EulerFaceTopology.HasOpenFace(chunk, direction, neighbor))
+                        !_openFaces.HasOpenFace(chunk, direction, neighbor))
                         continue;
 
                     MarkVisited(neighbor);
@@ -907,6 +882,9 @@ internal sealed class EulerFlowSolver
                         _reached.Add(neighbor);
                 }
             }
+
+            if (clipped)
+                BeginVisit();
         }
     }
 
@@ -949,17 +927,10 @@ internal sealed class EulerFlowSolver
         _visitMarks[chunk.DenseId] = _visitGeneration;
     }
 
-    /// <summary>
-    ///     Activates every chunk some workspace asked for since the last call. Tick thread only, never while a
-    ///     sweep is running: it inserts into the active list and rewrites neighbour slots that workers read. The
-    ///     newly activated chunks are gathered before it returns.
-    /// </summary>
-    private void ApplyWakeRequests(EulerStageContext context)
+    private void CollectWakeRequests(ReadOnlySpan<EulerChunkWorkspace> scanned)
     {
-        // Requests are collected before any activation because Activate shifts the active list.
-        for (int index = 0; index < _activeCount; index++)
+        foreach (EulerChunkWorkspace workspace in scanned)
         {
-            EulerChunkWorkspace workspace = _active[index];
             for (int direction = 0; direction < FaceDirections.Count; direction++)
             {
                 if (!workspace.WakeRequests[direction])
@@ -969,7 +940,14 @@ internal sealed class EulerFlowSolver
                 _pendingActivation.Add(workspace.NeighborChunks[direction]!);
             }
         }
+    }
 
+    /// <summary>
+    ///     Activates chunks in source order and gathers their workspaces on the tick thread before workers read the
+    ///     updated neighbour links.
+    /// </summary>
+    private void ApplyWakeRequests(EulerStageContext context)
+    {
         foreach (TransportChunk chunk in _pendingActivation)
         {
             if (LookupWorkspace(chunk) == null)
@@ -983,6 +961,7 @@ internal sealed class EulerFlowSolver
     private AtmosFlowDiagnostics Advance(
         EulerStageContext context, EulerFlowConfig settings, int cap, SettlePass pass)
     {
+        OrderActiveWorkspaces(context);
         TransportConfig config = context.TickConfig;
         Metre voxelEdge = MathF.Cbrt(config.VoxelVolume);
         SquareMetre faceArea = voxelEdge * voxelEdge;
@@ -1001,7 +980,7 @@ internal sealed class EulerFlowSolver
         }
         else
         {
-            _groups.Build(_active, _activeCount);
+            _groups.Build(_active, _activeCount, _openFaces);
             int groupCount = _groups.GroupCount;
             // Every group picks its factor from the gathered real state, before any batch scales or sweeps.
             // One parallel measuring pass covers all groups, so many small groups do not each pay a dispatch.
@@ -1143,7 +1122,8 @@ internal sealed class EulerFlowSolver
         int substeps = 0;
         bool capEngaged = false;
         Scalar maxCourant = 0f;
-        MetrePerSecond maxSignalSpeed = 0f;
+        MetrePerSecond signalSpeed = remaining > 0d ? MaxSignalSpeed(group.Members, group.Count) : 0f;
+        MetrePerSecond maxSignalSpeed = signalSpeed;
 
         while (remaining > 0d)
         {
@@ -1153,8 +1133,6 @@ internal sealed class EulerFlowSolver
                 break;
             }
 
-            MetrePerSecond signalSpeed = MaxSignalSpeed(group.Members, group.Count);
-            maxSignalSpeed = MathF.Max(maxSignalSpeed, signalSpeed);
             // The last substep takes whatever is left of the tick, however tiny. Stretching the previous substep
             // to absorb it would exceed the Courant number the positivity bound assumes.
             Second64 step = remaining;
@@ -1178,17 +1156,22 @@ internal sealed class EulerFlowSolver
                 for (int member = 0; member < group.Count; member++)
                     group.Members[member].Swap();
 
-                // A chunk activated here is swept from the next sweep on at this substep's Δt. Its gas is at rest,
-                // so its signal speed is its sound speed, which the next substep's Δt accounts for.
+                // The batch keeps wake requests in active order.
+                CollectWakeRequests(group.Members.AsSpan(0, group.Count));
                 int before = _activeCount;
                 ApplyWakeRequests(context);
                 if (_activeCount != before)
+                {
+                    OrderActiveWorkspaces(context);
                     RefillGroup(group, index);
+                }
             }
 
-            MetrePerSecond signalSpeedAfter = MaxSignalSpeed(group.Members, group.Count);
-            maxSignalSpeed = MathF.Max(maxSignalSpeed, signalSpeedAfter);
-            Scalar courantAfter = (float)(signalSpeedAfter * step / voxelEdge);
+            // A new member joins any remaining sweeps at the current time step. Neither membership nor signal speeds
+            // change before the next substep chooses its time step.
+            signalSpeed = MaxSignalSpeed(group.Members, group.Count);
+            maxSignalSpeed = MathF.Max(maxSignalSpeed, signalSpeed);
+            Scalar courantAfter = (float)(signalSpeed * step / voxelEdge);
             maxCourant = MathF.Max(maxCourant, courantAfter);
 
             remaining -= step;

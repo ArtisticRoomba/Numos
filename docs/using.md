@@ -648,12 +648,17 @@ if (flow.ClampedVelocityCount + flow.NegativeMolesCount + flow.NegativeInternalE
     Log("the Euler stage had to repair a cell on its latest run");
 ```
 
-`Substeps` scales with the fastest signal in the simulation: about 700 per simulated second for room air, more for hot
-or light gas. At 960 Hz the default 16-tick run holds about 12. When `MaxSubstepsPerSecond` cuts a run short,
+By default, the fastest signal sets the step for the simulation. With acoustic scaling, the diagnostics report the
+largest batch step count and the shortest time advanced by any batch. At 960 Hz, a default 16-tick run with room air
+takes about 12 substeps. When `MaxSubstepsPerSecond` cuts a run short,
 `SubstepCapEngaged` is set and `SimulatedSeconds` is less than the run's span. The gas then falls behind the rest of the
 world. The four counters indicate bugs and are normally zero. The diagnostics keep their values on the ticks between
 runs. They read all zeros before the first run, under the legacy model, after a restore, and after a configuration
 change.
+
+For truly distinct closed grids with no intended Cartesian connection, put each grid in its own `AtmosSimulation`
+within the world to give each its own CFL step and flow diagnostics. Portals and docks use separate transport stages
+and do not replace Euler faces. Different step sizes, sweep order, and cap engagement can change transients.
 
 The older pressure-relaxation stages (`advection` and `boundary-flow`) are `AtmosTransportModel.Legacy`, and
 `NumosLayouts.Legacy` holds them. Vacuum cleanup is its own stage in both layouts, so a host can move, disable, or
@@ -985,13 +990,15 @@ keys, allocation, the generator's diagnostics, and the hand-written `ChunkField<
 ### Read gas from a stage
 
 A chunk view shows the chunk's own state as live read-only spans, such as `Temperature`, `Pressure`, and
-`Moles(gasId)`. Reads are always allowed during a stage. `Moles(gasId)` finds the gas with a short scan, so call it
-outside the voxel loop. It returns an empty span when the chunk has never held the gas.
+`Moles(gasId)`. Reads are always allowed during a stage. Get the span once before the voxel loop. An empty span
+means the chunk has no column for the gas.
 
-A chunk keeps one column per gas it has held, in the order it first held them. `ColumnMoles(column)` reads a column
-without the scan, and `ColumnOf(gasId)` maps a gas to its column. Column order is not gas ID order, and two chunks can
-order the same gases differently. `ActiveAirIndices` lists every voxel that is neither solid nor void, in ascending
-order. The range calls of a chunk writer take positions in this list.
+A chunk keeps its columns in the order it created them, even when a column contains only zeros. Two chunks can
+order the same gases differently. `ColumnOf(gasId)` looks up a gas in the chunk's index and returns -1 if the gas
+has no column. `ColumnMoles(column)` reads a column directly.
+
+`ActiveAirIndices` lists every voxel that is neither solid nor void, in ascending order. The range calls of a
+chunk writer take positions in this list.
 
 `ResolveNeighbors(position, indices, kinds)` finds the in-chunk neighbors of a voxel. It fills the slots in the order
 of `NeighborDirections` (-X, +X, -Y, +Y, -Z, +Z), which is the order the built-in stages sum in. Each slot is an
@@ -1253,15 +1260,36 @@ throw, because a wake rebuilds the active-air list while workers can read the ch
 `AtmosParallel.Run`. A `Parallel.For` item that runs on the callback thread passes it, so a `Wake()` there would depend
 on the worker count.
 
+To visit only awake chunks, get `chunks = context.Chunks(simulation)` and give `chunks.CopyAwakeIndices(indices)` space
+for `chunks.AwakeCount` entries. The call returns the number written. Each entry is a `chunk.GridIndex`, so
+`chunks[indices[i]]` visits the awake chunks in X, then Y, then Z order. Use the indices only in this tick. Adding a
+chunk can shift the others to new indices even when their `DenseId` values stay the same.
+
+`chunks.AwakeCount` and the world total `context.AwakeChunkCount` change as soon as a chunk wakes or sleeps.
+Queued requests count only when they run. Copy the indices again after `context.RunQueuedWakes()` if the next pass
+needs to include the chunks that just woke.
+
 Numos tracks only whether a chunk is awake. The policy is the stage's, and so is its state:
 
 - A sleep timer lives in a chunk component with `ClearOnWake = true`. Every wake clears the field, also the wake of an
   awake chunk by a host write. A host edit thus keeps the chunk awake for the delay.
-- `chunk.SleepStamp` changes when the chunk falls asleep and when a write reaches it while it sleeps. A stage that must
-  look at a sleeping chunk again after either event stores the stamp it last saw in its own component and compares.
-  `chunks.FindSleepStampChanged(field, indices, includeAwake)` does the comparison without a view per chunk.
+- `chunk.SleepStamp` changes when the chunk goes to sleep or when a write changes a voxel and leaves the chunk asleep.
+  A clear-to-vacuum write alone does not change the stamp. A stage that must look at a sleeping chunk again stores the
+  stamp it last saw in its own component and compares. `FindSleepStampChanged` returns the number of grid indices it
+  wrote. It reports sleeping chunks whose stamps differ from the first integer in the field, plus all awake chunks when
+  `includeAwake` is true. Give it space for `chunks.Count` indices. The query does not acknowledge any chunk.
+  After processing a chunk that stays asleep, call `chunk.AcknowledgeSleepStamp(field)` on the callback thread
+  outside a parallel phase. This writes the stamp to a field of one integer per chunk and marks the chunk changed.
+  Use a separate stamp field for each stage that tracks its own work.
 - `context.SleepRevision` advances with every stamp, every change of the chunk or simulation set, and every restore.
-  A stage keeps the value from its last scan and skips the next scan while it holds.
+  If a stage acknowledged every sleeping chunk and only that stage writes its field, it can skip the sleeping
+  chunks while the revision stays the same.
+
+Numos scans small grids directly. On larger grids the callback thread can index a field of one integer without
+clear policies when a scan finds few chunks to check. It resumes direct scans when many chunks need work. A
+change to the chunk collection or a restore discards the index. If you get a writable array for the field,
+Numos checks that chunk's value on each query while it sleeps because the array can change later. Queries in
+a parallel phase or on other threads scan the grid directly.
 
 A stage that replaces `vacuum-cleanup` must cover every awake chunk and every sleeping chunk whose `SleepStamp` changed
 since it last covered the chunk. Heat can cool a sleeping voxel below the vacuum threshold, and a transport stage can

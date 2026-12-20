@@ -45,6 +45,9 @@ public sealed class GasMixturePoolApiTests
         Assert.That(operation.Gases.Select(g => g.GasId), Is.EqualTo(channelOrder));
         world.ReplayTo(start, recording.Operations, head.Position);
         Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        Assert.That(canister.GetMoles(0), Is.EqualTo(5f));
+        Assert.That(canister.GetMoles(1), Is.Zero);
+        Assert.That(canister.GetMoles(newGases[^1]), Is.EqualTo(1f));
     }
 
     [Test]

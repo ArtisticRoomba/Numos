@@ -1,5 +1,7 @@
 using Numos.API;
 using Numos.Maths;
+using Numos.Solvers.Legacy;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Legacy;
 
@@ -15,6 +17,67 @@ public sealed class LegacyChunksTests
     private const int ChunkSize = 4;
     private const int PinnedTickRate = 20;
     private const int Ticks = 6;
+
+    [TestCase(1)]
+    [TestCase(4)]
+    [NonParallelizable]
+    public void Advection_ReservesNonemptyBatchesInGridOrder(int workers)
+    {
+        using var scope = new AtmosWorkerCountScope(workers);
+        using var world = new AtmosWorld(new TestAtmosConfig(), NumosLayouts.Legacy, PinnedTickRate);
+        var simulation = world.CreateSimulation(2, 1, 1);
+        Int3[] positions = [Int3.PosY, Int3.NegZ, Int3.PosX, Int3.Zero, Int3.NegX, Int3.PosZ];
+        foreach (Int3 position in positions)
+        {
+            var chunk = SimSetup.CreateOpenChunk(simulation, position);
+            simulation.AddGasToVoxel(chunk, 1, 0, 20f, 300f);
+            simulation.AddGasToVoxel(chunk, 0, 0, 20f, 300f);
+        }
+
+        var empty = SimSetup.CreateOpenChunk(simulation, new Int3(-4, 0, 0));
+        simulation.WakeChunk(empty);
+        simulation.SleepChunk(new AtmosChunkHandle(Int3.PosY));
+        var published = new List<Int3>();
+        world.Solvers.Register(
+            "numos-tests/observe-boundaries",
+            _ =>
+            {
+                var events = simulation.GetSolverData(ChunkBoundaryEvents.FlowKey);
+                for (int index = 0; index < events.Count; index++)
+                {
+                    var batch = events[index];
+                    published.Add(batch.Chunk);
+                    Assert.That(batch.Voxels.AsSpan(0, batch.Count).ToArray(), Is.EqualTo(new ushort[] { 0, 1 }));
+                }
+            },
+            after: NumosStages.Advection);
+
+        world.Tick();
+        Assert.That(published, Is.EqualTo(new[] { Int3.NegX, Int3.NegZ, Int3.Zero, Int3.PosZ, Int3.PosX }));
+        Assert.That(simulation.GetChunkSnapshot(empty).SleepTimer(), Is.GreaterThan(0));
+    }
+
+    [Test]
+    public void DropRemoved_ReplacesOnlyTheMissingCachesAtTheSameCount()
+    {
+        using var world = new AtmosWorld(new TestAtmosConfig(), NumosLayouts.Legacy);
+        var first = world.CreateSimulation(1, 1, 1);
+        var second = world.CreateSimulation(1, 1, 1);
+        var third = world.CreateSimulation(1, 1, 1);
+        var caches = new LegacyStageChunks();
+        caches.DropRemoved([first, second]);
+        var retained = caches.For(first);
+        var dropped = caches.For(second);
+
+        caches.DropRemoved([first, third]);
+        caches.DropRemoved([first, second]);
+        Assert.That(caches.For(first), Is.SameAs(retained));
+        Assert.That(caches.For(second), Is.Not.SameAs(dropped));
+
+        caches.DropRemoved([]);
+        caches.DropRemoved([first]);
+        Assert.That(caches.For(first), Is.Not.SameAs(retained));
+    }
 
     [Test]
     public void Restore_AfterTicksOnAnotherChunkSet_MatchesAWorldThatNeverTicked()

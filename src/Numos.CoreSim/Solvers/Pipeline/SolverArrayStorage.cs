@@ -26,7 +26,7 @@ internal abstract class SolverArrayStorage(ChunkFieldDescriptor field)
     internal abstract void ClearAll();
 }
 
-internal sealed class SolverArrayStorage<T>(ChunkFieldDescriptor<T> field, T[] values) : SolverArrayStorage(field)
+internal class SolverArrayStorage<T>(ChunkFieldDescriptor<T> field, T[] values) : SolverArrayStorage(field)
 {
     internal T[] Values { get; } = values;
 
@@ -54,4 +54,10 @@ internal sealed class SolverArrayStorage<T>(ChunkFieldDescriptor<T> field, T[] v
             ref Unsafe.As<T, byte>(ref MemoryMarshal.GetArrayDataReference(values)),
             checked(values.Length * Unsafe.SizeOf<T>()));
     }
+}
+
+// Only a fixed one-int field can have a sleep stamp index. Exposure follows the array across grid reordering.
+internal sealed class ScalarStorage<T>(ChunkFieldDescriptor<T> field, T[] values) : SolverArrayStorage<T>(field, values)
+{
+    internal volatile bool Exposed;
 }

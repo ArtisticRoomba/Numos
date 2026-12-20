@@ -170,40 +170,37 @@ internal static class EulerFaceTopology
     }
 
     /// <summary>
-    ///     Records which voxels are air, and the length of the air span of each air voxel along its x-row. The sweeps
-    ///     then do not find the type of the cells again for each bundle and substep.
+    ///     Records the air voxels, their runs along X and the planes that contain them. The room map stays fixed
+    ///     through all substeps, so every sweep can use the same map.
     /// </summary>
-    /// <param name="chunk">The chunk to classify.</param>
-    /// <param name="airMap">
-    ///     Receives one flag for each voxel. Its length must be <see cref="TransportChunk.VoxelCount" /> or more.
-    /// </param>
-    /// <param name="airRunLength">
-    ///     Receives, for each voxel, the number of adjacent air voxels from that voxel to the end of its air span in
-    ///     the x-row, or 0 for a voxel that is not air. Its length must be <see cref="TransportChunk.VoxelCount" /> or
-    ///     more. Each continuous run of a sweep bundle is in one x-row. Thus, a row is all air when the entry of its
-    ///     first voxel is the same as the chunk width.
-    /// </param>
-    /// <remarks>
-    ///     The room map cannot change while the solver ticks, so one call for each binding stays correct for all
-    ///     sweeps.
-    /// </remarks>
-    internal static void BuildAirMap(TransportChunk chunk, bool[] airMap, int[] airRunLength)
+    internal static void BuildAirMap(EulerChunkWorkspace workspace)
     {
+        TransportChunk chunk = workspace.Chunk;
         ReadOnlySpan<int> rooms = chunk.Solver.Classification;
+        bool[] airMap = workspace.AirMap;
+        int[] airRunLength = workspace.AirRunLength;
         int width = chunk.Width;
-        int rowCount = chunk.Height * chunk.Depth;
-        for (int row = 0; row < rowCount; row++)
+        Array.Clear(workspace.XYPlaneHasAir, 0, chunk.Depth);
+        Array.Clear(workspace.XZPlaneHasAir, 0, chunk.Height);
+        for (int z = 0; z < chunk.Depth; z++)
         {
-            // The loop goes along the row from the end to the start, so each air voxel extends the span of the voxel
-            // after it.
-            int first = row * width;
-            int span = 0;
-            for (int x = width - 1; x >= 0; x--)
+            for (int y = 0; y < chunk.Height; y++)
             {
-                bool air = TransportChunk.IsAirRoom(rooms[first + x]);
-                airMap[first + x] = air;
-                span = air ? span + 1 : 0;
-                airRunLength[first + x] = span;
+                int first = (z * chunk.Height + y) * width;
+                bool rowHasAir = false;
+                int span = 0;
+                // Walk backwards so each air voxel extends the run of the voxel after it.
+                for (int x = width - 1; x >= 0; x--)
+                {
+                    bool air = TransportChunk.IsAirRoom(rooms[first + x]);
+                    airMap[first + x] = air;
+                    rowHasAir |= air;
+                    span = air ? span + 1 : 0;
+                    airRunLength[first + x] = span;
+                }
+
+                workspace.XYPlaneHasAir[z] |= rowHasAir;
+                workspace.XZPlaneHasAir[y] |= rowHasAir;
             }
         }
     }

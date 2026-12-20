@@ -719,13 +719,22 @@ in place of `euler-flow`, `boundary-flow` added after `explicit-gas-transport`, 
 | `advection`     | Intra-chunk bulk flow and species diffusion (§6.1–§6.4)         |
 | `boundary-flow` | Cartesian gas transport across ordinary chunk boundaries (§6.5) |
 
-Gas reactions are documented at the configuration level on `GasReactionConfig`. `StandardGasReaction` and
-`LinearGasReaction` expose their definitions as public read-only properties, so a tool can read a reaction and rebuild
-it. The rest of this document covers the other stages.
+`StandardGasReaction` and `LinearGasReaction` expose their definitions as public read-only properties, so a tool
+can read a reaction and rebuild it. See `GasReactionConfig` for the configuration options.
 
-That order is what the default pipeline ships with, not a numerical requirement. `explicit-gas-transport` and
-`explicit-thermal-transport` are ordinary stages, so a host can disable Numos' own portal and dock physics without
-touching Cartesian flow, and register a replacement in its place. See
+The solver evaluates rates and stoichiometry over the gases each reaction declares. It tests gross consumption
+without crediting products. If any reaction declares two or more inputs, the solver checks which gas would have the
+most negative amount left. The lowest gas ID breaks ties. The solver scales the extents of all reactions that
+declare that gas as an input, even when the coefficient is zero, and rechecks the rounded sums.
+
+When each reaction declares at most one input, scaling one gas's reactions leaves the other input limits unchanged.
+The solver can then check gases in ID order and confirm each rounded limit before it moves on. After the material
+limits pass, the solver checks that endothermic reactions fit the initial energy. If it scales them down, it checks
+all limits again. An iteration must confirm all constraints before the budget runs out. Otherwise the solver skips
+that voxel's reactions for the tick, even if the last scaling made them fit.
+
+A host can change the stage order shown in the tables. For example, it can replace the portal and dock stages
+`explicit-gas-transport` and `explicit-thermal-transport` without touching Cartesian flow. See
 [Extending portal and dock transport](#extending-portal-and-dock-transport). [Class solvers](using.md#class-solvers)
 shows how to add, remove, and order stages, and §12 covers how the pipeline treats them.
 
@@ -954,10 +963,10 @@ carries across ticks, so ticks of one substep still walk all six orders. Over an
 takes each position twice, so the bias averages out. The phase is checkpointed, so a restored world sweeps in the same
 order the original run did.
 
-An axis one voxel long with no neighbour chunk on either side is skipped, which saves a depth-one map a third of its
-sweeps. The two wall fluxes cancel for gas at rest, so the skip is exact. It is not exact for gas moving along that
-axis, which a real sweep would decelerate against the wall. Such momentum can only come from a host write or a
-checkpoint. The velocity floor or damping removes it at the end of the tick.
+An axis one voxel long is skipped only when no chunk in the current batch has a registered neighbour on either side
+of that axis. For an unstacked depth-one map this omits the Z sweep. The wall fluxes cancel for gas at rest.
+Gas with Z momentum from a host write or checkpoint skips the wall deceleration and remains subject to the normal
+velocity floor and damping.
 
 Within a sweep, work is cut into pencils. A pencil is a set of parallel lines that march along the sweep axis. X and Y
 sweeps take one z-slab, and a Z sweep takes one y-sheet. A pencil first solves each of its faces once. It then updates
@@ -965,25 +974,38 @@ the species one gas at a time over all of its cells and sums the mixture as it g
 energy per cell. Walking gas by gas keeps one row per gas in hand for the whole pencil instead of looking it up per
 cell. The tangential momentum components follow the cyclic order `X → Y → Z → X`.
 
+A plane with no air has no update and contributes zero signal and counters. Vacuum air remains eligible for an
+update because it can receive gas.
+
 ### 5.5 Substeps and the Courant number
 
 An explicit scheme is only stable while no wave crosses more than a cell per step. The stage therefore cuts each call
-into substeps sized from the fastest signal in any active chunk:
+into substeps. For each substep, the solver uses the larger of the fastest signal in the current batch and `λ_static`,
+the largest signal bound from skipped static chunks in the simulation, or zero if there are none. The active-cell
+term uses the working velocity after any acoustic scale-up.
 
 ```
-λ  = max over active cells of (max(|u|, |v|, |w|) + c)
-Δt = min(CourantNumber · Δx / λ, remaining)
+λ_cells = max over cells in the current batch of (max(|u|, |v|, |w|) + c)
+λ       = max(λ_cells, λ_static)
+Δt      = min(CourantNumber · Δx / λ, remaining)
 ```
+
+When `λ` is zero, the substep takes the remaining time.
+
+Each simulation uses one substep loop by default. With acoustic scaling enabled, connected components with the same
+reduction factor share a batch and one substep loop. A skipped static chunk still bounds the step.
 
 Occupied volume needs no factor in the step. A voxel with the open fraction `s_i` (§5.3) has a velocity area of at
 most `s_i·A` on each face, so a wave changes its velocity no faster than that of a full voxel. Its open rate
 `k·o·A / (s_i·V)` is at most `A / V`, because `k ≤ 1` and `o ≤ s_i`, so it also drains no faster. Between two walls
 the wall rates of a voxel at any `s_i` add up to `2·CourantNumber = 1` per substep, as they do for a full voxel.
-`AtmosFlowDiagnostics.MaxCourantNumber` reports `λ·Δt / Δx`.
+`AtmosFlowDiagnostics.MaxCourantNumber` reports the maximum of `λ_after·Δt / Δx` over substeps, where `λ_after` uses
+the signals at the end of each substep.
 
-`λ` is recomputed from the refreshed primitives every substep, and `remaining` is accumulated in `double`. The last
-substep is whatever is left, however small, so the call lands on exactly its time step. Stretching the previous
-substep to absorb the remainder would run it above the Courant number. A face next to vacuum depends on that margin.
+The first step uses the initial `λ`. Each later step uses the signal from the end of the preceding substep. The
+solver tracks the remaining time in `double`. Unless the cap stops the loop, the last substep takes whatever time
+is left, however little. Stretching the previous substep to absorb the remainder would run it above the Courant
+number. A face next to vacuum depends on that margin.
 
 Room air at 293 K (`c = 343 m/s`, `Δx = 1 m`) gives 1.46 ms substeps and about 700 per second of gas time (35 per
 50 ms). Air at 1000 K needs about 65.
@@ -1115,7 +1137,7 @@ A chunk more than `R` chunks from the source along some axis has at least `R · 
 any source cell. Each axis has its own reach. One shared reach would be set by the shortest axis: for a 16x16x1 chunk
 at 22 substeps that is 24 chunks in every direction, which would keep a whole station swept.
 
-The sources are the chunks that are active after the pre-pass. From each source the stage walks the six face
+The first sources are the chunks that are active after the pre-pass. From each source the stage walks the six face
 directions through any registered chunk, asleep or awake. The walk never leaves the box of `R` chunks per axis around
 that source. It crosses a chunk face only where some voxel pair across it is open. Both voxels must be air (a void
 passes nothing on), and the face between them must not be blocked. A wall of solid voxels along a chunk edge therefore
@@ -1123,15 +1145,16 @@ stops the walk, and a sealed room stays skipped however close the disturbance is
 
 The walk misses nothing. A disturbance passes from chunk to chunk only through an open face, and every cell on its
 path lies inside the box. A diagonal move inside one substep (an X sweep, then a Y sweep) passes through a cell of a
-face-adjacent chunk, so the face walk covers it. The stage activates the static chunks the walk finds through the
-normal path, and they join the pre-pass. They are not sources themselves, because they change nothing until a source
-reaches them. The rest get no workspace. With `MaxSubstepsPerSecond` set to 0 there is no bound. The walk then has
-no box and activates every static chunk that open faces connect to a source.
+face-adjacent chunk, so the face walk covers it. The static chunks found by the walk join the pre-pass.
+Only the chunks that this pre-pass newly activates seed another walk. Activation leaves the face geometry unchanged.
+If no neighbour position fell outside a source's box, the walk covered the whole connected component. The stage
+keeps its visit marks until a walk reaches a box limit. It stops starting walks once it has found as many static
+chunks as the initial count. With `MaxSubstepsPerSecond` set to 0 there is no box limit.
 
-A skipped chunk can be next to an active one only behind a sealed face. That face is a wall for the sweep whether
-the neighbour is swept or not. The sweep, the pre-pass, the diffusion boundary pass, and the sleep score read a
-neighbour only across an open face. They compute the same bits either way. A skipped chunk stays awake. At the end of
-the stage its sleep timer advances with the score `100·(p_max − p_min)/p_max`, in percent, over its air voxels and the
+A skipped static chunk has no workspace. A sweep treats an open face into a chunk without a workspace as a wall until
+activation, as described above. With a substep cap, an open face can lie at the edge of the reach box.
+A skipped chunk stays awake. At the end of the stage its sleep timer advances with the score
+`100·(p_max − p_min)/p_max`, in percent, over its air voxels and the
 neighbour cells across its open chunk faces. That is the unit of the swept score (§9), and it is not less than the
 score of any face that a sweep would compare. A chunk with the same bits everywhere scores 0. A noisy chunk scores at
 most about `2·10⁻⁴` percent, far below the default `SleepEpsilon` of 3.5%, so it sleeps on the same schedule.
@@ -1331,9 +1354,9 @@ boundary between a slow and a fast region reflects about 78% of the sound at α 
 
 Groups that picked the same α then run together as a batch. A batch has one substep loop, one time step, and one
 parallel sweep over all of its chunks. A call has at most two batches in practice, one at full speed and one slowed.
-Running every group on its own would serialize a station of one-chunk rooms and leave the workers idle. Each batch
-starts its sweep from the same phase (§5.4), which keeps its result independent of the batches that ran before it.
-After the last batch, the shared phase advances by the total substep count.
+Running every group on its own would serialize a station of one-chunk rooms and leave the workers idle.
+Each batch starts at the same sweep phase (§5.4). After all batches finish, the shared phase advances by the largest
+substep count of any batch.
 
 A chunk that wakes during a batch's loop joins that batch. Its links to workspaces of other batches are cut for the
 rest of the call, so the face acts as a wall and conserves mass. Two slowed rooms bridged by a woken chunk share a
@@ -1484,9 +1507,9 @@ replay state.
    neighbor. The phase only adds, it does not recompute amounts. Source order and the energy fold match the bulk
    gather.
 7. Apply diffusion and publish boundaries. Tiles apply the second delta set exactly as they applied the first,
-   then publish. Each chunk publishes its boundary voxels into its own batch for `boundary-flow`, in
-   parallel by chunk. `BoundaryFlowSolver` sorts the batches by chunk position before doing any cross-chunk work, so
-   publication order is not observable simulation state.
+   then publish. The tick thread reserves one batch per participating chunk in grid order. Each worker writes the
+   boundary voxels of its chunk in voxel index order. After the workers finish, `boundary-flow` reads the nonempty
+   batches in the order that the tick thread reserved them.
 
 Bulk application must stay before diffusion, because diffusion reads the pressure, composition, and temperature that
 bulk flow produced. Each gather is a barrier away from its apply phase. A destination reads its neighbors' fractions,
@@ -1612,8 +1635,9 @@ amount.
 
 ### 7.3 Thermal diffusion across chunk faces
 
-`thermal-boundary` is single-threaded. It deduplicates boundary faces, sorts them by chunk position and voxel index,
-and snapshots their post-phase-change temperatures and heat capacities. It then applies the same `g`, `G`, `s`, and
+`thermal-boundary` is single-threaded. It orders faces by the two endpoint addresses, each in chunk grid order
+and then voxel index order. Either endpoint can report a face. Two reports give the same key, so the stage keeps
+one and snapshots the post-phase-change temperatures and heat capacities. It then applies the same `g`, `G`, `s`, and
 `Q` equations across the whole boundary set (with `G` summed over boundary edges only). Each edge's heat goes into one
 transfer batch per simulation as a `Conduct` record, in edge order. The batch nets the heat per voxel and commits it
 with the `ApplyHeat` arithmetic (§12.4), so no boundary temperature changes before every edge is solved.
@@ -1886,7 +1910,7 @@ call stay on the tick thread. `AtmosParallel` in `Numos.API` gives a custom stag
 | Euler species diffusion                                           | Whole chunks, or voxel tiles with a barrier between phases. The cross-chunk exchange is a compute phase, then an apply phase (§5.8). | The cells a chunk writes are the cells its neighbour reads, so no apply starts before every compute ends.                                              |
 | `vacuum-cleanup`                                                  | Voxel tiles classify. The stage thread empties the marked voxels through one writer per chunk.                                       | It classifies the complete pressure field before it empties a voxel.                                                                                   |
 | `advection`                                                       | Voxel tiles across all awake chunks, or whole chunks when the chunks fill the pool (§6.3)                                            | Each gather visits its sources in a fixed order (§6.4).                                                                                                |
-| `advection` boundary publication                                  | One chunk per item                                                                                                                   | Each chunk writes only its own batch, and `boundary-flow` sorts the batches first.                                                                     |
+| `advection` boundary publication                                  | One chunk per item                                                                                                                   | Each worker writes its own batch. The tick thread reserves the batches in grid order.                                                                 |
 | `thermodynamics`                                                  | Chunks, and also voxels when there are fewer awake chunks than workers                                                               | A gather form reproduces the sequential summation order.                                                                                               |
 | `thermal-boundary`                                                | None                                                                                                                                 | It solves a sorted edge set and commits through one transfer batch (§7.3).                                                                             |
 | `boundary-flow`                                                   | One lane per source chunk, then a parallel scatter and commit (§6.5)                                                                 | `Apply` reserves each lane's range in lane order on the tick thread (§12.4, "Order and threading").                                                    |
@@ -2966,11 +2990,12 @@ The host owns wire serialization of individual snapshots, transport, quantizatio
   drag on furniture, and stratification of heavy gases are not modelled. `MomentumDamping` is the only knob that
   removes momentum, and it does so uniformly.
 - The substep cap is time dilation. When `MaxSubstepsPerSecond` engages, gas time falls behind world time while
-  thermodynamics, reactions, and host code advance a full tick (§5.5). One `Δt` is global per simulation. One hot or
-  light gas anywhere, such as a tritium fire at 1500 K, therefore slows the flow in every active chunk. Acoustic
-  scaling (§5.11) gives each connected group its own step count, but it does not change the step of one group.
+  thermodynamics, reactions, and host code advance a full tick (§5.5). By default, one hot or light gas can shorten
+  every active chunk's step in the simulation. With acoustic scaling (§5.11), connected groups with the same reduction
+  factor share a substep loop and its cap. Every batch uses the same
+  simulation-wide bound from skipped static chunks.
 - Acoustic scaling changes the transient. Within a slowed group, real velocity is α times lower and a vent's near-field
-  pressure grows with α (§5.11). The default of 1 is exact. A static chunk beside a slowed group still bounds its step.
+  pressure grows with α (§5.11). The default of 1 is exact.
 - The static skip is exact only for a chunk whose cells share the same bits. A chunk that matches its reference to
   within `τ = 1e-6` is skipped too, and its state then differs from a swept one by about `τ`. With `WakePressureDelta`
   near 0, or with `VelocityFloor` and `SleepSpeed` both 0, it also wakes and sleeps differently from a swept chunk

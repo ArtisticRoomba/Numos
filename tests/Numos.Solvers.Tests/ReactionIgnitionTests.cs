@@ -5,6 +5,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
 using Numos.Solvers.GasReactions;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests;
 
@@ -74,6 +75,71 @@ public sealed class ReactionIgnitionTests
         float seed = new GasReactionConfig().TransferSeedFraction;
         float expected = face is "open" or "partial" ? seed : 0f;
         Assert.That(Read(simulation, receiver, ReactionIgnition.Fields.Percent, receiverVoxel), Is.EqualTo(expected));
+    }
+
+    [Test]
+    [NonParallelizable]
+    public void ChemistryWake_SeedsTheReceiverInTheSamePass([Values(1, 4)] int workers)
+    {
+        using var workerScope = new AtmosWorkerCountScope(workers);
+        var fuel = new GasProperties { Name = "Fuel" };
+        var primer = new GasProperties { Name = "Primer" };
+        var product = new GasProperties { Name = "Product" };
+        var flame = new LinearGasReaction(
+            new Dictionary<GasProperties, float> { [fuel] = 1f },
+            new Dictionary<GasProperties, float> { [product] = 1f },
+            20_000f, 800f, 2000f, 1f, 4f, true, false, new HashSet<LinearGasReaction.LinearSpeedFactor>(),
+            requiresIgnition: true);
+        var bulk = new LinearGasReaction(
+            new Dictionary<GasProperties, float> { [primer] = 1f },
+            new Dictionary<GasProperties, float> { [product] = 1f },
+            0f, 100f, 2000f, 5f, 5f, false, false, new HashSet<LinearGasReaction.LinearSpeedFactor>());
+        var reactions = new GasReactionConfig([flame, bulk]) { MinimumFlameSpeed = 0f };
+        var config = new AtmosConfig
+        {
+            GasRegistry = [fuel, primer, product],
+            SolverConfigurations = [reactions]
+        };
+        using var world = new AtmosWorld(config, NumosLayouts.Euler, 20);
+        foreach (var step in world.Solvers.Steps)
+            world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.GasReactions);
+
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var receiver = SimSetup.CreateOpenChunk(simulation, Int3.PosX);
+        foreach (int x in new[] { 5, -4, -2 })
+        {
+            var solid = SimSetup.CreateOpenChunk(
+                simulation, new Int3(x, 0, 0), new VoxelClassification(VoxelClassification.RoomSolid));
+            simulation.WakeChunk(solid);
+        }
+
+        var inert = SimSetup.CreateOpenChunk(simulation, Int3.NegX);
+        var donor = SimSetup.CreateOpenChunk(simulation, default);
+        simulation.AddGasToVoxel(receiver, 0, "Primer", 10f, 293f);
+        simulation.AddGasToVoxel(inert, 0, "Product", 10f, 293f);
+        simulation.AddGasToVoxel(donor, 0, "Fuel", 10f, 1500f);
+        simulation.SleepChunk(receiver);
+        simulation.SleepChunk(inert);
+        var checkpoint = world.CaptureCheckpoint();
+        world.StartRecording();
+        simulation.IgniteVoxel(donor, 0, 1500f, 1f);
+        Assert.That(simulation.GetChunkSnapshot(receiver).IsAwake, Is.False);
+
+        world.Tick();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Read(simulation, donor, ReactionIgnition.Fields.Percent, 0), Is.EqualTo(1f));
+            Assert.That(simulation.GetChunkSnapshot(receiver).IsAwake, Is.True);
+            Assert.That(Read(simulation, receiver, ReactionIgnition.Fields.Percent, 0), Is.EqualTo(reactions.TransferSeedFraction));
+            Assert.That(simulation.GetChunkSnapshot(inert).IsAwake, Is.False);
+            Assert.That(Read(simulation, inert, ReactionIgnition.Fields.Percent, 0), Is.Zero);
+        });
+
+        var recording = world.StopRecording();
+        var hash = world.ComputeStateHash();
+        world.ReplayTo(checkpoint, recording.Operations, hash.Position);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(hash));
     }
 
     [Test]

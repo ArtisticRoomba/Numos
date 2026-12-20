@@ -220,7 +220,7 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
 
     internal SolverArrayStorage<T> Allocate(int voxelCount)
     {
-        return new SolverArrayStorage<T>(this, new T[GetLength(voxelCount)]);
+        return MakeStorage(new T[GetLength(voxelCount)]);
     }
 
     internal override Array Read(ref StateReader reader, int length)
@@ -236,12 +236,19 @@ internal sealed class ChunkFieldDescriptor<T> : ChunkFieldDescriptor
 
     internal override SolverArrayStorage CreateStorage(Array values)
     {
-        return new SolverArrayStorage<T>(this, ((T[])values).AsSpan().ToArray());
+        return MakeStorage(((T[])values).AsSpan().ToArray());
+    }
+
+    private SolverArrayStorage<T> MakeStorage(T[] values)
+    {
+        return typeof(T) == typeof(int) && FixedLength == 1
+            ? new ScalarStorage<T>(this, values)
+            : new SolverArrayStorage<T>(this, values);
     }
 
     internal override Span<byte> GetOrCreateBytes(AtmosChunk chunk)
     {
-        return SolverArrayStorage<T>.AsBytes(chunk.GetOrCreateField(this));
+        return chunk.GetFieldForRecordedWrite(this);
     }
 
     /// <summary>

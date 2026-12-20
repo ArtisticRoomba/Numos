@@ -35,7 +35,7 @@ internal sealed partial class AtmosKernel
     ///     Every chunk's continuation data, in lexicographic chunk-position order.
     /// </summary>
     [NumosSerialize("Chunks")]
-    public AtmosChunk[] CheckpointChunks => OrderedChunks();
+    public AtmosChunk[] CheckpointChunks => GetChunkOrder().Chunks;
 
     private void RecordOperation(AtmosOperation operation)
     {
@@ -182,7 +182,7 @@ internal sealed partial class AtmosKernel
             ClearSolverData();
             IsSuspended = prepared.Source.IsSuspended;
             TickCount = tickCount;
-            _chunkCollectionRevision++;
+            InvalidateChunkOrder();
             foreach (var chunk in replacement.Values)
             {
                 chunk.LifecycleClock = LifecycleClock;
@@ -321,25 +321,6 @@ internal sealed partial class AtmosKernel
             chunk.ClearVacuumFields(op.LocalVoxelIndex);
 
         chunk.MarkChanged();
-    }
-
-    private AtmosChunk[] OrderedChunks()
-    {
-        // Every add, remove and restore bumps the revision, so the cached order is valid while it matches. The array is
-        // shared between ticks, so callers must not write to it.
-        long revision = _chunkCollectionRevision;
-        var cached = _orderedChunks;
-        if (cached != null && cached.Revision == revision)
-            return cached.Chunks;
-
-        // Positions are the map's keys, so this order is total and doesn't depend on sort stability.
-        AtmosChunk[] chunks = _chunkMap.Values.ToArray();
-        Array.Sort(
-            chunks,
-            static (first, second) => Int3.CompareXYZ(first.GridPosition, second.GridPosition));
-
-        _orderedChunks = new OrderedChunkCache(revision, chunks);
-        return chunks;
     }
 
     /// <summary>

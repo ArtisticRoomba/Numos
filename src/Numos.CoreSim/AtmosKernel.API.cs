@@ -113,7 +113,7 @@ internal sealed partial class AtmosKernel
         lock (StateGate)
         {
             AtmosConfigSnapshot config = _config;
-            foreach (var chunk in OrderedChunks())
+            foreach (var chunk in GetChunkOrder().Chunks)
             {
                 SetGasVolumeInputs(chunk, config);
                 if (chunk.ActiveGasCount == 0)
@@ -173,7 +173,7 @@ internal sealed partial class AtmosKernel
             chunk.LifecycleClock = LifecycleClock;
             SetGasVolumeInputs(chunk, _config);
             WakeSleepingNeighbors(chunk.GridPosition);
-            _chunkCollectionRevision++;
+            InvalidateChunkOrder();
             LifecycleClock.Advance();
             if (ShouldRecord) RecordOperation(new CreateChunkOperation(chunk.GridPosition));
         }
@@ -195,7 +195,7 @@ internal sealed partial class AtmosKernel
             chunk.Release();
             chunk.LifecycleClock = null;
             _freeChunkDenseIds.Push(chunk.DenseId);
-            _chunkCollectionRevision++;
+            InvalidateChunkOrder();
             LifecycleClock.Advance();
             if (ShouldRecord) RecordOperation(new RemoveChunkOperation(position));
             return true;

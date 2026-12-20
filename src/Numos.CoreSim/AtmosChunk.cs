@@ -98,6 +98,12 @@ internal class AtmosChunk
     [NumosIgnore]
     public int DenseId;
 
+    // Sorting the grid assigns both fields. A collection change clears Activity until the next sort.
+    [NumosIgnore]
+    internal int GridIndex;
+    [NumosIgnore]
+    internal ChunkActivity? Activity;
+
     /// <summary>
     ///     The number of voxels along the z-axis.
     /// </summary>
@@ -191,13 +197,6 @@ internal class AtmosChunk
     /// </summary>
     [NumosIgnore]
     internal int PendingSleep;
-
-    /// <summary>
-    ///     A value that is not zero when a commit or a stage queued the wake of this chunk. The tick thread wakes the
-    ///     chunk when the stage returns or runs the queued wakes.
-    /// </summary>
-    [NumosIgnore]
-    internal int PendingWriterWake;
 
     /// <summary>
     ///     The permeability of each voxel, indexed like <see cref="VoxelRoomMap" />.
@@ -318,6 +317,13 @@ internal class AtmosChunk
     [NumosIgnore]
     private SolverArrayStorage?[]? _fields;
 
+    // Zero means absent. Store column + 1 so a new array needs no fill. Limit its length to the channel
+    // capacity because a chunk can hold just one gas with a large ID.
+    [NumosIgnore]
+    private int[] _gasColumns = [];
+    [NumosIgnore]
+    private Dictionary<int, int>? _sparseGasColumns;
+
     [NumosIgnore]
     private long _generation;
     [NumosIgnore]
@@ -408,11 +414,7 @@ internal class AtmosChunk
         }
         set
         {
-            for (int gas = 0; gas < ActiveGasCount; gas++)
-                ActiveGases[gas].Release();
-
-            Array.Clear(ActiveGases, 0, ActiveGasCount);
-            ActiveGasCount = 0;
+            ResetGasChannels();
             foreach (var gas in value)
             {
                 int channel = GetOrCreateGasChannel(gas.GasId);
@@ -514,7 +516,7 @@ internal class AtmosChunk
         EnsureInitialized();
 
         ActiveAirCount = 0;
-        ActiveGasCount = 0;
+        ResetGasChannels();
         SleepStamp = 0;
 
         VoxelRoomMap.Clear();
@@ -530,7 +532,6 @@ internal class AtmosChunk
         TotalHeatCapacity.Clear();
         Temperature.Clear();
         IsVacuum.Fill(true);
-        Array.Clear(ActiveGases, 0, ActiveGases.Length);
 
         _generation = Interlocked.Increment(ref _nextGeneration);
         Interlocked.Exchange(ref _revision, 1);
@@ -570,13 +571,17 @@ internal class AtmosChunk
     public void Release()
     {
         ResetFields();
-        if (ActiveGases != null)
-        {
-            for (int i = 0; i < ActiveGasCount; i++)
-            {
-                ActiveGases[i].Release();
-            }
-        }
+        ResetGasChannels();
+    }
+
+    private void ResetGasChannels()
+    {
+        for (int gas = 0; gas < ActiveGasCount; gas++)
+            ActiveGases[gas].Release();
+
+        ActiveGasCount = 0;
+        Array.Clear(_gasColumns);
+        _sparseGasColumns = null;
     }
 
     /// <summary>
@@ -594,7 +599,17 @@ internal class AtmosChunk
     /// </remarks>
     internal T[] GetOrCreateField<T>(ChunkFieldDescriptor<T> field)
     {
-        return FindField(Volatile.Read(ref _fields), field)?.Values ?? CreateField(field);
+        return Expose(GetOrCreateStorage(field));
+    }
+
+    internal Span<byte> GetFieldForRecordedWrite<T>(ChunkFieldDescriptor<T> field)
+    {
+        return SolverArrayStorage<T>.AsBytes(GetOrCreateStorage(field).Values);
+    }
+
+    private SolverArrayStorage<T> GetOrCreateStorage<T>(ChunkFieldDescriptor<T> field)
+    {
+        return FindField(Volatile.Read(ref _fields), field) ?? CreateField(field);
     }
 
     /// <summary>
@@ -603,15 +618,48 @@ internal class AtmosChunk
     /// <typeparam name="T">The field's element type.</typeparam>
     /// <param name="field">The field descriptor.</param>
     /// <param name="array">The live array, or <see langword="null" /> when the chunk has no storage for the field.</param>
+    /// <param name="writable">Pass <see langword="false" /> only if the caller cannot write through the array.</param>
     /// <returns><see langword="true" /> when the chunk has storage for <paramref name="field" />.</returns>
     /// <remarks>
-    ///     Unlike <see cref="GetOrCreateField{T}" />, this never allocates. A read through it leaves checkpoints and
-    ///     state hashes unchanged. Safe to call from parallel workers.
+    ///     This never allocates. A read through it leaves checkpoints and state hashes unchanged. Safe to call from
+    ///     parallel workers.
     /// </remarks>
-    internal bool TryGetField<T>(ChunkFieldDescriptor<T> field, [NotNullWhen(true)] out T[]? array)
+    internal bool TryGetField<T>(ChunkFieldDescriptor<T> field, [NotNullWhen(true)] out T[]? array, bool writable = true)
     {
-        array = FindField(Volatile.Read(ref _fields), field)?.Values;
+        var storage = FindField(Volatile.Read(ref _fields), field);
+        array = writable && storage != null ? Expose(storage) : storage?.Values;
         return array != null;
+    }
+
+    private T[] Expose<T>(SolverArrayStorage<T> storage)
+    {
+        if (typeof(T) == typeof(int) && storage is ScalarStorage<T> { Exposed: false } scalar)
+        {
+            if (Activity == null)
+                scalar.Exposed = true;
+            else
+                Activity.ExposeField(scalar, GridIndex);
+        }
+
+        return storage.Values;
+    }
+
+    // A caller can keep a writable array and change the stamp after a match or an acknowledgment.
+    internal bool NeedsStampCheck(int slot)
+    {
+        SolverArrayStorage?[]? fields = Volatile.Read(ref _fields);
+        if (fields != null && (uint)slot < (uint)fields.Length && fields[slot] is ScalarStorage<int> storage)
+            return storage.Exposed || storage.Values[0] != SleepStamp;
+
+        return SleepStamp != 0;
+    }
+
+    internal void AcknowledgeSleepStamp(ChunkFieldDescriptor<int> field)
+    {
+        var storage = GetOrCreateStorage(field);
+        storage.Values[0] = SleepStamp;
+        MarkChanged();
+        Activity?.FieldChanged(field.Slot, GridIndex);
     }
 
     /// <summary>
@@ -640,6 +688,7 @@ internal class AtmosChunk
     internal void StampWrittenAsleep()
     {
         SleepStamp = unchecked(SleepStamp + 1) | 1;
+        Activity?.StampChanged(GridIndex);
         LifecycleClock?.Advance();
     }
 
@@ -649,12 +698,12 @@ internal class AtmosChunk
         return fields != null && (uint)slot < (uint)fields.Length ? fields[slot] as SolverArrayStorage<T> : null;
     }
 
-    private T[] CreateField<T>(ChunkFieldDescriptor<T> field)
+    private SolverArrayStorage<T> CreateField<T>(ChunkFieldDescriptor<T> field)
     {
         lock (_fieldGate)
         {
             if (FindField(_fields, field) is { } existing)
-                return existing.Values;
+                return existing;
 
             SolverArrayStorage<T> storage = field.Allocate(VoxelCount);
             PublishField(field.Slot, storage);
@@ -665,7 +714,7 @@ internal class AtmosChunk
                 MarkChanged();
             }
 
-            return storage.Values;
+            return storage;
         }
     }
 
@@ -779,7 +828,12 @@ internal class AtmosChunk
     /// </remarks>
     public virtual void Wake()
     {
-        IsAwake = true;
+        if (!IsAwake)
+        {
+            IsAwake = true;
+            Activity?.Wake(GridIndex);
+        }
+
         ClearFieldsOnWake();
         RebuildActiveAirIndices();
         MarkChanged();
@@ -867,6 +921,7 @@ internal class AtmosChunk
         if (IsAwake)
         {
             SleepStamp = unchecked(SleepStamp + 2) & ~1;
+            Activity?.Sleep(GridIndex);
             LifecycleClock?.Advance();
         }
 
@@ -1406,15 +1461,13 @@ internal class AtmosChunk
     ///     Channels are appended in the order gases first reach the chunk, so the same index can hold different
     ///     gases in different chunks. Look gas up by ID when you compare chunks.
     /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int FindGasChannel(int gasId)
     {
-        for (int index = 0; index < ActiveGasCount; index++)
-        {
-            if (ActiveGases[index].GasId == gasId)
-                return index;
-        }
+        if ((uint)gasId < (uint)_gasColumns.Length)
+            return _gasColumns[gasId] - 1;
 
-        return -1;
+        return _sparseGasColumns != null && _sparseGasColumns.TryGetValue(gasId, out int column) ? column : -1;
     }
 
     /// <summary>
@@ -1439,9 +1492,35 @@ internal class AtmosChunk
         int channelIndex = ActiveGasCount;
         var channel = new GasChannel();
         channel.Initialize(gasId, VoxelCount);
+        if (_gasColumns.Length < ActiveGases.Length)
+            GrowGasIndex();
+
+        if ((uint)gasId < (uint)_gasColumns.Length)
+            _gasColumns[gasId] = channelIndex + 1;
+        else
+            (_sparseGasColumns ??= []).Add(gasId, channelIndex);
+
         ActiveGases[channelIndex] = channel;
         ActiveGasCount++;
         return channelIndex;
+    }
+
+    private void GrowGasIndex()
+    {
+        int oldLength = _gasColumns.Length;
+        Array.Resize(ref _gasColumns, ActiveGases.Length);
+        if (_sparseGasColumns == null)
+            return;
+
+        // FindGasChannel checks only the array for IDs that now fit.
+        for (int gasId = oldLength; gasId < _gasColumns.Length; gasId++)
+        {
+            if (_sparseGasColumns.Remove(gasId, out int column))
+                _gasColumns[gasId] = column + 1;
+        }
+
+        if (_sparseGasColumns.Count == 0)
+            _sparseGasColumns = null;
     }
 
     /// <summary>

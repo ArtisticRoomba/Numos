@@ -4,6 +4,7 @@ using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Euler;
 using Numos.Solvers.Transport;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests.Euler;
 
@@ -158,6 +159,44 @@ public sealed class EulerCrossChunkTests
         finally
         {
             EulerFlowSolver.SkipStaticChunks = true;
+        }
+    }
+
+    [TestCase(1)]
+    [TestCase(-1)]
+    public void PrePass_FollowsAPressureStepChainFromEitherEnd(int direction)
+    {
+        const int chunkCount = 12;
+        const int width = 4;
+        ulong? firstHash = null;
+        foreach (int workers in new[] { 1, 4 })
+        {
+            using var workerScope = new AtmosWorkerCountScope(workers);
+            var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = 1 });
+            using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, 1, 1, out var source);
+            var chunks = new AtmosChunkHandle[chunkCount];
+            chunks[0] = source;
+            for (int index = 0; index < chunks.Length; index++)
+            {
+                if (index > 0)
+                    chunks[index] = SimTestHelpers.CreateOpenChunk(simulation, new Int3(index * direction, 0, 0));
+
+                float pressure = (2 - index % 2) * Atmosphere;
+                FillRoom(simulation, chunks[index], width, 1, 1, SimTestHelpers.MolesFor(config, pressure, Temperature));
+                if (index > 0)
+                    simulation.SleepChunk(chunks[index]);
+            }
+
+            simulation.Tick();
+
+            // A single sweep along X cannot carry the wake across all these chunks.
+            Assert.That(simulation.GetLastFlowDiagnostics().Substeps, Is.EqualTo(1));
+            for (int index = 0; index < chunks.Length; index++)
+                Assert.That(simulation.GetChunkSnapshot(chunks[index]).IsAwake, Is.True, $"chunk {index}");
+
+            ulong hash = simulation.CaptureCheckpoint().ComputeStateHash();
+            firstHash ??= hash;
+            Assert.That(hash, Is.EqualTo(firstHash.Value));
         }
     }
 

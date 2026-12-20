@@ -1,4 +1,5 @@
 using Numos.API;
+using Numos.Collections;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.State;
 using Numos.Maths;
@@ -35,12 +36,11 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     [NumosScratch]
     private readonly List<ThermalBoundaryConductance> _activeEdges = [];
     [NumosScratch]
-    private readonly HashSet<ThermalBoundaryEdge> _edges = [];
+    private readonly List<ThermalBoundaryEdge> _edges = [];
+    [NumosIgnore]
+    private readonly RadixOrder _edgeOrder = new();
     [NumosScratch]
     private readonly Dictionary<ThermalVoxelAddress, JoulePerKelvin64> _incidentConductances = [];
-    [NumosScratch]
-    private readonly List<ThermalBoundaryEdge> _orderedEdges = [];
-
     [NumosScratch]
     private readonly Dictionary<ThermalVoxelAddress, ThermalBoundaryState> _states = [];
 
@@ -81,8 +81,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
             if (_edges.Count == 0)
                 return;
 
-            _orderedEdges.AddRange(_edges);
-            _orderedEdges.Sort(CompareEdges);
             AccumulateConductances(chunks, gases, thermalConductance);
             if (_activeEdges.Count != 0)
                 Conduct(context);
@@ -96,7 +94,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     private void ResetWorkspace()
     {
         _edges.Clear();
-        _orderedEdges.Clear();
         _states.Clear();
         _incidentConductances.Clear();
         _activeEdges.Clear();
@@ -104,8 +101,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
     private void CollectEdges(ChunkBoundaryEvents events, AtmosSolverChunks chunks)
     {
-        // The batch order has no effect here. The events only go into the _edges set, which removes duplicates.
-        // SolveSimulation sorts _orderedEdges from that set before a later step reads the edge order.
         for (int batchIndex = 0; batchIndex < events.Count; batchIndex++)
         {
             ChunkBoundaryEvents.Batch batch = events[batchIndex];
@@ -165,7 +160,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         if (!neighbor.Exists || targetPosition.IsWithin(default, source.Dimensions))
             return;
 
-        Int3 neighborPosition = faces.Position + direction;
         var neighborLocalPosition = (targetPosition + neighbor.Dimensions) % neighbor.Dimensions;
         ushort neighborIndex = neighbor.GetIndex(neighborLocalPosition);
         int neighborRoom = neighbor.Rooms[neighborIndex];
@@ -182,23 +176,32 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
             VoxelFaceDirections.IsFaceBlocked(source.BlockedFaces[sourceIndex], neighbor.BlockedFaces[neighborIndex], slot))
             return;
 
-        var sourceAddress = new ThermalVoxelAddress(faces.Position, sourceIndex);
-        var neighborAddress = new ThermalVoxelAddress(neighborPosition, neighborIndex);
+        var sourceAddress = new ThermalVoxelAddress(source.GridIndex, sourceIndex);
+        var neighborAddress = new ThermalVoxelAddress(neighbor.GridIndex, neighborIndex);
         _edges.Add(
-            CompareVoxels(sourceAddress, neighborAddress) <= 0
-                ? new ThermalBoundaryEdge(sourceAddress, neighborAddress)
-                : new ThermalBoundaryEdge(neighborAddress, sourceAddress));
+            source.GridIndex < neighbor.GridIndex
+                ? new ThermalBoundaryEdge(sourceAddress, neighborAddress, slot)
+                : new ThermalBoundaryEdge(neighborAddress, sourceAddress, slot ^ 1));
     }
 
     private void AccumulateConductances(
         AtmosSolverChunks chunks, TransportConfig gases, JoulePerKelvin thermalConductance)
     {
-        // SolveSimulation sorts the edges by their first voxel, so the reads of one chunk are usable for a run of
-        // edges.
+        Span<ulong> keys = _edgeOrder.GetKeys(_edges.Count);
+        for (int index = 0; index < keys.Length; index++)
+            keys[index] = _edges[index].OrderKey;
+
         var firstReads = new ChunkReads();
         var secondReads = new ChunkReads();
-        foreach (var edge in _orderedEdges)
+        ulong previous = ulong.MaxValue;
+        foreach (int index in _edgeOrder.Sort())
         {
+            // Either endpoint can report a face. Once ordered, the two reports are adjacent.
+            if (keys[index] == previous)
+                continue;
+
+            previous = keys[index];
+            ThermalBoundaryEdge edge = _edges[index];
             if (!TryGetState(chunks, gases, edge.First, ref firstReads, out var firstState) ||
                 !TryGetState(chunks, gases, edge.Second, ref secondReads, out var secondState))
                 continue;
@@ -242,8 +245,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         if (_states.TryGetValue(address, out state))
             return true;
 
-        if (!reads.TryOpen(chunks, address.ChunkPosition))
-            return false;
+        reads.Open(chunks, address.GridIndex);
 
         // This is the same test that ApplyHeat uses to discard heat, so no edge sends heat to a voxel that cannot
         // hold it.
@@ -262,18 +264,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         return true;
     }
 
-    private static int CompareVoxels(ThermalVoxelAddress left, ThermalVoxelAddress right)
-    {
-        int comparison = Int3.CompareXYZ(left.ChunkPosition, right.ChunkPosition);
-        return comparison != 0 ? comparison : left.LocalVoxelIndex.CompareTo(right.LocalVoxelIndex);
-    }
-
-    private static int CompareEdges(ThermalBoundaryEdge left, ThermalBoundaryEdge right)
-    {
-        int comparison = CompareVoxels(left.First, right.First);
-        return comparison != 0 ? comparison : CompareVoxels(left.Second, right.Second);
-    }
-
     private static void AddConductance(
         Dictionary<ThermalVoxelAddress, JoulePerKelvin64> values,
         ThermalVoxelAddress address, JoulePerKelvin64 value)
@@ -287,8 +277,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     /// </summary>
     private ref struct ChunkReads
     {
-        private Int3 _position;
-        private bool _exists;
+        private int _gridIndex;
         private bool _opened;
 
         internal AtmosSolverChunk Chunk { get; private set; }
@@ -299,26 +288,17 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
 
         internal ReadOnlySpan<Kelvin> Temperature { get; private set; }
 
-        /// <summary>
-        ///     Opens the chunk at a position, unless that chunk is open.
-        /// </summary>
-        /// <returns><see langword="false" /> if the position has no registered chunk.</returns>
-        internal bool TryOpen(AtmosSolverChunks chunks, Int3 position)
+        internal void Open(AtmosSolverChunks chunks, int gridIndex)
         {
-            if (_opened && _position == position)
-                return _exists;
+            if (_opened && _gridIndex == gridIndex)
+                return;
 
             _opened = true;
-            _position = position;
-            _exists = chunks.TryGet(new AtmosChunkHandle(position), out AtmosSolverChunk chunk);
-            if (!_exists)
-                return false;
-
-            Chunk = chunk;
-            HeatCapacity = chunk.HeatCapacity;
-            IsVacuum = chunk.IsVacuum;
-            Temperature = chunk.Temperature;
-            return true;
+            _gridIndex = gridIndex;
+            Chunk = chunks[gridIndex];
+            HeatCapacity = Chunk.HeatCapacity;
+            IsVacuum = Chunk.IsVacuum;
+            Temperature = Chunk.Temperature;
         }
     }
 
@@ -331,6 +311,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         internal ChunkRooms(AtmosSolverChunk chunk)
         {
             Exists = true;
+            GridIndex = chunk.GridIndex;
             Dimensions = chunk.Dimensions;
             Rooms = chunk.Classification;
             HasRestrictedFaces = chunk.HasRestrictedFaces;
@@ -338,6 +319,8 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         }
 
         internal bool Exists { get; }
+
+        internal int GridIndex { get; }
 
         internal Int3 Dimensions { get; }
 
@@ -365,7 +348,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
     {
         internal ChunkFaces(AtmosSolverChunks chunks, Int3 position, AtmosSolverChunk source)
         {
-            Position = position;
             Source = new ChunkRooms(source);
             NegX = Find(chunks, position + Int3.NegX);
             PosX = Find(chunks, position + Int3.PosX);
@@ -374,8 +356,6 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
             NegZ = Find(chunks, position + Int3.NegZ);
             PosZ = Find(chunks, position + Int3.PosZ);
         }
-
-        internal Int3 Position { get; }
 
         internal ChunkRooms Source { get; }
 
@@ -399,9 +379,16 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         }
     }
 
-    private readonly record struct ThermalVoxelAddress(Int3 ChunkPosition, ushort LocalVoxelIndex);
+    private readonly record struct ThermalVoxelAddress(int GridIndex, ushort LocalVoxelIndex);
 
-    private readonly record struct ThermalBoundaryEdge(ThermalVoxelAddress First, ThermalVoxelAddress Second);
+    private readonly record struct ThermalBoundaryEdge(ThermalVoxelAddress First, ThermalVoxelAddress Second, int Direction)
+    {
+        // The first voxel and the outgoing face determine the second voxel. For neighbors later in XYZ order,
+        // Z comes before Y and Y before X. A negative step can lead to a later chunk only at coordinate wrap,
+        // where the positive neighbor on the same axis comes first.
+        internal ulong OrderKey =>
+            ((ulong)First.GridIndex << 19) | ((ulong)First.LocalVoxelIndex << 3) | (uint)(5 - Direction);
+    }
 
     private readonly record struct ThermalBoundaryConductance(
         ThermalBoundaryEdge Edge,

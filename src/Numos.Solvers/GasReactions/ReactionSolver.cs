@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Diagnostics;
-using System.Numerics.Tensors;
 using Numos.API;
 using Numos.Collections;
 using Numos.CoreSim;
@@ -199,6 +198,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     // also keeps the tables, so a host that restores a checkpoint each tick does not make new tables each tick.
     [NumosIgnore]
     private ReactionTables? _tables;
+    [NumosIgnore]
+    private int[] _awakeIndices = [];
 
     public void Solve(AtmosWorldSolverContext context)
     {
@@ -231,27 +232,47 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     private void SolveSimulation(
         AtmosWorldSolverContext context, AtmosSolverChunks chunks, ReactionTables tables, Second deltaTime)
     {
-        // This count tells ProcessChunk if the dispatch for each chunk uses all workers in the pool.
-        // A single dense chunk has only work for each voxel, so its write-back pass must also be parallel.
-        // When sufficient awake chunks use all workers, a second level of parallel work in each chunk only adds cost.
-        int chunkCount = chunks.Count;
-        int awakeChunkCount = 0;
-        for (int index = 0; index < chunkCount; index++)
-        {
-            AtmosSolverChunk chunk = chunks[index];
-            if (chunk.IsAwake && chunk.ActiveAirIndices.Length > 0)
-                awakeChunkCount++;
-        }
-
+        int awakeChunkCount = CountAwakeWork(chunks);
         _anyFullyIgnited = false;
-        AtmosParallel.Run(chunkCount, new ProcessChunkAction(this, chunks, tables, awakeChunkCount, deltaTime));
+        AtmosParallel.Run(chunks.Count, new ProcessChunkAction(this, chunks, tables, awakeChunkCount, deltaTime));
 
-        // The transfer ignores sleeping chunks, so it must see the chunks that the reactions changed awake.
+        // The transfer ignores sleeping chunks, so apply reaction wakes first.
         if (tables.IgnitionTransferEnabled && _anyFullyIgnited)
         {
             context.RunQueuedWakes();
-            AtmosParallel.Run(chunkCount, new TransferIgnitionAction(chunks, tables));
+            int count = CopyAwakeIndices(chunks, chunks.AwakeCount);
+            AtmosParallel.Run(count, new TransferIgnitionAction(chunks, _awakeIndices, tables));
         }
+    }
+
+    private int CountAwakeWork(AtmosSolverChunks chunks)
+    {
+        int workers = AtmosParallel.WorkerCount;
+        int awakeCount = chunks.AwakeCount;
+        // The commit only compares the count to the worker count. One worker cannot run a parallel commit.
+        if (awakeCount < workers || workers == 1)
+            return awakeCount;
+
+        int count = CopyAwakeIndices(chunks, awakeCount);
+        int withAir = 0;
+        for (int index = 0; index < count && withAir < workers; index++)
+        {
+            if (chunks[_awakeIndices[index]].ActiveAirIndices.Length > 0)
+                withAir++;
+        }
+
+        return withAir;
+    }
+
+    private int CopyAwakeIndices(AtmosSolverChunks chunks, int awakeCount)
+    {
+        if (awakeCount == 0)
+            return 0;
+
+        if (awakeCount > _awakeIndices.Length)
+            Array.Resize(ref _awakeIndices, Math.Max(awakeCount, Math.Max(4, _awakeIndices.Length * 2)));
+
+        return chunks.CopyAwakeIndices(_awakeIndices);
     }
 
     private static Mole[] RentReactionSpeeds(int reactionCount)
@@ -429,10 +450,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     /// <param name="chunk">The chunk whose voxels react.</param>
     /// <param name="tables">The reaction tables of the run's configuration.</param>
     /// <param name="deltaTime">The time span of the reactions.</param>
-    /// <param name="reactionCount">
-    ///     Optional accumulator, indexed by reaction ID, that the method increases by the number of times that each
-    ///     reaction fired across the whole chunk. Give null to collect no counts.
-    /// </param>
+    /// <param name="reactionCount">See <see cref="ProcessChunk{TCells}" />.</param>
     /// <param name="awakeChunkCount">See <see cref="ProcessChunk{TCells}" />.</param>
     internal void ProcessChunk(
         AtmosSolverChunk chunk, ReactionTables tables, Second deltaTime, Mole[]? reactionCount = null,
@@ -452,19 +470,12 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     ///     reaction fired across the whole chunk. Give null to collect no counts.
     /// </param>
     /// <param name="awakeChunkCount">
-    ///     The number of awake chunks or mixture pages with active cells in this dispatch.
-    ///     The commit can run in parallel if the cell storage is awake and the dispatch count is less than the
-    ///     worker count. Parallel work also requires more than one active cell.
-    ///     The default is 1 for callers that process one chunk directly.
+    ///     The scheduling count for awake chunks or mixture pages. The commit can run in parallel if this count is
+    ///     below the worker count and the storage is awake.
     /// </param>
     /// <remarks>
-    ///     <para>
-    ///         The voxel pass stores each voxel's mole change <c>Δn = mix − n</c> and its reaction heat. One
-    ///         <see cref="AtmosChunkWriter.React" /> writer then commits them, and its
-    ///         <see cref="AtmosChunkWriter.Complete" /> increases the revision of a chunk that changed. A sleeping
-    ///         chunk that changed queues its wake (see <see cref="AtmosSolverChunk.QueueWake" />). The method resets
-    ///         the sleep timer of an awake chunk that changed.
-    ///     </para>
+    ///     A sleeping chunk that changed queues its wake (see <see cref="AtmosSolverChunk.QueueWake" />). The method
+    ///     resets the sleep timer of an awake chunk that changed.
     /// </remarks>
     internal void ProcessChunk<TCells>(
         TCells cells, ReactionTables tables, Second deltaTime, Mole[]? reactionCount = null, int awakeChunkCount = 1)
@@ -515,11 +526,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         AtmosChunkWriter writer = cells.BeginWrite(newGases.AsSpan(0, newGasCount));
         ArrayPool<int>.Shared.Return(newGases);
 
-        // The commit is O(activeAirCount * channels) and does not decrease with the worker count. If it runs serially,
-        // it limits the scaling for a dense chunk that is the only source of parallel work (see
-        // DenseChunkReactionParallelScalingBenchmarks). Each voxel touches only its own slots, so the commit splits
-        // across workers when the per-chunk dispatch leaves some of them idle. awakeChunkCount does not count sleeping
-        // chunks, so it cannot show if workers are idle when this chunk sleeps, and the commit runs serially.
+        // Split the commit when chunk dispatch leaves workers idle. Voxels write disjoint slots, but sleeping chunks
+        // use a serial commit because the scheduling count covers awake work.
         int stride = mixtureLength;
         GasKey key = GasKey.GasId;
         if (skipped != null)
@@ -950,10 +958,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 if (!double.IsNormal(intrinsicRate) || intrinsicRate <= 0f)
                     continue;
 
-                foreach (var gas in tables.RateOrder)
-                    intrinsicRate = gas.ApplyRateFactors(reactionId, (Mole64)mixtureVector[gas.GasId] / volume, intrinsicRate);
-
-                intrinsicRates[reactionId] = intrinsicRate;
+                intrinsicRates[reactionId] = tables.RateFactors[reactionId].Apply(mixtureVector, volume, intrinsicRate);
             }
 
             PerSecond depletionRate = ComputeDepletionRate(mixtureVector, mixtureLength, volume, reactions, gasData, intrinsicRates);
@@ -996,10 +1001,8 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             if (!float.IsNormal(rate) || rate <= 0f)
                 continue;
 
-            // Preserve canonical gas-name and factor order independently of registry indices.
-            ConcentrationPerSecond64 rate64 = rate;
-            foreach (var gas in tables.RateOrder)
-                rate64 = gas.ApplyRateFactors(reactionId, (Mole64)mixtureVector[gas.GasId] / volume, rate64);
+            ref readonly var factors = ref tables.RateFactors[reactionId];
+            ConcentrationPerSecond64 rate64 = factors.Apply(mixtureVector, volume, rate);
 
             // Without a flame the whole voxel is reacting, so this is the rate a flame would have to beat.
             // It has to be the rate with the concentration factors applied, like the flame's intrinsic rates.
@@ -1012,7 +1015,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
 
             if (speed > MaxReactionSpeed)
             {
-                if (!ConsumesAnything(gasData, reactionId))
+                if (!factors.ConsumesAnything)
                     continue;
 
                 speed = MaxReactionSpeed;
@@ -1039,95 +1042,10 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             return;
         }
 
-        // The limiter decreases reaction extents to keep gross consumption at or below the available moles. One pass
-        // can decrease an extent and leave gross consumption too high. If no iteration confirms that the moles
-        // and energy are sufficient, the solver does not apply the reactions in this voxel.
-        int maxIterations = mixtureLength + reactionCount + 8;
-        bool converged = false;
-        for (int iteration = 0; iteration < maxIterations; iteration++)
-        {
-            int criticalIndex = -1;
-            Mole criticalValue = 0;
-            Mole criticalConsumption = 0;
-            // Check which consumption might go over available material.
-            for (int i = 0; i < mixtureLength; i++)
-            {
-                // Total gross consumption ignores any production of the same gas by the same reaction.
-                // Changes is the produced-minus-consumed net, which would hide a real overdraw.
-                // Only reactions that consume this gas can contribute.
-                // ConsumingReactions already excludes every zero term a dense reactionCount scan would add.
-                // Match Enumerable.Sum's double accumulator while preserving reaction order and float products.
-                Mole64 accumulatedConsumption = 0d;
-                foreach (var (reactionId, consumed) in gasData[i].ConsumingReactions)
-                {
-                    Mole speed = reactionSpeeds[reactionId];
-                    // A flame can only burn the reactant inside it: weigh its speed against the burning
-                    // share of the gas, so a small flame can't use up the whole voxel's fuel in one tick.
-                    if (flameActive && !bulkDominates && reactions.GetReactionIsIgnition(reactionId))
-                        speed /= burningFraction;
-
-                    accumulatedConsumption += consumed * speed;
-                }
-
-                Mole consumption = (Mole)accumulatedConsumption;
-
-                Mole postReactionMoles = mixtureVector[i] + consumption;
-                if (postReactionMoles < criticalValue)
-                {
-                    criticalValue = postReactionMoles;
-                    criticalConsumption = consumption;
-                    criticalIndex = i;
-                }
-            }
-
-            if (criticalIndex != -1)
-            {
-                // The scale available / |consumption| sets the target for gross consumption to the available moles. The
-                // [0, 1] clamp prevents an increase in a reaction extent. Later decreases in consumption can leave
-                // moles of this gas in the voxel. Production of the gas can also leave moles in the voxel.
-                Scalar scale = MathF.Min(
-                    1f,
-                    MathF.Max(0f, mixtureVector[criticalIndex] / Math.Abs(criticalConsumption)));
-
-                foreach (var (reactionId, _) in gasData[criticalIndex].ConsumingReactions)
-                {
-                    reactionSpeeds[reactionId] = MathF.Min(reactionSpeeds[reactionId], reactionSpeeds[reactionId] * scale);
-                    if (reactionSpeeds[reactionId] < 1e-10f)
-                        reactionSpeeds[reactionId] = 0;
-                }
-
-                continue;
-            }
-
-            // Material is no longer overdrawn. Heat gets the same treatment.
-            // Endothermic reactions (negative energy balance) cannot draw more energy than the mixture has.
-            Joule energyConsumption = 0f;
-            for (int i = 0; i < reactionCount; i++)
-            {
-                energyConsumption += MathF.Min(0, reactions.GetEnergyBalance(i)) * reactionSpeeds[i];
-            }
-
-            if (initialEnergy + energyConsumption >= 0)
-            {
-                converged = true;
-                break;
-            }
-
-            // Scale down only the endothermic reactions, with the same "clamp to exactly enough" shape as the
-            // material-limiter scale above.
-            Scalar energyScale = MathF.Min(1f, MathF.Max(0f, initialEnergy / Math.Abs(energyConsumption)));
-            for (int i = 0; i < reactionCount; i++)
-            {
-                if (reactions.GetEnergyBalance(i) >= 0)
-                    continue;
-
-                reactionSpeeds[i] = MathF.Min(reactionSpeeds[i], reactionSpeeds[i] * energyScale);
-                if (reactionSpeeds[i] < 1e-10f)
-                    reactionSpeeds[i] = 0;
-            }
-        }
-
-        if (!converged)
+        var limiter = new ReactionLimiter(
+            mixtureVector[..mixtureLength], reactionSpeeds.AsSpan(0, reactionCount), tables,
+            flameActive && !bulkDominates, burningFraction);
+        if (!limiter.TryLimit(initialEnergy))
         {
             // The loop did not reach a non-overdrawn state within budget.
             // Skip this voxel's reactions this tick rather than risk overdraw. The next tick retries.
@@ -1159,15 +1077,9 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             sustained = flameSpeed >= tables.MinimumFlameSpeed;
         }
 
-        // The stoichiometric matrix gives the change in moles, Δn = S * reactionSpeeds.
-        // Each entry in reactionSpeeds is an extent in moles. The solver calculates the sum of the heat terms
-        // independently. For each reaction row, a lane-independent vector operation multiplies the row by the extent
-        // and adds it to the mixture.
-        // This visits the same (gas, reaction) terms in the same order as a per-gas accumulation.
-        // The result is bit-exact regardless of hardware SIMD width.
-        Span<Mole> mixture = mixtureVector[..mixtureLength];
-        for (int j = 0; j < reactionCount; j++)
-            TensorPrimitives.MultiplyAdd(tables.Matrix.GetReactionRow(j), reactionSpeeds[j], mixture, mixture);
+        ReadOnlySpan<Mole> extents = reactionSpeeds.AsSpan(0, reactionCount);
+        for (int i = 0; i < mixtureLength; i++)
+            mixtureVector[i] = gasData[i].ApplyChanges(mixtureVector[i], extents);
 
         if (reactionFeedback != null)
         {
@@ -1227,21 +1139,6 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         }
     }
 
-    // Only reached for an overflowing rate, so the per-gas scan stays off the normal path.
-    private static bool ConsumesAnything(GasReactionData[] gasData, int reactionId)
-    {
-        foreach (var gas in gasData)
-        {
-            foreach (var (consumingId, consumed) in gas.ConsumingReactions)
-            {
-                if (consumingId == reactionId && consumed < 0f)
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
     private readonly struct ProcessChunkAction : IAtmosParallelAction
     {
         private readonly ReactionSolver _solver;
@@ -1271,17 +1168,19 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     private readonly struct TransferIgnitionAction : IAtmosParallelAction
     {
         private readonly AtmosSolverChunks _chunks;
+        private readonly int[] _gridIndices;
         private readonly ReactionTables _tables;
 
-        internal TransferIgnitionAction(AtmosSolverChunks chunks, ReactionTables tables)
+        internal TransferIgnitionAction(AtmosSolverChunks chunks, int[] gridIndices, ReactionTables tables)
         {
             _chunks = chunks;
+            _gridIndices = gridIndices;
             _tables = tables;
         }
 
         public void Invoke(int index)
         {
-            TransferIgnition(_chunks, index, _tables);
+            TransferIgnition(_chunks, _gridIndices[index], _tables);
         }
     }
 

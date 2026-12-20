@@ -402,6 +402,98 @@ public class GasReactionTests
             });
     }
 
+    private static float[] ReactOnce(GasRegistry gases, GasReactionConfig reactions, float[] mixture)
+    {
+        var config = new AtmosConfig { GasRegistry = gases, SolverConfigurations = [reactions] }.CreateSnapshot();
+        float temperature = 300f;
+        float ignition = 0f;
+        float flameTemperature = 0f;
+        float[] feedback = new float[reactions.Count];
+        ReactionSolver.ProcessVoxel(
+            1f, mixture, ref temperature, ref ignition, ref flameTemperature, feedback, ReactionTables.Create(config), gases.Count);
+        return feedback;
+    }
+
+    [Test]
+    public void GrossConsumptionScalesEveryDeclaredInputIncludingZero()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var returnsInput = new LinearGasReaction(
+            new Dictionary<GasProperties, float> { [a] = 2f },
+            new Dictionary<GasProperties, float> { [a] = 2f },
+            0f, 200f, 400f, 1f, 1f, false, false, new HashSet<LinearGasReaction.LinearSpeedFactor>());
+        var listsInput = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [a] = 0f },
+            new Dictionary<GasProperties, float> { [b] = 1f },
+            0f, 1f, 0f, new Dictionary<GasProperties, float>());
+        float[] mixture = [0f, 1f];
+
+        var feedback = ReactOnce([b, a], new GasReactionConfig([returnsInput], [listsInput]), mixture);
+
+        Assert.That(feedback, Is.EqualTo(new[] { 0.5f, 0.5f }));
+        Assert.That(mixture, Is.EqualTo(new[] { 0.5f, 1f }));
+    }
+
+    [Test]
+    public void NetChangesRoundProductsBeforeAdditionAndPreserveZeroSigns()
+    {
+        var fuel = new GasProperties { Name = "Fuel" };
+        var listed = new GasProperties { Name = "Listed" };
+        var omitted = new GasProperties { Name = "Omitted" };
+        var first = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [fuel] = 0.1f },
+            new Dictionary<GasProperties, float> { [listed] = -0f, [omitted] = -0f },
+            0f, 10f, 0f, new Dictionary<GasProperties, float>());
+        var second = new StandardGasReaction(
+            new Dictionary<GasProperties, float>(),
+            new Dictionary<GasProperties, float> { [listed] = -0f },
+            0f, 1f, 0f, new Dictionary<GasProperties, float>());
+        float[] mixture = [1f, -0f, -0f];
+
+        ReactOnce([fuel, listed, omitted], new GasReactionConfig(standardReactions: [first, second]), mixture);
+
+        // A fused multiply-add leaves a residual for 1 - 0.1f * 10. The second reaction adds an implicit
+        // +0 to Omitted, so Listed is the only gas that keeps its negative zero.
+        Assert.That(mixture.Select(BitConverter.SingleToInt32Bits), Is.EqualTo(new[] { 0, int.MinValue, 0 }));
+    }
+
+    [Test]
+    public void AbsentRateGasGivesZeroExtentEvenForAnInfiniteOutputCoefficient()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var active = new StandardGasReaction(
+            new Dictionary<GasProperties, float>(), new Dictionary<GasProperties, float> { [a] = 1f },
+            0f, 1f, 0f, new Dictionary<GasProperties, float>());
+        var inactive = new StandardGasReaction(
+            new Dictionary<GasProperties, float>(), new Dictionary<GasProperties, float> { [a] = float.PositiveInfinity },
+            0f, 1f, 0f, new Dictionary<GasProperties, float> { [b] = -1f });
+        float[] mixture = [1f, 0f];
+
+        var feedback = ReactOnce([a, b], new GasReactionConfig(standardReactions: [active, inactive]), mixture);
+
+        Assert.That(feedback, Is.EqualTo(new[] { 1f, 0f }));
+        Assert.That(mixture[0], Is.NaN);
+    }
+
+    [TestCase(0f)]
+    [TestCase(-1f)]
+    public void OverflowRequiresPositiveInputMoles(float coefficient)
+    {
+        var gas = new GasProperties { Name = "Gas" };
+        var reaction = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [gas] = coefficient },
+            new Dictionary<GasProperties, float> { [gas] = 1f },
+            0f, 1f, 0f, new Dictionary<GasProperties, float> { [gas] = -20f });
+        float[] mixture = [1e-8f];
+
+        var feedback = ReactOnce([gas], new GasReactionConfig(standardReactions: [reaction]), mixture);
+
+        Assert.That(feedback[0], Is.Zero);
+        Assert.That(mixture[0], Is.EqualTo(1e-8f));
+    }
+
     [Test]
     public void RandomReactionMatrix()
     {
@@ -685,6 +777,143 @@ public class GasReactionTests
     }
 
     [Test]
+    public void MaterialLimiter_SignedInputCanCreateANewOverdraw()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var c = new GasProperties { Name = "C" };
+        var reactions = new GasReactionConfig(standardReactions:
+        [
+            UnitReaction((a, 2f), (b, -2f)),
+            UnitReaction((b, 3f)),
+            UnitReaction((c, 1.5f))
+        ]);
+
+        // A and C start overdrawn. Limiting A reduces the supply of B, so both reactions that list B must scale.
+        var feedback = ReactOnce([a, b, c], reactions, [1f, 1f, 1f]);
+
+        Assert.That(feedback, Is.EqualTo(new[] { 0.25f, 0.5f, 2f / 3f }));
+    }
+
+    [Test]
+    public void MaterialLimiter_RecomputesTheDemandHiddenByALargeConsumer()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var reactions = new GasReactionConfig(standardReactions:
+        [
+            UnitReaction((a, 2e20f), (b, 1e20f)),
+            UnitReaction((b, 2f))
+        ]);
+
+        var feedback = ReactOnce([a, b], reactions, [0f, 1f]);
+
+        Assert.That(feedback, Is.EqualTo(new[] { 0f, 0.5f }));
+    }
+
+    [Test]
+    public void MaterialLimiter_RechecksAGasWhenScalingLeavesADeficit()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var reactions = new GasReactionConfig(standardReactions: [UnitReaction((a, 13f)), UnitReaction((b, 2f))]);
+
+        // In float, 13 * (7 / 13) rounds to one step above 7, so A needs a second reduction.
+        var feedback = ReactOnce([a, b], reactions, [7f, 1f]);
+
+        Assert.That(feedback, Is.EqualTo(new[] { MathF.BitDecrement(7f / 13f), 0.5f }));
+    }
+
+    [TestCase(7, true)]
+    [TestCase(8, false)]
+    public void MaterialLimiter_IndependentGasesShareTheIterationBudget(int count, bool expected)
+    {
+        var gases = Enumerable.Range(0, count).Select(i => new GasProperties { Name = $"G{i}" }).ToArray();
+        var reactions = new GasReactionConfig(standardReactions: gases.Select(gas => UnitReaction((gas, 3.096757f))));
+        var config = new AtmosConfig { GasRegistry = [.. gases], SolverConfigurations = [reactions] }.CreateSnapshot();
+        float[] mixture = Enumerable.Repeat(2.8902717f, count).ToArray();
+        float[] extents = Enumerable.Repeat(5.9327445f, count).ToArray();
+        var limiter = new ReactionLimiter(mixture, extents, ReactionTables.Create(config), false, 1f);
+
+        // Each gas needs three reductions. Seven leave iteration 22 for confirmation. Eight use all 24.
+        bool accepted = limiter.TryLimit(0f);
+
+        Assert.That(accepted, Is.EqualTo(expected));
+        if (accepted)
+            Assert.That(extents.Select(BitConverter.SingleToInt32Bits), Is.All.EqualTo(0x3f6eee32));
+    }
+
+    [Test]
+    public void MaterialLimiter_EnergyScalingCanOverdrawAnEarlierGas()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var supply = new LinearGasReaction(
+            new Dictionary<GasProperties, float> { [a] = -1f },
+            new Dictionary<GasProperties, float> { [b] = 1f },
+            -2f, 200f, 400f, 1f, 1f, false, false, new HashSet<LinearGasReaction.LinearSpeedFactor>());
+        var demand = new StandardGasReaction(
+            new Dictionary<GasProperties, float> { [a] = 2f },
+            new Dictionary<GasProperties, float> { [b] = 1f },
+            0f, 1f, 0f, new Dictionary<GasProperties, float>());
+        var reactions = new GasReactionConfig([supply], [demand, UnitReaction((b, 2f))]);
+        var config = new AtmosConfig { GasRegistry = [a, b], SolverConfigurations = [reactions] }.CreateSnapshot();
+        var tables = ReactionTables.Create(config);
+        float[] extents = [1f, 1f, 1f];
+        var limiter = new ReactionLimiter([1f, 1f], extents, tables, false, 1f);
+
+        // Only B starts overdrawn. The energy limit halves the supply of A, so A must be checked again.
+        Assert.That(tables.HasIndependentGasLimits, Is.True);
+        Assert.That(limiter.TryLimit(1f), Is.True);
+        Assert.That(extents, Is.EqualTo(new[] { 1f / 3f, 2f / 3f, 0.5f }));
+    }
+
+    [Test]
+    public void MaterialLimiter_ZeroInputMakesTheOrderOfReductionsMatter([Values] bool linear)
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var consumeB = UnitReaction((b, 4f));
+        var reactions = linear
+            ? new GasReactionConfig([new LinearGasReaction(
+                new Dictionary<GasProperties, float> { [a] = 2f, [b] = 0f }, new Dictionary<GasProperties, float>(),
+                0f, 200f, 400f, 1f, 1f, false, false, new HashSet<LinearGasReaction.LinearSpeedFactor>())], [consumeB])
+            : new GasReactionConfig(standardReactions: [UnitReaction((a, 2f), (b, 0f)), consumeB]);
+
+        // B has the larger deficit. Scaling both reactions by 1/4 also resolves A's deficit.
+        var feedback = ReactOnce([a, b], reactions, [1f, 1f]);
+
+        Assert.That(feedback, Is.EqualTo(new[] { 0.25f, 0.25f }));
+    }
+
+    [Test]
+    public void MaterialLimiter_EqualDeficitsUseTheLowerGasId()
+    {
+        var a = new GasProperties { Name = "A" };
+        var b = new GasProperties { Name = "B" };
+        var reactions = new GasReactionConfig(standardReactions:
+        [
+            UnitReaction((a, 1f), (b, 1f)),
+            UnitReaction((a, 1f)),
+            UnitReaction((b, 1f))
+        ]);
+
+        var feedback = ReactOnce([a, b], reactions, [1f, 1f]);
+        var reversed = ReactOnce([b, a], reactions, [1f, 1f]);
+
+        Assert.That(
+            feedback.Select(BitConverter.SingleToInt32Bits), Is.EqualTo(new[] { 0x3eaaaaab, 0x3f000000, 0x3f2aaaab }));
+        Assert.That(reversed, Is.EqualTo(new[] { feedback[0], feedback[2], feedback[1] }));
+    }
+
+    private static StandardGasReaction UnitReaction(params (GasProperties Gas, float Coefficient)[] inputs)
+    {
+        return new StandardGasReaction(
+            inputs.ToDictionary(static entry => entry.Gas, static entry => entry.Coefficient),
+            new Dictionary<GasProperties, float>(), 0f, 1f, 0f, new Dictionary<GasProperties, float>());
+    }
+
+    [Test]
     public void MaterialLimiter_DoesNotThrottleAReactionThatOnlyProducesTheScarceGas()
     {
         var a = new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 10f };
@@ -764,9 +993,7 @@ public class GasReactionTests
             SolverConfigurations = [new GasReactionConfig(standardReactions: [consumesA, consumesB])]
         }.CreateSnapshot();
 
-        // A's overdraw (5 - 20 = -15) is worse than B's (2 - 8 = -6), so the limiter clamps A first. That leaves B still
-        // overdrawn. B resolves only on the following iteration, once A's fix no longer masks it. The values asserted below
-        // need that second pass. A limiter that ran once would leave B unclamped.
+        // Limiting A leaves B overdrawn, so the limiter must scale both reactions separately.
         float[] mixture = [5f, 2f, 0f, 0f];
         float temperature = 300f;
         float[] feedback = [0f, 0f];

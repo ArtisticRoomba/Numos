@@ -194,6 +194,62 @@ public sealed class ExplicitTransportSolverTests
         });
     }
 
+    [TestCase(0)]
+    [TestCase(256)]
+    public void HeatStage_ConductsAcrossMixedCapabilityDockWithoutMovingGasOrWakingChunk(int gasCount)
+    {
+        var config = new AtmosConfig();
+        for (int gasId = 0; gasId < gasCount; gasId++)
+            config.GasRegistry.Add(CreateGas($"Gas{gasId}", 20.8f));
+
+        using var world = new AtmosWorld(config, NumosLayouts.Euler, TickRate);
+        foreach (var step in world.Solvers.Steps)
+            world.Solvers.SetEnabled(step.Name, step.Name == NumosStages.ExplicitThermalTransport);
+
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+        var voxel = simulation.GetVoxelGasMixture(chunk, 0);
+        simulation.SetVoxelTemperature(chunk, 0, 300f);
+        using var hot = world.CreateGasMixture(1f, 400f);
+        using var other = world.CreateGasMixture(1f, 250f);
+        if (gasCount != 0)
+        {
+            voxel.AddGas("Gas0", 1f, 300f);
+            hot.AddGas($"Gas{gasCount - 1}", 2f, 400f);
+            hot.AddGas("Gas0", 1f, 400f);
+            other.AddGas("Gas0", 1f, 250f);
+        }
+
+        world.CreateDock([new ExplicitLinkDefinition(hot.CellRef, simulation.GetCellRef(chunk, 0), AreaFraction: 0f)]);
+        world.CreatePortal(hot.CellRef, other.CellRef, ExplicitLinkFlags.GasTransport);
+        float hotTemperature = hot.Temperature;
+        float voxelTemperature = voxel.Temperature;
+        float otherTemperature = other.Temperature;
+        world.Tick();
+        simulation.SleepChunk(chunk);
+        world.Tick(95);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(world.ActiveLinkCount, Is.EqualTo(2));
+            Assert.That(voxel.TotalMoles, Is.EqualTo(gasCount == 0 ? 0f : 1f));
+            Assert.That(hot.TotalMoles, Is.EqualTo(gasCount == 0 ? 0f : 3f));
+            Assert.That(other.Temperature, Is.EqualTo(otherTemperature));
+            Assert.That(ChunkReadback.Read(simulation, chunk).IsAwake, Is.False);
+            if (gasCount == 0)
+            {
+                Assert.That(voxel.Temperature, Is.EqualTo(voxelTemperature));
+                Assert.That(hot.Temperature, Is.EqualTo(hotTemperature));
+            }
+            else
+            {
+                Assert.That(voxel.Temperature, Is.GreaterThan(voxelTemperature));
+                Assert.That(hot.Temperature, Is.LessThan(hotTemperature));
+            }
+        });
+    }
+
     /// <summary>
     ///     Builds an Euler world where only the gas transport stage runs, once per tick, with two 4³ air chunks that
     ///     share no face. The sleep delay is 1e6 s, so both chunks stay awake.

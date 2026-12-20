@@ -63,7 +63,7 @@ internal sealed class EulerFlowGroups
     ///     Splits the active workspaces into groups and stores each workspace's group in
     ///     <see cref="EulerChunkWorkspace.Group" />. Tick thread only, after the call's activations and gathers.
     /// </summary>
-    internal void Build(EulerChunkWorkspace[] active, int count)
+    internal void Build(EulerChunkWorkspace[] active, int count, EulerOpenFaceCache openFaces)
     {
         if (_parent.Length < count)
         {
@@ -86,7 +86,7 @@ internal sealed class EulerFlowGroups
             for (int direction = 1; direction < workspace.NeighborWorkspaces.Length; direction += 2)
             {
                 EulerChunkWorkspace? neighbor = workspace.NeighborWorkspaces[direction];
-                if (neighbor != null && EulerFaceTopology.HasOpenFace(workspace.Chunk, direction, neighbor.Chunk))
+                if (neighbor != null && openFaces.HasOpenFace(workspace.Chunk, direction, neighbor.Chunk))
                     Union(index, neighbor.Group);
             }
         }

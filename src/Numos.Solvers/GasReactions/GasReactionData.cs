@@ -3,49 +3,52 @@ using Numos.CoreSim;
 namespace Numos.Solvers.GasReactions;
 
 /// <summary>
-///     Per-registered-gas reaction coefficients and rate factors, in arrays indexed by reaction ID.
+///     Stores the coefficients for one gas in reaction ID order.
 /// </summary>
-internal sealed class GasReactionData(int gasId, string gasName, int reactionCount)
+internal sealed class GasReactionData
 {
-    internal int GasId { get; } = gasId;
-    internal string GasName { get; } = gasName;
-    internal Mole[] Changes { get; } = new Mole[reactionCount];
+    private readonly List<(int ReactionId, float Net)> _changes = [];
 
-    // This list has the reactions that consume this gas, in reaction-ID order, for the material limiter. The
-    // coefficient is the gross consumption (<= 0). The limiter must not subtract the output from it. If it does, the
-    // limiter cannot find an overdraw.
+    // The limiter scales every reaction that lists the gas as an input, even if its coefficient is zero.
+    // Counting the output here would hide an overdraw when the same gas appears on both sides.
     internal List<(int ReactionId, float Consumed)> ConsumingReactions { get; } = [];
 
-    internal LinearGasReaction.LinearSpeedFactor[][] LinearFactors { get; } = new LinearGasReaction.LinearSpeedFactor[reactionCount][];
-    internal float?[] StandardExponents { get; } = new float?[reactionCount];
-
-    internal void SetChanges(
-        int reactionId, IEnumerable<KeyValuePair<GasProperties, Mole>> input,
-        IEnumerable<KeyValuePair<GasProperties, Mole>> output)
+    internal static bool AppendChanges(
+        GasRegistrySnapshot registry, GasReactionData[] gasData, int reactionId,
+        ReadOnlySpan<KeyValuePair<GasProperties, float>> input, ReadOnlySpan<KeyValuePair<GasProperties, float>> output)
     {
-        Mole consumed = 0f;
-        Mole produced = 0f;
-        bool isInput = false;
-        foreach (KeyValuePair<GasProperties, Mole> entry in input)
+        bool consumesAnything = false;
+        int i = 0;
+        int j = 0;
+        while (i < input.Length || j < output.Length)
         {
-            if (entry.Key.Name != GasName)
-                continue;
-
-            consumed = entry.Value;
-            isInput = true;
+            int order = i == input.Length ? 1
+                : j == output.Length ? -1
+                : string.CompareOrdinal(input[i].Key.Name, output[j].Key.Name);
+            string name = order <= 0 ? input[i].Key.Name : output[j].Key.Name;
+            var gas = gasData[registry.GasIdToIndex(name)];
+            float consumed = order <= 0 ? input[i++].Value : 0f;
+            float produced = order >= 0 ? output[j++].Value : 0f;
+            gas._changes.Add((reactionId, produced - consumed));
+            if (order <= 0)
+            {
+                gas.ConsumingReactions.Add((reactionId, -consumed));
+                consumesAnything |= consumed > 0f;
+            }
         }
 
-        foreach (KeyValuePair<GasProperties, Mole> entry in output)
-        {
-            if (entry.Key.Name != GasName)
-                continue;
+        return consumesAnything;
+    }
 
-            produced = entry.Value;
-        }
+    internal Mole ApplyChanges(Mole moles, ReadOnlySpan<Mole> extents)
+    {
+        // Round the product before adding it. Even a zero extent can multiply an infinite coefficient.
+        foreach (var (reactionId, net) in _changes)
+            moles = net * extents[reactionId] + moles;
 
-        Changes[reactionId] = produced - consumed;
-        if (isInput)
-            ConsumingReactions.Add((reactionId, -consumed));
+        // Each omitted reaction adds +0 because its extent is finite and nonnegative. One such addition
+        // rules out a final -0 under round-to-nearest, wherever it occurs in the sum.
+        return _changes.Count < extents.Length ? moles + 0f : moles;
     }
 
     internal static void ValidateNames<TValue>(
@@ -76,32 +79,5 @@ internal sealed class GasReactionData(int gasId, string gasName, int reactionCou
             if (!names.Add(gas.Name) && unique)
                 throw new ArgumentException($"Reaction contains duplicate definitions of gas '{gas.Name}'.");
         }
-    }
-
-    /// <summary>
-    ///     Multiplies <paramref name="speed" /> by this gas's rate factors for <paramref name="reactionId" />.
-    /// </summary>
-    /// <remarks>
-    ///     Accumulates in double, so a trace gas with a negative exponent can push the product past float range
-    ///     without being mistaken for a broken rate. The result may still overflow to positive infinity.
-    ///     The solver then saturates the rate.
-    /// </remarks>
-    internal ConcentrationPerSecond64 ApplyRateFactors(
-        int reactionId, MolePerCubicMetre64 concentration, ConcentrationPerSecond64 speed)
-    {
-        if (LinearFactors[reactionId] is { } factors)
-        {
-            foreach (var factor in factors)
-            {
-                speed = LinearGasReaction.ApplyFactor(speed, factor.GetFactor((MolePerCubicMetre)concentration));
-                if (speed == 0)
-                    return 0;
-            }
-        }
-
-        if (StandardExponents[reactionId] is { } exponent)
-            speed = StandardGasReaction.ApplyExponent(speed, concentration, exponent);
-
-        return speed;
     }
 }

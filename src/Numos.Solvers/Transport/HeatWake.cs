@@ -85,15 +85,9 @@ internal static class HeatWake
             var chunk = chunks[index];
             int stamp = chunk.SleepStamp;
             if ((stamp & 1) != 0 && HasWakingFace(chunk, test))
-            {
                 chunk.Wake();
-            }
             else
-            {
-                // The search found the chunk because its stored stamp is different, so the store changes it.
-                chunk.GetTransportHeatCheck().SleepStamp[0] = stamp;
-                chunk.MarkChanged();
-            }
+                chunk.AcknowledgeSleepStamp(TransportHeatCheck.Fields.SleepStamp);
         }
     }
 

@@ -2,11 +2,11 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Helpers;
+using Numos.Collections;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Solvers;
 using Numos.CoreSim.Solvers.Pipeline;
-using Numos.Maths;
 
 namespace Numos.API;
 
@@ -44,7 +44,7 @@ internal sealed class TransferEngine
     /// </summary>
     private const double FailScale = 1.0 - ChunkCommit.RelativeTolerance;
     private readonly Dictionary<AtmosChunk, int> _bucketByStorage = new(ReferenceEqualityComparer.Instance);
-    private readonly Comparison<int> _bucketOrder;
+    private readonly RadixOrder _storageOrder = new();
 
     private readonly List<TransferBucket> _buckets = [];
     private readonly TransferLane _direct = new();
@@ -53,19 +53,12 @@ internal sealed class TransferEngine
     private readonly Dictionary<AtmosChunk, TransferLane> _laneBySource = new(ReferenceEqualityComparer.Instance);
     private readonly List<TransferLane> _lanes = [];
     private int _bucketCount;
-    private int[] _closeOrder = [];
     private int _generation;
     private bool _hasDirectDebits;
     private bool _open;
     private TransferLane[] _ordered = [];
     private int _orderedCount;
     private AtmosSolverTickScope? _scope;
-
-    internal TransferEngine()
-    {
-        // A span sort with an IComparer makes a delegate on each call, so the engine keeps one.
-        _bucketOrder = CompareBuckets;
-    }
 
     internal bool IsChecked { get; private set; }
 
@@ -443,13 +436,12 @@ internal sealed class TransferEngine
     /// </summary>
     private void OrderLanes()
     {
-        _lanes.Sort(static (left, right) => CompareStorages(
-            left.IsPageSource,
-            left.SourceOwner,
-            left.Source!.GridPosition,
-            right.IsPageSource,
-            right.SourceOwner,
-            right.Source!.GridPosition));
+        Span<ulong> keys = _storageOrder.GetKeys(_lanes.Count);
+        for (int index = 0; index < keys.Length; index++)
+        {
+            TransferLane lane = _lanes[index];
+            keys[index] = StorageKey(lane.IsPageSource, lane.SourceOwner, lane.Source!);
+        }
 
         if (_ordered.Length < _lanes.Count + 1)
             _ordered = new TransferLane[Math.Max(_lanes.Count + 1, _ordered.Length * 2)];
@@ -458,8 +450,9 @@ internal sealed class TransferEngine
         if (_direct.Count > 0)
             _ordered[_orderedCount++] = _direct;
 
-        foreach (TransferLane lane in _lanes)
+        foreach (int index in _storageOrder.Sort())
         {
+            TransferLane lane = _lanes[index];
             if (lane.Count > 0)
                 _ordered[_orderedCount++] = lane;
         }
@@ -537,7 +530,7 @@ internal sealed class TransferEngine
         bucket.Writer = null;
         Volatile.Write(ref bucket.Storage.OpenWriter, null);
         scope.World.CommitPool.Return(commit);
-        scope.WriterClosed(bucket.Storage, default, false, false);
+        scope.WriterClosed(bucket.Owner, bucket.Storage, default, false, false);
     }
 
     /// <summary>
@@ -551,20 +544,17 @@ internal sealed class TransferEngine
     /// </remarks>
     private void CloseWriters(AtmosSolverTickScope scope, ref CommitCounts totals)
     {
-        if (_closeOrder.Length < _bucketCount)
-            _closeOrder = new int[Math.Max(_bucketCount, _closeOrder.Length * 2)];
-
-        Span<int> order = _closeOrder.AsSpan(0, _bucketCount);
-        for (int index = 0; index < order.Length; index++)
-            order[index] = index;
-
-        List<TransferBucket> buckets = _buckets;
-        order.Sort(_bucketOrder);
+        Span<ulong> keys = _storageOrder.GetKeys(_bucketCount);
+        for (int index = 0; index < keys.Length; index++)
+        {
+            TransferBucket bucket = _buckets[index];
+            keys[index] = StorageKey(bucket.Volumes != null, bucket.Owner, bucket.Storage);
+        }
 
         ChunkCommitPool pool = scope.World.CommitPool;
-        foreach (int index in order)
+        foreach (int index in _storageOrder.Sort())
         {
-            TransferBucket bucket = buckets[index];
+            TransferBucket bucket = _buckets[index];
             ChunkCommit commit = bucket.Writer!;
             AtmosChunk storage = bucket.Storage;
             bool changed = commit.BitsChanged;
@@ -583,6 +573,7 @@ internal sealed class TransferEngine
                 storage.MarkChanged();
 
             scope.WriterClosed(
+                bucket.Owner,
                 storage,
                 in counts,
                 wake && !storage.IsAwake,
@@ -593,20 +584,12 @@ internal sealed class TransferEngine
     }
 
     /// <summary>
-    ///     Puts storages in the order of the batch: grid chunks by simulation, then by position (X, then Y, then Z),
-    ///     then mixture pages by index.
+    ///     Orders chunks by simulation and grid position, then mixture pages by page index.
     /// </summary>
-    private static int CompareStorages(
-        bool leftIsPage, int leftOwner, Int3 leftPosition, bool rightIsPage, int rightOwner, Int3 rightPosition)
+    private static ulong StorageKey(bool isPage, int owner, AtmosChunk storage)
     {
-        if (leftIsPage != rightIsPage)
-            return leftIsPage ? 1 : -1;
-
-        int comparison = leftOwner.CompareTo(rightOwner);
-        if (comparison != 0 || leftIsPage)
-            return comparison;
-
-        return Int3.CompareXYZ(leftPosition, rightPosition);
+        // A simulation index is a nonnegative int, so its high bit is free for the page flag.
+        return isPage ? (1UL << 63) | (uint)owner : AtmosSolverTickScope.GridKey(owner, storage);
     }
 
     /// <summary>
@@ -692,19 +675,6 @@ internal sealed class TransferEngine
             $"Checked transfer: stage '{StageName}' debits {requested} mol of gas {gasId} from voxel {voxel} of " +
             $"{storage.GridPosition}, which holds {held} mol. Open the batch with AtmosOverdraw.Share when the debits " +
             "are requests.");
-    }
-
-    private int CompareBuckets(int left, int right)
-    {
-        TransferBucket first = _buckets[left];
-        TransferBucket second = _buckets[right];
-        return CompareStorages(
-            first.Volumes != null,
-            first.Owner,
-            first.Storage.GridPosition,
-            second.Volumes != null,
-            second.Owner,
-            second.Storage.GridPosition);
     }
 
     private readonly struct ScatterLaneAction(TransferEngine engine) : IAction

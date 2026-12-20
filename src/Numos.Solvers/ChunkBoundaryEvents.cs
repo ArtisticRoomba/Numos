@@ -14,9 +14,8 @@ namespace Numos.Solvers;
 ///         producer is disabled, or if the two stages do not run on the same tick, the consumer has nothing to do.
 ///     </para>
 ///     <para>
-///         The producer reserves one batch for each chunk on the tick thread before its parallel phase. Then each
-///         worker writes only the batch of its own chunk, so no two workers write the same batch. The consumer reads
-///         the batches after that phase is completed.
+///         The producer reserves batches in chunk grid order on the tick thread. Each worker fills its own batch in
+///         voxel index order. The consumer can read the batches in that order after the workers finish.
 ///     </para>
 /// </remarks>
 internal sealed class ChunkBoundaryEvents

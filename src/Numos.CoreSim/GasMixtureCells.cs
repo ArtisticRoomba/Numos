@@ -33,13 +33,8 @@ internal static class GasMixtureCells
     /// </summary>
     internal static Mole GetGasMoles(AtmosChunk chunk, ushort localVoxelIndex, int gasId)
     {
-        for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
-        {
-            if (chunk.ActiveGases[gas].GasId == gasId)
-                return chunk.ActiveGases[gas].Moles[localVoxelIndex];
-        }
-
-        return 0f;
+        int channel = chunk.FindGasChannel(gasId);
+        return channel < 0 ? 0f : chunk.ActiveGases[channel].Moles[localVoxelIndex];
     }
 
     /// <summary>
@@ -47,20 +42,9 @@ internal static class GasMixtureCells
     /// </summary>
     internal static void SetGasMoles(AtmosChunk chunk, ushort localVoxelIndex, int gasId, Mole moles)
     {
-        for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
-        {
-            if (chunk.ActiveGases[gas].GasId != gasId)
-                continue;
-
-            chunk.ActiveGases[gas].Moles[localVoxelIndex] = moles;
-            return;
-        }
-
-        if (moles <= 0f)
-            return;
-
-        int channel = chunk.GetOrCreateGasChannel(gasId);
-        chunk.ActiveGases[channel].Moles[localVoxelIndex] = moles;
+        int channel = moles <= 0f ? chunk.FindGasChannel(gasId) : chunk.GetOrCreateGasChannel(gasId);
+        if (channel >= 0)
+            chunk.ActiveGases[channel].Moles[localVoxelIndex] = moles;
     }
 
     /// <summary>

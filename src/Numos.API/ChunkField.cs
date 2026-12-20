@@ -202,7 +202,7 @@ public sealed class ChunkField<T>
     /// <summary>
     ///     Gets a view of this field's array in <paramref name="chunk" />, creating the array on first use.
     /// </summary>
-    /// <remarks>Takes no lock. The caller must ensure the chunk is safe to touch.</remarks>
+    /// <remarks>The caller must synchronize writes to the returned array with other accesses to its elements.</remarks>
     internal FlatArray<T> View(AtmosChunk chunk)
     {
         return CreateView(chunk.GetOrCreateField(Descriptor), chunk.Dimensions);
@@ -211,7 +211,7 @@ public sealed class ChunkField<T>
     /// <summary>
     ///     Gets a view of this field's array in <paramref name="chunk" /> if the chunk already has it. Never allocates.
     /// </summary>
-    /// <remarks>Takes no lock. The caller must ensure the chunk is safe to touch.</remarks>
+    /// <remarks>The caller must synchronize writes to the returned array with other accesses to its elements.</remarks>
     internal bool TryView(AtmosChunk chunk, out FlatArray<T> values)
     {
         if (!chunk.TryGetField(Descriptor, out T[]? array))

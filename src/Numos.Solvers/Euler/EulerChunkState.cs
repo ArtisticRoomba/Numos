@@ -170,20 +170,17 @@ internal sealed class EulerChunkState
 ///     <para>
 ///         The workspace has a list of the gases that it has rows for, in gas id order. The list starts with the
 ///         chunk's own channels at the bind. Before each sweep, the tick thread adds the gases of each active
-///         neighbour across a face of the sweep axis (see <see cref="EulerFlowSolver" />). Thus, a gas that goes
-///         across a face always has a row on the receiving side, and no worker makes a row. Each mixture sum adds the
-///         rows of this list in gas id order. The lists of two chunks can be different. But a zero row adds nothing to
-///         a sum (<c>x + 0·M</c> is <c>x</c> bitwise). Thus, the totals of a cell have the same bits, also when the
-///         list of its chunk has gases that the cell does not hold. That is why a tube in two chunks gives the same
-///         result as the tube in one chunk.
+///         neighbour across a face of the sweep axis (see <see cref="EulerFlowSolver" />), so a receiving chunk has
+///         a row for each gas and workers do not add rows. Mixture sums use gas ID order. An extra zero row leaves
+///         the sum unchanged bit for bit (<c>x + 0·M</c> is <c>x</c>).
 ///     </para>
 ///     <para>
 ///         The neighbour slots use the order of <see cref="FaceDirections" />. <see cref="NeighborChunks" /> does not
 ///         change during the tick. The tick thread refreshes <see cref="NeighborWorkspaces" /> each time a neighbour
 ///         gets a workspace, and workers only read it. A sweep that finds an open face into a chunk with no workspace
-///         sets the <see cref="WakeRequests" /> flag of that direction. Some workers can set the same flag. Each
-///         worker writes only <see langword="true" />, so no write removes the write of a different worker. That is
-///         why each direction has its own flag and the workspace has no shared mask.
+///         sets the <see cref="WakeRequests" /> flag of that direction. Workers can set the same flag concurrently.
+///         Each writes only <see langword="true" />, so no write removes another. Separate flags prevent workers
+///         from losing updates to other directions.
 ///     </para>
 /// </remarks>
 internal sealed class EulerChunkWorkspace
@@ -194,10 +191,10 @@ internal sealed class EulerChunkWorkspace
     public readonly EulerBoundaryExchange Boundary = new();
 
     /// <summary>
-    ///     The <see cref="ListVersion" /> of the neighbour in each direction when <see cref="AddGasesOf" /> last
+    ///     The <see cref="GasCount" /> of the neighbour in each direction when <see cref="AddGasesOf" /> last
     ///     merged its list, or -1 before the first merge.
     /// </summary>
-    public readonly int[] MergedNeighborVersion = new int[FaceDirections.Count];
+    public readonly int[] MergedNeighborGasCount = new int[FaceDirections.Count];
     private readonly EulerChunkState[] _buffers = [new EulerChunkState(), new EulerChunkState()];
     private readonly long[] _geometryNeighborVersions = new long[FaceDirections.Count];
     private readonly TransportChunk?[] _geometryNeighbors = new TransportChunk?[FaceDirections.Count];
@@ -224,6 +221,10 @@ internal sealed class EulerChunkWorkspace
     ///     for a voxel that is not air. Filled with <see cref="AirMap" />.
     /// </summary>
     public int[] AirRunLength = [];
+
+    // X and Y sweeps index XY planes by z. Z sweeps index XZ planes by y. Vacuum air can receive gas.
+    public bool[] XYPlaneHasAir = [];
+    public bool[] XZPlaneHasAir = [];
 
     /// <summary>
     ///     The largest velocity component of a gas cell the last <see cref="EulerAcousticScaling.Measure" /> found,
@@ -299,12 +300,6 @@ internal sealed class EulerChunkWorkspace
     ///     <c>Cv</c> of each listed gas, parallel to <see cref="GasIds" />.
     /// </summary>
     public JoulePerMoleKelvin[] HeatCapacity = [];
-
-    /// <summary>
-    ///     Counts the gases added to the list since <see cref="Bind" />. A neighbour compares it with
-    ///     <see cref="MergedNeighborVersion" /> to see whether its list changed since the last merge.
-    /// </summary>
-    public int ListVersion;
 
     /// <summary>
     ///     The largest speed of a voxel the last momentum settling left moving, or 0 when it stopped every voxel.
@@ -561,8 +556,7 @@ internal sealed class EulerChunkWorkspace
         }
 
         GasCount = 0;
-        ListVersion = 0;
-        Array.Fill(MergedNeighborVersion, -1);
+        Array.Fill(MergedNeighborGasCount, -1);
         NonFiniteCellsGathered = 0;
         SweepCounters = default;
         _readIndex = 0;
@@ -582,21 +576,35 @@ internal sealed class EulerChunkWorkspace
         int pencilCount = Math.Max(chunk.Height, chunk.Depth);
         if (PencilSignalSpeed.Length < pencilCount)
         {
+            InvalidateGeometry();
+            XYPlaneHasAir = new bool[pencilCount];
+            XZPlaneHasAir = new bool[pencilCount];
             PencilSignalSpeed = new MetrePerSecond[pencilCount];
             PencilCounters = new EulerSweepCounters[pencilCount];
         }
 
+        AtmosSolverChunk view = chunk.Solver;
+        int columnCount = view.ColumnCount;
+        EnsureGasListCapacity(columnCount);
+        CopySortedGasIds(in view, GasIds.AsSpan(0, columnCount));
+
+        // A restored chunk can have channels whose ids are outside the registry.
+        int gasSlotCount = config.GasPropertyCount;
+        if (columnCount != 0)
+            gasSlotCount = Math.Max(gasSlotCount, GasIds[columnCount - 1] + 1);
+
         foreach (EulerChunkState buffer in _buffers)
         {
-            buffer.EnsureCapacity(voxelCount, config.GasPropertyCount);
+            buffer.EnsureCapacity(voxelCount, gasSlotCount);
             buffer.MaxSignalSpeed = 0f;
         }
 
-        AtmosSolverChunk view = chunk.Solver;
         PrepareGasVolumes(in view, config);
-        int columnCount = view.ColumnCount;
-        for (int gas = 0; gas < columnCount; gas++)
-            AddGas(view.GetColumnGasId(gas), config);
+        int rowLength = voxelCount + RowPadding;
+        for (int position = 0; position < columnCount; position++)
+            CreateGasRows(GasIds[position], position, rowLength, config);
+
+        GasCount = columnCount;
     }
 
     // Two copies of 4 bytes per voxel for each call on an occupied chunk. A sweep reads the arrays many times, and a
@@ -638,16 +646,14 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Builds <see cref="OpenMask" />, <see cref="VoidMask" />, <see cref="AirMap" />, <see cref="AirRunLength" />,
-    ///     <see cref="RestrictedFaces" />, and <see cref="FaceFactors" /> for the attached chunk and neighbours, and
-    ///     records the geometry key. Call it after <see cref="Prepare" /> and after the solver links the neighbour
-    ///     slots.
+    ///     Builds the face masks and air map, and calculates factors for restricted geometry. Records the geometry key.
+    ///     Call it after <see cref="Prepare" /> and after the solver links the neighbour slots.
     /// </summary>
     internal void BuildGeometry()
     {
         TransportChunk chunk = Chunk;
         RestrictedFaces = EulerFaceTopology.Build(chunk, NeighborChunks, OpenMask, VoidMask);
-        EulerFaceTopology.BuildAirMap(chunk, AirMap, AirRunLength);
+        EulerFaceTopology.BuildAirMap(this);
         if (RestrictedFaces)
         {
             int length = chunk.VoxelCount * FaceDirections.Count;
@@ -717,42 +723,73 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Lists a gas and gives both buffers a zero row for it. Tick thread only, never while a sweep runs:
-    ///     workers walk the list and read the rows.
+    ///     Merges strictly increasing gas IDs and gives each new gas a zero row in both buffers.
+    ///     Only the tick thread can merge lists, between sweeps.
     /// </summary>
-    /// <returns><see langword="true" /> if the gas was not listed yet.</returns>
-    internal bool AddGas(int gasId, TransportConfig config)
+    internal void MergeSortedGasIds(ReadOnlySpan<int> gasIds, TransportConfig config)
     {
-        int voxelCount = Chunk.VoxelCount;
-        // Channels can carry ids the registry never saw. The row table follows the largest id, not the registry.
-        foreach (EulerChunkState buffer in _buffers)
-            buffer.EnsureCapacity(voxelCount, gasId + 1);
-
-        if (_buffers[0].Species[gasId] != null)
-            return false;
-
-        int position = ~Array.BinarySearch(GasIds, 0, GasCount, gasId);
-        if (GasCount == GasIds.Length)
+        Mole[]?[] species = Read.Species;
+        int missing = 0;
+        foreach (int gasId in gasIds)
         {
-            int capacity = Math.Max(4, GasCount * 2);
-            Array.Resize(ref GasIds, capacity);
-            Array.Resize(ref MolarMass, capacity);
-            Array.Resize(ref HeatCapacity, capacity);
+            if (gasId >= species.Length || species[gasId] == null)
+                missing++;
         }
 
-        int tail = GasCount - position;
-        Array.Copy(GasIds, position, GasIds, position + 1, tail);
-        Array.Copy(MolarMass, position, MolarMass, position + 1, tail);
-        Array.Copy(HeatCapacity, position, HeatCapacity, position + 1, tail);
+        if (missing == 0)
+            return;
+
+        int newCount = GasCount + missing;
+        EnsureGasListCapacity(newCount);
+        int voxelCount = Chunk.VoxelCount;
+        foreach (EulerChunkState buffer in _buffers)
+            buffer.EnsureCapacity(voxelCount, gasIds[^1] + 1);
+
+        species = Read.Species;
+        int rowLength = voxelCount + RowPadding;
+        // Fill from the end so a new ID never overwrites a lower ID that still has to move.
+        int existing = GasCount - 1;
+        int destination = newCount - 1;
+        for (int incoming = gasIds.Length - 1; incoming >= 0; incoming--)
+        {
+            int gasId = gasIds[incoming];
+            if (species[gasId] != null)
+                continue;
+
+            while (existing >= 0 && GasIds[existing] > gasId)
+            {
+                GasIds[destination] = GasIds[existing];
+                MolarMass[destination] = MolarMass[existing];
+                HeatCapacity[destination] = HeatCapacity[existing];
+                existing--;
+                destination--;
+            }
+
+            CreateGasRows(gasId, destination--, rowLength, config);
+        }
+
+        GasCount = newCount;
+    }
+
+    private void EnsureGasListCapacity(int count)
+    {
+        if (count <= GasIds.Length)
+            return;
+
+        int capacity = Math.Max(count, Math.Max(4, GasIds.Length * 2));
+        Array.Resize(ref GasIds, capacity);
+        Array.Resize(ref MolarMass, capacity);
+        Array.Resize(ref HeatCapacity, capacity);
+    }
+
+    private void CreateGasRows(int gasId, int position, int rowLength, TransportConfig config)
+    {
         GasIds[position] = gasId;
         MolarMass[position] = config.GetMolarMass(gasId);
         HeatCapacity[position] = config.GetMolarHeatCapacityAtConstantVolume(gasId);
-        GasCount++;
-        ListVersion++;
 
         foreach (EulerChunkState buffer in _buffers)
         {
-            int rowLength = voxelCount + RowPadding;
             Mole[] row;
             if (_rowPool.TryPop(out Mole[]? pooled) && pooled.Length >= rowLength)
             {
@@ -766,8 +803,6 @@ internal sealed class EulerChunkWorkspace
 
             buffer.Species[gasId] = row;
         }
-
-        return true;
     }
 
     /// <summary>
@@ -808,24 +843,21 @@ internal sealed class EulerChunkWorkspace
     }
 
     /// <summary>
-    ///     Lists every gas <paramref name="neighbor" /> lists that this workspace does not. Tick thread only.
+    ///     Adds the neighbour's gas IDs to this workspace. Tick thread only.
     /// </summary>
     /// <param name="neighbor">The active workspace across <paramref name="direction" />.</param>
     /// <param name="direction">The direction slot of <paramref name="neighbor" />.</param>
     /// <param name="config">The tick's configuration snapshot.</param>
     /// <remarks>
-    ///     Lists only grow within a tick, so after a merge this list holds every gas the neighbour listed. The
-    ///     merge is skipped while the neighbour's <see cref="ListVersion" /> is the one recorded for
-    ///     <paramref name="direction" />, because it could not add a row.
+    ///     Lists only grow within a tick, so an unchanged neighbour <see cref="GasCount" /> needs no merge.
     /// </remarks>
     internal void AddGasesOf(EulerChunkWorkspace neighbor, int direction, TransportConfig config)
     {
-        if (MergedNeighborVersion[direction] == neighbor.ListVersion)
+        if (MergedNeighborGasCount[direction] == neighbor.GasCount)
             return;
 
-        MergedNeighborVersion[direction] = neighbor.ListVersion;
-        for (int present = 0; present < neighbor.GasCount; present++)
-            AddGas(neighbor.GasIds[present], config);
+        MergedNeighborGasCount[direction] = neighbor.GasCount;
+        MergeSortedGasIds(neighbor.GasIds.AsSpan(0, neighbor.GasCount), config);
     }
 
     /// <summary>
@@ -1300,18 +1332,17 @@ internal sealed class EulerChunkWorkspace
     /// <param name="order">One entry for each channel of <paramref name="chunk" />.</param>
     internal static void GetGasOrder(scoped in AtmosSolverChunk chunk, Span<int> order)
     {
-        for (int channel = 0; channel < order.Length; channel++)
-        {
-            int position = channel;
-            int gasId = chunk.GetColumnGasId(channel);
-            while (position > 0 && chunk.GetColumnGasId(order[position - 1]) > gasId)
-            {
-                order[position] = order[position - 1];
-                position--;
-            }
+        CopySortedGasIds(in chunk, order);
+        for (int position = 0; position < order.Length; position++)
+            order[position] = chunk.ColumnOf(order[position]);
+    }
 
-            order[position] = channel;
-        }
+    private static void CopySortedGasIds(scoped in AtmosSolverChunk chunk, Span<int> gasIds)
+    {
+        for (int column = 0; column < gasIds.Length; column++)
+            gasIds[column] = chunk.GetColumnGasId(column);
+
+        gasIds.Sort();
     }
 
     /// <summary>

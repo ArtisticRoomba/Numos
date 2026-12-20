@@ -176,6 +176,114 @@ public sealed class AtmosSolverLifecycleTests
         });
     }
 
+    [Test]
+    public void DuplicateQueuedWakes_AfterAnImmediateWake_LeaveALaterSleepRequestAlone()
+    {
+        using var world = CreateWorld(out var simulation, out var first, out _);
+        simulation.SleepChunk(first);
+        world.Solvers.Register(
+            "numos-tests/lifecycle/duplicate-wakes",
+            context =>
+            {
+                var chunk = context.Chunks(simulation)[0];
+                AtmosParallel.Run(64, new RunBody(_ => chunk.QueueWake()));
+                chunk.Wake();
+                var version = chunk.Version;
+                chunk.RequestSleep();
+                context.RunQueuedWakes();
+                Assert.That(chunk.Version, Is.EqualTo(version));
+            });
+        world.Tick();
+        Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.False);
+
+        world.Solvers.Unregister("numos-tests/lifecycle/duplicate-wakes");
+        world.Solvers.Register(
+            "numos-tests/lifecycle/queue-again",
+            context => context.Chunks(simulation)[0].QueueWake());
+        world.Tick();
+        Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.True);
+    }
+
+    [Test]
+    public void RunQueuedWakes_DrainsWritersAndTransfersInSeparatePasses()
+    {
+        using var world = CreateWorld(out var simulation, out var first, out var second);
+        var other = world.CreateSimulation(1, 1, 1);
+        var target = other.CreateAndRegisterChunk(default);
+        using var mixture = world.CreateGasMixture(2f, 300f);
+        mixture.AddGas(0, 1f, 300f);
+        ushort cell = mixture.CellRef.LocalVoxelIndex;
+        simulation.AddGasToVoxel(first, 0, 0, 1f, 300f);
+        simulation.SleepChunk(first);
+        other.SleepChunk(target);
+        world.Solvers.Register(
+            "numos-tests/lifecycle/flush-twice",
+            context =>
+            {
+                var source = context.Chunks(simulation)[0];
+                var destination = context.Chunks(other)[0];
+                var untouched = context.Chunks(simulation)[1];
+                untouched.RequestSleep();
+                var writer = source.BeginWrite([]);
+                writer.ApplyVoxel(0, [0.5f], 0d);
+                writer.Complete();
+                context.RunQueuedWakes();
+                Assert.That(source.IsAwake, Is.True);
+                Assert.That(destination.IsAwake, Is.False);
+
+                var page = context.GasMixtures[0];
+                var pageWriter = page.BeginWrite([]);
+                pageWriter.Apply(0, 1, GasRows.Interleaved([0.5f], 1, GasKey.Column), [0d]);
+                pageWriter.Complete();
+                source.RequestSleep();
+                var transfers = context.BeginTransfers();
+                var to = new AtmosTransferCell(destination, 0);
+                transfers.Move(new AtmosTransferCell(page, cell), to, 0, 0.25f);
+                transfers.Move(new AtmosTransferCell(source, 0), to, 0, 0.25f);
+                transfers.Apply();
+                Assert.That(destination.IsAwake, Is.False);
+                context.RunQueuedWakes();
+                Assert.That(destination.IsAwake, Is.True);
+                Assert.That(untouched.IsAwake, Is.True);
+            });
+
+        world.Tick();
+        Assert.That(mixture.TotalMoles, Is.EqualTo(1.25f));
+        Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.True);
+        Assert.That(simulation.GetChunkSnapshot(second).IsAwake, Is.False);
+    }
+
+    [Test]
+    public void ThrowingStage_DrainsItsWakesAndLeavesTheQueueReusable()
+    {
+        using var world = CreateWorld(out var simulation, out var first, out var second);
+        simulation.SleepChunk(first);
+        simulation.SleepChunk(second);
+        world.Solvers.Register(
+            "numos-tests/lifecycle/throw",
+            context =>
+            {
+                var chunks = context.Chunks(simulation);
+                chunks[1].QueueWake();
+                chunks[0].QueueWake();
+                throw new InvalidOperationException("Stage failed.");
+            });
+
+        Assert.That(() => world.Tick(), Throws.InvalidOperationException.With.Message.EqualTo("Stage failed."));
+        Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.True);
+        Assert.That(simulation.GetChunkSnapshot(second).IsAwake, Is.True);
+
+        world.Solvers.Unregister("numos-tests/lifecycle/throw");
+        simulation.SleepChunk(first);
+        simulation.SleepChunk(second);
+        world.Solvers.Register(
+            "numos-tests/lifecycle/retry",
+            context => context.Chunks(simulation)[1].QueueWake());
+        world.Tick();
+        Assert.That(simulation.GetChunkSnapshot(first).IsAwake, Is.False);
+        Assert.That(simulation.GetChunkSnapshot(second).IsAwake, Is.True);
+    }
+
     /// <summary>
     ///     <see cref="AtmosWorldSolverContext.RunQueuedWakes" /> runs a queue that other threads can still fill, so it
     ///     throws off the callback thread and inside a phase.

@@ -136,6 +136,28 @@ public sealed class AtmosChunkInjectionTests
         });
     }
 
+    [Test]
+    public void GasColumns_KeepInsertionOrderAsSparseIdsMoveIntoTheArray()
+    {
+        var chunk = CreateAwakeChunk(1);
+        int[] gasIds = [int.MaxValue, .. Enumerable.Range(0, 257).Reverse(), int.MinValue];
+        foreach (int gasId in gasIds)
+            chunk.GetOrCreateGasChannel(gasId);
+
+        for (int column = 0; column < gasIds.Length; column++)
+        {
+            int gasId = gasIds[column];
+            Assert.That(chunk.FindGasChannel(gasId), Is.EqualTo(column));
+            Assert.That(chunk.GetOrCreateGasChannel(gasId), Is.EqualTo(column));
+            Assert.That(chunk.ActiveGases[column].GasId, Is.EqualTo(gasId));
+        }
+
+        Assert.That(chunk.ActiveGasCount, Is.EqualTo(gasIds.Length));
+        Assert.That(chunk.FindGasChannel(257), Is.EqualTo(-1));
+        Assert.That(chunk.FindGasChannel(-1), Is.EqualTo(-1));
+        Assert.That(chunk.FindGasChannel(int.MaxValue - 1), Is.EqualTo(-1));
+    }
+
     private AtmosChunk CreateChunk(int width, int height, int depth)
     {
         var chunk = new AtmosChunk(width, height, depth);

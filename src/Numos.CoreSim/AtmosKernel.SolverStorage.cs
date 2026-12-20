@@ -100,7 +100,7 @@ internal sealed partial class AtmosKernel
     {
         lock (StateGate)
         {
-            return GetChunk(position).TryGetField(field, out array);
+            return GetChunk(position).TryGetField(field, out array, writable: false);
         }
     }
 
@@ -143,6 +143,9 @@ internal sealed partial class AtmosKernel
             Span<byte> target = field.GetOrCreateBytes(chunk).Slice(op.Start * op.ElementSize, op.Values.Length);
             op.Values.Span.CopyTo(target);
             StateBinarySink.ReverseElements(target, op.ElementSize);
+            if (field is ChunkFieldDescriptor<int> { FixedLength: 1 })
+                chunk.Activity?.FieldChanged(field.Slot, chunk.GridIndex);
+
             chunk.MarkChanged();
             if (ShouldRecord) RecordOperation(op);
         }
