@@ -1,0 +1,95 @@
+version: 1
+
+gases:
+  - name: Hydrogen
+    molarMassKgPerMol: 0.002016
+    molarHeatCapacityAtConstantVolume: 20.786156
+    liquidId: 0
+    components:
+      numos/gas/transport:
+        DiffusionCoefficient: 0.02
+        ThermalConductivity: 0.168
+      numos/gas/phase-change:
+        BoilingPoint: 20.4
+        CondensationEnabled: true
+        MolarEnthalpyOfVaporization: 904
+
+  - name: Oxygen
+    molarMassKgPerMol: 0.031998
+    molarHeatCapacityAtConstantVolume: 20.786156
+    liquidId: 0
+    components:
+      numos/gas/transport:
+        DiffusionCoefficient: 0.02
+        ThermalConductivity: 0.024
+      numos/gas/phase-change:
+        BoilingPoint: 90.2
+        CondensationEnabled: true
+        MolarEnthalpyOfVaporization: 6820
+
+  - name: Nitrogen
+    molarMassKgPerMol: 0.028014
+    molarHeatCapacityAtConstantVolume: 20.786156
+    liquidId: 1
+    components:
+      numos/gas/transport:
+        DiffusionCoefficient: 0.02
+        ThermalConductivity: 0.024
+      numos/gas/phase-change:
+        BoilingPoint: 77.34
+        CondensationEnabled: true
+        MolarEnthalpyOfVaporization: 5600
+
+  - name: Carbon Dioxide
+    molarMassKgPerMol: 0.04401
+    molarHeatCapacityAtConstantVolume: 28.2
+    liquidId: 0
+    components:
+      numos/gas/transport:
+        DiffusionCoefficient: 0.02
+        ThermalConductivity: 0.016
+      numos/gas/phase-change:
+        BoilingPoint: 194.7
+        CondensationEnabled: true
+        MolarEnthalpyOfVaporization: 9800
+
+  - name: Nitrous Oxide
+    molarMassKgPerMol: 0.044013
+    molarHeatCapacityAtConstantVolume: 30.3
+    liquidId: 0
+    components:
+      numos/gas/transport:
+        DiffusionCoefficient: 0.02
+        ThermalConductivity: 0.016
+      numos/gas/phase-change:
+        BoilingPoint: 184.71
+        CondensationEnabled: true
+        MolarEnthalpyOfVaporization: 16540
+
+  - name: Water Vapour
+    molarMassKgPerMol: 0.018015
+    molarHeatCapacityAtConstantVolume: 28
+    liquidId: 0
+    components:
+      numos/gas/transport:
+        DiffusionCoefficient: 0.02
+        ThermalConductivity: 0.0245
+      numos/gas/phase-change:
+        BoilingPoint: 373.15
+        CondensationEnabled: true
+        MolarEnthalpyOfVaporization: 40657
+
+reactions:
+  - kind: standard
+    inputs:
+      Hydrogen: 2
+      Oxygen: 1
+    outputs:
+      Water Vapour: 2
+    energyJPerMol: 483600
+    activationEnergyJPerMol: 256000
+    arrheniusFactor: 1.8e13
+    exponents:
+      Hydrogen: 1
+      Oxygen: 0.5
+    requiresIgnition: true

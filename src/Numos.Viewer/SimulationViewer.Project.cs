@@ -22,6 +22,7 @@ public partial class SimulationViewer
         int chunkHeight,
         int chunkDepth,
         bool includeDefaultGases,
+        string? catalogPath,
         string? layoutName = null,
         int tickRate = AtmosWorld.DefaultTickRate)
     {
@@ -38,7 +39,10 @@ public partial class SimulationViewer
         Send(
             session =>
             {
-                session.CreateProject(options);
+                if (catalogPath is null)
+                    session.CreateProject(options);
+                else
+                    session.CreateProject(options, GasCatalogYaml.Load(catalogPath).ApplyTo);
                 return true;
             },
             result =>

@@ -261,10 +261,9 @@ public sealed class MixtureDraftTests
     }
 
     [Test]
-    public void DefaultDraft_FillsAndIgnitesTheDefaultHydrogenFire()
+    public void DefaultDraft_FillsAndIgnitesTheConfiguredHydrogenFire()
     {
-        using var session = new WorkbenchSession();
-        session.CreateProject(new WorkbenchProjectOptions("Draft", 4, 4, 1, true, TickRate: 20));
+        using var session = CombustionFixture.CreateSession();
         var draft = new MixtureDraft();
         int hydrogen = session.GetReactions()[0].Inputs[0].GasId;
 

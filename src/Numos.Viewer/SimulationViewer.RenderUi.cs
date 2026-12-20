@@ -73,6 +73,7 @@ public partial class SimulationViewer
         RenderTimelinePanel();
         RenderMessagesPanel();
         DrawCreateProjectModal();
+        DrawCatalogImportModal();
         DrawCloseProjectModal();
         DrawLayoutResetModal();
         DrawAboutModal();
@@ -421,6 +422,16 @@ public partial class SimulationViewer
                 if (ImGuiExtensions.MenuItemWithShortcut($"{Icons.X} {Locale.GetString("close-project")}", "Ctrl+W"))
                     RequestCloseProject();
 
+                ImGui.EndDisabled();
+
+                ImGui.Separator();
+                ImGui.BeginDisabled(!_frame.HasProject || IsBusy || _outstandingCommands > 0);
+                ImGui.BeginDisabled(IsInspecting);
+                if (ImGui.MenuItem(Locale.GetString("catalog-import")))
+                    PickCatalogImport();
+                ImGui.EndDisabled();
+                if (ImGui.MenuItem(Locale.GetString("catalog-export")))
+                    ExportCatalog();
                 ImGui.EndDisabled();
 
                 ImGui.Separator();

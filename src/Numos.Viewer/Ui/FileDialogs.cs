@@ -162,22 +162,23 @@ internal static class LinuxDialogFallback
         string directory = initialDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string directoryWithSlash = Path.TrimEndingDirectorySeparator(directory) + "/";
         string savePath = Path.Combine(directory, suggestedName);
+        string patterns = string.Join(' ', extension.Split(',').Select(static value => $"*.{value}"));
 
         return (tool, mode) switch
         {
             (LinuxDialogTool.KDialog, LinuxDialogMode.Open) =>
-                ["--getopenfilename", directory, $"*.{extension}|{filterName}"],
+                ["--getopenfilename", directory, $"{patterns}|{filterName}"],
             (LinuxDialogTool.KDialog, LinuxDialogMode.Save) =>
-                ["--getsavefilename", savePath, $"*.{extension}|{filterName}"],
+                ["--getsavefilename", savePath, $"{patterns}|{filterName}"],
             (LinuxDialogTool.KDialog, LinuxDialogMode.Folder) => ["--getexistingdirectory", directory],
             (LinuxDialogTool.Zenity, LinuxDialogMode.Open) =>
-                ["--file-selection", $"--filename={directoryWithSlash}", $"--file-filter={filterName} | *.{extension}"],
+                ["--file-selection", $"--filename={directoryWithSlash}", $"--file-filter={filterName} | {patterns}"],
             // zenity 3 asks before it overwrites a file only with --confirm-overwrite. zenity 4 accepts the flag
             // and ignores it, because its save dialog always asks.
             (LinuxDialogTool.Zenity, LinuxDialogMode.Save) =>
             [
                 "--file-selection", "--save", "--confirm-overwrite", $"--filename={savePath}",
-                $"--file-filter={filterName} | *.{extension}",
+                $"--file-filter={filterName} | {patterns}",
             ],
             (LinuxDialogTool.Zenity, LinuxDialogMode.Folder) =>
                 ["--file-selection", "--directory", $"--filename={directoryWithSlash}"],

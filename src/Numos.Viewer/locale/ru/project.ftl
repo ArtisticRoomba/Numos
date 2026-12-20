@@ -6,7 +6,6 @@ chunk-dimensions-description = Каждый чанк в данном проек�
 width-project-chunk = Ширина##project-chunk
 height-project-chunk = Высота##project-chunk
 depth-project-chunk = Глубина##project-chunk
-include-oxygen-and-nitrogen = Добавить Кислород и Азот
 create-project-discard-branches = Создание этого проекта сбросит все {$branchCount} ветви в памяти.
 create-project-close-current = Создание этого проекта закроет текущий проект в памяти.
 create = Создать

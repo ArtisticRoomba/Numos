@@ -15,10 +15,10 @@ public sealed partial class WorkbenchGasComponentTests
     [Test]
     public void RejectedChange_RestoresTheComponents()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         session.ApplyConfigChange(c => c.GasRegistry.SetComponent(1, new Marker { Value = 1f }), "mark oxygen");
 
-        // The default reactions use hydrogen, so the world rejects a change that removes hydrogen.
+        // The fixture's combustion reaction uses hydrogen, so the world rejects a change that removes hydrogen.
         Assert.Throws<ConfigurationRejectedException>(() => session.ApplyConfigChange(
             c =>
             {

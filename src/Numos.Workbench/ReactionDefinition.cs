@@ -83,7 +83,9 @@ public sealed record ReactionDefinition
     public float EnergyBalance { get; init; }
 
     /// <summary>
-    ///     Whether the reaction runs only in a voxel or mixture that an ignition source lit.
+    ///     Controls whether the solver includes the reaction's energy in the flame model.
+    ///     Without an ignition source, a flame can start if the ignition reactions release net energy and the
+    ///     calculated flame speed reaches the minimum.
     /// </summary>
     public bool RequiresIgnition { get; init; }
 

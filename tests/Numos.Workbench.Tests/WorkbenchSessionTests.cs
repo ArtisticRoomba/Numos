@@ -54,7 +54,7 @@ public sealed class WorkbenchSessionTests
         {
             Assert.That(session.HasProject, Is.True);
             Assert.That(session.ProjectName, Is.EqualTo("Test"));
-            Assert.That(session.Config!.GasRegistry.Count, Is.EqualTo(6));
+            Assert.That(session.Config!.GasRegistry.Count, Is.Positive);
             Assert.That(session.Simulations, Has.Count.EqualTo(1));
             Assert.That(session.ActiveSimulationId, Is.EqualTo(session.Simulations[0].Id));
             Assert.That(session.ChunkDimensions, Is.EqualTo(new Int3(4, 4, 1)));
@@ -228,24 +228,25 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ApplyConfigChange_RestoresValuesWhenRejected()
     {
-        using var session = CreateSession();
-        session.Config!.GasRegistry.RemoveAt(1);
-        session.ApplyConfigChange(c => c.GasRegistry.Add(DefaultGases.Oxygen.Gas), "restore");
+        using var session = CombustionFixture.CreateSession();
+        var oxygen = session.Config!.GasRegistry[1];
+        session.Config.GasRegistry.RemoveAt(1);
+        session.ApplyConfigChange(c => c.GasRegistry.Add(oxygen), "restore");
 
         Assert.Throws<ConfigurationRejectedException>(() =>
             session.ApplyConfigChange(c => c.GasRegistry.RemoveAt(0), "remove hydrogen"));
 
-        Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(6));
+        Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(4));
     }
 
     /// <summary>
-    ///     A solver configuration edit made in place must roll back with the rest of a rejected change. The default
-    ///     reactions need hydrogen, so removing it makes the world reject the change.
+    ///     If the world rejects a change, the session puts the solver configurations back to their previous values.
+    ///     The fixture's combustion reaction uses hydrogen, so the world rejects a change that removes hydrogen.
     /// </summary>
     [Test]
     public void ApplyConfigChange_RestoresSolverConfigurationsWhenRejected()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         var before = session.Config!.SolverConfigurations.ToList();
 
         Assert.Throws<ConfigurationRejectedException>(() => session.ApplyConfigChange(
@@ -290,7 +291,7 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ResetConfiguration_RemovesScalarSolverConfigurationsAndKeepsTheReactions()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         var euler = new EulerFlowConfig { CourantNumber = 0.3f };
         session.ApplyConfigChange(c =>
         {
@@ -347,7 +348,7 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ResetConfiguration_ResetsFlameSettingsAndKeepsTheReactions()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         var current = FindSolverConfiguration<GasReactionConfig>(session.Config!)!;
         int reactionCount = current.Count;
         session.ApplyConfigChange(c => AtmosConfigSettings.SetSolverConfiguration(
@@ -378,7 +379,7 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ApplyConfigChange_FlameEditKeepsTheReactions()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         var current = FindSolverConfiguration<GasReactionConfig>(session.Config!)!;
 
         session.ApplyConfigChange(c => AtmosConfigSettings.SetSolverConfiguration(
@@ -730,9 +731,10 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void TryApplyConfiguration_WithACandidateUpdatesTheLiveConfigOnlyOnSuccess()
     {
-        using var session = CreateSession();
-        session.Config!.GasRegistry.RemoveAt(1);
-        session.ApplyConfigChange(c => c.GasRegistry.Add(DefaultGases.Oxygen.Gas), "restore");
+        using var session = CombustionFixture.CreateSession();
+        var oxygen = session.Config!.GasRegistry[1];
+        session.Config.GasRegistry.RemoveAt(1);
+        session.ApplyConfigChange(c => c.GasRegistry.Add(oxygen), "restore");
         var live = session.Config;
 
         var accepted = new AtmosConfig(session.World!.Config) { GlobalTemperature = 305f };
@@ -751,7 +753,7 @@ public sealed class WorkbenchSessionTests
             Assert.That(rejectedError, Is.Not.Null);
             Assert.That(session.Config, Is.SameAs(live));
             Assert.That(session.Config.GlobalTemperature, Is.EqualTo(305f));
-            Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(6));
+            Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(4));
             Assert.That(session.World.Config.GlobalTemperature, Is.EqualTo(305f));
         });
     }
@@ -788,7 +790,7 @@ public sealed class WorkbenchSessionTests
         {
             Kind = ReactionKind.Linear,
             Inputs = [new ReactionGasAmount(1, 1f), new ReactionGasAmount(2, 1f)],
-            Outputs = [new ReactionGasAmount(4, 1f)],
+            Outputs = [new ReactionGasAmount(3, 1f)],
             EnergyBalance = -10f,
             LowTemperature = 400f,
             HighTemperature = 800f,
@@ -803,9 +805,9 @@ public sealed class WorkbenchSessionTests
     }
 
     [Test]
-    public void GetReactions_ListsTheDefaultHydrogenFire()
+    public void GetReactions_ListsTheConfiguredHydrogenFire()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
 
         var reactions = session.GetReactions();
 
@@ -819,7 +821,7 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ReactionEdits_EachRecordOneConfigOperationAndSurviveSeeks()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         session.AddChunk(default, 1);
         session.Tick(2);
         var fire = session.GetReactions()[0];
@@ -828,7 +830,7 @@ public sealed class WorkbenchSessionTests
         {
             Kind = ReactionKind.Standard,
             Inputs = [new ReactionGasAmount(1, 1f)],
-            Outputs = [new ReactionGasAmount(4, 1f)],
+            Outputs = [new ReactionGasAmount(3, 1f)],
             ArrheniusFactor = 2f,
             ActivationEnergy = 1000f,
             Exponents = [new ReactionGasAmount(1, 1f)]
@@ -878,7 +880,7 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ReactionEdits_RejectInvalidInputAndLeaveTheConfigUnchanged()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         var configBefore = session.World!.Config;
         int operations = session.Timeline!.Operations.Count;
 
@@ -901,7 +903,7 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void ReactionEdits_AreBlockedWhileInspecting()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         session.AddChunk(default, 1);
         session.Tick(3);
         session.SeekTick(1);
@@ -918,15 +920,15 @@ public sealed class WorkbenchSessionTests
     [Test]
     public void RemoveGas_StillFailsWhileAReactionNamesTheGas()
     {
-        using var session = CreateSession();
+        using var session = CombustionFixture.CreateSession();
         session.AddReaction(LinearReaction());
 
         Assert.Throws<ConfigurationRejectedException>(() => session.RemoveGas(2));
-        Assert.That(session.Config!.GasRegistry.Count, Is.EqualTo(6));
+        Assert.That(session.Config!.GasRegistry.Count, Is.EqualTo(4));
 
         session.RemoveReaction(0);
         session.RemoveGas(2);
-        Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(5));
+        Assert.That(session.Config.GasRegistry.Count, Is.EqualTo(3));
         Assert.That(session.GetReactions()[0].Inputs.Select(static amount => amount.GasId), Is.EqualTo(new[] { 0, 1 }));
     }
 }

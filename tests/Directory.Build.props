@@ -74,6 +74,12 @@
         </AssemblyAttribute>
     </ItemGroup>
 
+    <ItemGroup Condition="'$(MSBuildProjectName)' == 'Numos.Workbench.Tests' or '$(MSBuildProjectName)' == 'Numos.Viewer.Tests' or '$(MSBuildProjectName)' == 'Numos.Headless.Tests'">
+        <None Include="$(MSBuildThisFileDirectory)Shared/Workbench/combustion.yaml" Link="combustion.yaml" CopyToOutputDirectory="PreserveNewest"/>
+        <Compile Include="$(MSBuildThisFileDirectory)Shared/Workbench/CombustionFixture.cs" Link="Shared/CombustionFixture.cs"/>
+        <Using Include="Numos.Tests.Workbench"/>
+    </ItemGroup>
+
     <ItemGroup Condition="'$(NumosRoslynTestSupport)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)Shared/Roslyn/*.cs" Link="Shared/Roslyn/%(Filename)%(Extension)"/>
         <Using Include="Numos.Tests.Roslyn"/>

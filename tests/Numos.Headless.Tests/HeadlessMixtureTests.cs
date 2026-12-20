@@ -8,12 +8,12 @@ public sealed class HeadlessMixtureTests
 {
     private const string Handle = "{\"slot\":0,\"generation\":1}";
 
-    private static string CreateDefaultProject(string id, int size = 1)
+    private static string CreateCombustionProject(string id, int size = 1)
     {
         return Request(
             id,
             "createProject",
-            $"\"includeDefaultGases\":true,\"chunkDimensions\":{C(size, 1, 1)}");
+            $"\"gasCatalogPath\":{JsonSerializer.Serialize(CombustionFixture.CatalogPath)},\"chunkDimensions\":{C(size, 1, 1)}");
     }
 
     private static float Float(JsonElement element)
@@ -36,7 +36,7 @@ public sealed class HeadlessMixtureTests
     public async Task Mixture_CreateFillIgniteTick_BurnsTheFuel()
     {
         var run = await RunAsync(
-            CreateDefaultProject("create"),
+            CreateCombustionProject("create"),
             Request("mixture", "createMixture", "\"volumeM3\":1,\"temperatureK\":300"),
             Request("fill", "fillMixtureFromReaction", $"\"mixture\":{Handle},\"reactionId\":0,\"extent\":10"),
             Request("before", "listMixtures"),
@@ -53,9 +53,9 @@ public sealed class HeadlessMixtureTests
             Assert.That(handle.GetProperty("generation").GetUInt32(), Is.EqualTo(1u));
             Assert.That(MolesOf(before, 0), Is.EqualTo(20f).Within(1e-3f));
             Assert.That(MolesOf(before, 1), Is.EqualTo(10f).Within(1e-3f));
-            Assert.That(MolesOf(before, 5), Is.Zero);
+            Assert.That(MolesOf(before, 3), Is.Zero);
             Assert.That(MolesOf(after, 0), Is.LessThan(1f));
-            Assert.That(MolesOf(after, 5), Is.GreaterThan(15f));
+            Assert.That(MolesOf(after, 3), Is.GreaterThan(15f));
             Assert.That(Float(after.GetProperty("temperatureK")), Is.GreaterThan(Float(before.GetProperty("temperatureK"))));
         });
     }
@@ -64,7 +64,7 @@ public sealed class HeadlessMixtureTests
     public async Task Mixture_EditCommands_ChangeTheListedValues()
     {
         var run = await RunAsync(
-            CreateDefaultProject("create"),
+            CreateCombustionProject("create"),
             Request("mixture", "createMixture", "\"volumeM3\":2"),
             Request("volume", "setMixtureVolume", $"\"mixture\":{Handle},\"volumeM3\":4"),
             Request("temperature", "setMixtureTemperature", $"\"mixture\":{Handle},\"temperatureK\":400"),
@@ -97,7 +97,7 @@ public sealed class HeadlessMixtureTests
     {
         const string dead = "{\"slot\":0,\"generation\":9}";
         var run = await RunAsync(
-            CreateDefaultProject("create"),
+            CreateCombustionProject("create"),
             Request("mixture", "createMixture", "\"volumeM3\":1"),
             Request("stale", "clearMixture", $"\"mixture\":{dead}"),
             Request("staleAdd", "addMixtureGas", $"\"mixture\":{dead},\"gasId\":0,\"moles\":1,\"temperatureK\":300"),
@@ -124,12 +124,12 @@ public sealed class HeadlessMixtureTests
     public async Task RemoveGas_WhileAMixtureIsLive_IsRejected()
     {
         var run = await RunAsync(
-            CreateDefaultProject("create"),
+            CreateCombustionProject("create"),
             Request("add", "addGas", "\"gas\":{\"name\":\"Extra\",\"molarHeatCapacityAtConstantVolume\":20}"),
             Request("mixture", "createMixture", "\"volumeM3\":1"),
-            Request("blocked", "removeGas", "\"gasId\":6"),
+            Request("blocked", "removeGas", "\"gasId\":4"),
             Request("release", "releaseMixture", $"\"mixture\":{Handle}"),
-            Request("allowed", "removeGas", "\"gasId\":6"));
+            Request("allowed", "removeGas", "\"gasId\":4"));
 
         Assert.Multiple(() =>
         {
@@ -139,9 +139,9 @@ public sealed class HeadlessMixtureTests
     }
 
     [Test]
-    public async Task ListReactions_DefaultProject_ReportsTheHydrogenFire()
+    public async Task ListReactions_CombustionProject_ReportsTheHydrogenFire()
     {
-        var run = await RunAsync(CreateDefaultProject("create"), Request("reactions", "listReactions"));
+        var run = await RunAsync(CreateCombustionProject("create"), Request("reactions", "listReactions"));
 
         var reaction = run.Result("reactions").GetProperty("reactions")[0];
         Assert.Multiple(() =>
@@ -150,7 +150,7 @@ public sealed class HeadlessMixtureTests
             Assert.That(reaction.GetProperty("kind").GetString(), Is.EqualTo("standard"));
             Assert.That(reaction.GetProperty("requiresIgnition").GetBoolean(), Is.True);
             Assert.That(reaction.GetProperty("inputs").GetArrayLength(), Is.EqualTo(2));
-            Assert.That(reaction.GetProperty("outputs")[0].GetProperty("gasId").GetInt32(), Is.EqualTo(5));
+            Assert.That(reaction.GetProperty("outputs")[0].GetProperty("gasId").GetInt32(), Is.EqualTo(3));
             Assert.That(reaction.GetProperty("exponents").GetArrayLength(), Is.EqualTo(2));
             Assert.That(reaction.TryGetProperty("lowTemperatureK", out _), Is.False);
         });
@@ -171,7 +171,7 @@ public sealed class HeadlessMixtureTests
             "\"exponents\":[{\"gasId\":1,\"exponent\":1}]";
 
         var run = await RunAsync(
-            CreateDefaultProject("create"),
+            CreateCombustionProject("create"),
             Request("addLinear", "addReaction", $"\"reaction\":{{{linear}}}"),
             Request("list", "listReactions"),
             Request("set", "setReaction", $"\"reactionId\":0,\"reaction\":{{{standard}}}"),
@@ -218,13 +218,13 @@ public sealed class HeadlessMixtureTests
     public async Task IgniteVoxel_LightsFuelInAChunk()
     {
         var run = await RunAsync(
-            CreateDefaultProject("create", 2),
+            CreateCombustionProject("create", 2),
             Request("add", "addChunk", $"\"position\":{Coordinate0},\"classification\":1"),
             Request("h2", "injectGas", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"gasId\":0,\"moles\":20,\"temperatureK\":300"),
             Request("o2", "injectGas", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"gasId\":1,\"moles\":10,\"temperatureK\":300"),
             Request("ignite", "igniteVoxel", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"temperatureK\":1500,\"volumeM3\":0.01"),
             Request("tick", "tick", "\"seconds\":1"),
-            Request("sample", "sampleVoxels", $"\"points\":[{C(0, 0, 0)}],\"fields\":[\"moles:0\",\"moles:5\"]"),
+            Request("sample", "sampleVoxels", $"\"points\":[{C(0, 0, 0)}],\"fields\":[\"moles:0\",\"moles:3\"]"),
             Request("missingVolume", "igniteVoxel", $"\"position\":{Coordinate0},\"voxel\":{C(0, 0, 0)},\"temperatureK\":1500"));
 
         var values = run.Result("sample").GetProperty("samples").GetProperty("values")[0];

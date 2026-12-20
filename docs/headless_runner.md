@@ -201,13 +201,24 @@ second and velocity is in metres per second.
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
 | `hello`         | None                                                                                                                                      | Returns the protocol number, the host name and version (with the commit), and the CoreSim version.                                      |
 | `getLog`        | optional `afterSequence`, `maxEntries`, `minLevel`                                                                                        | Returns session log entries.                                                                                                            |
-| `createProject` | `name`, `chunkDimensions`, `includeDefaultGases` (default `false`), `config`, `solverConfig`, `gases`, `layout`, `tickRate` (default 960) | Replaces the open project with an empty one at tick zero.                                                                               |
+| `createProject` | `name`, `chunkDimensions`, `includeDefaultGases` (default `false`), `config`, `solverConfig`, `gases`, `gasCatalogPath`, `layout`, `tickRate` (default 960) | Replaces the open project with an empty one at tick zero. |
+| `importGasCatalog` | `path` | Replaces the gases and reactions in the open project. The runner returns the absolute file path in `result.path`. |
+| `exportGasCatalog` | `path`, optional `overwrite` (default `false`) | Writes the gases and reactions to a YAML file. The runner returns the absolute file path in `result.path`. |
 | `listLayouts`   | None                                                                                                                                      | Returns `layouts`, the names in the layout catalog in ordinal order, and `defaultLayout`, the name a new project gets without `layout`. |
 | `closeProject`  | None                                                                                                                                      | Closes the project.                                                                                                                     |
 | `exit`          | None                                                                                                                                      | Closes the project, responds, and stops reading input. In socket mode it stops the server.                                              |
 
 `createProject` builds the new project first. The old project stays open if a value fails its checks or Numos cannot
 build the new world.
+
+To load a [gas catalog](gas_catalog.md) at project creation, set `gasCatalogPath`. Omit `gases`. Leave
+`includeDefaultGases` false. The runner loads the catalog before it applies `config` and `solverConfig`.
+
+Run `importGasCatalog` at the live head of the timeline. If a chunk or mixture uses a gas, the new registry must
+keep its name at its current ID. A successful change records one configuration operation.
+
+`exportGasCatalog` exports the definitions at the current timeline position. Set `overwrite` to `true` to replace
+an existing file.
 
 `layout` names the `AtmosSolverLayoutCatalog` layout that fills the stage list. The match is ordinal. Without it the
 project gets the catalog default, `"euler"` unless the host set a different one. A name that the catalog does not hold

@@ -139,7 +139,10 @@ internal sealed partial class HeadlessOperations
         Add("getLog", ["afterSequence", "maxEntries", "minLevel"], static (o, r) => o.GetLog(r));
         Add(
             "createProject",
-            ["name", "chunkDimensions", "includeDefaultGases", "config", "solverConfig", "gases", "layout", "tickRate"],
+            [
+                "name", "chunkDimensions", "includeDefaultGases", "gasCatalogPath", "config", "solverConfig",
+                "gases", "layout", "tickRate"
+            ],
             static (o, r) => o.CreateProject(r));
 
         Add("listLayouts", [], static (_, _) => ListLayouts());
@@ -148,6 +151,8 @@ internal sealed partial class HeadlessOperations
         Add("exit", [], static (o, _) => o.Exit());
 
         // These operations must have an open project.
+        AddProject("importGasCatalog", ["path"], static (o, r) => o.ImportGasCatalog(r));
+        AddProject("exportGasCatalog", ["path", "overwrite"], static (o, r) => o.ExportGasCatalog(r));
         AddProject("addSimulation", ["chunkDimensions", "name", "activate"], static (o, r) => o.AddSimulation(r));
         AddProject("removeSimulation", ["simulation"], static (o, r) => o.RemoveSimulation(r));
         AddProject("selectSimulation", ["simulation"], static (o, r) => o.SelectSimulation(r));
@@ -418,6 +423,16 @@ internal sealed partial class HeadlessOperations
             ParseLayout(request),
             ParseTickRate(request.TickRate) ?? AtmosWorld.DefaultTickRate);
 
+        GasCatalog? catalog = null;
+        if (request.GasCatalogPath is { } path)
+        {
+            if (request.IncludeDefaultGases == true || request.Gases != null)
+                throw new HeadlessRequestException(
+                    "invalidRequest", "gasCatalogPath conflicts with includeDefaultGases:true or gases.");
+
+            catalog = GasCatalogYaml.Load(RequirePath(path, "gasCatalogPath"));
+        }
+
         var edits = ReadConfigEdits(request);
         var gases = new List<(GasProperties Gas, GasComponentEntry[] Components)>();
         foreach (var gas in request.Gases ?? [])
@@ -434,6 +449,7 @@ internal sealed partial class HeadlessOperations
             options,
             config =>
             {
+                catalog?.ApplyTo(config);
                 AtmosConfigEditor.Apply(config, edits);
                 foreach ((GasProperties properties, GasComponentEntry[] components) in gases)
                 {
@@ -445,6 +461,21 @@ internal sealed partial class HeadlessOperations
             });
 
         return new CommandExecution();
+    }
+
+    private CommandExecution ImportGasCatalog(HeadlessRequest request)
+    {
+        string path = Path.GetFullPath(RequirePath(request));
+        _session.ReplaceGasCatalog(GasCatalogYaml.Load(path));
+        return Result(new CommandResult { Path = path });
+    }
+
+    private CommandExecution ExportGasCatalog(HeadlessRequest request)
+    {
+        string path = Path.GetFullPath(RequirePath(request));
+        var config = new AtmosConfig(_session.World!.Config);
+        GasCatalogYaml.Save(path, GasCatalog.FromConfig(config), request.Overwrite ?? false);
+        return Result(new CommandResult { Path = path });
     }
 
     private static int? ParseTickRate(int? value)

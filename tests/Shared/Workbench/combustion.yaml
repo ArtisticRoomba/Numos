@@ -1,0 +1,15 @@
+version: 1
+gases:
+  - {name: Hydrogen, molarHeatCapacityAtConstantVolume: 20.4, molarMassKgPerMol: 0.002}
+  - {name: Oxygen, molarHeatCapacityAtConstantVolume: 21, molarMassKgPerMol: 0.032}
+  - {name: Inert, molarHeatCapacityAtConstantVolume: 20, molarMassKgPerMol: 0.028}
+  - {name: Water Vapour, molarHeatCapacityAtConstantVolume: 25, molarMassKgPerMol: 0.018}
+reactions:
+  - kind: standard
+    inputs: {Hydrogen: 2, Oxygen: 1}
+    outputs: {Water Vapour: 2}
+    exponents: {Hydrogen: 1, Oxygen: 0.5}
+    energyJPerMol: 483600
+    requiresIgnition: true
+    arrheniusFactor: 1.8e13
+    activationEnergyJPerMol: 256000

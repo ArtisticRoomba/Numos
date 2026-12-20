@@ -405,7 +405,7 @@ public static class NumosToolDefaults
                     .ThenBy(static factor => factor.HighFactor)
                     .ThenBy(static factor => factor.LowStrict)
                     .ThenBy(static factor => factor.HighStrict)
-                    .ToArray()
+                    .ToList().AsReadOnly()
             };
         }
 
@@ -480,22 +480,28 @@ public static class NumosToolDefaults
         }
 
         var current = config.SolverConfigurations.OfType<GasReactionConfig>().SingleOrDefault() ?? GasReactionConfig.Default;
-        AtmosConfigSettings.SetSolverConfiguration(config, new GasReactionConfig(linear, standard)
+        var replacement = new GasReactionConfig(linear, standard)
         {
             FlameSpeedScale = current.FlameSpeedScale,
             MinimumFlameSpeed = current.MinimumFlameSpeed,
             IgnitionTransferEnabled = current.IgnitionTransferEnabled,
             TransferSeedFraction = current.TransferSeedFraction,
             DefaultThermalConductivity = current.DefaultThermalConductivity
-        });
+        };
+        // The order of the solver configurations contributes to the state hash.
+        int index = config.SolverConfigurations.IndexOf(current);
+        if (index < 0)
+            config.SolverConfigurations.Add(replacement);
+        else
+            config.SolverConfigurations[index] = replacement;
     }
 
-    private static ReactionGasAmount[] ToAmounts(IEnumerable<KeyValuePair<GasProperties, float>> entries, GasRegistry registry)
+    private static IReadOnlyList<ReactionGasAmount> ToAmounts(IEnumerable<KeyValuePair<GasProperties, float>> entries, GasRegistry registry)
     {
         return entries
             .Select(entry => new ReactionGasAmount(registry.GasIdToIndex(entry.Key.Name), entry.Value))
             .OrderBy(static amount => amount.GasId)
-            .ToArray();
+            .ToList().AsReadOnly();
     }
 
     private static Dictionary<GasProperties, float> ToDictionary(IReadOnlyList<ReactionGasAmount> amounts, GasRegistry registry)

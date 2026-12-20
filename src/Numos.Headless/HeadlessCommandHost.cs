@@ -223,7 +223,7 @@ internal sealed class HeadlessCommandHost : IDisposable
                 return Failure(request, "ioError", exception.Message, lineNumber, exception.GetType().Name);
             }
             catch (Exception exception) when (
-                exception is ArgumentException or InvalidOperationException or KeyNotFoundException or OverflowException)
+                exception is ArgumentException or InvalidOperationException or KeyNotFoundException or OverflowException or FormatException)
             {
                 return Failure(
                     request,

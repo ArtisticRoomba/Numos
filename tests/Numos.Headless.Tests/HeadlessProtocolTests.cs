@@ -155,7 +155,7 @@ public sealed class HeadlessProtocolTests
         "setVoxelTemperature",
         "igniteVoxel", "createMixture", "releaseMixture", "clearMixture", "listMixtures", "setMixtureVolume",
         "setMixtureTemperature", "addMixtureGas", "setMixtureGas", "fillMixtureFromReaction", "igniteMixture",
-        "listReactions", "addReaction", "setReaction", "removeReaction",
+        "listReactions", "addReaction", "setReaction", "removeReaction", "importGasCatalog", "exportGasCatalog",
         "setChunkField", "injectGas", "clearVoxelGas", "editRegion", "sampleVoxels", "exportField", "renderSlice",
         "addGas", "removeGas", "updateGas", "listGases", "updateConfig", "getConfig", "describeConfig", "resetSolverConfig",
         "listSolvers", "setSolverEnabled", "setSolverInterval", "resetSolvers", "setSolverLayout",

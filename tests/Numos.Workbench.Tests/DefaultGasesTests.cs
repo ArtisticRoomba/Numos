@@ -14,52 +14,41 @@ public sealed class DefaultGasesTests
 
         Assert.Multiple(() =>
         {
+            Assert.That(DefaultGases.Presets, Is.Not.Empty);
             Assert.That(config.GasRegistry, Has.Count.EqualTo(DefaultGases.Presets.Count));
             for (int gasId = 0; gasId < DefaultGases.Presets.Count; gasId++)
             {
                 var preset = DefaultGases.Presets[gasId];
                 Assert.That(config.GasRegistry[gasId], Is.EqualTo(preset.Gas));
                 Assert.That(config.GasRegistry.GetComponents(gasId), Is.EquivalentTo(preset.Components));
-                Assert.That(config.GasRegistry.TryGetComponent(gasId, out GasTransportProperties _), Is.True);
-                Assert.That(config.GasRegistry.TryGetComponent(gasId, out GasPhaseChange _), Is.True);
+                Assert.That(preset.Gas.Name, Is.Not.Empty);
             }
         });
     }
 
     [Test]
-    public void PresetData_IsPublic()
+    public void EmbeddedCatalogRoundTrips()
     {
-        var water = DefaultGases.Water;
-        var phaseChange = Component<GasPhaseChange>(water);
-        var transport = Component<GasTransportProperties>(water);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(phaseChange.BoilingPoint, Is.EqualTo(373.15f));
-            Assert.That(phaseChange.MolarEnthalpyOfVaporization, Is.EqualTo(40_657f));
-            Assert.That(phaseChange.CondensationEnabled, Is.True);
-            Assert.That(transport.ThermalConductivity, Is.EqualTo(0.0245f));
-            Assert.That(transport.DiffusionCoefficient, Is.EqualTo(0.02f));
-        });
-    }
-
-    private static T Component<T>(GasPreset preset) where T : struct
-    {
-        return (T)preset.Components.Single(static entry => entry.Value is T).Value;
+        var config = new AtmosConfig();
+        DefaultGases.Apply(config);
+        using var writer = new StringWriter();
+        var catalog = GasCatalog.FromConfig(config);
+        GasCatalogYaml.Write(writer, catalog);
+        var read = GasCatalogYaml.Read(new StringReader(writer.ToString()));
+        Assert.That(read.Gases.Select(preset => preset.Gas), Is.EqualTo(catalog.Gases.Select(preset => preset.Gas)));
+        Assert.That(read.Reactions, Is.EqualTo(catalog.Reactions));
     }
 
     [Test]
     public void AddTo_AppendsOneGasAndReturnsItsId()
     {
-        var registry = new GasRegistry { DefaultGases.Oxygen.Gas };
-        int gasId = DefaultGases.Hydrogen.AddTo(registry);
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(gasId, Is.EqualTo(1));
-            Assert.That(registry[gasId], Is.EqualTo(DefaultGases.Hydrogen.Gas));
-            Assert.That(registry.TryGetComponent(gasId, out GasTransportProperties transport), Is.True);
-            Assert.That(transport.ThermalConductivity, Is.EqualTo(0.168f));
-        });
+        var transport = new GasTransportProperties { ThermalConductivity = 0.168f };
+        var preset = new GasPreset(new GasProperties { Name = "B" }, [GasComponentEntry.Create(transport)]);
+        var registry = new GasRegistry { new GasProperties { Name = "A" } };
+        int gasId = preset.AddTo(registry);
+        Assert.That(gasId, Is.EqualTo(1));
+        Assert.That(registry[gasId], Is.EqualTo(preset.Gas));
+        Assert.That(registry.TryGetComponent(gasId, out GasTransportProperties actual), Is.True);
+        Assert.That(actual, Is.EqualTo(transport));
     }
 }

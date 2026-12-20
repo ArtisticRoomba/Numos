@@ -21,7 +21,8 @@ public partial class SimulationViewer
 
     private float _ignitionTemperature = 2000f;
     private float _ignitionVolume = 1e-3f;
-    private bool _includeDefaultGasesDraft = true;
+    private int _gasSourceDraft;
+    private string _gasCatalogPath = string.Empty;
 
     private int _injectionGasId;
     private float _injectionMoles = 1f;
@@ -80,7 +81,8 @@ public partial class SimulationViewer
         _projectChunkWidthDraft = dimensions.X > 0 ? dimensions.X : AtmosChunkConstants.DefaultWidth;
         _projectChunkHeightDraft = dimensions.Y > 0 ? dimensions.Y : AtmosChunkConstants.DefaultHeight;
         _projectChunkDepthDraft = dimensions.Z > 0 ? dimensions.Z : 1;
-        _includeDefaultGasesDraft = true;
+        _gasSourceDraft = 0;
+        _gasCatalogPath = string.Empty;
         _projectLayoutDraft = AtmosSolverLayoutCatalog.Default?.Name;
         _newProjectTickRateDraft = _frame.HasProject ? _frame.TickRate : AtmosWorld.DefaultTickRate;
         _createProjectError = null;
@@ -109,7 +111,10 @@ public partial class SimulationViewer
             new Vector2(0.5f, 0.5f));
 
         ImGui.SetNextWindowSize(new Vector2(520, 0), ImGuiCond.Appearing);
-        using var modal = ImGuiExtensions.BeginPopupModal(Locale.GetString("create-simulation"), ref _createProjectModalOpen);
+        string title = Locale.GetString("create-simulation");
+        using var modal = _createProjectPending
+            ? ImGuiExtensions.BeginPopupModal(title)
+            : ImGuiExtensions.BeginPopupModal(title, ref _createProjectModalOpen);
         if (!modal.IsVisible)
             return;
 
@@ -121,6 +126,7 @@ public partial class SimulationViewer
             return;
         }
 
+        ImGui.BeginDisabled(_createProjectPending);
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
 
@@ -143,7 +149,15 @@ public partial class SimulationViewer
         ImGuiExtensions.QuestionTooltip(Locale.GetString("new-project-tick-rate-description"));
 
         ImGui.Separator();
-        ImGui.Checkbox(Locale.GetString("include-oxygen-and-nitrogen"), ref _includeDefaultGasesDraft);
+        string[] sources = [Locale.GetString("catalog-built-in"), Locale.GetString("catalog-empty"), Locale.GetString("catalog-yaml")];
+        ImGui.Combo(Locale.GetString("catalog-source"), ref _gasSourceDraft, sources, sources.Length);
+        if (_gasSourceDraft == 2)
+        {
+            ImGui.InputText(Locale.GetString("replay-file-path-label"), ref _gasCatalogPath, 4096);
+            ImGui.SameLine();
+            if (ImGui.Button(Locale.GetString("common-browse")) && PickCatalogPath(false) is { } path)
+                _gasCatalogPath = path;
+        }
 
         if (_frame.HasProject)
         {
@@ -159,13 +173,13 @@ public partial class SimulationViewer
         if (!string.IsNullOrWhiteSpace(_createProjectError))
         {
             ImGui.Spacing();
-            ImGuiExtensions.TextColoredUnformatted(ViewerTheme.Error, _createProjectError);
+            ImGuiExtensions.Feedback(_createProjectError, true);
         }
 
         ImGui.Spacing();
 
         // The host creates the project. The modal stays open until it answers, so a rejected option can be fixed.
-        ImGui.BeginDisabled(_createProjectPending || IsBusy);
+        ImGui.BeginDisabled(IsBusy || (_gasSourceDraft == 2 && string.IsNullOrWhiteSpace(_gasCatalogPath)));
         if (ImGui.Button(Locale.GetString("create"), new Vector2(120, 0)))
         {
             if (TimelineTiming.DescribeTickRateError(_newProjectTickRateDraft) is { } tickRateError)
@@ -180,7 +194,8 @@ public partial class SimulationViewer
                     _projectChunkWidthDraft,
                     _projectChunkHeightDraft,
                     _projectChunkDepthDraft,
-                    _includeDefaultGasesDraft,
+                    _gasSourceDraft == 0,
+                    _gasSourceDraft == 2 ? _gasCatalogPath : null,
                     _projectLayoutDraft,
                     _newProjectTickRateDraft);
             }
@@ -194,6 +209,7 @@ public partial class SimulationViewer
             _createProjectModalOpen = false;
             ImGui.CloseCurrentPopup();
         }
+        ImGui.EndDisabled();
     }
 
     /// <summary>

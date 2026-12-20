@@ -8,7 +8,7 @@ public sealed class WorkbenchMixtureTests
 {
     private const int Hydrogen = 0;
     private const int Oxygen = 1;
-    private const int Water = 5;
+    private const int Water = 3;
 
     private string _directory = null!;
 
@@ -27,8 +27,7 @@ public sealed class WorkbenchMixtureTests
 
     private static WorkbenchSession CreateSession()
     {
-        var session = new WorkbenchSession();
-        session.CreateProject(new WorkbenchProjectOptions("Test", 4, 4, 1, true, TickRate: 20));
+        var session = CombustionFixture.CreateSession();
         session.AddChunk(default, 1);
         return session;
     }

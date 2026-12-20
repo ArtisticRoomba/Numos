@@ -16,6 +16,17 @@ public sealed class FileDialogsTests
     }
 
     [Test]
+    public void YamlFiltersIncludeBothExtensions()
+    {
+        foreach (var tool in new[] { LinuxDialogTool.KDialog, LinuxDialogTool.Zenity })
+        foreach (var mode in new[] { LinuxDialogMode.Open, LinuxDialogMode.Save })
+        {
+            var arguments = LinuxDialogFallback.BuildArguments(tool, mode, Directory, "YAML", "yaml,yml", "gases.yaml");
+            Assert.That(arguments.Last(), Does.Contain("*.yaml *.yml"));
+        }
+    }
+
+    [Test]
     public void KDialog_Open()
     {
         Assert.That(

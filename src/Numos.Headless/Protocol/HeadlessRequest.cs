@@ -22,6 +22,8 @@ internal sealed class HeadlessRequest
     public string? Name { get; init; }
     public Coordinate? ChunkDimensions { get; init; }
     public bool? IncludeDefaultGases { get; init; }
+
+    public string? GasCatalogPath { get; init; }
     public bool? Activate { get; init; }
 
     /// <summary>

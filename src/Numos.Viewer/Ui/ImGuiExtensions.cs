@@ -78,6 +78,14 @@ internal static class ImGuiExtensions
         return new PopupScope(ImGui.BeginPopupModal(popupId, ref isOpen, flags));
     }
 
+    /// <summary>
+    ///     Returns a scope for an open modal popup with no close button in its title bar.
+    /// </summary>
+    public static PopupScope BeginPopupModal(string popupId)
+    {
+        return new PopupScope(ImGui.BeginPopupModal(popupId, DefaultModalFlags));
+    }
+
     public static void OpenPopupWhenRequested(string popupId, ref bool isRequested)
     {
         if (!isRequested)

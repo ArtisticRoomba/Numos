@@ -797,6 +797,8 @@ components behind. `.numos` files carry the components, and loading one needs th
 
 ### Gas reactions and ignition
 
+To load reaction definitions and their gases from YAML, see [gas catalogs](gas_catalog.md).
+
 The `gas-reactions` stage lives in `Numos.Solvers`, with its configuration types in `Numos.Solvers.GasReactions`. Add a
 `GasReactionConfig` of `LinearGasReaction` and `StandardGasReaction` definitions to `AtmosConfig.SolverConfigurations`.
 A reaction created with `requiresIgnition: true` also burns inside a flame, at the flame temperature, when that is

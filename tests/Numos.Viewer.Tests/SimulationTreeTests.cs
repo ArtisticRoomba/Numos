@@ -89,6 +89,37 @@ public sealed class SimulationTreeTests
         return tree.GetChildren(parent).Select(static node => node.Id).ToArray();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CatalogReplacement_ClearsSelectionAfterFrameReusesId(bool selectReaction)
+    {
+        Run(session => session.ReplaceGasCatalog(CombustionFixture.Read()));
+        using var document = new ProjectDocument();
+        document.Tree.Refresh(NextFrame(), Culture);
+        var selected = selectReaction ? TreeNodeId.ForReaction(0) : TreeNodeId.ForGas(0);
+        document.Selection.Select(selected, document.Tree);
+
+        var catalog = GasCatalogYaml.Read(new StringReader("""
+            version: 1
+            gases: [{name: Fuel}, {name: Product}]
+            reactions:
+              - kind: standard
+                inputs: {Fuel: 1}
+                outputs: {Product: 1}
+                arrheniusFactor: 1
+            """));
+        Run(session => session.ReplaceGasCatalog(catalog));
+        var frame = NextFrame();
+        document.SyncReactionDefinitions(frame.Reactions, frame.Gases);
+        document.Tree.Refresh(frame, Culture);
+        document.Selection.Reconcile(document.Tree, false);
+        Assert.That(document.Selection.Current, Is.EqualTo(selected));
+
+        document.ResetCatalogDrafts();
+
+        Assert.That(document.Selection.Current, Is.EqualTo(selectReaction ? TreeNodeId.Reactions : TreeNodeId.Gases));
+    }
+
     [Test]
     public void NewProject_HasTheDiagramShape()
     {

@@ -46,7 +46,7 @@ internal sealed class ProjectDocument : IDisposable
     /// </summary>
     public readonly Dictionary<string, string> ConfigTextDrafts = new(StringComparer.Ordinal);
 
-    public readonly GasDraft Gas = new();
+    public GasDraft Gas { get; private set; } = new();
     public readonly NewSimulationDraft NewSimulation = new();
 
     /// <summary>
@@ -149,6 +149,27 @@ internal sealed class ProjectDocument : IDisposable
 
         ReactionApplyPending = true;
         return true;
+    }
+
+    internal void ResetCatalogDrafts()
+    {
+        ConfigDraft.Reset();
+        Gas = new GasDraft();
+        Reaction = new ReactionDraft();
+        NewReaction.Reset();
+        _reactionDrafts.Clear();
+        PendingReactionAction = null;
+        PendingReactionResult = null;
+        RequestReactionConfirmation = false;
+        ReactionApplyPending = false;
+        TestReaction = null;
+        Mixture.GasId = 0;
+        Mixture.FillReactionId = 0;
+        ReactionFeedback = NewReactionFeedback = GasRegistryFeedback = NewGasFeedback = null;
+        if (Selection.Current?.Kind == TreeNodeKind.Gas)
+            Selection.Select(TreeNodeId.Gases, Tree);
+        else if (Selection.Current?.Kind == TreeNodeKind.Reaction)
+            Selection.Select(TreeNodeId.Reactions, Tree);
     }
 
     public int? FinishReactionEdit(long revision, IReadOnlyList<ReactionDefinition> reactions, int? branchId = null)
