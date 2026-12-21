@@ -37,7 +37,7 @@ public sealed class EulerRestAndDrainTests
     {
         var config = SimTestHelpers.CreateEulerConfig();
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 6, 5, 4, out var chunk);
-        FillRoom(simulation, chunk, 6, 5, 4, SimTestHelpers.MolesFor(config, Pressure, Temperature));
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Pressure, Temperature), Temperature);
         var before = simulation.GetChunkSnapshot(chunk);
 
         for (int tick = 0; tick < 10; tick++)
@@ -83,7 +83,7 @@ public sealed class EulerRestAndDrainTests
         var config = SimTestHelpers.CreateEulerConfig();
         config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.25f, SleepEpsilon = 3.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 4, 4, out var chunk);
-        FillRoom(simulation, chunk, 4, 4, 4, SimTestHelpers.MolesFor(config, Pressure, Temperature));
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Pressure, Temperature), Temperature);
 
         for (int tick = 0; tick < 5; tick++)
         {
@@ -194,16 +194,6 @@ public sealed class EulerRestAndDrainTests
             Assert.That(flow.SubstepCapEngaged, Is.False);
             Assert.That(flow.Substeps, Is.LessThanOrEqualTo(2 * airSubsteps), $"substeps on tick {tick + 1}");
         }
-    }
-
-    private static void FillRoom(
-        AtmosSimulation simulation, AtmosChunkHandle chunk,
-        int width, int height, int depth, float moles)
-    {
-        for (int z = 0; z < depth; z++)
-        for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++)
-            simulation.AddGasToVoxel(chunk, x, y, z, SimTestHelpers.EulerAirGasName, moles, Temperature);
     }
 
     private static void AssertFinite(AtmosChunkSnapshot snapshot)

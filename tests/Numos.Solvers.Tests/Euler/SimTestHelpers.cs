@@ -74,6 +74,29 @@ internal static class SimTestHelpers
         return x + y * width + z * width * height;
     }
 
+    internal static void FillRoom(
+        AtmosSimulation simulation, AtmosChunkHandle chunk, float moles, float temperature, string gas = EulerAirGasName)
+    {
+        var dimensions = simulation.ChunkDimensions;
+        for (int z = 0; z < dimensions.Z; z++)
+        for (int y = 0; y < dimensions.Y; y++)
+        for (int x = 0; x < dimensions.X; x++)
+            simulation.AddGasToVoxel(chunk, x, y, z, gas, moles, temperature);
+    }
+
+    internal static double GasMoles(AtmosSimulation simulation, int gasId, params AtmosChunkHandle[] chunks)
+    {
+        double total = 0d;
+        foreach (var chunk in chunks)
+        {
+            var snapshot = simulation.GetChunkSnapshot(chunk);
+            for (int index = 0; index < snapshot.Temperature.Length; index++)
+                total += Moles(snapshot, gasId, index);
+        }
+
+        return total;
+    }
+
     internal static float Moles(AtmosChunkSnapshot snapshot, int gasId, int index)
     {
         return SimMetrics.Moles(snapshot, gasId, index);

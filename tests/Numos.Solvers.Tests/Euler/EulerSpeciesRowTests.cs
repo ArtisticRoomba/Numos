@@ -169,11 +169,11 @@ public sealed class EulerSpeciesRowTests
         // A third chunk the left one never touches: its gas must not leak into anyone's channel list.
         var bystander = SimTestHelpers.CreateOpenChunk(simulation, 3 * Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        Fill(simulation, left, size, $"Gas{LeftGas}", moles);
-        Fill(simulation, right, size, $"Gas{RightGas}", moles);
-        Fill(simulation, bystander, size, "Gas7", moles);
-        double initialLeftGas = TotalMoles(simulation, LeftGas, left, right);
-        double initialRightGas = TotalMoles(simulation, RightGas, left, right);
+        SimTestHelpers.FillRoom(simulation, left, moles, Temperature, $"Gas{LeftGas}");
+        SimTestHelpers.FillRoom(simulation, right, moles, Temperature, $"Gas{RightGas}");
+        SimTestHelpers.FillRoom(simulation, bystander, moles, Temperature, "Gas7");
+        double initialLeftGas = SimTestHelpers.GasMoles(simulation, LeftGas, left, right);
+        double initialRightGas = SimTestHelpers.GasMoles(simulation, RightGas, left, right);
 
         for (int tick = 0; tick < 10; tick++)
             simulation.Tick();
@@ -200,8 +200,8 @@ public sealed class EulerSpeciesRowTests
                 }
             }
 
-            Assert.That(TotalMoles(simulation, LeftGas, left, right), Is.EqualTo(initialLeftGas).Within(1e-4).Percent);
-            Assert.That(TotalMoles(simulation, RightGas, left, right), Is.EqualTo(initialRightGas).Within(1e-4).Percent);
+            Assert.That(SimTestHelpers.GasMoles(simulation, LeftGas, left, right), Is.EqualTo(initialLeftGas).Within(1e-4).Percent);
+            Assert.That(SimTestHelpers.GasMoles(simulation, RightGas, left, right), Is.EqualTo(initialRightGas).Within(1e-4).Percent);
         });
     }
 
@@ -226,7 +226,7 @@ public sealed class EulerSpeciesRowTests
         // middle chunk, whose sweep then reads the first chunk's rows with it. That chunk's table only ever grew
         // to the registry size.
         AddExtraChannel(simulation, third, strayGasId, strayMoles);
-        double initialStray = TotalMoles(simulation, strayGasId, first, second, third);
+        double initialStray = SimTestHelpers.GasMoles(simulation, strayGasId, first, second, third);
 
         Assert.That(
             () =>
@@ -238,12 +238,12 @@ public sealed class EulerSpeciesRowTests
 
         var secondSnapshot = simulation.GetChunkSnapshot(second);
         TestContext.Out.WriteLine(
-            $"stray gas: {initialStray:E6} -> {TotalMoles(simulation, strayGasId, first, second, third):E6}; " +
-            $"second chunk holds {TotalMoles(simulation, strayGasId, second):E3}; {simulation.GetLastFlowDiagnostics()}");
+            $"stray gas: {initialStray:E6} -> {SimTestHelpers.GasMoles(simulation, strayGasId, first, second, third):E6}; " +
+            $"second chunk holds {SimTestHelpers.GasMoles(simulation, strayGasId, second):E3}; {simulation.GetLastFlowDiagnostics()}");
 
         Assert.Multiple(() =>
         {
-            Assert.That(TotalMoles(simulation, strayGasId, first, second, third), Is.EqualTo(initialStray).Within(1e-4).Percent);
+            Assert.That(SimTestHelpers.GasMoles(simulation, strayGasId, first, second, third), Is.EqualTo(initialStray).Within(1e-4).Percent);
             Assert.That(secondSnapshot.Gases.Select(gas => gas.GasId), Does.Contain(strayGasId), "the stray gas crossed the face");
         });
     }
@@ -311,26 +311,5 @@ public sealed class EulerSpeciesRowTests
 
         config.SolverConfigurations.Add(new EulerFlowConfig { MaxSubstepsPerSecond = 0 });
         return config;
-    }
-
-    private static void Fill(AtmosSimulation simulation, AtmosChunkHandle chunk, int size, string gas, float moles)
-    {
-        for (int z = 0; z < size; z++)
-        for (int y = 0; y < size; y++)
-        for (int x = 0; x < size; x++)
-            simulation.AddGasToVoxel(chunk, x, y, z, gas, moles, Temperature);
-    }
-
-    private static double TotalMoles(AtmosSimulation simulation, int gasId, params AtmosChunkHandle[] chunks)
-    {
-        double total = 0d;
-        foreach (var chunk in chunks)
-        {
-            var snapshot = simulation.GetChunkSnapshot(chunk);
-            for (int index = 0; index < snapshot.Temperature.Length; index++)
-                total += SimTestHelpers.Moles(snapshot, gasId, index);
-        }
-
-        return total;
     }
 }

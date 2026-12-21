@@ -98,10 +98,10 @@ public sealed class EulerDiffusionTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, 2, 2, out var left);
         var right = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(simulation, left, width, 2, 2, SimTestHelpers.EulerAirGasName, moles);
-        FillRoom(simulation, right, width, 2, 2, SimTestHelpers.EulerUnitGasName, moles);
-        double initialAir = TotalMoles(simulation, SimTestHelpers.EulerAirGasId, left, right);
-        double initialUnit = TotalMoles(simulation, SimTestHelpers.EulerUnitGasId, left, right);
+        SimTestHelpers.FillRoom(simulation, left, moles, Temperature, SimTestHelpers.EulerAirGasName);
+        SimTestHelpers.FillRoom(simulation, right, moles, Temperature, SimTestHelpers.EulerUnitGasName);
+        double initialAir = SimTestHelpers.GasMoles(simulation, SimTestHelpers.EulerAirGasId, left, right);
+        double initialUnit = SimTestHelpers.GasMoles(simulation, SimTestHelpers.EulerUnitGasId, left, right);
 
         for (int tick = 0; tick < 20; tick++)
             simulation.Tick();
@@ -128,12 +128,12 @@ public sealed class EulerDiffusionTests
                 "air crossed into the right chunk");
 
             Assert.That(
-                TotalMoles(simulation, SimTestHelpers.EulerAirGasId, left, right),
+                SimTestHelpers.GasMoles(simulation, SimTestHelpers.EulerAirGasId, left, right),
                 Is.EqualTo(initialAir).Within(1e-4).Percent,
                 "air");
 
             Assert.That(
-                TotalMoles(simulation, SimTestHelpers.EulerUnitGasId, left, right),
+                SimTestHelpers.GasMoles(simulation, SimTestHelpers.EulerUnitGasId, left, right),
                 Is.EqualTo(initialUnit).Within(1e-4).Percent,
                 "unit");
 
@@ -163,10 +163,10 @@ public sealed class EulerDiffusionTests
         using var mirrored = SimTestHelpers.CreateEulerSimulation(config, width, 1, 1, out var mirroredLeft);
         var mirroredRight = SimTestHelpers.CreateOpenChunk(mirrored, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(forward, forwardLeft, width, 1, 1, SimTestHelpers.EulerAirGasName, moles);
-        FillRoom(forward, forwardRight, width, 1, 1, SimTestHelpers.EulerUnitGasName, moles);
-        FillRoom(mirrored, mirroredLeft, width, 1, 1, SimTestHelpers.EulerUnitGasName, moles);
-        FillRoom(mirrored, mirroredRight, width, 1, 1, SimTestHelpers.EulerAirGasName, moles);
+        SimTestHelpers.FillRoom(forward, forwardLeft, moles, Temperature, SimTestHelpers.EulerAirGasName);
+        SimTestHelpers.FillRoom(forward, forwardRight, moles, Temperature, SimTestHelpers.EulerUnitGasName);
+        SimTestHelpers.FillRoom(mirrored, mirroredLeft, moles, Temperature, SimTestHelpers.EulerUnitGasName);
+        SimTestHelpers.FillRoom(mirrored, mirroredRight, moles, Temperature, SimTestHelpers.EulerAirGasName);
 
         forward.Tick();
         mirrored.Tick();
@@ -313,28 +313,5 @@ public sealed class EulerDiffusionTests
                 moles,
                 Temperature);
         }
-    }
-
-    private static void FillRoom(
-        AtmosSimulation simulation, AtmosChunkHandle chunk,
-        int width, int height, int depth, string gas, float moles)
-    {
-        for (int z = 0; z < depth; z++)
-        for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++)
-            simulation.AddGasToVoxel(chunk, x, y, z, gas, moles, Temperature);
-    }
-
-    private static double TotalMoles(AtmosSimulation simulation, int gasId, params AtmosChunkHandle[] chunks)
-    {
-        double total = 0d;
-        foreach (var chunk in chunks)
-        {
-            var snapshot = simulation.GetChunkSnapshot(chunk);
-            for (int index = 0; index < snapshot.Temperature.Length; index++)
-                total += SimTestHelpers.Moles(snapshot, gasId, index);
-        }
-
-        return total;
     }
 }

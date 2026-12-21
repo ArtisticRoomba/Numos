@@ -37,7 +37,7 @@ public sealed class EulerGasVolumeTests
         var config = SimTestHelpers.CreateEulerConfig();
         config.WithGasTransport(t => new(t) { SleepDelay = 0.25f, SleepEpsilon = 3.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Size, Size, Size, out var chunk);
-        Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         ushort voxel = Index(1, 2, 1);
         simulation.SetVoxelGasVolume(chunk, voxel, 0.5f, GasVolumeMode.Delete);
 
@@ -71,7 +71,7 @@ public sealed class EulerGasVolumeTests
     {
         var config = SimTestHelpers.CreateEulerConfig();
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 16, 1, 1, out var chunk);
-        Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), 16, 1, 1);
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         simulation.ChangeVoxelGasVolume(chunk, 8, 0, 0, -0.5f, GasVolumeMode.Compress);
 
         AtmosChunkSnapshot squeezed = simulation.GetChunkSnapshot(chunk);
@@ -108,7 +108,7 @@ public sealed class EulerGasVolumeTests
         int interval = simulation.World.Solvers.Steps.Single(static step => step.Name == NumosStages.EulerFlow).Interval;
         Assert.That(interval, Is.GreaterThan(3), "the default schedule at 960 Hz");
 
-        Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         ushort voxel = Index(2, 1, 1);
         EulerSetup.SetMomentum(simulation, chunk, voxel, 0.25f, -0.125f, 0.5f);
         simulation.Tick();
@@ -213,7 +213,7 @@ public sealed class EulerGasVolumeTests
     {
         var config = CreateTwinCoefficientConfig(out float gasVolume);
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Size, Size, Size, out var chunk);
-        Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         simulation.Tick();
         Assert.That(EulerFlowSolver.LastSkippedCount, Is.EqualTo(1), "the uniform chunk is skipped");
 
@@ -238,8 +238,8 @@ public sealed class EulerGasVolumeTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Size, Size, Size, out var left);
         var right = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        Fill(simulation, left, moles);
-        Fill(simulation, right, moles);
+        SimTestHelpers.FillRoom(simulation, left, moles, Temperature);
+        SimTestHelpers.FillRoom(simulation, right, moles, Temperature);
         simulation.Tick();
         Assert.That(EulerFlowSolver.LastSkippedCount, Is.EqualTo(2), "the uniform chunks are skipped");
 
@@ -267,8 +267,8 @@ public sealed class EulerGasVolumeTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, Size, Size, Size, out var source);
         var target = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        Fill(simulation, source, moles);
-        Fill(simulation, target, moles);
+        SimTestHelpers.FillRoom(simulation, source, moles, Temperature);
+        SimTestHelpers.FillRoom(simulation, target, moles, Temperature);
         simulation.ChangeVoxelGasVolume(source, Size - 1, 1, 1, -0.5f, GasVolumeMode.Compress);
         if (neighbourAsleep)
         {
@@ -359,7 +359,7 @@ public sealed class EulerGasVolumeTests
         const float share = 0.75f;
         var config = SimTestHelpers.CreateEulerConfig();
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, height, depth, out var chunk, tickRate: 960);
-        Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), width, height, depth);
+        SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         int[] rows = [1, 2];
         foreach (int y in rows)
             simulation.ChangeVoxelGasVolume(chunk, 2, y, 1, -share, GasVolumeMode.Delete);
@@ -473,7 +473,7 @@ public sealed class EulerGasVolumeTests
         {
             var config = SimTestHelpers.CreateEulerConfig();
             using var simulation = SimTestHelpers.CreateEulerSimulation(config, 16, 4, 2, out var chunk);
-            Fill(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), 16, 4, 2);
+            SimTestHelpers.FillRoom(simulation, chunk, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
             simulation.ChangeVoxelGasVolume(chunk, 5, 1, 0, -0.5f, GasVolumeMode.Compress);
             simulation.SetVoxelGasVolume(chunk, 11, 2, 1, 0.3f, GasVolumeMode.Delete);
             simulation.SetVoxelGasVolume(chunk, 2, 3, 1, 0.7f, GasVolumeMode.Compress);
@@ -497,20 +497,6 @@ public sealed class EulerGasVolumeTests
             simulation.AddGasToVoxel(chunk, x, 0, 0, SimTestHelpers.EulerAirGasName, x < 4 ? 2f * low : low, Temperature);
 
         return simulation;
-    }
-
-    private static void Fill(AtmosSimulation simulation, AtmosChunkHandle chunk, float moles)
-    {
-        Fill(simulation, chunk, moles, Size, Size, Size);
-    }
-
-    private static void Fill(
-        AtmosSimulation simulation, AtmosChunkHandle chunk, float moles, int width, int height, int depth)
-    {
-        for (int z = 0; z < depth; z++)
-        for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++)
-            simulation.AddGasToVoxel(chunk, x, y, z, SimTestHelpers.EulerAirGasName, moles, Temperature);
     }
 
     private static ushort Index(int x, int y, int z)

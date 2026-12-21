@@ -126,8 +126,8 @@ public sealed class EulerCrossChunkTests
         var config = SimTestHelpers.CreateEulerConfig();
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 4, 4, out var source);
         var target = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
-        FillRoom(simulation, source, 4, 4, 4, SimTestHelpers.MolesFor(config, 2f * Atmosphere, Temperature));
-        FillRoom(simulation, target, 4, 4, 4, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, source, SimTestHelpers.MolesFor(config, 2f * Atmosphere, Temperature), Temperature);
+        SimTestHelpers.FillRoom(simulation, target, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         simulation.SleepChunk(target);
         Assert.That(simulation.GetChunkSnapshot(target).IsAwake, Is.False);
         double initialMoles = TotalMoles(simulation, source, target);
@@ -182,7 +182,7 @@ public sealed class EulerCrossChunkTests
                     chunks[index] = SimTestHelpers.CreateOpenChunk(simulation, new Int3(index * direction, 0, 0));
 
                 float pressure = (2 - index % 2) * Atmosphere;
-                FillRoom(simulation, chunks[index], width, 1, 1, SimTestHelpers.MolesFor(config, pressure, Temperature));
+                SimTestHelpers.FillRoom(simulation, chunks[index], SimTestHelpers.MolesFor(config, pressure, Temperature), Temperature);
                 if (index > 0)
                     simulation.SleepChunk(chunks[index]);
             }
@@ -206,8 +206,8 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 4, 4, out var active);
         var sleeping = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(simulation, active, 4, 4, 4, moles);
-        FillRoom(simulation, sleeping, 4, 4, 4, moles);
+        SimTestHelpers.FillRoom(simulation, active, moles, Temperature);
+        SimTestHelpers.FillRoom(simulation, sleeping, moles, Temperature);
         simulation.SleepChunk(sleeping);
         ulong sleepingBefore = Digest(simulation.GetChunkSnapshot(sleeping));
         ulong activeBefore = Digest(simulation.GetChunkSnapshot(active));
@@ -234,8 +234,8 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, 1, 1, out var source);
         var target = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(simulation, source, width, 1, 1, moles);
-        FillRoom(simulation, target, width, 1, 1, moles);
+        SimTestHelpers.FillRoom(simulation, source, moles, Temperature);
+        SimTestHelpers.FillRoom(simulation, target, moles, Temperature);
         // A pulse in the two cells furthest from the face. The face cells match the neighbour exactly.
         simulation.AddGasToVoxel(source, 0, 0, 0, SimTestHelpers.EulerAirGasName, 0.5f * moles, Temperature);
         simulation.AddGasToVoxel(source, 1, 0, 0, SimTestHelpers.EulerAirGasName, 0.5f * moles, Temperature);
@@ -268,8 +268,8 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, 1, 1, out var source);
         var target = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(simulation, source, width, 1, 1, moles);
-        FillRoom(simulation, target, width, 1, 1, moles);
+        SimTestHelpers.FillRoom(simulation, source, moles, Temperature);
+        SimTestHelpers.FillRoom(simulation, target, moles, Temperature);
         simulation.SleepChunk(target);
 
         simulation.Tick();
@@ -287,8 +287,8 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, width, width, out var active);
         var sleeping = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         float moles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(simulation, active, width, width, width, moles);
-        FillRoom(simulation, sleeping, width, width, width, moles);
+        SimTestHelpers.FillRoom(simulation, active, moles, Temperature);
+        SimTestHelpers.FillRoom(simulation, sleeping, moles, Temperature);
         float mass = moles * SimTestHelpers.EulerAirMolarMass;
         EulerSetup.SetMomentum(simulation, active, width - 1, 1, 1, mass * speed, 0f, 0f);
         simulation.SleepChunk(sleeping);
@@ -305,9 +305,9 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 1, 1, out var first);
         var second = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         var third = SimTestHelpers.CreateOpenChunk(simulation, 2 * Int3.PosX);
-        FillRoom(simulation, first, 4, 1, 1, SimTestHelpers.MolesFor(config, 3f * Atmosphere, Temperature));
-        FillRoom(simulation, second, 4, 1, 1, SimTestHelpers.MolesFor(config, 2f * Atmosphere, Temperature));
-        FillRoom(simulation, third, 4, 1, 1, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, first, SimTestHelpers.MolesFor(config, 3f * Atmosphere, Temperature), Temperature);
+        SimTestHelpers.FillRoom(simulation, second, SimTestHelpers.MolesFor(config, 2f * Atmosphere, Temperature), Temperature);
+        SimTestHelpers.FillRoom(simulation, third, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         simulation.SleepChunk(second);
         simulation.SleepChunk(third);
         double thirdMoles = SimTestHelpers.TotalMoles(simulation.GetChunkSnapshot(third));
@@ -337,8 +337,8 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, width, height, depth, out var source);
         var target = SimTestHelpers.CreateOpenChunk(simulation, new Int3(offsetX, offsetY, offsetZ));
         float targetMoles = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
-        FillRoom(simulation, source, width, height, depth, SimTestHelpers.MolesFor(config, 2f * Atmosphere, Temperature));
-        FillRoom(simulation, target, width, height, depth, targetMoles);
+        SimTestHelpers.FillRoom(simulation, source, SimTestHelpers.MolesFor(config, 2f * Atmosphere, Temperature), Temperature);
+        SimTestHelpers.FillRoom(simulation, target, targetMoles, Temperature);
         double initialMoles = TotalMoles(simulation, source, target);
 
         simulation.Tick();
@@ -359,7 +359,7 @@ public sealed class EulerCrossChunkTests
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 1, 1, out var first);
         var second = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
         var third = SimTestHelpers.CreateOpenChunk(simulation, 2 * Int3.PosX);
-        FillRoom(simulation, first, 4, 1, 1, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, first, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
         simulation.SleepChunk(second);
         simulation.SleepChunk(third);
         double initialMoles = TotalMoles(simulation, first, second, third);
@@ -404,18 +404,18 @@ public sealed class EulerCrossChunkTests
             single.AddGasToVoxel(tube, width + x, 0, 0, SimTestHelpers.EulerAirGasName, low, Temperature);
         }
 
-        double initialTrace = TotalMoles(split, SimTestHelpers.EulerUnitGasId, left, right);
+        double initialTrace = SimTestHelpers.GasMoles(split, SimTestHelpers.EulerUnitGasId, left, right);
         for (int tick = 0; tick < 20; tick++)
         {
             split.Tick();
             single.Tick();
         }
 
-        double splitTrace = TotalMoles(split, SimTestHelpers.EulerUnitGasId, left, right);
-        double singleTrace = TotalMoles(single, SimTestHelpers.EulerUnitGasId, tube);
+        double splitTrace = SimTestHelpers.GasMoles(split, SimTestHelpers.EulerUnitGasId, left, right);
+        double singleTrace = SimTestHelpers.GasMoles(single, SimTestHelpers.EulerUnitGasId, tube);
         TestContext.Out.WriteLine(
             $"trace gas: initial {initialTrace:E7}, split {splitTrace:E7}, single {singleTrace:E7}; " +
-            $"right chunk holds {TotalMoles(split, SimTestHelpers.EulerUnitGasId, right):E3}");
+            $"right chunk holds {SimTestHelpers.GasMoles(split, SimTestHelpers.EulerUnitGasId, right):E3}");
 
         Assert.Multiple(() =>
         {
@@ -432,8 +432,8 @@ public sealed class EulerCrossChunkTests
         config.WithGasTransport(t => new GasTransportConfig(t) { SleepDelay = 0.1f, SleepEpsilon = 3.5f });
         using var simulation = SimTestHelpers.CreateEulerSimulation(config, 4, 1, 1, out var left);
         var right = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
-        FillRoom(simulation, left, 4, 1, 1, SimTestHelpers.MolesFor(config, 1.5f * Atmosphere, Temperature));
-        FillRoom(simulation, right, 4, 1, 1, SimTestHelpers.MolesFor(config, Atmosphere, Temperature));
+        SimTestHelpers.FillRoom(simulation, left, SimTestHelpers.MolesFor(config, 1.5f * Atmosphere, Temperature), Temperature);
+        SimTestHelpers.FillRoom(simulation, right, SimTestHelpers.MolesFor(config, Atmosphere, Temperature), Temperature);
 
         float sleepEpsilon = config.CreateSnapshot().GetGasTransport().SleepEpsilon;
         int asleepAt = -1;
@@ -503,29 +503,6 @@ public sealed class EulerCrossChunkTests
                 high ? LeftDensity : RightDensity,
                 high ? leftTemperature : rightTemperature);
         }
-    }
-
-    private static void FillRoom(
-        AtmosSimulation simulation, AtmosChunkHandle chunk,
-        int width, int height, int depth, float moles)
-    {
-        for (int z = 0; z < depth; z++)
-        for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++)
-            simulation.AddGasToVoxel(chunk, x, y, z, SimTestHelpers.EulerAirGasName, moles, Temperature);
-    }
-
-    private static double TotalMoles(AtmosSimulation simulation, int gasId, params AtmosChunkHandle[] chunks)
-    {
-        double total = 0d;
-        foreach (var chunk in chunks)
-        {
-            var snapshot = simulation.GetChunkSnapshot(chunk);
-            for (int index = 0; index < snapshot.Temperature.Length; index++)
-                total += SimTestHelpers.Moles(snapshot, gasId, index);
-        }
-
-        return total;
     }
 
     private static double TotalMoles(AtmosSimulation simulation, params AtmosChunkHandle[] chunks)
