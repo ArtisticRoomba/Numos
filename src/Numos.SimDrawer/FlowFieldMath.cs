@@ -29,6 +29,7 @@ public static class FlowFieldMath
     /// </summary>
     /// <param name="config">The configuration that supplies the voxel volume.</param>
     /// <returns>The cube root of the voxel volume, the edge length of a cubic voxel.</returns>
+    [return: Quantity("length")]
     public static Metre GetVoxelEdge(AtmosConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -45,6 +46,7 @@ public static class FlowFieldMath
     ///     The density <c>sum(n_k * M_k) / V</c>. Gases with a non-finite or negative amount do not count. The result is
     ///     zero for a voxel with no gas.
     /// </returns>
+    [return: Quantity("density")]
     public static KilogramPerCubicMetre GetDensity(GasSnapshot[] gases, int localIndex, AtmosConfig config)
     {
         CubicMetre volume = config.GetVoxelVolume();
@@ -64,6 +66,7 @@ public static class FlowFieldMath
     ///     <see cref="GetDensity(GasSnapshot[], int, AtmosConfig)" /> does. A solid voxel has gas volume 0 and no gas, so
     ///     it gets NaN.
     /// </returns>
+    [return: Quantity("density")]
     public static KilogramPerCubicMetre GetDensity(in AtmosChunkSnapshot snapshot, int localIndex, AtmosConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -138,7 +141,7 @@ public static class FlowFieldMath
     public static void ComputeGradientMagnitude(
         [ElementQuantity("density")] ReadOnlySpan<float> padded,
         Int3 interior,
-        Metre edge,
+        [Quantity("length")] Metre edge,
         [ElementQuantity("densityGradient")] Span<float> destination)
     {
         if (interior.X <= 0 || interior.Y <= 0 || interior.Z <= 0)
@@ -231,7 +234,7 @@ public static class FlowFieldMath
     public static float Schlieren(
         [Quantity("densityGradient")] KilogramPerQuarticMetre gradient,
         [Quantity("densityGradient")] KilogramPerQuarticMetre reference,
-        Scalar steepness)
+        [Quantity("dimensionless")] Scalar steepness)
     {
         if (float.IsNaN(gradient))
             return float.NaN;

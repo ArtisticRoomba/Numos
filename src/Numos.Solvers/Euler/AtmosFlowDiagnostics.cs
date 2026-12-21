@@ -66,14 +66,14 @@ namespace Numos.Solvers.Euler;
 /// </remarks>
 public readonly record struct AtmosFlowDiagnostics(
     int Substeps,
-    [property: Quantity("seconds64")] Second64 SimulatedSeconds,
+    [Quantity("seconds64")] [property: Quantity("seconds64")] Second64 SimulatedSeconds,
     bool SubstepCapEngaged,
-    [property: Quantity("dimensionless")] Scalar MaxCourantNumber,
-    [property: Quantity("velocity")] MetrePerSecond MaxSignalSpeed,
+    [Quantity("dimensionless")] [property: Quantity("dimensionless")] Scalar MaxCourantNumber,
+    [Quantity("velocity")] [property: Quantity("velocity")] MetrePerSecond MaxSignalSpeed,
     int ClampedVelocityCount,
     int NegativeInternalEnergyCount,
     int NegativeMolesCount,
     int NonFiniteCellCount,
-    [property: Quantity("dimensionless")] Scalar SoundSpeedReduction = 1f,
+    [Quantity("dimensionless")] [property: Quantity("dimensionless")] Scalar SoundSpeedReduction = 1f,
     int FlowGroups = 0,
     int SlowedChunks = 0);

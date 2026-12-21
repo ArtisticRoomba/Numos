@@ -167,6 +167,7 @@ public partial class AtmosConfig
     /// <summary>
     ///     Ideal-gas pressure coefficient <c>R/V</c> for one voxel, in pascals per mole-kelvin (Pa/(mol·K)).
     /// </summary>
+    [Quantity("pressurePerMoleKelvin")]
     public PascalPerMoleKelvin PressurePerMoleKelvin =>
         AtmosPhysicalConstants.MolarGasConstant / GetVoxelVolume();
 
@@ -188,7 +189,8 @@ public partial class AtmosConfig
     ///     <paramref name="storedTemperature" /> when it is finite and positive; otherwise
     ///     <see cref="DefaultTemperatureFallback" />.
     /// </returns>
-    public Kelvin GetValidatedTemp(Kelvin storedTemperature)
+    [return: Quantity("temperature")]
+    public Kelvin GetValidatedTemp([Quantity("temperature")] Kelvin storedTemperature)
     {
         return AtmosConfigSnapshot.ValidateTemperature(storedTemperature, DefaultTemperatureFallback);
     }
@@ -196,6 +198,7 @@ public partial class AtmosConfig
     /// <summary>
     ///     Returns <see cref="VoxelVolume" />, or the default of <c>1 m³</c> when it is non-finite or nonpositive.
     /// </summary>
+    [return: Quantity("volume")]
     public CubicMetre GetVoxelVolume()
     {
         return FloatMath.IsFinitePositive(VoxelVolume)
@@ -253,6 +256,7 @@ public partial class AtmosConfig
     ///     The gas's configured value when it is finite and positive; otherwise
     ///     <see cref="DefaultMolarHeatCapacityAtConstantVolume" />, or the ideal-diatomic value if that is invalid too.
     /// </returns>
+    [return: Quantity("molarHeatCapacity")]
     public JoulePerMoleKelvin GetMolarHeatCapacityAtConstantVolume(int gasId)
     {
         JoulePerMoleKelvin fallback = FloatMath.IsFinitePositive(DefaultMolarHeatCapacityAtConstantVolume)
@@ -277,6 +281,7 @@ public partial class AtmosConfig
     ///     The gas's configured value when it is finite and positive.
     ///     Otherwise <see cref="ReferenceMolarMass" />, or dry air if that is invalid too.
     /// </returns>
+    [return: Quantity("molarMass")]
     public KilogramPerMole GetMolarMass(int gasId)
     {
         if ((uint)gasId < (uint)GasRegistry.Count)

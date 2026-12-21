@@ -1,3 +1,4 @@
+using Magnitudo;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Maths;
 
@@ -177,7 +178,7 @@ public sealed record SetVoxelPermeabilityOperation(Int3 Position, ushort LocalVo
 public sealed record SetVoxelOccupiedVolumeOperation(
     Int3 Position,
     ushort LocalVoxelIndex,
-    CubicMetre HostOccupiedVolume,
+    [Quantity("volume")] [property: Quantity("volume")] CubicMetre HostOccupiedVolume,
     GasVolumeMode Mode)
     : AtmosOperation
 {
@@ -207,7 +208,7 @@ public sealed record MoveVoxelOccupiedVolumeOperation(
     ushort FromVoxel,
     Int3 ToPosition,
     ushort ToVoxel,
-    CubicMetre Volume) : AtmosOperation
+    [Quantity("volume")] [property: Quantity("volume")] CubicMetre Volume) : AtmosOperation
 {
     /// <inheritdoc />
     public override AtmosOperationCode Code => AtmosOperationCode.MoveVoxelOccupiedVolume;
@@ -221,7 +222,10 @@ public sealed record MoveVoxelOccupiedVolumeOperation(
 /// <param name="Position">Target chunk-grid address.</param>
 /// <param name="LocalVoxelIndex">Canonical flat local voxel index.</param>
 /// <param name="Temperature">Raw kelvins, preserved without eager normalization.</param>
-public sealed record SetVoxelTemperatureOperation(Int3 Position, ushort LocalVoxelIndex, Kelvin Temperature) : AtmosOperation
+public sealed record SetVoxelTemperatureOperation(
+    Int3 Position,
+    ushort LocalVoxelIndex,
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin Temperature) : AtmosOperation
 {
     /// <inheritdoc />
     public override AtmosOperationCode Code => AtmosOperationCode.SetVoxelTemperature;
@@ -237,7 +241,12 @@ public sealed record SetVoxelTemperatureOperation(Int3 Position, ushort LocalVox
 /// <param name="GasId">Nonnegative simulation gas ID.</param>
 /// <param name="Moles">Positive finite amount to add, in moles.</param>
 /// <param name="Temperature">Nonnegative finite incoming temperature, in kelvins.</param>
-public sealed record AddGasToVoxelOperation(Int3 Position, ushort LocalVoxelIndex, int GasId, Mole Moles, Kelvin Temperature)
+public sealed record AddGasToVoxelOperation(
+    Int3 Position,
+    ushort LocalVoxelIndex,
+    int GasId,
+    [Quantity("amount")] [property: Quantity("amount")] Mole Moles,
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin Temperature)
     : AtmosOperation
 {
     /// <inheritdoc />
@@ -254,7 +263,12 @@ public sealed record AddGasToVoxelOperation(Int3 Position, ushort LocalVoxelInde
 /// <param name="GasId">Nonnegative simulation gas ID.</param>
 /// <param name="Moles">Positive finite amount to add, in moles.</param>
 /// <param name="Temperature">Nonnegative finite temperature of the incoming gas, in kelvins.</param>
-public sealed record VentGasToVoxelOperation(Int3 Position, ushort LocalVoxelIndex, int GasId, Mole Moles, Kelvin Temperature)
+public sealed record VentGasToVoxelOperation(
+    Int3 Position,
+    ushort LocalVoxelIndex,
+    int GasId,
+    [Quantity("amount")] [property: Quantity("amount")] Mole Moles,
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin Temperature)
     : AtmosOperation
 {
     /// <inheritdoc />
@@ -379,8 +393,8 @@ public sealed record EditVoxelBoxOperation(
     VoxelClassification Classification,
     VoxelFaces BlockedFaces,
     float Permeability,
-    Kelvin VoxelTemperature,
-    Kelvin GasTemperature,
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin VoxelTemperature,
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin GasTemperature,
     IReadOnlyList<AtmosGasAmount> Gases,
     GasDisplacement Displacement = GasDisplacement.Delete) : AtmosOperation
 {
@@ -510,16 +524,19 @@ public sealed record SetVoxelMixtureOperation : AtmosOperation
     /// <summary>
     ///     Gets the exact resulting temperature, in kelvins.
     /// </summary>
+    [Quantity("temperature")]
     public Kelvin Temperature { get; }
 
     /// <summary>
     ///     Gets the exact resulting cached pressure, in pascals.
     /// </summary>
+    [Quantity("pressure")]
     public Pascal Pressure { get; }
 
     /// <summary>
     ///     Gets the exact resulting cached heat capacity, in joules per kelvin.
     /// </summary>
+    [Quantity("heatCapacity")]
     public JoulePerKelvin HeatCapacity { get; }
 
     /// <summary>
@@ -535,7 +552,9 @@ public sealed record SetVoxelMixtureOperation : AtmosOperation
 /// </summary>
 /// <param name="GasId">Nonnegative simulation gas ID.</param>
 /// <param name="Moles">Stored amount in moles, including zero for retained channels.</param>
-public readonly record struct AtmosGasAmount(int GasId, Mole Moles);
+public readonly record struct AtmosGasAmount(
+    int GasId,
+    [Quantity("amount")] [property: Quantity("amount")] Mole Moles);
 
 /// <summary>
 ///     One voxel of a simulation: its chunk's grid position and its flat local index.

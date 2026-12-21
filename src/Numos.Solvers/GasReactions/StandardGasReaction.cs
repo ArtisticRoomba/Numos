@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using Magnitudo;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
+using static Numos.CoreSim.UnitConversions;
 
 namespace Numos.Solvers.GasReactions;
 
@@ -59,12 +60,14 @@ public readonly partial record struct StandardGasReaction
     ///     Moles of each reactant consumed per reaction.
     /// </summary>
     [NumosSerialize]
+    [ElementQuantity("amount")]
     public FrozenDictionary<GasProperties, Mole> Input { get; }
 
     /// <summary>
     ///     Moles of each product produced per reaction.
     /// </summary>
     [NumosSerialize]
+    [ElementQuantity("amount")]
     public FrozenDictionary<GasProperties, Mole> Output { get; }
 
     /// <summary>
@@ -75,6 +78,7 @@ public readonly partial record struct StandardGasReaction
     ///     per mole of oxygen consumed.
     /// </remarks>
     [NumosSerialize]
+    [Quantity("molarEnergy")]
     public JoulePerMole EnergyBalance { get; }
 
     /// <summary>
@@ -90,6 +94,7 @@ public readonly partial record struct StandardGasReaction
     ///     <see cref="UnitConversions.FromKilojoulePerMole" />.
     /// </summary>
     [NumosSerialize]
+    [Quantity("molarEnergy")]
     public JoulePerMole ActivationEnergy { get; }
 
     /// <summary>
@@ -179,7 +184,7 @@ public readonly partial record struct StandardGasReaction
     internal static ConcentrationPerSecond64 ApplyExponent(
         ConcentrationPerSecond64 speed, MolePerCubicMetre64 concentration, float exponent)
     {
-        double value = Math.Pow(concentration, exponent);
+        double value = Math.Pow(concentration / Units.MolePerCubicMetre64, exponent);
         if (double.IsNaN(value) || value <= 0 || double.IsPositiveInfinity(value) && concentration <= 0)
             return 0;
 

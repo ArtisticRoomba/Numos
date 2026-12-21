@@ -725,7 +725,9 @@ Two operation families follow the same recipe:
 2. Add the operation record deriving from `AtmosOperation` or `AtmosWorldOperation`, with two overrides:
 
    ```csharp
-   public sealed record VentChunkOperation(Int3 Position, Kelvin Temperature) : AtmosOperation
+   public sealed record VentChunkOperation(
+       Int3 Position,
+       [Quantity("temperature")] [property: Quantity("temperature")] Kelvin Temperature) : AtmosOperation
    {
        public override AtmosOperationCode Code => AtmosOperationCode.VentChunk;
 

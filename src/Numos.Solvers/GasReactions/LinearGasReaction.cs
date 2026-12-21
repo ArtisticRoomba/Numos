@@ -95,30 +95,35 @@ public readonly partial record struct LinearGasReaction
     ///     per mole of oxygen consumed.
     /// </remarks>
     [NumosSerialize]
+    [Quantity("molarEnergy")]
     public JoulePerMole EnergyBalance { get; }
 
     /// <summary>
     ///     Temperature of the rate line's lower point, in kelvins (K).
     /// </summary>
     [NumosSerialize]
+    [Quantity("temperature")]
     public Kelvin LowTemperatureBound { get; }
 
     /// <summary>
     ///     Temperature of the rate line's upper point, in kelvins (K).
     /// </summary>
     [NumosSerialize]
+    [Quantity("temperature")]
     public Kelvin HighTemperatureBound { get; }
 
     /// <summary>
     ///     Rate at <see cref="LowTemperatureBound" />, in mol/(m³·s).
     /// </summary>
     [NumosSerialize]
+    [Quantity("concentrationPerSecond")]
     public ConcentrationPerSecond LowTempSpeed { get; }
 
     /// <summary>
     ///     Rate at <see cref="HighTemperatureBound" />, in mol/(m³·s).
     /// </summary>
     [NumosSerialize]
+    [Quantity("concentrationPerSecond")]
     public ConcentrationPerSecond HighTempSpeed { get; }
 
     private Kelvin BoundaryRange { get; }

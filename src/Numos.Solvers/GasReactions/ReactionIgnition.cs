@@ -1,3 +1,4 @@
+using Magnitudo;
 using Numos.API;
 using Numos.CoreSim.State;
 
@@ -26,12 +27,14 @@ public partial struct ReactionIgnition
     ///     The fraction of the voxel's gas in the flame, from 0 to 1. A value of zero shows that there is no flame.
     /// </summary>
     [NumosSerialize]
+    [Quantity("dimensionless")]
     public Scalar Percent;
 
     /// <summary>
     ///     The temperature of the burning fraction, in kelvins. It is zero when <see cref="Percent" /> is zero.
     /// </summary>
     [NumosSerialize]
+    [Quantity("temperature")]
     public Kelvin IgnitedVolumeTemperature;
 
     /// <summary>
@@ -39,6 +42,7 @@ public partial struct ReactionIgnition
     ///     source.
     /// </summary>
     [NumosSerialize]
+    [Quantity("temperature")]
     public Kelvin SourceTemperature;
 
     /// <summary>
@@ -46,5 +50,6 @@ public partial struct ReactionIgnition
     ///     to get the source fraction, with a maximum of 1. A source can only increase the flame fraction.
     /// </summary>
     [NumosSerialize]
+    [Quantity("volume")]
     public CubicMetre SourceVolume;
 }

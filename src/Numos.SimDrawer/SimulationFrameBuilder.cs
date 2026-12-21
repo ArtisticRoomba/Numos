@@ -1010,11 +1010,11 @@ public sealed class SimulationFrameBuilder
                 ? GetGasSummary(snapshot.Gases, localIndex)
                 : (0f, -1);
 
-            float temperature = snapshot.Temperature.Length == voxelCount
+            Kelvin temperature = snapshot.Temperature.Length == voxelCount
                 ? snapshot.Temperature[index]
                 : float.NaN;
 
-            float pressure = snapshot.TotalPressure.Length == voxelCount
+            Pascal pressure = snapshot.TotalPressure.Length == voxelCount
                 ? snapshot.TotalPressure[index]
                 : float.NaN;
 
@@ -1028,7 +1028,7 @@ public sealed class SimulationFrameBuilder
                 : VoxelFaces.None;
 
             float permeability = includePermeability ? snapshot.Permeability[index] : float.NaN;
-            float gasVolume = includeGasVolume && canContainAir
+            CubicMetre gasVolume = includeGasVolume && canContainAir
                 ? AtmosConfigSnapshot.GetGasVolume(voxelVolume, minimumGasVolume, in snapshot, index)
                 : float.NaN;
 
@@ -1049,7 +1049,7 @@ public sealed class SimulationFrameBuilder
                 DensityGradient = gradients != null ? gradients[index] : float.NaN,
                 BlockedFaces = blockedFaces,
                 Permeability = permeability,
-                GasVolume = gasVolume
+                GasVolume = gasVolume / UnitConversions.Units.CubicMetre
             };
 
             var color = default(ColorRgba);

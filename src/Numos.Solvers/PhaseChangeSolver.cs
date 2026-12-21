@@ -2,6 +2,7 @@ using System.Buffers;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.Solvers.Transport;
+using static Numos.CoreSim.UnitConversions;
 
 namespace Numos.Solvers;
 
@@ -191,8 +192,9 @@ internal static class PhaseChangeSolver
             // items across the full range before the scheduler gives the items to the workers. It is a bijection on
             // [0, activeAirCount), so the pass visits each voxel one time only.
             int stride = ChooseStride(activeAirCount);
-            Scalar64 logReferencePressure = Math.Log(gases.SaturationReferencePressure);
-            Scalar64 gridLogReferenceMoleKelvins = logReferencePressure - Math.Log(gases.PressurePerMoleKelvin);
+            Scalar64 logReferencePressure = Math.Log(gases.SaturationReferencePressure / Units.Pascal);
+            Scalar64 gridLogReferenceMoleKelvins =
+                logReferencePressure - Math.Log(gases.PressurePerMoleKelvin / Units.PascalPerMoleKelvin);
 
             // The walk writes the deltas of each voxel to the staging buffers in the interleaved layout of the writer,
             // at its active-air position, and sets the flag of each voxel that condensed. The commit applies only the
@@ -601,7 +603,7 @@ internal static class PhaseChangeSolver
         }
 
         Scalar64 logSaturationMoles = logReferenceMoleKelvins -
-                                      Math.Log(temperature) -
+                                      Math.Log(temperature / Units.Kelvin64) -
                                       molarEnthalpyOfVaporization /
                                       AtmosPhysicalConstants.MolarGasConstant *
                                       (1d / temperature - inverseBoilingPoint);
@@ -618,7 +620,7 @@ internal static class PhaseChangeSolver
         residualDerivative = 1d / remainingMoles -
                              saturationLogTemperatureDerivative * temperatureDerivative;
 
-        return Math.Log(remainingMoles) - logSaturationMoles;
+        return Math.Log(remainingMoles / Units.Mole64) - logSaturationMoles;
     }
 
     private static JoulePerKelvin64 CalculateOtherHeatCapacityAtVoxel(
@@ -652,15 +654,15 @@ internal static class PhaseChangeSolver
         // T_2 is the current temperature.
         // P_2 is the saturation pressure at T_2. A partial pressure more than P_2 causes condensation.
         // The code converts this equation to use moles, not pressure.
-        // logReferenceMoleKelvins is log(P_1) - log(R / V), so it holds the first two terms of the log.
+        // logReferenceMoleKelvins is the log of the numeric value of P_1 V / R in mole kelvins.
         // TODO PERF
         Scalar64 logSaturationMoles = logReferenceMoleKelvins -
-                                      Math.Log(temperature) -
+                                      Math.Log(temperature / Units.Kelvin64) -
                                       molarEnthalpyOfVaporization /
                                       AtmosPhysicalConstants.MolarGasConstant *
                                       (1d / temperature - inverseBoilingPoint);
 
-        return Math.Exp(logSaturationMoles);
+        return Math.Exp(logSaturationMoles) * Units.Mole64;
     }
 
     private static void AddPrecipitationEvent(ushort localVoxelIndex, int gasIndex, Mole moles, Kelvin temp)
@@ -806,7 +808,8 @@ internal static class PhaseChangeSolver
                         PascalPerMoleKelvin pressurePerMoleKelvin =
                             AtmosPhysicalConstants.MolarGasConstant / cellVolumes[voxelIndex];
 
-                        logReferenceMoleKelvins = logReferencePressure - Math.Log(pressurePerMoleKelvin);
+                        logReferenceMoleKelvins =
+                            logReferencePressure - Math.Log(pressurePerMoleKelvin / Units.PascalPerMoleKelvin);
                     }
 
                     Kelvin temperature = gases.GetValidatedTemp(walk.Temperature);

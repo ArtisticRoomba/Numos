@@ -11,7 +11,7 @@ namespace Numos.CoreSim.Datatypes.Snapshots;
 /// <param name="Moles">Sampled amount, in moles (mol).</param>
 public readonly record struct VoxelGasSnapshot(
     int GasId,
-    [property: Quantity("amount")] Mole Moles);
+    [Quantity("amount")] [property: Quantity("amount")] Mole Moles);
 
 /// <summary>
 ///     Detached values for one voxel, intended for interaction details and tooltips.
@@ -41,7 +41,7 @@ public readonly record struct AtmosVoxelSnapshot(
     int RoomId,
     VoxelFaces BlockedFaces,
     float Permeability,
-    [property: Quantity("volume")] CubicMetre GasVolume,
-    [property: Quantity("pressure")] Pascal Pressure,
-    [property: Quantity("temperature")] Kelvin Temperature,
+    [Quantity("volume")] [property: Quantity("volume")] CubicMetre GasVolume,
+    [Quantity("pressure")] [property: Quantity("pressure")] Pascal Pressure,
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin Temperature,
     VoxelGasSnapshot[] Gases);

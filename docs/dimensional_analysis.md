@@ -1,66 +1,123 @@
 # Dimensional analysis
 
-Numos catches unit mistakes at build time with [Magnitudo](https://github.com/ArtisticRoomba/Magnitudo). Magnitudo is
-an external library, published on nuget.org as `Magnitudo` and `Magnitudo.Analyzers`. Adding a pressure to a
-temperature in solver code is a compile error, not a wrong number found in a replay diff.
+[Magnitudo](https://github.com/ArtisticRoomba/Magnitudo) is a C# library that checks the physical dimensions of
+expressions at compile time. Numos stores a voxel's pressure and temperature as `float` values, so C# accepts
+either value wherever a method expects a `float`. Numos uses the aliases `Pascal` and `Kelvin` to tell Magnitudo
+which quantity each value represents.
 
-The analysis runs at compile time, so it keeps Native AOT compatibility. A quantity alias such as `Kelvin` or `Pascal`
-is a C# `using` alias for a primitive. In CLR metadata `Kelvin` is `System.Single`. Arrays stay primitive arrays, and
-arithmetic stays ordinary primitive arithmetic, so vectorized code is unchanged.
-
-Magnitudo's own docs cover the catalog format, the full rules, and the `QNT000` to `QNT005` diagnostics. This page
-covers only how Numos uses it.
+With those declarations, Magnitudo can flag a pressure passed to a temperature parameter. It can also follow
+the units through a calculation, much as you would cancel them by hand, and check the result against the
+method's return type.
 
 ## How Numos uses Magnitudo
 
-`Numos.CoreSim` references both packages. `Magnitudo.Analyzers` reads the catalog at
-`src/Numos.CoreSim/Numos.CoreSim.magnitudo`, which the project includes as an `AdditionalFiles` item. The catalog
-declares every alias, such as `Kelvin`, `Pascal`, `Mole`, and `Joule64`, and the external unit conversions.
+The [Numos catalog](../src/Numos.CoreSim/Numos.CoreSim.magnitudo) gives each quantity an ID, a C# alias, a
+storage type and a set of dimensions. The two entries for temperature show how the same physical quantity
+can have two different precisions.
 
-`Numos.Solvers` runs the same analyzer with the same catalog, linked in as an `AdditionalFiles` item. It references
-only `Magnitudo.Analyzers`, because `Numos.CoreSim` already brings in `Magnitudo`. The analyzer cannot see the aliases
-of another assembly, so the public members that solvers read and write carry `[Quantity]` or `[ElementQuantity]`.
-These include the `AtmosSolverChunk` spans, the `AtmosChunkWriter` and transfer parameters, `AtmosConfigSnapshot`,
-`GasPhysics`, and `TransportPhysics`.
+```text
+temperature | Kelvin | global::System.Single | temperature=1
+temperature64 | Kelvin64 | global::System.Double | temperature=1
+```
 
-A solver in `Numos.Solvers` can then pass a span of `Joule64` as a commit's energy with no suppression. Passing
-the wrong quantity is a `QNT002` error. A member without an attribute reads as unknown, so the analyzer cannot catch a
-wrong read from it. A store of a quantity into an unknown element is a `QNT002` error.
+Magnitudo's source generator reads these entries and generates a `global using` for each alias. Here, `Kelvin`
+stands for `float` and `Kelvin64` stands for `double`. The analyzer uses the last column to recognize both as
+temperatures when a calculation mixes the two precisions.
 
-`[UnitConversions]` on `Numos.CoreSim.UnitConversions` puts the generated conversions in that public class. Consumers
-can call them at their input boundaries, for example `UnitConversions.FromKilojoulePerMole(483.6f)`.
+`Numos.CoreSim` references `Magnitudo` and `Magnitudo.Analyzers` and includes the catalog as an `AdditionalFiles`
+item. `Numos.Solvers` and `Numos.SimDrawer` link the same file and run the same analyzer. To add a quantity to
+all three projects, define it once in the shared catalog. If you're [writing a mod](#using-numos-quantities-in-a-mod),
+your project needs its own catalog.
 
-The aliases are `global using` directives that the analyzer generates inside `Numos.CoreSim`. A project that references
-a Numos package does not get them, so `Kelvin` in mod code is a CS0246 error. To use the aliases in your own project,
-add the `Magnitudo` and `Magnitudo.Analyzers` packages and a `.magnitudo` catalog of your own as an `AdditionalFiles`
-item. The Numos generators read that catalog. A `Kelvin` command parameter, a `[NumosSerialize] Kelvin` member, or a
-`[ChunkComponent]` `Kelvin` field then works like a `float`.
+## Checking a pressure calculation
 
-To add a quantity to Numos, add a line to its catalog. Use the existing base dimensions where possible. A domain can
-add a new base dimension by name.
-
-## Annotating code
-
-Use a quantity alias for locals, parameters, return types, and element types in solver code:
+Numos calculates the pressure in a voxel from the ideal gas law, `P = nRT/V`. Here `n` is the amount of gas,
+`T` is its temperature and `V` is the volume available to it. For voxels with the same gas volume, Numos can
+divide the gas constant `R` by `V` once and pass the result to [`GasLaw.Pressure`](../src/Numos.CoreSim/GasLaw.cs).
 
 ```csharp
-internal static Pascal CalculatePressure(
-    Mole amount,
-    Kelvin temperature,
-    PascalPerMoleKelvin coefficient)
+internal static Pascal Pressure(
+    Mole moles, Kelvin validatedTemperature, PascalPerMoleKelvin pressurePerMoleKelvin)
 {
-    return amount * temperature * coefficient;
+    return moles * validatedTemperature * pressurePerMoleKelvin;
 }
 ```
 
-Use `[Quantity("stableId")]` on public scalar declarations. Use `[ElementQuantity("stableId")]` on public arrays and
-indexable storage. The aliases are erased from CLR signatures, and the attributes keep the quantity visible to
-analyzers in other assemblies.
+The units of `R/V` are Pa/(mol·K). Multiplying by the amount in mol and the temperature in K cancels the mol
+and K, leaving Pa. That agrees with the method's return type.
 
-The analyzer treats unannotated numeric values as unknown. Annotate storage boundaries and important intermediate
-values when you add a solver path. A cast like `(Pascal)1f` on a literal adopts the surrounding quantity, so it does
-not trigger a diagnostic. Use typed variables or parameters when you test a deliberate mismatch.
+Suppose you used `AtmosPhysicalConstants.MolarGasConstant` in the multiplication and forgot to divide by the
+volume. The product `nRT` would be in joules. Since 1 J = 1 Pa·m³, Magnitudo reports `QNT004` on the return
+expression and points out the extra factor of m³.
 
-Vector kernels put the alias in the lane type. A `Vector<Pascal>` holds a pressure in every lane, and a load from a
-`Pascal[]` keeps it. Masks, and hoisted constants such as `Vector<float> zero` that meet several quantities, stay
-unannotated. A shared spill buffer stays a plain `Span<float>` with QNT002 suppressed around the stores into it.
+## Using quantities in solvers
+
+Use the quantity alias for each parameter, return value and array element whose unit you know. A plain
+`float` parameter accepts both a pressure and a temperature. When you test for a mismatch, pass a variable
+with a known quantity. A literal like `1f` can stand for either.
+
+### Converting input values
+
+A value in kJ/mol has the same dimensions as a value in J/mol, so a dimensional check alone can't catch a
+missing factor of 1,000. Convert the value when you read the input. For example, if a reaction releases
+483.6 kJ/mol, `UnitConversions.FromKilojoulePerMole(483.6f)` gives you the molar energy in J/mol.
+
+Magnitudo generates the methods on [`Numos.CoreSim.UnitConversions`](../src/Numos.CoreSim/UnitConversions.cs)
+from the conversion entries in the catalog.
+
+### Taking the logarithm of a quantity
+
+During condensation, [`PhaseChangeSolver`](../src/Numos.Solvers/PhaseChangeSolver.cs) compares the amount of
+vapor left in a voxel with the amount at saturation. It subtracts their logarithms, so it needs both amounts
+expressed in the same unit.
+
+```csharp
+Scalar64 logRemainingMoles = Math.Log(remainingMoles / UnitConversions.Units.Mole64);
+```
+
+`UnitConversions.Units.Mole64` represents 1 mol. Dividing by it leaves the number of moles unchanged and gives
+`Math.Log` the dimensionless ratio it needs. Passing `remainingMoles` directly would give `QNT006`. To recover
+the amount at saturation from its logarithm, the solver multiplies by the same unit.
+
+```csharp
+Mole64 saturationMoles = Math.Exp(logSaturationMoles) * UnitConversions.Units.Mole64;
+```
+
+### Keeping units in vector operations
+
+Loading a `Vector<Pascal>` from a `Pascal[]` gives each lane a pressure. When
+[`EulerSweep`](../src/Numos.Solvers/Euler/EulerSweep.cs) has fewer values left than fit in a vector, it
+reuses one `Span<float>` for several quantities. It suppresses `QNT002` around the copies because the buffer
+has no single unit. Each copy out goes to an array with the appropriate quantity.
+
+## Passing quantities between projects
+
+C# aliases are local to the project that declares them. In a compiled assembly, a `Kelvin` parameter and a
+`Pascal` parameter both appear as `float`. Magnitudo reads attributes on the public API to tell them apart.
+
+### Annotating a public API
+
+Use `[Quantity]` for a scalar and `[ElementQuantity]` for the elements of a collection. The string in the attribute
+is the ID in the first column of the catalog. If a public member uses a quantity alias without the corresponding
+attribute, Magnitudo reports `QNT009`.
+
+For a positional record, callers can supply a value to the constructor and read it back through the generated
+property. C# puts the first attribute on the parameter. The `property:` prefix puts the second on the property.
+
+```csharp
+public sealed record Reading(
+    [Quantity("temperature")] [property: Quantity("temperature")] Kelvin Temperature);
+```
+
+### Using Numos quantities in a mod
+
+To use quantity aliases in a mod, reference `Magnitudo` and `Magnitudo.Analyzers`. Include your own
+[`.magnitudo` catalog](https://github.com/ArtisticRoomba/Magnitudo/blob/master/docs/catalog.md) as an
+`AdditionalFiles` item. The Numos generators also read that file to find the storage types of command parameters
+and state members.
+
+For each Numos quantity you use, keep the same ID and dimensions in your catalog. For example,
+[`AtmosChunkWriter.ApplyHeat`](../src/Numos.API/AtmosChunkWriter.cs) takes a `ReadOnlySpan<double>` marked
+with `[ElementQuantity("energy64")]`. Magnitudo looks up `energy64` in your mod's catalog. With that entry,
+it accepts a span of `Joule64` and reports `QNT003` if you pass a span of `Kelvin64`. Without it, Magnitudo
+can't check the units and the same mistake compiles.

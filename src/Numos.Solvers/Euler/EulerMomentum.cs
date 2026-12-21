@@ -35,18 +35,21 @@ public partial struct EulerMomentum
     ///     The x-momentum of the voxel's gas, in kilogram metres per second.
     /// </summary>
     [NumosSerialize]
+    [Quantity("momentum")]
     public KilogramMetrePerSecond X;
 
     /// <summary>
     ///     The y-momentum of the voxel's gas, in kilogram metres per second.
     /// </summary>
     [NumosSerialize]
+    [Quantity("momentum")]
     public KilogramMetrePerSecond Y;
 
     /// <summary>
     ///     The z-momentum of the voxel's gas, in kilogram metres per second.
     /// </summary>
     [NumosSerialize]
+    [Quantity("momentum")]
     public KilogramMetrePerSecond Z;
 
     /// <summary>
