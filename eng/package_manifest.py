@@ -32,19 +32,9 @@ PACKAGE_DEPENDENCIES = {
 PACKAGE_ANALYZERS = {
     "Numos.API": ("Numos.API.Generators",),
 }
-PACKAGE_VERSION_FILES = {
-    "Numos.Maths": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.Collections": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.CoreSim": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.API": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.API.Dangerous": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.Solvers": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.Serialization": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.Serialization.FileSystem": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.Testing": Path("src/Numos.CoreSim/Version.props"),
-    "Numos.SimDrawer": Path("src/Numos.Viewer/Version.props"),
-    "Numos.Workbench": Path("src/Numos.Viewer/Version.props"),
-    "Numos.Viewer": Path("src/Numos.Viewer/Version.props"),
+FAMILY_VERSION_FILES = {
+    "coresim": Path("src/Numos.CoreSim/Version.props"),
+    "viewer": Path("src/Numos.Viewer/Version.props"),
 }
 PACKAGE_FAMILIES = {
     "coresim": (
@@ -63,6 +53,11 @@ PACKAGE_FAMILIES = {
         "Numos.Workbench",
         "Numos.Viewer",
     ),
+}
+PACKAGE_VERSION_FILES = {
+    package_id: FAMILY_VERSION_FILES[family]
+    for family, packages in PACKAGE_FAMILIES.items()
+    for package_id in packages
 }
 
 

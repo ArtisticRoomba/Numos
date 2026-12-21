@@ -10,10 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-COMPONENT_FILES = {
-    "coresim": Path("src/Numos.CoreSim/Version.props"),
-    "viewer": Path("src/Numos.Viewer/Version.props"),
-}
+from package_manifest import FAMILY_VERSION_FILES as COMPONENT_FILES
 
 PRERELEASE_IDENTIFIER = r"(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
 BUILD_IDENTIFIER = r"[0-9A-Za-z-]+"

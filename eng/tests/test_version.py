@@ -1,16 +1,13 @@
-import importlib.util
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "version.py"
-SPEC = importlib.util.spec_from_file_location("numos_version", SCRIPT)
-assert SPEC is not None and SPEC.loader is not None
-version_tool = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = version_tool
-SPEC.loader.exec_module(version_tool)
+ENG = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ENG))
+
+import version as version_tool  # noqa: E402
 
 
 class SemanticVersionTests(unittest.TestCase):
