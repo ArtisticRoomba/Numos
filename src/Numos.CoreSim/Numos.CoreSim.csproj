@@ -16,6 +16,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <Compile Include="..\Shared\WorkPartition.cs" Link="WorkPartition.cs"/>
+    </ItemGroup>
+
+    <ItemGroup>
         <PackageReference Include="CommunityToolkit.HighPerformance"/>
         <PackageReference Include="JetBrains.Annotations"/>
         <PackageReference Include="Magnitudo"/>

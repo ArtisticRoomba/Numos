@@ -33,16 +33,6 @@ internal static class TransportSchedule
         double ticks = Math.Round((double)seconds * tickRate, MidpointRounding.AwayFromZero);
         return ticks >= int.MaxValue ? int.MaxValue : ticks <= 0d ? 0 : (int)ticks;
     }
-
-    /// <summary>
-    ///     <c>ceil(itemCount / itemSize)</c> for a nonnegative count and a positive size. The test table
-    ///     <c>HelperCopyTables</c> makes sure that this method and <c>ParallelPhase.DivideRoundUp</c> give
-    ///     the same results.
-    /// </summary>
-    internal static int DivideRoundUp(int itemCount, int itemSize)
-    {
-        return (itemCount + itemSize - 1) / itemSize;
-    }
 }
 
 /// <summary>

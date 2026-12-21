@@ -69,7 +69,7 @@ internal static class ParallelPhase
         }
 
         int grain = Math.Max(1, workItemCount / (workers * Math.Max(1, GrainsPerWorker)));
-        int helpers = Math.Min(workers - 1, DivideRoundUp(workItemCount, grain) - 1);
+        int helpers = Math.Min(workers - 1, WorkPartition.DivideRoundUp(workItemCount, grain) - 1);
 
         Phase<TAction> phase = Phase<TAction>.Rent();
         phase.Start(action, workItemCount, grain, helpers);
@@ -84,17 +84,6 @@ internal static class ParallelPhase
         Exception? error = phase.Finish();
         if (error != null)
             ExceptionDispatchInfo.Capture(error).Throw();
-    }
-
-    /// <summary>
-    ///     Divides an item count into complete and partial work items without overflowing the numerator.
-    /// </summary>
-    /// <param name="itemCount">The number of items to divide.</param>
-    /// <param name="itemSize">The positive maximum size of each work item.</param>
-    /// <returns>The number of work items required to cover <paramref name="itemCount" />.</returns>
-    internal static int DivideRoundUp(int itemCount, int itemSize)
-    {
-        return itemCount == 0 ? 0 : (itemCount - 1) / itemSize + 1;
     }
 
     /// <summary>

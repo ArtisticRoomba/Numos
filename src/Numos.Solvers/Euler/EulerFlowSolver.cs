@@ -612,9 +612,9 @@ internal sealed class EulerFlowSolver
         int slabCount = _dimensions.Z;
         int tileSlabs = whole
             ? slabCount
-            : Math.Max(1, TransportSchedule.DivideRoundUp(checked(slabCount * workspaces.Length), AtmosParallel.WorkerCount));
+            : Math.Max(1, WorkPartition.DivideRoundUp(checked(slabCount * workspaces.Length), AtmosParallel.WorkerCount));
 
-        int maxTiles = checked(workspaces.Length * TransportSchedule.DivideRoundUp(slabCount, tileSlabs));
+        int maxTiles = checked(workspaces.Length * WorkPartition.DivideRoundUp(slabCount, tileSlabs));
         if (_voxelTiles.Length < maxTiles)
         {
             int length = Math.Max(maxTiles, _voxelTiles.Length * 2);
@@ -796,9 +796,9 @@ internal sealed class EulerFlowSolver
         Int3 reach = unbounded
             ? default
             : new Int3(
-                TransportSchedule.DivideRoundUp(bound + 2, _dimensions.X),
-                TransportSchedule.DivideRoundUp(bound + 2, _dimensions.Y),
-                TransportSchedule.DivideRoundUp(bound + 2, _dimensions.Z));
+                WorkPartition.DivideRoundUp(bound + 2, _dimensions.X),
+                WorkPartition.DivideRoundUp(bound + 2, _dimensions.Y),
+                WorkPartition.DivideRoundUp(bound + 2, _dimensions.Z));
 
         _rangeSet.Clear();
         BeginVisit();
@@ -1297,8 +1297,8 @@ internal sealed class EulerFlowSolver
             return;
         }
 
-        int tileSize = Math.Max(1, TransportSchedule.DivideRoundUp(checked(pencilsPerChunk * count), workerCount));
-        int tilesPerChunk = TransportSchedule.DivideRoundUp(pencilsPerChunk, tileSize);
+        int tileSize = Math.Max(1, WorkPartition.DivideRoundUp(checked(pencilsPerChunk * count), workerCount));
+        int tilesPerChunk = WorkPartition.DivideRoundUp(pencilsPerChunk, tileSize);
         int itemCount = tilesPerChunk * count;
         if (_workItems.Length < itemCount)
             _workItems = new PencilWorkItem[Math.Max(itemCount, _workItems.Length * 2)];

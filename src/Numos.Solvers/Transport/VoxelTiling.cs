@@ -39,7 +39,7 @@ internal static class VoxelTiling
     /// <returns>A size of at least one, so an empty workload still divides.</returns>
     internal static int GetTileSize(int totalActiveAirCount, int workerCount)
     {
-        return Math.Max(1, TransportSchedule.DivideRoundUp(totalActiveAirCount, workerCount));
+        return Math.Max(1, WorkPartition.DivideRoundUp(totalActiveAirCount, workerCount));
     }
 
     /// <summary>
@@ -93,7 +93,7 @@ internal static class VoxelTiling
         for (int index = 0; index < chunkCount; index++)
         {
             itemCount = checked(
-                itemCount + TransportSchedule.DivideRoundUp(counts.GetActiveAirCount(index), tileSize));
+                itemCount + WorkPartition.DivideRoundUp(counts.GetActiveAirCount(index), tileSize));
         }
 
         VoxelWorkItem[] items = ArrayPool<VoxelWorkItem>.Shared.Rent(Math.Max(1, itemCount));

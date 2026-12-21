@@ -75,6 +75,9 @@ internal static class HelperCopyTables
         (1_000_000, 3, 333_334),
         (1_000_000, 4_096, 245),
         (123_456_789, 65_537, 1_884),
-        (123_456_789, 1, 123_456_789)
+        (123_456_789, 1, 123_456_789),
+        (int.MaxValue, 1, int.MaxValue),
+        (int.MaxValue, 2, 1_073_741_824),
+        (int.MaxValue, int.MaxValue, 1)
     ];
 }

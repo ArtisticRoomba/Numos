@@ -46,7 +46,7 @@ public sealed class HelperCopyTests
         Assert.Multiple(() =>
         {
             foreach ((int count, int size, int expected) in HelperCopyTables.DivideRoundUps)
-                Assert.That(ParallelPhase.DivideRoundUp(count, size), Is.EqualTo(expected), $"{count} / {size}");
+                Assert.That(WorkPartition.DivideRoundUp(count, size), Is.EqualTo(expected), $"{count} / {size}");
         });
     }
 
