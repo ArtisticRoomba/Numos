@@ -457,6 +457,108 @@ public sealed class GasMixtureTests
     }
 
     [Test]
+    public void TransferRatioTo_RejectsOverflowInEitherOrderBeforeWriting(
+        [Values] bool sourceVoxel, [Values] bool destinationVoxel, [Values] bool overflowInStorage)
+    {
+        using var simulation = new AtmosSimulation(CreateOverflowConfig(), 2, 1, 1);
+        var world = simulation.World;
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        using var first = world.CreateGasMixture(10f, 0.25f);
+        using var second = world.CreateGasMixture(10f, 0.25f);
+        IGasMixture source = sourceVoxel ? simulation.GetVoxelGasMixture(chunk, 0) : first;
+        IGasMixture destination = destinationVoxel ? simulation.GetVoxelGasMixture(chunk, 1) : second;
+        source.Temperature = destination.Temperature = 0.25f;
+
+        // A single small amount rounds away at MaxValue. Their sum overflows when added to MaxValue.
+        int large = overflowInStorage ? 0 : 2;
+        if (!overflowInStorage)
+        {
+            destination.SetMoles(large, 1f);
+            destination.Clear();
+        }
+
+        destination.SetMoles(1, 6e30f);
+        destination.SetMoles(2 - large, 6e30f);
+        source.SetMoles(large, float.MaxValue);
+        var sourceBefore = source.GetSnapshot();
+        var destinationBefore = destination.GetSnapshot();
+        var revision = simulation.GetChunkSnapshot(chunk).Version;
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+
+        Assert.That(() => source.TransferRatioTo(destination, 1f), Throws.InvalidOperationException);
+
+        var rejected = world.StopRecording();
+        Assert.That(rejected.Operations, Is.Empty);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(start.ComputeStateHash()));
+        Assert.That(simulation.GetChunkSnapshot(chunk).Version, Is.EqualTo(revision));
+        AssertMixtureUnchanged(source, sourceBefore);
+        AssertMixtureUnchanged(destination, destinationBefore);
+
+        world.StartRecording();
+        float moved = source.TransferRatioTo(destination, 0.5f);
+        var recording = world.StopRecording();
+        var head = world.ComputeStateHash();
+        Assert.That(moved, Is.EqualTo(float.MaxValue * 0.5f));
+        Assert.That(source.GetMoles(large), Is.EqualTo(moved));
+        Assert.That(destination.GetMoles(large), Is.EqualTo(moved));
+        Assert.That(recording.Operations, Has.Count.EqualTo(2));
+        world.ReplayTo(start, recording);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+    }
+
+    [Test]
+    public void DetachedCopy_PreflightsReusedPageBeforeAllocating([Values] bool clone)
+    {
+        using var simulation = new AtmosSimulation(CreateOverflowConfig(), 1, 1, 1);
+        var world = simulation.World;
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        var source = simulation.GetVoxelGasMixture(chunk, 0);
+        source.Temperature = 0.25f;
+        source.SetMoles(0, float.MaxValue);
+        source.SetMoles(1, 6e30f);
+        source.SetMoles(2, 6e30f);
+        var previous = world.CreateGasMixture(10f, 0.25f);
+        previous.SetMoles(1, 1f);
+        previous.SetMoles(2, 1f);
+        var id = previous.Id;
+        previous.Dispose();
+        var revision = simulation.GetChunkSnapshot(chunk).Version;
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+
+        Assert.That(() => clone ? source.Clone() : source.RemoveRatio(1f), Throws.InvalidOperationException);
+
+        Assert.That(world.StopRecording().Operations, Is.Empty);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(start.ComputeStateHash()));
+        Assert.That(simulation.GetChunkSnapshot(chunk).Version, Is.EqualTo(revision));
+        Assert.That(world.GetGasMixtureIds(), Is.Empty);
+        using var next = world.CreateGasMixture(10f, 0.25f);
+        Assert.That(next.Id, Is.EqualTo(new GasMixtureId(id.Slot, id.Generation + 1)));
+    }
+
+    private static AtmosConfig CreateOverflowConfig()
+    {
+        return new AtmosConfig
+        {
+            VoxelVolume = 10f,
+            GasRegistry =
+            [
+                new GasProperties { Name = "A", MolarHeatCapacityAtConstantVolume = 0.25f },
+                new GasProperties { Name = "B", MolarHeatCapacityAtConstantVolume = 0.25f },
+                new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 0.25f }
+            ]
+        };
+    }
+
+    private static void AssertMixtureUnchanged(IGasMixture mixture, GasMixtureSnapshot before)
+    {
+        var after = mixture.GetSnapshot();
+        Assert.That(after.Gases, Is.EqualTo(before.Gases));
+        Assert.That(after with { Gases = before.Gases }, Is.EqualTo(before));
+    }
+
+    [Test]
     public void ContainerAndVoxelTransfersAreBidirectionalAndConservative()
     {
         using var simulation = CreateSimulation();

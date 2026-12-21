@@ -1,3 +1,5 @@
+using Numos.CoreSim.Replay;
+
 namespace Numos.CoreSim.Tests;
 
 [TestFixture]
@@ -223,7 +225,9 @@ public sealed class AtmosGasMixturePoolTests
         Assert.That(state.Gases.Select(gas => gas.Key), Is.EqualTo(new[] { Hydrogen, Oxygen, Water }));
 
         var target = pool.Allocate(2f, 100f);
-        pool.Replace(target.Slot, target.Generation, state.Temperature, state.Gases);
+        var prepared = pool.PrepareReplacement(target.Slot, target.Generation, state.Temperature,
+            [.. state.Gases.Select(gas => new AtmosGasAmount(gas.Key, gas.Value))]);
+        pool.Replace(target.Slot, target.Generation, prepared);
         var copy = pool.Capture(target.Slot, target.Generation);
         Assert.That(copy.Temperature, Is.EqualTo(state.Temperature));
         Assert.That(copy.Gases, Is.EqualTo(state.Gases));

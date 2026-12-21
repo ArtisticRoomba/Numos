@@ -236,9 +236,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
         {
             ThrowIfTickExecuting("allocate a gas mixture");
 
-            int slot = _lowestFree;
-            while (slot < SlotCapacity && _allocated[slot])
-                slot++;
+            int slot = FindFreeSlot();
 
             if (slot == SlotCapacity)
                 AppendPage();
@@ -605,47 +603,9 @@ internal sealed class AtmosGasMixturePool : IDisposable
             if (amounts.IsEmpty)
                 return;
 
-            var channels = new Dictionary<int, int>(page.ActiveGasCount);
-            var gases = new List<AtmosGasAmount>(page.ActiveGasCount + amounts.Length);
-            for (int i = 0; i < page.ActiveGasCount; i++)
-            {
-                var gas = page.ActiveGases[i];
-                channels.Add(gas.GasId, i);
-                gases.Add(new AtmosGasAmount(gas.GasId, gas.Moles[cell]));
-            }
-
-            foreach (var amount in amounts)
-            {
-                if ((uint)amount.GasId >= (uint)_config.GasRegistry.Count ||
-                    !float.IsFinite(amount.Moles) || amount.Moles < 0f)
-                    throw new ArgumentOutOfRangeException(nameof(amounts), "Invalid gas ID or mole amount.");
-
-                if (channels.TryGetValue(amount.GasId, out int channel))
-                    gases[channel] = amount;
-                else if (amount.Moles > 0f)
-                {
-                    channels.Add(amount.GasId, gases.Count);
-                    gases.Add(amount);
-                }
-            }
-
-            // Channel order determines the rounding of both sums.
-            Mole totalMoles = 0f;
-            JoulePerKelvin heatCapacity = 0f;
-            foreach (var gas in gases)
-            {
-                if (gas.Moles <= 0f)
-                    continue;
-
-                totalMoles += gas.Moles;
-                heatCapacity = GasPhysics.AddHeatCapacity(
-                    heatCapacity, gas.Moles, _config.GetMolarHeatCapacityAtConstantVolume(gas.GasId));
-            }
-
-            Kelvin temperature = page.Temperature[cell];
-            var totals = GasMixtureCells.FinishTotals(
-                _config, CoefficientOf(slot, cell), temperature, totalMoles, heatCapacity);
-            ApplyContent(slot, generation, temperature, totals.Pressure, totals.HeatCapacity, gases);
+            var prepared = GasMixtureCells.Prepare(
+                _config, CoefficientOf(slot, cell), page, page.Temperature[cell], amounts, patchCell: cell);
+            GasMixtureCells.Replace(page, cell, prepared);
         }
     }
 
@@ -704,16 +664,41 @@ internal sealed class AtmosGasMixturePool : IDisposable
         }
     }
 
-    /// <summary>
-    ///     Replaces the complete mixture of a cell from a detached list of gas amounts.
-    /// </summary>
-    internal void Replace(int slot, uint generation, Kelvin temperature, KeyValuePair<int, Mole>[] gases)
+    private int FindFreeSlot()
     {
-        Debug.Assert(gases != null);
+        int slot = _lowestFree;
+        while (slot < SlotCapacity && _allocated[slot])
+            slot++;
+
+        return slot;
+    }
+
+    // The caller holds StateGate through allocation so the next slot stays on this page.
+    internal PreparedGasMixture PrepareAllocation(
+        CubicMetre volume, Kelvin temperature, ReadOnlySpan<AtmosGasAmount> gases)
+    {
+        Debug.Assert(Monitor.IsEntered(StateGate));
+        int slot = FindFreeSlot();
+        var page = slot == SlotCapacity ? null : _pages[slot / PageSize];
+        return GasMixtureCells.Prepare(_config, CoefficientOf(volume), page, temperature, gases);
+    }
+
+    internal PreparedGasMixture PrepareReplacement(
+        int slot, uint generation, Kelvin temperature, ReadOnlySpan<AtmosGasAmount> gases)
+    {
         lock (StateGate)
         {
             var (page, cell) = Resolve(slot, generation);
-            GasMixtureCells.Replace(_config, CoefficientOf(slot, cell), page, cell, temperature, gases);
+            return GasMixtureCells.Prepare(_config, CoefficientOf(slot, cell), page, temperature, gases);
+        }
+    }
+
+    internal void Replace(int slot, uint generation, PreparedGasMixture prepared)
+    {
+        lock (StateGate)
+        {
+            var (page, cell) = Resolve(slot, generation);
+            GasMixtureCells.Replace(page, cell, prepared);
         }
     }
 

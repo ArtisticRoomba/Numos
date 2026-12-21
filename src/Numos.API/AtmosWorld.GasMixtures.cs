@@ -611,14 +611,12 @@ public sealed partial class AtmosWorld
         if (ratio <= 0f || source.ActiveGasCount == 0)
             return CreateMixtureWithContent(source.Volume, source.Temperature, []);
 
-        ValidateMixtureCanMutate(mixture);
         var removed = RemoveRatioFromState(source, ratio);
-        ValidateState(source);
-        ValidateState(removed);
+        var remaining = PrepareMixtureState(mixture, source);
 
         // The new mixture comes first, so a recording lists it before the change to the source.
-        var result = CreateMixtureWithContent(removed.Volume, removed.Temperature, removed.ToGasArray());
-        ApplyMixtureState(mixture, source);
+        var result = CreateMixtureWithContent(removed.Volume, removed.Temperature, ValidateState(removed));
+        ApplyMixtureState(mixture, remaining);
         return result;
     }
 
@@ -639,16 +637,14 @@ public sealed partial class AtmosWorld
         if (ratio <= 0f || sourceState.ActiveGasCount == 0)
             return 0f;
 
-        ValidateMixtureCanMutate(source);
-        ValidateMixtureCanMutate(destination);
         var destinationState = CaptureMixtureState(destination);
         var removed = RemoveRatioFromState(sourceState, ratio);
         MergeStates(destinationState, removed);
-        ValidateState(sourceState);
-        ValidateState(destinationState);
+        var preparedSource = PrepareMixtureState(source, sourceState);
+        var preparedDestination = PrepareMixtureState(destination, destinationState);
 
-        ApplyMixtureState(source, sourceState);
-        ApplyMixtureState(destination, destinationState);
+        ApplyMixtureState(source, preparedSource);
+        ApplyMixtureState(destination, preparedDestination);
         return removed.TotalMoles;
     }
 
@@ -744,15 +740,15 @@ public sealed partial class AtmosWorld
     ///     Allocates a pooled mixture and fills it. A stored temperature that allocation rejects, such as NaN, is
     ///     written through the content record instead.
     /// </summary>
-    private GasMixture CreateMixtureWithContent(float volume, float temperature, KeyValuePair<int, float>[] gases)
+    private GasMixture CreateMixtureWithContent(float volume, float temperature, AtmosGasAmount[] gases)
     {
         bool allocatable = float.IsFinite(temperature) && temperature >= 0f;
+        if (gases.Length == 0 && allocatable)
+            return AllocateMixture(volume, temperature);
+
+        var prepared = GasMixtures.PrepareAllocation(volume, temperature, gases);
         var mixture = AllocateMixture(volume, allocatable ? temperature : 0f);
-        if (gases.Length > 0 || !allocatable)
-        {
-            GasMixtures.Replace(mixture.Slot, mixture.Generation, temperature, gases);
-            RecordPooledContent(mixture);
-        }
+        ApplyMixtureState(mixture, prepared);
 
         return mixture;
     }
@@ -818,11 +814,23 @@ public sealed partial class AtmosWorld
         return state;
     }
 
-    private void ApplyMixtureState(IInternalGasMixture mixture, GasMixtureState state)
+    private PreparedGasMixture PrepareMixtureState(IInternalGasMixture mixture, GasMixtureState state)
+    {
+        var gases = ValidateState(state);
+        return mixture switch
+        {
+            GasMixture pooled => GasMixtures.PrepareReplacement(pooled.Slot, pooled.Generation, state.Temperature, gases),
+            VoxelGasMixture voxel => voxel.Simulation.Kernel.PrepareVoxelMixture(
+                voxel.ChunkPosition, voxel.ChunkGeneration, voxel.LocalVoxelIndex, state.Temperature, gases),
+            _ => throw CreateUnsupportedMixtureException(nameof(mixture))
+        };
+    }
+
+    private void ApplyMixtureState(IInternalGasMixture mixture, PreparedGasMixture prepared)
     {
         if (mixture is GasMixture pooled)
         {
-            GasMixtures.Replace(pooled.Slot, pooled.Generation, state.Temperature, state.ToGasArray());
+            GasMixtures.Replace(pooled.Slot, pooled.Generation, prepared);
             RecordPooledContent(pooled);
             return;
         }
@@ -833,24 +841,12 @@ public sealed partial class AtmosWorld
                 voxel.ChunkPosition,
                 voxel.ChunkGeneration,
                 voxel.LocalVoxelIndex,
-                state.Temperature,
-                state.ToGasArray());
+                prepared);
 
             return;
         }
 
         throw CreateUnsupportedMixtureException(nameof(mixture));
-    }
-
-    private static void ValidateMixtureCanMutate(IInternalGasMixture mixture)
-    {
-        if (mixture is not VoxelGasMixture voxel)
-            return;
-
-        voxel.Simulation.Kernel.ValidateVoxelMixtureMutations(
-        [
-            new VoxelGasMixtureAddress(voxel.ChunkPosition, voxel.ChunkGeneration, voxel.LocalVoxelIndex)
-        ]);
     }
 
     private void MergeStates(GasMixtureState destination, GasMixtureState incoming)
@@ -898,16 +894,6 @@ public sealed partial class AtmosWorld
         return total;
     }
 
-    // Matches the pool: moles * validated temperature * (R / V).
-    private float CalculateMixturePressure(GasMixtureState state)
-    {
-        float totalMoles = state.TotalMoles;
-        if (totalMoles <= 0f)
-            return 0f;
-
-        return MixtureConfig.CalculatePressure(totalMoles, state.Temperature, AtmosPhysicalConstants.MolarGasConstant / state.Volume);
-    }
-
     private static GasMixtureState RemoveRatioFromState(GasMixtureState source, float ratio)
     {
         ratio = Math.Clamp(ratio, 0f, 1f);
@@ -939,23 +925,20 @@ public sealed partial class AtmosWorld
         return removed;
     }
 
-    private void ValidateState(GasMixtureState state)
+    private AtmosGasAmount[] ValidateState(GasMixtureState state)
     {
         ValidateVolume(state.Volume);
-        float total = 0f;
-        foreach ((int gasId, float moles) in state.Moles)
+        var gases = state.ToGasArray();
+        foreach ((int gasId, float moles) in gases)
         {
             ValidateGasId(gasId);
             ValidatePositiveFinite(moles, nameof(state));
-            total += moles;
         }
 
-        if (!float.IsFinite(total))
-            throw new InvalidOperationException("The mixture's total moles exceed the supported range.");
-
-        CalculateMixtureHeatCapacity(state);
-        if (!float.IsFinite(CalculateMixturePressure(state)))
-            throw new InvalidOperationException("The mixture's pressure exceeds the supported range.");
+        // The transfer amount is a gas-ID sum. It can overflow even when the storage-order sum is finite.
+        GasMixtureCells.CalculateTotals(
+            MixtureConfig, AtmosPhysicalConstants.MolarGasConstant / state.Volume, state.Temperature, gases);
+        return gases;
     }
 
     private IInternalGasMixture GetOwnedMixture(IGasMixture mixture, string parameterName)

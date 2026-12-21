@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
 
 namespace Numos.CoreSim;
@@ -9,6 +11,11 @@ namespace Numos.CoreSim;
 internal readonly record struct GasMixtureCellTotals(
     JoulePerKelvin HeatCapacity,
     Pascal Pressure);
+
+internal readonly record struct PreparedGasMixture(
+    Kelvin Temperature,
+    GasMixtureCellTotals Totals,
+    List<AtmosGasAmount> Gases);
 
 /// <summary>
 ///     Mixture math for one voxel of a chunk, shared by the kernel's voxel mixtures and the standalone mixture pool.
@@ -141,7 +148,28 @@ internal static class GasMixtureCells
         return FinishTotals(config, pressurePerMoleKelvin, temperature, totalMoles, totalHeatCapacity);
     }
 
-    internal static GasMixtureCellTotals FinishTotals(
+    internal static GasMixtureCellTotals CalculateTotals(
+        AtmosConfigSnapshot config,
+        PascalPerMoleKelvin pressurePerMoleKelvin,
+        Kelvin temperature,
+        ReadOnlySpan<AtmosGasAmount> gases)
+    {
+        Mole totalMoles = 0f;
+        JoulePerKelvin heatCapacity = 0f;
+        foreach (var gas in gases)
+        {
+            if (gas.Moles <= 0f)
+                continue;
+
+            totalMoles += gas.Moles;
+            heatCapacity = GasPhysics.AddHeatCapacity(
+                heatCapacity, gas.Moles, config.GetMolarHeatCapacityAtConstantVolume(gas.GasId));
+        }
+
+        return FinishTotals(config, pressurePerMoleKelvin, temperature, totalMoles, heatCapacity);
+    }
+
+    private static GasMixtureCellTotals FinishTotals(
         AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         Kelvin temperature,
@@ -331,34 +359,57 @@ internal static class GasMixtureCells
         ApplyTotals(chunk, localVoxelIndex, default);
     }
 
-    /// <summary>
-    ///     Replaces the complete mixture of an eligible voxel from a detached list of gas amounts.
-    /// </summary>
-    /// <remarks>
-    ///     The caller validates the amounts before the call. The method calculates the sum of the totals in channel
-    ///     order after the write, as <see cref="CalculateTotals" /> does for each other mixture write.
-    /// </remarks>
-    internal static void Replace(
+    // Both sums depend on channel order. A replacement starts with zeroes in every existing channel.
+    // A batch patch starts with the cell's amounts. Both append new gases in order of first positive amount.
+    internal static PreparedGasMixture Prepare(
         AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
-        AtmosChunk chunk,
-        ushort localVoxelIndex,
+        AtmosChunk? chunk,
         Kelvin temperature,
-        KeyValuePair<int, Mole>[] gases)
+        ReadOnlySpan<AtmosGasAmount> amounts,
+        ushort? patchCell = null)
     {
-        for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
-            chunk.ActiveGases[gas].Moles[localVoxelIndex] = 0f;
-
-        foreach ((int gasId, Mole moles) in gases)
+        int count = chunk?.ActiveGasCount ?? 0;
+        var gases = new List<AtmosGasAmount>(count + amounts.Length);
+        for (int i = 0; i < count; i++)
         {
-            int gasChannel = chunk.GetOrCreateGasChannel(gasId);
-            chunk.ActiveGases[gasChannel].Moles[localVoxelIndex] = moles;
+            var gas = chunk!.ActiveGases[i];
+            gases.Add(new AtmosGasAmount(gas.GasId, patchCell is { } cell ? gas.Moles[cell] : 0f));
         }
 
-        chunk.Temperature[localVoxelIndex] = temperature;
-        ApplyTotals(
-            chunk,
-            localVoxelIndex,
-            CalculateTotals(config, pressurePerMoleKelvin, chunk, localVoxelIndex, temperature));
+        // A batch can name a gas more than once. A replacement has one entry per species.
+        Dictionary<int, int>? appended = null;
+        foreach (var amount in amounts)
+        {
+            if ((uint)amount.GasId >= (uint)config.GasRegistry.Count ||
+                !float.IsFinite(amount.Moles) || amount.Moles < 0f)
+                throw new ArgumentOutOfRangeException(nameof(amounts), "Invalid gas ID or mole amount.");
+
+            int channel = chunk?.FindGasChannel(amount.GasId) ?? -1;
+            if (channel >= 0 || (appended != null && appended.TryGetValue(amount.GasId, out channel)))
+                gases[channel] = amount;
+            else if (amount.Moles > 0f)
+            {
+                if (patchCell.HasValue)
+                    (appended ??= []).Add(amount.GasId, gases.Count);
+
+                gases.Add(amount);
+            }
+        }
+
+        var totals = CalculateTotals(config, pressurePerMoleKelvin, temperature, CollectionsMarshal.AsSpan(gases));
+        return new PreparedGasMixture(temperature, totals, gases);
+    }
+
+    internal static void Replace(AtmosChunk chunk, ushort localVoxelIndex, PreparedGasMixture prepared)
+    {
+        foreach (var gas in prepared.Gases)
+        {
+            int channel = chunk.GetOrCreateGasChannel(gas.GasId);
+            chunk.ActiveGases[channel].Moles[localVoxelIndex] = gas.Moles;
+        }
+
+        chunk.Temperature[localVoxelIndex] = prepared.Temperature;
+        ApplyTotals(chunk, localVoxelIndex, prepared.Totals);
     }
 }

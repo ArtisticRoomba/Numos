@@ -1,3 +1,5 @@
+using Numos.CoreSim.Replay;
+
 namespace Numos.API;
 
 /// <summary>
@@ -79,12 +81,12 @@ internal sealed class GasMixtureState
     /// <summary>
     ///     Copies <see cref="Moles" /> into a new array in gas-ID order.
     /// </summary>
-    internal KeyValuePair<int, float>[] ToGasArray()
+    internal AtmosGasAmount[] ToGasArray()
     {
-        var gases = new KeyValuePair<int, float>[Moles.Count];
+        var gases = new AtmosGasAmount[Moles.Count];
         int index = 0;
-        foreach (KeyValuePair<int, float> gas in Moles)
-            gases[index++] = gas;
+        foreach ((int gasId, float moles) in Moles)
+            gases[index++] = new AtmosGasAmount(gasId, moles);
 
         return gases;
     }

@@ -16,6 +16,32 @@ public sealed class GasMixturePoolWorldTests
     private const int Nitrogen = 2;
     private const int Water = 3;
 
+    [Test]
+    public void FailedTransfer_LeavesBothPageRevisionsUnchanged()
+    {
+        var config = CreateConfig(0.25f);
+        using var world = CreateWorld(config);
+        using var source = world.CreateGasMixture(10f, 0.25f);
+        for (int i = 1; i < AtmosWorld.GasMixturePageSize; i++)
+            world.CreateGasMixture(1f);
+
+        using var destination = world.CreateGasMixture(10f, 0.25f);
+        source.SetMoles(Hydrogen, float.MaxValue);
+        destination.SetMoles(Oxygen, 6e30f);
+        destination.SetMoles(Nitrogen, 6e30f);
+        var first = world.GasMixtures.GetPage(0).Version;
+        var second = world.GasMixtures.GetPage(1).Version;
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+
+        Assert.That(() => source.TransferRatioTo(destination, 1f), Throws.InvalidOperationException);
+
+        Assert.That(world.StopRecording().Operations, Is.Empty);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(start.ComputeStateHash()));
+        Assert.That(world.GasMixtures.GetPage(0).Version, Is.EqualTo(first));
+        Assert.That(world.GasMixtures.GetPage(1).Version, Is.EqualTo(second));
+    }
+
     private static AtmosConfig CreateConfig(float hydrogenHeatCapacity = 0f)
     {
         var hydrogen = new GasProperties

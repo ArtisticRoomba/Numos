@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
 using Numos.Maths;
 
@@ -26,14 +26,6 @@ internal readonly record struct VoxelGasMixtureState(
     KeyValuePair<int, Mole>[] Gases,
     Mole TotalMoles,
     Pascal Pressure);
-
-/// <summary>
-///     Generation-bound address used to preflight a voxel-mixture transaction.
-/// </summary>
-internal readonly record struct VoxelGasMixtureAddress(
-    Int3 ChunkPosition,
-    long ChunkGeneration,
-    ushort LocalVoxelIndex);
 
 internal sealed partial class AtmosKernel
 {
@@ -334,53 +326,36 @@ internal sealed partial class AtmosKernel
         }
     }
 
-    /// <summary>
-    ///     Validates a multi-voxel mutation for generation validity and gas-bearing voxel eligibility.
-    /// </summary>
-    internal void ValidateVoxelMixtureMutations(VoxelGasMixtureAddress[] addresses)
-    {
-        ArgumentNullException.ThrowIfNull(addresses);
-        lock (StateGate)
-        {
-            foreach (var address in addresses)
-            {
-                var chunk = GetMixtureChunk(
-                    address.ChunkPosition,
-                    address.ChunkGeneration,
-                    address.LocalVoxelIndex);
-
-                int classification = chunk.VoxelRoomMap[address.LocalVoxelIndex];
-                if (classification == VoxelClassification.RoomSolid || classification == VoxelClassification.RoomVoid)
-                    throw new InvalidOperationException("Solid and void voxels cannot contain a gas mixture.");
-            }
-        }
-    }
-
-    /// <summary>
-    ///     Replaces the complete mixture of an eligible voxel from a detached state snapshot.
-    /// </summary>
-    internal void ReplaceVoxelMixture(
+    internal PreparedGasMixture PrepareVoxelMixture(
         Int3 position,
         long generation,
         ushort localVoxelIndex,
         Kelvin temperature,
-        KeyValuePair<int, Mole>[] gases)
+        ReadOnlySpan<AtmosGasAmount> gases)
     {
-        Debug.Assert(gases != null);
-
         lock (StateGate)
         {
             var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
-            int classification = chunk.VoxelRoomMap[localVoxelIndex];
-            Debug.Assert(classification != VoxelClassification.RoomSolid && classification != VoxelClassification.RoomVoid);
-
-            GasMixtureCells.Replace(
+            GasMixtureCells.ValidateGasVoxel(chunk, localVoxelIndex);
+            return GasMixtureCells.Prepare(
                 _config,
                 AtmosSolverMath.GetVoxelPressurePerMoleKelvin(_config, chunk, localVoxelIndex),
                 chunk,
-                localVoxelIndex,
                 temperature,
                 gases);
+        }
+    }
+
+    internal void ReplaceVoxelMixture(
+        Int3 position,
+        long generation,
+        ushort localVoxelIndex,
+        PreparedGasMixture prepared)
+    {
+        lock (StateGate)
+        {
+            var chunk = GetMixtureChunk(position, generation, localVoxelIndex);
+            GasMixtureCells.Replace(chunk, localVoxelIndex, prepared);
 
             chunk.WakeForStateWrite();
             RecordVoxelMixture(chunk, localVoxelIndex);

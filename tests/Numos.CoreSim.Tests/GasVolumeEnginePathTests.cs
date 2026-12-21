@@ -240,7 +240,8 @@ public sealed class GasVolumeEnginePathTests
 
         foreach (ushort voxel in voxels)
         {
-            kernel.ReplaceVoxelMixture(Int3.Zero, generation, voxel, 320f, [new KeyValuePair<int, float>(0, 0.9f)]);
+            var prepared = kernel.PrepareVoxelMixture(Int3.Zero, generation, voxel, 320f, [new(0, 0.9f)]);
+            kernel.ReplaceVoxelMixture(Int3.Zero, generation, voxel, prepared);
         }
 
         AssertStoredPressures(kernel, chunk, voxels);
