@@ -33,7 +33,7 @@ public partial class LocaleKeyTests
     public void KeysUsedInCode_ExistInEnglish()
     {
         HashSet<string> english = LocaleFiles.ReadMessageIds("en");
-        string viewerDirectory = Path.Combine(FindRepoRoot(), "src", "Numos.Viewer");
+        string viewerDirectory = Path.Combine(TestRepository.FindRoot(), "src", "Numos.Viewer");
         char sep = Path.DirectorySeparatorChar;
         var missing = new SortedSet<string>(StringComparer.Ordinal);
 
@@ -53,12 +53,4 @@ public partial class LocaleKeyTests
         Assert.That(missing, Is.Empty, "Keys missing from en: " + string.Join(", ", missing));
     }
 
-    private static string FindRepoRoot()
-    {
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Numos.slnx")))
-            directory = directory.Parent;
-
-        return directory?.FullName ?? throw new DirectoryNotFoundException("Numos.slnx was not found.");
-    }
 }

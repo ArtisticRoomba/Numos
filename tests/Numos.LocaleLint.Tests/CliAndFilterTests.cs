@@ -13,18 +13,9 @@ internal class CliAndFilterTests
         return (code, output.ToString(), error.ToString());
     }
 
-    private static string RepoRoot()
-    {
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Numos.slnx")))
-            directory = directory.Parent;
-
-        return directory?.FullName ?? throw new DirectoryNotFoundException("Numos.slnx was not found.");
-    }
-
     private static void CopyFonts(LocaleTree tree)
     {
-        string source = Path.Combine(RepoRoot(), "src", "Numos.Viewer", "assets");
+        string source = Path.Combine(TestRepository.FindRoot(), "src", "Numos.Viewer", "assets");
         string target = Path.Combine(tree.Root, "src", "Numos.Viewer", "assets");
         Directory.CreateDirectory(target);
         foreach (string font in Directory.GetFiles(source, "*.ttf"))

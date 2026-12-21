@@ -278,7 +278,7 @@ public sealed class HeadlessGasVolumeTests
 
     private static async Task<RunResult> RunExampleAsync(string name)
     {
-        string script = Path.Combine(FindRepositoryRoot(), "examples", "headless", name);
+        string script = Path.Combine(TestRepository.FindRoot(), "examples", "headless", name);
         return await RunWithArgsAsync(["--quiet", "--script", script]);
     }
 
@@ -299,12 +299,4 @@ public sealed class HeadlessGasVolumeTests
         return response.GetProperty("observation").GetProperty("chunks")[0].GetProperty("voxels")[0];
     }
 
-    private static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Numos.slnx")))
-            directory = directory.Parent;
-
-        return directory?.FullName ?? throw new DirectoryNotFoundException("Numos.slnx was not found above the test directory.");
-    }
 }

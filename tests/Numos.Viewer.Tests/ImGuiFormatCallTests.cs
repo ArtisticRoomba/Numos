@@ -12,7 +12,7 @@ public sealed class ImGuiFormatCallTests
     [Test]
     public void ViewerSourceDoesNotPassTextAsPrintfFormat()
     {
-        string viewerDirectory = Path.Combine(FindRepoRoot(), "src", "Numos.Viewer");
+        string viewerDirectory = Path.Combine(TestRepository.FindRoot(), "src", "Numos.Viewer");
         var offenders = new List<string>();
         foreach (string path in Directory.EnumerateFiles(viewerDirectory, "*.cs", SearchOption.AllDirectories))
         {
@@ -39,12 +39,4 @@ public sealed class ImGuiFormatCallTests
             string.Join(", ", offenders));
     }
 
-    private static string FindRepoRoot()
-    {
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Numos.slnx")))
-            directory = directory.Parent;
-
-        return directory?.FullName ?? throw new DirectoryNotFoundException("Numos.slnx was not found.");
-    }
 }

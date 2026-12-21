@@ -110,7 +110,7 @@ public sealed class HeadlessFaceTests
     [Test]
     public async Task BlockedFacesExample_HoldsTheWallAndSlowsThePorousStrip()
     {
-        string script = Path.Combine(FindRepositoryRoot(), "examples", "headless", "blocked-faces.jsonl");
+        string script = Path.Combine(TestRepository.FindRoot(), "examples", "headless", "blocked-faces.jsonl");
         var run = await RunWithArgsAsync(["--quiet", "--script", script]);
 
         float[] before = Pressures(run, "before");
@@ -142,12 +142,4 @@ public sealed class HeadlessFaceTests
         return response.GetProperty("observation").GetProperty("chunks")[0].GetProperty("voxels")[0];
     }
 
-    private static string FindRepositoryRoot()
-    {
-        var directory = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
-        while (directory != null && !File.Exists(Path.Combine(directory.FullName, "Numos.slnx")))
-            directory = directory.Parent;
-
-        return directory?.FullName ?? throw new DirectoryNotFoundException("Numos.slnx was not found above the test directory.");
-    }
 }

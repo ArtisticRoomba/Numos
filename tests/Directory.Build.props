@@ -75,6 +75,11 @@
         <Using Include="Numos.Tests.Workbench"/>
     </ItemGroup>
 
+    <ItemGroup Condition="'$(MSBuildProjectName)' == 'Numos.LocaleLint.Tests' or '$(MSBuildProjectName)' == 'Numos.Viewer.Tests' or '$(MSBuildProjectName)' == 'Numos.Headless.Tests'">
+        <Compile Include="$(MSBuildThisFileDirectory)Shared/Paths/TestRepository.cs" Link="Shared/TestRepository.cs"/>
+        <Using Include="Numos.Tests"/>
+    </ItemGroup>
+
     <ItemGroup Condition="'$(NumosRoslynTestSupport)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)Shared/Roslyn/*.cs" Link="Shared/Roslyn/%(Filename)%(Extension)"/>
         <Using Include="Numos.Tests.Roslyn"/>
