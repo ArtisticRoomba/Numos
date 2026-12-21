@@ -6,11 +6,6 @@
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
 
-        <MicrosoftNETTestSdkVersion>17.14.1</MicrosoftNETTestSdkVersion>
-        <NUnitVersion>4.2.2</NUnitVersion>
-        <NUnit3TestAdapterVersion>4.6.0</NUnit3TestAdapterVersion>
-        <MicrosoftCodeAnalysisCSharpVersion>5.0.0</MicrosoftCodeAnalysisCSharpVersion>
-
         <!--
             Tests observe ticks through variables their solver lambdas capture, and seed or inspect chunk storage
             through Dangerous().GetChunkField from host code.
@@ -19,9 +14,9 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(MicrosoftNETTestSdkVersion)"/>
-        <PackageReference Include="NUnit" Version="$(NUnitVersion)"/>
-        <PackageReference Include="NUnit3TestAdapter" Version="$(NUnit3TestAdapterVersion)">
+        <PackageReference Include="Microsoft.NET.Test.Sdk"/>
+        <PackageReference Include="NUnit"/>
+        <PackageReference Include="NUnit3TestAdapter">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
