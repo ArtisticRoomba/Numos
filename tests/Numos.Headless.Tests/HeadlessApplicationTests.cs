@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using static Numos.Headless.Tests.HeadlessTestSupport;
 
 namespace Numos.Headless.Tests;
 
@@ -14,7 +15,7 @@ public sealed class HeadlessApplicationTests
     {
         // The 1.5 / 0.5 split is the legacy pressure-relaxation law's one-tick answer.
         var run = await RunAsync(
-            CreateProjectRequest("create", 2, 1, 1, "legacy"),
+            CreateProject("create", 2, 1, 1, layout: "legacy"),
             Request(
                 "chunk",
                 "addChunk",
@@ -31,7 +32,7 @@ public sealed class HeadlessApplicationTests
             Request("observe", "observe", "\"includeVoxels\":true"),
             Request("exit", "exit"));
 
-        var observationResponse = FindResponse(run.Responses, "observe");
+        var observationResponse = run.Find("observe");
         var observation = observationResponse.GetProperty("observation");
         var voxels = FindArraysNamed(observation, "voxels").Single();
         float[] gasMoles = voxels.EnumerateArray()
@@ -88,8 +89,8 @@ public sealed class HeadlessApplicationTests
         requests.Add(Request("exit", "exit"));
         var run = await RunAsync(requests.ToArray());
 
-        var before = FindResponse(run.Responses, "before").GetProperty("observation");
-        var observation = FindResponse(run.Responses, "observe").GetProperty("observation");
+        var before = run.Find("before").GetProperty("observation");
+        var observation = run.Find("observe").GetProperty("observation");
         var flow = observation.GetProperty("flow");
         JsonElement[] voxels = FindArraysNamed(observation, "voxels").Single().EnumerateArray().ToArray();
         float[] gasMoles = voxels.Select(ReadGasZeroMoles).ToArray();
@@ -118,10 +119,10 @@ public sealed class HeadlessApplicationTests
     public async Task CreateProject_UnknownLayout_IsRejected()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1, "lattice-boltzmann"),
+            CreateProject("create", 1, 1, 1, layout: "lattice-boltzmann"),
             Request("exit", "exit"));
 
-        var response = FindResponse(run.Responses, "create");
+        var response = run.Find("create");
 
         Assert.Multiple(() =>
         {
@@ -136,7 +137,7 @@ public sealed class HeadlessApplicationTests
     public async Task UpdateConfig_SolverConfig_ReplacesOnlyTheGivenMembers()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1),
+            CreateProject("create", 1, 1, 1, layout: null),
             Request("before", "observe"),
             Request(
                 "patch",
@@ -154,10 +155,10 @@ public sealed class HeadlessApplicationTests
                 "\"solverConfig\":{\"numos/euler-flow\":{\"Reconstruction\":\"MusclHancock\"}}"),
             Request("exit", "exit"));
 
-        var before = FindResponse(run.Responses, "before").GetProperty("observation").GetProperty("config");
-        var after = FindResponse(run.Responses, "after").GetProperty("observation").GetProperty("config");
+        var before = run.Find("before").GetProperty("observation").GetProperty("config");
+        var after = run.Find("after").GetProperty("observation").GetProperty("config");
         var euler = after.GetProperty("solverConfig").GetProperty("numos/euler-flow");
-        var bad = FindResponse(run.Responses, "bad");
+        var bad = run.Find("bad");
 
         Assert.Multiple(() =>
         {
@@ -178,14 +179,14 @@ public sealed class HeadlessApplicationTests
     {
         var run = await RunAsync(
             "{\"protocolVersion\":3,\"id\":\"broken\",\"op\":",
-            CreateProjectRequest("recovered", 1, 1, 1),
+            CreateProject("recovered", 1, 1, 1, layout: null),
             Request("exit", "exit"));
 
         var errorResponse = run.Responses.Single(response =>
             response.TryGetProperty("ok", out var ok) && !ok.GetBoolean());
 
         var error = errorResponse.GetProperty("error");
-        var recovered = FindResponse(run.Responses, "recovered");
+        var recovered = run.Find("recovered");
 
         Assert.Multiple(() =>
         {
@@ -211,8 +212,8 @@ public sealed class HeadlessApplicationTests
             "{\"id\":\"no-version\",\"op\":\"observe\"}",
             Request("exit", "exit"));
 
-        var response = FindResponse(run.Responses, "typo");
-        var missingVersion = FindResponse(run.Responses, "no-version");
+        var response = run.Find("typo");
+        var missingVersion = run.Find("no-version");
 
         Assert.Multiple(() =>
         {
@@ -234,13 +235,13 @@ public sealed class HeadlessApplicationTests
     public async Task JsonlSession_IncompleteCoordinate_IsRejectedWithoutMutatingState()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1),
+            CreateProject("create", 1, 1, 1, layout: null),
             Request("incomplete", "addChunk", "\"position\":{\"x\":7},\"classification\":1"),
             Request("observe", "observe"),
             Request("exit", "exit"));
 
-        var rejected = FindResponse(run.Responses, "incomplete");
-        var observation = FindResponse(run.Responses, "observe");
+        var rejected = run.Find("incomplete");
+        var observation = run.Find("observe");
 
         Assert.Multiple(() =>
         {
@@ -283,8 +284,8 @@ public sealed class HeadlessApplicationTests
                 "\"position\":{\"x\":0,\"y\":0,\"z\":0},\"voxel\":{\"x\":0,\"y\":0,\"z\":0}"),
             Request("exit", "exit"));
 
-        var momentumResponse = FindResponse(run.Responses, "momentum");
-        var observationResponse = FindResponse(run.Responses, "observe");
+        var momentumResponse = run.Find("momentum");
+        var observationResponse = run.Find("observe");
         var observation = observationResponse.GetProperty("observation");
         var chunk = observation.GetProperty("chunks")[0];
         var voxel = chunk.GetProperty("voxels")[0];
@@ -317,7 +318,7 @@ public sealed class HeadlessApplicationTests
     public async Task SetChunkField_RejectsAnUnknownKeyAndAValueOfTheWrongType()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1),
+            CreateProject("create", 1, 1, 1, layout: null),
             AddChunkRequest("chunk", 0, 0, 0),
             Request(
                 "unknown",
@@ -333,11 +334,11 @@ public sealed class HeadlessApplicationTests
         Assert.Multiple(() =>
         {
             Assert.That(
-                FindResponse(run.Responses, "unknown").GetProperty("error").GetProperty("code").GetString(),
+                run.Find("unknown").GetProperty("error").GetProperty("code").GetString(),
                 Is.EqualTo("fieldNotFound"));
 
             Assert.That(
-                FindResponse(run.Responses, "wrongType").GetProperty("error").GetProperty("code").GetString(),
+                run.Find("wrongType").GetProperty("error").GetProperty("code").GetString(),
                 Is.EqualTo("invalidValue"));
         });
     }
@@ -346,7 +347,7 @@ public sealed class HeadlessApplicationTests
     public async Task InjectGas_UnregisteredGasId_IsRejected()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1),
+            CreateProject("create", 1, 1, 1, layout: null),
             AddChunkRequest("chunk", 0, 0, 0),
             Request(
                 "inject",
@@ -356,7 +357,7 @@ public sealed class HeadlessApplicationTests
                 "\"gasId\":999,\"moles\":1,\"temperatureK\":300"),
             Request("exit", "exit"));
 
-        var response = FindResponse(run.Responses, "inject");
+        var response = run.Find("inject");
 
         Assert.Multiple(() =>
         {
@@ -392,7 +393,7 @@ public sealed class HeadlessApplicationTests
 
         Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
         Task<string> standardError = process.StandardError.ReadToEndAsync();
-        await process.StandardInput.WriteLineAsync(CreateProjectRequest("process-create", 1, 1, 1));
+        await process.StandardInput.WriteLineAsync(CreateProject("process-create", 1, 1, 1, layout: null));
         await process.StandardInput.WriteLineAsync(Request("process-exit", "exit"));
         process.StandardInput.Close();
 
@@ -402,7 +403,7 @@ public sealed class HeadlessApplicationTests
         string error = await standardError;
         JsonElement[] responses = output
             .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(ParseJson)
+            .Select(Parse)
             .ToArray();
 
         Assert.Multiple(() =>
@@ -410,8 +411,8 @@ public sealed class HeadlessApplicationTests
             Assert.That(process.ExitCode, Is.Zero);
             Assert.That(error, Is.Empty);
             Assert.That(responses, Has.Length.EqualTo(2));
-            Assert.That(FindResponse(responses, "process-create").GetProperty("ok").GetBoolean(), Is.True);
-            Assert.That(FindResponse(responses, "process-exit").GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(responses.Find("process-create").GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(responses.Find("process-exit").GetProperty("ok").GetBoolean(), Is.True);
         });
     }
 
@@ -429,7 +430,7 @@ public sealed class HeadlessApplicationTests
             error,
             CancellationToken.None);
 
-        var response = ParseJson(output.ToString().Trim());
+        var response = Parse(output.ToString().Trim());
 
         Assert.Multiple(() =>
         {
@@ -446,7 +447,7 @@ public sealed class HeadlessApplicationTests
     public async Task Observe_NonFiniteTemperature_EmitsValidJsonWithNamedValue()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1),
+            CreateProject("create", 1, 1, 1, layout: null),
             Request(
                 "chunk",
                 "addChunk",
@@ -459,7 +460,7 @@ public sealed class HeadlessApplicationTests
             Request("observe", "observe", "\"includeVoxels\":true"),
             Request("exit", "exit"));
 
-        var observationResponse = FindResponse(run.Responses, "observe");
+        var observationResponse = run.Find("observe");
         var observation = observationResponse.GetProperty("observation");
         var voxel = observation.GetProperty("chunks")[0].GetProperty("voxels")[0];
         JsonElement[] namedNonfiniteValues = DescendantsAndSelf(observation)
@@ -468,7 +469,7 @@ public sealed class HeadlessApplicationTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(FindResponse(run.Responses, "temperature").GetProperty("ok").GetBoolean(), Is.True);
+            Assert.That(run.Find("temperature").GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(observationResponse.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(voxel.GetProperty("temperatureK").GetString(), Is.EqualTo("NaN"));
             Assert.That(
@@ -489,14 +490,14 @@ public sealed class HeadlessApplicationTests
     public async Task Observe_ChunksCreatedOutOfOrder_ReturnsStableCoordinateOrder()
     {
         var run = await RunAsync(
-            CreateProjectRequest("create", 1, 1, 1),
+            CreateProject("create", 1, 1, 1, layout: null),
             AddChunkRequest("chunk-2", 2, 0, 0),
             AddChunkRequest("chunk-negative-later", -1, 4, 0),
             AddChunkRequest("chunk-negative-first", -1, 3, 5),
             Request("observe", "observe", "\"includeVoxels\":false"),
             Request("exit", "exit"));
 
-        var observation = FindResponse(run.Responses, "observe").GetProperty("observation");
+        var observation = run.Find("observe").GetProperty("observation");
         var chunks = FindArraysNamed(observation, "chunks").Single();
         (int X, int Y, int Z)[] positions = chunks.EnumerateArray()
             .Select(chunk => ReadCoordinate(chunk.GetProperty("position")))
@@ -511,26 +512,6 @@ public sealed class HeadlessApplicationTests
                     (-1, 4, 0),
                     (2, 0, 0)
                 }));
-    }
-
-    private static string CreateProjectRequest(
-        string id, int width, int height, int depth, string? layout = null)
-    {
-        string layoutProperty = layout == null ? string.Empty : $"\"layout\":\"{layout}\",";
-        return Request(
-            id,
-            "createProject",
-            "\"name\":\"Headless tests\",\"tickRate\":20," +
-            layoutProperty +
-            $"\"chunkDimensions\":{{\"x\":{width},\"y\":{height},\"z\":{depth}}}," +
-            "\"config\":{" +
-            "\"DefaultTemperatureFallback\":300," +
-            "\"DefaultMolarHeatCapacityAtConstantVolume\":1," +
-            "\"VoxelVolume\":8.31446262," +
-            "\"SaturationReferencePressure\":1000" +
-            "}," +
-            $"\"solverConfig\":{{{HeadlessTestSupport.SolverConfig}}}," +
-            "\"gases\":[{\"name\":\"First\",\"molarHeatCapacityAtConstantVolume\":1}]");
     }
 
     private static string AddChunkRequest(string id, int x, int y, int z)
@@ -549,50 +530,6 @@ public sealed class HeadlessApplicationTests
             "\"position\":{\"x\":0,\"y\":0,\"z\":0}," +
             $"\"voxel\":{{\"x\":{x},\"y\":0,\"z\":0}}," +
             $"\"temperatureK\":{temperature.ToString(CultureInfo.InvariantCulture)}");
-    }
-
-    private static string Request(string id, string op, string? payload = null)
-    {
-        string suffix = string.IsNullOrEmpty(payload) ? string.Empty : $",{payload}";
-        return $"{{\"protocolVersion\":3,\"id\":\"{id}\",\"op\":\"{op}\"{suffix}}}";
-    }
-
-    private static Task<RunResult> RunAsync(params string[] requests)
-    {
-        return RunWithArgsAsync(["--quiet"], requests);
-    }
-
-    private static async Task<RunResult> RunWithArgsAsync(string[] args, params string[] requests)
-    {
-        string inputText = string.Join('\n', requests) + "\n";
-        using var input = new StringReader(inputText);
-        using var output = new StringWriter(CultureInfo.InvariantCulture);
-        using var error = new StringWriter(CultureInfo.InvariantCulture);
-
-        int exitCode = await HeadlessApplication.RunAsync(
-            args,
-            input,
-            output,
-            error,
-            CancellationToken.None);
-
-        string[] lines = output.ToString()
-            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-
-        JsonElement[] responses = lines.Select(ParseJson).ToArray();
-        return new RunResult(exitCode, lines, responses, error.ToString());
-    }
-
-    private static JsonElement ParseJson(string json)
-    {
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.Clone();
-    }
-
-    private static JsonElement FindResponse(IEnumerable<JsonElement> responses, string id)
-    {
-        return responses.Single(response =>
-            response.TryGetProperty("id", out var responseId) && responseId.GetString() == id);
     }
 
     private static float ReadGasZeroMoles(JsonElement voxel)
@@ -676,10 +613,4 @@ public sealed class HeadlessApplicationTests
             return false;
         }
     }
-
-    private sealed record RunResult(
-        int ExitCode,
-        string[] OutputLines,
-        JsonElement[] Responses,
-        string StandardError);
 }

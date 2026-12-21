@@ -52,7 +52,7 @@ internal static class HeadlessTestSupport
         int height,
         int depth,
         string? extraConfig = null,
-        string layout = "legacy")
+        string? layout = "legacy")
     {
         string config = "\"DefaultTemperatureFallback\":300," +
                         "\"DefaultMolarHeatCapacityAtConstantVolume\":1," +
@@ -64,7 +64,7 @@ internal static class HeadlessTestSupport
             id,
             "createProject",
             "\"name\":\"Headless tests\"," +
-            $"\"layout\":\"{layout}\"," +
+            (layout == null ? string.Empty : $"\"layout\":\"{layout}\",") +
             "\"tickRate\":20," +
             $"\"chunkDimensions\":{C(width, height, depth)}," +
             $"\"config\":{{{config}}}," +
@@ -101,7 +101,12 @@ internal static class HeadlessTestSupport
 
     internal static JsonElement Find(this RunResult run, string id)
     {
-        return run.Responses.Single(response =>
+        return run.Responses.Find(id);
+    }
+
+    internal static JsonElement Find(this IEnumerable<JsonElement> responses, string id)
+    {
+        return responses.Single(response =>
             response.TryGetProperty("id", out var value) && value.GetString() == id);
     }
 
