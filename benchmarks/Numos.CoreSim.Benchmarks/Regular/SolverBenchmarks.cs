@@ -185,7 +185,7 @@ public static class SolverBenchmarks
 
             // The gases mix at 450 K. The sphere has twice the moles at 1.5 times the ambient temperature,
             // so its pressure is three times the ambient pressure.
-            float ambientPerGas = SimulationWorkload.VoxelMoles / present;
+            float ambientPerGas = WorkloadSeed.VoxelMoles / present;
             for (int z = 0; z < ChunkSize; z++)
             for (int y = 0; y < ChunkSize; y++)
             for (int x = 0; x < ChunkSize; x++)
@@ -226,7 +226,7 @@ public static class SolverBenchmarks
         public void ReseedPulse()
         {
             Workload.Restore(_settled);
-            float pulsePerGas = 0.5f * SimulationWorkload.VoxelMoles / _presentGases;
+            float pulsePerGas = 0.5f * WorkloadSeed.VoxelMoles / _presentGases;
             for (int gas = 0; gas < _presentGases; gas++)
                 Workload.Inject(0, Centre, gas, pulsePerGas, 300f);
         }

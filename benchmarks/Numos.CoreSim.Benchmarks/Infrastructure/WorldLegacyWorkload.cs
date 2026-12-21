@@ -1,5 +1,4 @@
 using Numos.API;
-using Numos.Maths;
 using Numos.Solvers;
 
 namespace Numos.CoreSim.Benchmarks.Infrastructure;
@@ -48,16 +47,12 @@ internal sealed class WorldLegacyWorkload : IDisposable
     /// <param name="stages">The stages that stay enabled, in their default layout order.</param>
     internal WorldLegacyWorkload(ScalingWorkloadOptions options, string[] stages)
     {
-        World = new AtmosWorld(WorldThermalWorkload.CreateConfig(options), NumosLayouts.Legacy, TickRate);
+        World = new AtmosWorld(WorkloadSeed.CreateConfig(options), NumosLayouts.Legacy, TickRate);
         foreach (var step in World.Solvers.Steps)
             World.Solvers.SetEnabled(step.Name, stages.Contains(step.Name));
 
         Simulation = World.CreateSimulation(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth);
-        Int3[] positions = WorldThermalWorkload.CreatePositions(options.RegisteredChunkCount, options.BoundaryTopology);
-        for (int index = 0; index < positions.Length; index++)
-        {
-            WorldThermalWorkload.CreateChunk(Simulation, options, positions[index], index, index < options.AwakeChunkCount);
-        }
+        WorkloadSeed.Populate(Simulation, options);
 
         _initial = World.CaptureCheckpoint();
     }

@@ -23,19 +23,13 @@ internal sealed class WorldEulerWorkload : IDisposable
 
     internal WorldEulerWorkload(ScalingWorkloadOptions options)
     {
-        World = new AtmosWorld(WorldThermalWorkload.CreateConfig(options), NumosLayouts.Euler, TickRate);
+        World = new AtmosWorld(WorkloadSeed.CreateConfig(options), NumosLayouts.Euler, TickRate);
         foreach (var step in World.Solvers.Steps)
             World.Solvers.SetEnabled(step.Name, step.Name == NumosStages.EulerFlow);
 
         Simulation = World.CreateSimulation(options.ChunkWidth, options.ChunkHeight, options.ChunkDepth);
-        Int3[] positions = WorldThermalWorkload.CreatePositions(options.RegisteredChunkCount, options.BoundaryTopology);
-        _chunks = new AtmosChunkHandle[positions.Length];
-        for (int index = 0; index < positions.Length; index++)
-        {
-            WorldThermalWorkload.CreateChunk(Simulation, options, positions[index], index, index < options.AwakeChunkCount);
-
-            _chunks[index] = new AtmosChunkHandle(positions[index]);
-        }
+        _chunks = new AtmosChunkHandle[options.RegisteredChunkCount];
+        WorkloadSeed.Populate(Simulation, options, _chunks);
 
         _initial = World.CaptureCheckpoint();
     }
