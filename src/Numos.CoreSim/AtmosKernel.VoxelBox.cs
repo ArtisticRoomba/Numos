@@ -163,11 +163,11 @@ internal sealed partial class AtmosKernel
         var found = new List<AtmosChunk>();
         if (range <= _chunkMap.Count)
         {
-            for (int z = minChunk.Z; z <= maxChunk.Z; z++)
-            for (int y = minChunk.Y; y <= maxChunk.Y; y++)
-            for (int x = minChunk.X; x <= maxChunk.X; x++)
+            for (long z = minChunk.Z; z <= maxChunk.Z; z++)
+            for (long y = minChunk.Y; y <= maxChunk.Y; y++)
+            for (long x = minChunk.X; x <= maxChunk.X; x++)
             {
-                if (_chunkMap.TryGetValue(new Int3(x, y, z), out var chunk))
+                if (_chunkMap.TryGetValue(new Int3((int)x, (int)y, (int)z), out var chunk))
                     found.Add(chunk);
             }
 

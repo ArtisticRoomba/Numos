@@ -176,11 +176,9 @@ public sealed class VoxelSampler
             for (int point = 0; point < PointCount; point++)
             {
                 var center = _points[point];
-                var box = new VoxelBox(
-                    new Int3(center.X - 1, center.Y - 1, center.Z - 1),
-                    new Int3(center.X + 1, center.Y + 1, center.Z + 1));
-
-                WorkbenchSession.ReadVoxelFields(_simulation, box, source, _haloDestinations, existing, _snapshots);
+                var box = new VoxelBox(center, center);
+                WorkbenchSession.ReadVoxelFields(
+                    _simulation, box, source, _haloDestinations, existing, _snapshots, includeHalo: true);
                 value[0] = float.NaN;
                 field.ComputeRegion(
                     new WorkbenchRegionInput(_halo, new Int3(1, 1, 1), edge, _options.SchlierenReference),
@@ -294,7 +292,7 @@ public sealed partial class WorkbenchSession
         var target = RequireSimulation(simulation);
         box.ThrowIfInvalid();
         var fields = Fields.ResolveAll(fieldNames, out _);
-        CheckReadSize(box.VoxelCount);
+        int count = CheckReadSize(VoxelBox.Count(box.Min, box.Max));
         var existing = GetChunkPositions(target);
         var results = new float[fields.Length][];
         var halos = new Dictionary<string, float[]>(StringComparer.OrdinalIgnoreCase);
@@ -306,7 +304,7 @@ public sealed partial class WorkbenchSession
         var pointResults = new List<float[]>();
         for (int index = 0; index < fields.Length; index++)
         {
-            results[index] = new float[(int)box.VoxelCount];
+            results[index] = new float[count];
             if (fields[index].IsRegionField)
                 continue;
 
@@ -326,13 +324,9 @@ public sealed partial class WorkbenchSession
             string sourceName = field.HaloSource!;
             if (!halos.TryGetValue(sourceName, out float[]? halo))
             {
-                var haloBox = new VoxelBox(
-                    new Int3(box.Min.X - 1, box.Min.Y - 1, box.Min.Z - 1),
-                    new Int3(box.Max.X + 1, box.Max.Y + 1, box.Max.Z + 1));
-
-                CheckReadSize(haloBox.VoxelCount);
-                halo = new float[(int)haloBox.VoxelCount];
-                ReadVoxelFields(target, haloBox, [Fields.Resolve(sourceName)], [halo], existing);
+                int haloCount = CheckReadSize(VoxelBox.Count(box.Min, box.Max, padding: 2));
+                halo = new float[haloCount];
+                ReadVoxelFields(target, box, [Fields.Resolve(sourceName)], [halo], existing, includeHalo: true);
                 halos.Add(sourceName, halo);
             }
 
@@ -351,13 +345,15 @@ public sealed partial class WorkbenchSession
         return existing;
     }
 
-    private static void CheckReadSize(long voxelCount)
+    private static int CheckReadSize(Int128 voxelCount)
     {
         if (voxelCount > MaximumReadVoxels)
         {
             throw new ArgumentException(
                 $"The box holds {voxelCount} voxels. Reading more than {MaximumReadVoxels} voxels at once is not allowed.");
         }
+
+        return (int)voxelCount;
     }
 
     /// <summary>
@@ -366,19 +362,21 @@ public sealed partial class WorkbenchSession
     /// <param name="target">The simulation to read.</param>
     /// <param name="box">The inclusive box in global voxel coordinates. It can reach outside every chunk.</param>
     /// <param name="fields">Voxel fields.</param>
-    /// <param name="destinations">One buffer per field. Each receives `box.VoxelCount` values with x changing fastest. Voxels without data are NaN.</param>
+    /// <param name="destinations">One buffer per field, with x changing fastest. Voxels without data are NaN.</param>
     /// <param name="existing">The positions of the chunks that exist, so the read skips missing chunks without throwing.</param>
     /// <param name="cache">
     ///     Snapshots to reuse across reads, or <see langword="null" /> to copy each chunk for this read only. Without a
     ///     cache the read holds one snapshot at a time, which keeps the memory of a large box low.
     /// </param>
+    /// <param name="includeHalo">Whether the buffers include a one-voxel border. Positions outside the coordinate range are NaN.</param>
     internal static void ReadVoxelFields(
         AtmosSimulation target,
         VoxelBox box,
         IReadOnlyList<WorkbenchField> fields,
         IReadOnlyList<float[]> destinations,
         HashSet<Int3> existing,
-        ChunkSnapshotCache? cache = null)
+        ChunkSnapshotCache? cache = null,
+        bool includeHalo = false)
     {
         var required = AtmosChunkSnapshotFields.None;
         for (int index = 0; index < fields.Count; index++)
@@ -387,16 +385,27 @@ public sealed partial class WorkbenchSession
             Array.Fill(destinations[index], float.NaN);
         }
 
-        var size = box.Size;
+        int margin = includeHalo ? 1 : 0;
+        long minX = (long)box.Min.X - margin;
+        long minY = (long)box.Min.Y - margin;
+        long minZ = (long)box.Min.Z - margin;
+        int width = (int)((long)box.Max.X - minX + 1 + margin);
+        int height = (int)((long)box.Max.Y - minY + 1 + margin);
+        var clipped = new VoxelBox(
+            new Int3((int)Math.Max(minX, int.MinValue), (int)Math.Max(minY, int.MinValue), (int)Math.Max(minZ, int.MinValue)),
+            new Int3(
+                (int)Math.Min((long)box.Max.X + margin, int.MaxValue),
+                (int)Math.Min((long)box.Max.Y + margin, int.MaxValue),
+                (int)Math.Min((long)box.Max.Z + margin, int.MaxValue)));
         var dimensions = target.ChunkDimensions;
-        var minChunk = VoxelBox.SplitGlobal(box.Min, dimensions, out _);
-        var maxChunk = VoxelBox.SplitGlobal(box.Max, dimensions, out _);
-        for (int cz = minChunk.Z; cz <= maxChunk.Z; cz++)
-        for (int cy = minChunk.Y; cy <= maxChunk.Y; cy++)
-        for (int cx = minChunk.X; cx <= maxChunk.X; cx++)
+        var minChunk = VoxelBox.SplitGlobal(clipped.Min, dimensions, out _);
+        var maxChunk = VoxelBox.SplitGlobal(clipped.Max, dimensions, out _);
+        for (long cz = minChunk.Z; cz <= maxChunk.Z; cz++)
+        for (long cy = minChunk.Y; cy <= maxChunk.Y; cy++)
+        for (long cx = minChunk.X; cx <= maxChunk.X; cx++)
         {
-            var position = new Int3(cx, cy, cz);
-            if (!existing.Contains(position))
+            var position = new Int3((int)cx, (int)cy, (int)cz);
+            if (!existing.Contains(position) || !clipped.TryGetLocalBounds(position, dimensions, out var low, out var high))
                 continue;
 
             AtmosChunkSnapshot snapshot;
@@ -410,24 +419,16 @@ public sealed partial class WorkbenchSession
                 continue;
             }
 
-            int originX = cx * dimensions.X;
-            int originY = cy * dimensions.Y;
-            int originZ = cz * dimensions.Z;
-            int x0 = Math.Max(box.Min.X, originX) - originX;
-            int x1 = Math.Min(box.Max.X, originX + dimensions.X - 1) - originX;
-            int y0 = Math.Max(box.Min.Y, originY) - originY;
-            int y1 = Math.Min(box.Max.Y, originY + dimensions.Y - 1) - originY;
-            int z0 = Math.Max(box.Min.Z, originZ) - originZ;
-            int z1 = Math.Min(box.Max.Z, originZ + dimensions.Z - 1) - originZ;
-            for (int z = z0; z <= z1; z++)
-            for (int y = y0; y <= y1; y++)
+            int offsetX = (int)(cx * dimensions.X - minX);
+            int offsetY = (int)(cy * dimensions.Y - minY);
+            int offsetZ = (int)(cz * dimensions.Z - minZ);
+            for (int z = low.Z; z <= high.Z; z++)
+            for (int y = low.Y; y <= high.Y; y++)
             {
                 int sourceRow = dimensions.X * (y + dimensions.Y * z);
-                int targetRow = size.X * (originY + y - box.Min.Y + size.Y * (originZ + z - box.Min.Z)) +
-                                originX -
-                                box.Min.X;
+                int targetRow = width * (offsetY + y + height * (offsetZ + z)) + offsetX;
 
-                for (int x = x0; x <= x1; x++)
+                for (int x = low.X; x <= high.X; x++)
                 {
                     for (int field = 0; field < fields.Count; field++)
                         destinations[field][targetRow + x] = fields[field].Sample(in snapshot, sourceRow + x);

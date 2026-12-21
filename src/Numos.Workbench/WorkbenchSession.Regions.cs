@@ -212,9 +212,7 @@ public sealed partial class WorkbenchSession
                 var dimensions = target.ChunkDimensions;
                 var minChunk = VoxelBox.SplitGlobal(box.Min, dimensions, out _);
                 var maxChunk = VoxelBox.SplitGlobal(box.Max, dimensions, out _);
-                long chunkCount = (long)(maxChunk.X - minChunk.X + 1) *
-                                  (maxChunk.Y - minChunk.Y + 1) *
-                                  (maxChunk.Z - minChunk.Z + 1);
+                Int128 chunkCount = VoxelBox.Count(minChunk, maxChunk);
 
                 if (edit.CreateChunks && chunkCount > MaximumCreatedChunksPerEdit)
                 {
@@ -230,11 +228,11 @@ public sealed partial class WorkbenchSession
                     foreach (var handle in target.GetChunkHandles())
                         existing.Add(handle.Position);
 
-                    for (int cz = minChunk.Z; cz <= maxChunk.Z; cz++)
-                    for (int cy = minChunk.Y; cy <= maxChunk.Y; cy++)
-                    for (int cx = minChunk.X; cx <= maxChunk.X; cx++)
+                    for (long cz = minChunk.Z; cz <= maxChunk.Z; cz++)
+                    for (long cy = minChunk.Y; cy <= maxChunk.Y; cy++)
+                    for (long cx = minChunk.X; cx <= maxChunk.X; cx++)
                     {
-                        var position = new Int3(cx, cy, cz);
+                        var position = new Int3((int)cx, (int)cy, (int)cz);
                         if (!existing.Add(position))
                             continue;
 
@@ -351,22 +349,7 @@ public sealed partial class WorkbenchSession
         var dimensions = target.ChunkDimensions;
         foreach (var handle in target.GetChunkHandles())
         {
-            var origin = new Int3(
-                handle.Position.X * dimensions.X,
-                handle.Position.Y * dimensions.Y,
-                handle.Position.Z * dimensions.Z);
-
-            var low = new Int3(
-                Math.Max(box.Min.X - origin.X, 0),
-                Math.Max(box.Min.Y - origin.Y, 0),
-                Math.Max(box.Min.Z - origin.Z, 0));
-
-            var high = new Int3(
-                Math.Min(box.Max.X - origin.X, dimensions.X - 1),
-                Math.Min(box.Max.Y - origin.Y, dimensions.Y - 1),
-                Math.Min(box.Max.Z - origin.Z, dimensions.Z - 1));
-
-            if (low.X > high.X || low.Y > high.Y || low.Z > high.Z)
+            if (!box.TryGetLocalBounds(handle.Position, dimensions, out var low, out var high))
                 continue;
 
             if (!target.TryGetChunkSnapshot(handle, default, fields, out var snapshot))

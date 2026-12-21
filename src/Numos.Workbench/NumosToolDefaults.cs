@@ -283,14 +283,7 @@ public static class NumosToolDefaults
         long voxels = 0;
         foreach (AtmosChunkHandle handle in target.GetChunkHandles())
         {
-            var origin = new Int3(handle.Position.X * dimensions.X, handle.Position.Y * dimensions.Y, handle.Position.Z * dimensions.Z);
-            var low = new Int3(Math.Max(box.Min.X - origin.X, 0), Math.Max(box.Min.Y - origin.Y, 0), Math.Max(box.Min.Z - origin.Z, 0));
-            var high = new Int3(
-                Math.Min(box.Max.X - origin.X, dimensions.X - 1),
-                Math.Min(box.Max.Y - origin.Y, dimensions.Y - 1),
-                Math.Min(box.Max.Z - origin.Z, dimensions.Z - 1));
-
-            if (low.X > high.X || low.Y > high.Y || low.Z > high.Z)
+            if (!box.TryGetLocalBounds(handle.Position, dimensions, out var low, out var high))
                 continue;
 
             if (!target.TryGetChunkSnapshot(handle, default, fields, out AtmosChunkSnapshot snapshot))

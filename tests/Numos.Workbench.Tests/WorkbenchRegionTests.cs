@@ -1,6 +1,7 @@
 using System.Numerics;
 using Numos.API;
 using Numos.CoreSim;
+using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
@@ -93,6 +94,87 @@ public sealed class WorkbenchRegionTests
             Assert.That(result.VoxelsSkipped, Is.EqualTo(8));
             Assert.That(result.ChunksCreated, Is.Zero);
         });
+    }
+
+    [Test]
+    public void EditRegion_ClipsOccupiedPressureAndVelocityToTheBox()
+    {
+        using var session = CreateSession(width: 8);
+        var near = new Int3(-1, 0, 0);
+        var far = new Int3((1 << 29) - 1, 0, 0);
+        session.AddChunk(near, 1);
+        var farHandle = session.AddChunk(far, 1);
+        var simulation = session.ActiveSimulation!;
+        float halfVolume = simulation.Config.VoxelVolume / 2f;
+        session.SetVoxelGasVolume(session.GetCell(near, 7, 0, 0), halfVolume, GasVolumeMode.Delete);
+        session.SetVoxelGasVolume(session.GetCell(far, 7, 0, 0), halfVolume, GasVolumeMode.Delete);
+        var farMixture = simulation.GetVoxelGasMixture(farHandle, 7);
+        farMixture.AddGas(0, 25f, 300f);
+        var box = new VoxelBox(new Int3(-1, 0, 0), Int3.Zero);
+
+        var result = session.EditRegion(
+            box, new RegionEdit(Gases: [new RegionGas(0, PartialPressurePa: 3000f)], GasTemperatureK: 300f,
+                Velocity: Vector3.UnitX));
+        float[][] fields = session.ReadBox(box, ["moles:0", "pressure", "velocityX"]);
+        var velocity = session.Fields.Resolve("velocityX");
+        Assert.That(simulation.TryGetChunkSnapshot(farHandle, default, velocity.Required, out var snapshot), Is.True);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ChunksTouched, Is.EqualTo(1));
+            Assert.That(result.VoxelsSkipped, Is.EqualTo(1));
+            Assert.That(result.VelocityVoxels, Is.EqualTo(1));
+            Assert.That(fields[0][0], Is.EqualTo(5f).Within(1e-3f));
+            Assert.That(fields[1][0], Is.EqualTo(3000f).Within(1e-2f));
+            Assert.That(fields[2][0], Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(fields[0][1], Is.NaN);
+            Assert.That(farMixture.GetMoles(0), Is.EqualTo(25f));
+            Assert.That(velocity.Sample(in snapshot, 7), Is.Zero);
+        });
+    }
+
+    [Test]
+    public void RegionEditAndRead_IncludeMaximumCoordinateWithUnitChunks()
+    {
+        using var session = CreateSession(1, 1, 1);
+        var point = new Int3(int.MaxValue, int.MaxValue, int.MaxValue);
+        var box = new VoxelBox(point, point);
+        session.Fields.Register(new WorkbenchField("edgeTemperature", "K", "temperature",
+            static (in input, values) => values[0] = float.IsNaN(input.Source[14]) ? input.Source[13] : -1f));
+
+        var result = session.EditRegion(box, new RegionEdit(CreateChunks: true, TemperatureK: 312f));
+        float[][] read = session.ReadBox(box, ["temperature", "edgeTemperature"]);
+        float[] sampled = session.SampleVoxels([point], ["edgeTemperature"]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.ChunksCreated, Is.EqualTo(1));
+            Assert.That(result.VoxelsEdited, Is.EqualTo(1));
+            Assert.That(read[0], Is.EqualTo(new[] { 312f }));
+            Assert.That(read[1], Is.EqualTo(new[] { 312f }));
+            Assert.That(sampled, Is.EqualTo(new[] { 312f }));
+        });
+    }
+
+    [TestCase(int.MinValue, int.MaxValue, 0)]
+    [TestCase(int.MinValue, int.MaxValue, int.MaxValue)]
+    [TestCase(0, 1_000_000, 0)]
+    public void EditRegion_RejectsOversizeCreationBeforeCreatingChunks(int minX, int maxX, int maxOther)
+    {
+        using var session = CreateSession(1, 1, 1);
+        var box = new VoxelBox(new Int3(minX, -maxOther, -maxOther), new Int3(maxX, maxOther, maxOther));
+
+        Assert.Throws<InvalidOperationException>(() => session.EditRegion(box, new RegionEdit(CreateChunks: true)));
+        Assert.That(session.ActiveSimulation!.ChunkCount, Is.Zero);
+    }
+
+    [Test]
+    public void ReadBox_RejectsExtentsThatOverflowTheVoxelCount()
+    {
+        using var session = CreateSession(1, 1, 1);
+        var box = new VoxelBox(new Int3(int.MinValue, int.MinValue, 0), new Int3(int.MaxValue, int.MaxValue, 0));
+
+        Assert.Throws<ArgumentException>(() => session.ReadBox(box, ["temperature"]));
     }
 
     [Test]
