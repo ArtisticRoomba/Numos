@@ -145,9 +145,12 @@ uses the snapshot as the restored setting.
 
 ### Versions and when to bump them
 
-The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 21. The grid schema inside it is
-`AtmosSimulationCheckpoint.CurrentFormatVersion` 14, with `CurrentCompatibilityVersion` 8. Numos rejects data with
+The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 22. The grid schema inside it is
+`AtmosSimulationCheckpoint.CurrentFormatVersion` 15, with `CurrentCompatibilityVersion` 9. Numos rejects data with
 any other version instead of translating it.
+
+Restore derives vacuum from the absence of gas. A positive amount of gas can have zero pressure after rounding.
+The world version also covers reaction rates in standalone mixtures, even when the world has no grid.
 
 A reader skips field ids it does not know and gives missing fields their default, so a file still parses after a field
 is added. Parsing is not the same as replaying the same way. Bump `CurrentFormatVersion` when an older file would

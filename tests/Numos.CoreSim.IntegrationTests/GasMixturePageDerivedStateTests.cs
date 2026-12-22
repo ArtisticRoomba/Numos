@@ -18,6 +18,34 @@ public sealed class GasMixturePageDerivedStateTests
     private const int Oxygen = 1;
     private const int Carbon = 2;
 
+    [Test]
+    public void RoundedZeroPressure_KeepsGasThroughVolumeChangeReplayAndRestore()
+    {
+        using var world = new AtmosWorld(CreateConfig());
+        using var tank = world.CreateGasMixture(1f, 300f);
+        using var empty = world.CreateGasMixture(1f, 300f);
+        tank.SetMoles(Air, 1e-20f);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        tank.Temperature = 1e-28f;
+        empty.Temperature = 1e-28f;
+        Assert.That(tank.Pressure, Is.Zero);
+        AssertPagesMatchFreshSum(world, "after cooling");
+        var cold = world.CaptureCheckpoint();
+
+        tank.Volume = 0.5f;
+        AssertPagesMatchFreshSum(world, "after changing volume");
+        var recording = world.StopRecording();
+        var head = world.ComputeStateHash();
+        world.ReplayTo(start, recording.Operations, cold.Position);
+        AssertPagesMatchFreshSum(world, "after replaying the temperature change");
+        world.ReplayTo(start, recording);
+        AssertPagesMatchFreshSum(world, "after replaying the volume change");
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        world.RestoreCheckpoint(cold);
+        AssertPagesMatchFreshSum(world, "after restoring the checkpoint");
+    }
+
     private static IEnumerable<TestCaseData> ConfigChanges()
     {
         yield return Case(
@@ -195,7 +223,7 @@ public sealed class GasMixturePageDerivedStateTests
             if (BitConverter.SingleToInt32Bits(heatCapacity) != BitConverter.SingleToInt32Bits(page.TotalHeatCapacity[cell]))
                 mismatches.Add($"slot {slot} heat capacity {page.TotalHeatCapacity[cell]:R}, fresh {heatCapacity:R}");
 
-            if (page.IsVacuum[cell] != pressure <= 0f)
+            if (page.IsVacuum[cell] != (totalMoles <= 0f))
                 mismatches.Add($"slot {slot} vacuum {page.IsVacuum[cell]}");
         }
 

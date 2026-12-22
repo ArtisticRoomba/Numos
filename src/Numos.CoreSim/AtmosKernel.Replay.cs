@@ -303,7 +303,7 @@ internal sealed partial class AtmosKernel
 
     /// <remarks>
     ///     The operation has no chunk fields. A recorded voxel without gas resets its vacuum-cleared fields, as
-    ///     <see cref="GasMixtureCells.ClearIfEmpty" /> does after a live mixture write.
+    ///     <see cref="GasMixtureCells.ApplyTotals" /> does after a live mixture write.
     /// </remarks>
     internal void Apply(SetVoxelMixtureOperation op)
     {
@@ -313,14 +313,7 @@ internal sealed partial class AtmosKernel
         foreach (var gas in op.Gases)
             chunk.ActiveGases[chunk.GetOrCreateGasChannel(gas.GasId)].Moles[op.LocalVoxelIndex] = gas.Moles;
 
-        chunk.Temperature[op.LocalVoxelIndex] = op.Temperature;
-        chunk.TotalPressure[op.LocalVoxelIndex] = op.Pressure;
-        chunk.TotalHeatCapacity[op.LocalVoxelIndex] = op.HeatCapacity;
-        chunk.IsVacuum[op.LocalVoxelIndex] = op.Pressure <= 0f;
-        if (!GasMixtureCells.HoldsGas(chunk, op.LocalVoxelIndex))
-            chunk.ClearVacuumFields(op.LocalVoxelIndex);
-
-        chunk.MarkChanged();
+        GasMixtureCells.ApplyRecordedTotals(chunk, op.LocalVoxelIndex, op.Temperature, op.Pressure, op.HeatCapacity);
     }
 
     /// <summary>

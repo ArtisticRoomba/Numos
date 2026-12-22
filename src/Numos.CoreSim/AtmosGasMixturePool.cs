@@ -437,7 +437,8 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 cell,
                 new GasMixtureCellTotals(
                     AtmosSolverMath.CalculateHeatCapacityAtVoxel(_config, page, cell),
-                    pressure));
+                    pressure,
+                    totalMoles > 0f));
         }
     }
 
@@ -533,7 +534,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
     }
 
     /// <summary>
-    ///     Writes recorded cell content exactly, without recomputing any cache.
+    ///     Restores the recorded pressure and heat capacity and derives the vacuum flag from the gas amounts.
     /// </summary>
     /// <remarks>
     ///     <para>
@@ -547,7 +548,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
     ///     </para>
     ///     <para>
     ///         The record has no chunk fields. A recorded cell without gas resets its vacuum-cleared fields, as
-    ///         <see cref="GasMixtureCells.ClearIfEmpty" /> does after a live mixture write.
+    ///         <see cref="GasMixtureCells.ApplyTotals" /> does after a live mixture write.
     ///     </para>
     /// </remarks>
     /// <exception cref="ArgumentException">
@@ -584,14 +585,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 page.ActiveGases[channel].Moles[cell] = gas.Moles;
             }
 
-            page.Temperature[cell] = temperature;
-            page.TotalPressure[cell] = pressure;
-            page.TotalHeatCapacity[cell] = heatCapacity;
-            page.IsVacuum[cell] = pressure <= 0f;
-            if (!GasMixtureCells.HoldsGas(page, cell))
-                page.ClearVacuumFields(cell);
-
-            page.MarkChanged();
+            GasMixtureCells.ApplyRecordedTotals(page, cell, temperature, pressure, heatCapacity);
         }
     }
 

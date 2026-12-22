@@ -44,6 +44,15 @@ public sealed class AtmosChunkInjectionTests
     }
 
     [Test]
+    public void InjectGasToVoxel_ClearsVacuumEvenWhenPressureRoundsToZero()
+    {
+        var chunk = CreateAwakeChunk(1);
+        chunk.InjectGasToVoxel(0, 3, 1e-20f, 1e-28f, 1f, 1f);
+        Assert.That(chunk.TotalPressure[0], Is.Zero);
+        Assert.That(chunk.IsVacuum[0], Is.False);
+    }
+
+    [Test]
     public void InjectGasToVoxel_FirstInjectionCreatesChannelAndUpdatesVoxelState()
     {
         var chunk = CreateAwakeChunk(1);

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
@@ -13,6 +14,32 @@ namespace Numos.Serialization.Tests;
 [TestFixture]
 public sealed class NumosReplaySerializerTests
 {
+    [Test]
+    public void Deserialize_RejectsThePreviousWorldVersionEvenWithoutAGrid()
+    {
+        using var world = new AtmosWorld();
+        using var cell = world.CreateGasMixture(1f, 300f);
+        var timeline = new AtmosWorldReplayTimeline(world);
+        var document = new NumosWorldReplayDocument(
+            new NumosReplayMetadata("Pool", DateTimeOffset.UnixEpoch, "tests", "1", "1"),
+            timeline.CaptureReplay());
+        using var stream = new MemoryStream();
+        NumosWorldReplaySerializer.Serialize(stream, document);
+        byte[] bytes = stream.ToArray();
+
+        // Skip the container header and the metadata section. Each section header ends in an eight-byte length.
+        const int header = 16;
+        const int sectionHeader = 12;
+        long metadataLength = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(header + 4));
+        int checkpoint = header + sectionHeader + checked((int)metadataLength) + sectionHeader;
+        Assert.That(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(checkpoint)), Is.EqualTo(AtmosWorldCheckpoint.CurrentFormatVersion));
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(checkpoint), 21);
+
+        Assert.That(
+            () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(bytes)),
+            Throws.TypeOf<InvalidDataException>().With.Message.Contains("world checkpoint schema"));
+    }
+
     [Test]
     public void RoundTrip_ReplaysAVoxelBoxEditToTheSameHash()
     {

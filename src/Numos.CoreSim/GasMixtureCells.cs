@@ -5,12 +5,10 @@ using Numos.CoreSim.Solvers;
 
 namespace Numos.CoreSim;
 
-/// <summary>
-///     Cached totals of one mixture write: heat capacity and pressure.
-/// </summary>
 internal readonly record struct GasMixtureCellTotals(
     JoulePerKelvin HeatCapacity,
-    Pascal Pressure);
+    Pascal Pressure,
+    bool HoldsGas);
 
 internal readonly record struct PreparedGasMixture(
     Kelvin Temperature,
@@ -186,42 +184,32 @@ internal static class GasMixtureCells
         if (!float.IsFinite(pressure))
             throw new InvalidOperationException("The mixture's pressure exceeds the supported range.");
 
-        return new GasMixtureCellTotals(totalHeatCapacity, pressure);
+        return new GasMixtureCellTotals(totalHeatCapacity, pressure, totalMoles > 0f);
     }
 
-    /// <summary>
-    ///     Writes calculated mixture caches, calls <see cref="ClearIfEmpty" />, and marks the containing chunk
-    ///     changed.
-    /// </summary>
     internal static void ApplyTotals(AtmosChunk chunk, ushort localVoxelIndex, GasMixtureCellTotals totals)
     {
         chunk.TotalHeatCapacity[localVoxelIndex] = totals.HeatCapacity;
         chunk.TotalPressure[localVoxelIndex] = totals.Pressure;
-        chunk.IsVacuum[localVoxelIndex] = totals.Pressure <= 0f;
-        ClearIfEmpty(chunk, localVoxelIndex);
+        chunk.IsVacuum[localVoxelIndex] = !totals.HoldsGas;
+        if (!totals.HoldsGas)
+            chunk.ClearVacuumFields(localVoxelIndex);
+
         chunk.MarkChanged();
     }
 
-    /// <summary>
-    ///     Resets the vacuum-cleared fields of a voxel that holds no gas.
-    /// </summary>
-    /// <remarks>
-    ///     Every mixture write calls this after it writes the gas amounts. A recorded mixture write has the amounts but
-    ///     no chunk fields. Replay calls <see cref="HoldsGas" /> on the recorded amounts to find if it must reset the
-    ///     fields, so this method must make the same decision.
-    /// </remarks>
-    internal static void ClearIfEmpty(AtmosChunk chunk, ushort localVoxelIndex)
+    // Pressure can round to zero while the cell still holds gas. Replay must check the amounts after the write.
+    internal static void ApplyRecordedTotals(
+        AtmosChunk chunk, ushort cell, Kelvin temperature, Pascal pressure, JoulePerKelvin heatCapacity)
     {
-        if (HoldsGas(chunk, localVoxelIndex))
-            return;
-
-        chunk.ClearVacuumFields(localVoxelIndex);
+        chunk.Temperature[cell] = temperature;
+        ApplyTotals(chunk, cell, new GasMixtureCellTotals(heatCapacity, pressure, HoldsGas(chunk, cell)));
     }
 
     /// <summary>
     ///     Returns <see langword="true" /> if one or more gas channels hold a positive amount at a voxel.
     /// </summary>
-    internal static bool HoldsGas(AtmosChunk chunk, ushort localVoxelIndex)
+    internal static bool HoldsGas(AtmosChunk chunk, int localVoxelIndex)
     {
         for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
         {

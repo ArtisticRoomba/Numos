@@ -3,8 +3,8 @@
   "entries": {
     "stateHash": {
       "kind": "digest",
-      "arm64": "0xF2309FF1413DB582",
-      "x64": "0xF2309FF1413DB582"
+      "arm64": "0x3D571DDBF9EEED80",
+      "x64": "0x3D571DDBF9EEED80"
     }
   }
 }

@@ -27,7 +27,11 @@ internal readonly struct ReactionRateFactors(
         // A negative exponent on a trace gas can push the rate past float range. The solver caps the
         // extent after the last factor because a later factor can bring the rate back into range.
         foreach (var (gasId, exponent) in standard)
+        {
             speed = StandardGasReaction.ApplyExponent(speed, (Mole64)mixture[gasId] / volume, exponent);
+            if (speed == 0)
+                return 0;
+        }
 
         return speed;
     }

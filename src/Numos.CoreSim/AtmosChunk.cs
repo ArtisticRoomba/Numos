@@ -1000,7 +1000,7 @@ internal class AtmosChunk
         Temperature[localVoxelIndex] = newTemp;
 
         TotalPressure[localVoxelIndex] = GasLaw.Pressure(currentTotalMoles, newTemp, pressurePerMoleKelvin);
-        IsVacuum[localVoxelIndex] = TotalPressure[localVoxelIndex] <= 0f;
+        IsVacuum[localVoxelIndex] = currentTotalMoles <= 0f;
         MarkChanged();
     }
 

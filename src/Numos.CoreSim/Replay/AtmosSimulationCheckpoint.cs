@@ -26,7 +26,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
     ///     it.
     /// </remarks>
-    public const int CurrentFormatVersion = 14;
+    public const int CurrentFormatVersion = 15;
 
     /// <summary>
     ///     Identifies the structural and deterministic-math contract required to restore this data.
@@ -35,7 +35,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
     ///     it.
     /// </remarks>
-    public const int CurrentCompatibilityVersion = 8;
+    public const int CurrentCompatibilityVersion = 9;
 
     // Every member is immutable once constructed, so the digest only needs computing once. The flag is written after
     // the digest so a reader that sees it set also sees the digest.
@@ -212,11 +212,9 @@ public sealed partial class AtmosChunkCheckpoint
         if ((FindFaceDataError() ?? FindOccupiedVolumeError()) is { } error)
             throw new ArgumentException(error, nameof(live));
 
-        // Vacuum flags are derived from the pressures rather than stored.
-        ReadOnlySpan<float> pressures = live.TotalPressure.AsSpan();
         Span<bool> isVacuum = live.IsVacuum.AsSpan();
-        for (int index = 0; index < pressures.Length; index++)
-            isVacuum[index] = pressures[index] <= 0f;
+        for (int index = 0; index < isVacuum.Length; index++)
+            isVacuum[index] = !GasMixtureCells.HoldsGas(live, index);
 
         live.RebuildRestrictedVoxelCount();
         live.RebuildOccupiedVoxelCount();

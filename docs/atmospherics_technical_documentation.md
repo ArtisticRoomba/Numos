@@ -1888,7 +1888,8 @@ either way.
 
 Stages run in pipeline order, and each tick hands a stage its chunks in grid X, then Y, then Z order. The rest of this
 section shows how each stage keeps that order when it runs in parallel. Reaction factors use a stable order, by
-ordinal gas name and then parameter order, and never parallel completion order.
+ordinal gas name and then parameter order. A standard reaction stops at the first zero rate. This keeps a later
+infinite multiplier from turning zero into NaN and affecting the ignition of other reactions.
 
 ### 10.1 Cross-chunk passes read snapshots
 

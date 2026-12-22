@@ -74,6 +74,55 @@ public sealed class GasReactionPoolTests
         }
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void InactiveReactionCannotSuppressAnotherFlame(bool alreadyLit)
+    {
+        var absent = new GasProperties { Name = "A" };
+        var trace = new GasProperties { Name = "B" };
+        var fuel = new GasProperties { Name = "C", MolarHeatCapacityAtConstantVolume = 20f };
+        var input = new Dictionary<GasProperties, float> { { fuel, 1f } };
+        var inactive = new StandardGasReaction(
+            input, new Dictionary<GasProperties, float>(), 10f, 1f, 0f,
+            new Dictionary<GasProperties, float> { { absent, -1f }, { trace, -40f } }, true);
+        var active = new StandardGasReaction(
+            input, new Dictionary<GasProperties, float>(), 10f, 1f, 0f, new Dictionary<GasProperties, float>(), true);
+        var config = new AtmosConfig
+        {
+            GasRegistry = [absent, trace, fuel],
+            VoxelVolume = 1f,
+            SolverConfigurations = [new GasReactionConfig(standardReactions: [inactive, active])]
+        };
+
+        using var world = CreateWorld(config);
+        var simulation = world.CreateSimulation(1, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        var voxel = simulation.GetVoxelGasMixture(chunk, 0);
+        using var cell = world.CreateGasMixture(1f, 300f);
+        var probe = new PageProbe(world, cell);
+        voxel.AddGas(2, 1f, 300f);
+        cell.AddGas(2, 1f, 300f);
+        if (alreadyLit)
+        {
+            world.Tick();
+            Assert.That(probe.Percent[0], Is.Positive);
+            Assert.That(ReadVoxel(simulation, chunk, ReactionIgnition.Fields.Percent, 0), Is.Positive);
+        }
+
+        // A is absent. Its zero rate must survive B's multiplier of 10^320.
+        voxel.SetMoles(1, 1e-8f);
+        cell.SetMoles(1, 1e-8f);
+        float before = cell.GetMoles(2);
+        world.Tick();
+
+        var concentrations = new Dictionary<GasProperties, float> { { trace, 1e-8f }, { fuel, before } };
+        Assert.That(inactive.GetReactionSpeed(concentrations, 300f), Is.Zero);
+        Assert.That(cell.GetMoles(2), Is.LessThan(before));
+        Assert.That(voxel.GetMoles(2), Is.EqualTo(cell.GetMoles(2)));
+        Assert.That(probe.Percent[0], Is.Positive);
+        Assert.That(ReadVoxel(simulation, chunk, ReactionIgnition.Fields.Percent, 0), Is.EqualTo(probe.Percent[0]));
+    }
+
     [Test]
     public void Tick_WithNoConfigurationDoesNothing()
     {

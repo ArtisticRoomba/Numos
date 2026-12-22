@@ -14,6 +14,45 @@ public sealed class GasMixtureTests
         ChunkField<float>.Register("tests/gas-mixture/vacuum-kept", rollback: true);
 
     [Test]
+    public void RoundedZeroPressure_KeepsGasThroughReplayAndRestore()
+    {
+        using var simulation = new AtmosSimulation(CreateSimulationConfig(), 2, 1, 1);
+        var world = simulation.World;
+        foreach (var step in world.Solvers.Steps.ToArray())
+            world.Solvers.SetEnabled(step.Name, false);
+
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        var gas = simulation.GetVoxelGasMixture(chunk, 0);
+        gas.SetMoles(0, 1e-20f);
+        gas.Temperature = 300f;
+        bool[] vacuum = [];
+        world.Solvers.Register(
+            "tests/gas-mixture/observe-vacuum",
+            context => vacuum = context.Chunks(simulation)[0].IsVacuum.ToArray());
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        gas.Temperature = 1e-28f;
+        Assert.That(gas.Pressure, Is.Zero);
+        var cold = world.CaptureCheckpoint();
+        world.Tick();
+        Assert.That(vacuum, Is.EqualTo(new[] { false, true }));
+
+        simulation.SetVoxelGasVolume(chunk, 0, 0.5f, GasVolumeMode.Delete);
+        var recording = world.StopRecording();
+        var head = world.ComputeStateHash();
+        Assert.That(gas.TotalMoles, Is.EqualTo(5e-21f));
+
+        foreach (var checkpoint in new[] { start, cold })
+        {
+            vacuum = [];
+            world.ReplayTo(checkpoint, recording.Operations, recording.Head);
+            Assert.That(vacuum, Is.EqualTo(new[] { false, true }));
+            Assert.That(simulation.GetVoxelGasMixture(chunk, 0).TotalMoles, Is.EqualTo(5e-21f));
+            Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        }
+    }
+
+    [Test]
     public void VoxelMixtureWriteThatLeavesNoGas_ResetsVacuumFieldsAndReplaysTheSame()
     {
         using var simulation = new AtmosSimulation(CreateSimulationConfig(), 3, 1, 1);

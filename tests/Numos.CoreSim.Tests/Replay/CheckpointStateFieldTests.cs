@@ -63,9 +63,8 @@ public sealed class CheckpointStateFieldTests
             Assert.That(restored.TotalHeatCapacity[0], Is.EqualTo(12f));
             Assert.That(restored.TotalHeatCapacity[1], Is.EqualTo(13f));
 
-            // IsVacuum is derived from Pressures, not captured directly. This checks that the hand-written line next to the
-            // generated per-voxel restore still runs against the restored values.
-            Assert.That(restored.IsVacuum[0], Is.False);
+            // Neither voxel has a gas channel, even though the saved pressure of voxel 0 is positive.
+            Assert.That(restored.IsVacuum[0], Is.True);
             Assert.That(restored.IsVacuum[1], Is.True);
         });
     }
@@ -164,8 +163,8 @@ public sealed class CheckpointStateFieldTests
             Assert.That(target.FindGasChannel(int.MaxValue), Is.EqualTo(1));
             Assert.That(target.ActiveGases[0].GasId, Is.EqualTo(2));
             Assert.That(target.ActiveAirCount, Is.EqualTo(1));
-            Assert.That(target.IsVacuum[0], Is.False);
-            Assert.That(target.IsVacuum[1], Is.True);
+            Assert.That(target.IsVacuum[0], Is.True);
+            Assert.That(target.IsVacuum[1], Is.False);
             Assert.That(target.Version.Generation, Is.EqualTo(version.Generation), "restored in place");
             Assert.That(target.Version, Is.Not.EqualTo(version), "and marked changed");
             Assert.That(target.Temperature[1], Is.EqualTo(0f));
