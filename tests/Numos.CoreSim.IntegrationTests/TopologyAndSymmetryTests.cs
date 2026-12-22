@@ -10,6 +10,76 @@ namespace Numos.CoreSim.IntegrationTests;
 public sealed class TopologyAndSymmetryTests
 {
     [Test]
+    public void Restore_RejectsCartesianEdgesUsingSavedDimensions([Values] bool active, [Values] bool crossChunk)
+    {
+        using var source = new AtmosWorld(SimConfigs.CreateDeterministicConfig());
+        var simulation = source.CreateSimulation(3, 2, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        var first = crossChunk
+            ? simulation.GetCellRef(simulation.CreateAndRegisterChunk(new Int3(-1, 0, 0)), 2)
+            : simulation.GetCellRef(chunk, 0);
+        var neighbor = simulation.GetCellRef(chunk, crossChunk ? (ushort)0 : (ushort)1);
+        Assert.That(() => source.CreatePortal(first, neighbor), Throws.ArgumentException);
+        source.CreatePortal(first, simulation.GetCellRef(chunk, 2));
+        if (active)
+            source.Tick();
+
+        var checkpoint = source.CaptureCheckpoint();
+        var links = checkpoint.LinkSlots.Single().Links;
+        links[0] = links[0] with { Second = neighbor };
+        using var target = new AtmosWorld(SimConfigs.CreateDeterministicConfig());
+        var before = target.ComputeStateHash();
+        Assert.That(() => target.RestoreCheckpoint(checkpoint), Throws.ArgumentException);
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(before));
+    }
+
+    [Test]
+    public void Restore_AcceptsNonneighborsAndLinksOutsideTheGrid([Values] bool active)
+    {
+        using var source = new AtmosWorld(SimConfigs.CreateDeterministicConfig());
+        var first = source.CreateSimulation(3, 1, 1);
+        var second = source.CreateSimulation(3, 1, 1);
+        var chunk = first.CreateAndRegisterChunk(default);
+        var other = second.CreateAndRegisterChunk(default);
+        var origin = first.GetCellRef(chunk, 0);
+        using var tank = source.CreateGasMixture(1f);
+        using var spare = source.CreateGasMixture(1f);
+        source.CreatePortal(origin, first.GetCellRef(chunk, 2));
+        source.CreatePortal(origin, second.GetCellRef(other, 1));
+        source.CreatePortal(tank.CellRef, spare.CellRef);
+        source.CreatePortal(tank.CellRef, first.GetCellRef(chunk, 1));
+        if (active)
+            source.Tick();
+
+        var checkpoint = source.CaptureCheckpoint();
+        using var target = new AtmosWorld(SimConfigs.CreateDeterministicConfig());
+        target.RestoreCheckpoint(checkpoint);
+        Assert.That(target.ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
+        target.Tick();
+        Assert.That(target.ActiveLinkCount, Is.EqualTo(4));
+    }
+
+    [Test]
+    public void Restore_AllowsRetiringLinksAfterTheirSimulationIsGone([Values] bool active)
+    {
+        using var world = new AtmosWorld(SimConfigs.CreateDeterministicConfig());
+        var simulation = world.CreateSimulation(3, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        world.CreatePortal(simulation.GetCellRef(chunk, 0), simulation.GetCellRef(chunk, 2));
+        if (active)
+            world.Tick();
+
+        world.DestroySimulation(simulation);
+        var checkpoint = world.CaptureCheckpoint();
+        Assert.That(checkpoint.LinkSets.Single().State, Is.EqualTo(AtmosWorldLinkSetState.PendingRemoval));
+        world.Tick();
+        world.RestoreCheckpoint(checkpoint);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(checkpoint.ComputeStateHash()));
+        world.Tick();
+        Assert.That(world.CaptureCheckpoint().LinkSets, Is.Empty);
+    }
+
+    [Test]
     public void ClassificationChangeWhileAwake_RebuildsFlowTopologyImmediately()
     {
         var config = SimConfigs.CreateDeterministicConfig();

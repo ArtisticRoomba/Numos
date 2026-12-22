@@ -798,7 +798,8 @@ public sealed partial class AtmosWorld : IDisposable
                 if (definition.First == definition.Second)
                     throw new ArgumentException("An explicit link cannot connect a cell to itself.", nameof(links));
 
-                if (AreImplicitNeighbors(definition.First, definition.Second))
+                var dimensions = TryGetSimulationCore(definition.First.Simulation)?.ChunkDimensions;
+                if (AreImplicitNeighbors(definition.First, definition.Second, dimensions))
                 {
                     throw new ArgumentException(
                         "An explicit link cannot duplicate an ordinary Cartesian neighbor edge.",
@@ -2025,7 +2026,7 @@ public sealed partial class AtmosWorld : IDisposable
         ValidateSolvers(checkpoint);
         ValidateSolverStates(checkpoint);
 
-        var validCells = new Dictionary<AtmosSimulationId, Dictionary<Int3, int>>();
+        var validCells = new Dictionary<AtmosSimulationId, (Int3 Dimensions, HashSet<Int3> Chunks)>();
         AtmosSimulationId? previousSimulation = null;
         foreach (var saved in checkpoint.Simulations)
         {
@@ -2042,16 +2043,10 @@ public sealed partial class AtmosWorld : IDisposable
             if (current != null && current.ChunkDimensions != saved.Checkpoint.Dimensions)
                 throw new ArgumentException("A retained simulation has incompatible chunk dimensions.", nameof(checkpoint));
 
-            // The only check of the grid state before the restore. It also rejects duplicate chunk positions, so the
-            // map below can't collide. Each kernel then installs its checkpoint without validating it again.
+            // Each kernel installs its checkpoint without validating it again.
             AtmosKernel.ValidateCheckpoint(saved.Checkpoint, saved.Checkpoint.Dimensions);
-            var dimensions = saved.Checkpoint.Dimensions;
-            int voxelCount = dimensions.X * dimensions.Y * dimensions.Z;
-            var chunks = new Dictionary<Int3, int>();
-            foreach (var chunk in saved.Checkpoint.Chunks)
-                chunks.Add(chunk.Position, voxelCount);
-
-            validCells.Add(saved.Simulation, chunks);
+            var chunks = saved.Checkpoint.Chunks.Select(static chunk => chunk.Position).ToHashSet();
+            validCells.Add(saved.Simulation, (saved.Checkpoint.Dimensions, chunks));
         }
 
         for (int index = 0; index < checkpoint.SimulationGenerations.Count; index++)
@@ -2083,8 +2078,9 @@ public sealed partial class AtmosWorld : IDisposable
                 bool requiresLiveEndpoints = state is LinkSetState.PendingCreate or LinkSetState.Active;
                 if (definition.First.CompareTo(definition.Second) >= 0 ||
                     requiresLiveEndpoints &&
-                    (!CheckpointContainsCell(validCells, checkpoint.GasMixtures, definition.First) ||
-                     !CheckpointContainsCell(validCells, checkpoint.GasMixtures, definition.Second)))
+                    (!CheckpointContainsCell(validCells, checkpoint.GasMixtures, definition.First, out var dimensions) ||
+                     !CheckpointContainsCell(validCells, checkpoint.GasMixtures, definition.Second, out _) ||
+                     AreImplicitNeighbors(definition.First, definition.Second, dimensions)))
                 {
                     throw new ArgumentException("The world checkpoint contains an invalid or noncanonical edge.", nameof(checkpoint));
                 }
@@ -2841,16 +2837,11 @@ public sealed partial class AtmosWorld : IDisposable
         return result.ToArray();
     }
 
-    private bool AreImplicitNeighbors(AtmosCellRef first, AtmosCellRef second)
+    private static bool AreImplicitNeighbors(AtmosCellRef first, AtmosCellRef second, Int3? firstGridDimensions)
     {
-        if (first.Simulation != second.Simulation)
+        if (first.Simulation != second.Simulation || firstGridDimensions is not { } dimensions)
             return false;
 
-        var simulation = TryGetSimulationCore(first.Simulation);
-        if (simulation == null)
-            return false;
-
-        var dimensions = simulation.ChunkDimensions;
         (int firstX, int firstY, int firstZ) = DecodeLocalIndex(first.LocalVoxelIndex, dimensions);
         (int secondX, int secondY, int secondZ) = DecodeLocalIndex(second.LocalVoxelIndex, dimensions);
         long deltaX = Math.Abs(
@@ -2926,10 +2917,13 @@ public sealed partial class AtmosWorld : IDisposable
     }
 
     private static bool CheckpointContainsCell(
-        Dictionary<AtmosSimulationId, Dictionary<Int3, int>> validCells,
+        Dictionary<AtmosSimulationId, (Int3 Dimensions, HashSet<Int3> Chunks)> validCells,
         AtmosGasMixturePoolCheckpoint mixtures,
-        AtmosCellRef cell)
+        AtmosCellRef cell,
+        out Int3? gridDimensions)
     {
+        gridDimensions = null;
+
         // A mixture endpoint is valid only when the same checkpoint holds that allocation of the slot, because restore
         // installs the pool before the topology.
         if (cell.IsGasMixture)
@@ -2940,9 +2934,12 @@ public sealed partial class AtmosWorld : IDisposable
                    mixtures.Generations[slot] == generation;
         }
 
-        return validCells.TryGetValue(cell.Simulation, out Dictionary<Int3, int>? chunks) &&
-               chunks.TryGetValue(cell.Chunk.Position, out int voxelCount) &&
-               cell.LocalVoxelIndex < voxelCount;
+        if (!validCells.TryGetValue(cell.Simulation, out var grid) || !grid.Chunks.Contains(cell.Chunk.Position))
+            return false;
+
+        var dimensions = grid.Dimensions;
+        gridDimensions = dimensions;
+        return cell.LocalVoxelIndex < dimensions.X * dimensions.Y * dimensions.Z;
     }
 
     private static bool IsSolverActive(LinkSetState state)
