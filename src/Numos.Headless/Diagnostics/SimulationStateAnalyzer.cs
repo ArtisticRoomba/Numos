@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using Numos.API;
 using Numos.CoreSim;
@@ -81,24 +82,24 @@ public static class SimulationStateAnalyzer
             int voxelCount = GetVoxelCount(snapshot.Dimensions);
             var velocity = new Velocity(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
             NumosToolDefaults.TryGetVelocity(in snapshot, capturedConfig, velocity.X, velocity.Y, velocity.Z);
+            float[] heatCapacities = snapshot.Gases
+                .Select(gas => config.GetMolarHeatCapacityAtConstantVolume(gas.GasId))
+                .ToArray();
             for (int localIndex = 0; localIndex < voxelCount; localIndex++)
             {
                 var localPosition = GetCoordinates(localIndex, snapshot.Dimensions);
-                var voxel = chunkSummary.AddVoxel(
-                    snapshot,
-                    velocity,
-                    localIndex,
-                    localPosition,
-                    issues);
-
-                global.AddVoxel(snapshot, velocity, localIndex, localPosition, null);
+                var voxel = AnalyzeVoxel(in snapshot, velocity, localIndex, localPosition, config, heatCapacities,
+                    chunkSummary, global, issues);
 
                 bool explicitlySelected = selectedIndices?.Contains(localIndex) == true;
                 bool includeFromFullScan = options.IncludeVoxels &&
                                            (!options.OnlyGasBearingVoxels || voxel.IsGasBearing);
 
                 if (explicitlySelected || includeFromFullScan)
-                    voxelReports.Add(CreateVoxelReport(simulation, snapshot, velocity, localIndex, localPosition, voxel, config));
+                {
+                    voxelReports.Add(CreateVoxelReport(simulation, in snapshot, capturedConfig, localIndex,
+                        localPosition, voxel, config));
+                }
             }
 
             chunkReports[chunkIndex] = new ChunkStateReport(
@@ -255,8 +256,8 @@ public static class SimulationStateAnalyzer
 
     private static VoxelStateReport CreateVoxelReport(
         AtmosSimulation simulation,
-        AtmosChunkSnapshot snapshot,
-        Velocity velocity,
+        in AtmosChunkSnapshot snapshot,
+        AtmosConfigSnapshot capturedConfig,
         int localIndex,
         Coordinate localPosition,
         VoxelAnalysis voxel,
@@ -283,16 +284,16 @@ public static class SimulationStateAnalyzer
         return new VoxelStateReport(
             localIndex,
             localPosition,
-            snapshot.VoxelRoomMap[localIndex],
+            voxel.RoomId,
             VoxelFaceNames.Format(snapshot.BlockedFaces[localIndex]),
             snapshot.Permeability[localIndex],
-            simulation.GetVoxelGasVolume(handle, checked((ushort)localIndex)),
+            capturedConfig.GetGasVolume(in snapshot, localIndex),
             faceFactors,
             voxel.IsGasCapable,
             voxel.IsGasBearing,
-            snapshot.TotalPressure[localIndex],
-            snapshot.Temperature[localIndex],
-            new FloatVector(velocity.X[localIndex], velocity.Y[localIndex], velocity.Z[localIndex]),
+            voxel.Pressure,
+            voxel.Temperature,
+            new FloatVector(voxel.Velocity.X, voxel.Velocity.Y, voxel.Velocity.Z),
             voxel.Speed,
             voxel.TotalMoles,
             voxel.SensibleEnergy,
@@ -320,28 +321,76 @@ public static class SimulationStateAnalyzer
         return new Coordinate(x, y, z);
     }
 
-    private static float GetEffectiveTemperature(AtmosConfig config, float temperature)
+    private static VoxelAnalysis AnalyzeVoxel(
+        in AtmosChunkSnapshot snapshot,
+        Velocity velocity,
+        int localIndex,
+        Coordinate localPosition,
+        AtmosConfig config,
+        ReadOnlySpan<float> heatCapacities,
+        SummaryAccumulator chunk,
+        SummaryAccumulator global,
+        IssueCollector issues)
     {
-        if (float.IsFinite(temperature) && temperature > 0f)
-            return temperature;
+        int roomId = snapshot.VoxelRoomMap[localIndex];
+        float pressure = snapshot.TotalPressure[localIndex];
+        float temperature = snapshot.Temperature[localIndex];
+        var vector = new Vector3(velocity.X[localIndex], velocity.Y[localIndex], velocity.Z[localIndex]);
+        float speed = FlowFieldMath.Speed(vector.X, vector.Y, vector.Z);
+        var chunkPosition = Coordinate.From(snapshot.GridPosition);
+        InspectScalar(pressure, "Pressure", chunkPosition, localPosition, localIndex, null, chunk, global, issues);
+        InspectScalar(temperature, "Temperature", chunkPosition, localPosition, localIndex, null, chunk, global, issues);
+        InspectScalar(speed, "Velocity", chunkPosition, localPosition, localIndex, null, chunk, global, issues);
 
-        return float.IsFinite(config.DefaultTemperatureFallback) && config.DefaultTemperatureFallback > 0f
-            ? config.DefaultTemperatureFallback
-            : AtmosPhysicalConstants.RoomTemperature;
+        double voxelMoles = 0d;
+        double voxelEnergy = 0d;
+        bool isGasBearing = false;
+        float effectiveTemperature = config.GetValidatedTemp(temperature);
+        if (!float.IsFinite(effectiveTemperature) || effectiveTemperature <= 0f)
+            effectiveTemperature = AtmosPhysicalConstants.RoomTemperature;
+
+        for (int channel = 0; channel < snapshot.Gases.Length; channel++)
+        {
+            var gas = snapshot.Gases[channel];
+            float moles = gas.Moles[localIndex];
+            voxelMoles += moles;
+            // Negative and non-finite amounts are visible in gas-bearing selections.
+            isGasBearing |= moles != 0f;
+            chunk.AddGas(gas.GasId, moles);
+            global.AddGas(gas.GasId, moles);
+            voxelEnergy += (double)moles * heatCapacities[channel] * effectiveTemperature;
+            InspectScalar(moles, "Moles", chunkPosition, localPosition, localIndex, gas.GasId, chunk, global, issues);
+        }
+
+        var voxel = new VoxelAnalysis(roomId, isGasBearing, voxelMoles, voxelEnergy, pressure, temperature, vector, speed);
+        chunk.AddVoxel(in voxel);
+        global.AddVoxel(in voxel);
+        return voxel;
     }
 
-    private static float GetMolarHeatCapacity(AtmosConfig config, int gasId)
+    private static void InspectScalar(
+        float value,
+        string field,
+        Coordinate chunkPosition,
+        Coordinate localPosition,
+        int localIndex,
+        int? gasId,
+        SummaryAccumulator chunk,
+        SummaryAccumulator global,
+        IssueCollector issues)
     {
-        float fallback = float.IsFinite(config.DefaultMolarHeatCapacityAtConstantVolume) &&
-                         config.DefaultMolarHeatCapacityAtConstantVolume > 0f
-            ? config.DefaultMolarHeatCapacityAtConstantVolume
-            : AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume;
-
-        if (gasId < 0 || gasId >= config.GasRegistry.Count)
-            return fallback;
-
-        float configured = config.GasRegistry[gasId].MolarHeatCapacityAtConstantVolume;
-        return float.IsFinite(configured) && configured > 0f ? configured : fallback;
+        if (!float.IsFinite(value))
+        {
+            chunk.Anomalies.AddNonFinite(field);
+            global.Anomalies.AddNonFinite(field);
+            issues.Add(new AnomalyIssueReport($"nonFinite{field}", chunkPosition, localPosition, localIndex, gasId, value));
+        }
+        else if (value < 0f)
+        {
+            chunk.Anomalies.AddNegative(field);
+            global.Anomalies.AddNegative(field);
+            issues.Add(new AnomalyIssueReport($"negative{field}", chunkPosition, localPosition, localIndex, gasId, value));
+        }
     }
 
     /// <summary>
@@ -353,7 +402,7 @@ public static class SimulationStateAnalyzer
 
     private sealed class SummaryAccumulator(AtmosConfig config)
     {
-        private readonly AnomalyCountsAccumulator _anomalies = new();
+        internal AnomalyCountsAccumulator Anomalies { get; } = new();
         private readonly Dictionary<int, double> _gasMoles = [];
         private readonly FiniteStatisticsAccumulator _pressure = new();
         private readonly FiniteStatisticsAccumulator _speed = new();
@@ -370,74 +419,30 @@ public static class SimulationStateAnalyzer
         private int _voidVoxelCount;
         private int _voxelCount;
 
-        internal VoxelAnalysis AddVoxel(
-            AtmosChunkSnapshot snapshot,
-            Velocity velocity,
-            int localIndex,
-            Coordinate localPosition,
-            IssueCollector? issues)
+        internal void AddVoxel(in VoxelAnalysis voxel)
         {
             _voxelCount++;
-            int roomId = snapshot.VoxelRoomMap[localIndex];
-            bool isSolid = roomId == VoxelClassification.RoomSolid;
-            bool isVoid = roomId == VoxelClassification.RoomVoid;
-            bool isGasCapable = !isSolid && !isVoid;
-            if (isSolid)
+            if (voxel.RoomId == VoxelClassification.RoomSolid)
                 _solidVoxelCount++;
-            else if (isVoid)
+            else if (voxel.RoomId == VoxelClassification.RoomVoid)
                 _voidVoxelCount++;
             else
                 _gasCapableVoxelCount++;
 
-            float pressure = snapshot.TotalPressure[localIndex];
-            float temperature = snapshot.Temperature[localIndex];
-            _pressure.Add(pressure);
-            _temperature.Add(temperature);
-            InspectScalar(pressure, "Pressure", snapshot, localPosition, localIndex, null, issues);
-            InspectScalar(temperature, "Temperature", snapshot, localPosition, localIndex, null, issues);
-
-            float velocityX = velocity.X[localIndex];
-            float velocityY = velocity.Y[localIndex];
-            float velocityZ = velocity.Z[localIndex];
-            float speed = FlowFieldMath.Speed(velocityX, velocityY, velocityZ);
-            _speed.Add(speed);
-            // Velocity components are signed, so only non-finite values are anomalies; the speed is what gets reported.
-            if (!float.IsFinite(speed))
-            {
-                _anomalies.AddNonFinite("Velocity");
-                issues?.Add(
-                    new AnomalyIssueReport(
-                        "nonFiniteVelocity",
-                        Coordinate.From(snapshot.GridPosition),
-                        localPosition,
-                        localIndex,
-                        null,
-                        speed));
-            }
-
-            double voxelMoles = 0d;
-            double voxelEnergy = 0d;
-            bool isGasBearing = false;
-            float effectiveTemperature = GetEffectiveTemperature(config, temperature);
-            foreach (var gas in snapshot.Gases)
-            {
-                float moles = gas.Moles[localIndex];
-                voxelMoles += moles;
-                // Any non-zero amount counts as gas-bearing. Negative and non-finite amounts stay visible
-                // when a caller asks for gas-bearing voxels only.
-                isGasBearing |= moles != 0f;
-                _gasMoles.TryGetValue(gas.GasId, out double currentMoles);
-                _gasMoles[gas.GasId] = currentMoles + moles;
-                voxelEnergy += (double)moles * GetMolarHeatCapacity(config, gas.GasId) * effectiveTemperature;
-                InspectScalar(moles, "Moles", snapshot, localPosition, localIndex, gas.GasId, issues);
-            }
-
-            if (isGasBearing)
+            if (voxel.IsGasBearing)
                 _gasBearingVoxelCount++;
 
-            _totalMoles += voxelMoles;
-            _sensibleEnergy += voxelEnergy;
-            return new VoxelAnalysis(isGasCapable, isGasBearing, voxelMoles, voxelEnergy, speed);
+            _pressure.Add(voxel.Pressure);
+            _temperature.Add(voxel.Temperature);
+            _speed.Add(voxel.Speed);
+            _totalMoles += voxel.TotalMoles;
+            _sensibleEnergy += voxel.SensibleEnergy;
+        }
+
+        internal void AddGas(int gasId, float moles)
+        {
+            _gasMoles.TryGetValue(gasId, out double currentMoles);
+            _gasMoles[gasId] = currentMoles + moles;
         }
 
         internal void AddChunk(AtmosChunkSnapshot snapshot)
@@ -463,7 +468,7 @@ public static class SimulationStateAnalyzer
                 _temperature.ToReport(),
                 _speed.ToReport(),
                 CreateGasTotals(),
-                _anomalies.ToReport());
+                Anomalies.ToReport());
         }
 
         internal SimulationSummaryReport ToGlobalReport()
@@ -485,9 +490,8 @@ public static class SimulationStateAnalyzer
                 _temperature.ToReport(),
                 _speed.ToReport(),
                 CreateGasTotals(),
-                _anomalies.ToReport());
+                Anomalies.ToReport());
         }
-
         private GasTotalReport[] CreateGasTotals()
         {
             return _gasMoles
@@ -496,40 +500,6 @@ public static class SimulationStateAnalyzer
                 .ToArray();
         }
 
-        private void InspectScalar(
-            float value,
-            string field,
-            AtmosChunkSnapshot snapshot,
-            Coordinate localPosition,
-            int localIndex,
-            int? gasId,
-            IssueCollector? issues)
-        {
-            if (!float.IsFinite(value))
-            {
-                _anomalies.AddNonFinite(field);
-                issues?.Add(
-                    new AnomalyIssueReport(
-                        $"nonFinite{field}",
-                        Coordinate.From(snapshot.GridPosition),
-                        localPosition,
-                        localIndex,
-                        gasId,
-                        value));
-            }
-            else if (value < 0f)
-            {
-                _anomalies.AddNegative(field);
-                issues?.Add(
-                    new AnomalyIssueReport(
-                        $"negative{field}",
-                        Coordinate.From(snapshot.GridPosition),
-                        localPosition,
-                        localIndex,
-                        gasId,
-                        value));
-            }
-        }
     }
 
     private sealed class FiniteStatisticsAccumulator
@@ -623,9 +593,15 @@ public static class SimulationStateAnalyzer
     }
 
     private readonly record struct VoxelAnalysis(
-        bool IsGasCapable,
+        int RoomId,
         bool IsGasBearing,
         double TotalMoles,
         double SensibleEnergy,
-        float Speed);
+        float Pressure,
+        float Temperature,
+        Vector3 Velocity,
+        float Speed)
+    {
+        public bool IsGasCapable => RoomId is not (VoxelClassification.RoomSolid or VoxelClassification.RoomVoid);
+    }
 }
