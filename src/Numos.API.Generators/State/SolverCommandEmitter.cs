@@ -216,36 +216,12 @@ internal static class SolverCommandEmitter
             writer.Line(parameter.Shape.TypeExpression + " field" + parameter.Id + " = default!;");
 
         writer.Line("var reader = new " + Advanced + "StateReader(payload);");
-        writer.Line("reader.BeginObject();");
-        if (command.Parameters.Count == 0)
+        StateEmitter.EmitReadObject(writer, command.Parameters, static (output, parameter) =>
         {
-            writer.Line("while (reader.TryReadField(out _))");
-            writer.Line("    reader.SkipField();");
-        }
-        else
-        {
-            writer.Line("while (reader.TryReadField(out int id))");
-            writer.Open();
-            writer.Line("switch (id)");
-            writer.Open();
-            foreach (var parameter in command.Parameters)
-            {
-                writer.Line("case " + parameter.Id + ":");
-                writer.Line("    field" + parameter.Id + " = " + parameter.Shape.CodecExpression + ".Read(ref reader, gases);");
-                writer.Line("    break;");
-            }
+            output.Line("case " + parameter.Id + ":");
+            output.Line("    field" + parameter.Id + " = " + parameter.Shape.CodecExpression + ".Read(ref reader, gases);");
+        });
 
-            writer.Line("default:");
-            writer.Line("    reader.SkipField();");
-            writer.Line("    continue;");
-            writer.Close();
-            writer.Line();
-            writer.Line("reader.EndField();");
-            writer.Close();
-        }
-
-        writer.Line();
-        writer.Line("reader.EndObject();");
         writer.Line("if (!reader.IsAtEnd)");
         writer.Line(
             "    throw new global::System.IO.InvalidDataException(" +

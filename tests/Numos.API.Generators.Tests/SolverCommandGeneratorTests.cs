@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.Solver;
 using Numos.API.Generators.SolverDependency;
 using Numos.API.Generators.State;
+using Numos.CoreSim.State.Advanced;
 
 namespace Numos.API.Generators.Tests;
 
@@ -360,6 +361,50 @@ public sealed class SolverCommandGeneratorTests
     }
 
     [Test]
+    public void Dispatch_SkipsUnknownFieldsDefaultsMissingArgumentsAndRejectsIncompleteObjects()
+    {
+        string source = Solver(
+            """
+            [SolverCommand] public partial void Zero();
+            [SolverCommand] public partial void One(int value);
+            [SolverCommand] public partial void Two(int value, int missing);
+            [Numos.CoreSim.State.NumosIgnore] public int Total;
+            private void ApplyZero() => Total++;
+            private void ApplyOne(int value) => Total += value;
+            private void ApplyTwo(int value, int missing) => Total += value + missing;
+            """);
+        Run(out var output, out var diagnostics, null, source);
+        Assert.That(diagnostics, Is.Empty);
+
+        var sink = new StateBinarySink();
+        sink.BeginObject();
+        sink.BeginField(1);
+        sink.WriteInt32(999);
+        sink.EndField();
+        sink.BeginField(NumosState.FieldId("value"));
+        sink.WriteInt32(7);
+        sink.EndField();
+        sink.EndObject();
+        byte[] payload = sink.WrittenSpan.ToArray();
+
+        WithGeneratedSolver(output, solver =>
+        {
+            foreach (string name in new[] { "Zero", "One", "Two" })
+            {
+                int id = NumosState.FieldId(name);
+                Assert.That(solver.InvokeCommand(id, payload, null!, out var thrown), Is.True);
+                Assert.That(thrown, Is.Null);
+                Assert.That(() => solver.InvokeCommand(id, payload.AsSpan(0, payload.Length - 1), null!, out _),
+                    Throws.TypeOf<InvalidDataException>());
+                Assert.That(() => solver.InvokeCommand(id, [.. payload, 0], null!, out _),
+                    Throws.TypeOf<InvalidDataException>());
+            }
+
+            Assert.That(solver.GetType().GetField("Total")!.GetValue(solver), Is.EqualTo(15));
+        });
+    }
+
+    [Test]
     public void ThrowFromApply_IsRecordedAsThrownLiveAndHandedBackOnReplay()
     {
         string source = Solver("[SolverCommand] public partial void Go(int amount); private void ApplyGo(int amount) { }");
@@ -592,6 +637,15 @@ public sealed class SolverCommandGeneratorTests
         Assert.That(CommandSource(results), Does.Contain(": global::Numos.API.IAtmosSolverCommands"));
         Assert.That(output.GetDiagnostics().Select(static d => d.Id), Has.None.EqualTo("CS0108").And.None.EqualTo("CS0114"));
 
+        WithGeneratedSolver(output, solver =>
+        {
+            Assert.That(solver.InvokeCommand(42, [], null!, out var thrown), Is.EqualTo(callsBase));
+            Assert.That(thrown, Is.Null);
+        });
+    }
+
+    private static void WithGeneratedSolver(Compilation output, Action<IAtmosSolverCommands> test)
+    {
         using var image = new MemoryStream();
         var emit = output.Emit(image);
         Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
@@ -601,8 +655,7 @@ public sealed class SolverCommandGeneratorTests
             image.Position = 0;
             var assembly = context.LoadFromStream(image);
             var solver = (IAtmosSolverCommands)Activator.CreateInstance(assembly.GetType("MyMod.Solver", true)!)!;
-            Assert.That(solver.InvokeCommand(42, [], null!, out var thrown), Is.EqualTo(callsBase));
-            Assert.That(thrown, Is.Null);
+            test(solver);
         }
         finally
         {

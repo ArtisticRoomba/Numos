@@ -1352,8 +1352,19 @@ internal static class StateEmitter
         if (model.Fields.Count > 0)
             writer.Line();
 
+        EmitReadObject(writer, model.Fields, static (output, field) =>
+        {
+            output.Line("case " + field.Id + ":");
+            output.Line("    field" + field.Id + " = " + ReadExpression(field) + ";");
+            output.Line("    has" + field.Id + " = true;");
+        });
+    }
+
+    internal static void EmitReadObject<T>(CodeWriter writer, EquatableArray<T> fields, Action<CodeWriter, T> emitCase)
+        where T : IEquatable<T>
+    {
         writer.Line("reader.BeginObject();");
-        if (model.Fields.Count == 0)
+        if (fields.Count == 0)
         {
             writer.Line("while (reader.TryReadField(out _))");
             writer.Line("    reader.SkipField();");
@@ -1364,11 +1375,9 @@ internal static class StateEmitter
             writer.Open();
             writer.Line("switch (id)");
             writer.Open();
-            foreach (StateFieldModel field in model.Fields)
+            foreach (T field in fields)
             {
-                writer.Line("case " + field.Id + ":");
-                writer.Line("    field" + field.Id + " = " + ReadExpression(field) + ";");
-                writer.Line("    has" + field.Id + " = true;");
+                emitCase(writer, field);
                 writer.Line("    break;");
             }
 
