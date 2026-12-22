@@ -1,6 +1,7 @@
 using Numos.API;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.Solvers.Transport;
+using Numos.Testing;
 
 namespace Numos.Solvers.Tests;
 
@@ -16,8 +17,10 @@ public sealed class ThermalDiffusionSolverTests
     ///     summation order.
     /// </summary>
     [Test]
+    [NonParallelizable]
     public void Solve_ParallelGatherMatchesSequentialScatter()
     {
+        using var workers = new AtmosWorkerCountScope(2);
         // A huge global cap keeps every edge's conductance at its own heat-capacity-derived equilibrium value
         // (TransportPhysics.LimitThermalConductance's MathF.Min). Otherwise every edge collapses to the same constant,
         // and summation order stops mattering.
@@ -36,11 +39,14 @@ public sealed class ThermalDiffusionSolverTests
             initialMoles[i] = MathF.Pow(10f, -6f + random.NextSingle() * 9f);
         }
 
+        initialTemperatures[1] = initialTemperatures[0];
+
         void BuildChunk(SingleChunkHarness harness)
         {
             // An interior solid voxel blocks conductance and flux from every direction. This exercises the
             // neighbor-validity short-circuit from both sides of the gather.
             harness.Simulation.SetVoxelClassification(harness.Chunk, 2, 1, 1, VoxelClassification.RoomSolid);
+            harness.Simulation.SetVoxelBlockedFaces(harness.Chunk, 0, 0, 0, VoxelFaces.PosX);
             for (int x = 0; x < 4; x++)
             for (int y = 0; y < 4; y++)
             for (int z = 0; z < 4; z++)
@@ -65,8 +71,7 @@ public sealed class ThermalDiffusionSolverTests
         int parallelBoundaryCount = 0;
         for (int tick = 0; tick < 20; tick++)
         {
-            // awakeChunkCount >= worker count always takes the sequential branch. A count of 1 takes the parallel
-            // branch only when there are two or more workers. With one worker, the two runs take the same branch.
+            // With two workers, one awake chunk uses gather and two or more use scatter.
             sequential.Run((context, chunk) => sequentialBoundaryCount = ThermalDiffusionSolver.Solve(
                 chunk,
                 Tables(context),

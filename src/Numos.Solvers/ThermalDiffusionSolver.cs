@@ -288,16 +288,16 @@ internal static class ThermalDiffusionSolver
         incidentConductances[neighborIndex] += conductance;
     }
 
-    private static void AccumulateFluxScatter(
+    private static Joule64 EdgeHeat(
         scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, int slot,
         ushort voxelIndex, Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity,
-        JoulePerKelvin64[] incidentConductances, Joule64[] energyDeltas)
+        JoulePerKelvin64[] incidentConductances, out ushort neighborIndex)
     {
-        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out ushort neighborIndex))
-            return;
+        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out neighborIndex))
+            return 0d;
 
         if (!grid.TryGetThermalState(neighborIndex, out Kelvin neighborTemperature, out JoulePerKelvin neighborHeatCapacity))
-            return;
+            return 0d;
 
         JoulePerKelvin conductance = TransportPhysics.LimitThermalConductance(
             currentHeatCapacity,
@@ -314,8 +314,17 @@ internal static class ThermalDiffusionSolver
             neighborHeatCapacity,
             neighborIncident);
 
-        Joule64 heatTransfer = TransportPhysics.ConductedHeat(scale, conductance, currentTemperature, neighborTemperature);
+        return TransportPhysics.ConductedHeat(scale, conductance, currentTemperature, neighborTemperature);
+    }
 
+    private static void AccumulateFluxScatter(
+        scoped in ThermalGrid grid, JoulePerKelvin thermalConductance, Int3 neighborPosition, int slot,
+        ushort voxelIndex, Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity,
+        JoulePerKelvin64[] incidentConductances, Joule64[] energyDeltas)
+    {
+        Joule64 heatTransfer = EdgeHeat(
+            in grid, thermalConductance, neighborPosition, slot, voxelIndex, currentTemperature, currentHeatCapacity,
+            incidentConductances, out ushort neighborIndex);
         if (heatTransfer == 0d)
             return;
 
@@ -371,29 +380,9 @@ internal static class ThermalDiffusionSolver
         ushort voxelIndex, Kelvin currentTemperature, JoulePerKelvin currentHeatCapacity,
         JoulePerKelvin64[] incidentConductances, ref Joule64 sum)
     {
-        if (!grid.TryGetAirNeighbor(neighborPosition, voxelIndex, slot, out ushort neighborIndex))
-            return;
-
-        if (!grid.TryGetThermalState(neighborIndex, out Kelvin neighborTemperature, out JoulePerKelvin neighborHeatCapacity))
-            return;
-
-        JoulePerKelvin conductance = TransportPhysics.LimitThermalConductance(
-            currentHeatCapacity,
-            neighborHeatCapacity,
-            thermalConductance);
-
-        JoulePerKelvin64 currentIncident = incidentConductances[voxelIndex];
-        JoulePerKelvin64 neighborIncident = incidentConductances[neighborIndex];
-        Debug.Assert(currentIncident > 0d && neighborIncident > 0d);
-
-        Scalar64 scale = TransportPhysics.ConductionStepScale(
-            currentHeatCapacity,
-            currentIncident,
-            neighborHeatCapacity,
-            neighborIncident);
-
-        Joule64 heatTransfer = TransportPhysics.ConductedHeat(scale, conductance, currentTemperature, neighborTemperature);
-
+        Joule64 heatTransfer = EdgeHeat(
+            in grid, thermalConductance, neighborPosition, slot, voxelIndex, currentTemperature, currentHeatCapacity,
+            incidentConductances, out _);
         if (heatTransfer == 0d)
             return;
 
