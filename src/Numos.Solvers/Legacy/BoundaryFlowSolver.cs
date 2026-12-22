@@ -389,7 +389,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
             ? neighborView.PressurePerMoleKelvin[neighborIndex]
             : config.PressurePerMoleKelvin;
 
-        return MathF.Max(MathF.Max(own, neighbor), config.PressurePerMoleKelvin);
+        return config.CartesianFacePressurePerMoleKelvin(own, neighbor);
     }
 
     /// <summary>

@@ -393,7 +393,7 @@ internal sealed partial class AdvectionSolver : IAtmosWorldSolver
         if (isVoid)
             return own;
 
-        return MathF.Max(MathF.Max(own, pressurePerMoleKelvin[neighborIndex]), config.PressurePerMoleKelvin);
+        return config.CartesianFacePressurePerMoleKelvin(own, pressurePerMoleKelvin[neighborIndex]);
     }
 
     /// <summary>

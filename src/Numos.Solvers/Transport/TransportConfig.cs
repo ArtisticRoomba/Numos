@@ -114,6 +114,12 @@ internal sealed class TransportConfig
 
     internal PascalPerMoleKelvin PressurePerMoleKelvin { get; }
 
+    // An air face uses the smaller gas volume, capped at the configured voxel volume.
+    internal PascalPerMoleKelvin CartesianFacePressurePerMoleKelvin(PascalPerMoleKelvin first, PascalPerMoleKelvin second)
+    {
+        return MathF.Max(MathF.Max(first, second), PressurePerMoleKelvin);
+    }
+
     internal Second SleepDelay { get; }
 
     internal Scalar SleepEpsilon { get; }
