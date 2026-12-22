@@ -574,48 +574,55 @@ public sealed class WorkbenchFieldRegistry
 }
 
 /// <summary>
-///     Calculates the velocity of each snapshot one time, at the first read of a field.
+///     Reuses computed velocity while the snapshot's gas data and effective molar masses match the cache entry.
 /// </summary>
 /// <remarks>
 ///     A snapshot is a value, so the cache uses its solver array list as the key. All copies of the snapshot use that
-///     list. An entry stays in the cache as long as that list stays in memory. Snapshots with no solver arrays can use
-///     the same empty list, so the cache keeps their velocity by voxel count. A snapshot without the necessary fields
-///     has a NaN velocity.
+///     list. An entry stays in the cache as long as that list stays in memory. A draft config can change in place, so
+///     each lookup checks the effective mass of each gas channel.
 /// </remarks>
 internal sealed class SnapshotVelocities(Func<AtmosConfig> configProvider)
 {
     internal const AtmosChunkSnapshotFields RequiredFields =
         AtmosChunkSnapshotFields.Gases | AtmosChunkSnapshotFields.SolverArrays;
 
-    private readonly ConditionalWeakTable<object, Field> _fields = new();
-    private readonly Dictionary<(int VoxelCount, bool HasFields), Field> _withoutArrays = [];
+    private readonly ConditionalWeakTable<object, CachedField> _fields = new();
+    private readonly Dictionary<(int VoxelCount, bool HasFields), Field> _constantFields = [];
 
     internal Field Get(in AtmosChunkSnapshot snapshot)
     {
         int voxelCount = snapshot.Dimensions.X * snapshot.Dimensions.Y * snapshot.Dimensions.Z;
-        if (snapshot.SolverArrays is not { Count: > 0 } key)
-            return GetWithoutArrays(in snapshot, voxelCount);
+        var gases = snapshot.Gases;
+        var key = snapshot.SolverArrays;
+        if (gases == null || key == null || !snapshot.HasFields(RequiredFields))
+            return GetConstantField(voxelCount, hasFields: false);
 
-        if (_fields.TryGetValue(key, out Field? cached))
-            return cached;
+        if (key.Count == 0)
+            return GetConstantField(voxelCount, hasFields: true);
 
-        var field = new Field(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
-        if (!NumosToolDefaults.TryGetVelocity(in snapshot, configProvider(), field.X, field.Y, field.Z))
+        var config = configProvider();
+        if (_fields.TryGetValue(key, out CachedField? cached) &&
+            ReferenceEquals(cached.Gases, gases) &&
+            cached.MatchesMasses(config))
         {
-            field.X.AsSpan().Fill(float.NaN);
-            field.Y.AsSpan().Fill(float.NaN);
-            field.Z.AsSpan().Fill(float.NaN);
+            return cached.Velocity;
         }
 
-        _fields.AddOrUpdate(key, field);
+        var field = new Field(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
+        if (!NumosToolDefaults.TryGetVelocity(in snapshot, config, field.X, field.Y, field.Z))
+            return GetConstantField(voxelCount, hasFields: false);
+
+        var masses = new float[gases.Length];
+        for (int i = 0; i < masses.Length; i++)
+            masses[i] = config.GetMolarMass(gases[i].GasId);
+
+        _fields.AddOrUpdate(key, new CachedField(gases, masses, field));
         return field;
     }
 
-    // The snapshot has no momentum, so the velocity is zero, or NaN when the snapshot does not have the fields.
-    private Field GetWithoutArrays(in AtmosChunkSnapshot snapshot, int voxelCount)
+    private Field GetConstantField(int voxelCount, bool hasFields)
     {
-        bool hasFields = snapshot.SolverArrays != null && snapshot.HasFields(RequiredFields);
-        if (_withoutArrays.TryGetValue((voxelCount, hasFields), out Field? cached))
+        if (_constantFields.TryGetValue((voxelCount, hasFields), out Field? cached))
             return cached;
 
         var field = new Field(new float[voxelCount], new float[voxelCount], new float[voxelCount]);
@@ -626,8 +633,22 @@ internal sealed class SnapshotVelocities(Func<AtmosConfig> configProvider)
             field.Z.AsSpan().Fill(float.NaN);
         }
 
-        _withoutArrays[(voxelCount, hasFields)] = field;
+        _constantFields[(voxelCount, hasFields)] = field;
         return field;
+    }
+
+    private sealed record CachedField(GasSnapshot[] Gases, float[] MolarMasses, Field Velocity)
+    {
+        internal bool MatchesMasses(AtmosConfig config)
+        {
+            for (int i = 0; i < MolarMasses.Length; i++)
+            {
+                if (MolarMasses[i] != config.GetMolarMass(Gases[i].GasId))
+                    return false;
+            }
+
+            return true;
+        }
     }
 
     internal sealed record Field(float[] X, float[] Y, float[] Z);

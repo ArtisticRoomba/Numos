@@ -1,8 +1,11 @@
 using System.Numerics;
+using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Primitives;
+using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.SimDrawer;
+using Numos.Solvers.Euler;
 
 namespace Numos.Workbench.Tests;
 
@@ -46,6 +49,78 @@ public sealed class WorkbenchFlowFieldTests
     }
 
     private static VoxelBox Row => new(new Int3(0, 0, 0), new Int3(7, 0, 0));
+
+    [Test]
+    public void VelocityFields_UseTheCurrentDraftMassesForTheSameSnapshot()
+    {
+        var gas = new GasProperties { Name = "Gas", MolarMass = 1f };
+        var light = new AtmosConfig { GasRegistry = [gas] };
+        var heavy = new AtmosConfig { GasRegistry = [gas with { MolarMass = 2f }] };
+        var draft = light;
+        var registry = WorkbenchFieldRegistry.CreateDefault();
+        registry.RegisterFlowFields(() => draft);
+        var (snapshot, _) = CaptureMomentum(light);
+        var x = registry.Resolve("velocityX");
+        var speed = registry.Resolve("speed");
+
+        float lightX = x.Sample(snapshot, 0);
+        draft = heavy;
+        float heavyX = x.Sample(snapshot, 0);
+        draft = light;
+        float lightAgain = x.Sample(snapshot, 0);
+        light.GasRegistry.Replace(0, gas with { MolarMass = 4f });
+        float editedSpeed = speed.Sample(snapshot, 0);
+        light.GasRegistry.Replace(0, gas with { MolarMass = 0f });
+        light.ReferenceMolarMass = 8f;
+        float fallbackX = x.Sample(snapshot, 0);
+        light.ReferenceMolarMass = 16f;
+        float editedFallbackX = x.Sample(snapshot, 0);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(lightX, Is.EqualTo(1f));
+            Assert.That(heavyX, Is.EqualTo(0.5f));
+            Assert.That(lightAgain, Is.EqualTo(1f));
+            Assert.That(editedSpeed, Is.EqualTo(0.25f));
+            Assert.That(fallbackX, Is.EqualTo(0.125f));
+            Assert.That(editedFallbackX, Is.EqualTo(0.0625f));
+        });
+    }
+
+    [Test]
+    public void VelocityFields_DistinguishAbsentMomentumFromMissingSnapshotData()
+    {
+        var config = new AtmosConfig { GasRegistry = [new GasProperties { Name = "Gas", MolarMass = 1f }] };
+        var registry = WorkbenchFieldRegistry.CreateDefault();
+        registry.RegisterFlowFields(() => config);
+        var (snapshot, withoutMomentum) = CaptureMomentum(config);
+        var x = registry.Resolve("velocityX");
+        var noGasField = snapshot with { Fields = snapshot.Fields & ~AtmosChunkSnapshotFields.Gases };
+        var noSolverField = snapshot with { Fields = snapshot.Fields & ~AtmosChunkSnapshotFields.SolverArrays };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(x.Sample(withoutMomentum, 0), Is.Zero);
+            Assert.That(x.Sample(withoutMomentum with { Gases = null! }, 0), Is.NaN);
+            Assert.That(x.Sample(noGasField, 0), Is.NaN);
+            Assert.That(x.Sample(snapshot, 0), Is.EqualTo(1f));
+            Assert.That(x.Sample(noGasField, 0), Is.NaN);
+            Assert.That(x.Sample(noSolverField, 0), Is.NaN);
+            Assert.That(x.Sample(snapshot with { SolverArrays = null! }, 0), Is.NaN);
+            Assert.That(x.Sample(snapshot, 0), Is.EqualTo(1f));
+        });
+    }
+
+    private static (AtmosChunkSnapshot WithMomentum, AtmosChunkSnapshot WithoutMomentum) CaptureMomentum(AtmosConfig config)
+    {
+        using var simulation = new AtmosSimulation(config, 1, 1, 1);
+        var chunk = simulation.CreateAndRegisterChunk(Int3.Zero);
+        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
+        simulation.GetVoxelGasMixture(chunk, 0).AddGas(0, 5f, 300f);
+        var withoutMomentum = simulation.GetChunkSnapshot(chunk);
+        simulation.WriteChunkData(chunk, EulerMomentum.Fields.X, [5f]);
+        return (simulation.GetChunkSnapshot(chunk), withoutMomentum);
+    }
 
     [Test]
     public void Density_OfOneMoleInATwoCubicMetreVoxelIsHalfTheMolarMass()
