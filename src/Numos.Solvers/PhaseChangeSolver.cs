@@ -45,11 +45,7 @@ internal readonly struct GridPhaseChangeCells : IPhaseChangeCells
         _chunk = chunk;
     }
 
-    public CellStorage Open(out ReadOnlySpan<float> cellVolumes)
-    {
-        cellVolumes = _chunk.HasOccupiedVolume ? _chunk.GasVolume : default;
-        return new CellStorage(_chunk);
-    }
+    public CellStorage Open(out ReadOnlySpan<float> cellVolumes) => CellStorage.Open(_chunk, out cellVolumes);
 
     public AtmosChunkWriter BeginWrite()
     {
@@ -71,11 +67,7 @@ internal readonly struct PagePhaseChangeCells : IPhaseChangeCells
         _page = page;
     }
 
-    public CellStorage Open(out ReadOnlySpan<float> cellVolumes)
-    {
-        cellVolumes = _page.CellVolumes;
-        return new CellStorage(_page);
-    }
+    public CellStorage Open(out ReadOnlySpan<float> cellVolumes) => CellStorage.Open(_page, out cellVolumes);
 
     public AtmosChunkWriter BeginWrite()
     {

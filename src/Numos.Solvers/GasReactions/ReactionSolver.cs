@@ -67,11 +67,7 @@ internal readonly struct GridReactionCells : IReactionCells
         _chunk = chunk;
     }
 
-    public CellStorage Open(out ReadOnlySpan<float> cellVolumes)
-    {
-        cellVolumes = _chunk.HasOccupiedVolume ? _chunk.GasVolume : default;
-        return new CellStorage(_chunk);
-    }
+    public CellStorage Open(out ReadOnlySpan<float> cellVolumes) => CellStorage.Open(_chunk, out cellVolumes);
 
     public bool IsMixturePage => false;
 
@@ -108,11 +104,7 @@ internal readonly struct PageReactionCells : IReactionCells
         _page = page;
     }
 
-    public CellStorage Open(out ReadOnlySpan<float> cellVolumes)
-    {
-        cellVolumes = _page.CellVolumes;
-        return new CellStorage(_page);
-    }
+    public CellStorage Open(out ReadOnlySpan<float> cellVolumes) => CellStorage.Open(_page, out cellVolumes);
 
     public bool IsMixturePage => true;
 

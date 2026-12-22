@@ -27,6 +27,19 @@ internal readonly ref struct CellStorage
         _isPage = true;
     }
 
+    // A grid with no occupied volume uses the configured volume for every voxel.
+    internal static CellStorage Open(AtmosSolverChunk chunk, out ReadOnlySpan<CubicMetre> cellVolumes)
+    {
+        cellVolumes = chunk.HasOccupiedVolume ? chunk.GasVolume : default;
+        return new CellStorage(chunk);
+    }
+
+    internal static CellStorage Open(AtmosSolverGasMixturePage page, out ReadOnlySpan<CubicMetre> cellVolumes)
+    {
+        cellVolumes = page.CellVolumes;
+        return new CellStorage(page);
+    }
+
     internal ReadOnlySpan<ushort> ActiveAirIndices => _isPage ? _page.ActiveAirIndices : _chunk.ActiveAirIndices;
 
     internal ReadOnlySpan<Kelvin> Temperature => _isPage ? _page.Temperature : _chunk.Temperature;
