@@ -147,6 +147,27 @@ internal static class SymbolExtensions
         };
     }
 
+    public static bool IsOverridableHook(this IMethodSymbol method) =>
+        method.MethodKind == MethodKind.Ordinary && !method.IsStatic && !method.IsGenericMethod &&
+        !method.IsSealed && method.RefKind == RefKind.None &&
+        (method.IsVirtual || method.IsOverride || method.IsAbstract);
+
+    public static bool HasSameParameters(this IMethodSymbol method, IMethodSymbol other)
+    {
+        if (method.Arity != other.Arity || method.Parameters.Length != other.Parameters.Length)
+            return false;
+
+        for (int i = 0; i < method.Parameters.Length; i++)
+        {
+            var left = method.Parameters[i];
+            var right = other.Parameters[i];
+            if (left.RefKind != right.RefKind || !SymbolEqualityComparer.Default.Equals(left.Type, right.Type))
+                return false;
+        }
+
+        return true;
+    }
+
     /// <summary>
     ///     Gets the accessibility keywords for an override of <paramref name="method" /> declared in
     ///     <paramref name="derived" />.

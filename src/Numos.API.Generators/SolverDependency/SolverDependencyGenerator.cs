@@ -293,10 +293,8 @@ public sealed class SolverDependencyGenerator : IIncrementalGenerator
     {
         foreach (var member in baseType.GetMembers(HookName))
         {
-            if (member is not IMethodSymbol { IsStatic: false, ReturnsVoid: true, Parameters.Length: 1 } method ||
-                method.IsSealed ||
-                !(method.IsVirtual || method.IsOverride || method.IsAbstract) ||
-                method.TypeParameters.Length > 0)
+            if (member is not IMethodSymbol { ReturnsVoid: true, Parameters.Length: 1 } method ||
+                method.Parameters[0].RefKind != RefKind.None || !method.IsOverridableHook())
             {
                 continue;
             }

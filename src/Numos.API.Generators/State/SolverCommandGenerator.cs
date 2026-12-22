@@ -18,8 +18,7 @@ namespace Numos.API.Generators.State;
 ///         catalog solver that a restore recreated can still reach its simulations. The world is not in the payload.
 ///     </para>
 ///     <para>
-///         The switch is in an <c>InvokeSolverCommand</c> hook that obeys the scheme on <see cref="StateHookKind" />.
-///         An override gives the base hook each id that it does not know, so a base command replays.
+///         The <c>InvokeSolverCommand</c> hook passes unknown ids to the base hook so base commands replay.
 ///     </para>
 ///     <para>
 ///         Parameter types are classified with <see cref="StateShape" />, the same as <c>[NumosSerialize]</c> members,
@@ -34,6 +33,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     internal const string TypesStepName = "SolverCommandTypes";
 
     internal const string AttributeMetadataName = "Numos.API.SolverCommandAttribute";
+    internal const string CommandsInterfaceMetadataName = "Numos.API.IAtmosSolverCommands";
     internal const string ApplyPrefix = "Apply";
     private const string WorldSolverMetadataName = "Numos.API.IAtmosWorldSolver";
     private const string WorldMetadataName = "Numos.API.AtmosWorld";
@@ -229,6 +229,9 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     private static (SolverCommandHookModel Hook, EquatableArray<SolverCommandBaseCommand> BaseCommands) AnalyzeBases(
         INamedTypeSymbol type, INamedTypeSymbol? attributeType)
     {
+        var commandsInterface = attributeType?.ContainingAssembly.GetTypeByMetadataName(CommandsInterfaceMetadataName);
+        var dispatch = commandsInterface?.GetMembers("InvokeCommand").OfType<IMethodSymbol>().FirstOrDefault();
+        string modifiers = type.IsSealed ? "private" : "protected virtual";
         SolverCommandHookModel? hook = null;
         var commands = new List<SolverCommandBaseCommand>();
         for (var current = type.TypeKind == TypeKind.Class ? type.BaseType : null;
@@ -253,14 +256,23 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             if (hook is not null)
                 continue;
 
-            if (FindOverridableHook(current, type) is { } existing)
-                hook = new SolverCommandHookModel(true, existing.OverrideAccessibility(type), !existing.IsAbstract);
+            // A matching declaration hides more distant hooks even when it cannot be overridden.
+            if (dispatch is not null && FindHook(current, type, dispatch) is { } existing)
+            {
+                bool compatible = !existing.IsStatic && existing.RefKind == dispatch.RefKind &&
+                                  SymbolEqualityComparer.Default.Equals(existing.ReturnType, dispatch.ReturnType);
+                bool overrides = compatible && existing.IsOverridableHook();
+                hook = new SolverCommandHookModel(
+                    overrides && current.AllInterfaces.Contains(dispatch.ContainingType, SymbolEqualityComparer.Default),
+                    overrides ? existing.OverrideAccessibility(type) + " override" : "new " + modifiers,
+                    compatible && !existing.IsAbstract);
+            }
             else if (hasCommands && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                hook = new SolverCommandHookModel(true, "protected", true);
+                hook = new SolverCommandHookModel(true, "protected override", true);
         }
 
         return (
-            hook ?? new SolverCommandHookModel(false, type.IsSealed ? "private" : "protected", false),
+            hook ?? new SolverCommandHookModel(false, modifiers, false),
             commands.ToEquatableArray());
     }
 
@@ -271,25 +283,11 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             : method.Name;
     }
 
-    private static IMethodSymbol? FindOverridableHook(INamedTypeSymbol baseType, INamedTypeSymbol derived)
+    private static IMethodSymbol? FindHook(INamedTypeSymbol baseType, INamedTypeSymbol derived, IMethodSymbol dispatch)
     {
         foreach (var member in baseType.GetMembers(SolverCommandEmitter.HookName))
         {
-            if (member is not IMethodSymbol
-                {
-                    IsStatic: false,
-                    IsSealed: false,
-                    IsGenericMethod: false,
-                    Parameters.Length: 4,
-                    ReturnType.SpecialType: SpecialType.System_Boolean
-                } method ||
-                method.Parameters[3].RefKind != RefKind.Out ||
-                !(method.IsVirtual || method.IsOverride || method.IsAbstract))
-            {
-                continue;
-            }
-
-            if (method.IsVisibleFromDerived(derived))
+            if (member is IMethodSymbol method && method.HasSameParameters(dispatch) && method.IsVisibleFromDerived(derived))
                 return method;
         }
 

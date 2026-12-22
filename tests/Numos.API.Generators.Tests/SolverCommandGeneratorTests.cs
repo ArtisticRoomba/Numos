@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.Loader;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -529,6 +530,117 @@ public sealed class SolverCommandGeneratorTests
             Solver("[SolverCommand] public partial void Go(); private void ApplyGo() { }"));
 
         Assert.That(CommandSource(sealedResults), Does.Contain("private bool InvokeSolverCommand("));
+    }
+
+    [TestCase("string id, int index, object source, out string message")]
+    [TestCase("int id, ReadOnlySpan<int> payload, IGasRegistry gases, out Exception? thrown")]
+    [TestCase("int id, ReadOnlySpan<byte> payload, object gases, out Exception? thrown")]
+    [TestCase("int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out object thrown")]
+    [TestCase("ref int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown")]
+    [TestCase("int id, ReadOnlySpan<byte> payload, IGasRegistry gases, ref Exception? thrown")]
+    public void UnrelatedBaseOverload_IntroducesDispatch(string parameters)
+    {
+        string parent = $$"""
+                          using System;
+                          using Numos.CoreSim;
+                          namespace MyMod;
+                          public class Parent
+                          {
+                              protected virtual bool InvokeSolverCommand({{parameters}}) => throw new Exception();
+                          }
+                          """;
+        string child = Solver(
+            "[SolverCommand] public partial void Reset(); private void ApplyReset() { }",
+            "public sealed partial class Solver : Parent, IAtmosWorldSolver");
+
+        var results = Run(out var output, out var diagnostics, null, parent, child);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        Assert.That(CommandSource(results), Does.Contain("private bool InvokeSolverCommand("));
+    }
+
+    [TestCase("protected sealed override bool", true)]
+    [TestCase("protected new bool", true)]
+    [TestCase("protected new static bool", false)]
+    [TestCase("protected new virtual ref bool", false)]
+    [TestCase("protected new virtual ref readonly bool", false)]
+    [TestCase("protected new virtual int", false)]
+    public void CloserMatchingMethod_PreventsOverrideOfAncestor(string modifiers, bool callsBase)
+    {
+        const string parameters = "(int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown)";
+        string body = callsBase ? "{ thrown = null; return id == 42; }" : "=> throw new Exception();";
+        string parent = $$"""
+                          using System;
+                          using Numos.CoreSim;
+                          namespace MyMod;
+                          public class Ancestor
+                          {
+                              protected virtual bool InvokeSolverCommand{{parameters}} => throw new Exception();
+                          }
+                          public class Parent : Ancestor
+                          {
+                              {{modifiers}} InvokeSolverCommand{{parameters}} {{body}}
+                          }
+                          """;
+        string child = Solver(
+            "[SolverCommand] public partial void Reset(); private void ApplyReset() { }",
+            "public sealed partial class Solver : Parent, IAtmosWorldSolver");
+
+        var results = Run(out var output, out var diagnostics, null, parent, child);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        Assert.That(CommandSource(results), Does.Contain(": global::Numos.API.IAtmosSolverCommands"));
+        Assert.That(output.GetDiagnostics().Select(static d => d.Id), Has.None.EqualTo("CS0108").And.None.EqualTo("CS0114"));
+
+        using var image = new MemoryStream();
+        var emit = output.Emit(image);
+        Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
+        var context = new AssemblyLoadContext("CommandDispatch", isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            var assembly = context.LoadFromStream(image);
+            var solver = (IAtmosSolverCommands)Activator.CreateInstance(assembly.GetType("MyMod.Solver", true)!)!;
+            Assert.That(solver.InvokeCommand(42, [], null!, out var thrown), Is.EqualTo(callsBase));
+            Assert.That(thrown, Is.Null);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [TestCase("protected internal", "protected override")]
+    [TestCase("internal", "private")]
+    [TestCase("private protected", "private")]
+    public void ReferencedBase_OverridesOnlyVisibleHooks(string accessibility, string expected)
+    {
+        string parent = $$"""
+                          using System;
+                          using Numos.CoreSim;
+                          namespace MyMod;
+                          public class Parent
+                          {
+                              {{accessibility}} virtual bool InvokeSolverCommand(
+                                  int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown) =>
+                                  throw new Exception();
+                          }
+                          """;
+        string child = Solver(
+            "[SolverCommand] public partial void Reset(); private void ApplyReset() { }",
+            "public sealed partial class Solver : Parent, IAtmosWorldSolver");
+        var options = GeneratorHarness.ParseOptions();
+        var reference = RoslynTestSupport.EmitToReference(GeneratorHarness.CreateCompilation(options, parent));
+        var compilation = GeneratorHarness.CreateCompilation(options, [reference], child);
+        var result = GeneratorHarness.CreateDriver(options, generator: new SolverCommandGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics)
+            .GetRunResult().Results.Single();
+
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        string generated = GeneratorHarness.GeneratedSource(result, HintName);
+        Assert.That(generated, Does.Contain(expected + " bool InvokeSolverCommand("));
+        Assert.That(generated, Does.Contain(": global::Numos.API.IAtmosSolverCommands"));
     }
 
     [Test]

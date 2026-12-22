@@ -10,7 +10,7 @@ internal static class SolverCommandEmitter
     /// </summary>
     public const string HookName = "InvokeSolverCommand";
 
-    private const string CommandsInterface = "global::Numos.API.IAtmosSolverCommands";
+    private const string CommandsInterface = "global::" + SolverCommandGenerator.CommandsInterfaceMetadataName;
     private const string Scope = "global::Numos.API.AtmosSolverCommandScope";
     private const string Advanced = "global::Numos.CoreSim.State.Advanced.";
 
@@ -19,7 +19,7 @@ internal static class SolverCommandEmitter
         var writer = new CodeWriter();
         writer.Header();
         writer.OpenNamespace(model.Type);
-        writer.OpenTypeChain(model.Type, model.Hook.IsOverride ? "" : " : " + CommandsInterface);
+        writer.OpenTypeChain(model.Type, model.Hook.InheritsInterface ? "" : " : " + CommandsInterface);
 
         foreach (var command in model.Commands)
         {
@@ -104,8 +104,7 @@ internal static class SolverCommandEmitter
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///         If the base class of a class has commands, the class overrides the hook of the base class. It gives that
-    ///         hook each id that it does not know.
+    ///         The dispatch passes unknown ids to a compatible base hook, even when the hook is sealed.
     ///     </para>
     ///     <para>
     ///         The dispatch catches only the exceptions that <c>Apply{Name}</c> throws, and returns them through the
@@ -121,7 +120,7 @@ internal static class SolverCommandEmitter
             "out global::System.Exception? thrown)";
 
         var hook = model.Hook;
-        if (!hook.IsOverride)
+        if (!hook.InheritsInterface)
         {
             writer.Line(CodeWriter.GeneratedCodeAttribute);
             writer.Line("bool " + CommandsInterface + ".InvokeCommand" + parameters);
@@ -141,16 +140,14 @@ internal static class SolverCommandEmitter
                 "when it returned or did not run.</param>");
 
             writer.Line("/// <returns><see langword=\"false\" /> when no command has the id.</returns>");
-            writer.Line(CodeWriter.GeneratedCodeAttribute);
-            writer.Line(hook.Accessibility + (hook.Accessibility == "private" ? "" : " virtual") + " bool " + HookName + parameters);
         }
         else
         {
             writer.Line("/// <inheritdoc />");
-            writer.Line(CodeWriter.GeneratedCodeAttribute);
-            writer.Line(hook.Accessibility + " override bool " + HookName + parameters);
         }
 
+        writer.Line(CodeWriter.GeneratedCodeAttribute);
+        writer.Line(hook.Modifiers + " bool " + HookName + parameters);
         writer.Open();
         writer.Line("switch (command)");
         writer.Open();

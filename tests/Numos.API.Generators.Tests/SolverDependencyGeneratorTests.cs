@@ -264,6 +264,33 @@ public sealed class SolverDependencyGeneratorTests
             Does.Contain("protected override void InjectSolverDependencies(global::Numos.API.AtmosSolverDependencyResolver resolver)"));
     }
 
+    [TestCase("internal virtual void InjectSolverDependencies(AtmosSolverDependencyResolver resolver)")]
+    [TestCase("protected virtual void InjectSolverDependencies(ref AtmosSolverDependencyResolver resolver)")]
+    [TestCase("protected virtual void InjectSolverDependencies<T>(AtmosSolverDependencyResolver resolver)")]
+    [TestCase("protected virtual void InjectSolverDependencies(object resolver)")]
+    public void MetadataBase_WithoutAnOverridableInjectionHook_ReportsNumosDep008(string hook)
+    {
+        string parent = $$"""
+                          using Numos.API;
+                          public class Parent : IAtmosWorldSolver, IAtmosSolverDependencies
+                          {
+                              public void Solve(AtmosWorldSolverContext context) { }
+                              void IAtmosSolverDependencies.InjectDependencies(AtmosSolverDependencyResolver resolver) { }
+                              {{hook}} { }
+                          }
+                          """;
+        const string child = """
+                             public sealed partial class Derived : Parent
+                             {
+                                 [Numos.API.SolverDependency]
+                                 private partial System.IServiceProvider Provider { get; }
+                             }
+                             """;
+
+        GeneratorHarness.RunDependencies(out _, out var diagnostics, [CompileLibrary(parent, runGenerator: false)], child);
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSDEP008" }));
+    }
+
     [Test]
     public void AbstractBaseHook_OverridesWithoutBaseCall()
     {

@@ -27,16 +27,10 @@ internal sealed record SolverCommandModel(
 /// <summary>
 ///     How the generated <c>InvokeSolverCommand</c> dispatch hooks into the class's base classes.
 /// </summary>
-/// <param name="IsOverride">
-///     Whether a base class has commands, so the class overrides the base's dispatch and falls back to it instead of
-///     implementing the interface.
-/// </param>
-/// <param name="Accessibility">The dispatch method's accessibility, as C# modifiers.</param>
-/// <param name="CallsBase">
-///     <see langword="true" /> if the class gives an id that it does not know to the base dispatch. The value is
-///     <see langword="false" /> when the base dispatch is abstract.
-/// </param>
-internal sealed record SolverCommandHookModel(bool IsOverride, string Accessibility, bool CallsBase);
+/// <param name="InheritsInterface">Whether the base class routes the interface call to this hook.</param>
+/// <param name="Modifiers">The C# modifiers for the dispatch method.</param>
+/// <param name="CallsBase">Whether the class passes unknown ids to the base dispatch.</param>
+internal sealed record SolverCommandHookModel(bool InheritsInterface, string Modifiers, bool CallsBase);
 
 /// <summary>
 ///     A command a base class declares, which a command of the derived class must not share an id with.
