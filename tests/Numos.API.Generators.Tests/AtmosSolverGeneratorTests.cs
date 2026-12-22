@@ -351,10 +351,7 @@ public sealed class AtmosSolverGeneratorTests
         driver = driver.RunGenerators(edited);
 
         var result = driver.GetRunResult().Results.Single();
-        IncrementalStepRunReason[] classes = result.TrackedSteps[AtmosSolverGenerator.ClassesStepName]
-            .SelectMany(static run => run.Outputs)
-            .Select(static output => output.Reason)
-            .ToArray();
+        IncrementalStepRunReason[] classes = RoslynTestSupport.StepReasons(result, AtmosSolverGenerator.ClassesStepName);
 
         Assert.That(classes, Is.Not.Empty);
         Assert.That(
@@ -363,7 +360,7 @@ public sealed class AtmosSolverGeneratorTests
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
@@ -388,24 +385,20 @@ public sealed class AtmosSolverGeneratorTests
 
         var result = driver.GetRunResult().Results.Single();
         Assert.That(
-            result.TrackedSteps[AtmosSolverGenerator.ClassesStepName]
-                .SelectMany(static run => run.Outputs)
-                .Select(static output => output.Reason),
+            RoslynTestSupport.StepReasons(result, AtmosSolverGenerator.ClassesStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Modified));
 
         foreach (string step in new[] { AtmosSolverGenerator.TypesStepName, AtmosSolverGenerator.ModuleInitializerStepName })
         {
             Assert.That(
-                result.TrackedSteps[step]
-                    .SelectMany(static run => run.Outputs)
-                    .Select(static output => output.Reason),
+                RoslynTestSupport.StepReasons(result, step),
                 Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                     reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged),
                 step);
         }
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 }

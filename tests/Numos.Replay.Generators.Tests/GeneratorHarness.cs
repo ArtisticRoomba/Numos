@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Numos.API.Generators.Common;
 
 namespace Numos.Replay.Generators.Tests;
 
@@ -60,38 +59,6 @@ internal static class GeneratorHarness
     public static SyntaxTree ParseText(string source, string path)
     {
         return CSharpSyntaxTree.ParseText(source, ParseOptions, path: path);
-    }
-
-    /// <summary>
-    ///     Gets the run reasons of the outputs that are inputs to the tracked step <paramref name="stepName" />.
-    /// </summary>
-    /// <remarks>
-    ///     If a <c>Select</c> step runs again and gives an equal value, the step after it stays cached. Only the run
-    ///     reason of the <c>Select</c> step shows that its inputs changed.
-    /// </remarks>
-    public static IncrementalStepRunReason[] InputReasons(GeneratorRunResult result, string stepName)
-    {
-        return result.TrackedSteps[stepName]
-            .SelectMany(static run => run.Inputs)
-            .Select(static input => input.Source.Outputs[input.OutputIndex].Reason)
-            .ToArray();
-    }
-
-    /// <summary>
-    ///     Gets the run reasons of all source outputs, but not of the diagnostic reporter.
-    /// </summary>
-    /// <remarks>
-    ///     The reporter node reads the compilation to find the syntax tree of each diagnostic, so it runs again after
-    ///     each edit.
-    /// </remarks>
-    public static IncrementalStepRunReason[] SourceOutputReasons(GeneratorRunResult result)
-    {
-        return result.TrackedOutputSteps
-            .SelectMany(static step => step.Value)
-            .Where(static run => run.Inputs.All(static input => input.Source.Name != DiagnosticReporter.StepName))
-            .SelectMany(static run => run.Outputs)
-            .Select(static output => output.Reason)
-            .ToArray();
     }
 
     public static string Generated(Compilation compilation, string hintName)

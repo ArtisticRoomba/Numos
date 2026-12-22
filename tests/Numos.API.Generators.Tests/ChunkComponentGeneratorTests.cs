@@ -485,7 +485,7 @@ public sealed class ChunkComponentGeneratorTests
 
         foreach (string step in steps)
         {
-            IncrementalStepRunReason[] outputs = GeneratorHarness.StepReasons(result, step);
+            IncrementalStepRunReason[] outputs = RoslynTestSupport.StepReasons(result, step);
             Assert.That(outputs, Is.Not.Empty, step);
             Assert.That(
                 outputs,
@@ -495,7 +495,7 @@ public sealed class ChunkComponentGeneratorTests
         }
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
@@ -518,11 +518,11 @@ public sealed class ChunkComponentGeneratorTests
 
         var result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.StepReasons(result, ChunkComponentGenerator.ComponentDeclarationsStepName),
+            RoslynTestSupport.StepReasons(result, ChunkComponentGenerator.ComponentDeclarationsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Modified));
 
         Assert.That(
-            GeneratorHarness.StepReasons(result, ChunkComponentGenerator.ComponentsStepName),
+            RoslynTestSupport.StepReasons(result, ChunkComponentGenerator.ComponentsStepName),
             Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 

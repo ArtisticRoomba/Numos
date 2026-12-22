@@ -260,8 +260,7 @@ public sealed class NumosModuleGeneratorTests
         var result = driver.GetRunResult().Results.Single();
 
         Assert.That(
-            result.TrackedSteps[NumosModuleGenerator.NamespaceStepName].SelectMany(static step => step.Outputs)
-                .Select(static output => output.Reason),
+            RoslynTestSupport.StepReasons(result, NumosModuleGenerator.NamespaceStepName),
             Is.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
     }

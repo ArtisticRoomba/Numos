@@ -855,14 +855,14 @@ public sealed class SolverCommandGeneratorTests
         foreach (string step in new[] { SolverCommandGenerator.MethodsStepName, SolverCommandGenerator.TypesStepName })
         {
             Assert.That(
-                GeneratorHarness.StepReasons(result, step),
+                RoslynTestSupport.StepReasons(result, step),
                 Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                     reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged),
                 step);
         }
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
@@ -885,16 +885,16 @@ public sealed class SolverCommandGeneratorTests
 
         var result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.StepReasons(result, SolverCommandGenerator.MethodsStepName),
+            RoslynTestSupport.StepReasons(result, SolverCommandGenerator.MethodsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Modified));
 
         Assert.That(
-            GeneratorHarness.StepReasons(result, SolverCommandGenerator.TypesStepName),
+            RoslynTestSupport.StepReasons(result, SolverCommandGenerator.TypesStepName),
             Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 }

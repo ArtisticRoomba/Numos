@@ -130,8 +130,9 @@ public sealed class GeneratorDiagnosticLocationTests
         Assert.That(matching[0].IsSuppressed, Is.True);
     }
 
-    [Test]
-    public void UnrelatedEdit_WithWarnings_RerunsReportingAndLeavesSourceOutputsCached()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void EditOutsideSavedState_RerunsReportingAndLeavesSourceOutputsCached(bool addWarning)
     {
         const string source = """
                               using Numos.CoreSim.State;
@@ -146,15 +147,18 @@ public sealed class GeneratorDiagnosticLocationTests
                               """;
 
         var parseOptions = GeneratorHarness.ParseOptions();
-        var compilation = GeneratorHarness.CreateCompilation(parseOptions, source);
+        string initial = addWarning ? source.Replace("public float Loose { get; set; }", "") : source;
+        var compilation = GeneratorHarness.CreateCompilation(parseOptions, initial);
         var driver = GeneratorHarness.CreateDriver(parseOptions, true, new StateGenerator());
         driver = driver.RunGenerators(compilation);
+        if (addWarning)
+            Assert.That(driver.GetRunResult().Diagnostics, Is.Empty);
 
-        var edited = compilation.AddSyntaxTrees(
-            CSharpSyntaxTree.ParseText(
-                "namespace Other; internal static class Unrelated { }",
-                parseOptions,
-                "Unrelated.cs"));
+        var tree = compilation.SyntaxTrees.Single();
+        var edited = addWarning
+            ? compilation.ReplaceSyntaxTree(tree, CSharpSyntaxTree.ParseText(source, parseOptions, tree.FilePath))
+            : compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+                "namespace Other; internal static class Unrelated { }", parseOptions, "Unrelated.cs"));
 
         driver = driver.RunGenerators(edited);
 
@@ -162,11 +166,11 @@ public sealed class GeneratorDiagnosticLocationTests
         Assert.That(GeneratorHarness.Ids(result.Diagnostics), Is.EqualTo(new[] { "NUMOSSTATE016" }));
         Assert.That(result.GeneratedSources, Has.Length.EqualTo(1));
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
 
         Assert.That(
-            GeneratorHarness.ReportingOutputReasons(result),
+            RoslynTestSupport.ReportingOutputReasons(result),
             Has.Some.Not.EqualTo(IncrementalStepRunReason.Cached));
     }
 

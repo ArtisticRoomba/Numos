@@ -580,11 +580,11 @@ public sealed class StateInheritanceGeneratorTests
         // declarations that it made, with the chain, were equal. So the resolve step did not run again.
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.StepReasons(result, StateGenerator.TypesStepName),
+            RoslynTestSupport.StepReasons(result, StateGenerator.TypesStepName),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
@@ -609,7 +609,7 @@ public sealed class StateInheritanceGeneratorTests
         driver = driver.RunGenerators(edited);
 
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
-        IncrementalStepRunReason[] types = GeneratorHarness.StepReasons(result, StateGenerator.TypesStepName);
+        IncrementalStepRunReason[] types = RoslynTestSupport.StepReasons(result, StateGenerator.TypesStepName);
         Assert.That(types, Has.Some.EqualTo(IncrementalStepRunReason.Unchanged), "the shift never reached the resolve step");
         Assert.That(
             types,
@@ -617,7 +617,7 @@ public sealed class StateInheritanceGeneratorTests
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 

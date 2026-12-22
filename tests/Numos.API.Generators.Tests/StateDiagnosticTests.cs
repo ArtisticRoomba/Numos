@@ -933,10 +933,7 @@ public sealed class StateDiagnosticTests
         driver = driver.RunGenerators(edited);
 
         var result = driver.GetRunResult().Results.Single();
-        IncrementalStepRunReason[] outputs = result.TrackedSteps[StateGenerator.UnmarkedSolversStepName]
-            .SelectMany(static run => run.Outputs)
-            .Select(static output => output.Reason)
-            .ToArray();
+        IncrementalStepRunReason[] outputs = RoslynTestSupport.StepReasons(result, StateGenerator.UnmarkedSolversStepName);
 
         Assert.That(outputs, Is.Not.Empty);
         Assert.That(
@@ -945,7 +942,7 @@ public sealed class StateDiagnosticTests
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 

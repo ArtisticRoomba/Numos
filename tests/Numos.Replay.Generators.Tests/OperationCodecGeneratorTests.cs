@@ -9,6 +9,7 @@ public sealed class OperationCodecGeneratorTests
 {
     private const string SimHint = "Numos.CoreSim.Replay.AtmosReplayCodec.Operations.g.cs";
     private const string WorldHint = "Numos.API.AtmosWorldReplayCodec.Operations.g.cs";
+    private const string StandardCodes = "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11";
 
     private const string Primitives = """
                                       namespace Numos.Maths
@@ -152,7 +153,7 @@ public sealed class OperationCodecGeneratorTests
         RunSim(
             out ImmutableArray<Diagnostic> diagnostics,
             StandardOperations,
-            "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11, SleepChunk = 10");
+            StandardCodes + ", SleepChunk = 10");
 
         Assert.That(diagnostics.Select(static diagnostic => diagnostic.Id), Is.EqualTo(new[] { "NUMOSREPLAYGEN008" }));
         Assert.That(diagnostics.Single().GetMessage(), Does.Contain("AtmosOperationCode.SleepChunk"));
@@ -341,12 +342,35 @@ public sealed class OperationCodecGeneratorTests
         // models.
         var result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
+            RoslynTestSupport.InputReasons(result, OperationCodecGenerator.CodecsStepName),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached),
             "the plan reran");
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
+            Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
+    }
+
+    [Test]
+    public void UnusedOpcode_RerunsReportingAndLeavesTheCodecCached()
+    {
+        var compilation = GeneratorHarness.CreateCompilation(
+            "ReplayGeneratorTest",
+            [],
+            Primitives,
+            SimDomain(StandardOperations));
+        var driver = RunCached(compilation);
+        var tree = compilation.SyntaxTrees.Single(static tree => tree.FilePath == "Source1.cs");
+        string source = SimDomain(StandardOperations, StandardCodes + ", SleepChunk = 10");
+        var edited = compilation.ReplaceSyntaxTree(tree, GeneratorHarness.ParseText(source, tree.FilePath));
+
+        var result = driver.RunGenerators(edited).GetRunResult().Results.Single();
+        Assert.That(result.Diagnostics.Single().Id, Is.EqualTo("NUMOSREPLAYGEN008"));
+        Assert.That(
+            RoslynTestSupport.ReportingOutputReasons(result),
+            Has.Some.Not.EqualTo(IncrementalStepRunReason.Cached));
+        Assert.That(
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
@@ -371,25 +395,23 @@ public sealed class OperationCodecGeneratorTests
 
         var result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.InputReasons(result, OperationCodecGenerator.CodecsStepName),
+            RoslynTestSupport.InputReasons(result, OperationCodecGenerator.CodecsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Unchanged),
             "the shift never reached the plan");
 
         Assert.That(
-            result.TrackedSteps[OperationCodecGenerator.CodecsStepName]
-                .SelectMany(static run => run.Outputs)
-                .Select(static output => output.Reason),
+            RoslynTestSupport.StepReasons(result, OperationCodecGenerator.CodecsStepName),
             Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
     private static Compilation RunSim(
         out ImmutableArray<Diagnostic> diagnostics, string operations,
-        string members = "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11", string codecMembers = "")
+        string members = StandardCodes, string codecMembers = "")
     {
         return GeneratorHarness.Run(
             new OperationCodecGenerator(),
@@ -400,7 +422,7 @@ public sealed class OperationCodecGeneratorTests
 
     private static string SimDomain(
         string operations,
-        string members = "CreateChunk = 2, SetVoxelClassification = 6, SetSolverEnabled = 11", string codecMembers = "")
+        string members = StandardCodes, string codecMembers = "")
     {
         return $$"""
                  namespace Numos.CoreSim.Replay

@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Numos.API.Generators.Chunks;
-using Numos.API.Generators.Common;
 using Numos.API.Generators.SolverDependency;
 using Numos.API.Generators.State;
 
@@ -176,62 +175,6 @@ internal static class GeneratorHarness
     {
         var source = result.GeneratedSources.Single(source => source.HintName == hintName);
         return source.SourceText.ToString();
-    }
-
-    /// <summary>
-    ///     Gets the run reasons of all outputs of the tracked step <paramref name="stepName" />.
-    /// </summary>
-    public static IncrementalStepRunReason[] StepReasons(GeneratorRunResult result, string stepName)
-    {
-        return result.TrackedSteps[stepName]
-            .SelectMany(static run => run.Outputs)
-            .Select(static output => output.Reason)
-            .ToArray();
-    }
-
-    /// <summary>
-    ///     Gets the run reasons of the outputs that are inputs to the tracked step <paramref name="stepName" />.
-    /// </summary>
-    /// <remarks>
-    ///     If a <c>Select</c> step runs again and gives an equal value, the step after it stays cached. Only the run
-    ///     reason of the <c>Select</c> step shows that its inputs changed.
-    /// </remarks>
-    public static IncrementalStepRunReason[] InputReasons(GeneratorRunResult result, string stepName)
-    {
-        return result.TrackedSteps[stepName]
-            .SelectMany(static run => run.Inputs)
-            .Select(static input => input.Source.Outputs[input.OutputIndex].Reason)
-            .ToArray();
-    }
-
-    /// <summary>
-    ///     Gets the run reasons of every source output except diagnostic reporting.
-    /// </summary>
-    /// <remarks>
-    ///     A reporting node reads the compilation to find each diagnostic's syntax tree, so it reruns on every edit. Only
-    ///     the outputs that add sources have to stay cached.
-    /// </remarks>
-    public static IncrementalStepRunReason[] SourceOutputReasons(GeneratorRunResult result)
-    {
-        return OutputReasons(result, false);
-    }
-
-    /// <summary>
-    ///     Gets the run reasons of every diagnostic reporting output.
-    /// </summary>
-    public static IncrementalStepRunReason[] ReportingOutputReasons(GeneratorRunResult result)
-    {
-        return OutputReasons(result, true);
-    }
-
-    private static IncrementalStepRunReason[] OutputReasons(GeneratorRunResult result, bool reporting)
-    {
-        return result.TrackedOutputSteps
-            .SelectMany(static step => step.Value)
-            .Where(run => run.Inputs.Any(static input => input.Source.Name == DiagnosticReporter.StepName) == reporting)
-            .SelectMany(static run => run.Outputs)
-            .Select(static output => output.Reason)
-            .ToArray();
     }
 
     public static Diagnostic[] Errors(Compilation compilation)

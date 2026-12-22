@@ -727,16 +727,16 @@ public sealed class SnapshotDiagnosticTests
 
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.StepReasons(result, SnapshotGenerator.SnapshotsStepName),
+            RoslynTestSupport.StepReasons(result, SnapshotGenerator.SnapshotsStepName),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
 
         Assert.That(
-            GeneratorHarness.InputReasons(result, SnapshotGenerator.SnapshotsStepName),
+            RoslynTestSupport.InputReasons(result, SnapshotGenerator.SnapshotsStepName),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached),
             "the cross-snapshot pass reran");
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
@@ -756,17 +756,17 @@ public sealed class SnapshotDiagnosticTests
 
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
         Assert.That(
-            GeneratorHarness.InputReasons(result, SnapshotGenerator.SnapshotsStepName),
+            RoslynTestSupport.InputReasons(result, SnapshotGenerator.SnapshotsStepName),
             Has.Some.EqualTo(IncrementalStepRunReason.Unchanged),
             "the shift never reached the cross-snapshot pass");
 
         Assert.That(
-            GeneratorHarness.StepReasons(result, SnapshotGenerator.SnapshotsStepName),
+            RoslynTestSupport.StepReasons(result, SnapshotGenerator.SnapshotsStepName),
             Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 }

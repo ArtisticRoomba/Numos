@@ -962,12 +962,12 @@ public sealed class StateGeneratorTests
         GeneratorRunResult result = driver.GetRunResult().Results.Single();
         Assert.That(result.Diagnostics, Is.Empty);
         Assert.That(
-            GeneratorHarness.InputReasons(result, StateGenerator.TypesStepName),
+            RoslynTestSupport.InputReasons(result, StateGenerator.TypesStepName),
             Is.Not.Empty.And.All.Matches<IncrementalStepRunReason>(static reason =>
                 reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged));
 
         Assert.That(
-            GeneratorHarness.SourceOutputReasons(result),
+            RoslynTestSupport.SourceOutputReasons(result),
             Is.Not.Empty.And.All.EqualTo(IncrementalStepRunReason.Cached));
     }
 
