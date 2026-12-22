@@ -90,21 +90,15 @@ internal static partial class AtmosWorldReplayCodec
     {
         writer.Write(operation.Slot);
         writer.Write(operation.Generation);
-        writer.Write(operation.Temperature);
-        writer.Write(operation.Pressure);
-        writer.Write(operation.HeatCapacity);
-        AtmosReplayCodec.WriteGasAmounts(writer, operation.Gases);
+        AtmosReplayCodec.WriteMixtureContent(
+            writer, operation.Temperature, operation.Pressure, operation.HeatCapacity, operation.Gases);
     }
 
     private static SetGasMixtureOperation ReadSetGasMixtureOperation(BinaryReader reader)
     {
         int slot = reader.ReadInt32();
         uint generation = reader.ReadUInt32();
-        float temperature = reader.ReadSingle();
-        float pressure = reader.ReadSingle();
-        float capacity = reader.ReadSingle();
-        AtmosGasAmount[] gases = AtmosReplayCodec.ReadGasAmounts(reader, "mixture gas");
-        return new SetGasMixtureOperation(slot, generation, temperature, pressure, capacity, gases);
+        return new SetGasMixtureOperation(slot, generation, AtmosReplayCodec.ReadMixtureContent(reader));
     }
 
     private static void WriteSetAtmosWorldSolverStateOperation(BinaryWriter writer, SetAtmosWorldSolverStateOperation operation)

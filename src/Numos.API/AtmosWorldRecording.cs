@@ -489,23 +489,6 @@ public sealed record SetGasMixtureOperation : AtmosWorldOperation
         Gases = Array.AsReadOnly(content.Gases);
     }
 
-    internal SetGasMixtureOperation(
-        int slot,
-        uint generation,
-        float temperature,
-        float pressure,
-        float heatCapacity,
-        IEnumerable<AtmosGasAmount> gases)
-    {
-        ArgumentNullException.ThrowIfNull(gases);
-        Slot = slot;
-        Generation = generation;
-        Temperature = temperature;
-        Pressure = pressure;
-        HeatCapacity = heatCapacity;
-        Gases = Array.AsReadOnly(gases.ToArray());
-    }
-
     /// <inheritdoc />
     public override AtmosWorldOperationCode Code => AtmosWorldOperationCode.SetGasMixture;
 

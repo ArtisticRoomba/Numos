@@ -175,28 +175,33 @@ internal static partial class AtmosReplayCodec
     {
         WriteInt3(writer, operation.Position);
         writer.Write(operation.LocalVoxelIndex);
-        writer.Write(operation.Temperature);
-        writer.Write(operation.Pressure);
-        writer.Write(operation.HeatCapacity);
-        WriteGasAmounts(writer, operation.Gases);
+        WriteMixtureContent(writer, operation.Temperature, operation.Pressure, operation.HeatCapacity, operation.Gases);
     }
 
     private static SetVoxelMixtureOperation ReadSetVoxelMixtureOperation(BinaryReader reader)
     {
         var position = ReadInt3(reader);
         ushort voxel = reader.ReadUInt16();
+        var content = ReadMixtureContent(reader);
+        return new SetVoxelMixtureOperation(
+            position, voxel, content.Temperature, content.Pressure, content.HeatCapacity, content.Gases);
+    }
+
+    internal static void WriteMixtureContent(
+        BinaryWriter writer, Kelvin temperature, Pascal pressure, JoulePerKelvin capacity, IReadOnlyList<AtmosGasAmount> gases)
+    {
+        writer.Write(temperature);
+        writer.Write(pressure);
+        writer.Write(capacity);
+        WriteGasAmounts(writer, gases);
+    }
+
+    internal static GasMixtureCellContent ReadMixtureContent(BinaryReader reader)
+    {
         Kelvin temperature = reader.ReadSingle();
         Pascal pressure = reader.ReadSingle();
         JoulePerKelvin capacity = reader.ReadSingle();
-        var gases = ReadGasAmounts(reader, "mixture gas");
-
-        return new SetVoxelMixtureOperation(
-            position,
-            voxel,
-            temperature,
-            pressure,
-            capacity,
-            gases);
+        return new GasMixtureCellContent(temperature, pressure, capacity, ReadGasAmounts(reader, "mixture gas"));
     }
 
     private static void WriteEditVoxelBoxOperation(BinaryWriter writer, EditVoxelBoxOperation operation)
@@ -479,7 +484,7 @@ internal static partial class AtmosReplayCodec
         return new Int3(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
     }
 
-    internal static void WriteGasAmounts(BinaryWriter writer, IReadOnlyList<AtmosGasAmount> gases)
+    private static void WriteGasAmounts(BinaryWriter writer, IReadOnlyList<AtmosGasAmount> gases)
     {
         writer.Write(gases.Count);
         foreach (var gas in gases)
@@ -489,7 +494,7 @@ internal static partial class AtmosReplayCodec
         }
     }
 
-    internal static AtmosGasAmount[] ReadGasAmounts(BinaryReader reader, string name)
+    private static AtmosGasAmount[] ReadGasAmounts(BinaryReader reader, string name)
     {
         int count = ReadCount(reader, 1_000_000, name);
         var gases = new AtmosGasAmount[count];

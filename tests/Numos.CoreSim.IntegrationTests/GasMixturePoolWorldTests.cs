@@ -3,6 +3,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers.Pipeline;
 using Numos.CoreSim.State.Advanced;
+using Numos.Maths;
 using Numos.Solvers;
 using Numos.Solvers.GasReactions;
 
@@ -15,6 +16,36 @@ public sealed class GasMixturePoolWorldTests
     private const int Oxygen = 1;
     private const int Nitrogen = 2;
     private const int Water = 3;
+
+    [Test]
+    public void MixtureOperations_RoundTripChannelOrderAndCachedTotals()
+    {
+        // The first channel has no moles. It still sets the order of future reductions.
+        const string content = "0000803F0000004000008040020000000300000000000000010000000000003F";
+        byte[] gridBytes = Convert.FromHexString("01000000FEFFFFFF030000000701" + content);
+        byte[] poolBytes = Convert.FromHexString("0701000002000080" + content);
+        using var gridReader = new BinaryReader(new MemoryStream(gridBytes));
+        using var poolReader = new BinaryReader(new MemoryStream(poolBytes));
+        var voxel = (SetVoxelMixtureOperation)AtmosReplayCodec.ReadOperation(gridReader, 12, 1024);
+        var pooled = (SetGasMixtureOperation)AtmosWorldReplayCodec.ReadOperation(poolReader, 13, 1024);
+        AtmosGasAmount[] gases = [new(3, 0f), new(1, 0.5f)];
+        Assert.That(voxel.Position, Is.EqualTo(new Int3(1, -2, 3)));
+        Assert.That(voxel.LocalVoxelIndex, Is.EqualTo(263));
+        Assert.That(pooled.Slot, Is.EqualTo(263));
+        Assert.That(pooled.Generation, Is.EqualTo(0x80000002u));
+        Assert.That((voxel.Temperature, voxel.Pressure, voxel.HeatCapacity), Is.EqualTo((1f, 2f, 4f)));
+        Assert.That((pooled.Temperature, pooled.Pressure, pooled.HeatCapacity), Is.EqualTo((1f, 2f, 4f)));
+        Assert.That(voxel.Gases, Is.EqualTo(gases));
+        Assert.That(pooled.Gases, Is.EqualTo(gases));
+
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        AtmosReplayCodec.WriteOperation(writer, voxel);
+        Assert.That(stream.ToArray(), Is.EqualTo(gridBytes));
+        stream.SetLength(0);
+        AtmosWorldReplayCodec.WriteOperation(writer, pooled);
+        Assert.That(stream.ToArray(), Is.EqualTo(poolBytes));
+    }
 
     [Test]
     public void FailedTransfer_LeavesBothPageRevisionsUnchanged()
