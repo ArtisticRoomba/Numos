@@ -19,7 +19,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void FailedTransfer_LeavesBothPageRevisionsUnchanged()
     {
-        var config = CreateConfig(0.25f);
+        var config = HydrogenCombustion.CreateConfig(0.25f);
         using var world = CreateWorld(config);
         using var source = world.CreateGasMixture(10f, 0.25f);
         for (int i = 1; i < AtmosWorld.GasMixturePageSize; i++)
@@ -40,62 +40,6 @@ public sealed class GasMixturePoolWorldTests
         Assert.That(world.ComputeStateHash(), Is.EqualTo(start.ComputeStateHash()));
         Assert.That(world.GasMixtures.GetPage(0).Version, Is.EqualTo(first));
         Assert.That(world.GasMixtures.GetPage(1).Version, Is.EqualTo(second));
-    }
-
-    private static AtmosConfig CreateConfig(float hydrogenHeatCapacity = 0f)
-    {
-        var hydrogen = new GasProperties
-        {
-            Name = "Hydrogen",
-            MolarHeatCapacityAtConstantVolume = hydrogenHeatCapacity > 0f
-                ? hydrogenHeatCapacity
-                : AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.002016f
-        };
-
-        var oxygen = new GasProperties
-        {
-            Name = "Oxygen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.031998f
-        };
-
-        var nitrogen = new GasProperties
-        {
-            Name = "Nitrogen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.028014f
-        };
-
-        var water = new GasProperties
-        {
-            Name = "Water Vapour",
-            MolarHeatCapacityAtConstantVolume = 28f,
-            LiquidId = 0,
-            MolarMass = 0.018015f
-        };
-
-        var hydrogenFire = new StandardGasReaction(
-            new Dictionary<GasProperties, float> { { hydrogen, 2 }, { oxygen, 1 } },
-            new Dictionary<GasProperties, float> { { water, 2 } },
-            UnitConversions.FromKilojoulePerMole(483.6f),
-            1.8e13f,
-            UnitConversions.FromKilojoulePerMole(256f),
-            new Dictionary<GasProperties, float> { { hydrogen, 1 }, { oxygen, 0.5f } },
-            true);
-
-        return new AtmosConfig
-            {
-                GasRegistry = [hydrogen, oxygen, nitrogen, water],
-                SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])]
-            }
-            .WithTransport(0, 0.02f, 0.168f)
-            .WithPhaseChange(0, 20.4f, 904f, false)
-            .WithTransport(1, 0.02f, 0.024f)
-            .WithPhaseChange(1, 90.2f, 6_820f, false)
-            .WithTransport(2, 0.02f, 0.024f)
-            .WithTransport(3, 0.02f, 0.0245f)
-            .WithPhaseChange(3, 373.15f, 40_657f);
     }
 
     // The tests count ticks at 20 Hz, where the reaction stage runs every tick and thermodynamics every other tick.
@@ -140,7 +84,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void Tick_ReactsPoolMixturesInAWorldWithNoSimulations()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var cell = AllocateHotFuel(world.GasMixtures);
         float hydrogen = world.GasMixtures.GetMoles(cell.Slot, cell.Generation, Hydrogen);
 
@@ -154,7 +98,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void Tick_AdvancesThePoolWithSimulationsPresent()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var simulation = world.CreateSimulation(4, 4, 4);
         simulation.CreateAndRegisterChunk(default);
         var cell = AllocateHotFuel(world.GasMixtures);
@@ -170,7 +114,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void DisablingTheReactionStage_StopsMixtureReactions()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var cell = AllocateHotFuel(world.GasMixtures);
         float hydrogen = world.GasMixtures.GetMoles(cell.Slot, cell.Generation, Hydrogen);
         Assert.That(world.Solvers.SetEnabled(NumosStages.GasReactions, false), Is.True);
@@ -190,7 +134,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void PhaseChange_RunsOnTheThermodynamicsIntervalOnly()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         Assert.That(
             StageSchedule.IntervalFor(NumosStages.ThermalRunsPerSecond, world.TickRate),
             Is.EqualTo(2));
@@ -217,7 +161,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void DisablingThermodynamics_StopsMixturePhaseChange()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var pool = world.GasMixtures;
         var cell = pool.Allocate(1f, 330f);
         pool.AddGas(cell.Slot, cell.Generation, Water, 30f, 330f);
@@ -234,7 +178,7 @@ public sealed class GasMixturePoolWorldTests
     public void MixturesEditedAfterSittingIdle_StillReactAndCondense()
     {
         // The default tick rate, so every stage runs on its own interval and covers the real elapsed time.
-        using var world = new AtmosWorld(CreateConfig());
+        using var world = new AtmosWorld(HydrogenCombustion.CreateConfig());
         var simulation = world.CreateSimulation(4, 4, 4);
         simulation.CreateAndRegisterChunk(default);
         var pool = world.GasMixtures;
@@ -263,12 +207,12 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void ConfigQueuedDuringATick_ReachesThePool()
     {
-        var config = CreateConfig();
+        var config = HydrogenCombustion.CreateConfig();
         using var world = CreateWorld(config);
         var cell = world.GasMixtures.Allocate(1f, 300f);
         world.GasMixtures.AddGas(cell.Slot, cell.Generation, Hydrogen, 1f, 300f);
 
-        var replacement = CreateConfig(50f);
+        var replacement = HydrogenCombustion.CreateConfig(50f);
         world.Solvers.Register("queue-config", _ => world.SetAtmosConfig(replacement));
 
         Assert.That(world.Tick, Throws.Nothing);
@@ -282,7 +226,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void CheckpointRoundTrip_RestoresPoolStateAndHandleLiveness()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var pool = world.GasMixtures;
         var first = pool.Allocate(1f, 300f);
         var second = pool.Allocate(2f, 400f);
@@ -330,7 +274,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void CheckpointRestore_IntoAFreshWorldMatchesTheSource()
     {
-        var config = CreateConfig();
+        var config = HydrogenCombustion.CreateConfig();
         using var source = CreateWorld(config);
         var handles = new List<(int Slot, uint Generation)>();
         for (int index = 0; index < 260; index++)
@@ -369,9 +313,9 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void CheckpointRestore_AppliesTheRestoredConfigToThePool()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var checkpoint = world.CaptureCheckpoint();
-        world.SetAtmosConfig(CreateConfig(50f));
+        world.SetAtmosConfig(HydrogenCombustion.CreateConfig(50f));
         var cell = world.GasMixtures.Allocate(1f, 300f);
         world.GasMixtures.Release(cell.Slot, cell.Generation);
 
@@ -386,7 +330,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void CheckpointWireRoundTrip_KeepsTheHashAndRestores()
     {
-        var config = CreateConfig();
+        var config = HydrogenCombustion.CreateConfig();
         using var source = CreateWorld(config);
         var first = AllocateHotFuel(source.GasMixtures);
         var second = source.GasMixtures.Allocate(2f, 350f);
@@ -473,7 +417,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void PoolCall_BlocksUntilATickOnAnotherThreadEnds()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var cell = world.GasMixtures.Allocate(1f, 300f);
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
@@ -503,7 +447,7 @@ public sealed class GasMixturePoolWorldTests
     [TestCase(false)]
     public void SimulationLifecycleCallWaitingOnTheWorldGateDoesNotBlockVoxelMixtures(bool dispose)
     {
-        using var world = new AtmosWorld(CreateConfig());
+        using var world = new AtmosWorld(HydrogenCombustion.CreateConfig());
         var simulation = world.CreateSimulation(2, 1, 1);
         var chunk = simulation.CreateAndRegisterChunk(default);
         var voxel = simulation.GetVoxelGasMixture(chunk, 0);
@@ -515,7 +459,7 @@ public sealed class GasMixturePoolWorldTests
         {
             lifecycle = dispose
                 ? Task.Run(simulation.Dispose)
-                : Task.Run(() => simulation.SetAtmosConfig(CreateConfig(30f)));
+                : Task.Run(() => simulation.SetAtmosConfig(HydrogenCombustion.CreateConfig(30f)));
 
             // The call now waits for the world gate. If it held the simulation's gate meanwhile, a voxel call (world
             // mixture gate, then simulation gate) would wait too. A world-gate holder that then wants the mixture
@@ -532,7 +476,7 @@ public sealed class GasMixturePoolWorldTests
     [Test]
     public void ConfigChangeWaitsForAMixtureOperationInFlight()
     {
-        using var world = new AtmosWorld(CreateConfig());
+        using var world = new AtmosWorld(HydrogenCombustion.CreateConfig());
         var simulation = world.CreateSimulation(2, 1, 1);
         simulation.CreateAndRegisterChunk(default);
         using var canister = world.CreateGasMixture(1f, 300f);
@@ -545,7 +489,7 @@ public sealed class GasMixturePoolWorldTests
             // The write takes the world mixture gate, then waits here for the pool gate.
             write = Task.Run(() => canister.SetMoles("Nitrogen", 1f));
             Thread.Sleep(200);
-            configure = Task.Run(() => world.SetAtmosConfig(CreateConfig(30f)));
+            configure = Task.Run(() => world.SetAtmosConfig(HydrogenCombustion.CreateConfig(30f)));
             Thread.Sleep(200);
 
             // The write validated against the configuration it started with. No part of the world may switch to a

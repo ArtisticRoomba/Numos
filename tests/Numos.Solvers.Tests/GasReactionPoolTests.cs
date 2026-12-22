@@ -18,64 +18,6 @@ public sealed class GasReactionPoolTests
     private const int Water = 3;
     private const int GasCount = 4;
 
-    private static AtmosConfig CreateConfig(bool reactions = true)
-    {
-        var hydrogen = new GasProperties
-        {
-            Name = "Hydrogen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.002016f
-        };
-
-        var oxygen = new GasProperties
-        {
-            Name = "Oxygen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.031998f
-        };
-
-        var nitrogen = new GasProperties
-        {
-            Name = "Nitrogen",
-            MolarHeatCapacityAtConstantVolume = AtmosPhysicalConstants.IdealDiatomicMolarHeatCapacityAtConstantVolume,
-            MolarMass = 0.028014f
-        };
-
-        var water = new GasProperties
-        {
-            Name = "Water Vapour",
-            MolarHeatCapacityAtConstantVolume = 28f,
-            LiquidId = 0,
-            MolarMass = 0.018015f
-        };
-
-        var hydrogenFire = new StandardGasReaction(
-            new Dictionary<GasProperties, float> { { hydrogen, 2 }, { oxygen, 1 } },
-            new Dictionary<GasProperties, float> { { water, 2 } },
-            UnitConversions.FromKilojoulePerMole(483.6f),
-            1.8e13f,
-            UnitConversions.FromKilojoulePerMole(256f),
-            new Dictionary<GasProperties, float> { { hydrogen, 1 }, { oxygen, 0.5f } },
-            true);
-
-        var config = new AtmosConfig
-            {
-                GasRegistry = [hydrogen, oxygen, nitrogen, water]
-            }
-            .WithTransport(0, 0.02f, 0.168f)
-            .WithPhaseChange(0, 20.4f, 904f, false)
-            .WithTransport(1, 0.02f, 0.024f)
-            .WithPhaseChange(1, 90.2f, 6_820f, false)
-            .WithTransport(2, 0.02f, 0.024f)
-            .WithTransport(3, 0.02f, 0.0245f)
-            .WithPhaseChange(3, 373.15f, 40_657f);
-
-        if (reactions)
-            config.SolverConfigurations = [new GasReactionConfig(standardReactions: [hydrogenFire])];
-
-        return config;
-    }
-
     /// <summary>
     ///     Creates a 20 Hz world, so <c>gas-reactions</c> runs on every tick, with only that stage on.
     /// </summary>
@@ -135,7 +77,7 @@ public sealed class GasReactionPoolTests
     [Test]
     public void Tick_WithNoConfigurationDoesNothing()
     {
-        using var world = CreateWorld(CreateConfig(false));
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig(reactions: false));
         using var cell = world.CreateGasMixture(1f, 300f);
         for (int tick = 1; tick <= 4; tick++)
             Assert.That(() => world.Tick(), Throws.Nothing);
@@ -146,7 +88,7 @@ public sealed class GasReactionPoolTests
     [Test]
     public void Tick_NeverMovesGasOrHeatBetweenAdjacentCellsOrSpreadsIgnition()
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         using var burning = world.CreateGasMixture(1f, 300f);
         using var coldFuel = world.CreateGasMixture(1f, 300f);
         using var inert = world.CreateGasMixture(1f, 300f);
@@ -210,7 +152,7 @@ public sealed class GasReactionPoolTests
     private static void AssertMatchesIsolatedVoxel(
         (int GasId, float Moles, float Temperature)[] mixture, int ticks, bool? expectIgnition)
     {
-        using var world = CreateWorld(CreateConfig());
+        using var world = CreateWorld(HydrogenCombustion.CreateConfig());
         var simulation = world.CreateSimulation(3, 3, 3);
         var chunk = simulation.CreateAndRegisterChunk(default);
         simulation.SetChunkClassification(chunk, new VoxelClassification(VoxelClassification.RoomSolid));
@@ -271,7 +213,7 @@ public sealed class GasReactionPoolTests
     [Test]
     public void Tick_KeepsTheCachesInSyncWithTheMoles()
     {
-        var config = CreateConfig();
+        var config = HydrogenCombustion.CreateConfig();
         using var world = CreateWorld(config);
         using var cell = world.CreateGasMixture(1f, 1500f);
         cell.AddGas(Hydrogen, 20f, 1500f);
