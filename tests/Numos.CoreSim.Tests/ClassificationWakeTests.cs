@@ -61,6 +61,22 @@ public sealed class ClassificationWakeTests
     }
 
     [Test]
+    public void VoxelSet_WakesNeighborsOnlyAcrossFacesThatChange()
+    {
+        var kernel = CreateSleepingKernel();
+        kernel.SetVoxelClassification(Int3.Zero, 0, 0, 0, VoxelClassification.RoomSolid);
+        foreach (var position in AwakeChunks(kernel))
+            kernel.SleepChunk(position);
+
+        Assert.That(kernel.TryGetChunk(Int3.Zero, out var chunk), Is.True);
+        kernel.SetVoxelSetClassification(
+            [new AtmosVoxelAddress(Int3.Zero, 0), new AtmosVoxelAddress(Int3.Zero, chunk.GetIndex(Size - 1, 1, 1))],
+            VoxelClassification.RoomSolid);
+
+        Assert.That(AwakeChunks(kernel), Is.EquivalentTo(new[] { Int3.Zero, Int3.PosX }));
+    }
+
+    [Test]
     public void CornerVoxelEdit_WakesTheNeighborsAcrossEachFaceItSitsOn()
     {
         var kernel = CreateSleepingKernel();
@@ -117,8 +133,14 @@ public sealed class ClassificationWakeTests
         kernel.SetChunkBoundaryClassification(Int3.Zero, new VoxelClassification(3));
         kernel.SetChunkClassification(Int3.Zero, new VoxelClassification(4));
         kernel.EditVoxelBox(Box(new Int3(-2, -2, -2), new Int3(5, 5, 5), new VoxelClassification(5)));
+        kernel.SetVoxelSetClassification([new AtmosVoxelAddress(Int3.Zero, 0)], new VoxelClassification(6));
 
-        Assert.That(AwakeChunks(kernel), Is.Empty);
+        Assert.That(kernel.TryGetChunk(Int3.Zero, out var chunk), Is.True);
+        Assert.Multiple(() =>
+        {
+            Assert.That(AwakeChunks(kernel), Is.Empty);
+            Assert.That(chunk.VoxelRoomMap[0], Is.EqualTo(6));
+        });
     }
 
     [Test]

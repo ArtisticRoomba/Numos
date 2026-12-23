@@ -1006,7 +1006,7 @@ internal sealed partial class AtmosKernel
 
                 var index = (ushort)(row + x);
                 int previous = chunk.VoxelRoomMap[index];
-                if (previous != roomId && !(VoxelClassification.IsAirRoom(previous) && airRoom))
+                if (ClassificationChangesTopology(previous, roomId, airRoom))
                 {
                     changed = true;
                     changedFaces |= GetChunkFaces(dimensions, x, y, z);
@@ -1017,10 +1017,7 @@ internal sealed partial class AtmosKernel
             }
         }
 
-        if (wholeChunk)
-            chunk.SetChunkClassification(classification);
-
-        FinishClassification(chunk, changed, changedFaces);
+        FinishClassification(chunk, classification, wholeChunk, changed, changedFaces);
         displaced?.Deposit(_config);
         return changed;
     }
@@ -1047,7 +1044,7 @@ internal sealed partial class AtmosKernel
         {
             ushort index = voxel.LocalVoxelIndex;
             int previous = chunk.VoxelRoomMap[index];
-            if (previous != roomId && !(VoxelClassification.IsAirRoom(previous) && airRoom))
+            if (ClassificationChangesTopology(previous, roomId, airRoom))
             {
                 changed = true;
                 var position = chunk.GetXyzInt3(index);
@@ -1058,18 +1055,28 @@ internal sealed partial class AtmosKernel
                 chunk.SetVoxelClassification(index, classification);
         }
 
-        if (wholeChunk)
-            chunk.SetChunkClassification(classification);
+        FinishClassification(chunk, classification, wholeChunk, changed, changedFaces);
+    }
 
-        FinishClassification(chunk, changed, changedFaces);
+    private static bool ClassificationChangesTopology(int previousRoomId, int roomId, bool airRoom)
+    {
+        return previousRoomId != roomId && !(VoxelClassification.IsAirRoom(previousRoomId) && airRoom);
     }
 
     /// <summary>
     ///     Builds the active topology of the chunk again after a classification edit. When a voxel changed between air,
     ///     solid and void, it also wakes the chunk and the sleeping neighbours across <paramref name="changedFaces" />.
     /// </summary>
-    private void FinishClassification(AtmosChunk chunk, bool changed, ChunkFaces changedFaces)
+    private void FinishClassification(
+        AtmosChunk chunk,
+        VoxelClassification classification,
+        bool wholeChunk,
+        bool changed,
+        ChunkFaces changedFaces)
     {
+        if (wholeChunk)
+            chunk.SetChunkClassification(classification);
+
         RebuildActiveTopology(chunk);
         if (changed)
         {
