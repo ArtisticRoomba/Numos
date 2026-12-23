@@ -2410,6 +2410,10 @@ var result = simulation.EditVoxelBox(
 and the solver pipeline by hand, and step through a replay file. It draws temperature, pressure, gas composition,
 velocity, density, schlieren, voxel classification, and permeability.
 
+When building frames with `Numos.SimDrawer`, set `SimulationFrameBuilder.GradientRangeSlice` to a slice axis and
+global voxel index to scale a schlieren image by that plane. If the plane has no positive finite gradient, the range
+uses all mapped chunks. An explicit range takes precedence.
+
 ```shell
 dotnet add package Numos.Viewer --prerelease
 ```

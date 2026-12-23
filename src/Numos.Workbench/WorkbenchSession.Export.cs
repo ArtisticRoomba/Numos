@@ -476,7 +476,14 @@ public sealed partial class WorkbenchSession
                     throw new ArgumentException($"The image would hold more than {MaximumRenderPixels} pixels. Lower the scale.");
                 }
 
-                var builder = new SimulationFrameBuilder(config, velocityReader: NumosToolDefaults.TryGetVelocity);
+                // A host can replace either field. Only the built-in pair uses the gradients of the frame.
+                bool useFrameGradient = range == null && options.SchlierenReference == null &&
+                                        Fields.Resolve("density") == _density &&
+                                        Fields.Resolve("densityGradient") == _densityGradient;
+                var builder = new SimulationFrameBuilder(config, velocityReader: NumosToolDefaults.TryGetVelocity)
+                {
+                    GradientRangeSlice = useFrameGradient ? (axis, index) : null
+                };
                 var fields = builder.GetRequiredSnapshotFields(visualizationId);
                 var requirements = builder.Visualizations.GetRequired(visualizationId).RequiredData;
                 bool needsNeighbors = (requirements & VisualizationDataRequirements.DensityGradient) != 0;
@@ -510,10 +517,11 @@ public sealed partial class WorkbenchSession
                     }
                 }
 
-                var effectiveRange = range ??
-                                     (needsNeighbors
-                                         ? GetGradientRange(box, options, simulation)
-                                         : GetAirRange(snapshots, box, dimensions, requirements, config));
+                var effectiveRange = range;
+                if (effectiveRange == null && !needsNeighbors)
+                    effectiveRange = GetAirRange(snapshots, box, dimensions, requirements, config);
+                else if (effectiveRange == null && !useFrameGradient)
+                    effectiveRange = GetGradientRange(box, options, simulation);
 
                 var frame = builder.BuildSimulation(
                     snapshots,
@@ -623,7 +631,7 @@ public sealed partial class WorkbenchSession
     /// </summary>
     /// <returns>
     ///     The range, or <see langword="null" /> when the slice has no gradient and no valid reference was given. The
-    ///     builder then draws a uniform picture.
+    ///     builder then uses the gradient range of the mapped chunks.
     /// </returns>
     private VisualizationRange? GetGradientRange(VoxelBox box, WorkbenchFieldOptions options, AtmosSimulationId? simulation)
     {

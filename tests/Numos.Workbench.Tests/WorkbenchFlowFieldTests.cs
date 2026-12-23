@@ -379,6 +379,60 @@ public sealed class WorkbenchFlowFieldTests
         });
     }
 
+    [TestCase(SliceAxis.X, -1)]
+    [TestCase(SliceAxis.Y, 1)]
+    [TestCase(SliceAxis.Z, 0)]
+    public void SchlierenSlice_MatchesTheExportedGradient(SliceAxis axis, int index)
+    {
+        using var session = new WorkbenchSession();
+        session.CreateProject(
+            new WorkbenchProjectOptions("Slice", 4, 3, 2, false, TickRate: 20),
+            config => config.GasRegistry.Add(new GasProperties { Name = "Gas", MolarMass = MolarMass }));
+        var simulation = session.ActiveSimulation!;
+        for (int cx = -1; cx <= 0; cx++)
+        {
+            var chunk = simulation.CreateAndRegisterChunk(new Int3(cx, 0, 0));
+            for (int z = 0; z < 2; z++)
+            for (int y = 0; y < 3; y++)
+            for (int x = 0; x < 4; x++)
+            {
+                int moles = cx == 0 && x == 3 && y == 2 && z == 1 ? 100 : 4 + cx + x + y * z;
+                simulation.AddGasToVoxel(chunk, x, y, z, 0, moles, 300f);
+            }
+        }
+
+        var box = session.GetSliceBox(axis, index);
+        float reference = FlowFieldMath.MaximumFinite(session.ReadBox(box, ["densityGradient"])[0]);
+        var automatic = session.RenderSlice(axis, index, "schlieren");
+        var fixedRange = session.RenderSlice(axis, index, "schlieren", new VisualizationRange(0f, reference));
+        Assert.That(automatic.RangeMaximum, Is.EqualTo(reference));
+        Assert.That(automatic.Rgba, Is.EqualTo(fixedRange.Rgba));
+    }
+
+    [Test]
+    public void UniformSlice_FallsBackToTheMappedChunks()
+    {
+        using var session = CreateRow();
+        SetMoles(session, 3, 5f);
+        var image = session.RenderSlice(SliceAxis.X, 0, "schlieren");
+        Assert.That(image.RangeMaximum, Is.EqualTo(2.5f * MolarMass).Within(1e-6f));
+    }
+
+    [Test]
+    public void SchlierenSlice_RespectsReplacedFields()
+    {
+        using var session = CreateRow();
+        session.Fields.Register(new WorkbenchField(
+            "density", "kg/m3", AtmosChunkSnapshotFields.Gases, static (in _, i) => i * 3f));
+        var density = session.RenderSlice(SliceAxis.Z, 0, "schlieren");
+        Assert.That(density.RangeMaximum, Is.EqualTo(3f));
+
+        session.Fields.Register(new WorkbenchField(
+            "densityGradient", "kg/m4", "density", static (in _, output) => output.Fill(7f)));
+        var gradient = session.RenderSlice(SliceAxis.Z, 0, "schlieren");
+        Assert.That(gradient.RangeMaximum, Is.EqualTo(7f));
+    }
+
     [Test]
     public void RenderSlice_SchlierenDrawsTheStepDarkAndHonorsAReference()
     {

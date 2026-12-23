@@ -92,6 +92,8 @@ public sealed partial class WorkbenchSession : IDisposable
     // _simulationNames is the selected branch's entry in _branchSimulationNames and is the same instance, so an edit
     // through one shows in the other. Each map holds only explicit names.
     private readonly Dictionary<int, Dictionary<AtmosSimulationId, string>> _branchSimulationNames = [];
+    private readonly WorkbenchField _density;
+    private readonly WorkbenchField _densityGradient;
     private Int3 _chunkDimensions;
     private bool _disposed;
     private Dictionary<AtmosSimulationId, string> _simulationNames = [];
@@ -106,6 +108,8 @@ public sealed partial class WorkbenchSession : IDisposable
         NumosToolDefaults.EnsureRegistered();
         Log = log ?? new WorkbenchLog();
         Fields.RegisterFlowFields(RequireConfig);
+        _density = Fields.Resolve("density");
+        _densityGradient = Fields.Resolve("densityGradient");
         Host = host ?? new WorkbenchHostInfo("Numos.Workbench", CoreSimBuildInfo.PackageVersion);
         string commit = CoreSimBuildInfo.GitCommit is { Length: > 0 } and not "unknown"
             ? CoreSimBuildInfo.GitCommitShort

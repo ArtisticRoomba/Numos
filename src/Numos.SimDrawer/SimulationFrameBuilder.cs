@@ -74,6 +74,13 @@ public sealed class SimulationFrameBuilder
     public VisualizationRegistry Visualizations { get; }
 
     /// <summary>
+    ///     Gets the global slice used to scale a density gradient image. The default uses all mapped chunks.
+    ///     If the slice has no positive finite gradient, the builder uses all mapped chunks.
+    ///     An explicit range takes precedence.
+    /// </summary>
+    public (SliceAxis Axis, int Index)? GradientRangeSlice { get; init; }
+
+    /// <summary>
     ///     Gets or sets how many chunks <see cref="BuildSimulation" /> maps at once. The default is the processor count.
     /// </summary>
     /// <remarks>
@@ -228,6 +235,14 @@ public sealed class SimulationFrameBuilder
             snapshotsByPosition = new Dictionary<Int3, AtmosChunkSnapshot>(snapshotList.Count);
             foreach (var snapshot in snapshotList)
                 snapshotsByPosition[snapshot.GridPosition] = snapshot;
+        }
+
+        if (rangeOverride == null && GradientRangeSlice is { } slice && flowFields != null &&
+            visualization.RangeSource == VisualizationRangeSource.DensityGradientFromZero)
+        {
+            float maximum = MaximumSliceGradient(snapshotList, flowFields, slice.Axis, slice.Index);
+            if (maximum > 0f)
+                rangeOverride = new VisualizationRange(0f, maximum);
         }
 
         var range = GetVisualizationRange(
@@ -733,6 +748,45 @@ public sealed class SimulationFrameBuilder
         return byY != 0 ? byY : left.ChunkPosition.X.CompareTo(right.ChunkPosition.X);
     }
 
+    private static float MaximumSliceGradient(
+        IEnumerable<AtmosChunkSnapshot> snapshots, FlowFieldSet fields, SliceAxis axis, int index)
+    {
+        float maximum = 0f;
+        foreach (var snapshot in snapshots)
+        {
+            if (!fields.TryGetGradient(snapshot.GridPosition, out float[] gradient))
+                continue;
+
+            int length = GetSliceAxisLength(snapshot.Dimensions, axis);
+            long local = index - (long)GetAxisComponent(snapshot.GridPosition, axis) * length;
+            if (local < 0 || local >= length)
+                continue;
+
+            var (width, height, strideU, strideV, origin) = SliceLayout(snapshot.Dimensions, axis, (int)local);
+            for (int v = 0; v < height; v++)
+            for (int u = 0; u < width; u++)
+            {
+                float value = gradient[origin + v * strideV + u * strideU];
+                if (float.IsFinite(value) && value > maximum)
+                    maximum = value;
+            }
+        }
+
+        return maximum;
+    }
+
+    private static (int Width, int Height, int StrideU, int StrideV, int Origin) SliceLayout(
+        Int3 dimensions, SliceAxis axis, int local)
+    {
+        int planeArea = dimensions.X * dimensions.Y;
+        return axis switch
+        {
+            SliceAxis.X => (dimensions.Z, dimensions.Y, planeArea, dimensions.X, local),
+            SliceAxis.Y => (dimensions.X, dimensions.Z, 1, planeArea, local * dimensions.X),
+            _ => (dimensions.X, dimensions.Y, 1, dimensions.X, local * planeArea)
+        };
+    }
+
     private static int FillChunkPlane(
         ChunkDrawData chunk,
         SliceAxis axis,
@@ -746,14 +800,8 @@ public sealed class SimulationFrameBuilder
         byte[] pixels)
     {
         var dimensions = chunk.Dimensions;
-        int planeArea = dimensions.X * dimensions.Y;
         int local = index - GetAxisComponent(chunk.ChunkPosition, axis) * GetSliceAxisLength(dimensions, axis);
-        (int extentU, int extentV, int strideU, int strideV, int origin) = axis switch
-        {
-            SliceAxis.X => (dimensions.Z, dimensions.Y, planeArea, dimensions.X, local),
-            SliceAxis.Y => (dimensions.X, dimensions.Z, 1, planeArea, local * dimensions.X),
-            _ => (dimensions.X, dimensions.Y, 1, dimensions.X, local * planeArea)
-        };
+        var (extentU, extentV, strideU, strideV, origin) = SliceLayout(dimensions, axis, local);
 
         ReadOnlySpan<VoxelDrawData> cells = chunk.Cells;
         int visible = 0;
