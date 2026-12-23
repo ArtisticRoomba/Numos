@@ -205,15 +205,24 @@ public sealed partial class SolverConfigurationArchiveTests
     [Test]
     public void Registry_KnowsGeneratedTypesAndRejectsConflicts()
     {
+        const string duplicateKey = "tests/duplicate";
         var types = new SolverConfigurationTypes();
+        var alternate = new SolverConfigurationTypes().Register<DuplicateB>();
+        IReadOnlyCollection<string> keys = types.Keys;
         Assert.Multiple(() =>
         {
+            Assert.That(keys, Does.Contain(duplicateKey));
+            Assert.That(keys, Is.EqualTo(keys.Order(StringComparer.Ordinal)));
+            Assert.That(new GasComponentTypes().Keys, Does.Not.Contain(duplicateKey));
             Assert.That(types.Contains(GasReactionConfig.ConfigurationKey), Is.True);
             Assert.That(types.Contains("tests/fire"), Is.True);
-            Assert.That(types.Contains("tests/duplicate"), Is.False);
+            Assert.That(types.Contains(duplicateKey), Is.False);
             Assert.That(() => types.Register<FireSettings>().Register<FireSettings>(), Throws.Nothing);
             Assert.That(() => types.Register<DuplicateA>().Register<DuplicateB>(), Throws.ArgumentException);
-            Assert.That(types.Contains("tests/duplicate"), Is.True);
+            Assert.That(types.TryGetMembers(duplicateKey, out var first), Is.True);
+            Assert.That(first, Is.SameAs(NumosState.StateMembers<DuplicateA>()));
+            Assert.That(alternate.TryGetMembers(duplicateKey, out var second), Is.True);
+            Assert.That(second, Is.SameAs(NumosState.StateMembers<DuplicateB>()));
         });
     }
 

@@ -23,26 +23,14 @@ public sealed class SolverConfigurationTypes
     // Only read from, never handed out, so it can stand in for "no host registrations" without anyone mutating it.
     internal static readonly SolverConfigurationTypes NoHostRegistrations = new();
 
-    private static readonly object DefaultsLock = new();
-    private static readonly Dictionary<string, Entry> Defaults = new(StringComparer.Ordinal);
     private static readonly Dictionary<Type, Func<IAtmosSolverConfiguration>> Factories = [];
 
-    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly StateTypeRegistrations<Entry> _registrations = new("Solver configuration");
 
     /// <summary>
     ///     Gets the registered keys, including every configuration registered by a generated module initializer.
     /// </summary>
-    public IReadOnlyCollection<string> Keys
-    {
-        get
-        {
-            var keys = new SortedSet<string>(_entries.Keys, StringComparer.Ordinal);
-            lock (DefaultsLock)
-                keys.UnionWith(Defaults.Keys);
-
-            return keys;
-        }
-    }
+    public IReadOnlyCollection<string> Keys => _registrations.Keys;
 
     /// <summary>
     ///     Registers <typeparamref name="T" /> with every registry, under its key.
@@ -80,16 +68,14 @@ public sealed class SolverConfigurationTypes
     private static void RegisterDefaultCore<T>(Func<IAtmosSolverConfiguration>? createDefault)
         where T : IAtmosSolverConfiguration, INumosState<T>
     {
+        string key = GetKey<T>();
         Entry entry = CreateEntry<T>();
-        lock (DefaultsLock)
+        lock (StateTypeRegistrations<Entry>.DefaultsLock)
         {
             if (createDefault is not null)
                 Factories[typeof(T)] = createDefault;
 
-            if (!Defaults.TryGetValue(entry.Key, out Entry? existing))
-                Defaults.Add(entry.Key, entry);
-            else if (existing.Type != typeof(T))
-                Defaults[entry.Key] = existing with { Conflict = typeof(T) };
+            StateTypeRegistrations<Entry>.RegisterDefaultLocked(key, typeof(T), entry);
         }
     }
 
@@ -105,24 +91,7 @@ public sealed class SolverConfigurationTypes
     /// <exception cref="ArgumentException">The key is already registered to a different type.</exception>
     public SolverConfigurationTypes Register<T>() where T : IAtmosSolverConfiguration, INumosState<T>
     {
-        Entry entry = CreateEntry<T>();
-        Entry? existing = _entries.GetValueOrDefault(entry.Key);
-        if (existing is null)
-        {
-            lock (DefaultsLock)
-            {
-                if (Defaults.TryGetValue(entry.Key, out Entry? fallback) && fallback.Conflict is null)
-                    existing = fallback;
-            }
-        }
-
-        if (existing is not null && existing.Type != typeof(T))
-        {
-            throw new ArgumentException(
-                $"Solver configuration key '{entry.Key}' is already registered to {existing.Type}, not {typeof(T)}.");
-        }
-
-        _entries[entry.Key] = entry;
+        _registrations.Register(GetKey<T>(), typeof(T), CreateEntry<T>());
         return this;
     }
 
@@ -133,7 +102,7 @@ public sealed class SolverConfigurationTypes
     /// <returns><see langword="true" /> when a load can read configurations saved under <paramref name="key" />.</returns>
     public bool Contains(string key)
     {
-        return Find(key) is not null;
+        return _registrations.Find(key) is not null;
     }
 
     /// <summary>
@@ -149,7 +118,7 @@ public sealed class SolverConfigurationTypes
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     public bool TryGetMembers(string key, [NotNullWhen(true)] out IReadOnlyList<AtmosStateMember>? members)
     {
-        members = Find(key)?.Members();
+        members = _registrations.Find(key)?.Entry.Members();
         return members is not null;
     }
 
@@ -168,12 +137,12 @@ public sealed class SolverConfigurationTypes
     public bool TryCreateDefault(string key, [NotNullWhen(true)] out IAtmosSolverConfiguration? configuration)
     {
         configuration = null;
-        if (Find(key) is not { } entry)
+        if (_registrations.Find(key) is not { } registration)
             return false;
 
         Func<IAtmosSolverConfiguration>? factory;
-        lock (DefaultsLock)
-            Factories.TryGetValue(entry.Type, out factory);
+        lock (StateTypeRegistrations<Entry>.DefaultsLock)
+            Factories.TryGetValue(registration.Type, out factory);
 
         configuration = factory?.Invoke();
         return configuration is not null;
@@ -191,13 +160,7 @@ public sealed class SolverConfigurationTypes
     /// <exception cref="InvalidOperationException">Two types claim <paramref name="key" /> and none is chosen.</exception>
     internal IAtmosSolverConfiguration Read(string key, ref StateReader reader, IGasRegistry gases)
     {
-        if (!_entries.TryGetValue(key, out Entry? entry))
-        {
-            lock (DefaultsLock)
-                Defaults.TryGetValue(key, out entry);
-        }
-
-        if (entry is null)
+        if (_registrations.Resolve(key) is not { } registration)
         {
             throw new NotSupportedException(
                 $"The file contains solver configuration '{key}', but no type is registered for that key. " +
@@ -206,14 +169,14 @@ public sealed class SolverConfigurationTypes
                 "<assembly name>.NumosModule.EnsureRegistered() before loading fixes the first case.");
         }
 
-        if (entry.Conflict is { } conflict)
+        if (registration.Conflict is { } conflict)
         {
             throw new InvalidOperationException(
-                $"Solver configuration key '{key}' is claimed by both {entry.Type} and {conflict}. Register the one " +
+                $"Solver configuration key '{key}' is claimed by both {registration.Type} and {conflict}. Register the one " +
                 "to load with NumosReplayReadOptions.SolverConfigurations.Register<T>().");
         }
 
-        IAtmosSolverConfiguration configuration = entry.Read(ref reader, gases);
+        IAtmosSolverConfiguration configuration = registration.Entry.Read(ref reader, gases);
         if (configuration.Key != key)
         {
             throw new InvalidDataException(
@@ -223,36 +186,21 @@ public sealed class SolverConfigurationTypes
         return configuration;
     }
 
-    /// <summary>
-    ///     Gets the entry that a load uses for <paramref name="key" />, or <see langword="null" /> when no type is
-    ///     registered or two types claim the key.
-    /// </summary>
-    private Entry? Find(string key)
+    private static string GetKey<T>() where T : IAtmosSolverConfiguration, INumosState<T>
     {
-        ArgumentNullException.ThrowIfNull(key);
-        if (_entries.TryGetValue(key, out Entry? entry))
-            return entry;
-
-        lock (DefaultsLock)
-            return Defaults.TryGetValue(key, out entry) && entry.Conflict is null ? entry : null;
+        return T.StateKey ?? throw new InvalidOperationException($"{typeof(T)} has no constant Key.");
     }
 
     private static Entry CreateEntry<T>() where T : IAtmosSolverConfiguration, INumosState<T>
     {
-        string key = T.StateKey ?? throw new InvalidOperationException($"{typeof(T)} has no constant Key.");
         return new Entry(
-            key,
-            typeof(T),
             static (ref StateReader reader, IGasRegistry gases) => T.ReadState(ref reader, gases),
             static () => T.StateMembers);
     }
 
     private delegate IAtmosSolverConfiguration ReadConfiguration(ref StateReader reader, IGasRegistry gases);
 
-    private sealed record Entry(
-        string Key,
-        Type Type,
+    private readonly record struct Entry(
         ReadConfiguration Read,
-        Func<IReadOnlyList<AtmosStateMember>> Members,
-        Type? Conflict = null);
+        Func<IReadOnlyList<AtmosStateMember>> Members);
 }

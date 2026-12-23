@@ -335,13 +335,22 @@ public sealed partial class GasComponentTests
     public void Types_KnowGeneratedComponentsAndRejectConflicts()
     {
         var types = new GasComponentTypes();
+        var alternate = new GasComponentTypes().Register<ClaimedB>();
+        IReadOnlyCollection<string> keys = types.Keys;
         Assert.Multiple(() =>
         {
+            Assert.That(keys, Does.Contain(ClaimedA.SharedKey));
+            Assert.That(keys, Is.EqualTo(keys.Order(StringComparer.Ordinal)));
+            Assert.That(new SolverConfigurationTypes().Keys, Does.Not.Contain(ClaimedA.SharedKey));
             Assert.That(types.Contains(Radiation.Key), Is.True);
             Assert.That(types.Contains(ClaimedA.SharedKey), Is.False);
             Assert.That(() => types.Register<Radiation>().Register<Radiation>(), Throws.Nothing);
             Assert.That(() => types.Register<ClaimedA>().Register<ClaimedB>(), Throws.ArgumentException);
             Assert.That(types.Contains(ClaimedA.SharedKey), Is.True);
+            Assert.That(types.TryCreateDefault(ClaimedA.SharedKey, out var first), Is.True);
+            Assert.That(first?.Value, Is.TypeOf<ClaimedA>());
+            Assert.That(alternate.TryCreateDefault(ClaimedA.SharedKey, out var second), Is.True);
+            Assert.That(second?.Value, Is.TypeOf<ClaimedB>());
         });
     }
 

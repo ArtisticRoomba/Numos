@@ -24,25 +24,12 @@ public sealed class GasComponentTypes
     // registry and nothing changes it.
     internal static readonly GasComponentTypes NoHostRegistrations = new();
 
-    private static readonly Lock DefaultsLock = new();
-    private static readonly Dictionary<string, Entry> Defaults = new(StringComparer.Ordinal);
-
-    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly StateTypeRegistrations<Entry> _registrations = new("Gas component");
 
     /// <summary>
     ///     Gets the registered keys. These include each component that a generated module initializer registers.
     /// </summary>
-    public IReadOnlyCollection<string> Keys
-    {
-        get
-        {
-            var keys = new SortedSet<string>(_entries.Keys, StringComparer.Ordinal);
-            lock (DefaultsLock)
-                keys.UnionWith(Defaults.Keys);
-
-            return keys;
-        }
-    }
+    public IReadOnlyCollection<string> Keys => _registrations.Keys;
 
     /// <summary>
     ///     Registers <typeparamref name="T" /> and its key with all registries.
@@ -53,14 +40,10 @@ public sealed class GasComponentTypes
     /// </remarks>
     public static void RegisterDefault<T>() where T : struct, IGasComponent<T>
     {
+        string key = GasComponentEntry<T>.KeyOf();
         Entry entry = CreateEntry<T>();
-        lock (DefaultsLock)
-        {
-            if (!Defaults.TryGetValue(entry.Key, out Entry? existing))
-                Defaults.Add(entry.Key, entry);
-            else if (existing.Type != typeof(T))
-                Defaults[entry.Key] = existing with { Conflict = typeof(T) };
-        }
+        lock (StateTypeRegistrations<Entry>.DefaultsLock)
+            StateTypeRegistrations<Entry>.RegisterDefaultLocked(key, typeof(T), entry);
     }
 
     /// <summary>
@@ -76,23 +59,7 @@ public sealed class GasComponentTypes
     /// <exception cref="ArgumentException">The key has a different registered type.</exception>
     public GasComponentTypes Register<T>() where T : struct, IGasComponent<T>
     {
-        Entry entry = CreateEntry<T>();
-        Entry? existing = _entries.GetValueOrDefault(entry.Key);
-        if (existing is null)
-        {
-            lock (DefaultsLock)
-            {
-                if (Defaults.TryGetValue(entry.Key, out Entry? fallback) && fallback.Conflict is null)
-                    existing = fallback;
-            }
-        }
-
-        if (existing is not null && existing.Type != typeof(T))
-        {
-            throw new ArgumentException($"Gas component key '{entry.Key}' is already registered to {existing.Type}, not {typeof(T)}.");
-        }
-
-        _entries[entry.Key] = entry;
+        _registrations.Register(GasComponentEntry<T>.KeyOf(), typeof(T), CreateEntry<T>());
         return this;
     }
 
@@ -104,7 +71,7 @@ public sealed class GasComponentTypes
     /// <returns><see langword="true" /> if a load can read components saved with <paramref name="key" />.</returns>
     public bool Contains(string key)
     {
-        return Find(key) is not null;
+        return _registrations.Find(key) is not null;
     }
 
     /// <summary>
@@ -120,7 +87,7 @@ public sealed class GasComponentTypes
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     public bool TryGetMembers(string key, [NotNullWhen(true)] out IReadOnlyList<AtmosStateMember>? members)
     {
-        members = Find(key)?.Members();
+        members = _registrations.Find(key)?.Entry.Members();
         return members is not null;
     }
 
@@ -140,7 +107,7 @@ public sealed class GasComponentTypes
     /// <exception cref="ArgumentNullException"><paramref name="key" /> is <see langword="null" />.</exception>
     public bool TryCreateDefault(string key, [NotNullWhen(true)] out GasComponentEntry? entry)
     {
-        entry = Find(key)?.CreateDefault();
+        entry = _registrations.Find(key)?.Entry.CreateDefault();
         return entry is not null;
     }
 
@@ -160,13 +127,7 @@ public sealed class GasComponentTypes
     /// </exception>
     internal GasComponentEntry Read(string key, ulong fingerprint, ref StateReader reader)
     {
-        if (!_entries.TryGetValue(key, out Entry? entry))
-        {
-            lock (DefaultsLock)
-                Defaults.TryGetValue(key, out entry);
-        }
-
-        if (entry is null)
+        if (_registrations.Resolve(key) is not { } registration)
         {
             throw new NotSupportedException(
                 $"The file contains gas component '{key}', but no type is registered for that key. " +
@@ -175,43 +136,27 @@ public sealed class GasComponentTypes
                 "<assembly name>.NumosModule.EnsureRegistered() before loading fixes the first case.");
         }
 
-        if (entry.Conflict is { } conflict)
+        if (registration.Conflict is { } conflict)
         {
             throw new InvalidOperationException(
-                $"Gas component key '{key}' is claimed by both {entry.Type} and {conflict}. Register the one to load " +
+                $"Gas component key '{key}' is claimed by both {registration.Type} and {conflict}. Register the one to load " +
                 "with NumosReplayReadOptions.GasComponents.Register<T>().");
         }
 
+        Entry entry = registration.Entry;
         if (entry.Fingerprint() != fingerprint)
         {
             throw new InvalidDataException(
-                $"Gas component '{key}' was saved with a different schema than {entry.Type} has now " +
+                $"Gas component '{key}' was saved with a different schema than {registration.Type} has now " +
                 $"(saved fingerprint {fingerprint:X16}, current {entry.Fingerprint():X16}).");
         }
 
         return entry.Read(ref reader);
     }
 
-    /// <summary>
-    ///     Gets the entry that a load uses for <paramref name="key" />, or <see langword="null" /> when no type is
-    ///     registered or two types claim the key.
-    /// </summary>
-    private Entry? Find(string key)
-    {
-        ArgumentNullException.ThrowIfNull(key);
-        if (_entries.TryGetValue(key, out Entry? entry))
-            return entry;
-
-        lock (DefaultsLock)
-            return Defaults.TryGetValue(key, out entry) && entry.Conflict is null ? entry : null;
-    }
-
     private static Entry CreateEntry<T>() where T : struct, IGasComponent<T>
     {
-        string key = GasComponentEntry<T>.KeyOf();
         return new Entry(
-            key,
-            typeof(T),
             static () => T.SchemaFingerprint,
             static (ref StateReader reader) => new GasComponentEntry<T>(T.ReadState(ref reader, null)),
             static () => T.StateMembers,
@@ -220,12 +165,9 @@ public sealed class GasComponentTypes
 
     private delegate GasComponentEntry ReadComponent(ref StateReader reader);
 
-    private sealed record Entry(
-        string Key,
-        Type Type,
+    private readonly record struct Entry(
         Func<ulong> Fingerprint,
         ReadComponent Read,
         Func<IReadOnlyList<AtmosStateMember>> Members,
-        Func<GasComponentEntry> CreateDefault,
-        Type? Conflict = null);
+        Func<GasComponentEntry> CreateDefault);
 }
