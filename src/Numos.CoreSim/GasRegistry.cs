@@ -124,35 +124,20 @@ public sealed class GasRegistry : IGasRegistry
     /// <inheritdoc />
     public int GasIdToIndex(string gasId)
     {
-        if (_idMap.TryGetValue(gasId, out int index))
-            return index;
-
-        throw new KeyNotFoundException($"No gas registered with id '{gasId}'.");
+        return GasRegistryNames.GetIndex(_idMap, gasId);
     }
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="gasName" /> is <see langword="null" />.</exception>
     public bool TryGetGasIndex(string gasName, out int gasIndex)
     {
-        ArgumentNullException.ThrowIfNull(gasName);
-        if (_idMap.TryGetValue(gasName, out gasIndex))
-            return true;
-
-        gasIndex = -1;
-        return false;
+        return GasRegistryNames.TryGetIndex(_idMap, gasName, out gasIndex);
     }
 
     /// <inheritdoc />
     public void ValidateGasRegistry()
     {
-        List<string> duplicates = _gases
-            .GroupBy(g => g.Name)
-            .Where(group => group.Count() > 1)
-            .Select(group => group.Key)
-            .ToList();
-
-        if (duplicates.Count > 0)
-            throw new InvalidOperationException($"Duplicate gas names found: {string.Join(", ", duplicates)}");
+        GasRegistryNames.Validate(_gases);
     }
 
     /// <inheritdoc />
@@ -390,35 +375,20 @@ public sealed class GasRegistrySnapshot : IGasRegistry
     /// <inheritdoc />
     public int GasIdToIndex(string gasId)
     {
-        if (_idMap.TryGetValue(gasId, out int index))
-            return index;
-
-        throw new KeyNotFoundException($"No gas registered with id '{gasId}'.");
+        return GasRegistryNames.GetIndex(_idMap, gasId);
     }
 
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="gasName" /> is <see langword="null" />.</exception>
     public bool TryGetGasIndex(string gasName, out int gasIndex)
     {
-        ArgumentNullException.ThrowIfNull(gasName);
-        if (_idMap.TryGetValue(gasName, out gasIndex))
-            return true;
-
-        gasIndex = -1;
-        return false;
+        return GasRegistryNames.TryGetIndex(_idMap, gasName, out gasIndex);
     }
 
     /// <inheritdoc />
     public void ValidateGasRegistry()
     {
-        List<string> duplicates = _gases
-            .GroupBy(g => g.Name)
-            .Where(group => group.Count() > 1)
-            .Select(group => group.Key)
-            .ToList();
-
-        if (duplicates.Count > 0)
-            throw new InvalidOperationException($"Duplicate gas names found: {string.Join(", ", duplicates)}");
+        GasRegistryNames.Validate(_gases);
     }
 
     /// <inheritdoc />
@@ -447,6 +417,39 @@ public sealed class GasRegistrySnapshot : IGasRegistry
     IEnumerator IEnumerable.GetEnumerator()
     {
         return GetEnumerator();
+    }
+}
+
+internal static class GasRegistryNames
+{
+    internal static int GetIndex(Dictionary<string, int> idMap, string gasId)
+    {
+        if (idMap.TryGetValue(gasId, out int index))
+            return index;
+
+        throw new KeyNotFoundException($"No gas registered with id '{gasId}'.");
+    }
+
+    internal static bool TryGetIndex(Dictionary<string, int> idMap, string gasName, out int gasIndex)
+    {
+        ArgumentNullException.ThrowIfNull(gasName);
+        if (idMap.TryGetValue(gasName, out gasIndex))
+            return true;
+
+        gasIndex = -1;
+        return false;
+    }
+
+    internal static void Validate(IEnumerable<GasProperties> gases)
+    {
+        List<string> duplicates = gases
+            .GroupBy(g => g.Name)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToList();
+
+        if (duplicates.Count > 0)
+            throw new InvalidOperationException($"Duplicate gas names found: {string.Join(", ", duplicates)}");
     }
 }
 
