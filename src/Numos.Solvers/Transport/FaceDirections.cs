@@ -35,4 +35,9 @@ internal static class FaceDirections
     ///     &lt; +1 (+X) &lt; +W (+Y) &lt; +W*H (+Z). A diffusion gather adds its sources in this order.
     /// </remarks>
     internal static ReadOnlySpan<int> AscendingSourceSlots => [4, 2, 0, SelfSourceSlot, 1, 3, 5];
+
+    internal static Int3 WrapIntoNeighbor(Int3 position, Int3 dimensions)
+    {
+        return (position + dimensions) % dimensions;
+    }
 }

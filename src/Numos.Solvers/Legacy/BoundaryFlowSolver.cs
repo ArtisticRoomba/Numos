@@ -245,7 +245,7 @@ internal sealed partial class BoundaryFlowSolver : IAtmosWorldSolver
 
                 AtmosSolverChunk neighborView = neighbor.Solver;
                 Int3 neighborDimensions = neighbor.Dimensions;
-                Int3 neighborPosition = (targetPosition + neighborDimensions) % neighborDimensions;
+                Int3 neighborPosition = FaceDirections.WrapIntoNeighbor(targetPosition, neighborDimensions);
                 ushort neighborIndex = (ushort)neighbor.GetIndexUnsafe(neighborPosition);
                 int neighborRoom = neighborView.Classification[neighborIndex];
                 if (neighborRoom == VoxelClassification.RoomSolid)

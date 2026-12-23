@@ -253,7 +253,7 @@ internal sealed partial class VacuumCleanupSolver : IAtmosWorldSolver
                 continue;
 
             Int3 otherDimensions = other.Dimensions;
-            int otherIndex = IndexOf((neighbor + otherDimensions) % otherDimensions, otherDimensions);
+            int otherIndex = IndexOf(FaceDirections.WrapIntoNeighbor(neighbor, otherDimensions), otherDimensions);
             if (TransportChunk.IsAirRoom(other.Classification[otherIndex]) &&
                 other.Pressure[otherIndex] >= threshold &&
                 ((!restricted && !other.HasRestrictedFaces) ||

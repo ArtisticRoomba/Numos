@@ -727,7 +727,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
                 // this call makes the percent array.
                 FlatArray<Scalar> neighborPercents = neighbor.Get(ReactionIgnition.Fields.Percent);
                 Int3 neighborDimensions = neighborPercents.Dimensions;
-                int wrappedIndex = neighborPercents.GetIndexUnsafe((neighborPosition + neighborDimensions) % neighborDimensions);
+                int wrappedIndex = neighborPercents.GetIndexUnsafe(FaceDirections.WrapIntoNeighbor(neighborPosition, neighborDimensions));
                 if (!(neighborPercents[wrappedIndex] >= 1f))
                     continue;
 

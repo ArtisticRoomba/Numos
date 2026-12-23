@@ -160,7 +160,7 @@ internal sealed partial class ThermalBoundarySolver : IAtmosWorldSolver
         if (!neighbor.Exists || targetPosition.IsWithin(default, source.Dimensions))
             return;
 
-        var neighborLocalPosition = (targetPosition + neighbor.Dimensions) % neighbor.Dimensions;
+        var neighborLocalPosition = FaceDirections.WrapIntoNeighbor(targetPosition, neighbor.Dimensions);
         ushort neighborIndex = neighbor.GetIndex(neighborLocalPosition);
         int neighborRoom = neighbor.Rooms[neighborIndex];
         if (neighborRoom == VoxelClassification.RoomSolid ||
