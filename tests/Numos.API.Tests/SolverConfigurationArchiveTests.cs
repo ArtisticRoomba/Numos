@@ -90,6 +90,46 @@ public sealed partial class SolverConfigurationArchiveTests
     }
 
     [Test]
+    public void NestedCodec_SeesHostRegistriesInCheckpointAndRecordedConfiguration()
+    {
+        var config = new AtmosConfig { GasRegistry = [Air], SolverConfigurations = [new RegistrySettings { Rate = 1 }] };
+        using var world = new AtmosWorld(config);
+        var timeline = new AtmosWorldReplayTimeline(world, 0.05);
+        config.SolverConfigurations.Clear();
+        config.SolverConfigurations.Add(new RegistrySettings { Rate = 2 });
+        world.SetAtmosConfig(config);
+        var archive = timeline.CaptureReplay();
+
+        var options = new NumosReplayReadOptions();
+        options.SolverConfigurations.Register<DuplicateA>();
+        options.GasComponents.Register<GasComponentTests.ClaimedA>();
+        var restored = RoundTrip(archive, options);
+        var edit = (SetAtmosWorldConfigOperation)restored.Recording.Operations.Single().Operation;
+        Assert.That(restored.InitialCheckpoint.Config.SolverConfigurations.Single(), Is.EqualTo(new RegistrySettings { Rate = 1 }));
+        Assert.That(edit.Config.SolverConfigurations.Single(), Is.EqualTo(new RegistrySettings { Rate = 2 }));
+    }
+
+    [Test]
+    public void Configurations_RejectUnorderedKeysInCheckpointAndRecording([Values(1, 2)] int occurrence)
+    {
+        var config = new AtmosConfig
+        {
+            GasRegistry = [Air],
+            SolverConfigurations = [new Defaulted(), new FireSettings(600f, Mode.Flame, [])]
+        };
+        using var world = new AtmosWorld(config);
+        var timeline = new AtmosWorldReplayTimeline(world, 0.05);
+        config.VoxelVolume = 2f;
+        world.SetAtmosConfig(config);
+
+        // The second key must sort after tests/defaulted.
+        var bytes = Replace(Serialize(timeline.CaptureReplay()), "tests/fire"u8.ToArray(), "tests/aire"u8.ToArray(), occurrence);
+        Assert.That(
+            () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(bytes)),
+            Throws.TypeOf<InvalidDataException>().With.Message.Contains("ascending ordinal key order"));
+    }
+
+    [Test]
     public void HostConfiguration_RoundTripsWithoutRegistration()
     {
         AtmosWorldReplayArchive archive = RecordWorld(new FireSettings(600f, Mode.Smoulder, ["a", "b"]));
@@ -264,6 +304,34 @@ public sealed partial class SolverConfigurationArchiveTests
     {
         Flame,
         Smoulder,
+    }
+
+    public sealed partial record RegistrySettings : IAtmosSolverConfiguration
+    {
+        [NumosSerialize(Codec = typeof(RegistryCodec))]
+        public int Rate { get; init; }
+
+        public string Key => "tests/registry-settings";
+
+        // A generated snapshot can also run the codec. This test exercises only archive reads.
+        public IAtmosSolverConfiguration CreateSnapshot(IGasRegistry gasRegistry) => this;
+    }
+
+    public readonly struct RegistryCodec : IStateCodec<int>
+    {
+        public static void Write<TSink>(ref TSink sink, int value) where TSink : struct, IStateSink => sink.WriteInt32(value);
+
+        public static bool StateEquals(int left, int right) => left == right;
+
+        public static int Compare(int left, int right) => left.CompareTo(right);
+
+        public static int Read(ref StateReader reader, IGasRegistry? gases)
+        {
+            // Both keys have conflicting defaults. Only the host registries can resolve them.
+            Assert.That(reader.SolverConfigurations?.Contains("tests/duplicate"), Is.True);
+            Assert.That(reader.GasComponents?.Contains(GasComponentTests.ClaimedA.SharedKey), Is.True);
+            return reader.ReadInt32();
+        }
     }
 
     public sealed partial class FireSettings(float ignitionTemperature, Mode mode, IEnumerable<string> fuels)

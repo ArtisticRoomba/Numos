@@ -35,6 +35,21 @@ public sealed class ConfigStateFieldTests
     }
 
     [Test]
+    public void RecordedConfig_RejectsAnExcessiveSolverConfigurationCount()
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        AtmosReplayCodec.WriteAtmosConfigSnapshot(writer, new AtmosConfig().CreateSnapshot());
+        stream.Seek(-sizeof(int), SeekOrigin.End);
+        writer.Write(1_000_001);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        Assert.That(
+            () => AtmosReplayCodec.ReadAtmosConfigSnapshot(reader, 1024),
+            Throws.TypeOf<InvalidDataException>().With.Message.Contains("solver configuration count"));
+    }
+
+    [Test]
     public void EveryGasFieldIsState()
     {
         // GasProperties has no [NumosIgnore] members, so an unmarked public field would only be a warning. This test pins it.

@@ -67,12 +67,7 @@ internal static partial class AtmosWorldReplayCodec
         AtmosWorldCheckpoint checkpoint;
         try
         {
-            var state = new StateReader(payload.AsSpan(0, length), maxStringBytes)
-            {
-                SolverConfigurations = (reader as ReplayReader)?.SolverConfigurations,
-                GasComponents = (reader as ReplayReader)?.GasComponents
-            };
-
+            var state = ReplayReader.CreateStateReader(reader, payload.AsSpan(0, length), maxStringBytes);
             checkpoint = NumosState.Read<AtmosWorldCheckpoint>(ref state);
         }
         finally

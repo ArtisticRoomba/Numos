@@ -1,4 +1,5 @@
 using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 
 namespace Numos.CoreSim.Replay;
 
@@ -27,4 +28,14 @@ internal sealed class ReplayReader(
     ///     Gets the registry that maps saved gas component keys to their types.
     /// </summary>
     public GasComponentTypes GasComponents { get; } = gasComponents;
+
+    internal static StateReader CreateStateReader(BinaryReader reader, ReadOnlySpan<byte> payload, int maxStringBytes)
+    {
+        var replay = reader as ReplayReader;
+        return new StateReader(payload, maxStringBytes)
+        {
+            SolverConfigurations = replay?.SolverConfigurations,
+            GasComponents = replay?.GasComponents
+        };
+    }
 }

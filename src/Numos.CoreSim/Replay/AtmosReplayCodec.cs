@@ -70,14 +70,10 @@ internal static partial class AtmosReplayCodec
     {
         // Read into a mutable AtmosConfig so the snapshot constructor normalizes it, exactly as for a live config.
         byte[] fieldBytes = ReadPayload(reader, ReadCount(reader, int.MaxValue, "configuration byte"));
-        var fields = new StateReader(fieldBytes, maxStringBytes)
-        {
-            GasComponents = (reader as ReplayReader)?.GasComponents,
-        };
-
+        var fields = ReplayReader.CreateStateReader(reader, fieldBytes, maxStringBytes);
         var config = NumosState.Read<AtmosConfig>(ref fields);
 
-        var types = (reader as ReplayReader)?.SolverConfigurations ?? SolverConfigurationTypes.NoHostRegistrations;
+        var types = fields.SolverConfigurations ?? SolverConfigurationTypes.NoHostRegistrations;
         int configurationCount = ReadCount(reader, 1_000_000, "solver configuration");
         string? previousKey = null;
         for (int index = 0; index < configurationCount; index++)
@@ -86,7 +82,7 @@ internal static partial class AtmosReplayCodec
             RequireAscendingKey(previousKey, key, "Solver configurations");
             previousKey = key;
             byte[] payload = ReadPayload(reader, ReadCount(reader, int.MaxValue, "solver configuration byte"));
-            var state = new StateReader(payload, maxStringBytes);
+            var state = ReplayReader.CreateStateReader(reader, payload, maxStringBytes);
             var configuration = types.Read(key, ref state, config.GasRegistry);
             if (!state.IsAtEnd)
                 throw new InvalidDataException($"Solver configuration '{key}' has trailing data.");
