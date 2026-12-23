@@ -166,17 +166,10 @@ public sealed partial class AtmosWorld
             {
                 ulong hash = StateEditBaseline.HashHostEditable(slot.Instance);
                 if (slot.HasBaseline)
-                {
                     StateEditBaseline.CheckBulk(slot.Instance, slot.BulkHashes, $"simulation component '{slot.Key}'");
-                    if (hash == slot.StateHash)
-                        continue;
-                }
 
-                if (!hasSink)
-                {
-                    sink = new StateBinarySink();
-                    hasSink = true;
-                }
+                if (!StateEditBaseline.PrepareCapture(hash, slot.HasBaseline ? slot.StateHash : null, ref sink, ref hasSink))
+                    continue;
 
                 slot.StateHash = hash;
                 slot.HasBaseline = true;

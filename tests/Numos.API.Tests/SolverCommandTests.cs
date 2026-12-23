@@ -86,6 +86,31 @@ public sealed partial class SolverCommandTests
     }
 
     [Test]
+    public void CommandBoundary_RecordsSolverEditThenNewComponentOnce()
+    {
+        using var world = CreateWorld(out var fire, out var simulation, out var chunk);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        simulation.GetComponent<PipeNetwork>().Nodes.Add(7);
+        fire.Threshold = 500f;
+        fire.Ignite(simulation.GetCellRef(chunk, 0), 1f, 400f);
+        var recording = world.StopRecording();
+        var head = world.ComputeStateHash();
+
+        Assert.That(
+            recording.Operations.Select(static op => op.Code),
+            Is.EqualTo(new[]
+            {
+                AtmosWorldOperationCode.SetSolverState,
+                AtmosWorldOperationCode.SetSimulationComponentState,
+                AtmosWorldOperationCode.InvokeSolverCommand
+            }));
+        world.ReplayTo(start, recording);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(head));
+        Assert.That(simulation.GetComponent<PipeNetwork>().Nodes, Is.EqualTo(new[] { 7 }));
+    }
+
+    [Test]
     public void CommandThatThrowsBeforeAnyChange_IsRecordedAsThrown()
     {
         using var world = CreateWorld(out var fire, out var simulation, out var chunk);

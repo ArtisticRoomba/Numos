@@ -15,6 +15,22 @@ namespace Numos.API;
 /// </remarks>
 internal static class StateEditBaseline
 {
+    // A new component has no baseline, so the first boundary records it even with default values.
+    // All edits at this boundary share one sink. An unchanged world needs none.
+    internal static bool PrepareCapture(ulong hash, ulong? baseline, ref StateBinarySink sink, ref bool hasSink)
+    {
+        if (hash == baseline)
+            return false;
+
+        if (!hasSink)
+        {
+            sink = new StateBinarySink();
+            hasSink = true;
+        }
+
+        return true;
+    }
+
     /// <summary>
     ///     Hashes the members the boundary compares, without buffering them.
     /// </summary>

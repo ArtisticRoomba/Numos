@@ -782,14 +782,8 @@ public sealed partial class AtmosWorld
         {
             ulong hash = registration.ComputeStateHash();
             StateEditBaseline.CheckBulk(registration.State!, registration.BulkHashes, $"world solver '{registration.Name}'");
-            if (hash == registration.StateHash)
+            if (!StateEditBaseline.PrepareCapture(hash, registration.StateHash, ref sink, ref hasSink))
                 continue;
-
-            if (!hasSink)
-            {
-                sink = new StateBinarySink();
-                hasSink = true;
-            }
 
             registration.StateHash = hash;
             RecordWorldOperation(new SetAtmosWorldSolverStateOperation(registration.Name, registration.CaptureState(ref sink)));
