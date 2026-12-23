@@ -52,11 +52,20 @@ public static class AtmosConfigEditor
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(member);
         const string owner = "atmosphere configuration";
-        var descriptor = WorkbenchSession.FindMember(NumosState.StateMembers<AtmosConfig>(), member, owner);
-        var withValue = RequireWithValue(descriptor, owner);
-        object? parsed = WorkbenchSession.ParseValue(descriptor, value);
-        AtmosConfigSettings.CopyAtmosScalars((AtmosConfig)withValue(config, parsed), config);
+        var descriptor = WorkbenchSession.FindEditableMember(NumosState.StateMembers<AtmosConfig>(), member, owner, copy: true);
+        WriteAtmosConfigMember(config, WorkbenchSession.ParseValue(descriptor, value));
         return WorkbenchStateValues.Read(descriptor, config);
+    }
+
+    internal static void ApplyAtmosConfigMember(AtmosConfig config, ParsedStateValue parsed)
+    {
+        RequireMemberOwner(NumosState.StateMembers<AtmosConfig>(), parsed.Descriptor);
+        WriteAtmosConfigMember(config, parsed);
+    }
+
+    private static void WriteAtmosConfigMember(AtmosConfig config, ParsedStateValue parsed)
+    {
+        AtmosConfigSettings.CopyAtmosScalars((AtmosConfig)parsed.Descriptor.WithValue!(config, parsed.Value), config);
     }
 
     /// <summary>
@@ -125,27 +134,43 @@ public static class AtmosConfigEditor
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(member);
-        if (!ConfigurationTypes.TryGetMembers(key, out var descriptors))
-            throw new KeyNotFoundException($"No solver configuration type is registered under '{key}'.");
-
+        var descriptors = GetSolverConfigurationMembers(key);
         string owner = $"solver configuration '{key}'";
-        var descriptor = WorkbenchSession.FindMember(descriptors, member, owner);
-        var withValue = RequireWithValue(descriptor, owner);
-        object? parsed = WorkbenchSession.ParseValue(descriptor, value);
+        var descriptor = WorkbenchSession.FindEditableMember(descriptors, member, owner, copy: true);
+        var changed = WriteSolverConfigurationMember(config, key, WorkbenchSession.ParseValue(descriptor, value));
+        return WorkbenchStateValues.Read(descriptor, changed);
+    }
+
+    internal static void ApplySolverConfigurationMember(AtmosConfig config, string key, ParsedStateValue parsed)
+    {
+        RequireMemberOwner(GetSolverConfigurationMembers(key), parsed.Descriptor);
+        WriteSolverConfigurationMember(config, key, parsed);
+    }
+
+    private static IReadOnlyList<AtmosStateMember> GetSolverConfigurationMembers(string key)
+    {
+        return ConfigurationTypes.TryGetMembers(key, out var descriptors)
+            ? descriptors
+            : throw new KeyNotFoundException($"No solver configuration type is registered under '{key}'.");
+    }
+
+    private static IAtmosSolverConfiguration WriteSolverConfigurationMember(
+        AtmosConfig config, string key, ParsedStateValue parsed)
+    {
         IAtmosSolverConfiguration current = FindSolverConfiguration(config, key) ??
                                             (ConfigurationTypes.TryCreateDefault(key, out var created)
                                                 ? created
                                                 : throw new InvalidOperationException(
                                                     $"The configuration holds no '{key}' entry and its type has no default value."));
 
-        var changed = (IAtmosSolverConfiguration)withValue(current, parsed);
+        var changed = (IAtmosSolverConfiguration)parsed.Descriptor.WithValue!(current, parsed.Value);
         int index = config.SolverConfigurations.FindIndex(entry => entry.Key == key);
         if (index >= 0)
             config.SolverConfigurations[index] = changed;
         else
             config.SolverConfigurations.Add(changed);
 
-        return WorkbenchStateValues.Read(descriptor, changed);
+        return changed;
     }
 
     /// <summary>
@@ -360,17 +385,31 @@ public static class AtmosConfigEditor
         ArgumentNullException.ThrowIfNull(config);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentException.ThrowIfNullOrWhiteSpace(member);
-        string gas = RequireGas(config, gasId);
-        var entry = FindGasComponent(config, gasId, key) ??
-                    throw new KeyNotFoundException($"{gas} holds no gas component '{key}'.");
-
+        var entry = GetGasComponent(config, gasId, key);
         string owner = $"gas component '{key}'";
-        var descriptor = WorkbenchSession.FindMember(entry.Members, member, owner);
-        RequireWithValue(descriptor, owner);
-        object? parsed = WorkbenchSession.ParseValue(descriptor, value);
-        var changed = entry.With(descriptor, parsed);
-        config.GasRegistry.SetComponent(gasId, changed);
+        var descriptor = WorkbenchSession.FindEditableMember(entry.Members, member, owner, copy: true);
+        var changed = WriteGasComponentMember(config, gasId, entry, WorkbenchSession.ParseValue(descriptor, value));
         return WorkbenchStateValues.Read(descriptor, changed.Value);
+    }
+
+    internal static void ApplyGasComponentMember(AtmosConfig config, int gasId, string key, ParsedStateValue parsed)
+    {
+        WriteGasComponentMember(config, gasId, GetGasComponent(config, gasId, key), parsed);
+    }
+
+    private static GasComponentEntry GetGasComponent(AtmosConfig config, int gasId, string key)
+    {
+        string gas = RequireGas(config, gasId);
+        return FindGasComponent(config, gasId, key) ??
+               throw new KeyNotFoundException($"{gas} holds no gas component '{key}'.");
+    }
+
+    private static GasComponentEntry WriteGasComponentMember(
+        AtmosConfig config, int gasId, GasComponentEntry entry, ParsedStateValue parsed)
+    {
+        var changed = entry.With(parsed.Descriptor, parsed.Value);
+        config.GasRegistry.SetComponent(gasId, changed);
+        return changed;
     }
 
     /// <summary>
@@ -454,10 +493,10 @@ public static class AtmosConfigEditor
         return config.GasRegistry[gasId].Name;
     }
 
-    private static Func<object, object?, object> RequireWithValue(AtmosStateMember descriptor, string owner)
+    private static void RequireMemberOwner(IReadOnlyList<AtmosStateMember> descriptors, AtmosStateMember descriptor)
     {
-        return descriptor.WithValue ??
-               throw new InvalidOperationException($"'{descriptor.Name}' of the {owner} is read-only to tools.");
+        if (!descriptors.Contains(descriptor))
+            throw new ArgumentException($"'{descriptor.Name}' does not belong to the configuration type.", nameof(descriptor));
     }
 
     /// <summary>

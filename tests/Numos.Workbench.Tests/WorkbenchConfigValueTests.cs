@@ -2,6 +2,7 @@ using System.Globalization;
 using Numos.API;
 using Numos.CoreSim;
 using Numos.CoreSim.State;
+using Numos.CoreSim.State.Advanced;
 
 namespace Numos.Workbench.Tests;
 
@@ -401,6 +402,33 @@ public sealed partial class WorkbenchConfigValueTests
             Assert.That(session.Config.GlobalTemperature, Is.EqualTo(temperature));
             Assert.That(session.World!.Config.GlobalTemperature, Is.EqualTo(temperature));
             Assert.That(session.Config.SolverConfigurations.Any(entry => entry.Key == FireKey), Is.False);
+        });
+    }
+
+    [Test]
+    public void ApplyConfigEdits_RejectsAParsedValueFromAnotherOwnerAndRollsBack()
+    {
+        using var session = CreateSession();
+        float temperature = session.Config!.GlobalTemperature;
+        int operations = session.Timeline!.Operations.Count;
+        var descriptor = NumosState.StateMembers<AtmosConfig>()
+            .Single(static member => member.Name == nameof(AtmosConfig.GlobalTemperature));
+        Assert.That(WorkbenchStateValues.CheckValue(descriptor, "250", out var parsed, out _),
+            Is.EqualTo(WorkbenchValueError.None));
+
+        Assert.Throws<ArgumentException>(() => session.ApplyConfigEdits(
+        [
+            WorkbenchConfigEdit.SetAtmosConfigMember(parsed),
+            WorkbenchConfigEdit.AddGasComponent(1, GlowKey),
+            WorkbenchConfigEdit.SetGasComponentMember(1, GlowKey, parsed)
+        ]));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(session.Config.GlobalTemperature, Is.EqualTo(temperature));
+            Assert.That(session.Config.GasRegistry.TryGetComponent(1, out Glow _), Is.False);
+            Assert.That(session.World!.Config.GlobalTemperature, Is.EqualTo(temperature));
+            Assert.That(session.Timeline.Operations, Has.Count.EqualTo(operations));
         });
     }
 

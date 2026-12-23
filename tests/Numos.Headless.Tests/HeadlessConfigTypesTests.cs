@@ -22,6 +22,9 @@ public sealed partial class HeadlessSparkConfig : IAtmosSolverConfiguration
     public bool Enabled { get; init; } = true;
 
     [NumosSerialize]
+    public int? Limit { get; init; } = 5;
+
+    [NumosSerialize]
     public IReadOnlyList<int> Fuels { get; init; } = [];
 
     public string Key => ConfigurationKey;
@@ -166,6 +169,37 @@ public sealed class HeadlessConfigTypesTests
                 run.Result("config").GetProperty("config").GetProperty("members").GetProperty("GlobalTemperature")
                     .GetSingle(),
                 Is.Not.EqualTo(200f));
+        });
+    }
+
+    [Test]
+    public async Task UpdateConfig_ValidatesTheMemberBeforeItsJsonValue()
+    {
+        static string Edit(string id, string name, string value)
+        {
+            return Request(id, "updateConfig", $"\"solverConfig\":{{\"{Spark}\":{{\"{name}\":{value}}}}}");
+        }
+
+        var run = await RunAsync(
+            CreateProject("create", 2, 1, 1),
+            Edit("unknown", "Unknown", "{}"),
+            Edit("readOnly", "Fuels", "{}"),
+            Edit("badJson", "Rate", "{}"),
+            Edit("infinite", "Rate", "\"Infinity\""),
+            Edit("nullable", "Limit", "null"),
+            Edit("required", "Rate", "null"),
+            Request("config", "getConfig"));
+
+        var config = run.Result("config").GetProperty("config").GetProperty("solverConfig").GetProperty(Spark);
+        Assert.Multiple(() =>
+        {
+            Assert.That(run.ErrorCode("unknown"), Is.EqualTo("memberNotFound"));
+            Assert.That(run.ErrorCode("readOnly"), Is.EqualTo("memberReadOnly"));
+            Assert.That(run.ErrorCode("badJson"), Is.EqualTo("invalidRequest"));
+            Assert.That(run.ErrorCode("infinite"), Is.EqualTo("invalidValue"));
+            Assert.That(run.ErrorCode("required"), Is.EqualTo("invalidValue"));
+            Assert.That(config.GetProperty("Limit").ValueKind, Is.EqualTo(JsonValueKind.Null));
+            Assert.That(config.GetProperty("Rate").GetSingle(), Is.EqualTo(2f));
         });
     }
 

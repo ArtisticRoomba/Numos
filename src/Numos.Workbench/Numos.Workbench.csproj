@@ -28,6 +28,8 @@
         <PackageReference Include="YamlDotNet"/>
         <EmbeddedResource Include="default-gases.yaml"/>
         <Compile Include="..\Numos.Serialization.FileSystem\AtomicFile.cs" Link="AtomicFile.cs"/>
+        <InternalsVisibleTo Include="Numos.Headless"/>
+        <InternalsVisibleTo Include="Numos.Viewer"/>
         <InternalsVisibleTo Include="Numos.Workbench.Tests"/>
     </ItemGroup>
 

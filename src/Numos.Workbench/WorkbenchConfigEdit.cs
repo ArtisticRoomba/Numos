@@ -38,6 +38,13 @@ public sealed class WorkbenchConfigEdit
             config => AtmosConfigEditor.SetAtmosConfigMember(config, member, value));
     }
 
+    internal static WorkbenchConfigEdit SetAtmosConfigMember(ParsedStateValue value)
+    {
+        return new WorkbenchConfigEdit(
+            $"set {value.Descriptor.Name}",
+            config => AtmosConfigEditor.ApplyAtmosConfigMember(config, value));
+    }
+
     /// <summary>
     ///     Makes an edit that runs <see cref="AtmosConfigEditor.SetSolverConfigurationMember" />.
     /// </summary>
@@ -51,6 +58,13 @@ public sealed class WorkbenchConfigEdit
         return new WorkbenchConfigEdit(
             $"set {member} of {key}",
             config => AtmosConfigEditor.SetSolverConfigurationMember(config, key, member, value));
+    }
+
+    internal static WorkbenchConfigEdit SetSolverConfigurationMember(string key, ParsedStateValue value)
+    {
+        return new WorkbenchConfigEdit(
+            $"set {value.Descriptor.Name} of {key}",
+            config => AtmosConfigEditor.ApplySolverConfigurationMember(config, key, value));
     }
 
     /// <summary>
@@ -80,6 +94,13 @@ public sealed class WorkbenchConfigEdit
         return new WorkbenchConfigEdit(
             $"set {member} of {key} on gas {gasId}",
             config => AtmosConfigEditor.SetGasComponentMember(config, gasId, key, member, value));
+    }
+
+    internal static WorkbenchConfigEdit SetGasComponentMember(int gasId, string key, ParsedStateValue value)
+    {
+        return new WorkbenchConfigEdit(
+            $"set {value.Descriptor.Name} of {key} on gas {gasId}",
+            config => AtmosConfigEditor.ApplyGasComponentMember(config, gasId, key, value));
     }
 
     /// <summary>

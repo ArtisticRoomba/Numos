@@ -68,8 +68,8 @@ internal sealed partial class HeadlessOperations
             string owner = $"gas component '{key}' of gas '{gas}'";
             foreach ((string member, var value) in RequireObject(values, owner))
             {
-                CheckValue(entry.Members, member, value, owner, out string? text, out _);
-                edits.Add(WorkbenchConfigEdit.SetGasComponentMember(gasId, key, member, text));
+                var parsed = CheckValue(entry.Members, member, value, owner);
+                edits.Add(WorkbenchConfigEdit.SetGasComponentMember(gasId, key, parsed));
             }
         }
 
@@ -135,8 +135,8 @@ internal sealed partial class HeadlessOperations
             var members = NumosState.StateMembers<AtmosConfig>();
             foreach ((string member, var value) in config)
             {
-                CheckValue(members, member, value, "atmosphere configuration", out string? text, out _);
-                edits.Add(WorkbenchConfigEdit.SetAtmosConfigMember(member, text));
+                var parsed = CheckValue(members, member, value, "atmosphere configuration");
+                edits.Add(WorkbenchConfigEdit.SetAtmosConfigMember(parsed));
             }
         }
 
@@ -150,8 +150,8 @@ internal sealed partial class HeadlessOperations
                 string owner = $"solver configuration '{key}'";
                 foreach ((string member, var value) in RequireObject(values, owner))
                 {
-                    CheckValue(members, member, value, owner, out string? text, out _);
-                    edits.Add(WorkbenchConfigEdit.SetSolverConfigurationMember(key, member, text));
+                    var parsed = CheckValue(members, member, value, owner);
+                    edits.Add(WorkbenchConfigEdit.SetSolverConfigurationMember(key, parsed));
                 }
             }
         }
@@ -196,8 +196,8 @@ internal sealed partial class HeadlessOperations
             string owner = $"gas component '{key}' of gas '{gas}'";
             foreach ((string member, var value) in RequireObject(values, owner))
             {
-                var descriptor = CheckValue(entry.Members, member, value, owner, out _, out object? parsed);
-                entry = entry.With(descriptor, parsed);
+                var parsed = CheckValue(entry.Members, member, value, owner);
+                entry = entry.With(parsed.Descriptor, parsed.Value);
             }
 
             entries[index++] = entry;
@@ -223,44 +223,25 @@ internal sealed partial class HeadlessOperations
         return values ?? throw new HeadlessRequestException("invalidRequest", $"The {owner} must be a JSON object.");
     }
 
-    /// <summary>
-    ///     Finds a writable member, parses its JSON value, and makes sure that the value is in range, with the rules of
-    ///     the session.
-    /// </summary>
-    /// <param name="members">The descriptors of the owner type.</param>
-    /// <param name="member">The declared member name.</param>
-    /// <param name="value">The JSON value.</param>
-    /// <param name="owner">
-    ///     The name of the owner in error messages, such as `solver configuration 'my-mod/fire'`.
-    /// </param>
-    /// <param name="text">Receives the value as invariant text.</param>
-    /// <param name="parsed">Receives the parsed value.</param>
-    /// <returns>The member's descriptor.</returns>
-    private static AtmosStateMember CheckValue(
-        IReadOnlyList<AtmosStateMember> members,
-        string member,
-        JsonElement value,
-        string owner,
-        out string? text,
-        out object? parsed)
+    private static ParsedStateValue CheckValue(
+        IReadOnlyList<AtmosStateMember> members, string member, JsonElement value, string owner)
     {
-        var descriptor = members.FirstOrDefault(candidate => candidate.Name == member) ??
-                         throw new HeadlessRequestException(
-                             "memberNotFound",
-                             $"The {owner} has no member '{member}'. describeConfig lists the members.");
+        if (!WorkbenchStateValues.TryFindEditableMember(members, member, copy: true, out var descriptor, out var failure))
+        {
+            if (failure == WorkbenchValueError.UnknownMember)
+            {
+                throw new HeadlessRequestException(
+                    "memberNotFound", $"The {owner} has no member '{member}'. describeConfig lists the members.");
+            }
 
-        if (descriptor.WithValue is null)
             throw new HeadlessRequestException("memberReadOnly", $"'{member}' of the {owner} is read-only to tools.");
+        }
 
-        text = StateValueJson.ToText(value, $"'{member}' of the {owner}");
-        string? error = WorkbenchStateValues.TryParse(descriptor.ValueType, text, out parsed, out string? parseError)
-            ? WorkbenchStateValues.ValidateRange(descriptor, parsed)
-            : parseError;
-
-        if (error != null)
+        string? text = StateValueJson.ToText(value, $"'{member}' of the {owner}");
+        if (WorkbenchStateValues.CheckValue(descriptor, text, out var parsed, out string? error) != WorkbenchValueError.None)
             throw new HeadlessRequestException("invalidValue", $"Could not set '{member}' of the {owner}. {error}");
 
-        return descriptor;
+        return parsed;
     }
 
     private static HeadlessRequestException ConfigNotFound(string key)

@@ -239,35 +239,35 @@ public sealed partial class WorkbenchSession
         return members;
     }
 
-    internal static AtmosStateMember FindMember(IReadOnlyList<AtmosStateMember> descriptors, string member, string owner)
+    internal static AtmosStateMember FindEditableMember(
+        IReadOnlyList<AtmosStateMember> descriptors, string member, string owner, bool copy)
     {
-        return descriptors.FirstOrDefault(candidate => candidate.Name == member) ??
-               throw new KeyNotFoundException($"The {owner} has no state member '{member}'.");
+        if (WorkbenchStateValues.TryFindEditableMember(descriptors, member, copy, out var descriptor, out var failure))
+            return descriptor;
+
+        if (failure == WorkbenchValueError.UnknownMember)
+            throw new KeyNotFoundException($"The {owner} has no state member '{member}'.");
+
+        string message = $"'{member}' of the {owner} is read-only to tools.";
+        throw new InvalidOperationException(copy ? message : message + " Change it through a solver command.");
     }
 
-    internal static object? ParseValue(AtmosStateMember descriptor, string? text)
+    internal static ParsedStateValue ParseValue(AtmosStateMember descriptor, string? text)
     {
-        if (!WorkbenchStateValues.TryParse(descriptor.ValueType, text, out object? parsed, out string? error))
-            throw new ArgumentException(error, "value");
-
-        if (WorkbenchStateValues.ValidateRange(descriptor, parsed) is { } rangeError)
-            throw new ArgumentOutOfRangeException("value", rangeError);
-
-        return parsed;
+        return WorkbenchStateValues.CheckValue(descriptor, text, out var parsed, out string? error) switch
+        {
+            WorkbenchValueError.None => parsed,
+            WorkbenchValueError.OutOfRange => throw new ArgumentOutOfRangeException("value", error),
+            _ => throw new ArgumentException(error, "value")
+        };
     }
 
     private static WorkbenchStateMember WriteMember(
         object instance, IReadOnlyList<AtmosStateMember> descriptors, string member, string? text, string owner)
     {
-        var descriptor = FindMember(descriptors, member, owner);
-        if (descriptor.SetValue is not { } setValue)
-        {
-            throw new InvalidOperationException(
-                $"'{member}' of the {owner} is read-only to tools. Change it through a solver command.");
-        }
-
-        object? parsed = ParseValue(descriptor, text);
-        setValue(instance, parsed);
+        var descriptor = FindEditableMember(descriptors, member, owner, copy: false);
+        var parsed = ParseValue(descriptor, text);
+        descriptor.SetValue!(instance, parsed.Value);
         return WorkbenchStateValues.Read(descriptor, instance);
     }
 }

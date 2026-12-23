@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Numos.CoreSim.State;
 
@@ -115,6 +116,41 @@ public sealed record WorkbenchSolverConfiguration(
 /// </remarks>
 public static class WorkbenchStateValues
 {
+    internal static bool TryFindEditableMember(
+        IReadOnlyList<AtmosStateMember> members,
+        string name,
+        bool copy,
+        [NotNullWhen(true)] out AtmosStateMember? descriptor,
+        out WorkbenchValueError error)
+    {
+        descriptor = members.FirstOrDefault(candidate => candidate.Name == name);
+        if (descriptor is null)
+        {
+            error = WorkbenchValueError.UnknownMember;
+            return false;
+        }
+
+        error = (copy ? descriptor.WithValue is null : descriptor.SetValue is null)
+            ? WorkbenchValueError.ReadOnly
+            : WorkbenchValueError.None;
+        return error == WorkbenchValueError.None;
+    }
+
+    internal static WorkbenchValueError CheckValue(
+        AtmosStateMember member, string? text, out ParsedStateValue parsed, out string? error)
+    {
+        parsed = default;
+        if (!TryParse(member.ValueType, text, out object? value, out error))
+            return WorkbenchValueError.InvalidText;
+
+        error = ValidateRange(member, value);
+        if (error is not null)
+            return WorkbenchValueError.OutOfRange;
+
+        parsed = new ParsedStateValue(member, value);
+        return WorkbenchValueError.None;
+    }
+
     /// <summary>
     ///     Reads one member of <paramref name="instance" />.
     /// </summary>
@@ -170,17 +206,17 @@ public static class WorkbenchStateValues
             return null;
 
         double number = convertible.ToDouble(CultureInfo.InvariantCulture);
-        bool belowMinimum = member.Minimum is { } minimum &&
-                            (member.MinimumIsExclusive ? !(number > minimum) : !(number >= minimum));
-
-        bool aboveMaximum = member.Maximum is { } maximum &&
-                            (member.MaximumIsExclusive ? !(number < maximum) : !(number <= maximum));
-
-        if (!belowMinimum && !aboveMaximum)
-            return null;
-
-        return $"'{member.Name}' must be {DescribeRange(member)}, not {Format(value)}.";
+        return IsInRange(number, member.Minimum, member.Maximum, member.MinimumIsExclusive, member.MaximumIsExclusive)
+            ? null
+            : $"'{member.Name}' must be {DescribeRange(member)}, not {Format(value)}.";
     }
+
+    internal static bool IsInRange(double number, double? minimum, double? maximum, bool minExclusive, bool maxExclusive)
+    {
+        return (minimum is not { } low || (minExclusive ? number > low : number >= low)) &&
+               (maximum is not { } high || (maxExclusive ? number < high : number <= high));
+    }
+
 
     private static string DescribeRange(AtmosStateMember member)
     {
@@ -391,4 +427,15 @@ public static class WorkbenchStateValues
 
         return count;
     }
+}
+
+internal readonly record struct ParsedStateValue(AtmosStateMember Descriptor, object? Value);
+
+internal enum WorkbenchValueError
+{
+    None,
+    UnknownMember,
+    ReadOnly,
+    InvalidText,
+    OutOfRange
 }

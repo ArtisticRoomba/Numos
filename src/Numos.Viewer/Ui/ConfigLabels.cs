@@ -185,13 +185,8 @@ internal static class ConfigLabels
             return Locale.GetString("config-field-parse-error", ("field", label), ("text", text));
 
         double number = Convert.ToDouble(parsed, CultureInfo.InvariantCulture);
-        bool belowMinimum = member.Minimum is { } minimum &&
-                            (member.MinimumIsExclusive ? !(number > minimum) : !(number >= minimum));
-
-        bool aboveMaximum = member.Maximum is { } maximum &&
-                            (member.MaximumIsExclusive ? !(number < maximum) : !(number <= maximum));
-
-        if (!belowMinimum && !aboveMaximum)
+        if (WorkbenchStateValues.IsInRange(
+                number, member.Minimum, member.Maximum, member.MinimumIsExclusive, member.MaximumIsExclusive))
             return null;
 
         return Locale.GetString("config-field-range-error", ("field", label), ("range", DescribeRange(member)!));
