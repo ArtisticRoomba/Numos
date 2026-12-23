@@ -1,8 +1,7 @@
 using System.Buffers.Binary;
 using Numos.API;
 using Numos.CoreSim;
-using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
+using static Numos.Serialization.Tests.ReplayTestSupport;
 
 namespace Numos.Serialization.Tests;
 
@@ -80,33 +79,5 @@ public sealed class ReplayStateHashSectionTests
         });
     }
 
-    private static NumosWorldReplayDocument Record(int hashInterval)
-    {
-        var config = new AtmosConfig { GasRegistry = [new GasProperties { Name = "Air" }] }.WithTransport(0, 0.02f);
-        using var world = new AtmosWorld(config);
-        var simulation = world.CreateSimulation(2, 2, 1);
-        var chunk = simulation.CreateAndRegisterChunk(Int3.Zero);
-        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
-        simulation.AddGasToVoxel(chunk, 0, 0, 2f, 300f);
-
-        var timeline = new AtmosWorldReplayTimeline(world, 0.005, new AtmosRecordingOptions { HashInterval = hashInterval });
-        for (int tick = 1; tick <= 13; tick++)
-        {
-            world.Tick();
-            timeline.ObserveLiveState();
-            if (tick is 2 or 7)
-                simulation.AddGasToVoxel(chunk, 3, 0, 0.5f, 295f);
-        }
-
-        return new NumosWorldReplayDocument(
-            new NumosReplayMetadata("Hash trail", DateTimeOffset.UnixEpoch, "tests", "1", "1"),
-            timeline.CaptureReplay());
-    }
-
-    private static byte[] Serialize(NumosWorldReplayDocument document)
-    {
-        using var stream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(stream, document);
-        return stream.ToArray();
-    }
+    private static NumosWorldReplayDocument Record(int hashInterval) => RecordDocument("Hash trail", hashInterval);
 }

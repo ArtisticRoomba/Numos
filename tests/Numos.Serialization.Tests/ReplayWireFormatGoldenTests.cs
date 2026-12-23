@@ -10,6 +10,7 @@ using Numos.Solvers;
 using Numos.Solvers.Euler;
 using Numos.Solvers.GasReactions;
 using Numos.Solvers.Transport;
+using static Numos.Serialization.Tests.ReplayTestSupport;
 
 namespace Numos.Serialization.Tests;
 
@@ -93,10 +94,8 @@ public sealed class ReplayWireFormatGoldenTests
     [Test]
     public void WorldReplay_MatchesGoldenBytes()
     {
-        using var stream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(stream, BuildGoldenWorldReplayDocument());
-
-        Assert.That(stream.ToArray(), Is.EqualTo(Convert.FromBase64String(GoldenWorldReplayBase64)));
+        byte[] bytes = Serialize(BuildGoldenWorldReplayDocument());
+        Assert.That(bytes, Is.EqualTo(Convert.FromBase64String(GoldenWorldReplayBase64)));
     }
 
     [Test]
@@ -184,18 +183,16 @@ public sealed class ReplayWireFormatGoldenTests
         var document = BuildGoldenWorldReplayDocument();
         Assert.Multiple(() =>
         {
-            Assert.That(SerializeNonSeekable(stream => NumosWorldReplaySerializer.Serialize(stream, document)), Is.EqualTo(golden));
-            Assert.That(SerializeAtOffset(stream => NumosWorldReplaySerializer.Serialize(stream, document)), Is.EqualTo(golden));
+            Assert.That(SerializeNonSeekable(document), Is.EqualTo(golden));
+            Assert.That(SerializeAtOffset(document), Is.EqualTo(golden));
         });
     }
 
     [Test]
     public void ReactionReplay_MatchesGoldenBytes()
     {
-        using var stream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(stream, BuildGoldenReactionReplayDocument());
-
-        Assert.That(stream.ToArray(), Is.EqualTo(Convert.FromBase64String(GoldenReactionReplayBase64)));
+        byte[] bytes = Serialize(BuildGoldenReactionReplayDocument());
+        Assert.That(bytes, Is.EqualTo(Convert.FromBase64String(GoldenReactionReplayBase64)));
     }
 
     [Test]
@@ -228,10 +225,8 @@ public sealed class ReplayWireFormatGoldenTests
     [Test]
     public void ChunkFieldReplay_MatchesGoldenBytes()
     {
-        using var stream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(stream, BuildGoldenChunkFieldReplayDocument());
-
-        Assert.That(stream.ToArray(), Is.EqualTo(Convert.FromBase64String(GoldenChunkFieldReplayBase64)));
+        byte[] bytes = Serialize(BuildGoldenChunkFieldReplayDocument());
+        Assert.That(bytes, Is.EqualTo(Convert.FromBase64String(GoldenChunkFieldReplayBase64)));
     }
 
     [Test]
@@ -258,10 +253,8 @@ public sealed class ReplayWireFormatGoldenTests
     [Test]
     public void SolverStateReplay_MatchesGoldenBytes()
     {
-        using var stream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(stream, BuildGoldenSolverStateReplayDocument());
-
-        Assert.That(stream.ToArray(), Is.EqualTo(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
+        byte[] bytes = Serialize(BuildGoldenSolverStateReplayDocument());
+        Assert.That(bytes, Is.EqualTo(Convert.FromBase64String(GoldenSolverStateReplayBase64)));
     }
 
     [Test]
@@ -378,21 +371,10 @@ public sealed class ReplayWireFormatGoldenTests
     [Explicit("Prints the current wire bytes as base64 so the golden constants above can be regenerated deliberately.")]
     public void PrintGoldenBytes()
     {
-        using var worldStream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(worldStream, BuildGoldenWorldReplayDocument());
-        TestContext.WriteLine("WORLD:" + Convert.ToBase64String(worldStream.ToArray()));
-
-        using var reactionStream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(reactionStream, BuildGoldenReactionReplayDocument());
-        TestContext.WriteLine("REACTIONS:" + Convert.ToBase64String(reactionStream.ToArray()));
-
-        using var chunkFieldStream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(chunkFieldStream, BuildGoldenChunkFieldReplayDocument());
-        TestContext.WriteLine("CHUNK FIELDS:" + Convert.ToBase64String(chunkFieldStream.ToArray()));
-
-        using var solverStateStream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(solverStateStream, BuildGoldenSolverStateReplayDocument());
-        TestContext.WriteLine("SOLVER STATE:" + Convert.ToBase64String(solverStateStream.ToArray()));
+        TestContext.WriteLine("WORLD:" + Convert.ToBase64String(Serialize(BuildGoldenWorldReplayDocument())));
+        TestContext.WriteLine("REACTIONS:" + Convert.ToBase64String(Serialize(BuildGoldenReactionReplayDocument())));
+        TestContext.WriteLine("CHUNK FIELDS:" + Convert.ToBase64String(Serialize(BuildGoldenChunkFieldReplayDocument())));
+        TestContext.WriteLine("SOLVER STATE:" + Convert.ToBase64String(Serialize(BuildGoldenSolverStateReplayDocument())));
     }
 
     private static NumosWorldReplayDocument BuildGoldenSolverStateReplayDocument()
@@ -664,39 +646,12 @@ public sealed class ReplayWireFormatGoldenTests
         return new NumosWorldReplayDocument(metadata, archive);
     }
 
-    private static byte[] SerializeNonSeekable(Action<Stream> serialize)
-    {
-        using var inner = new MemoryStream();
-        serialize(new NonSeekableStream(inner));
-        return inner.ToArray();
-    }
-
-    private static byte[] SerializeAtOffset(Action<Stream> serialize)
+    private static byte[] SerializeAtOffset(NumosWorldReplayDocument document)
     {
         using var stream = new MemoryStream();
         stream.Write([0xAA, 0xBB, 0xCC]);
-        serialize(stream);
+        NumosWorldReplaySerializer.Serialize(stream, document);
         return stream.ToArray()[3..];
-    }
-
-    private sealed class NonSeekableStream(Stream inner) : Stream
-    {
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => inner.Flush();
-        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
     }
 }
 

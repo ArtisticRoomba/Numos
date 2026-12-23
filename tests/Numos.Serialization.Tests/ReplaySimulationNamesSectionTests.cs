@@ -1,9 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using Numos.API;
-using Numos.CoreSim;
-using Numos.CoreSim.Datatypes.Primitives;
-using Numos.Maths;
+using static Numos.Serialization.Tests.ReplayTestSupport;
 
 namespace Numos.Serialization.Tests;
 
@@ -46,10 +44,7 @@ public sealed class ReplaySimulationNamesSectionTests
             SimulationNames = new Dictionary<AtmosSimulationId, string> { [Deck] = "Deck", [Cargo] = "Cargo" }
         };
 
-        using var inner = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(new NonSeekableStream(inner), document);
-
-        Assert.That(inner.ToArray(), Is.EqualTo(Serialize(document)));
+        Assert.That(SerializeNonSeekable(document), Is.EqualTo(Serialize(document)));
     }
 
     [Test]
@@ -264,53 +259,6 @@ public sealed class ReplaySimulationNamesSectionTests
         return new Dictionary<AtmosSimulationId, string> { [Deck] = "Deck", [DeckReused] = "Deck 2" };
     }
 
-    private static NumosWorldReplayDocument Document(int hashInterval = 0)
-    {
-        var config = new AtmosConfig { GasRegistry = [new GasProperties { Name = "Air" }] }.WithTransport(0, 0.02f);
-        using var world = new AtmosWorld(config);
-        var simulation = world.CreateSimulation(2, 2, 1);
-        var chunk = simulation.CreateAndRegisterChunk(Int3.Zero);
-        simulation.SetChunkClassification(chunk, new VoxelClassification(1));
-        simulation.AddGasToVoxel(chunk, 0, 0, 2f, 300f);
-
-        var timeline = new AtmosWorldReplayTimeline(world, 0.005, new AtmosRecordingOptions { HashInterval = hashInterval });
-        for (int tick = 1; tick <= 13; tick++)
-        {
-            world.Tick();
-            timeline.ObserveLiveState();
-            if (tick is 2 or 7)
-                simulation.AddGasToVoxel(chunk, 3, 0, 0.5f, 295f);
-        }
-
-        return new NumosWorldReplayDocument(
-            new NumosReplayMetadata("Simulation names", DateTimeOffset.UnixEpoch, "tests", "1", "1"),
-            timeline.CaptureReplay());
-    }
-
-    private static byte[] Serialize(NumosWorldReplayDocument document)
-    {
-        using var stream = new MemoryStream();
-        NumosWorldReplaySerializer.Serialize(stream, document);
-        return stream.ToArray();
-    }
-
-    private sealed class NonSeekableStream(Stream inner) : Stream
-    {
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position
-        {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
-        }
-
-        public override void Flush() => inner.Flush();
-        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-    }
+    private static NumosWorldReplayDocument Document(int hashInterval = 0) =>
+        RecordDocument("Simulation names", hashInterval);
 }
