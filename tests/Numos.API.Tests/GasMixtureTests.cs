@@ -389,6 +389,8 @@ public sealed class GasMixtureTests
         var chunk = simulation.CreateAndRegisterChunk(default);
         var mixture = simulation.GetVoxelGasMixture(chunk, 0);
         mixture.Temperature = 300f;
+        var start = simulation.World.CaptureCheckpoint();
+        simulation.World.StartRecording();
 
         int gasCount = AtmosChunkConstants.InitialGasChannelCapacity + 5;
         for (int gasId = 0; gasId < gasCount; gasId++)
@@ -402,6 +404,11 @@ public sealed class GasMixtureTests
                 mixture.GetSnapshot().Gases.Select(static gas => gas.GasId),
                 Is.EqualTo(Enumerable.Range(0, gasCount)));
         });
+
+        var recording = simulation.World.StopRecording();
+        using var replay = new AtmosWorld(CreateSimulationConfig());
+        replay.ReplayTo(start, recording);
+        Assert.That(replay.ComputeStateHash(), Is.EqualTo(simulation.World.ComputeStateHash()));
     }
 
     [Test]

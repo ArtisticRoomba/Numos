@@ -389,13 +389,17 @@ internal static class GasMixtureCells
         return new PreparedGasMixture(temperature, totals, gases);
     }
 
+    // Creating a channel can replace the array, so read ActiveGases after the call.
+    internal static void WriteChannel(AtmosChunk chunk, ushort cell, AtmosGasAmount gas)
+    {
+        int channel = chunk.GetOrCreateGasChannel(gas.GasId);
+        chunk.ActiveGases[channel].Moles[cell] = gas.Moles;
+    }
+
     internal static void Replace(AtmosChunk chunk, ushort localVoxelIndex, PreparedGasMixture prepared)
     {
         foreach (var gas in prepared.Gases)
-        {
-            int channel = chunk.GetOrCreateGasChannel(gas.GasId);
-            chunk.ActiveGases[channel].Moles[localVoxelIndex] = gas.Moles;
-        }
+            WriteChannel(chunk, localVoxelIndex, gas);
 
         chunk.Temperature[localVoxelIndex] = prepared.Temperature;
         ApplyTotals(chunk, localVoxelIndex, prepared.Totals);

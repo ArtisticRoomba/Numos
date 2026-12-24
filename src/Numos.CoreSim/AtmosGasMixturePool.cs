@@ -580,10 +580,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
                 page.ActiveGases[gas].Moles[cell] = 0f;
 
             foreach (var gas in gases)
-            {
-                int channel = page.GetOrCreateGasChannel(gas.GasId);
-                page.ActiveGases[channel].Moles[cell] = gas.Moles;
-            }
+                GasMixtureCells.WriteChannel(page, cell, gas);
 
             GasMixtureCells.ApplyRecordedTotals(page, cell, temperature, pressure, heatCapacity);
         }

@@ -311,7 +311,7 @@ internal sealed partial class AtmosKernel
         ValidateVoxelIndex(chunk, op.LocalVoxelIndex);
         chunk.WakeForStateWrite();
         foreach (var gas in op.Gases)
-            chunk.ActiveGases[chunk.GetOrCreateGasChannel(gas.GasId)].Moles[op.LocalVoxelIndex] = gas.Moles;
+            GasMixtureCells.WriteChannel(chunk, op.LocalVoxelIndex, gas);
 
         GasMixtureCells.ApplyRecordedTotals(chunk, op.LocalVoxelIndex, op.Temperature, op.Pressure, op.HeatCapacity);
     }
