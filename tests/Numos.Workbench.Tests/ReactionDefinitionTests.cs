@@ -69,7 +69,9 @@ public sealed class ReactionDefinitionTests
             {
                 new(config.GasRegistry[1], 0.5f, 4f, 0.1f, 1f, false, true),
                 new(config.GasRegistry[1], 1f, 8f, 0.3f, 2f, true, false),
-                new(config.GasRegistry[2], 0f, 10f, 1f, 2f, false, false)
+                new(config.GasRegistry[2], 0f, 10f, 1f, 2f, false, false),
+                new(config.GasRegistry[1], 0.5f, 4f, 0.1f, 1f, true, false),
+                new(config.GasRegistry[1], 0.5f, 4f, 0.1f, 1f, false, false)
             },
             requiresIgnition: false);
 
@@ -83,7 +85,14 @@ public sealed class ReactionDefinitionTests
         Assert.Multiple(() =>
         {
             Assert.That(definitions.Select(static d => d.Kind), Is.EqualTo(new[] { ReactionKind.Linear, ReactionKind.Standard }));
-            Assert.That(definitions[0].SpeedFactors.Select(static f => f.GasId), Is.EqualTo(new[] { 1, 1, 2 }));
+            Assert.That(definitions[0].SpeedFactors, Is.EqualTo(new[]
+            {
+                new ReactionSpeedFactor(1, 0.5f, 4f, 0.1f, 1f, false, false),
+                new ReactionSpeedFactor(1, 0.5f, 4f, 0.1f, 1f, false, true),
+                new ReactionSpeedFactor(1, 0.5f, 4f, 0.1f, 1f, true, false),
+                new ReactionSpeedFactor(1, 1f, 8f, 0.3f, 2f, true, false),
+                new ReactionSpeedFactor(2, 0f, 10f, 1f, 2f, false, false)
+            }));
             Assert.That(rebuilt.SemanticallyEquals(original), Is.True);
             Assert.That(rebuilt.ComputeStateHash(), Is.EqualTo(original.ComputeStateHash()));
             Assert.That(ReactionDefinitions.FromConfig(config), Is.EqualTo(definitions));

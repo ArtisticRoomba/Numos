@@ -214,6 +214,38 @@ public static class ReactionDefinitions
         return NumosToolDefaults.ReadReactions(config);
     }
 
+    internal static IOrderedEnumerable<ReactionSpeedFactor> OrderSpeedFactors(IEnumerable<ReactionSpeedFactor> factors)
+    {
+        return factors
+            .OrderBy(static factor => factor.GasId)
+            .ThenBy(static factor => factor.LowBound)
+            .ThenBy(static factor => factor.HighBound)
+            .ThenBy(static factor => factor.LowFactor)
+            .ThenBy(static factor => factor.HighFactor)
+            .ThenBy(static factor => factor.LowStrict)
+            .ThenBy(static factor => factor.HighStrict);
+    }
+
+    internal static bool IsRegisteredGas(int gasId, int gasCount) => gasId >= 0 && gasId < gasCount;
+
+    internal static bool HasFiniteLine(float lowBound, float highBound, float lowValue, float highValue)
+    {
+        return float.IsFinite(lowBound) && float.IsFinite(highBound) && float.IsFinite(lowValue) && float.IsFinite(highValue);
+    }
+
+    internal static bool HasFiniteStandardParameters(float arrheniusFactor, float activationEnergy)
+    {
+        return float.IsFinite(arrheniusFactor) && float.IsFinite(activationEnergy);
+    }
+
+    internal static ReactionAmountError CheckAmount(float value, bool positive)
+    {
+        if (!float.IsFinite(value))
+            return ReactionAmountError.NonFinite;
+
+        return positive && value <= 0f ? ReactionAmountError.NonPositive : ReactionAmountError.None;
+    }
+
     /// <summary>
     ///     Checks a definition against the rules the reaction solver needs.
     /// </summary>
@@ -252,16 +284,13 @@ public static class ReactionDefinitions
 
         if (definition.Kind == ReactionKind.Standard)
         {
-            if (!float.IsFinite(definition.ArrheniusFactor) || !float.IsFinite(definition.ActivationEnergy))
+            if (!HasFiniteStandardParameters(definition.ArrheniusFactor, definition.ActivationEnergy))
                 return "the Arrhenius factor and activation energy must be finite.";
 
             return CheckAmounts(definition.Exponents, "exponent", gasCount, false);
         }
 
-        if (!float.IsFinite(definition.LowTemperature) ||
-            !float.IsFinite(definition.HighTemperature) ||
-            !float.IsFinite(definition.LowSpeed) ||
-            !float.IsFinite(definition.HighSpeed))
+        if (!HasFiniteLine(definition.LowTemperature, definition.HighTemperature, definition.LowSpeed, definition.HighSpeed))
         {
             return "the temperature bounds and speeds must be finite.";
         }
@@ -275,13 +304,10 @@ public static class ReactionDefinitions
             if (!seenFactors.Add(factor))
                 return $"the same speed factor appears more than once for gas id {factor.GasId}.";
 
-            if (factor.GasId < 0 || factor.GasId >= gasCount)
+            if (!IsRegisteredGas(factor.GasId, gasCount))
                 return $"speed factor gas id {factor.GasId} is not registered.";
 
-            if (!float.IsFinite(factor.LowBound) ||
-                !float.IsFinite(factor.HighBound) ||
-                !float.IsFinite(factor.LowFactor) ||
-                !float.IsFinite(factor.HighFactor))
+            if (!HasFiniteLine(factor.LowBound, factor.HighBound, factor.LowFactor, factor.HighFactor))
             {
                 return $"the speed factor for gas id {factor.GasId} must have finite bounds and factors.";
             }
@@ -343,19 +369,28 @@ public static class ReactionDefinitions
         var seen = new HashSet<int>();
         foreach (var amount in amounts)
         {
-            if (amount.GasId < 0 || amount.GasId >= gasCount)
+            if (!IsRegisteredGas(amount.GasId, gasCount))
                 return $"{label} gas id {amount.GasId} is not registered.";
 
             if (!seen.Add(amount.GasId))
                 return $"gas id {amount.GasId} appears more than once as an {label}.";
 
-            if (!float.IsFinite(amount.Value))
-                return $"the {label} for gas id {amount.GasId} must be finite.";
-
-            if (positive && amount.Value <= 0f)
-                return $"the {label} for gas id {amount.GasId} must be above 0.";
+            switch (CheckAmount(amount.Value, positive))
+            {
+                case ReactionAmountError.NonFinite:
+                    return $"the {label} for gas id {amount.GasId} must be finite.";
+                case ReactionAmountError.NonPositive:
+                    return $"the {label} for gas id {amount.GasId} must be above 0.";
+            }
         }
 
         return null;
     }
+}
+
+internal enum ReactionAmountError
+{
+    None,
+    NonFinite,
+    NonPositive
 }

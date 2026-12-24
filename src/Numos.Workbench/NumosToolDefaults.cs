@@ -382,7 +382,7 @@ public static class NumosToolDefaults
                 HighSpeed = reaction.HighTempSpeed,
                 LowStrict = reaction.LowStrict,
                 HighStrict = reaction.HighStrict,
-                SpeedFactors = reaction.SpeedFactors
+                SpeedFactors = ReactionDefinitions.OrderSpeedFactors(reaction.SpeedFactors
                     .Select(factor => new ReactionSpeedFactor(
                         registry.GasIdToIndex(factor.Gas.Name),
                         factor.LowMolarityBound,
@@ -390,14 +390,7 @@ public static class NumosToolDefaults
                         factor.LowMolaritySpeed,
                         factor.HighMolaritySpeed,
                         factor.LowStrict,
-                        factor.HighStrict))
-                    .OrderBy(static factor => factor.GasId)
-                    .ThenBy(static factor => factor.LowBound)
-                    .ThenBy(static factor => factor.HighBound)
-                    .ThenBy(static factor => factor.LowFactor)
-                    .ThenBy(static factor => factor.HighFactor)
-                    .ThenBy(static factor => factor.LowStrict)
-                    .ThenBy(static factor => factor.HighStrict)
+                        factor.HighStrict)))
                     .ToList().AsReadOnly()
             };
         }

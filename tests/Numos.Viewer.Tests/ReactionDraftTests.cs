@@ -156,6 +156,40 @@ public sealed class ReactionDraftTests
         Assert.That(draft.IsDirty, Is.False);
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void SpeedFactorStrictness_IsAnEdit(bool low)
+    {
+        var draft = new ReactionDraft();
+        draft.Load(0, Linear);
+
+        if (low)
+            draft.SpeedFactors[0].LowStrict = !draft.SpeedFactors[0].LowStrict;
+        else
+            draft.SpeedFactors[0].HighStrict = !draft.SpeedFactors[0].HighStrict;
+
+        Assert.That(draft.IsDirty, Is.True);
+    }
+
+    [Test]
+    public void Validate_PicksInvalidGasBeforeDuplicatesAndNonFiniteValuesBeforeEqualBounds()
+    {
+        var draft = new ReactionDraft();
+        draft.Load(0, Linear);
+        draft.Inputs.Add(new ReactionGasRow { GasId = draft.Inputs[0].GasId });
+        draft.SpeedFactors[0].GasId = -1;
+        Assert.That(draft.Validate(GasCount), Is.EqualTo(ReactionDraft.GasInvalidKey));
+
+        draft.Reset();
+        draft.HighTemperature = draft.LowTemperature;
+        draft.SpeedFactors[0].HighBound = draft.SpeedFactors[0].LowBound;
+        draft.SpeedFactors[1].LowFactor = float.NaN;
+        Assert.That(draft.Validate(GasCount), Is.EqualTo(ReactionDraft.ValueInvalidKey));
+
+        draft.SpeedFactors[1].LowFactor = 1f;
+        Assert.That(draft.Validate(GasCount), Is.EqualTo(ReactionDraft.TemperaturesEqualKey));
+    }
+
     [Test]
     public void AddGasRow_TakesTheLowestUnusedGas()
     {

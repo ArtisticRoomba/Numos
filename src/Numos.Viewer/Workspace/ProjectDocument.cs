@@ -707,6 +707,8 @@ internal sealed class ReactionSpeedFactorRow
     public float HighFactor = 1f;
     public bool LowStrict;
     public bool HighStrict;
+
+    public ReactionSpeedFactor ToFactor() => new(GasId, LowBound, HighBound, LowFactor, HighFactor, LowStrict, HighStrict);
 }
 
 /// <summary>
@@ -884,22 +886,7 @@ internal sealed class ReactionDraft
                 HighSpeed = HighSpeed,
                 LowStrict = LowStrict,
                 HighStrict = HighStrict,
-                SpeedFactors = SpeedFactors
-                    .Select(static row => new ReactionSpeedFactor(
-                        row.GasId,
-                        row.LowBound,
-                        row.HighBound,
-                        row.LowFactor,
-                        row.HighFactor,
-                        row.LowStrict,
-                        row.HighStrict))
-                    .OrderBy(static factor => factor.GasId)
-                    .ThenBy(static factor => factor.LowBound)
-                    .ThenBy(static factor => factor.HighBound)
-                    .ThenBy(static factor => factor.LowFactor)
-                    .ThenBy(static factor => factor.HighFactor)
-                    .ThenBy(static factor => factor.LowStrict)
-                    .ThenBy(static factor => factor.HighStrict)
+                SpeedFactors = ReactionDefinitions.OrderSpeedFactors(SpeedFactors.Select(static row => row.ToFactor()))
                     .ToArray()
             };
         }
@@ -934,7 +921,7 @@ internal sealed class ReactionDraft
         if (!GasIdsValid(Inputs, gasCount) ||
             !GasIdsValid(Outputs, gasCount) ||
             (linear
-                ? SpeedFactors.Any(row => row.GasId < 0 || row.GasId >= gasCount)
+                ? SpeedFactors.Exists(row => !ReactionDefinitions.IsRegisteredGas(row.GasId, gasCount))
                 : !GasIdsValid(Exponents, gasCount)))
         {
             return GasInvalidKey;
@@ -951,21 +938,15 @@ internal sealed class ReactionDraft
 
         if (!linear)
         {
-            return float.IsFinite(ArrheniusFactor) &&
-                   float.IsFinite(ActivationEnergy) &&
-                   Exponents.All(static row => float.IsFinite(row.Value))
+            return ReactionDefinitions.HasFiniteStandardParameters(ArrheniusFactor, ActivationEnergy) &&
+                   Exponents.TrueForAll(static row => ReactionDefinitions.CheckAmount(row.Value, positive: false) == ReactionAmountError.None)
                 ? null
                 : ValueInvalidKey;
         }
 
-        if (!float.IsFinite(LowTemperature) ||
-            !float.IsFinite(HighTemperature) ||
-            !float.IsFinite(LowSpeed) ||
-            !float.IsFinite(HighSpeed) ||
-            SpeedFactors.Any(static row => !float.IsFinite(row.LowBound) ||
-                                           !float.IsFinite(row.HighBound) ||
-                                           !float.IsFinite(row.LowFactor) ||
-                                           !float.IsFinite(row.HighFactor)))
+        if (!ReactionDefinitions.HasFiniteLine(LowTemperature, HighTemperature, LowSpeed, HighSpeed) ||
+            SpeedFactors.Exists(static row =>
+                !ReactionDefinitions.HasFiniteLine(row.LowBound, row.HighBound, row.LowFactor, row.HighFactor)))
         {
             return ValueInvalidKey;
         }
@@ -973,12 +954,12 @@ internal sealed class ReactionDraft
         if (LowTemperature == HighTemperature)
             return TemperaturesEqualKey;
 
-        if (SpeedFactors.Any(static row => row.LowBound == row.HighBound))
+        if (SpeedFactors.Exists(static row => row.LowBound == row.HighBound))
             return FactorBoundsEqualKey;
 
-        return SpeedFactors.Count > 1 && SpeedFactors.DistinctBy(static row =>
-            (row.GasId, row.LowBound, row.HighBound, row.LowFactor, row.HighFactor, row.LowStrict, row.HighStrict))
-            .Count() != SpeedFactors.Count ? FactorDuplicateKey : null;
+        return SpeedFactors.Count > 1 && SpeedFactors.DistinctBy(static row => row.ToFactor()).Count() != SpeedFactors.Count
+            ? FactorDuplicateKey
+            : null;
     }
 
     /// <summary>
@@ -1093,7 +1074,7 @@ internal sealed class ReactionDraft
 
     private static bool GasIdsValid(List<ReactionGasRow> rows, int gasCount)
     {
-        return rows.TrueForAll(row => row.GasId >= 0 && row.GasId < gasCount);
+        return rows.TrueForAll(row => ReactionDefinitions.IsRegisteredGas(row.GasId, gasCount));
     }
 
     private static bool HasDuplicate(List<ReactionGasRow> rows)
@@ -1112,7 +1093,7 @@ internal sealed class ReactionDraft
 
     private static bool AmountsValid(List<ReactionGasRow> rows)
     {
-        return rows.TrueForAll(static row => float.IsFinite(row.Value) && row.Value > 0f);
+        return rows.TrueForAll(static row => ReactionDefinitions.CheckAmount(row.Value, positive: true) == ReactionAmountError.None);
     }
 }
 
