@@ -644,7 +644,7 @@ public sealed class SolverCommandGeneratorTests
         });
     }
 
-    private static void WithGeneratedSolver(Compilation output, Action<IAtmosSolverCommands> test)
+    private static void WithGeneratedSolver(Compilation output, Action<IAtmosSolverCommands> test, MemoryStream? library = null)
     {
         using var image = new MemoryStream();
         var emit = output.Emit(image);
@@ -652,6 +652,12 @@ public sealed class SolverCommandGeneratorTests
         var context = new AssemblyLoadContext("CommandDispatch", isCollectible: true);
         try
         {
+            if (library is not null)
+            {
+                library.Position = 0;
+                context.LoadFromStream(library);
+            }
+
             image.Position = 0;
             var assembly = context.LoadFromStream(image);
             var solver = (IAtmosSolverCommands)Activator.CreateInstance(assembly.GetType("MyMod.Solver", true)!)!;
@@ -756,6 +762,51 @@ public sealed class SolverCommandGeneratorTests
             Assert.That(generated, Does.Contain("protected override bool InvokeSolverCommand("));
             Assert.That(generated, Does.Not.Contain("base.InvokeSolverCommand"));
         });
+    }
+
+    [Test]
+    public void ReferencedBaseWithNewVirtualHook_DispatchesToTheDerivedOverride()
+    {
+        const string middle = """
+                              using System;
+                              using Numos.CoreSim;
+                              namespace MyMod;
+
+                              public class Parent : BurnerBase
+                              {
+                                  protected new virtual bool InvokeSolverCommand(
+                                      int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown)
+                                  {
+                                      thrown = null;
+                                      return id == 42 || base.InvokeSolverCommand(id, payload, gases, out thrown);
+                                  }
+                              }
+                              """;
+        Run(out var library, out var libraryDiagnostics, null, BaseSolver, middle);
+        Assert.That(libraryDiagnostics, Is.Empty);
+        using var image = new MemoryStream();
+        var emit = library.Emit(image);
+        Assert.That(emit.Success, Is.True, string.Join("\n", emit.Diagnostics));
+
+        var options = GeneratorHarness.ParseOptions();
+        var reference = MetadataReference.CreateFromImage(image.ToArray());
+        string child = DerivedSolver.Replace("Burner : BurnerBase", "Solver : Parent");
+        var compilation = GeneratorHarness.CreateCompilation(options, [reference], child);
+        GeneratorHarness.CreateDriver(options, generator: new SolverCommandGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+        Assert.That(diagnostics, Is.Empty);
+
+        WithGeneratedSolver(output, solver =>
+        {
+            var sink = new StateBinarySink();
+            sink.BeginObject();
+            sink.EndObject();
+            foreach (int id in new[] { NumosState.FieldId("Cool"), 42, NumosState.FieldId("Heat") })
+            {
+                Assert.That(solver.InvokeCommand(id, sink.WrittenSpan, null!, out var thrown), Is.True, $"Command {id}");
+                Assert.That(thrown, Is.Null);
+            }
+        }, image);
     }
 
     [Test]

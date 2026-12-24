@@ -262,8 +262,10 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 bool compatible = !existing.IsStatic && existing.RefKind == dispatch.RefKind &&
                                   SymbolEqualityComparer.Default.Equals(existing.ReturnType, dispatch.ReturnType);
                 bool overrides = compatible && existing.IsOverridableHook();
+
+                // When a base declares a new virtual hook, the inherited InvokeCommand can call the hidden hook.
                 hook = new SolverCommandHookModel(
-                    overrides && current.AllInterfaces.Contains(dispatch.ContainingType, SymbolEqualityComparer.Default),
+                    InheritsInterface: false,
                     overrides ? existing.OverrideAccessibility(type) + " override" : "new " + modifiers,
                     compatible && !existing.IsAbstract);
             }
