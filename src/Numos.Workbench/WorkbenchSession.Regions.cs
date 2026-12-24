@@ -134,6 +134,7 @@ public sealed partial class WorkbenchSession
     /// </summary>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <returns>The box, or <see langword="null" /> when the simulation has no chunks.</returns>
+    /// <exception cref="OverflowException">A corner is outside the range of global voxel coordinates.</exception>
     public VoxelBox? GetChunkBounds(AtmosSimulationId? simulation = null)
     {
         var target = RequireSimulation(simulation);
@@ -151,12 +152,15 @@ public sealed partial class WorkbenchSession
             max = new Int3(Math.Max(max.X, position.X), Math.Max(max.Y, position.Y), Math.Max(max.Z, position.Z));
         }
 
-        return new VoxelBox(
-            new Int3(min.X * dimensions.X, min.Y * dimensions.Y, min.Z * dimensions.Z),
-            new Int3(
-                (max.X + 1) * dimensions.X - 1,
-                (max.Y + 1) * dimensions.Y - 1,
-                (max.Z + 1) * dimensions.Z - 1));
+        checked
+        {
+            return new VoxelBox(
+                new Int3(min.X * dimensions.X, min.Y * dimensions.Y, min.Z * dimensions.Z),
+                new Int3(
+                    (int)(((long)max.X + 1) * dimensions.X - 1),
+                    (int)(((long)max.Y + 1) * dimensions.Y - 1),
+                    (int)(((long)max.Z + 1) * dimensions.Z - 1)));
+        }
     }
 
     /// <summary>

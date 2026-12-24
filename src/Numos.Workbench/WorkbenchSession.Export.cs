@@ -471,7 +471,7 @@ public sealed partial class WorkbenchSession
                 var size = box.Size;
                 (int uSize, int vSize) = SimulationFrameBuilder.GetSliceDimensions(size, axis);
 
-                if ((long)uSize * scale * vSize * scale > MaximumRenderPixels)
+                if ((Int128)uSize * scale * vSize * scale > MaximumRenderPixels)
                 {
                     throw new ArgumentException($"The image would hold more than {MaximumRenderPixels} pixels. Lower the scale.");
                 }
@@ -490,31 +490,23 @@ public sealed partial class WorkbenchSession
                 var dimensions = target.ChunkDimensions;
                 var minChunk = VoxelBox.SplitGlobal(box.Min, dimensions, out _);
                 var maxChunk = VoxelBox.SplitGlobal(box.Max, dimensions, out _);
-                var existing = GetChunkPositions(target);
 
-                // A gradient reads the face neighbors, so the chunks next to the slice supply the halo.
-                int halo = needsNeighbors ? 1 : 0;
+                // Read the registered chunks on the plane and its two neighboring layers for the gradient.
+                long halo = needsNeighbors ? 1 : 0;
                 var snapshots = new List<AtmosChunkSnapshot>();
                 var scope = new HashSet<Int3>();
-                for (int cz = minChunk.Z - halo; cz <= maxChunk.Z + halo; cz++)
-                for (int cy = minChunk.Y - halo; cy <= maxChunk.Y + halo; cy++)
-                for (int cx = minChunk.X - halo; cx <= maxChunk.X + halo; cx++)
+                foreach (var handle in target.GetChunkHandles())
                 {
-                    var position = new Int3(cx, cy, cz);
-                    if (existing.Contains(position) &&
-                        target.TryGetChunkSnapshot(new AtmosChunkHandle(position), default, fields, out var snapshot))
-                    {
-                        snapshots.Add(snapshot);
-                        if (cx >= minChunk.X &&
-                            cx <= maxChunk.X &&
-                            cy >= minChunk.Y &&
-                            cy <= maxChunk.Y &&
-                            cz >= minChunk.Z &&
-                            cz <= maxChunk.Z)
-                        {
-                            scope.Add(position);
-                        }
-                    }
+                    var position = handle.Position;
+                    if (position.X < minChunk.X - halo || position.X > maxChunk.X + halo ||
+                        position.Y < minChunk.Y - halo || position.Y > maxChunk.Y + halo ||
+                        position.Z < minChunk.Z - halo || position.Z > maxChunk.Z + halo ||
+                        !target.TryGetChunkSnapshot(handle, default, fields, out var snapshot))
+                        continue;
+
+                    snapshots.Add(snapshot);
+                    if (box.TryGetLocalBounds(position, dimensions, out _, out _))
+                        scope.Add(position);
                 }
 
                 var effectiveRange = range;
@@ -587,21 +579,16 @@ public sealed partial class WorkbenchSession
         float maximum = float.NegativeInfinity;
         foreach (var snapshot in snapshots)
         {
-            var origin = new Int3(
-                snapshot.GridPosition.X * dimensions.X,
-                snapshot.GridPosition.Y * dimensions.Y,
-                snapshot.GridPosition.Z * dimensions.Z);
+            if (!box.TryGetLocalBounds(snapshot.GridPosition, dimensions, out var low, out var high))
+                continue;
 
-            for (int index = 0; index < snapshot.VoxelRoomMap.Length; index++)
+            for (int z = low.Z; z <= high.Z; z++)
+            for (int y = low.Y; y <= high.Y; y++)
+            for (int x = low.X; x <= high.X; x++)
             {
+                int index = x + dimensions.X * (y + dimensions.Y * z);
                 int room = snapshot.VoxelRoomMap[index];
                 if (room == VoxelClassification.RoomVoid || room == VoxelClassification.RoomSolid)
-                    continue;
-
-                int x = origin.X + index % dimensions.X;
-                int y = origin.Y + index / dimensions.X % dimensions.Y;
-                int z = origin.Z + index / (dimensions.X * dimensions.Y);
-                if (x < box.Min.X || x > box.Max.X || y < box.Min.Y || y > box.Max.Y || z < box.Min.Z || z > box.Max.Z)
                     continue;
 
                 if (useTemperature && index < snapshot.Temperature.Length)

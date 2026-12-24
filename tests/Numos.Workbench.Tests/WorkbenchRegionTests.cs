@@ -5,6 +5,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.SimDrawer;
 
 namespace Numos.Workbench.Tests;
 
@@ -156,6 +157,31 @@ public sealed class WorkbenchRegionTests
         });
     }
 
+    [TestCase(int.MinValue)]
+    [TestCase(int.MaxValue)]
+    public void Slice_IncludesTheLastRepresentableChunk(int coordinate)
+    {
+        using var session = CreateSession(1, 1, 1);
+        session.AddChunk(new Int3(coordinate, 0, 0), 1);
+        var handle = session.AddChunk(new Int3(coordinate, 1, 0), 1);
+        session.ActiveSimulation!.AddGasToVoxel(handle, 0, 0, 2f, 300f);
+
+        var image = session.RenderSlice(SliceAxis.X, coordinate, "schlieren");
+        Assert.That(image.Height, Is.EqualTo(2));
+        Assert.That(image.Rgba[0], Is.Zero);
+    }
+
+    [Test]
+    public void GlobalBounds_DoNotWrapDistantChunksOntoTheOrigin()
+    {
+        using var session = CreateSession(8, 1, 1);
+        session.AddChunk(new Int3(1 << 29, 0, 0), 1);
+        Assert.Throws<OverflowException>(() => session.GetChunkBounds());
+        var row = new VoxelBox(new Int3(int.MinValue, 0, 0), new Int3(int.MaxValue, 0, 0));
+        Assert.That(row.VoxelCount, Is.EqualTo(1L << 32));
+        Assert.Throws<OverflowException>(() => _ = row.Size);
+    }
+
     [TestCase(int.MinValue, int.MaxValue, 0)]
     [TestCase(int.MinValue, int.MaxValue, int.MaxValue)]
     [TestCase(0, 1_000_000, 0)]
@@ -174,6 +200,7 @@ public sealed class WorkbenchRegionTests
         using var session = CreateSession(1, 1, 1);
         var box = new VoxelBox(new Int3(int.MinValue, int.MinValue, 0), new Int3(int.MaxValue, int.MaxValue, 0));
 
+        Assert.Throws<OverflowException>(() => _ = box.VoxelCount);
         Assert.Throws<ArgumentException>(() => session.ReadBox(box, ["temperature"]));
     }
 

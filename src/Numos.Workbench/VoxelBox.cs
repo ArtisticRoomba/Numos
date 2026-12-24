@@ -16,12 +16,14 @@ public readonly record struct VoxelBox(Int3 Min, Int3 Max)
     /// <summary>
     ///     The number of voxels along each axis.
     /// </summary>
-    public Int3 Size => new(Max.X - Min.X + 1, Max.Y - Min.Y + 1, Max.Z - Min.Z + 1);
+    /// <exception cref="OverflowException">An axis has more than <see cref="int.MaxValue" /> voxels.</exception>
+    public Int3 Size => checked(new Int3(Max.X - Min.X + 1, Max.Y - Min.Y + 1, Max.Z - Min.Z + 1));
 
     /// <summary>
     ///     The number of voxels in the box.
     /// </summary>
-    public long VoxelCount => (long)Size.X * Size.Y * Size.Z;
+    /// <exception cref="OverflowException">The volume exceeds <see cref="long.MaxValue" /> voxels.</exception>
+    public long VoxelCount => checked((long)Count(Min, Max));
 
     /// <summary>
     ///     Returns whether every component of <see cref="Max" /> is at least that of <see cref="Min" />.
