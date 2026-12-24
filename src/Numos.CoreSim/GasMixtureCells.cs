@@ -347,6 +347,13 @@ internal static class GasMixtureCells
         ApplyTotals(chunk, localVoxelIndex, default);
     }
 
+    // A page can retain a gas channel after a configuration change removes the gas from the registry.
+    internal static bool IsValidAmount(int gasCount, AtmosGasAmount amount, int existingChannel)
+    {
+        return amount.GasId >= 0 && (amount.GasId < gasCount || existingChannel >= 0) &&
+               float.IsFinite(amount.Moles) && amount.Moles >= 0f;
+    }
+
     // Both sums depend on channel order. A replacement starts with zeroes in every existing channel.
     // A batch patch starts with the cell's amounts. Both append new gases in order of first positive amount.
     internal static PreparedGasMixture Prepare(
@@ -355,7 +362,8 @@ internal static class GasMixtureCells
         AtmosChunk? chunk,
         Kelvin temperature,
         ReadOnlySpan<AtmosGasAmount> amounts,
-        ushort? patchCell = null)
+        ushort? patchCell = null,
+        bool allowRetainedGas = false)
     {
         int count = chunk?.ActiveGasCount ?? 0;
         var gases = new List<AtmosGasAmount>(count + amounts.Length);
@@ -369,11 +377,10 @@ internal static class GasMixtureCells
         Dictionary<int, int>? appended = null;
         foreach (var amount in amounts)
         {
-            if ((uint)amount.GasId >= (uint)config.GasRegistry.Count ||
-                !float.IsFinite(amount.Moles) || amount.Moles < 0f)
+            int channel = chunk?.FindGasChannel(amount.GasId) ?? -1;
+            if (!IsValidAmount(config.GasRegistry.Count, amount, allowRetainedGas ? channel : -1))
                 throw new ArgumentOutOfRangeException(nameof(amounts), "Invalid gas ID or mole amount.");
 
-            int channel = chunk?.FindGasChannel(amount.GasId) ?? -1;
             if (channel >= 0 || (appended != null && appended.TryGetValue(amount.GasId, out channel)))
                 gases[channel] = amount;
             else if (amount.Moles > 0f)

@@ -412,6 +412,38 @@ public sealed class GasMixtureTests
     }
 
     [Test]
+    public void Clone_PreservesARemovedGasOnItsExistingPage()
+    {
+        using var world = new AtmosWorld(CreateSimulationConfig());
+        using var source = world.CreateGasMixture(1f, 300f);
+        source.SetMoles(1, 2f);
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+        world.SetAtmosConfig(new AtmosConfig { GasRegistry = [new GasProperties { Name = "Light" }] });
+        using var clone = source.Clone();
+        Assert.That(clone.TotalMoles, Is.EqualTo(2f));
+        var recording = world.StopRecording();
+        using var replay = new AtmosWorld(CreateSimulationConfig());
+        replay.ReplayTo(start, recording);
+        Assert.That(replay.ComputeStateHash(), Is.EqualTo(world.ComputeStateHash()));
+    }
+
+    [Test]
+    public void Clone_RejectsARemovedGasBeforeCreatingANewPage()
+    {
+        using var simulation = CreateSimulation();
+        var source = simulation.GetVoxelGasMixture(simulation.CreateAndRegisterChunk(default), 0);
+        source.SetMoles(1, 2f);
+        var world = simulation.World;
+        world.SetAtmosConfig(new AtmosConfig { GasRegistry = [new GasProperties { Name = "Light" }] });
+        var before = world.ComputeStateHash();
+        world.StartRecording();
+        Assert.That(() => source.Clone(), Throws.InstanceOf<ArgumentException>());
+        Assert.That(world.StopRecording().Operations, Is.Empty);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
+    }
+
+    [Test]
     public void StoredTemperature_AllowsRawValuesAndUsesConfiguredFallback()
     {
         var config = CreateSimulationConfig();

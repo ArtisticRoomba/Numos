@@ -569,10 +569,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
             var (page, cell) = Resolve(slot, generation);
             foreach (var gas in gases)
             {
-                bool known = (uint)gas.GasId < (uint)_config.GasRegistry.Count ||
-                             (gas.GasId >= 0 && page.FindGasChannel(gas.GasId) >= 0);
-
-                if (!known || !float.IsFinite(gas.Moles) || gas.Moles < 0f)
+                if (!GasMixtureCells.IsValidAmount(_config.GasRegistry.Count, gas, page.FindGasChannel(gas.GasId)))
                     throw new ArgumentException("A recorded gas mixture holds an invalid gas amount.", nameof(gases));
             }
 
@@ -671,7 +668,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
         Debug.Assert(Monitor.IsEntered(StateGate));
         int slot = FindFreeSlot();
         var page = slot == SlotCapacity ? null : _pages[slot / PageSize];
-        return GasMixtureCells.Prepare(_config, CoefficientOf(volume), page, temperature, gases);
+        return GasMixtureCells.Prepare(_config, CoefficientOf(volume), page, temperature, gases, allowRetainedGas: true);
     }
 
     internal PreparedGasMixture PrepareReplacement(
