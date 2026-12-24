@@ -288,7 +288,18 @@ public interface IGasMixture
     ///     a voxel gives a container sized to the voxel's gas volume, or to the voxel volume for a solid voxel. The
     ///     caller must dispose it.
     /// </returns>
-    /// <exception cref="InvalidOperationException">A solver callback calls it during a tick.</exception>
+    /// <remarks>
+    ///     The clone can keep a gas with no registry entry only if the destination page has a channel
+    ///     for its gas ID.
+    ///     The world validates the totals before it allocates the mixture or records the allocation.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">
+    ///     A gas in the source mixture has no registry entry and no channel on the destination page.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The total number of moles, heat capacity, or pressure is NaN or infinity, or a solver callback calls
+    ///     this method during a tick.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     GasMixture Clone();
 

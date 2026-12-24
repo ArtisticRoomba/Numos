@@ -387,6 +387,14 @@ quantities unchanged. If an entry is incorrect or a new total overflows, the mix
 the world records one mixture content operation if the call succeeds and the
 list has at least one entry.
 
+When you transfer, remove, or clone gas, the world checks the new mole totals, heat capacities, and pressures
+before it changes either mixture or allocates a new one. If a value is NaN or infinity, the call throws
+`InvalidOperationException`.
+
+If the registry does not contain a gas ID from the source mixture, `Clone` can copy that gas only if the
+destination page has its channel. If the channel is missing, `Clone` throws `ArgumentOutOfRangeException`
+before it allocates a mixture.
+
 A handle belongs to one world and stops working when a restore drops its mixture. Save `canister.Id` with the entity
 that owns the canister. After a restore, a load, or a replay, call `world.TryGetGasMixture(id, out GasMixture? mixture)`
 to get a new handle. `world.GetGasMixtureIds()` lists every live mixture, so a loader can also find mixtures it has no
