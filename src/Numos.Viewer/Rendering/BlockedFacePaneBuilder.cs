@@ -91,9 +91,8 @@ internal static class BlockedFacePaneBuilder
             if (faces == VoxelFaces.None)
                 continue;
 
-            int x = index % dimensions.X;
-            int yz = index / dimensions.X;
-            var center = origin + new Vector3(x + 0.5f, yz % dimensions.Y + 0.5f, yz / dimensions.Y + 0.5f);
+            var local = chunk.GetCoordinates(checked((ushort)index));
+            var center = origin + new Vector3(local.X + 0.5f, local.Y + 0.5f, local.Z + 0.5f);
             for (int slot = 0; slot < 6; slot++)
             {
                 if (((int)faces & 1 << slot) == 0)

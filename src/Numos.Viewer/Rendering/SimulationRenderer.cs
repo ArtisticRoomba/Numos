@@ -185,14 +185,8 @@ public static class SimulationRenderer
 
     private static Vector3 GetCellCenter(ChunkDrawData chunk, int localIndex)
     {
-        int x = localIndex % chunk.Dimensions.X;
-        int yz = localIndex / chunk.Dimensions.X;
-        int y = yz % chunk.Dimensions.Y;
-        int z = yz / chunk.Dimensions.Y;
-        return new Vector3(
-            chunk.ChunkPosition.X * chunk.Dimensions.X + x + 0.5f,
-            chunk.ChunkPosition.Y * chunk.Dimensions.Y + y + 0.5f,
-            chunk.ChunkPosition.Z * chunk.Dimensions.Z + z + 0.5f);
+        var position = chunk.GetWorldCoordinates(checked((ushort)localIndex));
+        return new Vector3(position.X + 0.5f, position.Y + 0.5f, position.Z + 0.5f);
     }
 
     private static void DrawChunkOutline(ChunkDrawData chunk)
@@ -218,8 +212,7 @@ public static class SimulationRenderer
             if (!TryResolveVisibleHighlight(frame, highlight, focusedChunk, out var chunk))
                 continue;
 
-            var position = chunk.GetWorldCoordinates(highlight.Address.LocalIndex);
-            var center = new Vector3(position.X + 0.5f, position.Y + 0.5f, position.Z + 0.5f);
+            var center = GetCellCenter(chunk, highlight.Address.LocalIndex);
             Raylib.DrawCubeWiresV(center, HighlightSize, ToRaylibColor(highlight.Color));
         }
     }

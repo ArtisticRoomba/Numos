@@ -110,13 +110,10 @@ public static class ChunkMeshBuilder
             if (!cell.IsVisible || cell.VisibleFaces == VoxelFaceMask.None)
                 continue;
 
-            int x = index % dimensions.X;
-            int yz = index / dimensions.X;
-            int y = yz % dimensions.Y;
-            int z = yz / dimensions.Y;
-            float baseX = originX + x;
-            float baseY = originY + y;
-            float baseZ = originZ + z;
+            var local = chunk.GetCoordinates(checked((ushort)index));
+            float baseX = originX + local.X;
+            float baseY = originY + local.Y;
+            float baseZ = originZ + local.Z;
             for (int face = 0; face < FaceCorners.Length; face++)
             {
                 if (((int)cell.VisibleFaces & 1 << face) == 0)

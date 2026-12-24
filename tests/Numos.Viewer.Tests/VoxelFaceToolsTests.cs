@@ -397,13 +397,34 @@ public sealed class VoxelFaceToolsTests
         Assert.That(BlockedFacePaneBuilder.CountVertices(chunk), Is.Zero);
     }
 
-    private static ChunkDrawData BuildChunk(VoxelFaces[] faces, bool faceData)
+    [Test]
+    public void PaneBuilder_PlacesASlabInAThinChunkAwayFromTheOrigin()
+    {
+        var faces = new VoxelFaces[6];
+        faces[5] = VoxelFaces.PosZ;
+        var chunk = BuildChunk(faces, faceData: true, new Int3(-2, 3, -1), new Int3(2, 1, 3));
+        int count = BlockedFacePaneBuilder.CountVertices(chunk);
+        float[] positions = new float[count * 3];
+        int written = BlockedFacePaneBuilder.Write(chunk, positions, new byte[count * 4]);
+
+        Assert.That(written, Is.EqualTo(BlockedFacePaneBuilder.VerticesPerPane));
+        float[] center = [-2.5f, 3.5f, 0f];
+        float[] size = [BlockedFacePaneBuilder.Width, BlockedFacePaneBuilder.Width, BlockedFacePaneBuilder.Thickness];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float[] coordinates = Enumerable.Range(0, written).Select(vertex => positions[vertex * 3 + axis]).ToArray();
+            Assert.That(coordinates.Min(), Is.EqualTo(center[axis] - size[axis] * 0.5f).Within(1e-6f));
+            Assert.That(coordinates.Max(), Is.EqualTo(center[axis] + size[axis] * 0.5f).Within(1e-6f));
+        }
+    }
+
+    private static ChunkDrawData BuildChunk(VoxelFaces[] faces, bool faceData, Int3 position = default, Int3? dimensions = null)
     {
         var snapshot = new AtmosChunkSnapshot
         {
             Version = new AtmosChunkVersion(1, 1),
-            GridPosition = Int3.Zero,
-            Dimensions = new Int3(faces.Length, 1, 1),
+            GridPosition = position,
+            Dimensions = dimensions ?? new Int3(faces.Length, 1, 1),
             TotalPressure = Enumerable.Repeat(100f, faces.Length).ToArray(),
             Temperature = Enumerable.Repeat(293.15f, faces.Length).ToArray(),
             VoxelRoomMap = Enumerable.Repeat(1, faces.Length).ToArray(),
@@ -419,6 +440,6 @@ public sealed class VoxelFaceToolsTests
             1,
             additionalData: faceData ? VisualizationDataRequirements.BlockedFaces : VisualizationDataRequirements.None);
 
-        return frame.Chunks[Int3.Zero];
+        return frame.Chunks[position];
     }
 }
