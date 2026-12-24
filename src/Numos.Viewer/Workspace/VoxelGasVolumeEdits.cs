@@ -55,14 +55,8 @@ internal static class VoxelGasVolumeEdits
         GasVolumeMode mode,
         AtmosSimulationId? simulation)
     {
-        VoxelCell[] distinct = cells.Distinct().ToArray();
-        VoxelFaceData[] data = session.GetVoxelFaceData(distinct, simulation);
-        var air = new List<VoxelCell>(distinct.Length);
-        for (int index = 0; index < distinct.Length; index++)
-        {
-            if (data[index].IsAir)
-                air.Add(distinct[index]);
-        }
+        VoxelCell[] distinct = VoxelEditSelection.DistinctCells(cells);
+        List<VoxelCell> air = VoxelEditSelection.ReadAirCells(session, distinct, simulation, out int skipped);
 
         int edited = air.Count == 0
             ? 0
@@ -73,6 +67,6 @@ internal static class VoxelGasVolumeEdits
                 _ => session.ResetVoxelGasVolume(air, mode, simulation)
             };
 
-        return new VoxelFaceEditResult(edited, distinct.Length - air.Count);
+        return new VoxelFaceEditResult(edited, skipped);
     }
 }

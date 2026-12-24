@@ -56,18 +56,23 @@ public sealed class VoxelFaceToolsTests
         session.SetVoxelClassification(cells[0], VoxelClassification.RoomSolid);
         session.SetVoxelClassification(cells[3], VoxelClassification.RoomVoid);
         session.SetVoxelBlockedFaces(cells[2], VoxelFaces.PosZ);
+        int before = session.Timeline!.Operations.Count;
 
         var result = VoxelFaceEdits.SetBlockedFaces(
             session,
-            cells,
+            [cells[2], cells[3], cells[1], cells[0], cells[3], cells[2]],
             VoxelFaces.NegX,
             BlockedFacesEditMode.Block,
             Dimensions,
             null);
 
+        var edits = session.Timeline.Operations.Skip(before)
+            .Select(entry => (SetVoxelBlockedFacesOperation)((AtmosWorldSimulationOperation)entry.Operation).Operation)
+            .ToArray();
         Assert.Multiple(() =>
         {
             Assert.That(result, Is.EqualTo(new VoxelFaceEditResult(2, 2)));
+            Assert.That(edits.Select(edit => edit.LocalVoxelIndex), Is.EqualTo(new ushort[] { 1, 2 }));
             Assert.That(session.GetVoxelFaceState(cells[1]).BlockedFaces, Is.EqualTo(VoxelFaces.NegX));
             // Block keeps the face the voxel already blocked.
             Assert.That(session.GetVoxelFaceState(cells[2]).BlockedFaces, Is.EqualTo(VoxelFaces.NegX | VoxelFaces.PosZ));
@@ -119,6 +124,40 @@ public sealed class VoxelFaceToolsTests
             Assert.That(result, Is.EqualTo(new VoxelFaceEditResult(3, 0)));
             Assert.That(session.GetVoxelFaceData(cells[0]).Permeability, Is.EqualTo(0.25f));
             Assert.That(session.GetVoxelFaceData(session.GetCell(Int3.Zero, 0, 0, 0)).Permeability, Is.EqualTo(1f));
+        });
+    }
+
+    [Test]
+    public void SetPermeability_CompactsBoxesBeforeEditingDistinctAirRemainders()
+    {
+        using var session = CreateSession();
+        session.AddChunk(Int3.PosX, 1);
+        var solid = session.GetCell(Int3.PosX, 0, 0, 0);
+        var boxedAir = session.GetCell(Int3.PosX, 1, 0, 0);
+        var voidCell = session.GetCell(Int3.Zero, 2, 0, 0);
+        var first = session.GetCell(Int3.Zero, 3, 0, 0);
+        var second = session.GetCell(Int3.Zero, 0, 0, 0);
+        session.SetVoxelClassification(solid, VoxelClassification.RoomSolid);
+        session.SetVoxelClassification(voidCell, VoxelClassification.RoomVoid);
+        int before = session.Timeline!.Operations.Count;
+
+        var result = VoxelFaceEdits.SetPermeability(
+            session, [first, solid, voidCell, second, boxedAir, first, voidCell, solid], 0.25f, Dimensions, null);
+
+        var edits = session.Timeline.Operations.Skip(before)
+            .Select(entry => ((AtmosWorldSimulationOperation)entry.Operation).Operation)
+            .ToArray();
+        Assert.That(edits, Has.Length.EqualTo(3));
+        Assert.Multiple(() =>
+        {
+            Assert.That(result, Is.EqualTo(new VoxelFaceEditResult(3, 2)));
+            Assert.That(edits[0], Is.TypeOf<EditVoxelBoxOperation>());
+            Assert.That(edits[1..], Is.EqualTo(new AtmosOperation[]
+            {
+                new SetVoxelPermeabilityOperation(Int3.Zero, first.LocalIndex, 0.25f),
+                new SetVoxelPermeabilityOperation(Int3.Zero, second.LocalIndex, 0.25f)
+            }));
+            Assert.That(session.GetVoxelFaceData(boxedAir).Permeability, Is.EqualTo(0.25f));
         });
     }
 
@@ -212,17 +251,23 @@ public sealed class VoxelFaceToolsTests
     }
 
     [Test]
-    public void GasVolumeEdits_SkipSolidVoxelsAndEditTheAir()
+    public void GasVolumeEdits_SkipSolidAndVoidVoxelsAndEditDistinctAirInOrder()
     {
         using var session = CreateSession();
         var solid = session.GetCell(Int3.Zero, 0, 0, 0);
         var first = session.GetCell(Int3.Zero, 1, 0, 0);
         var second = session.GetCell(Int3.Zero, 2, 0, 0);
+        var voidCell = session.GetCell(Int3.Zero, 3, 0, 0);
         session.SetVoxelClassification(solid, VoxelClassification.RoomSolid);
-        VoxelCell[] cells = [solid, first, second, first];
+        session.SetVoxelClassification(voidCell, VoxelClassification.RoomVoid);
+        VoxelCell[] cells = [solid, second, voidCell, first, second, solid, voidCell];
+        int before = session.Timeline!.Operations.Count;
 
         // The session stops at the first solid voxel, so without the air filter the edit would change nothing.
         var set = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Set, 0.5f, GasVolumeMode.Delete, null);
+        var setEdits = session.Timeline.Operations.Skip(before)
+            .Select(entry => (SetVoxelOccupiedVolumeOperation)((AtmosWorldSimulationOperation)entry.Operation).Operation)
+            .ToArray();
         float afterSet = session.GetVoxelGasVolume(first);
         var change = VoxelGasVolumeEdits.Apply(session, cells, GasVolumeEditKind.Change, -0.25f, GasVolumeMode.Compress, null);
         float afterChange = session.GetVoxelGasVolume(second);
@@ -230,11 +275,12 @@ public sealed class VoxelFaceToolsTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(set, Is.EqualTo(new VoxelFaceEditResult(2, 1)));
+            Assert.That(set, Is.EqualTo(new VoxelFaceEditResult(2, 2)));
+            Assert.That(setEdits.Select(edit => edit.LocalVoxelIndex), Is.EqualTo(new ushort[] { 2, 1 }));
             Assert.That(afterSet, Is.EqualTo(0.5f));
-            Assert.That(change, Is.EqualTo(new VoxelFaceEditResult(2, 1)));
+            Assert.That(change, Is.EqualTo(new VoxelFaceEditResult(2, 2)));
             Assert.That(afterChange, Is.EqualTo(0.25f));
-            Assert.That(reset, Is.EqualTo(new VoxelFaceEditResult(2, 1)));
+            Assert.That(reset, Is.EqualTo(new VoxelFaceEditResult(2, 2)));
             Assert.That(session.GetVoxelGasVolume(first), Is.EqualTo(1f));
             Assert.That(session.GetVoxelGasVolume(solid), Is.Zero);
         });

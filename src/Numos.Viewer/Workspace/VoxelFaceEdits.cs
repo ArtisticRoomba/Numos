@@ -112,7 +112,7 @@ internal static class VoxelFaceEdits
         Int3 chunkDimensions,
         AtmosSimulationId? simulation)
     {
-        VoxelCell[] distinct = cells.Distinct().ToArray();
+        VoxelCell[] distinct = VoxelEditSelection.DistinctCells(cells);
         var boxes = default(VoxelFaceEditResult);
         IReadOnlyList<VoxelCell> rest = distinct;
         if (mode == BlockedFacesEditMode.Set)
@@ -121,25 +121,19 @@ internal static class VoxelFaceEdits
             boxes = EditChunkBoxes(session, distinct, chunkDimensions, edit, simulation, out rest);
         }
 
-        VoxelFaceData[] data = session.GetVoxelFaceData(rest, simulation);
         var groups = new Dictionary<VoxelFaces, List<VoxelCell>>();
-        int skipped = 0;
-        for (int index = 0; index < rest.Count; index++)
+        int skipped = rest.Count;
+        foreach (var (cell, blockedFaces) in VoxelEditSelection.ReadAir(session, rest, simulation))
         {
-            if (!data[index].IsAir)
-            {
-                skipped++;
-                continue;
-            }
-
-            var mask = Combine(data[index].BlockedFaces, draft, mode);
+            var mask = Combine(blockedFaces, draft, mode);
             if (!groups.TryGetValue(mask, out List<VoxelCell>? group))
             {
                 group = [];
                 groups.Add(mask, group);
             }
 
-            group.Add(rest[index]);
+            group.Add(cell);
+            skipped--;
         }
 
         int edited = 0;
@@ -181,7 +175,7 @@ internal static class VoxelFaceEdits
                 "The permeability must be a normal number above 0 and at most 1.");
         }
 
-        VoxelCell[] distinct = cells.Distinct().ToArray();
+        VoxelCell[] distinct = VoxelEditSelection.DistinctCells(cells);
         var boxes = EditChunkBoxes(
             session,
             distinct,
@@ -190,16 +184,9 @@ internal static class VoxelFaceEdits
             simulation,
             out IReadOnlyList<VoxelCell> rest);
 
-        VoxelFaceData[] data = session.GetVoxelFaceData(rest, simulation);
-        var air = new List<VoxelCell>();
-        for (int index = 0; index < rest.Count; index++)
-        {
-            if (data[index].IsAir)
-                air.Add(rest[index]);
-        }
-
+        List<VoxelCell> air = VoxelEditSelection.ReadAirCells(session, rest, simulation, out int skipped);
         int edited = air.Count > 0 ? session.SetVoxelPermeability(air, permeability, simulation) : 0;
-        return new VoxelFaceEditResult(boxes.Edited + edited, boxes.SolidOrVoidSkipped + rest.Count - air.Count);
+        return new VoxelFaceEditResult(boxes.Edited + edited, boxes.SolidOrVoidSkipped + skipped);
     }
 
     /// <summary>
