@@ -471,6 +471,71 @@ public sealed partial class WorkbenchConfigValueTests
         });
     }
 
+    [Test]
+    public void ParsedSolverEdit_UsesTheRegisteredMemberWhenDescriptorsAreRecreated()
+    {
+        SolverConfigurationTypes.RegisterDefault<FreshConfig>();
+        var config = new AtmosConfig();
+        config.SolverConfigurations.Add(new FreshConfig(1f));
+        var member = NumosState.StateMembers<FreshConfig>().Single();
+        Assert.That(NumosState.StateMembers<FreshConfig>().Single(), Is.Not.SameAs(member));
+
+        var parsed = WorkbenchSession.ParseValue(member, "2.5");
+        AtmosConfigEditor.Apply(config, [WorkbenchConfigEdit.SetSolverConfigurationMember(FreshConfig.ConfigKey, parsed)]);
+
+        Assert.That(config.SolverConfigurations.OfType<FreshConfig>().Single().Rate, Is.EqualTo(2.5f));
+    }
+
+    [Test]
+    public void ParsedGasEdit_UsesTheHeldComponentsDescriptorAndRange()
+    {
+        var config = new AtmosConfig();
+        config.GasRegistry.Add(new GasProperties { Name = "Neon" });
+        config.GasRegistry.SetComponent(0, new Glow { Brightness = 1f });
+        const string memberName = nameof(Glow.Brightness);
+        var detachedMember = new AtmosStateMember(
+            memberName, memberName, typeof(float), static value => ((Glow)value).Brightness,
+            withValue: static (_, _) => throw new AssertionException("The copy must use the held component's descriptor."));
+
+        var parsed = WorkbenchSession.ParseValue(detachedMember, "2.5");
+        AtmosConfigEditor.Apply(config, [WorkbenchConfigEdit.SetGasComponentMember(0, GlowKey, parsed)]);
+        var outOfRange = WorkbenchSession.ParseValue(detachedMember, "-1");
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            AtmosConfigEditor.Apply(config, [WorkbenchConfigEdit.SetGasComponentMember(0, GlowKey, outOfRange)]));
+        var integerMember = new AtmosStateMember(memberName, memberName, typeof(int), static _ => 0);
+        var wrongType = WorkbenchSession.ParseValue(integerMember, "2");
+        Assert.Throws<ArgumentException>(() =>
+            AtmosConfigEditor.Apply(config, [WorkbenchConfigEdit.SetGasComponentMember(0, GlowKey, wrongType)]));
+
+        Assert.That(config.GasRegistry.TryGetComponent(0, out Glow glow) ? glow.Brightness : 0f, Is.EqualTo(2.5f));
+    }
+
+    private sealed record FreshConfig(float Rate) : IAtmosSolverConfiguration, INumosState<FreshConfig>
+    {
+        internal const string ConfigKey = "numos-workbench-tests/fresh-descriptors";
+
+        public string Key => ConfigKey;
+        public static string StateKey => ConfigKey;
+        public static ulong SchemaFingerprint => 1;
+
+        public static IReadOnlyList<AtmosStateMember> StateMembers =>
+        [
+            new AtmosStateMember(nameof(Rate), nameof(Rate), typeof(float), static instance => ((FreshConfig)instance).Rate,
+                withValue: static (instance, value) => ((FreshConfig)instance) with { Rate = (float)value! })
+        ];
+
+        public IAtmosSolverConfiguration CreateSnapshot(IGasRegistry gasRegistry) => this;
+        public bool SemanticallyEquals(IAtmosSolverConfiguration other) => other is FreshConfig config && StateEquals(this, config);
+        public ulong ComputeStateHash() => BitConverter.SingleToUInt32Bits(Rate);
+
+        public static bool StateEquals(FreshConfig left, FreshConfig right) => CompareState(left, right) == 0;
+        public static int CompareState(FreshConfig left, FreshConfig right) => left.ComputeStateHash().CompareTo(right.ComputeStateHash());
+
+        public void WriteState<TSink>(ref TSink sink) where TSink : struct, IStateSink => WriteState(ref sink, this);
+        public static void WriteState<TSink>(ref TSink sink, FreshConfig value) where TSink : struct, IStateSink => sink.WriteSingle(value.Rate);
+        public static FreshConfig ReadState(ref StateReader reader, IGasRegistry? gases) => new(reader.ReadSingle());
+    }
+
     private static WorkbenchSession CreateSession()
     {
         var session = new WorkbenchSession();

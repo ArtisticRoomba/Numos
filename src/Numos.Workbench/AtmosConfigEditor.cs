@@ -59,8 +59,8 @@ public static class AtmosConfigEditor
 
     internal static void ApplyAtmosConfigMember(AtmosConfig config, ParsedStateValue parsed)
     {
-        RequireMemberOwner(NumosState.StateMembers<AtmosConfig>(), parsed.Descriptor);
-        WriteAtmosConfigMember(config, parsed);
+        var bound = BindParsedValue(NumosState.StateMembers<AtmosConfig>(), "atmosphere configuration", parsed);
+        WriteAtmosConfigMember(config, bound);
     }
 
     private static void WriteAtmosConfigMember(AtmosConfig config, ParsedStateValue parsed)
@@ -143,8 +143,8 @@ public static class AtmosConfigEditor
 
     internal static void ApplySolverConfigurationMember(AtmosConfig config, string key, ParsedStateValue parsed)
     {
-        RequireMemberOwner(GetSolverConfigurationMembers(key), parsed.Descriptor);
-        WriteSolverConfigurationMember(config, key, parsed);
+        var bound = BindParsedValue(GetSolverConfigurationMembers(key), $"solver configuration '{key}'", parsed);
+        WriteSolverConfigurationMember(config, key, bound);
     }
 
     private static IReadOnlyList<AtmosStateMember> GetSolverConfigurationMembers(string key)
@@ -394,7 +394,9 @@ public static class AtmosConfigEditor
 
     internal static void ApplyGasComponentMember(AtmosConfig config, int gasId, string key, ParsedStateValue parsed)
     {
-        WriteGasComponentMember(config, gasId, GetGasComponent(config, gasId, key), parsed);
+        var entry = GetGasComponent(config, gasId, key);
+        var bound = BindParsedValue(entry.Members, $"gas component '{key}'", parsed);
+        WriteGasComponentMember(config, gasId, entry, bound);
     }
 
     private static GasComponentEntry GetGasComponent(AtmosConfig config, int gasId, string key)
@@ -493,10 +495,24 @@ public static class AtmosConfigEditor
         return config.GasRegistry[gasId].Name;
     }
 
-    private static void RequireMemberOwner(IReadOnlyList<AtmosStateMember> descriptors, AtmosStateMember descriptor)
+    private static ParsedStateValue BindParsedValue(
+        IReadOnlyList<AtmosStateMember> descriptors, string owner, ParsedStateValue parsed)
     {
-        if (!descriptors.Contains(descriptor))
-            throw new ArgumentException($"'{descriptor.Name}' does not belong to the configuration type.", nameof(descriptor));
+        string name = parsed.Descriptor.Name;
+        if (!WorkbenchStateValues.TryFindEditableMember(descriptors, name, copy: true, out var descriptor, out var failure))
+        {
+            throw failure == WorkbenchValueError.UnknownMember
+                ? new ArgumentException($"The {owner} has no state member '{name}'.", "value")
+                : new ArgumentException($"'{name}' of the {owner} is read-only to tools.", "value");
+        }
+
+        if (descriptor.ValueType != parsed.Descriptor.ValueType)
+            throw new ArgumentException($"'{descriptor.Name}' of the {owner} requires a {descriptor.ValueType} value.", "value");
+
+        if (WorkbenchStateValues.ValidateRange(descriptor, parsed.Value) is { } error)
+            throw new ArgumentOutOfRangeException("value", error);
+
+        return new ParsedStateValue(descriptor, parsed.Value);
     }
 
     /// <summary>
