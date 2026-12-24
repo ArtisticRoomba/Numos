@@ -116,6 +116,15 @@ public sealed class WorkbenchField
         ValueInSolid = valueInSolid;
     }
 
+    internal WorkbenchField(string name, SnapshotVelocities velocities, Func<SnapshotVelocities.Field, int, float> read)
+    {
+        Name = name;
+        Unit = "m/s";
+        Required = SnapshotVelocities.RequiredFields | AtmosChunkSnapshotFields.VoxelClassification;
+        Velocities = velocities;
+        ReadVelocity = read;
+    }
+
     /// <summary>
     ///     Creates a region field.
     /// </summary>
@@ -140,7 +149,6 @@ public sealed class WorkbenchField
         Name = name;
         Unit = unit ?? string.Empty;
         Required = AtmosChunkSnapshotFields.VoxelClassification;
-        Sampler = static (in _, _) => float.NaN;
         HaloSource = haloSource;
         RegionComputer = computer;
         NeedsReferenceAtPoints = needsReferenceAtPoints;
@@ -186,7 +194,9 @@ public sealed class WorkbenchField
     /// </summary>
     public bool ValueInSolid { get; }
 
-    private WorkbenchFieldSampler Sampler { get; }
+    private WorkbenchFieldSampler? Sampler { get; }
+    private SnapshotVelocities? Velocities { get; }
+    private Func<SnapshotVelocities.Field, int, float>? ReadVelocity { get; }
 
     internal void ComputeRegion(in WorkbenchRegionInput input, Span<float> destination)
     {
@@ -201,13 +211,21 @@ public sealed class WorkbenchField
     /// <returns>The value, or NaN for a solid voxel when <see cref="ValueInSolid" /> is false.</returns>
     public float Sample(in AtmosChunkSnapshot snapshot, int localIndex)
     {
+        var read = new SnapshotVelocities.ChunkRead();
+        return SampleInChunk(in snapshot, localIndex, ref read);
+    }
+
+    internal float SampleInChunk(in AtmosChunkSnapshot snapshot, int localIndex, ref SnapshotVelocities.ChunkRead read)
+    {
         if (IsRegionField)
             throw new InvalidOperationException($"Field '{Name}' is a region field. Read it through the session.");
 
         if (!ValueInSolid && snapshot.VoxelRoomMap[localIndex] == VoxelClassification.RoomSolid)
             return float.NaN;
 
-        return Sampler(in snapshot, localIndex);
+        return Velocities == null
+            ? Sampler!(in snapshot, localIndex)
+            : ReadVelocity!(read.Get(Velocities, in snapshot), localIndex);
     }
 }
 
@@ -363,37 +381,11 @@ public sealed class WorkbenchFieldRegistry
     {
         ArgumentNullException.ThrowIfNull(configProvider);
         var velocities = new SnapshotVelocities(configProvider);
-        Register(
-            new WorkbenchField(
-                "velocityX",
-                "m/s",
-                SnapshotVelocities.RequiredFields,
-                (in snapshot, index) => velocities.Get(in snapshot).X[index]));
-
-        Register(
-            new WorkbenchField(
-                "velocityY",
-                "m/s",
-                SnapshotVelocities.RequiredFields,
-                (in snapshot, index) => velocities.Get(in snapshot).Y[index]));
-
-        Register(
-            new WorkbenchField(
-                "velocityZ",
-                "m/s",
-                SnapshotVelocities.RequiredFields,
-                (in snapshot, index) => velocities.Get(in snapshot).Z[index]));
-
-        Register(
-            new WorkbenchField(
-                "speed",
-                "m/s",
-                SnapshotVelocities.RequiredFields,
-                (in snapshot, index) =>
-                {
-                    SnapshotVelocities.Field velocity = velocities.Get(in snapshot);
-                    return FlowFieldMath.Speed(velocity.X[index], velocity.Y[index], velocity.Z[index]);
-                }));
+        Register(new WorkbenchField("velocityX", velocities, static (field, index) => field.X[index]));
+        Register(new WorkbenchField("velocityY", velocities, static (field, index) => field.Y[index]));
+        Register(new WorkbenchField("velocityZ", velocities, static (field, index) => field.Z[index]));
+        Register(new WorkbenchField("speed", velocities,
+            static (field, index) => FlowFieldMath.Speed(field.X[index], field.Y[index], field.Z[index])));
 
         Register(
             new WorkbenchField(
@@ -589,7 +581,25 @@ internal sealed class SnapshotVelocities(Func<AtmosConfig> configProvider)
     private readonly ConditionalWeakTable<object, CachedField> _fields = new();
     private readonly Dictionary<(int VoxelCount, bool HasFields), Field> _constantFields = [];
 
-    internal Field Get(in AtmosChunkSnapshot snapshot)
+    // Keep this value local to one pass over one chunk. The next pass must check the draft masses again.
+    internal struct ChunkRead
+    {
+        private SnapshotVelocities? _owner;
+        private Field? _field;
+
+        internal Field Get(SnapshotVelocities owner, in AtmosChunkSnapshot snapshot)
+        {
+            if (_owner != owner)
+            {
+                _field = owner.Get(in snapshot);
+                _owner = owner;
+            }
+
+            return _field!;
+        }
+    }
+
+    private Field Get(in AtmosChunkSnapshot snapshot)
     {
         int voxelCount = snapshot.Dimensions.X * snapshot.Dimensions.Y * snapshot.Dimensions.Z;
         var gases = snapshot.Gases;

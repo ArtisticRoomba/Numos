@@ -88,6 +88,37 @@ public sealed class WorkbenchFlowFieldTests
     }
 
     [Test]
+    public void VelocityFields_ReadMassesOncePerChunkOnEachSamplingPass()
+    {
+        using var session = CreateRow();
+        session.EditRegion(Row, new RegionEdit(Gases: [new RegionGas(0, 3f)], GasTemperatureK: 300f));
+        session.EditRegion(Row, new RegionEdit(Velocity: new Vector3(4f, 0f, 0f)));
+        var config = session.Config!;
+        int reads = 0;
+        session.Fields.RegisterFlowFields(() =>
+        {
+            reads++;
+            return config;
+        });
+
+        string[] names = ["velocityX", "velocityY", "velocityZ", "speed"];
+        var box = session.ReadBox(Row, names);
+        Assert.That(reads, Is.EqualTo(2));
+        Assert.That(box[3], Is.All.EqualTo(4f).Within(1e-5f));
+
+        var sampler = session.CreateSampler([Int3.Zero, new Int3(2, 0, 0), new Int3(7, 0, 0)], names);
+        var values = new float[12];
+        sampler.Sample(values);
+        Assert.That(reads, Is.EqualTo(4));
+        Assert.That(values[7], Is.EqualTo(4f).Within(1e-5f));
+
+        config.GasRegistry.Replace(0, config.GasRegistry[0] with { MolarMass = 2f * MolarMass });
+        sampler.Sample(values);
+        Assert.That(reads, Is.EqualTo(6));
+        Assert.That(values[7], Is.EqualTo(2f).Within(1e-5f));
+    }
+
+    [Test]
     public void VelocityFields_DistinguishAbsentMomentumFromMissingSnapshotData()
     {
         var config = new AtmosConfig { GasRegistry = [new GasProperties { Name = "Gas", MolarMass = 1f }] };

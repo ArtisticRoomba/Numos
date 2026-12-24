@@ -136,12 +136,13 @@ public sealed class VoxelSampler
                     continue;
                 }
 
+                var read = new SnapshotVelocities.ChunkRead();
                 foreach (var (point, local) in group.Voxels)
                 {
                     for (int column = 0; column < columns; column++)
                     {
                         if (!Fields[column].IsRegionField)
-                            destination[point * columns + column] = Fields[column].Sample(in snapshot, local);
+                            destination[point * columns + column] = Fields[column].SampleInChunk(in snapshot, local, ref read);
                     }
                 }
             }
@@ -419,6 +420,7 @@ public sealed partial class WorkbenchSession
                 continue;
             }
 
+            var read = new SnapshotVelocities.ChunkRead();
             int offsetX = (int)(cx * dimensions.X - minX);
             int offsetY = (int)(cy * dimensions.Y - minY);
             int offsetZ = (int)(cz * dimensions.Z - minZ);
@@ -431,7 +433,7 @@ public sealed partial class WorkbenchSession
                 for (int x = low.X; x <= high.X; x++)
                 {
                     for (int field = 0; field < fields.Count; field++)
-                        destinations[field][targetRow + x] = fields[field].Sample(in snapshot, sourceRow + x);
+                        destinations[field][targetRow + x] = fields[field].SampleInChunk(in snapshot, sourceRow + x, ref read);
                 }
             }
         }
