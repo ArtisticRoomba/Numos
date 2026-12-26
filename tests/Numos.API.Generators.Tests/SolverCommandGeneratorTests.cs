@@ -753,6 +753,32 @@ public sealed class SolverCommandGeneratorTests
         });
     }
 
+    [TestCase("public virtual", "public")]
+    [TestCase("internal virtual", "internal")]
+    [TestCase("protected internal virtual", "protected internal")]
+    [TestCase("private protected virtual", "private protected")]
+    [TestCase("public", "protected")]
+    public void GeneratedBaseHook_InheritsAccessibilityOnlyWhenOverriding(string modifiers, string expected)
+    {
+        string root = $$"""
+                        using System;
+                        using Numos.CoreSim;
+                        namespace MyMod;
+                        public class Root
+                        {
+                            {{modifiers}} bool InvokeSolverCommand(
+                                int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown) =>
+                                throw new Exception();
+                        }
+                        """;
+        string middle = BaseSolver.Replace(": IAtmosWorldSolver", ": Root, IAtmosWorldSolver");
+        var results = Run(out var output, out var diagnostics, null, root, middle, DerivedSolver);
+        Assert.That(diagnostics, Is.Empty);
+        Assert.That(GeneratorHarness.Errors(output), Is.Empty);
+        string generated = GeneratorHarness.GeneratedSource(results[0], "MyMod.Burner.NumosCommands.g.cs");
+        Assert.That(generated, Does.Contain(expected + " override bool InvokeSolverCommand("));
+    }
+
     [Test]
     public void AbstractBaseHook_OverridesWithoutABaseCall()
     {

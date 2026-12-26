@@ -232,6 +232,8 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
         var commandsInterface = attributeType?.ContainingAssembly.GetTypeByMetadataName(CommandsInterfaceMetadataName);
         var dispatch = commandsInterface?.GetMembers("InvokeCommand").OfType<IMethodSymbol>().FirstOrDefault();
         string modifiers = type.IsSealed ? "private" : "protected virtual";
+        bool generatedBase = false;
+        string? overrideModifiers = null;
         SolverCommandHookModel? hook = null;
         var commands = new List<SolverCommandBaseCommand>();
         for (var current = type.TypeKind == TypeKind.Class ? type.BaseType : null;
@@ -261,17 +263,22 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             {
                 bool compatible = !existing.IsStatic && existing.RefKind == dispatch.RefKind &&
                                   SymbolEqualityComparer.Default.Equals(existing.ReturnType, dispatch.ReturnType);
-                bool overrides = compatible && existing.IsOverridableHook();
+                if (compatible && existing.IsOverridableHook())
+                    overrideModifiers = existing.OverrideAccessibility(type) + " override";
 
                 // When a base declares a new virtual hook, the inherited InvokeCommand can call the hidden hook.
                 hook = new SolverCommandHookModel(
                     InheritsInterface: false,
-                    overrides ? existing.OverrideAccessibility(type) + " override" : "new " + modifiers,
+                    overrideModifiers ?? "new " + modifiers,
                     compatible && !existing.IsAbstract);
             }
             else if (hasCommands && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                hook = new SolverCommandHookModel(true, "protected override", true);
+                generatedBase = true;
         }
+
+        // A generated base inherits the accessibility of the hook it overrides, or introduces a protected hook.
+        if (generatedBase)
+            hook = new SolverCommandHookModel(true, overrideModifiers ?? "protected override", true);
 
         return (
             hook ?? new SolverCommandHookModel(false, modifiers, false),
