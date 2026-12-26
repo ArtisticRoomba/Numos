@@ -2262,9 +2262,10 @@ that throws, and how replay compares the outcome). The generator implements the 
 inside an `AtmosSolverCommandScope`. `InvokeCommand` decodes a recorded payload and calls `Apply{Name}` for replay.
 
 An `Apply{Name}` whose first parameter is an `AtmosWorld` gets the world that holds the solver in both calls. The world
-is not part of the payload. The switch lives in an `InvokeSolverCommand` hook. A class whose base classes have commands
-overrides the hook and passes an unknown id to the base. A base command therefore still replays through a derived
-instance. A module initializer registers the wire names, so a replay error prints the command name instead of its id.
+is not part of the payload. The switch lives in an `InvokeSolverCommand` hook. A derived solver passes unknown ids to
+the nearest matching base hook. If you write that hook yourself, pass unknown ids to the base hook so inherited
+commands can replay. A module initializer registers the wire names, so a replay error prints the command name
+instead of its id.
 
 The generator reports these diagnostics.
 
@@ -2276,6 +2277,7 @@ The generator reports these diagnostics.
 | `NUMOSCOMMAND004` | Error    | The class has no non-generic instance `Apply{Name}` method with the same by-value parameter types, with or without a leading `AtmosWorld` parameter.                                        |
 | `NUMOSCOMMAND005` | Error    | Two commands of one class have the same command id. Neither is generated. A command with the id of a base class command is reported too, and only the base command is generated.            |
 | `NUMOSCOMMAND006` | Error    | The wire name passed to `[SolverCommand]` is blank.                                                                                                                                         |
+| `NUMOSCOMMAND007` | Error    | The solver inherits commands, but the nearest matching `InvokeSolverCommand` is static, abstract, returns by reference, or returns a type other than `bool`.                                |
 
 ### 12.2 Solver-specific configuration
 

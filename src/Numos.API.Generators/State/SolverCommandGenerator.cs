@@ -461,12 +461,25 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             if (typeHasErrors || commands.Length == 0)
                 continue;
 
+            var first = members[0];
+            if (!first.Hook.CallsBase && first.BaseCommands.Count > 0)
+            {
+                diagnostics.Add(
+                    DiagnosticInfo.Create(
+                        SolverCommandDiagnostics.HiddenBaseCommand,
+                        first.Location,
+                        first.TypeDisplayName,
+                        first.BaseCommands[0].DisplayName));
+
+                continue;
+            }
+
             types.Add(
                 new SolverCommandTypeModel(
-                    members[0].Type,
-                    members[0].TypeName,
+                    first.Type,
+                    first.TypeName,
                     commands.ToEquatableArray(),
-                    members[0].Hook));
+                    first.Hook));
         }
 
         return new GeneratorOutput<SolverCommandTypeModel>(diagnostics.ToEquatableArray(), types.ToEquatableArray());

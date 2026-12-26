@@ -13,6 +13,7 @@
  NUMOSCOMMAND004   | Numos.API.SolverCommand    | Error    | Solver command has no Apply method                                 
  NUMOSCOMMAND005   | Numos.API.SolverCommand    | Error    | Two solver commands have the same command id                       
  NUMOSCOMMAND006   | Numos.API.SolverCommand    | Error    | Solver command wire name is blank                                  
+ NUMOSCOMMAND007   | Numos.API.SolverCommand    | Error    | Solver cannot replay inherited commands
  NUMOSCOMPONENT001 | Numos.API.ChunkComponent   | Error    | Chunk component must be a non-generic partial struct               
  NUMOSCOMPONENT002 | Numos.API.ChunkComponent   | Error    | Chunk component must be visible to its namespace                   
  NUMOSCOMPONENT003 | Numos.API.ChunkComponent   | Error    | Chunk component key is blank                                       

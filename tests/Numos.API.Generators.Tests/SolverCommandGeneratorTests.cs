@@ -644,6 +644,41 @@ public sealed class SolverCommandGeneratorTests
         });
     }
 
+    [TestCase("protected new static bool", "=> throw new Exception();")]
+    [TestCase("protected new virtual ref bool", "=> throw new Exception();")]
+    [TestCase("protected new virtual ref readonly bool", "=> throw new Exception();")]
+    [TestCase("protected new virtual int", "=> throw new Exception();")]
+    [TestCase("protected abstract override bool", ";")]
+    public void HiddenInheritedCommand_ReportsNumosCommand007OncePerSolver(string modifiers, string body)
+    {
+        string middle = $$"""
+                          using System;
+                          using Numos.CoreSim;
+                          namespace MyMod;
+                          public abstract class Parent : BurnerBase
+                          {
+                              {{modifiers}} InvokeSolverCommand(
+                                  int id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown) {{body}}
+                          }
+                          """;
+        const string child = """
+                             using Numos.API;
+                             namespace MyMod;
+                             public sealed partial class Solver : Parent
+                             {
+                                 [SolverCommand] public partial void Reset();
+                                 private void ApplyReset() { }
+                                 [SolverCommand] public partial void Cool();
+                                 private void ApplyCool() { }
+                             }
+                             """;
+
+        Run(out _, out var diagnostics, null, BaseSolver, middle, child);
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMMAND007" }));
+        Assert.That(diagnostics[0].GetMessage(),
+            Does.Contain("MyMod.Solver").And.Contain("MyMod.BurnerBase.Heat").And.Contain("InvokeSolverCommand"));
+    }
+
     private static void WithGeneratedSolver(Compilation output, Action<IAtmosSolverCommands> test, MemoryStream? library = null)
     {
         using var image = new MemoryStream();
