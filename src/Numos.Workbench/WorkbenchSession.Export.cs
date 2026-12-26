@@ -423,8 +423,10 @@ public sealed partial class WorkbenchSession
     ///     </para>
     ///     <para>
     ///         The `schlieren` visualization maps the range maximum to black. Its automatic range is zero to the
-    ///         largest density gradient in the slice, the same normalization as the `schlieren` export field. Pass a
-    ///         fixed range or a schlieren reference to keep one scale across frames.
+    ///         largest density gradient in the slice. If the slice has no positive finite gradient, the maximum is the
+    ///         largest finite gradient in the full chunks that intersect the slice. If those chunks have no positive
+    ///         finite gradient, the maximum is 1. A fixed range or a schlieren reference keeps the color scale the same
+    ///         across frames.
     ///     </para>
     /// </remarks>
     public SliceImage RenderSlice(

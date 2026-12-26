@@ -486,8 +486,11 @@ sequential color ramp. The velocity components use a brown, white, and teal ramp
 around 0. For these maps, the builder adds one to an even `levels`, so 0 gets white on a symmetric range.
 
 `schlieren` is grayscale, with white for no gradient and black for the steepest gradient. Its range maximum is `g_ref`,
-and its automatic range is 0 to the largest gradient in the slice. Pass `schlierenReference` or `range` to fix it, which
-keeps one scale across frames. Schlieren always starts at 0 and does not use the `min` of `range`.
+and its automatic range is 0 to the largest gradient in the slice. If the slice has no positive finite gradient, the
+maximum is the largest finite gradient in the full chunks that intersect the slice. If those chunks have no positive
+finite gradient, the maximum is 1. To use the same color scale across frames, set `range.max` or `schlierenReference`.
+If you set both, `range.max` sets the maximum. The color scale starts at 0. The runner validates `range.min` and
+reports it as `rangeMin` when you give a range.
 
 By default, the color range spans the finite values of the air voxels in the slice. Solid and void voxels do not count.
 Pass `range` as `{min, max}` to fix it. The response reports the range used. The image has `u` left to right and `v`

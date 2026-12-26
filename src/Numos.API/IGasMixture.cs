@@ -189,6 +189,8 @@ public interface IGasMixture
     /// <exception cref="InvalidOperationException">
     ///     Called from a solver callback while a tick is executing. To move gas from a solver callback, use
     ///     <see cref="TransferTo" /> or <see cref="TransferRatioTo" /> with an existing destination.
+    ///     If one part has non-finite total moles, heat capacity, or pressure, the method throws before it allocates
+    ///     a mixture or changes the source.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     GasMixture Remove(float moles);
@@ -204,7 +206,10 @@ public interface IGasMixture
     ///     The caller must dispose the result. The result is empty when the source voxel is solid or void.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ratio" /> is non-finite.</exception>
-    /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The method throws if a solver callback calls it during a tick. If one part has non-finite total moles,
+    ///     heat capacity, or pressure, the method throws before it allocates a mixture or changes the source.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     GasMixture RemoveRatio(float ratio);
 
@@ -223,7 +228,10 @@ public interface IGasMixture
     ///     The caller must dispose the result. The result is empty when the source voxel is solid or void.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="volume" /> is negative or non-finite.</exception>
-    /// <exception cref="InvalidOperationException">Called from a solver callback while a tick is executing.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The method throws if a solver callback calls it during a tick. If one part has non-finite total moles,
+    ///     heat capacity, or pressure, the method throws before it allocates a mixture or changes the source.
+    /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     GasMixture RemoveVolume(float volume);
 
