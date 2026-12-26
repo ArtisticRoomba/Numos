@@ -191,37 +191,15 @@ public sealed partial class WorkbenchSession
     /// <param name="index">The global voxel index along <paramref name="axis" />.</param>
     /// <param name="simulation">The simulation, or <see langword="null" /> for the active one.</param>
     /// <exception cref="InvalidOperationException">The simulation has no chunks.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The index is outside the chunk bounds.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The axis is invalid or the index is out of bounds.</exception>
+    /// <exception cref="OverflowException">A slice corner is outside the global coordinate range.</exception>
     public VoxelBox GetSliceBox(SliceAxis axis, int index, AtmosSimulationId? simulation = null)
     {
-        var bounds = GetChunkBounds(simulation) ??
-                     throw new InvalidOperationException("The simulation has no chunks to slice.");
+        if (axis is not (SliceAxis.X or SliceAxis.Y or SliceAxis.Z))
+            throw new ArgumentOutOfRangeException(nameof(axis));
 
-        var (min, max) = (bounds.Min, bounds.Max);
-        switch (axis)
-        {
-            case SliceAxis.X:
-                CheckSliceIndex(index, min.X, max.X);
-                return new VoxelBox(new Int3(index, min.Y, min.Z), new Int3(index, max.Y, max.Z));
-            case SliceAxis.Y:
-                CheckSliceIndex(index, min.Y, max.Y);
-                return new VoxelBox(new Int3(min.X, index, min.Z), new Int3(max.X, index, max.Z));
-            case SliceAxis.Z:
-                CheckSliceIndex(index, min.Z, max.Z);
-                return new VoxelBox(new Int3(min.X, min.Y, index), new Int3(max.X, max.Y, index));
-            default:
-                throw new ArgumentOutOfRangeException(nameof(axis));
-        }
-    }
-
-    private static void CheckSliceIndex(int index, int minimum, int maximum)
-    {
-        if (index < minimum || index > maximum)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(index),
-                $"Slice index {index} is outside the chunk bounds {minimum} to {maximum}.");
-        }
+        return GetVoxelBounds(simulation, (axis, index)) ??
+               throw new InvalidOperationException("The simulation has no chunks to slice.");
     }
 
     /// <summary>

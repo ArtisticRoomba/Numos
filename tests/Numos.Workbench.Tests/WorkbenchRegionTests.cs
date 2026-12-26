@@ -171,6 +171,30 @@ public sealed class WorkbenchRegionTests
         Assert.That(image.Rgba[0], Is.Zero);
     }
 
+    [TestCase(SliceAxis.X, (1 << 29) + 16)]
+    [TestCase(SliceAxis.Y, -(1 << 29) - 16)]
+    [TestCase(SliceAxis.Z, (1 << 29) + 16)]
+    public void Slice_OnlyRequiresRepresentableBoundsInItsPlane(SliceAxis axis, int remote)
+    {
+        using var session = CreateSession(8, 8, 8);
+        session.AddChunk(Int3.Zero, 1);
+        var box = session.GetSliceBox(axis, 0);
+        var image = session.RenderSlice(axis, 0, "pressure");
+        var position = axis switch
+        {
+            SliceAxis.X => new Int3(remote, 0, 0),
+            SliceAxis.Y => new Int3(0, remote, 0),
+            _ => new Int3(0, 0, remote)
+        };
+        session.AddChunk(position, 1);
+
+        Assert.That(session.GetSliceBox(axis, 0), Is.EqualTo(box));
+        Assert.That(session.RenderSlice(axis, 0, "pressure").Rgba, Is.EqualTo(image.Rgba));
+        Assert.Throws<OverflowException>(() => session.GetChunkBounds());
+        var other = axis == SliceAxis.X ? SliceAxis.Y : SliceAxis.X;
+        Assert.Throws<OverflowException>(() => session.GetSliceBox(other, 0));
+    }
+
     [Test]
     public void GlobalBounds_DoNotWrapDistantChunksOntoTheOrigin()
     {

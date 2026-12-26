@@ -6,6 +6,7 @@ using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.CoreSim.Replay;
 using Numos.Maths;
+using Numos.SimDrawer;
 
 namespace Numos.Workbench;
 
@@ -137,6 +138,11 @@ public sealed partial class WorkbenchSession
     /// <exception cref="OverflowException">A corner is outside the range of global voxel coordinates.</exception>
     public VoxelBox? GetChunkBounds(AtmosSimulationId? simulation = null)
     {
+        return GetVoxelBounds(simulation, null);
+    }
+
+    private VoxelBox? GetVoxelBounds(AtmosSimulationId? simulation, (SliceAxis Axis, int Index)? slice)
+    {
         var target = RequireSimulation(simulation);
         AtmosChunkHandle[] handles = target.GetChunkHandles();
         if (handles.Length == 0)
@@ -152,14 +158,27 @@ public sealed partial class WorkbenchSession
             max = new Int3(Math.Max(max.X, position.X), Math.Max(max.Y, position.Y), Math.Max(max.Z, position.Z));
         }
 
-        checked
+        var x = Bounds(SliceAxis.X, min.X, max.X, dimensions.X);
+        var y = Bounds(SliceAxis.Y, min.Y, max.Y, dimensions.Y);
+        var z = Bounds(SliceAxis.Z, min.Z, max.Z, dimensions.Z);
+        return new VoxelBox(new Int3(x.Min, y.Min, z.Min), new Int3(x.Max, y.Max, z.Max));
+
+        (int Min, int Max) Bounds(SliceAxis axis, int first, int last, int length)
         {
-            return new VoxelBox(
-                new Int3(min.X * dimensions.X, min.Y * dimensions.Y, min.Z * dimensions.Z),
-                new Int3(
-                    (int)(((long)max.X + 1) * dimensions.X - 1),
-                    (int)(((long)max.Y + 1) * dimensions.Y - 1),
-                    (int)(((long)max.Z + 1) * dimensions.Z - 1)));
+            long low = (long)first * length;
+            long high = ((long)last + 1) * length - 1;
+            if (slice is not { } plane || plane.Axis != axis)
+                return (checked((int)low), checked((int)high));
+
+            int index = plane.Index;
+            if (index < low || index > high)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(index),
+                    $"Slice index {index} is outside the chunk bounds {low} to {high}.");
+            }
+
+            return (index, index);
         }
     }
 
