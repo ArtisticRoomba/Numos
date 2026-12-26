@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
@@ -13,7 +12,7 @@ internal readonly record struct GasMixtureCellTotals(
 internal readonly record struct PreparedGasMixture(
     Kelvin Temperature,
     GasMixtureCellTotals Totals,
-    List<AtmosGasAmount> Gases);
+    AtmosGasAmount[] Gases);
 
 /// <summary>
 ///     Mixture math for one voxel of a chunk, shared by the kernel's voxel mixtures and the standalone mixture pool.
@@ -363,10 +362,14 @@ internal static class GasMixtureCells
     internal static void Clear(AtmosChunk chunk, ushort localVoxelIndex)
     {
         ValidateGasVoxel(chunk, localVoxelIndex);
-        for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
-            chunk.ActiveGases[gas].Moles[localVoxelIndex] = 0f;
-
+        ClearAmounts(chunk, localVoxelIndex);
         ApplyTotals(chunk, localVoxelIndex, default);
+    }
+
+    internal static void ClearAmounts(AtmosChunk chunk, ushort cell)
+    {
+        for (int gas = 0; gas < chunk.ActiveGasCount; gas++)
+            chunk.ActiveGases[gas].Moles[cell] = 0f;
     }
 
     // A page can retain a gas channel after a configuration change removes the gas from the registry.
@@ -376,23 +379,62 @@ internal static class GasMixtureCells
                float.IsFinite(amount.Moles) && amount.Moles >= 0f;
     }
 
-    // Both sums depend on channel order. A replacement starts with zeroes in every existing channel.
-    // A batch patch starts with the cell's amounts. Both append new gases in order of first positive amount.
+    // The caller owns the array until Replace finishes. Each gas occurs at most once.
     internal static PreparedGasMixture Prepare(
         AtmosConfigSnapshot config,
         PascalPerMoleKelvin pressurePerMoleKelvin,
         AtmosChunk? chunk,
         Kelvin temperature,
-        ReadOnlySpan<AtmosGasAmount> amounts,
-        ushort? patchCell = null,
+        AtmosGasAmount[] amounts,
         bool allowRetainedGas = false)
     {
+        var ordered = OrderAmounts(config, chunk, amounts, stackalloc AtmosGasAmount[ChunkCommit.StackGasLimit],
+            patchCell: null, allowRetainedGas);
+        var totals = CalculateTotals(config, pressurePerMoleKelvin, temperature, ordered);
+        return new PreparedGasMixture(temperature, totals, amounts);
+    }
+
+    internal static void SetMoles(
+        AtmosConfigSnapshot config,
+        PascalPerMoleKelvin pressurePerMoleKelvin,
+        AtmosChunk chunk,
+        ushort cell,
+        ReadOnlySpan<AtmosGasAmount> amounts)
+    {
+        var ordered = OrderAmounts(config, chunk, amounts, stackalloc AtmosGasAmount[ChunkCommit.StackGasLimit],
+            cell, allowRetainedGas: false);
+        var totals = CalculateTotals(config, pressurePerMoleKelvin, chunk.Temperature[cell], ordered);
+
+        int existing = chunk.ActiveGasCount;
+        for (int gas = 0; gas < existing; gas++)
+            chunk.ActiveGases[gas].Moles[cell] = ordered[gas].Moles;
+
+        // A later zero in the batch clears the gas but keeps the channel created by its first positive amount.
+        foreach (var gas in ordered[existing..])
+            WriteChannel(chunk, cell, gas);
+
+        ApplyTotals(chunk, cell, totals);
+    }
+
+    // Both sums depend on channel order. A replacement starts with zeroes in every existing channel.
+    // A batch patch starts with the cell's amounts. Both append new gases in order of first positive amount.
+    private static ReadOnlySpan<AtmosGasAmount> OrderAmounts(
+        AtmosConfigSnapshot config,
+        AtmosChunk? chunk,
+        ReadOnlySpan<AtmosGasAmount> amounts,
+        Span<AtmosGasAmount> gases,
+        ushort? patchCell,
+        bool allowRetainedGas)
+    {
         int count = chunk?.ActiveGasCount ?? 0;
-        var gases = new List<AtmosGasAmount>(count + amounts.Length);
+        int capacity = checked(count + amounts.Length);
+        if (gases.Length < capacity)
+            gases = new AtmosGasAmount[capacity];
+
         for (int i = 0; i < count; i++)
         {
             var gas = chunk!.ActiveGases[i];
-            gases.Add(new AtmosGasAmount(gas.GasId, patchCell is { } cell ? gas.Moles[cell] : 0f));
+            gases[i] = new AtmosGasAmount(gas.GasId, patchCell is { } cell ? gas.Moles[cell] : 0f);
         }
 
         // A batch can name a gas more than once. A replacement has one entry per species.
@@ -408,14 +450,13 @@ internal static class GasMixtureCells
             else if (amount.Moles > 0f)
             {
                 if (patchCell.HasValue)
-                    (appended ??= []).Add(amount.GasId, gases.Count);
+                    (appended ??= []).Add(amount.GasId, count);
 
-                gases.Add(amount);
+                gases[count++] = amount;
             }
         }
 
-        var totals = CalculateTotals(config, pressurePerMoleKelvin, temperature, CollectionsMarshal.AsSpan(gases));
-        return new PreparedGasMixture(temperature, totals, gases);
+        return gases[..count];
     }
 
     // Creating a channel can replace the array, so read ActiveGases after the call.
@@ -427,8 +468,12 @@ internal static class GasMixtureCells
 
     internal static void Replace(AtmosChunk chunk, ushort localVoxelIndex, PreparedGasMixture prepared)
     {
+        ClearAmounts(chunk, localVoxelIndex);
         foreach (var gas in prepared.Gases)
-            WriteChannel(chunk, localVoxelIndex, gas);
+        {
+            if (gas.Moles > 0f)
+                WriteChannel(chunk, localVoxelIndex, gas);
+        }
 
         chunk.Temperature[localVoxelIndex] = prepared.Temperature;
         ApplyTotals(chunk, localVoxelIndex, prepared.Totals);

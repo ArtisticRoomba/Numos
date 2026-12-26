@@ -331,7 +331,7 @@ internal sealed partial class AtmosKernel
         long generation,
         ushort localVoxelIndex,
         Kelvin temperature,
-        ReadOnlySpan<AtmosGasAmount> gases)
+        AtmosGasAmount[] gases)
     {
         lock (StateGate)
         {

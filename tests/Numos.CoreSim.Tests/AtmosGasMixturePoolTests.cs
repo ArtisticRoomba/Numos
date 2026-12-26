@@ -206,6 +206,45 @@ public sealed class AtmosGasMixturePoolTests
     }
 
     [Test]
+    public void SetMolesBatch_AppendsChannelsOnTheFirstPositiveAmount()
+    {
+        using var pool = new AtmosGasMixturePool();
+        pool.SetConfig(CreateConfig());
+        var target = pool.Allocate(1f, 300f);
+        pool.SetMoles(target.Slot, target.Generation, Oxygen, 2f);
+
+        pool.SetMoles(target.Slot, target.Generation,
+            [new(Hydrogen, 0f), new(Nitrogen, 1f), new(Hydrogen, 3f), new(Nitrogen, 0f), new(Water, 0f)]);
+
+        var content = pool.CaptureContent(target.Slot, target.Generation);
+        AtmosGasAmount[] expected = [new(Oxygen, 2f), new(Nitrogen, 0f), new(Hydrogen, 3f)];
+        Assert.That(content.Gases, Is.EqualTo(expected));
+        Assert.That(content.Pressure, Is.EqualTo(pool.GetPressure(target.Slot, target.Generation)));
+    }
+
+    [Test]
+    public void Replace_ReusesTheGasArrayWithoutAllocatingForExistingChannels()
+    {
+        using var pool = new AtmosGasMixturePool();
+        pool.SetConfig(CreateConfig());
+        var target = pool.Allocate(1f, 300f);
+        AtmosGasAmount[] gases = [new(Hydrogen, 2f), new(Oxygen, 1f)];
+        pool.SetMoles(target.Slot, target.Generation, Nitrogen, 1f);
+        pool.Replace(target.Slot, target.Generation,
+            pool.PrepareReplacement(target.Slot, target.Generation, 300f, gases));
+
+        pool.SetMoles(target.Slot, target.Generation, Nitrogen, 2f);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var prepared = pool.PrepareReplacement(target.Slot, target.Generation, 300f, gases);
+        pool.Replace(target.Slot, target.Generation, prepared);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.That(allocated, Is.Zero);
+        Assert.That(pool.GetMoles(target.Slot, target.Generation, Nitrogen), Is.Zero);
+        Assert.That(pool.GetTotalMoles(target.Slot, target.Generation), Is.EqualTo(3f));
+    }
+
+    [Test]
     public void MixtureOperations_RoundTripThroughCaptureAndReplace()
     {
         using var pool = new AtmosGasMixturePool();

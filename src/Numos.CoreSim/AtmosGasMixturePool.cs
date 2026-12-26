@@ -573,9 +573,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
                     throw new ArgumentException("A recorded gas mixture holds an invalid gas amount.", nameof(gases));
             }
 
-            for (int gas = 0; gas < page.ActiveGasCount; gas++)
-                page.ActiveGases[gas].Moles[cell] = 0f;
-
+            GasMixtureCells.ClearAmounts(page, cell);
             foreach (var gas in gases)
                 GasMixtureCells.WriteChannel(page, cell, gas);
 
@@ -591,9 +589,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
             if (amounts.IsEmpty)
                 return;
 
-            var prepared = GasMixtureCells.Prepare(
-                _config, CoefficientOf(slot, cell), page, page.Temperature[cell], amounts, patchCell: cell);
-            GasMixtureCells.Replace(page, cell, prepared);
+            GasMixtureCells.SetMoles(_config, CoefficientOf(slot, cell), page, cell, amounts);
         }
     }
 
@@ -663,7 +659,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
 
     // The caller holds StateGate through allocation so the next slot stays on this page.
     internal PreparedGasMixture PrepareAllocation(
-        CubicMetre volume, Kelvin temperature, ReadOnlySpan<AtmosGasAmount> gases)
+        CubicMetre volume, Kelvin temperature, AtmosGasAmount[] gases)
     {
         Debug.Assert(Monitor.IsEntered(StateGate));
         int slot = FindFreeSlot();
@@ -672,7 +668,7 @@ internal sealed class AtmosGasMixturePool : IDisposable
     }
 
     internal PreparedGasMixture PrepareReplacement(
-        int slot, uint generation, Kelvin temperature, ReadOnlySpan<AtmosGasAmount> gases)
+        int slot, uint generation, Kelvin temperature, AtmosGasAmount[] gases)
     {
         lock (StateGate)
         {
