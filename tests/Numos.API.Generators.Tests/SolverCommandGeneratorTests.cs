@@ -704,14 +704,18 @@ public sealed class SolverCommandGeneratorTests
         }
     }
 
-    [TestCase("protected internal", "protected override")]
-    [TestCase("internal", "private")]
-    [TestCase("private protected", "private")]
-    public void ReferencedBase_OverridesOnlyVisibleHooks(string accessibility, string expected)
+    [TestCase("protected internal", "Unrelated", "protected override")]
+    [TestCase("internal", "Unrelated", "private")]
+    [TestCase("private protected", "Unrelated", "private")]
+    [TestCase("protected internal", "Friend", "protected internal override")]
+    [TestCase("internal", "Friend", "internal override")]
+    [TestCase("private protected", "Friend", "private protected override")]
+    public void ReferencedBase_OverridesOnlyVisibleHooks(string accessibility, string assembly, string expected)
     {
         string parent = $$"""
                           using System;
                           using Numos.CoreSim;
+                          [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Friend")]
                           namespace MyMod;
                           public class Parent
                           {
@@ -725,7 +729,7 @@ public sealed class SolverCommandGeneratorTests
             "public sealed partial class Solver : Parent, IAtmosWorldSolver");
         var options = GeneratorHarness.ParseOptions();
         var reference = RoslynTestSupport.EmitToReference(GeneratorHarness.CreateCompilation(options, parent));
-        var compilation = GeneratorHarness.CreateCompilation(options, [reference], child);
+        var compilation = GeneratorHarness.CreateCompilation(options, [reference], child).WithAssemblyName(assembly);
         var result = GeneratorHarness.CreateDriver(options, generator: new SolverCommandGenerator())
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics)
             .GetRunResult().Results.Single();

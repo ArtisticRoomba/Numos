@@ -132,17 +132,20 @@ internal static class SymbolExtensions
         return false;
     }
 
+    private static bool HasInternalAccessTo(this INamedTypeSymbol derived, ISymbol member) =>
+        SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, derived.ContainingAssembly) ||
+        member.ContainingAssembly.GivesAccessTo(derived.ContainingAssembly);
+
     /// <summary>
     ///     Returns <see langword="true" /> if code in <paramref name="derived" /> can get access to
     ///     <paramref name="member" />, which a base class of <paramref name="derived" /> declares.
     /// </summary>
     public static bool IsVisibleFromDerived(this ISymbol member, INamedTypeSymbol derived)
     {
-        bool sameAssembly = SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, derived.ContainingAssembly);
         return member.DeclaredAccessibility switch
         {
             Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
-            Accessibility.Internal or Accessibility.ProtectedAndInternal => sameAssembly,
+            Accessibility.Internal or Accessibility.ProtectedAndInternal => derived.HasInternalAccessTo(member),
             _ => false,
         };
     }
@@ -174,14 +177,12 @@ internal static class SymbolExtensions
     /// </summary>
     public static string OverrideAccessibility(this IMethodSymbol method, INamedTypeSymbol derived)
     {
-        bool sameAssembly = SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, derived.ContainingAssembly);
         return method.DeclaredAccessibility switch
         {
             Accessibility.Public => "public",
             Accessibility.Internal => "internal",
             Accessibility.ProtectedAndInternal => "private protected",
-            // An override of a protected internal member in a different assembly must not have the internal part.
-            Accessibility.ProtectedOrInternal => sameAssembly ? "protected internal" : "protected",
+            Accessibility.ProtectedOrInternal => derived.HasInternalAccessTo(method) ? "protected internal" : "protected",
             _ => "protected",
         };
     }
