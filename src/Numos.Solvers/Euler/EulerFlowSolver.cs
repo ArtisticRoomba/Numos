@@ -786,13 +786,14 @@ internal sealed class EulerFlowSolver
     /// <remarks>
     ///     A sweep moves information at most one cell per substep along each axis. Settle diffusion adds one cell.
     ///     With a cap of <paramref name="bound" /> substeps and <c>n</c> voxels along an axis, the search extends at
-    ///     most <c>ceil((bound + 2) / n)</c> chunks along that axis. A zero cap leaves the search unbounded.
+    ///     most <c>ceil((bound + 2) / n)</c> chunks along that axis. The search is unbounded when the cap is zero or
+    ///     adding two would overflow.
     ///     The search crosses only open air-to-air faces. Activating a static chunk through the search adds no new
     ///     source of flow. Only chunks that the next resting pass wakes can seed another search.
     /// </remarks>
     private void ActivateWithinReach(EulerStageContext context, int bound, int staticCount)
     {
-        bool unbounded = bound == 0;
+        bool unbounded = bound == 0 || bound > int.MaxValue - 2;
         Int3 reach = unbounded
             ? default
             : new Int3(
@@ -832,7 +833,7 @@ internal sealed class EulerFlowSolver
     /// </summary>
     /// <param name="context">The tick context, used to find neighbour chunks.</param>
     /// <param name="reach">The largest chunk offset from a seed along each axis. Ignored when unbounded.</param>
-    /// <param name="unbounded">Whether the search has no box, which is the case without a substep cap.</param>
+    /// <param name="unbounded">Whether the search has no box.</param>
     /// <param name="sources">The workspaces that have yet to seed a search.</param>
     /// <param name="staticCount">An upper bound on the number of skipped chunks before the reach pass.</param>
     /// <remarks>

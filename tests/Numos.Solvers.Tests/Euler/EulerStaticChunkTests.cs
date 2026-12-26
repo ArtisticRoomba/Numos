@@ -166,6 +166,27 @@ public sealed class EulerStaticChunkTests
         Assert.That(skipped, Is.EqualTo(28));
     }
 
+    [TestCase(int.MaxValue)]
+    [TestCase(int.MaxValue - 1)]
+    public void Reach_MaximumSubstepCapsIncludeTheAdjacentChunk(int cap)
+    {
+        var config = SimTestHelpers.CreateEulerConfig(new EulerFlowConfig { MaxSubstepsPerSecond = cap });
+        using var simulation = SimTestHelpers.CreateEulerSimulation(config, ChunkSize, 1, 1, out var source);
+        var next = SimTestHelpers.CreateOpenChunk(simulation, Int3.PosX);
+        float ambient = SimTestHelpers.MolesFor(config, Atmosphere, Temperature);
+        SimTestHelpers.FillRoom(simulation, source, ambient, Temperature);
+        SimTestHelpers.FillRoom(simulation, next, ambient, Temperature);
+        simulation.AddGasToVoxel(source, 1, 0, 0, SimTestHelpers.EulerAirGasName, 0.5f * ambient, Temperature);
+        int tickRate = simulation.World.TickRate;
+        simulation.World.Solvers.SetInterval(NumosStages.EulerFlow, tickRate);
+
+        for (int tick = 0; tick < tickRate; tick++)
+            simulation.Tick();
+
+        Assert.That(simulation.GetLastFlowDiagnostics().Substeps, Is.Positive);
+        Assert.That(EulerFlowSolver.LastSkippedCount, Is.Zero);
+    }
+
     [Test]
     public void Reach_OverlappingBoundedSourcesReachBeyondTheFirstBox()
     {
