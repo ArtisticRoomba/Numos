@@ -278,6 +278,34 @@ internal static class GasMixtureCells
         ApplyTotals(chunk, localVoxelIndex, totals);
     }
 
+    internal static Kelvin MixTemperature(
+        AtmosConfigSnapshot config,
+        Kelvin currentTemperature,
+        JoulePerKelvin currentHeatCapacity,
+        Kelvin incomingTemperature,
+        JoulePerKelvin incomingHeatCapacity)
+    {
+        JoulePerKelvin combinedHeatCapacity = currentHeatCapacity + incomingHeatCapacity;
+        if (!float.IsFinite(combinedHeatCapacity))
+            throw new InvalidOperationException("The mixture's heat capacity exceeds the supported range.");
+
+        Kelvin mixed = incomingTemperature;
+        if (combinedHeatCapacity > 0f)
+        {
+            Kelvin incoming = config.GetValidatedTemp(incomingTemperature);
+            Kelvin current = config.GetValidatedTemp(currentTemperature);
+            // Interpolation can cancel a small incoming temperature down to zero in an empty cell.
+            mixed = currentHeatCapacity == 0f
+                ? incoming
+                : current + (incoming - current) * incomingHeatCapacity / combinedHeatCapacity;
+        }
+
+        if (!float.IsFinite(mixed) || mixed < 0f)
+            throw new InvalidOperationException("The merged mixture temperature is outside the supported range.");
+
+        return mixed;
+    }
+
     /// <summary>
     ///     Adds gas at a temperature and heat-capacity-weights the resulting mixture temperature.
     /// </summary>
@@ -306,18 +334,12 @@ internal static class GasMixtureCells
             localVoxelIndex,
             chunk.Temperature[localVoxelIndex]);
 
-        JoulePerKelvin currentHeatCapacity = currentTotals.HeatCapacity;
-        JoulePerKelvin incomingHeatCapacity = moles * config.GetMolarHeatCapacityAtConstantVolume(gasId);
-        JoulePerKelvin combinedHeatCapacity = currentHeatCapacity + incomingHeatCapacity;
-        if (!float.IsFinite(combinedHeatCapacity))
-            throw new InvalidOperationException("The mixture's heat capacity exceeds the supported range.");
-
-        Kelvin currentTemperature = config.GetValidatedTemp(chunk.Temperature[localVoxelIndex]);
-        Kelvin incomingTemperature = config.GetValidatedTemp(temperature);
-        Kelvin mixedTemperature = combinedHeatCapacity > 0f
-            ? currentTemperature +
-              (incomingTemperature - currentTemperature) * incomingHeatCapacity / combinedHeatCapacity
-            : temperature;
+        Kelvin mixedTemperature = MixTemperature(
+            config,
+            chunk.Temperature[localVoxelIndex],
+            currentTotals.HeatCapacity,
+            temperature,
+            moles * config.GetMolarHeatCapacityAtConstantVolume(gasId));
 
         ValidateGasVoxel(chunk, localVoxelIndex);
         var totals = CalculateTotals(

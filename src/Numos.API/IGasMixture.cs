@@ -110,7 +110,10 @@ public interface IGasMixture
     /// <exception cref="ArgumentException">The gas name is empty.</exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An amount or temperature is invalid.</exception>
-    /// <exception cref="InvalidOperationException">This is a solid or void voxel.</exception>
+    /// <exception cref="InvalidOperationException">
+    ///     The merged amount, heat capacity, temperature, or pressure is outside the supported range, or this is a
+    ///     solid or void voxel.
+    /// </exception>
     /// <example>
     ///     After registering Oxygen, call <c>mixture.AddGas("Oxygen", 2f, 293.15f)</c> to add two moles.
     /// </example>
@@ -161,7 +164,8 @@ public interface IGasMixture
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The gas ID is not registered, or the amount or temperature is invalid.</exception>
     /// <exception cref="InvalidOperationException">
-    ///     The merged amount, heat capacity, or pressure is not finite, or this is a solid or void voxel.
+    ///     The merged amount, heat capacity, temperature, or pressure is outside the supported range, or this is a
+    ///     solid or void voxel.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The mixture, its simulation, or its world has been disposed.</exception>
     void AddGas(int gasId, float moles, float temperature);

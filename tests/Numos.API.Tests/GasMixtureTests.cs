@@ -234,6 +234,53 @@ public sealed class GasMixtureTests
     }
 
     [Test]
+    public void EmptyDestination_TakesTheIncomingTemperature([Values] bool transfer, [Values] bool voxel)
+    {
+        using var simulation = CreateSimulation();
+        var world = simulation.World;
+        using var source = world.CreateGasMixture(1f, 1e-28f);
+        source.SetMoles(0, 1f);
+        using var tank = world.CreateGasMixture(1f, 300f);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        IGasMixture target = voxel ? simulation.GetVoxelGasMixture(chunk, 0) : tank;
+        target.Temperature = 300f;
+        float pressure = source.Pressure;
+        var start = world.CaptureCheckpoint();
+        world.StartRecording();
+
+        if (transfer)
+            source.TransferRatioTo(target, 1f);
+        else
+            target.AddGas(0, 1f, source.Temperature);
+
+        var recording = world.StopRecording();
+        var end = world.ComputeStateHash();
+        Assert.That(target.Temperature, Is.EqualTo(1e-28f));
+        Assert.That(target.Pressure, Is.EqualTo(pressure));
+        world.ReplayTo(start, recording.Operations, end.Position);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(end));
+    }
+
+    [Test]
+    public void AddGas_RejectsAnOverflowingMixedTemperatureBeforeWriting([Values] bool voxel)
+    {
+        using var simulation = CreateSimulation(10f);
+        var world = simulation.World;
+        using var tank = world.CreateGasMixture(10f, 300f);
+        var chunk = simulation.CreateAndRegisterChunk(default);
+        IGasMixture target = voxel ? simulation.GetVoxelGasMixture(chunk, 0) : tank;
+        target.Temperature = 300f;
+        target.SetMoles(1, 1f);
+        var before = world.ComputeStateHash();
+        world.StartRecording();
+
+        Assert.Throws<InvalidOperationException>(() => target.AddGas(1, 1e35f, 600f));
+
+        Assert.That(world.StopRecording().Operations, Is.Empty);
+        Assert.That(world.ComputeStateHash(), Is.EqualTo(before));
+    }
+
+    [Test]
     public void AddGas_MixesTemperatureByConstantVolumeHeatCapacity()
     {
         using var simulation = CreateSimulation();

@@ -854,18 +854,12 @@ public sealed partial class AtmosWorld
         if (incoming.ActiveGasCount == 0)
             return;
 
-        float destinationHeatCapacity = CalculateMixtureHeatCapacity(destination);
-        float incomingHeatCapacity = CalculateMixtureHeatCapacity(incoming);
-        float combinedHeatCapacity = destinationHeatCapacity + incomingHeatCapacity;
-        if (!float.IsFinite(combinedHeatCapacity))
-            throw new InvalidOperationException("The merged mixture heat capacity exceeds the supported range.");
-
-        float destinationTemperature = MixtureConfig.GetValidatedTemp(destination.Temperature);
-        float incomingTemperature = MixtureConfig.GetValidatedTemp(incoming.Temperature);
-        float mixedTemperature = combinedHeatCapacity > 0f
-            ? destinationTemperature +
-              (incomingTemperature - destinationTemperature) * incomingHeatCapacity / combinedHeatCapacity
-            : incoming.Temperature;
+        float mixedTemperature = GasMixtureCells.MixTemperature(
+            MixtureConfig,
+            destination.Temperature,
+            CalculateMixtureHeatCapacity(destination),
+            incoming.Temperature,
+            CalculateMixtureHeatCapacity(incoming));
 
         foreach ((int gasId, float incomingMoles) in incoming.Moles)
         {
@@ -875,9 +869,6 @@ public sealed partial class AtmosWorld
 
             destination.Moles[gasId] = combinedMoles;
         }
-
-        if (!float.IsFinite(mixedTemperature) || mixedTemperature < 0f)
-            throw new InvalidOperationException("The merged mixture temperature is outside the supported range.");
 
         destination.Temperature = mixedTemperature;
     }

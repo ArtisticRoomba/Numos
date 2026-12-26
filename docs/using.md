@@ -387,6 +387,10 @@ quantities unchanged. If an entry is incorrect or a new total overflows, the mix
 the world records one mixture content operation if the call succeeds and the
 list has at least one entry.
 
+When you add or transfer gas to an empty mixture, it takes the incoming temperature. For gas with positive heat
+capacity, Numos uses `DefaultTemperatureFallback` in place of zero kelvin. If the calculation gives a negative or
+non-finite temperature, the call throws `InvalidOperationException` before it changes either mixture.
+
 When you transfer, remove, or clone gas, the world checks the new mole totals, heat capacities, and pressures
 before it changes either mixture or allocates a new one. If a value is NaN or infinity, the call throws
 `InvalidOperationException`.
