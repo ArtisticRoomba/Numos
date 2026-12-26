@@ -96,6 +96,11 @@ class FileRevisionTests(unittest.TestCase):
 
 
 class VersionFileTests(unittest.TestCase):
+    def test_script_and_module_show_the_same_versions(self) -> None:
+        script = subprocess.check_output([sys.executable, "eng/version.py", "show"], cwd=ENG.parent)
+        module = subprocess.check_output([sys.executable, "-m", "eng.version", "show"], cwd=ENG.parent)
+        self.assertEqual(script, module)
+
     def test_write_updates_dotnet_versions_and_preserves_layout(self) -> None:
         contents = """<Project>\n    <PropertyGroup>\n        <Version>0.1.0-alpha.1</Version>\n        <PackageVersion>$(Version)</PackageVersion>\n        <AssemblyVersion>0.0.0.0</AssemblyVersion>\n        <FileVersion>0.1.0.1</FileVersion>\n    </PropertyGroup>\n</Project>\n"""
         with tempfile.TemporaryDirectory() as directory:
