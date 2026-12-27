@@ -88,7 +88,7 @@ public sealed class WorkbenchFlowFieldTests
     }
 
     [Test]
-    public void VelocityFields_ReadMassesOncePerChunkOnEachSamplingPass()
+    public void VelocityFields_RequestConfigOncePerChunkOnEachSamplingPass()
     {
         using var session = CreateRow();
         session.EditRegion(Row, new RegionEdit(Gases: [new RegionGas(0, 3f)], GasTemperatureK: 300f));

@@ -406,7 +406,7 @@ public sealed partial class WorkbenchConfigValueTests
     }
 
     [Test]
-    public void ApplyConfigEdits_RejectsAParsedValueFromAnotherOwnerAndRollsBack()
+    public void ApplyConfigEdits_RollsBackWhenTheTargetLacksTheParsedMember()
     {
         using var session = CreateSession();
         float temperature = session.Config!.GlobalTemperature;

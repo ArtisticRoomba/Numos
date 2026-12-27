@@ -117,7 +117,8 @@ public sealed class GasReactionPoolTests
 
         var concentrations = new Dictionary<GasProperties, float> { { trace, 1e-8f }, { fuel, before } };
         Assert.That(inactive.GetReactionSpeed(concentrations, 300f), Is.Zero);
-        Assert.That(cell.GetMoles(2), Is.LessThan(before));
+        // Only the active reaction consumes fuel, at 1 mol/(m³·s) in 1 m³ for one tick.
+        Assert.That(cell.GetMoles(2), Is.EqualTo(before - 1f / world.TickRate).Within(1e-6f));
         Assert.That(voxel.GetMoles(2), Is.EqualTo(cell.GetMoles(2)));
         Assert.That(probe.Percent[0], Is.Positive);
         Assert.That(ReadVoxel(simulation, chunk, ReactionIgnition.Fields.Percent, 0), Is.EqualTo(probe.Percent[0]));
