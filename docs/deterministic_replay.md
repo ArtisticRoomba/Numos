@@ -150,7 +150,9 @@ The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 22. T
 any other version instead of translating it.
 
 Restore derives vacuum from the absence of gas. A positive amount of gas can have zero pressure after rounding.
-The world version also covers reaction rates in standalone mixtures, even when the world has no grid.
+The world version also covers reaction rates and gas mixing in standalone mixtures, even when the world has no
+grid. When a solver transfers gas into an empty mixture, the old mixing calculation could round a small positive
+temperature to zero.
 
 A reader skips field ids it does not know and gives missing fields their default, so a file still parses after a field
 is added. Parsing is not the same as replaying the same way. Bump `CurrentFormatVersion` when an older file would
@@ -561,8 +563,8 @@ Creation (`CreateGasMixture`, `Remove`, `RemoveRatio`, `RemoveVolume`, `Clone`),
 every other content change record one operation each. A content change records the cell's final state, so replay
 writes it exactly. A compound call records its steps in the order it applies them. `voxel.RemoveRatio()` records the
 new mixture's creation, the new mixture's content, and then the voxel's new content. A transfer between a container and
-a voxel records both sides the same way. Numos validates the whole call before it allocates, so a failed call
-allocates nothing.
+a voxel records both sides the same way. If validation fails, Numos creates no mixture, changes no gas amounts,
+and records no operation.
 
 During world recording, a host call to `GasMixture.RaiseFieldValues` records one `WriteChunkFieldOperation` for each
 field. The pool identifier stores the slot generation, so replay rejects writes to a released allocation. The chunk
