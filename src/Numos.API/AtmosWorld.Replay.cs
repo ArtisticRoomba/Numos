@@ -777,19 +777,18 @@ public sealed partial class AtmosWorld
             return;
 
         StateBinarySink sink = default;
-        bool hasSink = false;
         foreach (var registration in Solvers.StatefulSteps)
         {
             ulong hash = registration.ComputeStateHash();
             StateEditBaseline.CheckBulk(registration.State!, registration.BulkHashes, $"world solver '{registration.Name}'");
-            if (!StateEditBaseline.PrepareCapture(hash, registration.StateHash, ref sink, ref hasSink))
+            if (hash == registration.StateHash)
                 continue;
 
             registration.StateHash = hash;
             RecordWorldOperation(new SetAtmosWorldSolverStateOperation(registration.Name, registration.CaptureState(ref sink)));
         }
 
-        RecordComponentEdits(ref sink, ref hasSink);
+        RecordComponentEdits(ref sink);
     }
 
     /// <summary>

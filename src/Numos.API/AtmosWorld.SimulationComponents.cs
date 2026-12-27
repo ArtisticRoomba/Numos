@@ -72,7 +72,7 @@ public sealed partial class AtmosWorld
     private PreparedComponents PrepareComponents(List<PreparedGrid> grids, IGasRegistry gases, SchemaReport schemas)
     {
         var prepared = new PreparedComponents();
-        var sink = new StateBinarySink();
+        StateBinarySink sink = default;
         try
         {
             foreach (var grid in grids)
@@ -158,7 +158,7 @@ public sealed partial class AtmosWorld
     ///     Records the state of every component the host created or edited since Numos last hashed it. Part of
     ///     <see cref="RecordSolverStateEdits" />, with the same caller rules.
     /// </summary>
-    private void RecordComponentEdits(ref StateBinarySink sink, ref bool hasSink)
+    private void RecordComponentEdits(ref StateBinarySink sink)
     {
         foreach (var simulation in CheckpointSimulations)
         {
@@ -166,10 +166,11 @@ public sealed partial class AtmosWorld
             {
                 ulong hash = StateEditBaseline.HashHostEditable(slot.Instance);
                 if (slot.HasBaseline)
+                {
                     StateEditBaseline.CheckBulk(slot.Instance, slot.BulkHashes, $"simulation component '{slot.Key}'");
-
-                if (!StateEditBaseline.PrepareCapture(hash, slot.HasBaseline ? slot.StateHash : null, ref sink, ref hasSink))
-                    continue;
+                    if (hash == slot.StateHash)
+                        continue;
+                }
 
                 slot.StateHash = hash;
                 slot.HasBaseline = true;

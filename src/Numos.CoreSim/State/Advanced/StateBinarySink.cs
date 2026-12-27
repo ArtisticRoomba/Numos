@@ -44,6 +44,8 @@ public struct StateBinarySink : IStateSink
     // Whether _buffer came from the shared pool, so growing and Return hand it back.
     private bool _pooled;
 
+    internal readonly bool IsInitialized => _buffer is not null;
+
     /// <summary>
     ///     Creates an empty sink.
     /// </summary>
