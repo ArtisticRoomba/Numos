@@ -222,14 +222,21 @@ public sealed class AtmosGasMixturePoolTests
         Assert.That(content.Pressure, Is.EqualTo(pool.GetPressure(target.Slot, target.Generation)));
     }
 
-    [Test]
-    public void Replace_ReusesTheGasArrayWithoutAllocatingForExistingChannels()
+    [TestCase(3)]
+    [TestCase(65)]
+    public void Replace_ReusesTheGasArrayWithoutAllocatingForExistingChannels(int channels)
     {
         using var pool = new AtmosGasMixturePool();
-        pool.SetConfig(CreateConfig());
+        var config = new AtmosConfig();
+        for (int id = 0; id < channels; id++)
+            config.GasRegistry.Add(new GasProperties { Name = $"Gas{id}" });
+
+        pool.SetConfig(config.CreateSnapshot());
         var target = pool.Allocate(1f, 300f);
+        for (int id = 0; id < channels; id++)
+            pool.SetMoles(target.Slot, target.Generation, id, 1f);
+
         AtmosGasAmount[] gases = [new(Hydrogen, 2f), new(Oxygen, 1f)];
-        pool.SetMoles(target.Slot, target.Generation, Nitrogen, 1f);
         pool.Replace(target.Slot, target.Generation,
             pool.PrepareReplacement(target.Slot, target.Generation, 300f, gases));
 

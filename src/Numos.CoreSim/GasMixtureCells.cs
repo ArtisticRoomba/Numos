@@ -1,3 +1,4 @@
+using System.Buffers;
 using Numos.CoreSim.Datatypes.Primitives;
 using Numos.CoreSim.Replay;
 using Numos.CoreSim.Solvers;
@@ -388,10 +389,22 @@ internal static class GasMixtureCells
         AtmosGasAmount[] amounts,
         bool allowRetainedGas = false)
     {
-        var ordered = OrderAmounts(config, chunk, amounts, stackalloc AtmosGasAmount[ChunkCommit.StackGasLimit],
-            patchCell: null, allowRetainedGas);
-        var totals = CalculateTotals(config, pressurePerMoleKelvin, temperature, ordered);
-        return new PreparedGasMixture(temperature, totals, amounts);
+        int capacity = checked((chunk?.ActiveGasCount ?? 0) + amounts.Length);
+        AtmosGasAmount[]? rented = null;
+        Span<AtmosGasAmount> scratch = capacity <= ChunkCommit.StackGasLimit
+            ? stackalloc AtmosGasAmount[capacity]
+            : rented = ArrayPool<AtmosGasAmount>.Shared.Rent(capacity);
+        try
+        {
+            var ordered = OrderAmounts(config, chunk, amounts, scratch, patchCell: null, allowRetainedGas);
+            var totals = CalculateTotals(config, pressurePerMoleKelvin, temperature, ordered);
+            return new PreparedGasMixture(temperature, totals, amounts);
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<AtmosGasAmount>.Shared.Return(rented);
+        }
     }
 
     internal static void SetMoles(
@@ -401,11 +414,14 @@ internal static class GasMixtureCells
         ushort cell,
         ReadOnlySpan<AtmosGasAmount> amounts)
     {
-        var ordered = OrderAmounts(config, chunk, amounts, stackalloc AtmosGasAmount[ChunkCommit.StackGasLimit],
-            cell, allowRetainedGas: false);
+        int existing = chunk.ActiveGasCount;
+        int capacity = checked(existing + amounts.Length);
+        Span<AtmosGasAmount> scratch = capacity <= ChunkCommit.StackGasLimit
+            ? stackalloc AtmosGasAmount[capacity]
+            : new AtmosGasAmount[capacity];
+        var ordered = OrderAmounts(config, chunk, amounts, scratch, cell, allowRetainedGas: false);
         var totals = CalculateTotals(config, pressurePerMoleKelvin, chunk.Temperature[cell], ordered);
 
-        int existing = chunk.ActiveGasCount;
         for (int gas = 0; gas < existing; gas++)
             chunk.ActiveGases[gas].Moles[cell] = ordered[gas].Moles;
 
@@ -427,10 +443,6 @@ internal static class GasMixtureCells
         bool allowRetainedGas)
     {
         int count = chunk?.ActiveGasCount ?? 0;
-        int capacity = checked(count + amounts.Length);
-        if (gases.Length < capacity)
-            gases = new AtmosGasAmount[capacity];
-
         for (int i = 0; i < count; i++)
         {
             var gas = chunk!.ActiveGases[i];
