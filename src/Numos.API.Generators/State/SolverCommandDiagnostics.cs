@@ -60,7 +60,7 @@ internal static class SolverCommandDiagnostics
     public static readonly DiagnosticDescriptor HiddenBaseCommand = new(
         "NUMOSCOMMAND007",
         "Solver cannot replay inherited commands",
-        "Solver '{0}' cannot replay inherited command '{1}' because another 'InvokeSolverCommand' method hides the " +
+        "Solver '{0}' cannot replay {1} because another '{2}' method hides the " +
         "base hook. Remove that method or give it the hook's signature and forward unknown ids to the base hook.",
         Category,
         DiagnosticSeverity.Error,

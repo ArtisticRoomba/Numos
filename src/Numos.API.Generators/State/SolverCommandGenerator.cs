@@ -202,8 +202,19 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 passesWorld == true,
                 EquatableArray<SolverCommandParameterModel>.Empty);
 
-        (var hook, EquatableArray<SolverCommandBaseCommand> baseCommands) =
+        var (hook, baseCommands, inherited) =
             AnalyzeBases(type, attribute.AttributeClass, context.SemanticModel, syntax.SpanStart);
+
+        if (!hook.CallsBase && inherited is not null)
+        {
+            typeDiagnostics.Add(
+                DiagnosticInfo.Create(
+                    SolverCommandDiagnostics.HiddenBaseCommand,
+                    typeLocation,
+                    typeDisplayName,
+                    inherited,
+                    SolverCommandEmitter.HookName));
+        }
 
         return new SolverCommandDeclaration(
             PartialTypeModel.From(type),
@@ -227,7 +238,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     ///     The generator cannot see the generated hook of a base in this compilation, so it uses the
     ///     <c>[SolverCommand]</c> methods of that base to find the hook.
     /// </remarks>
-    private static (SolverCommandHookModel Hook, EquatableArray<SolverCommandBaseCommand> BaseCommands) AnalyzeBases(
+    private static (SolverCommandHookModel Hook, EquatableArray<SolverCommandBaseCommand> BaseCommands, string? Inherited) AnalyzeBases(
         INamedTypeSymbol type, INamedTypeSymbol? attributeType, SemanticModel semanticModel, int position)
     {
         var commandsInterface = attributeType?.ContainingAssembly.GetTypeByMetadataName(CommandsInterfaceMetadataName);
@@ -237,6 +248,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
         string? overrideModifiers = null;
         SolverCommandHookModel? hook = null;
         List<INamedTypeSymbol>? interveningTypes = null;
+        string? inherited = null;
         var commands = new List<SolverCommandBaseCommand>();
         for (var current = type.TypeKind == TypeKind.Class ? type.BaseType : null;
              current is not null && current.SpecialType != SpecialType.System_Object;
@@ -257,11 +269,18 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                         new SolverCommandBaseCommand(FieldIds.Compute(wireName), current.ToDisplayString() + "." + method.Name));
             }
 
+            var existing = dispatch is null ? null : FindHook(current, type, dispatch);
+            // Metadata can omit private commands. The generated hook still identifies their declaring class.
+            if (inherited is null && commands.Count == 0 && current.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
+                existing?.FindAttribute("System.CodeDom.Compiler.GeneratedCodeAttribute")?.ConstructorArguments
+                    is { Length: 2 } arguments && arguments[0].Value is CodeWriter.GeneratorName)
+                inherited = "commands from '" + current.ToDisplayString() + "'";
+
             if (hook is not null)
                 continue;
 
             // A matching declaration hides more distant hooks even when it cannot be overridden.
-            if (dispatch is not null && FindHook(current, type, dispatch) is { } existing)
+            if (dispatch is not null && existing is not null)
             {
                 bool compatible = !existing.IsStatic && existing.RefKind == dispatch.RefKind &&
                                   SymbolEqualityComparer.Default.Equals(existing.ReturnType, dispatch.ReturnType);
@@ -285,7 +304,10 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
         if (generatedBase)
             hook = new SolverCommandHookModel(true, overrideModifiers ?? "protected override", true);
 
-        if (hook is { CallsBase: true } && commands.Count > 0 && interveningTypes is not null)
+        if (commands.Count > 0)
+            inherited = "inherited command '" + commands[0].DisplayName + "'";
+
+        if (hook is { CallsBase: true } && inherited is not null && interveningTypes is not null)
         {
             // A nearer overload can take the base call by implicit conversion. Bind a nonconstant int because
             // default(int) also converts to byte, unlike the command id at the call site.
@@ -299,7 +321,8 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
 
         return (
             hook ?? new SolverCommandHookModel(false, modifiers, false),
-            commands.ToEquatableArray());
+            commands.ToEquatableArray(),
+            inherited);
     }
 
     private static string GetWireName(IMethodSymbol method, AttributeData command)
@@ -486,18 +509,6 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 continue;
 
             var first = members[0];
-            if (!first.Hook.CallsBase && first.BaseCommands.Count > 0)
-            {
-                diagnostics.Add(
-                    DiagnosticInfo.Create(
-                        SolverCommandDiagnostics.HiddenBaseCommand,
-                        first.Location,
-                        first.TypeDisplayName,
-                        first.BaseCommands[0].DisplayName));
-
-                continue;
-            }
-
             types.Add(
                 new SolverCommandTypeModel(
                     first.Type,

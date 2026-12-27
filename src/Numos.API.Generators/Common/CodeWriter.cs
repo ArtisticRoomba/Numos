@@ -20,8 +20,9 @@ internal sealed class CodeWriter
     /// </summary>
     public const string DebuggerBrowsableNeverAttribute =
         "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]";
+    public const string GeneratorName = "Numos.API.Generators";
     public static readonly string GeneratedCodeAttribute =
-        "[global::System.CodeDom.Compiler.GeneratedCode(\"Numos.API.Generators\", \"" +
+        "[global::System.CodeDom.Compiler.GeneratedCode(\"" + GeneratorName + "\", \"" +
         typeof(CodeWriter).Assembly.GetName().Version +
         "\")]";
 

@@ -869,6 +869,35 @@ public sealed class SolverCommandGeneratorTests
         });
     }
 
+    [TestCase("protected new static", "int")]
+    [TestCase("protected", "long")]
+    public void ReferencedBaseWithPrivateCommands_ReportsBlockedDispatch(string modifiers, string idType)
+    {
+        string parent = BaseSolver.Replace("public partial void Heat", "private partial void Heat");
+        Run(out var library, out var libraryDiagnostics, null, parent);
+        Assert.That(libraryDiagnostics, Is.Empty);
+        var reference = RoslynTestSupport.EmitToReference(library);
+        string middle = $$"""
+                          using System;
+                          using Numos.CoreSim;
+                          namespace MyMod;
+                          public class Parent : BurnerBase
+                          {
+                              {{modifiers}} bool InvokeSolverCommand(
+                                  {{idType}} id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown) =>
+                                  throw new Exception();
+                          }
+                          """;
+        string child = DerivedSolver.Replace("Burner : BurnerBase", "Solver : Parent");
+        var options = GeneratorHarness.ParseOptions();
+        var compilation = GeneratorHarness.CreateCompilation(options, [reference], middle, child);
+        Assert.That(compilation.GetTypeByMetadataName("MyMod.BurnerBase")!.GetMembers("Heat"), Is.Empty);
+        GeneratorHarness.CreateDriver(options, generator: new SolverCommandGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics);
+        Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMMAND007" }));
+        Assert.That(diagnostics[0].GetMessage(), Does.Contain("MyMod.BurnerBase"));
+    }
+
     [Test]
     public void ReferencedBaseWithNewVirtualHook_DispatchesToTheDerivedOverride()
     {
