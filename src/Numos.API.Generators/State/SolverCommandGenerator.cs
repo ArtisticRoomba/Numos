@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Numos.API.Generators.Common;
 
@@ -202,7 +203,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
                 EquatableArray<SolverCommandParameterModel>.Empty);
 
         (var hook, EquatableArray<SolverCommandBaseCommand> baseCommands) =
-            AnalyzeBases(type, attribute.AttributeClass);
+            AnalyzeBases(type, attribute.AttributeClass, context.SemanticModel, syntax.SpanStart);
 
         return new SolverCommandDeclaration(
             PartialTypeModel.From(type),
@@ -227,7 +228,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
     ///     <c>[SolverCommand]</c> methods of that base to find the hook.
     /// </remarks>
     private static (SolverCommandHookModel Hook, EquatableArray<SolverCommandBaseCommand> BaseCommands) AnalyzeBases(
-        INamedTypeSymbol type, INamedTypeSymbol? attributeType)
+        INamedTypeSymbol type, INamedTypeSymbol? attributeType, SemanticModel semanticModel, int position)
     {
         var commandsInterface = attributeType?.ContainingAssembly.GetTypeByMetadataName(CommandsInterfaceMetadataName);
         var dispatch = commandsInterface?.GetMembers("InvokeCommand").OfType<IMethodSymbol>().FirstOrDefault();
@@ -235,6 +236,7 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
         bool generatedBase = false;
         string? overrideModifiers = null;
         SolverCommandHookModel? hook = null;
+        List<INamedTypeSymbol>? interveningTypes = null;
         var commands = new List<SolverCommandBaseCommand>();
         for (var current = type.TypeKind == TypeKind.Class ? type.BaseType : null;
              current is not null && current.SpecialType != SpecialType.System_Object;
@@ -274,11 +276,26 @@ public sealed class SolverCommandGenerator : IIncrementalGenerator
             }
             else if (hasCommands && !current.DeclaringSyntaxReferences.IsDefaultOrEmpty)
                 generatedBase = true;
+            else if (!generatedBase && current.GetMembers(SolverCommandEmitter.HookName)
+                         .Any(member => member is IMethodSymbol && member.IsVisibleFromDerived(type)))
+                (interveningTypes ??= []).Add(current);
         }
 
         // A generated base inherits the accessibility of the hook it overrides, or introduces a protected hook.
         if (generatedBase)
             hook = new SolverCommandHookModel(true, overrideModifiers ?? "protected override", true);
+
+        if (hook is { CallsBase: true } && commands.Count > 0 && interveningTypes is not null)
+        {
+            // A nearer overload can take the base call by implicit conversion. Bind a nonconstant int because
+            // default(int) also converts to byte, unlike the command id at the call site.
+            var call = SyntaxFactory.ParseExpression(
+                "base." + SolverCommandEmitter.HookName + "(default(int?).Value, default(global::System.ReadOnlySpan<byte>), " +
+                "default(global::Numos.CoreSim.IGasRegistry), out global::System.Exception _)");
+            var target = semanticModel.GetSpeculativeSymbolInfo(position, call, SpeculativeBindingOption.BindAsExpression).Symbol;
+            if (target is IMethodSymbol method && interveningTypes.Contains(method.ContainingType, SymbolEqualityComparer.Default))
+                hook = hook with { CallsBase = false };
+        }
 
         return (
             hook ?? new SolverCommandHookModel(false, modifiers, false),

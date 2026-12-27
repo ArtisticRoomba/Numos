@@ -2277,7 +2277,7 @@ The generator reports these diagnostics.
 | `NUMOSCOMMAND004` | Error    | The class has no non-generic instance `Apply{Name}` method with the same by-value parameter types, with or without a leading `AtmosWorld` parameter.                                        |
 | `NUMOSCOMMAND005` | Error    | Two commands of one class have the same command id. Neither is generated. A command with the id of a base class command is reported too, and only the base command is generated.            |
 | `NUMOSCOMMAND006` | Error    | The wire name passed to `[SolverCommand]` is blank.                                                                                                                                         |
-| `NUMOSCOMMAND007` | Error    | The solver inherits commands, but the nearest matching `InvokeSolverCommand` is static, abstract, returns by reference, or returns a type other than `bool`.                                |
+| `NUMOSCOMMAND007` | Error    | A nearer `InvokeSolverCommand` blocks inherited commands. It is static or abstract, returns by reference or a type other than `bool`, or takes the base call through an overload.           |
 
 ### 12.2 Solver-specific configuration
 

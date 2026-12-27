@@ -679,6 +679,46 @@ public sealed class SolverCommandGeneratorTests
             Does.Contain("MyMod.Solver").And.Contain("MyMod.BurnerBase.Heat").And.Contain("InvokeSolverCommand"));
     }
 
+    [TestCase("long", true)]
+    [TestCase("string", false)]
+    [TestCase("byte", false)]
+    public void IntermediateOverload_ReportsOnlyCallsThatBypassTheBaseHook(string idType, bool blocksReplay)
+    {
+        static string Overload(string declaration, string parameterType) =>
+            $$"""
+              using System;
+              using Numos.CoreSim;
+              namespace MyMod;
+              public class {{declaration}}
+              {
+                  protected bool InvokeSolverCommand(
+                      {{parameterType}} id, ReadOnlySpan<byte> payload, IGasRegistry gases, out Exception? thrown) =>
+                      throw new Exception();
+              }
+              """;
+
+        // The generated hook on BurnerBase takes precedence over the applicable overload on Root.
+        string root = Overload("Root", "double");
+        string middle = Overload("Parent : BurnerBase", idType);
+        string parent = BaseSolver.Replace(": IAtmosWorldSolver", ": Root, IAtmosWorldSolver");
+        string child = DerivedSolver.Replace("Burner : BurnerBase", "Solver : Parent");
+        Run(out var output, out var diagnostics, null, root, parent, middle, child);
+        if (blocksReplay)
+        {
+            Assert.That(GeneratorHarness.Ids(diagnostics), Is.EqualTo(new[] { "NUMOSCOMMAND007" }));
+            return;
+        }
+
+        Assert.That(diagnostics, Is.Empty);
+        WithGeneratedSolver(output, solver =>
+        {
+            var sink = new StateBinarySink();
+            sink.BeginObject();
+            sink.EndObject();
+            Assert.That(solver.InvokeCommand(NumosState.FieldId("Heat"), sink.WrittenSpan, null!, out _), Is.True);
+        });
+    }
+
     private static void WithGeneratedSolver(Compilation output, Action<IAtmosSolverCommands> test, MemoryStream? library = null)
     {
         using var image = new MemoryStream();
