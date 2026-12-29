@@ -72,16 +72,19 @@ vapor left in a voxel with the amount at saturation. It subtracts their logarith
 expressed in the same unit.
 
 ```csharp
-Scalar64 logRemainingMoles = Math.Log(remainingMoles / UnitConversions.Units.Mole64);
+Scalar64 logRemainingMoles = SimMath.Log(remainingMoles / UnitConversions.Units.Mole64);
 ```
 
-`UnitConversions.Units.Mole64` represents 1 mol. Dividing by it leaves the number of moles unchanged and gives
-`Math.Log` the dimensionless ratio it needs. Passing `remainingMoles` directly would give `QNT006`. To recover
-the amount at saturation from its logarithm, the solver multiplies by the same unit.
+`UnitConversions.Units.Mole64` is 1 mol. The ratio has the same numerical value as the amount in moles and has no units.
+Passing `remainingMoles` directly would give `QNT003`. To recover the amount at saturation from its logarithm,
+the solver multiplies by the same unit.
 
 ```csharp
-Mole64 saturationMoles = Math.Exp(logSaturationMoles) * UnitConversions.Units.Mole64;
+Mole64 saturationMoles = SimMath.Exp(logSaturationMoles) * UnitConversions.Units.Mole64;
 ```
+
+The quantity attributes on [`SimMath`](../src/Numos.CoreSim/SimMath.cs) tell Magnitudo that the inputs and results
+of `Log` and `Exp` are dimensionless.
 
 ### Keeping units in vector operations
 

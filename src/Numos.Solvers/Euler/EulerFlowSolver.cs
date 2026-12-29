@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Numos.API;
 using Numos.Collections;
+using Numos.CoreSim;
 using Numos.CoreSim.Datatypes.Snapshots;
 using Numos.Maths;
 using Numos.Solvers.Transport;
@@ -964,7 +965,7 @@ internal sealed class EulerFlowSolver
     {
         OrderActiveWorkspaces(context);
         TransportConfig config = context.TickConfig;
-        Metre voxelEdge = MathF.Cbrt(config.VoxelVolume);
+        Metre voxelEdge = SimMath.CubeEdge(config.VoxelVolume);
         SquareMetre faceArea = voxelEdge * voxelEdge;
 
         var totals = new FlowTotals();

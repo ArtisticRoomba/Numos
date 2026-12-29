@@ -26,7 +26,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
     ///     it.
     /// </remarks>
-    public const int CurrentFormatVersion = 15;
+    public const int CurrentFormatVersion = 16;
 
     /// <summary>
     ///     Identifies the structural and deterministic-math contract required to restore this data.
@@ -35,7 +35,7 @@ public sealed partial class AtmosSimulationCheckpoint
     ///     The section "Versions and when to bump them" of <c>docs/deterministic_replay.md</c> tells when to increase
     ///     it.
     /// </remarks>
-    public const int CurrentCompatibilityVersion = 9;
+    public const int CurrentCompatibilityVersion = 10;
 
     // Every member is immutable once constructed, so the digest only needs computing once. The flag is written after
     // the digest so a reader that sees it set also sees the digest.

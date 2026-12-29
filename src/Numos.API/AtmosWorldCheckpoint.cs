@@ -21,7 +21,7 @@ public sealed partial class AtmosWorldCheckpoint
     /// <remarks>
     ///     <c>docs/deterministic_replay.md</c>, "Versions and when to bump them", says when to increase it.
     /// </remarks>
-    public const int CurrentFormatVersion = 22;
+    public const int CurrentFormatVersion = 23;
 
     /// <summary>
     ///     The combined schema fingerprint of the generated state types in <c>Numos.CoreSim</c> and <c>Numos.API</c>

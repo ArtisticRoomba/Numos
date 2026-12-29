@@ -184,9 +184,9 @@ internal static class PhaseChangeSolver
             // items across the full range before the scheduler gives the items to the workers. It is a bijection on
             // [0, activeAirCount), so the pass visits each voxel one time only.
             int stride = ChooseStride(activeAirCount);
-            Scalar64 logReferencePressure = Math.Log(gases.SaturationReferencePressure / Units.Pascal);
+            Scalar64 logReferencePressure = SimMath.Log(gases.SaturationReferencePressure / Units.Pascal);
             Scalar64 gridLogReferenceMoleKelvins =
-                logReferencePressure - Math.Log(gases.PressurePerMoleKelvin / Units.PascalPerMoleKelvin);
+                logReferencePressure - SimMath.Log(gases.PressurePerMoleKelvin / Units.PascalPerMoleKelvin);
 
             // The walk writes the deltas of each voxel to the staging buffers in the interleaved layout of the writer,
             // at its active-air position, and sets the flag of each voxel that condensed. The commit applies only the
@@ -249,14 +249,14 @@ internal static class PhaseChangeSolver
     /// </summary>
     /// <remarks>
     ///     At the default thermal interval, where <paramref name="stepScale" /> is 1, the method returns the configured
-    ///     factor bit for bit and does not use <see cref="Math.Pow" />.
+    ///     factor as an exact double value and does not use <see cref="SimMath.Pow(double, double)" />.
     /// </remarks>
     private static Scalar64 ScaleRateFactor(Scalar rateFactor, Scalar stepScale)
     {
         if (stepScale == 1f || rateFactor <= 0f)
             return rateFactor;
 
-        Scalar64 scaled = 1d - Math.Pow(1d - rateFactor, stepScale);
+        Scalar64 scaled = 1d - SimMath.Pow(1d - rateFactor, stepScale);
         return scaled;
     }
 
@@ -595,7 +595,7 @@ internal static class PhaseChangeSolver
         }
 
         Scalar64 logSaturationMoles = logReferenceMoleKelvins -
-                                      Math.Log(temperature / Units.Kelvin64) -
+                                      SimMath.Log(temperature / Units.Kelvin64) -
                                       molarEnthalpyOfVaporization /
                                       AtmosPhysicalConstants.MolarGasConstant *
                                       (1d / temperature - inverseBoilingPoint);
@@ -612,7 +612,7 @@ internal static class PhaseChangeSolver
         residualDerivative = 1d / remainingMoles -
                              saturationLogTemperatureDerivative * temperatureDerivative;
 
-        return Math.Log(remainingMoles / Units.Mole64) - logSaturationMoles;
+        return SimMath.Log(remainingMoles / Units.Mole64) - logSaturationMoles;
     }
 
     private static JoulePerKelvin64 CalculateOtherHeatCapacityAtVoxel(
@@ -649,12 +649,12 @@ internal static class PhaseChangeSolver
         // logReferenceMoleKelvins is the log of the numeric value of P_1 V / R in mole kelvins.
         // TODO PERF
         Scalar64 logSaturationMoles = logReferenceMoleKelvins -
-                                      Math.Log(temperature / Units.Kelvin64) -
+                                      SimMath.Log(temperature / Units.Kelvin64) -
                                       molarEnthalpyOfVaporization /
                                       AtmosPhysicalConstants.MolarGasConstant *
                                       (1d / temperature - inverseBoilingPoint);
 
-        return Math.Exp(logSaturationMoles) * Units.Mole64;
+        return SimMath.Exp(logSaturationMoles) * Units.Mole64;
     }
 
     private static void AddPrecipitationEvent(ushort localVoxelIndex, int gasIndex, Mole moles, Kelvin temp)
@@ -801,7 +801,7 @@ internal static class PhaseChangeSolver
                             AtmosPhysicalConstants.MolarGasConstant / cellVolumes[voxelIndex];
 
                         logReferenceMoleKelvins =
-                            logReferencePressure - Math.Log(pressurePerMoleKelvin / Units.PascalPerMoleKelvin);
+                            logReferencePressure - SimMath.Log(pressurePerMoleKelvin / Units.PascalPerMoleKelvin);
                     }
 
                     Kelvin temperature = gases.GetValidatedTemp(walk.Temperature);

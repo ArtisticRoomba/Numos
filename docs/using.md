@@ -1376,6 +1376,22 @@ float temperature = GasPhysics.TemperatureAfterHeat(
     config.DefaultTemperatureFallback);
 ```
 
+### Use simulation math in a custom solver
+
+Use `SimMath` from `Numos.CoreSim` to match the rounding of the built-in stages. Even a small rounding difference
+can change later ticks and the [state hash](deterministic_replay.md#state-hashes-detect-divergence).
+
+For example, to get the same voxel edge length in metres as the Euler stage, pass the volume in cubic metres.
+
+```csharp
+var voxelEdge = SimMath.CubeEdge(context.Config.VoxelVolume);
+```
+
+`Exp` and `Pow` have `float` and `double` overloads. To reproduce a stage's result, use the same overload and calculate
+its inputs in the same order and at the same precision. For example, if the stage divides two `float` values in
+double precision, convert one operand to `double` before dividing. Converting the result leaves the rounding from
+the `float` division in place.
+
 ### Keep per-mixture data in a custom solver
 
 A standalone `GasMixture` is not in any simulation, so `context.Chunks(simulation)` never lists it. Use

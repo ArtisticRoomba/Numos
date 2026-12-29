@@ -170,7 +170,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     // Radius factor of a sphere measured against the fraction of the gas that it holds. The model takes the
     // obstruction in a voxel as evenly spread, so that fraction is also the sphere's volume fraction of the whole
     // voxel: fraction = (4/3 * pi) * (r / edge)^3, so cbrt(fraction) = (4/3 * pi)^(1/3) * r / edge.
-    private static readonly Scalar SphereRadiusFactor = MathF.Cbrt(4f * MathF.PI / 3f);
+    private static readonly Scalar SphereRadiusFactor = SimMath.Cbrt(4f * (Scalar)MathF.PI / 3f);
 
     // ProcessVoxel runs one time for each voxel, so it keeps buffers for each thread that become larger until the
     // high-water mark. A call to ArrayPool<T>.Shared.Rent for each voxel adds pool work to the loop that runs most
@@ -336,7 +336,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
     /// </remarks>
     internal static Scalar GrowIgnition(Scalar ignitionPercent, Scalar frontAdvance)
     {
-        Scalar radius = MathF.Cbrt(ignitionPercent) + SphereRadiusFactor * frontAdvance;
+        Scalar radius = SimMath.Cbrt(ignitionPercent) + SphereRadiusFactor * frontAdvance;
         if (frontAdvance < 0f)
         {
             radius = MathF.Max(0f, radius);
@@ -835,11 +835,11 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
         // TODO: Is 0.7 the correct temperature exponent? It is approximately 0.5 for monatomic gases and a maximum of 1
         // for complex gases. Most published conductivities are at the reference temperature of 300 K.
         float ReferenceConductivityTemperature = 300f;
-        float ThermalConductivityExponent = 0.7f;
+        const Scalar ThermalConductivityExponent = 0.7f;
         // Conductivity increases approximately as a power of temperature. The stored value is the value at the
         // reference temperature.
         Scalar temperatureRatio = temperature / ReferenceConductivityTemperature;
-        return referenceThermalConductivity * MathF.Pow(temperatureRatio, ThermalConductivityExponent);
+        return referenceThermalConductivity * SimMath.Pow(temperatureRatio, ThermalConductivityExponent);
     }
 
     /// <summary>
@@ -972,7 +972,7 @@ internal sealed partial class ReactionSolver : IAtmosWorldSolver
             // depth d burns d / edge of the gas. The edge of the gas volume alone, cbrt(volume), would move the front too fast in an
             // occupied voxel.
             MetrePerSecond frontSpeed = sustained ? flameSpeed : flameSpeed - tables.MinimumFlameSpeed;
-            Scalar frontAdvance = frontSpeed * deltaTime / MathF.Cbrt(frontVolume);
+            Scalar frontAdvance = frontSpeed * deltaTime / SimMath.CubeEdge(frontVolume);
             grownIgnitionPercent = GrowIgnition(ignitionPercent, frontAdvance);
             burningFraction = (ignitionPercent + grownIgnitionPercent) / 2f;
         }

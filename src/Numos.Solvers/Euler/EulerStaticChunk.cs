@@ -803,9 +803,8 @@ internal static class EulerStaticChunk
     ///     <see langword="true" /> if <c>|n/V − c| ≤ τ·c</c> for each pair of moles <c>n</c> and gas volume <c>V</c>.
     /// </summary>
     /// <remarks>
-    ///     Do not cross-multiply into <c>n·V_r − n_r·V</c> to save the division. That form invites a fused
-    ///     multiply-add, as <c>MultiplyAddEstimate</c> and <c>TensorPrimitives</c> use on some CPUs, and then x64 and
-    ///     arm64 disagree (section 5.10 of the technical documentation).
+    ///     Keep the divisions. In the cross product <c>n·V_r − n_r·V</c>, fusing one multiplication with the
+    ///     subtraction can leave a nonzero residual even when both products have identical inputs.
     /// </remarks>
     private static bool ConcentrationsWithin(
         ReadOnlySpan<Mole> moles, ReadOnlySpan<CubicMetre> volumes, MolePerCubicMetre concentration)

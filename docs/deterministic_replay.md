@@ -145,20 +145,29 @@ uses the snapshot as the restored setting.
 
 ### Versions and when to bump them
 
-The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 22. The grid schema inside it is
-`AtmosSimulationCheckpoint.CurrentFormatVersion` 15, with `CurrentCompatibilityVersion` 9. Numos rejects data with
+The world checkpoint schema is `AtmosWorldCheckpoint.CurrentFormatVersion` 23. The grid schema inside it is
+`AtmosSimulationCheckpoint.CurrentFormatVersion` 16, with `CurrentCompatibilityVersion` 10. Numos rejects data with
 any other version instead of translating it.
 
 Restore derives vacuum from the absence of gas. A positive amount of gas can have zero pressure after rounding.
 The world version also covers reaction rates and gas mixing in standalone mixtures, even when the world has no
-grid. When a solver transfers gas into an empty mixture, the old mixing calculation could round a small positive
-temperature to zero.
+grid. An empty mixture takes the incoming gas temperature directly because interpolation can round a small
+positive temperature to zero.
 
 A reader skips field ids it does not know and gives missing fields their default, so a file still parses after a field
 is added. Parsing is not the same as replaying the same way. Bump `CurrentFormatVersion` when an older file would
 replay differently, or when the hashes stored in that file would no longer match. Every new field moves the hash,
 because the hash covers the wire encoding. `CurrentCompatibilityVersion` names the structural and deterministic-math
 contract, and it moves when that contract changes.
+
+Built-in stages use [`SimMath`](using.md#use-simulation-math-in-a-custom-solver) for cube roots, powers, logarithms,
+and exponentials. When gas changes volume, `GasPhysics.TemperatureAfterVolumeChange` also uses `SimMath.Pow` to
+calculate the adiabatic temperature change.
+
+Numos pins `AndanteSoft.CoreMathSharp` to 1.0.0 because the rounding of these functions affects checkpointed state,
+including standalone gas mixtures. If you change the package or a call to `SimMath`, replay existing recordings
+and check their hashes before deciding which checkpoint versions need to change. The pin alone does not guarantee
+identical results across platforms.
 
 `AtmosWorldCheckpoint.SchemaFingerprint` pins one combined fingerprint over every generated state type in
 `Numos.CoreSim` and `Numos.API`. A new, removed, or changed member in a checkpoint or configuration type changes it,

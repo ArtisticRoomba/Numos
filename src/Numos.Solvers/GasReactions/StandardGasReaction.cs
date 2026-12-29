@@ -134,7 +134,7 @@ public readonly partial record struct StandardGasReaction
     internal ConcentrationPerSecond GetRateConstant(Kelvin temperatureKelvin)
     {
         return ArrheniusFactor *
-               MathF.Exp(-ActivationEnergy / (temperatureKelvin * AtmosPhysicalConstants.MolarGasConstant));
+               SimMath.Exp(-ActivationEnergy / (temperatureKelvin * AtmosPhysicalConstants.MolarGasConstant));
     }
 
     /// <summary>
@@ -184,7 +184,7 @@ public readonly partial record struct StandardGasReaction
     internal static ConcentrationPerSecond64 ApplyExponent(
         ConcentrationPerSecond64 speed, MolePerCubicMetre64 concentration, float exponent)
     {
-        double value = Math.Pow(concentration / Units.MolePerCubicMetre64, exponent);
+        double value = SimMath.Pow(concentration / Units.MolePerCubicMetre64, (Scalar)exponent);
         if (double.IsNaN(value) || value <= 0 || double.IsPositiveInfinity(value) && concentration <= 0)
             return 0;
 

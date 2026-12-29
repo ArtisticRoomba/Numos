@@ -884,6 +884,10 @@ side.
 The code evaluates `p*` in a symmetric form, so a uniform gas at rest gets exactly `p* = p` on every face and never
 develops a round-off wind, and a mirrored tube gives the mirrored bits. `HllcFlux` shows the form and the argument.
 
+The scalar and SIMD paths compute HLLC fluxes in `float`. On hardware with SIMD support, the tests compare each
+vector lane with the scalar result for the same face with all-Mach correction off. They require identical bits
+except that they treat any two NaNs as equal.
+
 **Walls.** Four kinds of face are a reflective wall: a face into a solid voxel, a face that a mask blocks (§3.4), the
 edge of the grid, and a face into a chunk that is not active this sweep (§5.6). The wall is the Riemann problem against
 the cell's own mirror image. Its contact speed is exactly zero, so no mass, energy, or tangential momentum crosses,
@@ -1313,8 +1317,10 @@ the star-region pressure and velocity come within 0.35% of the exact Riemann sol
 gives the reflected-shock plateau `p/p0 = 1.1485` against the Rankine-Hugoniot value 1.1486. Moles and energy are
 conserved to rounding. A uniform room at rest stays bitwise static.
 
-The corner-blast digest is pinned per architecture, because x64 and arm64 differ through the fused multiply-add in
-`TensorPrimitives` (issue #87).
+The corner-blast tests hash the grid after 0.1 s at 20 Hz and 960 Hz. Each rate has a separate
+[baseline](testing.md#per-architecture-values) with entries for x64 and arm64. If a hash changes, run the same test
+in the reference build and the changed build on the affected architecture. Compare the results of
+`simulation.CaptureCheckpoint().ComputeStateHash()` after each tick to find the first difference.
 
 Room air needs about 35 substeps per 50 ms of gas time. One dense awake 16³ chunk of it costs about 19 ms per 50 ms
 single-threaded. Skipping static chunks (§5.6), sleep (§9), and the parallel schedule (§10.2) are therefore not
@@ -1918,8 +1924,9 @@ call stay on the tick thread. `AtmosParallel` in `Numos.API` gives a custom stag
 
 ### 10.3 Running without threads
 
-On a platform without threading (single-threaded WASM, for example), the simulation runs sequentially. The same
-phase barriers and reduction order apply at every worker count, so results are identical.
+On a platform without threading, Numos runs the solver phases sequentially.
+The built-in stages keep the same phase barriers and reduction order at every worker count. With the same inputs,
+runtime, and platform, changing the worker count leaves the state hash unchanged.
 
 ### 10.4 Where Numos uses double precision
 
@@ -1940,8 +1947,6 @@ rearranged formula instead:
 - Heat-capacity-weighted mixing uses bounded interpolation, and condensation computes its temperature increment
   directly instead of subtracting two large sensible energies (§8.2).
 - The condensation equilibrium solve runs in double precision in log-mole space (§8.1).
-- The Euler stage's HLLC flux is scalar `float` with no fused multiply-add, so its bits do not depend on the platform
-  (§5.3).
 
 ---
 

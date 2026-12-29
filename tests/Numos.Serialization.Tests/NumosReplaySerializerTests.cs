@@ -33,7 +33,7 @@ public sealed class NumosReplaySerializerTests
         long metadataLength = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(header + 4));
         int checkpoint = header + sectionHeader + checked((int)metadataLength) + sectionHeader;
         Assert.That(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(checkpoint)), Is.EqualTo(AtmosWorldCheckpoint.CurrentFormatVersion));
-        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(checkpoint), 21);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(checkpoint), AtmosWorldCheckpoint.CurrentFormatVersion - 1);
 
         Assert.That(
             () => NumosWorldReplaySerializer.Deserialize(new MemoryStream(bytes)),

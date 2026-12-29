@@ -170,7 +170,7 @@ public static class GasPhysics
 
         Scalar64 exponent = (double)totalMoles * AtmosPhysicalConstants.MolarGasConstant / heatCapacity;
         Scalar64 volumeRatio = (double)oldVolume / newVolume;
-        Kelvin result = (Kelvin)(temperature * Math.Pow(volumeRatio, exponent));
+        Kelvin result = (Kelvin)(temperature * SimMath.Pow(volumeRatio, exponent));
         return result > 0f && float.IsFinite(result) ? result : temperature;
     }
 

@@ -2,6 +2,8 @@ using System.Buffers;
 using System.Runtime.CompilerServices;
 using Magnitudo;
 using Numos.API;
+using Numos.CoreSim;
+using static Numos.CoreSim.UnitConversions;
 
 namespace Numos.Solvers.Transport;
 
@@ -462,11 +464,11 @@ internal static class SpeciesDiffusionKernel
     /// <remarks>
     ///     Each diffusion path must get its edge from this method.
     ///     The two sides of an exchange then scale by the same bits.
-    ///     <see cref="MathF.Cbrt" /> rounds differently, so it cannot replace the power here.
+    ///     <see cref="SimMath.CubeEdge" /> rounds differently, so it cannot replace the power here.
     /// </remarks>
     internal static Metre GetVoxelEdge(CubicMetre voxelVolume)
     {
-        return MathF.Pow(voxelVolume, 1f / 3f);
+        return SimMath.Pow(voxelVolume / Units.CubicMetre, 1f / 3f) * Units.Metre;
     }
 
     /// <summary>
@@ -487,7 +489,7 @@ internal static class SpeciesDiffusionKernel
     {
         Scalar temperatureRatio = temperature / config.GlobalTemperature;
         Scalar pressureRatio = config.SaturationReferencePressure / pressure;
-        return MathF.Pow(temperatureRatio, 1.5f) * pressureRatio / (voxelEdge * voxelEdge);
+        return SimMath.Pow(temperatureRatio, 1.5f) * pressureRatio / (voxelEdge * voxelEdge);
     }
 
     /// <summary>
